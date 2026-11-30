@@ -21,54 +21,60 @@ _No Node.js at runtime • No Electron • No Chromium bloat_
 
 </div>
 
-AloLite is a standalone, lightweight desktop messaging client written in pure Rust and Tauri v2. It connects directly to upstream messaging endpoints without intermediate proxies. All protocol state machines, cryptographic operations, and SQLite local caches reside in an isolated, UI-independent Rust core — delivering a native desktop experience with **instantaneous startup** and **under 40 MB base memory footprint**.
+AloLite is a desktop messaging client written in Rust and Tauri v2. It connects directly to upstream messaging endpoints without intermediate proxies. Protocol state machines, cryptographic operations, and SQLite caches live in a UI-independent Rust core, keeping base memory usage under 40 MB.
 
 > [!WARNING]
-> **Legal Notice & Trademark Disclaimer**  
-> AloLite is an independent third-party open-source project and is **not** affiliated with, sponsored by, or endorsed by VNG Corporation. "Zalo" is a registered trademark of VNG Corporation; all references within this repository are made strictly under **Nominative Fair Use** for technical interoperability research on Linux. See [`docs/LEGAL.md`](docs/LEGAL.md).
+> **Legal notice and trademark disclaimer**  
+> AloLite is an independent third-party open-source project and is not affiliated with, sponsored by, or endorsed by VNG Corporation. "Zalo" is a registered trademark of VNG Corporation; all references in this repository are made under Nominative Fair Use for technical interoperability research on Linux. See [`docs/LEGAL.md`](docs/LEGAL.md).
 
 ---
 
 ## Features
 
-**Sign-in & session**
+**Sign-in and session**
 
 - QR-code or password sign-in; Trusted Device flow implemented in pure Rust.
-- Automatic session save/restore on startup; session expiry (`zpw_sek`) is handled without freezing the app.
+- Automatic session save and restore on startup; session expiry (`zpw_sek`) is handled without freezing the app.
 - Switch between multiple saved accounts.
 
-**Conversations & messages**
+**Conversations and messages**
 
-- Friends, groups and recent conversations, with diacritic-insensitive search.
-- Text, replies (quote), forward, recall, delete-for-me, reactions, stickers, images, file attachments (chunked upload) and link previews.
-- Unread counters, mark-as-unread, mute, pin, hide and delete conversations; `@` mention detection.
-- Real-time delivery over WebSocket combined with long-polling.
+- Friends, groups, and recent conversations, with diacritic-insensitive search.
+- Text, replies, forward, recall, delete-for-me, reactions, stickers, images, chunked file uploads, and link previews.
+- Unread counters, mark-as-unread, mute, pin, hide, and delete conversations; `@` mention detection.
+- Real-time delivery over WebSocket and long-polling.
 
 **Local data**
 
 - Messages and threads are stored in SQLite for offline reading.
-- History sync from the phone (Sync V1/V2, `ZDB4.0` container) and import from older data directories.
-- Data lives in `$XDG_DATA_HOME/alolite` (default `~/.local/share/alolite`) with `0700` directory / `0600` file permissions.
+- History sync from the phone (Sync V1 and V2, `ZDB4.0` container) and import from older data directories.
+- Data lives in `$XDG_DATA_HOME/alolite` (default `~/.local/share/alolite`) with `0700` directory and `0600` file permissions.
 
-**Integration & automation**
+**Integration and automation**
 
-- **MCP** server (JSON-RPC over stdio or HTTP) exposing `zalo_status`, `zalo_list_threads`, `zalo_get_messages`, `zalo_search_messages`, `zalo_send_message` and `zalo_configure_autoreply`.
-- **Headless** mode (REST + MCP HTTP) with no GUI.
-- Rule-based auto-reply, light/dark/system themes, update checks against GitHub Releases.
+- MCP server (JSON-RPC over stdio or HTTP) exposing `zalo_status`, `zalo_list_threads`, `zalo_get_messages`, `zalo_search_messages`, `zalo_send_message`, and `zalo_configure_autoreply`.
+- Headless mode (REST and MCP HTTP) with no GUI.
+- Rule-based auto-reply, light/dark/system themes, and update checks against GitHub Releases.
 
 **Security**
 
 - Every outbound request goes through one path: params → `ParamCipher v2` → `signkey` → session cookies.
-- A Privacy Guard keeps session keys, cookies, IMEI and sensitive content out of logs.
+- A Privacy Guard keeps session keys, cookies, IMEI, and sensitive content out of logs.
 
 ---
 
-## Installation & Runtime Packages
+## Installation and runtime packages
 
-AloLite renders its interface using the system's native **WebKitGTK 4.1** WebView, keeping memory usage minimal with zero bundled Chromium or Electron runtimes.
+Install the latest Linux release (`.deb` on Debian and Ubuntu, `.rpm` on Fedora and RHEL, `.AppImage` on Arch and other distributions):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ngxccc/alolite/main/scripts/install.sh | bash
+```
+
+AloLite renders its interface through the system WebKitGTK 4.1 WebView instead of bundling Chromium or Electron.
 
 <details>
-<summary><b>Distribution Packages & System Dependencies (Debian, Ubuntu, Fedora, Arch)</b></summary>
+<summary><b>Distribution packages and system dependencies (Debian, Ubuntu, Fedora, Arch)</b></summary>
 <br>
 
 ### 1. WebView and GUI libraries (required)
@@ -79,12 +85,11 @@ AloLite renders its interface using the system's native **WebKitGTK 4.1** WebVie
 | Fedora / RHEL / Rocky                  | `sudo dnf install gtk3 webkit2gtk4.1 libsoup3`                  |
 | Arch / Manjaro / EndeavourOS           | `sudo pacman -S gtk3 webkit2gtk-4.1 libsoup3`                   |
 
-> [!NOTE]
-> Installing the official `.deb` or `.rpm` release package pulls these dependencies automatically.
+> **Note:** Installing the official `.deb` or `.rpm` release package pulls these dependencies automatically.
 
 ### 2. Video playback (GStreamer)
 
-WebKitGTK plays inline `<video>` through GStreamer. AloLite checks for `qtdemux` (MP4 demuxer) and `autoaudiosink` elements at startup and shows a helpful hint in chat when they are absent.
+WebKitGTK plays inline `<video>` through GStreamer. AloLite checks for `qtdemux` (MP4 demuxer) and `autoaudiosink` elements at startup and shows a hint in chat when they are absent.
 
 | Distribution                           | Command                                                                                                            |
 | :------------------------------------- | :----------------------------------------------------------------------------------------------------------------- |
@@ -125,24 +130,25 @@ make dev-desktop        # builds the UI, then runs alolite-desktop
 ```
 
 <details>
-<summary><b>Prerequisites, CLI Modes & Build Matrix</b></summary>
+<summary><b>Prerequisites, CLI modes, and build matrix</b></summary>
 <br>
 
 ### Toolchain requirements
 
 - Rust 1.100+ (edition 2021)
-- [Bun](https://bun.sh) (only required to compile the static frontend assets; the final binary contains zero Node.js runtimes)
-- **Fast Linker**: `mold` and `clang` (configured in `.cargo/config.toml` for sub-second native linking)
+- [Bun](https://bun.sh) (only required to compile static frontend assets; the final binary contains no Node.js runtime)
+- `mold` and `clang` (configured in `.cargo/config.toml` for fast native linking)
 - Tauri v2 build dependencies:
 
-| Distribution                                                                                         | Command                                                                                                                                                                                  |
-| :--------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Debian / Ubuntu                                                                                      | `sudo apt install build-essential pkg-config mold clang libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev librsvg2-dev libayatana-appindicator3-dev libxdo-dev patchelf`     |
-| Fedora                                                                                               | `sudo dnf install gcc gcc-c++ pkgconf-pkg-config mold clang openssl-devel gtk3-devel webkit2gtk4.1-devel libsoup3-devel librsvg2-devel libappindicator-gtk3-devel libxdo-devel patchelf` |
-| Arch                                                                                                 | `sudo pacman -S --needed base-devel mold clang openssl gtk3 webkit2gtk-4.1 libsoup3 librsvg libappindicator-gtk3 xdotool patchelf`                                                       |
-| See the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for the authoritative list. |
+| Distribution    | Command                                                                                                                                                                                  |
+| :-------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Debian / Ubuntu | `sudo apt install build-essential pkg-config mold clang libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev librsvg2-dev libayatana-appindicator3-dev libxdo-dev patchelf`     |
+| Fedora          | `sudo dnf install gcc gcc-c++ pkgconf-pkg-config mold clang openssl-devel gtk3-devel webkit2gtk4.1-devel libsoup3-devel librsvg2-devel libappindicator-gtk3-devel libxdo-devel patchelf` |
+| Arch            | `sudo pacman -S --needed base-devel mold clang openssl gtk3 webkit2gtk-4.1 libsoup3 librsvg libappindicator-gtk3 xdotool patchelf`                                                       |
 
-### Command-line & headless modes
+See the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for the authoritative list.
+
+### Command-line and headless modes
 
 ```bash
 cargo run -p alolite-cli --bin alolite -- --qr                          # QR sign-in in the terminal
@@ -185,7 +191,7 @@ Boundaries are enforced strictly:
 
 - `protocol/` is the pure protocol layer (HTTP, WebSocket, crypto); it knows nothing about SQLite or `MessageStore`.
 - `storage/` only deals with SQLite and `threads_cache.json`; it never touches the network.
-- `CoreEngine` composes the two; the UI only invokes Tauri commands and renders `CoreEventDto`s, never doing heavy work on the UI thread.
+- `CoreEngine` composes the two; the UI only invokes Tauri commands and renders `CoreEventDto`s, keeping blocking work off the UI thread.
 - All hosts live in `protocol/endpoints.rs`; all HTTP command IDs live in `protocol/registry/`.
 
 Details: [`docs/adr/`](docs/adr/) and [`docs/standards/`](docs/standards/).
@@ -194,7 +200,7 @@ Details: [`docs/adr/`](docs/adr/) and [`docs/standards/`](docs/standards/).
 
 ## Documentation
 
-> Online documentation book is published at **[https://ngxccc.github.io/alolite/](https://ngxccc.github.io/alolite/)**.
+> Online documentation book is published at [https://ngxccc.github.io/alolite/](https://ngxccc.github.io/alolite/).
 
 | Document                             | Contents                                                                                |
 | :----------------------------------- | :-------------------------------------------------------------------------------------- |
@@ -207,18 +213,18 @@ Details: [`docs/adr/`](docs/adr/) and [`docs/standards/`](docs/standards/).
 
 ## Contributing
 
-Please read [`CONTRIBUTING.md`](CONTRIBUTING.md), [`AGENTS.md`](AGENTS.md), and [`docs/standards/git-flow-and-pr-matrix.md`](docs/standards/git-flow-and-pr-matrix.md) before opening a PR: prefixed branches (`feature/`, `fix/`, `core/`, …), Conventional Commits, and **never commit** `session.json`, `*.db`, cookies, `zpw_sek`, `zpw_enk`, IMEI or capture dumps.
+Read [`CONTRIBUTING.md`](CONTRIBUTING.md), [`AGENTS.md`](AGENTS.md), and [`docs/standards/git-flow-and-pr-matrix.md`](docs/standards/git-flow-and-pr-matrix.md) before opening a PR: prefixed branches (`feature/`, `fix/`, `core/`, ...), Conventional Commits, and never commit `session.json`, `*.db`, cookies, `zpw_sek`, `zpw_enk`, IMEI, or capture dumps.
 
-Any change to protocol parameters, signatures, frame IDs or the cipher flow needs evidence (a capture or note) plus a test or a documented manual verification.
+Any change to protocol parameters, signatures, frame IDs, or the cipher flow needs evidence (a capture or note) plus a test or a documented manual verification.
 
 ---
 
-## Legal & acceptable use
+## Legal and acceptable use
 
-- Clean-room project: no third-party source code, artwork, icons, stickers or fonts are shipped in this repository. See [`docs/LEGAL.md`](docs/LEGAL.md).
+- Clean-room project: no third-party source code, artwork, icons, stickers, or fonts are shipped in this repository. See [`docs/LEGAL.md`](docs/LEGAL.md).
 - Use it only with your own lawful account. Automated spam, harassment, scraping other users' data, or circumventing the service's rate limits is prohibited.
 - No ads, no telemetry, no monetization.
 
 ## License
 
-Licensed under the **[Alolite Source-Available & Non-Commercial License](LICENSE)**. Personal, non-commercial, and technical research use only.
+Licensed under the [Alolite Source-Available & Non-Commercial License](LICENSE). Personal, non-commercial, and technical research use only.
