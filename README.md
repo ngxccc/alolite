@@ -71,6 +71,13 @@ Install the latest Linux release (`.deb` on Debian and Ubuntu, `.rpm` on Fedora 
 curl -fsSL https://raw.githubusercontent.com/ngxccc/alolite/main/scripts/install.sh | bash
 ```
 
+Install a specific version or uninstall:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ngxccc/alolite/main/scripts/install.sh | bash -s -- --version v0.2.1
+curl -fsSL https://raw.githubusercontent.com/ngxccc/alolite/main/scripts/install.sh | bash -s -- --uninstall
+```
+
 AloLite renders its interface through the system WebKitGTK 4.1 WebView instead of bundling Chromium or Electron.
 
 <details>
