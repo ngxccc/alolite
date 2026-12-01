@@ -25,6 +25,7 @@ mod media;
 mod messaging;
 mod social;
 mod store_handle;
+mod sync_pipeline;
 mod threads;
 
 pub use call::{CallManager, CallSnapshot};

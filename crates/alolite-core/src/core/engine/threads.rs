@@ -7,12 +7,11 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use super::merge_thread_headers;
+use super::sync_pipeline::{MessageSyncPipeline, PollTickOutcome, SessionSyncTransport};
 use super::CoreEngine;
 use crate::clock::unix_now;
 use crate::core::events::CoreEvent;
-use crate::protocol::messaging::polling::{
-    get_chat_from_polling, get_cloud_messages, get_last_msgs, poll_new_messages,
-};
+use crate::protocol::messaging::polling::{get_cloud_messages, get_last_msgs, poll_new_messages};
 use crate::protocol::messaging::threads::{
     delete_conversation, fetch_pinned_topics, is_generic_thread_name, set_hidden_conversation,
     update_pinned_conversation,
@@ -233,110 +232,52 @@ impl CoreEngine {
         if self.is_polling.swap(true, Ordering::SeqCst) {
             return;
         }
-        if (unix_now().max(0) as u64) < self.poll_paused_until.load(Ordering::Relaxed) {
-            self.is_polling.store(false, Ordering::SeqCst);
-            return;
-        }
         let s = self.session.lock().await.clone();
         if s.has_live_credentials() && self.is_session_verified() {
             let known_threads = self.known_threads_snapshot();
             let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
-            let epoch = self.store.current_epoch();
-            let stored_unreads = self.store.load_thread_unreads_for(&uin).await;
+            let transport = SessionSyncTransport(&s);
+            let now_secs = unix_now().max(0) as u64;
+            let outcome = MessageSyncPipeline::poll_tick(
+                &transport,
+                &self.store,
+                &self.poll_state,
+                &self.poll_failures,
+                &self.poll_paused_until,
+                &uin,
+                known_threads,
+                now_secs,
+            )
+            .await;
 
-            let mut temp_threads: Vec<Thread> = known_threads
-                .into_iter()
-                .map(|(id, name, is_group)| {
-                    let unread = stored_unreads.get(&id).cloned().unwrap_or_default();
-                    Thread {
-                        id,
-                        name,
-                        is_group,
-                        unread,
-                        ..Default::default()
-                    }
-                })
-                .collect();
-
-            let mut poll_err: Option<anyhow::Error> = None;
-            let mut saw_reset = false;
-            for _ in 0..3 {
-                let poll_res = {
-                    let mut ps = self.poll_state.lock().await;
-                    get_chat_from_polling(&s, &mut ps).await
-                };
-                match poll_res {
-                    Ok(batch) => {
-                        batch.merge_into(&mut temp_threads);
-                        batch.merge_read_points_into(&mut temp_threads);
-                        if batch.has_reset {
-                            saw_reset = true;
-                            crate::logger::log_error(
-                                "core::poll_once",
-                                "getChatFromPolling returned has_reset; running preview sync",
-                            );
-                        }
-                        for sync_ev in batch.sync_controls {
-                            self.handle_sync_control_event(&s, sync_ev).await;
-                        }
-                        if !batch.mute_events.is_empty() {
-                            self.emit(CoreEvent::MuteEventsReceived(batch.mute_events));
-                        }
-                        if !batch.more && !batch.has_reset {
-                            break;
-                        }
-                    }
-                    Err(e) => {
-                        poll_err = Some(e);
-                        break;
-                    }
-                }
-            }
-            if poll_err.is_none() && saw_reset {
-                if let Ok(preview_batch) = get_last_msgs(&s, &[]).await {
-                    preview_batch.merge_into(&mut temp_threads);
-                }
-            }
-
-            match poll_err {
-                Some(e) => {
-                    if SessionStatus::from_error(&e) == SessionStatus::Expired {
-                        self.poll_failures.store(0, Ordering::Relaxed);
-                        self.poll_paused_until.store(0, Ordering::Relaxed);
-                        self.handle_expired_session("Phiên đăng nhập (zpw_sek) đã hết hạn")
-                            .await;
-                    } else {
-                        // A bare `HTTP 400` from the long-poll edge is not an auth failure, so
-                        // treat it as transient: report it once and back off instead of
-                        // re-sending the same request every 1200ms.
-                        let failures = self.poll_failures.fetch_add(1, Ordering::Relaxed) + 1;
-                        crate::logger::log_error("core::poll_messages", &e.to_string());
-                        if failures == 1 {
-                            self.emit(CoreEvent::SessionUnreachable(e.to_string()));
-                        }
-                        if failures >= 3 {
-                            let backoff_secs = 5u64 << (failures.saturating_sub(3)).min(3);
-                            let pause_until = unix_now().max(0) as u64 + backoff_secs.min(60);
-                            self.poll_paused_until.store(pause_until, Ordering::Relaxed);
-                        }
-                    }
-                }
-                None => {
-                    self.poll_failures.store(0, Ordering::Relaxed);
-                    self.poll_paused_until.store(0, Ordering::Relaxed);
-                    temp_threads.retain(|t| !t.messages.is_empty() || t.unread.fresh);
-                    for t in temp_threads.iter_mut() {
-                        t.unread.observe_for_account(&t.messages, &uin);
-                    }
-                    let ps_snap = self.poll_state.lock().await.clone();
-                    let _ = self
-                        .store
-                        .persist_poll_batch_for(&uin, epoch, temp_threads.clone(), ps_snap)
+            match outcome {
+                PollTickOutcome::Paused => {}
+                PollTickOutcome::SessionExpired => {
+                    self.handle_expired_session("Phiên đăng nhập (zpw_sek) đã hết hạn")
                         .await;
-                    if !temp_threads.is_empty() {
-                        resolve_thread_names(&s, &mut temp_threads).await;
-                        self.dispatch_autoreplies(&s, &temp_threads).await;
-                        self.emit(CoreEvent::ThreadsUpdated(temp_threads));
+                }
+                PollTickOutcome::TransientError {
+                    message,
+                    first_failure,
+                } => {
+                    if first_failure {
+                        self.emit(CoreEvent::SessionUnreachable(message));
+                    }
+                }
+                PollTickOutcome::Updated {
+                    threads,
+                    mute_events,
+                    sync_controls,
+                } => {
+                    for sync_ev in sync_controls {
+                        self.handle_sync_control_event(&s, sync_ev).await;
+                    }
+                    if !mute_events.is_empty() {
+                        self.emit(CoreEvent::MuteEventsReceived(mute_events));
+                    }
+                    if !threads.is_empty() {
+                        self.dispatch_autoreplies(&s, &threads).await;
+                        self.emit(CoreEvent::ThreadsUpdated(threads));
                     }
                 }
             }
