@@ -9,8 +9,8 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::latest_mobile_temp_key;
 use super::v2_proto::{generate_sync_v2_ed25519_public_key, generate_sync_v2_keys};
+use super::SyncState;
 use crate::protocol::registry;
 use crate::protocol::session::Session;
 
@@ -18,8 +18,12 @@ use crate::protocol::session::Session;
 ///
 /// # Errors
 /// Returns an error if the session is unauthenticated or the outbound request fails.
-pub async fn request_phone_sync(s: &Session, public_key: &str) -> Result<ActionAck> {
-    let temp_key = latest_mobile_temp_key();
+pub async fn request_phone_sync(
+    s: &Session,
+    sync_state: &SyncState,
+    public_key: &str,
+) -> Result<ActionAck> {
+    let temp_key = sync_state.latest_mobile_temp_key();
     request_phone_sync_with_temp_key(s, public_key, &temp_key).await
 }
 
@@ -62,10 +66,14 @@ pub async fn request_phone_sync_with_temp_key(
 ///
 /// # Errors
 /// Returns an error if the session is unauthenticated.
-pub async fn request_phone_sync_v2(s: &Session, _public_key: &str) -> Result<ActionAck> {
+pub async fn request_phone_sync_v2(
+    s: &Session,
+    sync_state: &SyncState,
+    _public_key: &str,
+) -> Result<ActionAck> {
     require_login(s)?;
     let sync_id = crate::param_cipher::random_hex(32);
-    let temp_key = latest_mobile_temp_key();
+    let temp_key = sync_state.latest_mobile_temp_key();
     let (ik_pub, ek_pub) = match generate_sync_v2_keys() {
         Ok(k) => (k.ik_pub, k.ek_pub),
         Err(_) => (
@@ -73,18 +81,23 @@ pub async fn request_phone_sync_v2(s: &Session, _public_key: &str) -> Result<Act
             generate_sync_v2_ed25519_public_key(0xB2),
         ),
     };
-    let _ = crate::socket::send_mobile_wakeup(&sync_id);
+    let _ = crate::socket::send_mobile_wakeup(s, &sync_id);
     let sync_data =
         build_sync_v2_request_payload(&s.computer_name, &sync_id, &ek_pub, &ik_pub, &temp_key, 0);
-    let _sent_ws = crate::socket::send_sync_message_ws_request(&sync_data);
+    let _sent_ws = crate::socket::send_sync_message_ws_request(s, &sync_data);
     Ok(ActionAck::ok())
 }
 
 /// Request Phase 2 of Sync v2: ask phone to transmit message chunks for `sync_id` at `ussidx`.
-pub fn request_sync_v2_message_chunks(s: &Session, sync_id: &str, ussidx: u64) -> bool {
+pub fn request_sync_v2_message_chunks(
+    s: &Session,
+    sync_state: &SyncState,
+    sync_id: &str,
+    ussidx: u64,
+) -> bool {
     let ik_pub = generate_sync_v2_ed25519_public_key(0xA1);
     let ek_pub = generate_sync_v2_ed25519_public_key(0xB2);
-    let temp_key = latest_mobile_temp_key();
+    let temp_key = sync_state.latest_mobile_temp_key();
     let sync_data = build_sync_v2_request_payload(
         &s.computer_name,
         sync_id,
@@ -93,7 +106,7 @@ pub fn request_sync_v2_message_chunks(s: &Session, sync_id: &str, ussidx: u64) -
         &temp_key,
         ussidx,
     );
-    crate::socket::send_sync_message_ws_request(&sync_data)
+    crate::socket::send_sync_message_ws_request(s, &sync_data)
 }
 
 fn build_sync_v2_request_payload(

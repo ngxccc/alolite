@@ -41,49 +41,51 @@ pub use v2_proto::{
     generate_sync_v2_ed25519_public_key, generate_sync_v2_keys, parse_sync_chunk, ParsedProtoMsg,
     ParsedProtoPartition, SyncV2Keys,
 };
-pub use zdb4::{
-    clear_sync_keys, decrypt_and_unpack_zdb4_container, generate_sync_public_key, get_sync_keys,
-    get_sync_public_key,
-};
+pub use zdb4::decrypt_and_unpack_zdb4_container;
 
-/// Set by the GUI's "Dừng" button; checked between Cloud/Group history pages.
-pub static CANCEL: AtomicBool = AtomicBool::new(false);
-/// True while a Cloud/Group sync runs, so a second click doesn't start a parallel one.
-pub static RUNNING: AtomicBool = AtomicBool::new(false);
+/// Per-`CoreEngine` synchronization flags, mobile temp key, status note, and ephemeral RSA keys.
+#[derive(Default)]
+pub struct SyncState {
+    /// Set by the GUI's "Dừng" button; checked between Cloud/Group history pages.
+    pub cloud_cancel: AtomicBool,
+    /// True while a Cloud/Group sync runs, so a second click doesn't start a parallel one.
+    pub cloud_running: AtomicBool,
+    /// Set by the GUI's "Dừng đồng bộ điện thoại" button (#68).
+    pub phone_cancel: AtomicBool,
+    /// True while a phone message sync (`sync_phone_messages`) is active (#68).
+    pub phone_running: AtomicBool,
+    mobile_temp_key: Mutex<String>,
+    mobile_sync_status: Mutex<Option<String>>,
+    pub(crate) rsa_keys: Mutex<Option<(rsa::PrivateKey, String)>>,
+}
 
-/// Set by the GUI's "Dừng đồng bộ điện thoại" button (#68).
-pub static PHONE_SYNC_CANCEL: AtomicBool = AtomicBool::new(false);
-/// True while a phone message sync (`sync_phone_messages`) is active (#68).
-pub static PHONE_SYNC_RUNNING: AtomicBool = AtomicBool::new(false);
-
-static LATEST_MOBILE_TEMP_KEY: Mutex<String> = Mutex::new(String::new());
-static LAST_MOBILE_SYNC_STATUS: Mutex<Option<String>> = Mutex::new(None);
-
-/// Record a fresh `temp_key` received from a `transfer_after_login` control event.
-pub fn set_latest_mobile_temp_key(temp_key: &str) {
-    if let Ok(mut g) = LATEST_MOBILE_TEMP_KEY.lock() {
-        *g = temp_key.trim().to_string();
+impl SyncState {
+    /// Record a fresh `temp_key` received from a `transfer_after_login` control event.
+    pub fn set_latest_mobile_temp_key(&self, temp_key: &str) {
+        if let Ok(mut g) = self.mobile_temp_key.lock() {
+            *g = temp_key.trim().to_string();
+        }
     }
-}
 
-/// Return the most recent `temp_key` issued by the user's phone on login (if any).
-pub fn latest_mobile_temp_key() -> String {
-    LATEST_MOBILE_TEMP_KEY
-        .lock()
-        .map(|g| g.clone())
-        .unwrap_or_default()
-}
-
-/// Record the latest status returned by the user's phone (`WaitingConfirmOnPhone`, `MobileBusyRestoring`, etc.).
-pub fn set_last_mobile_sync_status(status: Option<String>) {
-    if let Ok(mut g) = LAST_MOBILE_SYNC_STATUS.lock() {
-        *g = status;
+    /// Return the most recent `temp_key` issued by the user's phone on login (if any).
+    pub fn latest_mobile_temp_key(&self) -> String {
+        self.mobile_temp_key
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
     }
-}
 
-/// Read the latest status returned by the user's phone during `sync_phone_messages`.
-pub fn last_mobile_sync_status() -> Option<String> {
-    LAST_MOBILE_SYNC_STATUS.lock().ok().and_then(|g| g.clone())
+    /// Record the latest status returned by the user's phone (`WaitingConfirmOnPhone`, `MobileBusyRestoring`, etc.).
+    pub fn set_last_mobile_sync_status(&self, status: Option<String>) {
+        if let Ok(mut g) = self.mobile_sync_status.lock() {
+            *g = status;
+        }
+    }
+
+    /// Read the latest status returned by the user's phone during `sync_phone_messages`.
+    pub fn last_mobile_sync_status(&self) -> Option<String> {
+        self.mobile_sync_status.lock().ok().and_then(|g| g.clone())
+    }
 }
 
 /// Return the oldest server message ID in `t` when it advances past `current`, skipping `out_*` echoes.

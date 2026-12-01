@@ -9,6 +9,7 @@
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
 
+use crate::protocol::messaging::attachments::FileDoneRegistry;
 use anyhow::Result;
 use reqwest::cookie::Jar;
 use reqwest::Client;
@@ -77,6 +78,8 @@ pub struct Session {
     pub qr_format_trust_device: bool,
     /// Previously authenticated UIDs on this device (`Le()` in `login-startup.js`).
     pub known_uids: Vec<String>,
+    pub file_done: FileDoneRegistry,
+    pub(crate) ws_outbound: Arc<StdMutex<Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>>>>,
 }
 
 impl Session {
@@ -108,6 +111,8 @@ impl Session {
             companion_link_id: None,
             qr_format_trust_device: false,
             known_uids: Vec::new(),
+            file_done: FileDoneRegistry::default(),
+            ws_outbound: Arc::new(StdMutex::new(None)),
         })
     }
 }

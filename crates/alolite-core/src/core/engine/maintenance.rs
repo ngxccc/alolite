@@ -17,7 +17,6 @@ use crate::core::stickers::{
     POPULAR_STICKERS,
 };
 use crate::protocol::messaging::Thread;
-use crate::protocol::sync::PHONE_SYNC_RUNNING;
 use crate::services::native_notifications::{request_if_user_action, status as notif_status};
 use crate::services::updater::{apply_github_release_update, fetch_github_latest_release};
 use crate::storage::MessageStore;
@@ -150,7 +149,7 @@ impl CoreEngine {
         );
 
         let saved_accounts = crate::services::account_manager::list_saved_accounts(&uin);
-        let db_path = self.resolve_db_path_for_uin(&uin);
+        let db_path = self.store.db_path_for_uin(&uin);
         let popular_stickers = POPULAR_STICKERS.iter().map(|p| p.to_item()).collect();
         let onion_stickers = ONION_STICKERS.iter().map(|p| p.to_item()).collect();
         let mut pinned_packs = Vec::new();
@@ -196,8 +195,8 @@ impl CoreEngine {
             pinned_packs,
             app_logo_data_url: embedded_app_logo_data_url(),
             active_db_path: db_path,
-            sync_running: crate::protocol::sync::RUNNING.load(Ordering::Relaxed),
-            phone_sync_running: PHONE_SYNC_RUNNING.load(Ordering::Relaxed),
+            sync_running: self.sync_state.cloud_running.load(Ordering::Relaxed),
+            phone_sync_running: self.sync_state.phone_running.load(Ordering::Relaxed),
             inline_video_supported,
             inline_video_reason,
         }
@@ -219,14 +218,12 @@ impl CoreEngine {
         if !src_path.exists() {
             return Err(format!("Đường dẫn không tồn tại: {}", src_path.display()));
         }
-        let db_path = self.active_db_path().await;
         let src_display = src_path.display().to_string();
-        let report = tokio::task::spawn_blocking(move || {
-            crate::storage::import_history_from_path(&src_path, &db_path)
-        })
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
+        let report = self
+            .store
+            .import_history_from_path(src_path)
+            .await
+            .map_err(|e| e.to_string())?;
 
         let threads = self.list_threads(MessageStore::PRELOAD_MSGS).await;
         self.emit(CoreEvent::ThreadsUpdated(threads));

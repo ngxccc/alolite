@@ -1,0 +1,506 @@
+//! Epoch-guarded persistence handle encapsulating `MessageStore::open`, `spawn_blocking` (`INV-3`),
+//! and `threads_cache.json` updates for `CoreEngine`.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex as StdMutex};
+
+use crate::protocol::messaging::polling::PollState;
+use crate::protocol::messaging::unread::UnreadState;
+use crate::protocol::messaging::{ChatMessage, Thread};
+use crate::storage::{
+    db_path_for_account, import_history_from_path as storage_import_history,
+    load_history_into_threads, load_poll_state_for_account, load_threads_cache,
+    persist_account_threads_with_poll_state, persist_resolved_thread_names,
+    persist_threads as storage_persist_threads, persist_threads_with_poll_state,
+    save_threads_cache, thread_cache::merge_threads_into_cache,
+    thread_cache::update_cached_thread_unread, ImportReport, MessageStore, StoredMessage,
+};
+
+#[derive(Debug)]
+struct StoreLocation {
+    explicit_path: Option<String>,
+    active_uin: String,
+    epoch: u64,
+}
+
+/// Error returned by epoch-guarded [`StoreHandle`] persistence operations.
+#[derive(Debug)]
+pub enum StoreError {
+    /// Active account or wipe epoch changed before the blocking SQLite task completed.
+    StaleEpoch,
+    /// Underlying SQLite or `spawn_blocking` failure.
+    Storage(anyhow::Error),
+}
+
+impl std::fmt::Display for StoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::StaleEpoch => f.write_str("store epoch changed before persistence completed"),
+            Self::Storage(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for StoreError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::StaleEpoch => None,
+            Self::Storage(e) => Some(e.as_ref()),
+        }
+    }
+}
+
+impl From<anyhow::Error> for StoreError {
+    fn from(err: anyhow::Error) -> Self {
+        Self::Storage(err)
+    }
+}
+
+/// Thread-safe handle to the active account's SQLite `Store` and `threads_cache.json`.
+///
+/// Every blocking SQLite operation executes on `tokio::task::spawn_blocking` (`INV-3`) and
+/// validates the `StoreHandle` epoch on write so account switches or local wipes cannot leak
+/// in-flight writes across accounts.
+#[derive(Clone)]
+pub struct StoreHandle {
+    inner: Arc<StdMutex<StoreLocation>>,
+}
+
+impl StoreHandle {
+    pub fn new(explicit_path: Option<String>, active_uin: impl Into<String>) -> Self {
+        Self {
+            inner: Arc::new(StdMutex::new(StoreLocation {
+                explicit_path,
+                active_uin: active_uin.into(),
+                epoch: 0,
+            })),
+        }
+    }
+
+    pub fn db_path_for_uin(&self, uin: &str) -> String {
+        let g = self.inner.lock().expect("store location lock");
+        if let Some(p) = &g.explicit_path {
+            p.clone()
+        } else {
+            db_path_for_account(uin)
+        }
+    }
+
+    pub fn active_db_path(&self) -> String {
+        let g = self.inner.lock().expect("store location lock");
+        if let Some(p) = &g.explicit_path {
+            p.clone()
+        } else {
+            db_path_for_account(&g.active_uin)
+        }
+    }
+
+    pub fn snapshot_epoch(&self) -> (String, u64) {
+        let g = self.inner.lock().expect("store location lock");
+        let path = if let Some(p) = &g.explicit_path {
+            p.clone()
+        } else {
+            db_path_for_account(&g.active_uin)
+        };
+        (path, g.epoch)
+    }
+
+    pub fn current_epoch(&self) -> u64 {
+        self.inner.lock().expect("store location lock").epoch
+    }
+
+    /// Update the active account UIN and increment `epoch`, invalidating in-flight writes.
+    pub fn switch_account(&self, new_uin: impl Into<String>) -> u64 {
+        let mut g = self.inner.lock().expect("store location lock");
+        g.active_uin = new_uin.into();
+        g.epoch = g.epoch.wrapping_add(1);
+        g.epoch
+    }
+
+    /// Increment `epoch` without changing `active_uin` (used during `wipe_local_data` / logout).
+    pub fn bump_epoch(&self) -> u64 {
+        let mut g = self.inner.lock().expect("store location lock");
+        g.epoch = g.epoch.wrapping_add(1);
+        g.epoch
+    }
+
+    pub async fn thread_count_for(&self, uin: &str) -> usize {
+        let db_path = self.db_path_for_uin(uin);
+        tokio::task::spawn_blocking(move || {
+            MessageStore::open(&db_path)
+                .and_then(|st| st.all_threads())
+                .map(|v| v.len())
+                .unwrap_or(0)
+        })
+        .await
+        .unwrap_or(0)
+    }
+
+    pub async fn list_threads(&self, preload_msgs: usize) -> Vec<Thread> {
+        let db_path = self.active_db_path();
+        tokio::task::spawn_blocking(move || {
+            let mut threads = load_threads_cache();
+            load_history_into_threads(&db_path, &mut threads, preload_msgs);
+            threads
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    pub async fn hydrate_account_threads(
+        &self,
+        uin: &str,
+        preload_msgs: usize,
+    ) -> (Vec<Thread>, Option<PollState>) {
+        let db_path = self.db_path_for_uin(uin);
+        let uin_ps = uin.to_string();
+        tokio::task::spawn_blocking(move || {
+            let mut threads = load_threads_cache();
+            if let Ok(store) = MessageStore::open(&db_path) {
+                let _ = store.hydrate_threads(&mut threads, preload_msgs);
+            }
+            let ps = load_poll_state_for_account(&uin_ps);
+            (threads, ps)
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    pub async fn persist_threads(&self, threads_snapshot: Vec<Thread>) {
+        let (db_path, epoch) = self.snapshot_epoch();
+        let handle = self.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if handle.current_epoch() != epoch {
+                return;
+            }
+            if let Ok(mut store) = MessageStore::open(&db_path) {
+                let _ = storage_persist_threads(&mut store, &threads_snapshot);
+            }
+            save_threads_cache(&threads_snapshot);
+        })
+        .await;
+    }
+
+    pub async fn mark_thread_unread(&self, thread_id: &str, unread: bool) {
+        let (db_path, epoch) = self.snapshot_epoch();
+        let tid = thread_id.to_string();
+        let handle = self.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if handle.current_epoch() != epoch {
+                return;
+            }
+            if let Ok(mut store) = MessageStore::open(&db_path) {
+                let _ = store.set_thread_marked_unread(&tid, unread);
+            }
+            update_cached_thread_unread(&tid, None, Some(unread));
+        })
+        .await;
+    }
+
+    pub async fn load_thread_unreads_for(&self, uin: &str) -> HashMap<String, UnreadState> {
+        let db_path = self.db_path_for_uin(uin);
+        tokio::task::spawn_blocking(move || {
+            MessageStore::open(&db_path)
+                .and_then(|st| st.load_thread_unreads())
+                .unwrap_or_default()
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    pub async fn persist_poll_batch_for(
+        &self,
+        uin: &str,
+        expected_epoch: u64,
+        threads_persist: Vec<Thread>,
+        ps_snap: PollState,
+    ) -> Result<(), StoreError> {
+        if self.current_epoch() != expected_epoch {
+            return Err(StoreError::StaleEpoch);
+        }
+        let db_path = self.db_path_for_uin(uin);
+        let handle = self.clone();
+        tokio::task::spawn_blocking(move || {
+            if handle.current_epoch() != expected_epoch {
+                return Err(StoreError::StaleEpoch);
+            }
+            if let Ok(mut store) = MessageStore::open(&db_path) {
+                let _ =
+                    persist_threads_with_poll_state(&mut store, &threads_persist, Some(&ps_snap));
+            }
+            merge_threads_into_cache(&threads_persist);
+            Ok(())
+        })
+        .await
+        .map_err(|e| StoreError::Storage(anyhow::anyhow!("spawn_blocking join failed: {e}")))?
+    }
+
+    pub async fn persist_refresh_for(
+        &self,
+        uin: &str,
+        expected_epoch: u64,
+        threads_persist: Vec<Thread>,
+        ps_snap: Option<PollState>,
+    ) -> Result<(), StoreError> {
+        if self.current_epoch() != expected_epoch {
+            return Err(StoreError::StaleEpoch);
+        }
+        let handle = self.clone();
+        let uin_owned = uin.to_string();
+        tokio::task::spawn_blocking(move || {
+            if handle.current_epoch() != expected_epoch {
+                return Err(StoreError::StaleEpoch);
+            }
+            persist_account_threads_with_poll_state(&uin_owned, &threads_persist, ps_snap.as_ref());
+            Ok(())
+        })
+        .await
+        .map_err(|e| StoreError::Storage(anyhow::anyhow!("spawn_blocking join failed: {e}")))?
+    }
+
+    pub async fn persist_resolved_names_for(&self, uin: &str, threads: Vec<Thread>) {
+        let db_path = self.db_path_for_uin(uin);
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = persist_resolved_thread_names(&db_path, &threads);
+            save_threads_cache(&threads);
+        })
+        .await;
+    }
+
+    pub async fn preload_account_history_for(
+        &self,
+        uin: &str,
+        threads: &mut Vec<Thread>,
+        limit: usize,
+    ) {
+        let db_path = self.db_path_for_uin(uin);
+        let mut moved = std::mem::take(threads);
+        let res = tokio::task::spawn_blocking(move || {
+            load_history_into_threads(&db_path, &mut moved, limit);
+            moved
+        })
+        .await;
+        if let Ok(hydrated) = res {
+            *threads = hydrated;
+        }
+    }
+
+    pub async fn load_poll_state_for(&self, uin: &str) -> Option<PollState> {
+        let uin_owned = uin.to_string();
+        tokio::task::spawn_blocking(move || load_poll_state_for_account(&uin_owned))
+            .await
+            .ok()
+            .flatten()
+    }
+
+    pub async fn load_group_history_for(
+        &self,
+        uin: &str,
+        group_id: &str,
+        is_group: bool,
+        limit: usize,
+    ) -> Option<Thread> {
+        let db_path = self.db_path_for_uin(uin);
+        let gid_clone = group_id.to_string();
+        tokio::task::spawn_blocking(move || {
+            let mut t_list = vec![Thread {
+                id: gid_clone.clone(),
+                is_group,
+                ..Default::default()
+            }];
+            load_history_into_threads(&db_path, &mut t_list, limit);
+            t_list.into_iter().find(|x| x.id == gid_clone)
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    pub async fn persist_single_thread_for(&self, uin: &str, t_save: Thread) {
+        let db_path = self.db_path_for_uin(uin);
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Ok(mut store) = MessageStore::open(&db_path) {
+                let _ = storage_persist_threads(&mut store, std::slice::from_ref(&t_save));
+            }
+        })
+        .await;
+    }
+
+    pub async fn messages_for(
+        &self,
+        thread_id: &str,
+        limit: usize,
+    ) -> anyhow::Result<Vec<StoredMessage>> {
+        let db_path = self.active_db_path();
+        let tid = thread_id.to_string();
+        tokio::task::spawn_blocking(move || MessageStore::open(&db_path)?.messages_for(&tid, limit))
+            .await?
+    }
+
+    pub async fn search_messages(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> anyhow::Result<Vec<StoredMessage>> {
+        let db_path = self.active_db_path();
+        let q = query.to_string();
+        tokio::task::spawn_blocking(move || {
+            MessageStore::open(&db_path)?.search_messages(&q, limit)
+        })
+        .await?
+    }
+
+    pub async fn record_reaction(&self, thread_id: &str, msg_id: &str, reaction: &str) {
+        let (db_path, epoch) = self.snapshot_epoch();
+        let tid = thread_id.to_string();
+        let mid = msg_id.to_string();
+        let react_val = reaction.to_string();
+        let handle = self.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if handle.current_epoch() != epoch {
+                return;
+            }
+            if let Ok(mut store) = MessageStore::open(&db_path) {
+                if let Ok(msgs) = store.messages_for(&tid, 200) {
+                    for mut m in msgs {
+                        if m.msg_id == mid {
+                            let mut raw: serde_json::Value = serde_json::from_str(&m.raw_json)
+                                .unwrap_or_else(|_| serde_json::json!({}));
+                            raw["reactions"] = serde_json::json!([react_val]);
+                            m.raw_json = raw.to_string();
+                            let _ = store.upsert_message(&m);
+                            break;
+                        }
+                    }
+                }
+            }
+        })
+        .await;
+    }
+
+    pub async fn delete_message(&self, thread_id: &str, msg_id: &str, ts: i64) {
+        let (db_path, epoch) = self.snapshot_epoch();
+        let tid = thread_id.to_string();
+        let mid = msg_id.to_string();
+        let handle = self.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if handle.current_epoch() != epoch {
+                return;
+            }
+            if let Ok(mut store) = MessageStore::open(&db_path) {
+                let _ = store.delete_message(&tid, &mid, ts);
+            }
+        })
+        .await;
+    }
+
+    pub async fn mark_thread_seen(&self, thread_id: &str, last_msg_id: &str) {
+        let (db_path, epoch) = self.snapshot_epoch();
+        let tid = thread_id.to_string();
+        let mid = last_msg_id.to_string();
+        let handle = self.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if handle.current_epoch() != epoch {
+                return;
+            }
+            if let Ok(mut store) = MessageStore::open(&db_path) {
+                let _ = store.mark_thread_seen(&tid, &mid);
+            }
+            update_cached_thread_unread(&tid, Some(&mid), Some(false));
+        })
+        .await;
+    }
+
+    pub async fn persist_call_history(&self, thread_id: &str, msg: &ChatMessage) {
+        let (db_path, epoch) = self.snapshot_epoch();
+        let mut sm = StoredMessage::from(msg);
+        sm.thread_id = thread_id.to_string();
+        let handle = self.clone();
+        if let Err(err) = tokio::task::spawn_blocking(move || {
+            if handle.current_epoch() != epoch {
+                return;
+            }
+            match MessageStore::open(&db_path) {
+                Ok(mut store) => {
+                    if let Err(err) = store.upsert_message(&sm) {
+                        crate::logger::log_error("core::call_history_persist", &err.to_string());
+                    }
+                }
+                Err(err) => {
+                    crate::logger::log_error(
+                        "core::call_history_persist",
+                        &format!("MessageStore::open failed: {err}"),
+                    );
+                }
+            }
+        })
+        .await
+        {
+            crate::logger::log_error(
+                "core::call_history_persist",
+                &format!("spawn_blocking join failed: {err}"),
+            );
+        }
+    }
+
+    pub async fn import_history_from_path(
+        &self,
+        src_path: PathBuf,
+    ) -> anyhow::Result<ImportReport> {
+        let db_path = self.active_db_path();
+        tokio::task::spawn_blocking(move || storage_import_history(&src_path, &db_path)).await?
+    }
+
+    pub async fn wipe_local_data(&self) {
+        self.bump_epoch();
+        let db_path = self.active_db_path();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = std::fs::remove_file(&db_path);
+            let _ = std::fs::remove_file(format!("{db_path}-wal"));
+            let _ = std::fs::remove_file(format!("{db_path}-shm"));
+            save_threads_cache(&[]);
+        })
+        .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn persist_poll_batch_rejects_stale_epoch_after_account_switch() {
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let db_file = std::env::temp_dir().join(format!("alolite_store_handle_{ts}.db"));
+        let db_str = db_file.to_string_lossy().to_string();
+
+        let store = StoreHandle::new(Some(db_str.clone()), "uin_a");
+        let stale_epoch = store.current_epoch();
+        let new_epoch = store.switch_account("uin_b");
+        assert_ne!(stale_epoch, new_epoch);
+
+        let res = store
+            .persist_poll_batch_for(
+                "uin_a",
+                stale_epoch,
+                vec![Thread {
+                    id: "t1".into(),
+                    name: "Alice".into(),
+                    ..Default::default()
+                }],
+                PollState::default(),
+            )
+            .await;
+
+        assert!(matches!(res, Err(StoreError::StaleEpoch))); // (INV-3)
+        assert_eq!(store.thread_count_for("uin_b").await, 0); // (INV-3)
+
+        let _ = std::fs::remove_file(&db_file);
+        let _ = std::fs::remove_file(format!("{db_str}-wal"));
+        let _ = std::fs::remove_file(format!("{db_str}-shm"));
+    }
+}

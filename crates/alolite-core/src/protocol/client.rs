@@ -327,7 +327,7 @@ impl ZaloClient {
     /// Request mobile message history sync via wake-up protocol.
     pub async fn request_phone_sync(&self, public_key: &str) -> Result<ActionAck> {
         let s = self.session.lock().await.clone();
-        crate::protocol::sync::request_phone_sync(&s, public_key).await
+        crate::protocol::sync::request_phone_sync_with_temp_key(&s, public_key, "").await
     }
 
     /// Clear pending sync state on mobile device.

@@ -14,7 +14,8 @@ use super::events::{CoreEvent, CoreEventSink, NoopEventSink};
 use crate::protocol::messaging::polling::PollState;
 use crate::protocol::messaging::Thread;
 use crate::protocol::session::Session;
-use crate::storage::{db_path_for_account, MessageStore};
+use crate::protocol::sync::SyncState;
+use store_handle::StoreHandle;
 
 mod auth;
 mod background;
@@ -23,6 +24,7 @@ mod maintenance;
 mod media;
 mod messaging;
 mod social;
+mod store_handle;
 mod threads;
 
 pub use call::{CallManager, CallSnapshot};
@@ -46,7 +48,7 @@ pub struct CoreEngine {
     pub(super) session: Arc<Mutex<Session>>,
     pub(super) poll_state: Arc<Mutex<PollState>>,
     pub(super) known_threads: Arc<StdMutex<Vec<(String, String, bool)>>>,
-    pub(super) explicit_db_path: Option<String>,
+    pub(super) store: StoreHandle,
     pub(super) sink: Arc<dyn CoreEventSink>,
     pub(super) is_polling: Arc<AtomicBool>,
     pub(super) poll_failures: Arc<AtomicU32>,
@@ -61,16 +63,23 @@ pub struct CoreEngine {
     pub(super) current_qr_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Coordinates the single 1-1 ZRTC call outside `CoreEngine::session` mutex (`INV-9`).
     pub(super) call_manager: Arc<CallManager>,
+    /// Per-engine synchronization flags, temp key, status note, and ephemeral RSA keys.
+    pub(super) sync_state: Arc<SyncState>,
 }
 
 impl CoreEngine {
     /// Create a UI-agnostic engine resolving per-account SQLite paths dynamically (`accounts/<uin>_history.db`).
     pub fn new(session: Session, sink: Arc<dyn CoreEventSink>) -> Arc<Self> {
+        let uin = session
+            .login
+            .as_ref()
+            .map(|l| l.uin.clone())
+            .unwrap_or_default();
         Arc::new(Self {
             session: Arc::new(Mutex::new(session)),
             poll_state: Arc::new(Mutex::new(PollState::default())),
             known_threads: Arc::new(StdMutex::new(Vec::new())),
-            explicit_db_path: None,
+            store: StoreHandle::new(None, uin),
             sink,
             is_polling: Arc::new(AtomicBool::new(false)),
             poll_failures: Arc::new(AtomicU32::new(0)),
@@ -79,6 +88,7 @@ impl CoreEngine {
             login_in_flight: Arc::new(AtomicBool::new(false)),
             current_qr_task: Mutex::new(None),
             call_manager: Arc::new(CallManager::new()),
+            sync_state: Arc::new(SyncState::default()),
         })
     }
 
@@ -107,11 +117,16 @@ impl CoreEngine {
         media_watchdog_timeout: Duration,
         echo_probe_timeout: Duration,
     ) -> Arc<Self> {
+        let uin = session
+            .login
+            .as_ref()
+            .map(|l| l.uin.clone())
+            .unwrap_or_default();
         Arc::new(Self {
             session: Arc::new(Mutex::new(session)),
             poll_state: Arc::new(Mutex::new(PollState::default())),
             known_threads: Arc::new(StdMutex::new(Vec::new())),
-            explicit_db_path: Some(db_path.into()),
+            store: StoreHandle::new(Some(db_path.into()), uin),
             sink,
             is_polling: Arc::new(AtomicBool::new(false)),
             poll_failures: Arc::new(AtomicU32::new(0)),
@@ -124,6 +139,7 @@ impl CoreEngine {
                 media_watchdog_timeout,
                 echo_probe_timeout,
             )),
+            sync_state: Arc::new(SyncState::default()),
         })
     }
 
@@ -149,25 +165,6 @@ impl CoreEngine {
 
     pub(super) fn set_session_verified(&self, verified: bool) {
         self.session_verified.store(verified, Ordering::Relaxed);
-    }
-
-    /// Resolve the active SQLite path (explicit override or `accounts/<uin>_history.db`).
-    pub async fn active_db_path(&self) -> String {
-        if let Some(p) = &self.explicit_db_path {
-            return p.clone();
-        }
-        let s = self.session.lock().await;
-        let uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or_default();
-        db_path_for_account(uin)
-    }
-
-    /// Synchronous DB path lookup for places using an already-captured `uin`.
-    pub fn resolve_db_path_for_uin(&self, uin: &str) -> String {
-        if let Some(p) = &self.explicit_db_path {
-            p.clone()
-        } else {
-            db_path_for_account(uin)
-        }
     }
 
     /// Publish the current known `(id, name, is_group)` threads to background polling.
@@ -197,15 +194,7 @@ impl CoreEngine {
                 .unwrap_or_default();
             (logged, uin, dname)
         };
-        let db_path = self.resolve_db_path_for_uin(&uin);
-        let thread_count = tokio::task::spawn_blocking(move || {
-            MessageStore::open(&db_path)
-                .and_then(|st| st.all_threads())
-                .map(|v| v.len())
-                .unwrap_or(0)
-        })
-        .await
-        .unwrap_or(0);
+        let thread_count = self.store.thread_count_for(&uin).await;
 
         CoreStatus {
             app: "alolite",

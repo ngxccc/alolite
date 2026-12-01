@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -23,15 +23,17 @@ const FILE_DONE_TIMEOUT: Duration = Duration::from_secs(90);
 const FILE_DONE_EARLY_TTL: Duration = Duration::from_secs(120);
 
 #[derive(Default)]
-struct FileDoneRegistry {
+struct FileDoneInner {
     waiters: HashMap<String, oneshot::Sender<String>>,
     early: HashMap<String, (String, Instant)>,
+    listener_active: AtomicBool,
 }
 
-static FILE_DONE_REGISTRY: LazyLock<Mutex<FileDoneRegistry>> =
-    LazyLock::new(|| Mutex::new(FileDoneRegistry::default()));
-
-static FILE_DONE_LISTENER_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Per-`Session` async waiter registry for `file_done` control events.
+#[derive(Clone, Default)]
+pub struct FileDoneRegistry {
+    inner: Arc<Mutex<FileDoneInner>>,
+}
 
 /// Format a byte count into a human-readable size string (e.g. `"1.4 MB"`, `"320 KB"`).
 pub fn format_file_size(bytes: u64) -> String {
@@ -533,54 +535,70 @@ pub fn extract_file_done_controls(data_node: &Value) -> Vec<(String, String)> {
     out
 }
 
-/// Resolve pending async file uploads from a decrypted control payload (`cmd 601` or `lp_control`).
-pub fn dispatch_file_done_controls(data_node: &Value) {
-    FILE_DONE_LISTENER_ACTIVE.store(true, Ordering::Relaxed);
-    let events = extract_file_done_controls(data_node);
-    if events.is_empty() {
-        return;
-    }
-    let Ok(mut reg) = FILE_DONE_REGISTRY.lock() else {
-        crate::logger::log_error("attachments::file_done", "registry mutex poisoned");
-        return;
-    };
-    reg.early
-        .retain(|_, (_, at)| at.elapsed() < FILE_DONE_EARLY_TTL);
-    for (file_id, url) in events {
-        match reg.waiters.remove(&file_id) {
-            Some(tx) => {
-                let _ = tx.send(url);
-            }
-            None => {
-                reg.early.insert(file_id, (url, Instant::now()));
+impl FileDoneRegistry {
+    /// Resolve pending async file uploads from a decrypted control payload (`cmd 601` or `lp_control`).
+    pub fn dispatch_controls(&self, data_node: &Value) {
+        let events = extract_file_done_controls(data_node);
+        let Ok(mut reg) = self.inner.lock() else {
+            crate::logger::log_error("attachments::file_done", "registry mutex poisoned");
+            return;
+        };
+        reg.listener_active.store(true, Ordering::Relaxed);
+        if events.is_empty() {
+            return;
+        }
+        reg.early
+            .retain(|_, (_, at)| at.elapsed() < FILE_DONE_EARLY_TTL);
+        for (file_id, url) in events {
+            match reg.waiters.remove(&file_id) {
+                Some(tx) => {
+                    let _ = tx.send(url);
+                }
+                None => {
+                    reg.early.insert(file_id, (url, Instant::now()));
+                }
             }
         }
     }
+
+    /// Return whether the WebSocket/control listener has processed at least one control batch.
+    pub fn is_listener_active(&self) -> bool {
+        self.inner
+            .lock()
+            .map(|g| g.listener_active.load(Ordering::Relaxed))
+            .unwrap_or(false)
+    }
+
+    fn register_waiter(&self, file_id: &str) -> oneshot::Receiver<String> {
+        let (tx, rx) = oneshot::channel();
+        match self.inner.lock() {
+            Ok(mut reg) => match reg.early.remove(file_id) {
+                Some((url, _)) => {
+                    let _ = tx.send(url);
+                }
+                None => {
+                    reg.waiters.insert(file_id.to_string(), tx);
+                }
+            },
+            Err(_) => crate::logger::log_error("attachments::file_done", "registry mutex poisoned"),
+        }
+        rx
+    }
+
+    /// Wait up to `timeout` for a `file_done` control event matching `file_id`.
+    pub async fn wait_for(&self, file_id: &str, timeout: Duration) -> Option<String> {
+        let rx = self.register_waiter(file_id);
+        let res = tokio::time::timeout(timeout, rx).await;
+        if let Ok(mut reg) = self.inner.lock() {
+            reg.waiters.remove(file_id);
+        }
+        res.ok().and_then(Result::ok)
+    }
 }
 
-fn register_file_done_waiter(file_id: &str) -> oneshot::Receiver<String> {
-    let (tx, rx) = oneshot::channel();
-    match FILE_DONE_REGISTRY.lock() {
-        Ok(mut reg) => match reg.early.remove(file_id) {
-            Some((url, _)) => {
-                let _ = tx.send(url);
-            }
-            None => {
-                reg.waiters.insert(file_id.to_string(), tx);
-            }
-        },
-        Err(_) => crate::logger::log_error("attachments::file_done", "registry mutex poisoned"),
-    }
-    rx
-}
-
-async fn wait_for_file_done(file_id: &str, timeout: Duration) -> Option<String> {
-    let rx = register_file_done_waiter(file_id);
-    let res = tokio::time::timeout(timeout, rx).await;
-    if let Ok(mut reg) = FILE_DONE_REGISTRY.lock() {
-        reg.waiters.remove(file_id);
-    }
-    res.ok().and_then(Result::ok)
+/// Resolve pending async file uploads from a decrypted control payload (`cmd 601` or `lp_control`).
+pub fn dispatch_file_done_controls(s: &Session, data_node: &Value) {
+    s.file_done.dispatch_controls(data_node);
 }
 
 /// Upload and send a photo, video, or general file attachment to a 1-1 or group conversation.
@@ -855,9 +873,9 @@ pub async fn send_attachment(
     let upload = UploadChunkWireData::from_value(last_up_dec.get("data").unwrap_or(&last_up_dec));
     let file_id = upload.file_id();
     let mut file_url = upload.file_url();
-    if file_url.is_empty() && FILE_DONE_LISTENER_ACTIVE.load(Ordering::Relaxed) {
+    if file_url.is_empty() && s.file_done.is_listener_active() {
         if let Some(fid) = file_id.as_deref() {
-            match wait_for_file_done(fid, FILE_DONE_TIMEOUT).await {
+            match s.file_done.wait_for(fid, FILE_DONE_TIMEOUT).await {
                 Some(url) => file_url = url,
                 None => crate::logger::log_error(
                     "attachments::send_attachment",
@@ -1012,28 +1030,34 @@ mod tests {
 
     #[tokio::test]
     async fn file_done_resolves_waiters_registered_before_and_after_the_event() {
+        let reg = FileDoneRegistry::default();
         let ev = |id: &str, url: &str| json!({ "controls": [{ "content": { "act_type": "file_done", "fileId": id, "data": { "url": url } } }] });
 
-        let waiter = tokio::spawn(async {
-            wait_for_file_done("test_fd_after", Duration::from_secs(5)).await
+        let reg_wait = reg.clone();
+        let waiter = tokio::spawn(async move {
+            reg_wait
+                .wait_for("test_fd_after", Duration::from_secs(5))
+                .await
         });
         tokio::time::sleep(Duration::from_millis(50)).await;
-        dispatch_file_done_controls(&ev("test_fd_after", "https://f/after"));
+        reg.dispatch_controls(&ev("test_fd_after", "https://f/after"));
         assert_eq!(waiter.await.unwrap().as_deref(), Some("https://f/after"));
 
-        dispatch_file_done_controls(&ev("test_fd_early", "https://f/early"));
+        reg.dispatch_controls(&ev("test_fd_early", "https://f/early"));
         assert_eq!(
-            wait_for_file_done("test_fd_early", Duration::from_secs(5))
+            reg.wait_for("test_fd_early", Duration::from_secs(5))
                 .await
                 .as_deref(),
             Some("https://f/early")
         );
 
         assert_eq!(
-            wait_for_file_done("test_fd_none", Duration::from_millis(20)).await,
+            reg.wait_for("test_fd_none", Duration::from_millis(20))
+                .await,
             None
         );
-        assert!(!FILE_DONE_REGISTRY
+        assert!(!reg
+            .inner
             .lock()
             .unwrap()
             .waiters

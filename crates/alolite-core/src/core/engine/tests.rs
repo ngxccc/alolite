@@ -65,20 +65,15 @@ async fn sync_phone_messages_emits_finished_error_when_already_running() {
         }
     }
 
-    struct ResetGuard;
-    impl Drop for ResetGuard {
-        fn drop(&mut self) {
-            crate::protocol::sync::PHONE_SYNC_RUNNING.store(false, Ordering::SeqCst);
-        }
-    }
-
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(false, false, false).unwrap();
     let engine = CoreEngine::with_db_path(session, ":memory:", sink);
 
-    crate::protocol::sync::PHONE_SYNC_RUNNING.store(true, Ordering::SeqCst);
-    let _guard = ResetGuard;
+    engine
+        .sync_state
+        .phone_running
+        .store(true, Ordering::SeqCst);
 
     engine.sync_phone_messages(Vec::new(), false).await;
     assert!(events.lock().unwrap().is_empty());

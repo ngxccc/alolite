@@ -38,7 +38,6 @@ use crate::services::call_media::{
     normalize_device_id, NetEq, NetEqConfig, NullOpusDecoder, NullOpusEncoder, OpusDecoderBackend,
     OpusEncoderBackend, FRAME_SAMPLES,
 };
-use crate::storage::{MessageStore, StoredMessage};
 
 /// Default ring timeout before unanswered incoming/outgoing calls auto-cancel (`60 s`).
 pub const DEFAULT_RING_TIMEOUT: Duration = Duration::from_secs(60);
@@ -1247,29 +1246,7 @@ impl CoreEngine {
     }
 
     async fn persist_call_history_message(&self, thread_id: &str, msg: &ChatMessage) {
-        let db_path = self.active_db_path().await;
-        let mut sm = StoredMessage::from(msg);
-        sm.thread_id = thread_id.to_string();
-        if let Err(err) = tokio::task::spawn_blocking(move || match MessageStore::open(&db_path) {
-            Ok(mut store) => {
-                if let Err(err) = store.upsert_message(&sm) {
-                    crate::logger::log_error("core::call_history_persist", &err.to_string());
-                }
-            }
-            Err(err) => {
-                crate::logger::log_error(
-                    "core::call_history_persist",
-                    &format!("MessageStore::open failed: {err}"),
-                );
-            }
-        })
-        .await
-        {
-            crate::logger::log_error(
-                "core::call_history_persist",
-                &format!("spawn_blocking join failed: {err}"),
-            );
-        }
+        self.store.persist_call_history(thread_id, msg).await;
     }
 
     async fn dispatch_outbound_signal(&self, s_snap: &Session, sig: CallSignalCode) {

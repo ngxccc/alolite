@@ -20,13 +20,14 @@ use crate::services::account_manager::{
     switch_to_account, AccountProfile,
 };
 use crate::storage::{
-    load_history_into_threads, load_poll_state_for_account, load_threads_cache,
-    persist_account_threads_with_poll_state, preload_account_history, MessageStore,
+    load_threads_cache, persist_account_threads_with_poll_state, preload_account_history,
+    MessageStore,
 };
 
 impl CoreEngine {
     pub(super) async fn handle_expired_session(self: &Arc<Self>, message: &str) {
         self.set_session_verified(false);
+        self.store.switch_account("");
         {
             let mut sl = self.session.lock().await;
             sl.mark_expired();
@@ -224,6 +225,7 @@ impl CoreEngine {
             return;
         }
         let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
+        self.store.switch_account(&uin);
         self.set_session_verified(true);
         let _ = save_current_account_snapshot(&uin);
         let name = s
@@ -252,15 +254,10 @@ impl CoreEngine {
             merge_thread_headers(&mut list, groups, true);
         }
 
-        let db_path = self.resolve_db_path_for_uin(&uin);
-        let uin_for_ps = uin.clone();
-        let (mut list, persisted_ps) = tokio::task::spawn_blocking(move || {
-            load_history_into_threads(&db_path, &mut list, MessageStore::PRELOAD_MSGS);
-            let ps = load_poll_state_for_account(&uin_for_ps);
-            (list, ps)
-        })
-        .await
-        .unwrap_or_default();
+        self.store
+            .preload_account_history_for(&uin, &mut list, MessageStore::PRELOAD_MSGS)
+            .await;
+        let persisted_ps = self.store.load_poll_state_for(&uin).await;
 
         {
             let mut ps = self.poll_state.lock().await;
@@ -298,6 +295,7 @@ impl CoreEngine {
 
     pub async fn logout(&self) {
         self.set_session_verified(false);
+        self.store.switch_account("");
         let cur_uin = {
             let s = self.session.lock().await;
             s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default()
@@ -356,23 +354,13 @@ impl CoreEngine {
             }
         };
         if loaded {
+            self.store.switch_account(&uin);
             self.set_session_verified(false);
             let snapshot = self.session.lock().await.clone();
             let verified =
                 snapshot.has_live_credentials() && snapshot.session_status().await.is_valid();
             self.set_session_verified(verified);
-            let db_path = self.resolve_db_path_for_uin(&uin);
-            let uin_ps = uin.clone();
-            let (threads, saved_ps) = tokio::task::spawn_blocking(move || {
-                let mut threads = load_threads_cache();
-                if let Ok(store) = MessageStore::open(&db_path) {
-                    let _ = store.hydrate_threads(&mut threads, 50);
-                }
-                let ps = load_poll_state_for_account(&uin_ps);
-                (threads, ps)
-            })
-            .await
-            .unwrap_or_default();
+            let (threads, saved_ps) = self.store.hydrate_account_threads(&uin, 50).await;
             {
                 let mut ps = self.poll_state.lock().await;
                 *ps = saved_ps.unwrap_or_default();
@@ -387,8 +375,7 @@ impl CoreEngine {
     }
 
     pub async fn wipe_local_data(&self) {
-        let db_path = self.active_db_path().await;
-        let _ = std::fs::remove_file(&db_path);
+        self.store.wipe_local_data().await;
         let _ = std::fs::remove_file("zalo_history.db");
         let _ = std::fs::remove_file("threads_cache.json");
         self.emit(CoreEvent::LocalDataWiped);

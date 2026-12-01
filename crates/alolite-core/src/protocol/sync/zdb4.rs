@@ -3,51 +3,52 @@
 //! Pure byte-to-byte cryptographic and container parser (`re-notes/12-message-sync-and-e2ee-protocol.md` §3.2).
 
 use std::io::Cursor;
-use std::sync::Mutex;
 
 use anyhow::Result;
 
-static CURRENT_SYNC_KEYS: Mutex<Option<(rsa::PrivateKey, String)>> = Mutex::new(None);
+use super::SyncState;
 
-/// Retrieve the active RSA-2048 keypair used for mobile sync decryption without consuming it.
-pub fn get_sync_keys() -> Option<(rsa::PrivateKey, String)> {
-    CURRENT_SYNC_KEYS.lock().ok().and_then(|g| g.clone())
-}
-
-/// Retrieve the active RSA-2048 SPKI Base64 public key.
-pub fn get_sync_public_key() -> Option<String> {
-    CURRENT_SYNC_KEYS
-        .lock()
-        .ok()
-        .and_then(|g| g.as_ref().map(|(_, pub_k)| pub_k.clone()))
-}
-
-/// Clear the active ephemeral RSA sync keys once sync is finalized.
-pub fn clear_sync_keys() {
-    if let Ok(mut g) = CURRENT_SYNC_KEYS.lock() {
-        *g = None;
+impl SyncState {
+    /// Retrieve the active RSA-2048 keypair used for mobile sync decryption without consuming it.
+    pub fn get_sync_keys(&self) -> Option<(rsa::PrivateKey, String)> {
+        self.rsa_keys.lock().ok().and_then(|g| g.clone())
     }
-}
 
-/// Generate a 2048-bit RSA SubjectPublicKeyInfo (`SPKI`) DER Base64 key (`294 bytes` -> `392 chars`)
-/// matching `sync-message-key-generator` for `pullMobileMsg` (`cmd 12000`).
-pub fn generate_sync_public_key() -> String {
-    use base64::Engine;
-    use rsa::pkcs8::EncodePublicKey;
-    use rsa::{PrivateKey, PublicKey};
+    /// Retrieve the active RSA-2048 SPKI Base64 public key.
+    pub fn get_sync_public_key(&self) -> Option<String> {
+        self.rsa_keys
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|(_, pub_k)| pub_k.clone()))
+    }
 
-    let mut rng = getrandom::SysRng;
-    if let Ok(priv_key) = PrivateKey::new(&mut rng, 2048) {
-        let pub_key = PublicKey::from(&priv_key);
-        if let Ok(der) = pub_key.to_public_key_der() {
-            let b64 = base64::engine::general_purpose::STANDARD.encode(der.as_bytes());
-            if let Ok(mut g) = CURRENT_SYNC_KEYS.lock() {
-                *g = Some((priv_key, b64.clone()));
-            }
-            return b64;
+    /// Clear the active ephemeral RSA sync keys once sync is finalized.
+    pub fn clear_sync_keys(&self) {
+        if let Ok(mut g) = self.rsa_keys.lock() {
+            *g = None;
         }
     }
-    String::new()
+
+    /// Generate a 2048-bit RSA SubjectPublicKeyInfo (`SPKI`) DER Base64 key (`294 bytes` -> `392 chars`)
+    /// matching `sync-message-key-generator` for `pullMobileMsg` (`cmd 12000`).
+    pub fn generate_sync_public_key(&self) -> String {
+        use base64::Engine;
+        use rsa::pkcs8::EncodePublicKey;
+        use rsa::{PrivateKey, PublicKey};
+
+        let mut rng = getrandom::SysRng;
+        if let Ok(priv_key) = PrivateKey::new(&mut rng, 2048) {
+            let pub_key = PublicKey::from(&priv_key);
+            if let Ok(der) = pub_key.to_public_key_der() {
+                let b64 = base64::engine::general_purpose::STANDARD.encode(der.as_bytes());
+                if let Ok(mut g) = self.rsa_keys.lock() {
+                    *g = Some((priv_key, b64.clone()));
+                }
+                return b64;
+            }
+        }
+        String::new()
+    }
 }
 
 fn strip_pkcs7_padding(buf: &[u8]) -> &[u8] {
@@ -211,8 +212,9 @@ mod tests {
     #[test]
     fn generate_sync_public_key_produces_valid_rsa2048_spki_der_base64() {
         use base64::Engine;
-        let k1 = generate_sync_public_key();
-        let k2 = generate_sync_public_key();
+        let sync = SyncState::default();
+        let k1 = sync.generate_sync_public_key();
+        let k2 = sync.generate_sync_public_key();
         assert_ne!(k1, k2);
         assert!(k1.starts_with("MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA"));
         let raw = base64::engine::general_purpose::STANDARD
@@ -220,7 +222,7 @@ mod tests {
             .expect("valid base64");
         assert_eq!(raw.len(), 294);
         assert_eq!(&raw[raw.len() - 5..], &[0x02, 0x03, 0x01, 0x00, 0x01]);
-        clear_sync_keys();
+        sync.clear_sync_keys();
     }
 
     #[test]

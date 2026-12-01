@@ -6,7 +6,8 @@
 use anyhow::Result;
 
 use super::v2_proto::{parse_sync_chunk, ParsedProtoPartition};
-use super::zdb4::{decrypt_and_unpack_zdb4_container, get_sync_keys};
+use super::zdb4::decrypt_and_unpack_zdb4_container;
+use super::SyncState;
 use crate::protocol::session::{Session, ZALO_UA};
 
 /// Unpacked Sync V1 mobile backup container holding extracted `.db` file entries.
@@ -22,6 +23,7 @@ pub struct DownloadedBackup {
 /// Returns an error if the RSA sync key is missing, HTTP download fails, or container decryption fails.
 pub async fn fetch_mobile_backup_container(
     s: &Session,
+    sync_state: &SyncState,
     url: &str,
     encrypted_key: &str,
 ) -> Result<DownloadedBackup> {
@@ -34,7 +36,8 @@ pub async fn fetch_mobile_backup_container(
         anyhow::bail!("encrypted_key is empty");
     }
 
-    let (priv_key, pub_key_b64) = get_sync_keys()
+    let (priv_key, pub_key_b64) = sync_state
+        .get_sync_keys()
         .ok_or_else(|| anyhow::anyhow!("Không tìm thấy khoá RSA phiên đồng bộ hiện tại"))?;
 
     let my_uid = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();

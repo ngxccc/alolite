@@ -25,25 +25,17 @@ use crate::protocol::messaging::{ChatMessage, LinkMetadata};
 use crate::protocol::session::SessionStatus;
 use crate::protocol::wire::{next_client_message_id, SendMessageReceipt};
 use crate::protocol::ActionAck;
-use crate::storage::{thread_cache::update_cached_thread_unread, MessageStore, StoredMessage};
+use crate::storage::StoredMessage;
 
 impl CoreEngine {
     /// Read stored messages for `thread_id` from SQLite (`spawn_blocking`, `INV-3`).
     pub async fn get_messages(&self, thread_id: &str, limit: usize) -> Result<Vec<StoredMessage>> {
-        let db_path = self.active_db_path().await;
-        let tid = thread_id.to_string();
-        tokio::task::spawn_blocking(move || MessageStore::open(&db_path)?.messages_for(&tid, limit))
-            .await?
+        self.store.messages_for(thread_id, limit).await
     }
 
     /// Full-text search across stored messages in SQLite (`spawn_blocking`, `INV-3`).
     pub async fn search_messages(&self, query: &str, limit: usize) -> Result<Vec<StoredMessage>> {
-        let db_path = self.active_db_path().await;
-        let q = query.to_string();
-        tokio::task::spawn_blocking(move || {
-            MessageStore::open(&db_path)?.search_messages(&q, limit)
-        })
-        .await?
+        self.store.search_messages(query, limit).await
     }
 
     /// Send a plain 1-1 or group text message directly and return the typed server receipt.
@@ -238,28 +230,7 @@ impl CoreEngine {
         let s = self.session.lock().await.clone();
         match send_reaction(&s, &to_id, is_group, &msg, &reaction).await {
             Ok(ack) if ack.is_ok() => {
-                let db_path = self.active_db_path().await;
-                let msg_id = msg.id.clone();
-                let react_val = reaction.clone();
-                let tid = to_id.clone();
-                let _ = tokio::task::spawn_blocking(move || {
-                    if let Ok(mut store) = MessageStore::open(&db_path) {
-                        if let Ok(msgs) = store.messages_for(&tid, 200) {
-                            for mut m in msgs {
-                                if m.msg_id == msg_id {
-                                    let mut raw: serde_json::Value =
-                                        serde_json::from_str(&m.raw_json)
-                                            .unwrap_or_else(|_| serde_json::json!({}));
-                                    raw["reactions"] = serde_json::json!([react_val]);
-                                    m.raw_json = raw.to_string();
-                                    let _ = store.upsert_message(&m);
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                })
-                .await;
+                self.store.record_reaction(&to_id, &msg.id, &reaction).await;
 
                 self.emit(CoreEvent::Reacted {
                     thread_id: to_id,
@@ -307,14 +278,7 @@ impl CoreEngine {
         };
         match res {
             Ok(ack) if ack.is_ok() => {
-                let db_path = self.active_db_path().await;
-                let (tid, mid, ts) = (to_id.clone(), msg.id.clone(), msg.ts);
-                let _ = tokio::task::spawn_blocking(move || {
-                    if let Ok(mut store) = MessageStore::open(&db_path) {
-                        let _ = store.delete_message(&tid, &mid, ts);
-                    }
-                })
-                .await;
+                self.store.delete_message(&to_id, &msg.id, msg.ts).await;
                 self.emit(CoreEvent::MessageDeleted {
                     thread_id: to_id,
                     msg_id: msg.id,
@@ -460,16 +424,7 @@ impl CoreEngine {
     }
 
     pub async fn send_seen(&self, thread_id: &str, is_group: bool, last_msg_id: &str) {
-        let db_path = self.active_db_path().await;
-        let tid = thread_id.to_string();
-        let mid = last_msg_id.to_string();
-        let _ = tokio::task::spawn_blocking(move || {
-            if let Ok(mut store) = MessageStore::open(&db_path) {
-                let _ = store.mark_thread_seen(&tid, &mid);
-            }
-            update_cached_thread_unread(&tid, Some(&mid), Some(false));
-        })
-        .await;
+        self.store.mark_thread_seen(thread_id, last_msg_id).await;
         let s = self.session.lock().await.clone();
         let _ = send_seen_v2(&s, thread_id, is_group, last_msg_id).await;
     }

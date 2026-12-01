@@ -10,8 +10,7 @@ use alolite_core::storage::{
     StoredThread,
 };
 use alolite_core::sync::{
-    build_synced_message_content, clear_sync_keys, decrypt_and_unpack_zdb4_container,
-    generate_sync_public_key, get_sync_keys, parse_bin_net_tlv,
+    build_synced_message_content, decrypt_and_unpack_zdb4_container, parse_bin_net_tlv, SyncState,
 };
 use base64::Engine;
 use rsa::pkcs8::DecodePublicKey;
@@ -129,8 +128,9 @@ fn parse_bin_net_tlv_and_hydrate_roundtrips_photo_sticker_and_quote() {
 
 #[test]
 fn zdb4_sqlite_archive_ingest_resolves_dynamic_my_uid_and_group_member_senders() {
-    let pub_b64 = generate_sync_public_key();
-    let (priv_key, _) = get_sync_keys().expect("sync keys stored");
+    let sync = SyncState::default();
+    let pub_b64 = sync.generate_sync_public_key();
+    let (priv_key, _) = sync.get_sync_keys().expect("sync keys stored");
     let pub_der = base64::engine::general_purpose::STANDARD
         .decode(&pub_b64)
         .expect("spki der");
@@ -301,5 +301,5 @@ fn zdb4_sqlite_archive_ingest_resolves_dynamic_my_uid_and_group_member_senders()
         grp_thread.messages[0].link_url.as_deref(),
         Some("https://f.zalo.me/bao-cao.pdf")
     );
-    clear_sync_keys();
+    sync.clear_sync_keys();
 }

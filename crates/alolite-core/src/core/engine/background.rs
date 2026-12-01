@@ -20,9 +20,8 @@ use crate::protocol::messaging::Thread;
 use crate::protocol::session::Session;
 use crate::protocol::social::groups::resolve_thread_names;
 use crate::protocol::sync::{
-    clean_sync, clear_sync_keys, fetch_mobile_backup_container, fetch_sync_v2_messages,
-    fetch_sync_v2_meta, get_sync_public_key, resolve_znoise_ids, set_last_mobile_sync_status,
-    set_latest_mobile_temp_key, MobileSyncControlEvent,
+    clean_sync, fetch_mobile_backup_container, fetch_sync_v2_messages, fetch_sync_v2_meta,
+    resolve_znoise_ids, MobileSyncControlEvent, SyncState,
 };
 use crate::protocol::wire::next_client_message_id;
 use crate::services::updater::fetch_github_latest_release;
@@ -33,11 +32,12 @@ use crate::storage::{
 
 async fn compose_import_mobile_backup(
     s: &Session,
+    sync_state: &SyncState,
     url: &str,
     encrypted_key: &str,
     raw_uid: Option<i64>,
 ) -> Result<usize> {
-    let downloaded = fetch_mobile_backup_container(s, url, encrypted_key).await?;
+    let downloaded = fetch_mobile_backup_container(s, sync_state, url, encrypted_key).await?;
     let (conv_archives, all_fids, all_gids) = tokio::task::spawn_blocking(move || {
         extract_conv_archives_from_entries(downloaded.entries, raw_uid)
     })
@@ -82,11 +82,15 @@ async fn compose_import_mobile_backup(
         }
     }
     let _ = clean_sync(s, &downloaded.pub_key_b64).await;
-    clear_sync_keys();
+    sync_state.clear_sync_keys();
     Ok(total_imported)
 }
 
-async fn compose_import_sync_v2_messages(s: &Session, url: &str) -> Result<usize> {
+async fn compose_import_sync_v2_messages(
+    s: &Session,
+    sync_state: &SyncState,
+    url: &str,
+) -> Result<usize> {
     let partitions = fetch_sync_v2_messages(s, url).await?;
     let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
     let my_name = s
@@ -99,7 +103,7 @@ async fn compose_import_sync_v2_messages(s: &Session, url: &str) -> Result<usize
         commit_sync_v2_messages_to_store(&db_path, &uin, &my_name, partitions)
     })
     .await??;
-    if let Some(pub_k) = get_sync_public_key() {
+    if let Some(pub_k) = sync_state.get_sync_public_key() {
         let _ = clean_sync(s, &pub_k).await;
     }
     Ok(count)
@@ -216,7 +220,7 @@ impl CoreEngine {
 
     async fn handle_ws_event(self: &Arc<Self>, s_snap: &Session, ev: crate::socket::WsEvent) {
         let data_node = ev.payload.get("data").unwrap_or(&ev.payload);
-        dispatch_file_done_controls(data_node);
+        dispatch_file_done_controls(s_snap, data_node);
         let mute_evs = extract_mute_controls(data_node, unix_now());
         if !mute_evs.is_empty() {
             self.emit(CoreEvent::MuteEventsReceived(mute_evs));
@@ -264,7 +268,7 @@ impl CoreEngine {
             MobileSyncControlEvent::TransferAfterLogin { temp_key, imei } => {
                 let imei_matches = imei.as_deref().is_none_or(|v| v == s_snap.imei);
                 if imei_matches {
-                    set_latest_mobile_temp_key(&temp_key);
+                    self.sync_state.set_latest_mobile_temp_key(&temp_key);
                 } else if crate::logger::is_dev_mode() {
                     eprintln!("[sync] ignored transfer_after_login for different device imei");
                 }
@@ -274,34 +278,39 @@ impl CoreEngine {
                 error_msg,
                 ..
             } => {
-                set_latest_mobile_temp_key("");
+                self.sync_state.set_latest_mobile_temp_key("");
                 let note = if error_msg.is_empty() {
                     format!("Đồng bộ thất bại trên điện thoại (mã {error_code})")
                 } else {
                     format!("Đồng bộ thất bại trên điện thoại ({error_code}): {error_msg}")
                 };
-                set_last_mobile_sync_status(Some(note.clone()));
+                self.sync_state
+                    .set_last_mobile_sync_status(Some(note.clone()));
                 self.emit(CoreEvent::StatusUpdate(note));
             }
             MobileSyncControlEvent::WaitingConfirmOnPhone { .. } => {
                 let note = "Đang chờ bạn bấm 'Đồng bộ' trên màn hình Zalo điện thoại…".to_string();
-                set_last_mobile_sync_status(Some(note.clone()));
+                self.sync_state
+                    .set_last_mobile_sync_status(Some(note.clone()));
                 self.emit(CoreEvent::StatusUpdate(note));
             }
             MobileSyncControlEvent::MobileBusyRestoring => {
                 let note = "Điện thoại đang bận sao lưu/khôi phục phiên trước — hãy mở Zalo trên điện thoại xác nhận hoặc thử lại sau ít phút".to_string();
-                set_last_mobile_sync_status(Some(note.clone()));
+                self.sync_state
+                    .set_last_mobile_sync_status(Some(note.clone()));
                 self.emit(CoreEvent::StatusUpdate(note));
             }
             MobileSyncControlEvent::UserConfirmed => {
                 let note =
                     "Điện thoại đã xác nhận đồng bộ — đang nén và đóng gói tin nhắn…".to_string();
-                set_last_mobile_sync_status(Some(note.clone()));
+                self.sync_state
+                    .set_last_mobile_sync_status(Some(note.clone()));
                 self.emit(CoreEvent::StatusUpdate(note));
             }
             MobileSyncControlEvent::UserRejected => {
                 let note = "Bạn đã từ chối yêu cầu đồng bộ tin nhắn trên điện thoại".to_string();
-                set_last_mobile_sync_status(Some(note.clone()));
+                self.sync_state
+                    .set_last_mobile_sync_status(Some(note.clone()));
                 self.emit(CoreEvent::StatusUpdate(note));
             }
             MobileSyncControlEvent::BackupReady {
@@ -316,23 +325,36 @@ impl CoreEngine {
                 tokio::spawn(async move {
                     let status_dl =
                         format!("Đang tải và giải mã gói đồng bộ tin nhắn ({file_name})…");
-                    set_last_mobile_sync_status(Some(status_dl.clone()));
+                    engine
+                        .sync_state
+                        .set_last_mobile_sync_status(Some(status_dl.clone()));
                     engine.emit(CoreEvent::StatusUpdate(status_dl));
 
-                    match compose_import_mobile_backup(&s_sync, &url, &encrypted_key, raw_uid).await
+                    match compose_import_mobile_backup(
+                        &s_sync,
+                        &engine.sync_state,
+                        &url,
+                        &encrypted_key,
+                        raw_uid,
+                    )
+                    .await
                     {
                         Ok(count) => {
                             let note = format!(
                                 "Đã giải mã & đồng bộ thành công {count} tin nhắn từ điện thoại vào ứng dụng!"
                             );
-                            set_last_mobile_sync_status(Some(note.clone()));
+                            engine
+                                .sync_state
+                                .set_last_mobile_sync_status(Some(note.clone()));
                             engine.emit(CoreEvent::StatusUpdate(note));
                             engine.emit(CoreEvent::ThreadsUpdated(load_threads_cache()));
                         }
                         Err(e) => {
                             let err_note =
                                 format!("Không thể giải mã gói đồng bộ ({file_name}): {e}");
-                            set_last_mobile_sync_status(Some(err_note.clone()));
+                            engine
+                                .sync_state
+                                .set_last_mobile_sync_status(Some(err_note.clone()));
                             engine.emit(CoreEvent::StatusUpdate(err_note));
                         }
                     }
@@ -350,26 +372,36 @@ impl CoreEngine {
                     if batch_type == 2 {
                         let note =
                             "Đang giải mã thông tin phiên đồng bộ từ điện thoại…".to_string();
-                        set_last_mobile_sync_status(Some(note.clone()));
+                        engine
+                            .sync_state
+                            .set_last_mobile_sync_status(Some(note.clone()));
                         engine.emit(CoreEvent::StatusUpdate(note));
                         let _ = fetch_sync_v2_meta(&s_sync, &url).await;
                     } else if batch_type == 1 {
                         let note = "Đang tải và giải mã gói tin nhắn từ điện thoại…".to_string();
-                        set_last_mobile_sync_status(Some(note.clone()));
+                        engine
+                            .sync_state
+                            .set_last_mobile_sync_status(Some(note.clone()));
                         engine.emit(CoreEvent::StatusUpdate(note));
 
-                        match compose_import_sync_v2_messages(&s_sync, &url).await {
+                        match compose_import_sync_v2_messages(&s_sync, &engine.sync_state, &url)
+                            .await
+                        {
                             Ok(count) => {
                                 let fin = format!(
                                     "Đã giải mã & đồng bộ thành công {count} tin nhắn từ điện thoại vào ứng dụng!"
                                 );
-                                set_last_mobile_sync_status(Some(fin.clone()));
+                                engine
+                                    .sync_state
+                                    .set_last_mobile_sync_status(Some(fin.clone()));
                                 engine.emit(CoreEvent::StatusUpdate(fin));
                                 engine.emit(CoreEvent::ThreadsUpdated(load_threads_cache()));
                             }
                             Err(e) => {
                                 let err = format!("Lỗi giải mã tin nhắn Sync v2 ({sync_id}): {e}");
-                                set_last_mobile_sync_status(Some(err.clone()));
+                                engine
+                                    .sync_state
+                                    .set_last_mobile_sync_status(Some(err.clone()));
                                 engine.emit(CoreEvent::StatusUpdate(err));
                             }
                         }

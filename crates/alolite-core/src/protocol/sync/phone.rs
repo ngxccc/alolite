@@ -10,8 +10,7 @@ use anyhow::Result;
 
 use super::controls::{cancel_phone_sync, request_phone_sync};
 use super::history::PAGE;
-use super::zdb4::generate_sync_public_key;
-use super::{last_mobile_sync_status, next_cursor, set_last_mobile_sync_status, PHONE_SYNC_CANCEL};
+use super::{next_cursor, SyncState};
 use crate::protocol::messaging::polling::{
     get_chat_from_polling, get_cloud_messages, get_last_msgs, PollState,
 };
@@ -52,6 +51,7 @@ pub struct PhoneFetchOutcome {
 /// Returns an error if unauthenticated or network requests fail.
 pub async fn fetch_phone_messages<F>(
     s: &Session,
+    sync_state: &SyncState,
     poll_state: &tokio::sync::Mutex<PollState>,
     threads: &mut Vec<Thread>,
     send_phone_prompt: bool,
@@ -61,20 +61,20 @@ where
     F: FnMut(f32, String),
 {
     require_login(s)?;
-    let pub_key = generate_sync_public_key();
+    let pub_key = sync_state.generate_sync_public_key();
     let before_total: usize = threads.iter().map(|t| t.messages.len()).sum();
 
     if send_phone_prompt {
-        set_last_mobile_sync_status(None);
+        sync_state.set_last_mobile_sync_status(None);
         on_progress(
             0.10,
             "Đang gửi yêu cầu đồng bộ tới Zalo trên điện thoại (hãy mở Zalo trên điện thoại và bấm 'Đồng bộ ngay')…".to_string(),
         );
-        match request_phone_sync(s, &pub_key).await {
+        match request_phone_sync(s, sync_state, &pub_key).await {
             Ok(ack) => {
                 eprintln!(
                     "[sync] pull_mobile_msg response: temp_key_present={}, error_code={:?}",
-                    !super::latest_mobile_temp_key().is_empty(),
+                    !sync_state.latest_mobile_temp_key().is_empty(),
                     ack.error_code
                 );
                 if let Err(e) = validate_phone_sync_ack(&ack) {
@@ -98,14 +98,14 @@ where
         let deadline = std::time::Instant::now() + Duration::from_secs(90);
         let mut confirmed = false;
         while std::time::Instant::now() < deadline {
-            if PHONE_SYNC_CANCEL.load(Ordering::Relaxed) {
+            if sync_state.phone_cancel.load(Ordering::Relaxed) {
                 let _ = cancel_phone_sync(s, &pub_key).await;
                 return Ok(PhoneFetchOutcome {
                     before_total,
                     cancelled: true,
                 });
             }
-            if let Some(st) = &last_mobile_sync_status() {
+            if let Some(st) = &sync_state.last_mobile_sync_status() {
                 if st.contains("đã xác nhận")
                     || st.contains("đang nén")
                     || st.contains("giải mã")
@@ -134,14 +134,14 @@ where
         if confirmed {
             let finish_deadline = std::time::Instant::now() + Duration::from_secs(180);
             while std::time::Instant::now() < finish_deadline {
-                if PHONE_SYNC_CANCEL.load(Ordering::Relaxed) {
+                if sync_state.phone_cancel.load(Ordering::Relaxed) {
                     let _ = cancel_phone_sync(s, &pub_key).await;
                     return Ok(PhoneFetchOutcome {
                         before_total,
                         cancelled: true,
                     });
                 }
-                if let Some(st) = &last_mobile_sync_status() {
+                if let Some(st) = &sync_state.last_mobile_sync_status() {
                     if st.contains("thành công")
                         || st.contains("Không thể")
                         || st.contains("thất bại")
@@ -167,7 +167,7 @@ where
         "Đang nhận hàng đợi tin nhắn 1-1 & nhóm từ điện thoại…".to_string(),
     );
     for batch_idx in 0..5 {
-        if PHONE_SYNC_CANCEL.load(Ordering::Relaxed) {
+        if sync_state.phone_cancel.load(Ordering::Relaxed) {
             let _ = cancel_phone_sync(s, &pub_key).await;
             return Ok(PhoneFetchOutcome {
                 before_total,
@@ -213,7 +213,7 @@ where
     let chunks: Vec<&[String]> = known_ids.chunks(25).collect();
     let total_chunks = chunks.len().max(1);
     for (idx, chunk) in chunks.into_iter().enumerate() {
-        if PHONE_SYNC_CANCEL.load(Ordering::Relaxed) {
+        if sync_state.phone_cancel.load(Ordering::Relaxed) {
             let _ = cancel_phone_sync(s, &pub_key).await;
             break;
         }
@@ -249,7 +249,7 @@ where
         .collect();
     let total_cm = cm_targets.len().max(1);
     for (pos, tidx) in cm_targets.into_iter().enumerate() {
-        if PHONE_SYNC_CANCEL.load(Ordering::Relaxed) {
+        if sync_state.phone_cancel.load(Ordering::Relaxed) {
             let _ = cancel_phone_sync(s, &pub_key).await;
             break;
         }
@@ -287,8 +287,12 @@ where
 }
 
 /// Format user-facing Vietnamese summary message after phone sync persistence finishes.
-pub fn format_phone_sync_final_message(added: usize, active_threads: usize) -> String {
-    if let Some(phone_note) = last_mobile_sync_status() {
+pub fn format_phone_sync_final_message(
+    sync_state: &SyncState,
+    added: usize,
+    active_threads: usize,
+) -> String {
+    if let Some(phone_note) = sync_state.last_mobile_sync_status() {
         if phone_note.contains("thành công") {
             phone_note
         } else if added > 0 {

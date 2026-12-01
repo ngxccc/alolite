@@ -38,13 +38,17 @@ use crate::clock::now_ms;
 use crate::protocol::registry::ws;
 use crate::protocol::wire::WireData;
 use crate::session::{truncate, Session};
-static WS_OUTBOUND_TX: std::sync::Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>> =
-    std::sync::Mutex::new(None);
 
 /// Send a raw encoded frame over the active `zpw_ws` WebSocket if connected.
-pub fn send_ws_frame(cmd: u16, sub_cmd: u8, version: u8, data: Option<&Value>) -> bool {
+pub fn send_ws_frame(
+    s: &Session,
+    cmd: u16,
+    sub_cmd: u8,
+    version: u8,
+    data: Option<&Value>,
+) -> bool {
     let frame = encode_frame(cmd, sub_cmd, version, data);
-    if let Ok(guard) = WS_OUTBOUND_TX.lock() {
+    if let Ok(guard) = s.ws_outbound.lock() {
         if let Some(ref tx) = *guard {
             return tx.send(frame).is_ok();
         }
@@ -54,24 +58,24 @@ pub fn send_ws_frame(cmd: u16, sub_cmd: u8, version: u8, data: Option<&Value>) -
 
 /// Emit `SYNC_MESSAGE.REQUEST_MOBILE_WAKE_UP` (`cmd 592`, `subCmd 0`) over the live WebSocket
 /// to wake up the user's phone Zalo client for cross-device message sync.
-pub fn send_mobile_wakeup(sync_id: &str) -> bool {
+pub fn send_mobile_wakeup(s: &Session, sync_id: &str) -> bool {
     let req_id = format!("req_592_{}", now_ms());
     let body = json!({
         "reqId": req_id,
         "syncId": sync_id,
         "toDevice": 0
     });
-    send_ws_frame(ws::SYNC_REQUEST_MOBILE_WAKE_UP, 0, 1, Some(&body))
+    send_ws_frame(s, ws::SYNC_REQUEST_MOBILE_WAKE_UP, 0, 1, Some(&body))
 }
 
 /// Emit `SYNC_MESSAGE.REQUEST` (`cmd 590`, `subCmd 0`) over the live WebSocket.
-pub fn send_sync_message_ws_request(payload: &Value) -> bool {
+pub fn send_sync_message_ws_request(s: &Session, payload: &Value) -> bool {
     let req_id = format!("req_590_{}", now_ms());
     let body = json!({
         "reqId": req_id,
         "data": payload
     });
-    send_ws_frame(ws::SYNC_MESSAGE_REQUEST, 0, 1, Some(&body))
+    send_ws_frame(s, ws::SYNC_MESSAGE_REQUEST, 0, 1, Some(&body))
 }
 const UA: &str = crate::protocol::session::ZALO_UA;
 
@@ -499,7 +503,7 @@ async fn run_once(
     ping.tick().await;
 
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Vec<u8>>();
-    if let Ok(mut g) = WS_OUTBOUND_TX.lock() {
+    if let Ok(mut g) = sess.ws_outbound.lock() {
         *g = Some(out_tx);
     }
     loop {
