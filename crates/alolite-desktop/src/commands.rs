@@ -76,8 +76,10 @@ pub fn export_custom_stickers_tpl() -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn get_autoreply_rules() -> Result<Vec<alolite_core::mcp::AutoReplyRule>, String> {
-    Ok(alolite_core::mcp::load_autoreply_rules())
+pub fn get_autoreply_rules(
+    state: State<'_, AppCoreState>,
+) -> Result<Vec<alolite_core::core::AutoReplyRule>, String> {
+    Ok(state.engine.autoreply_rules())
 }
 
 #[tauri::command]

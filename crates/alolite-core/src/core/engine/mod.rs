@@ -10,11 +10,14 @@ use std::time::Duration;
 use serde::Serialize;
 use tokio::sync::Mutex;
 
+use super::autoreply::{load_autoreply_rules, save_autoreply_rules, AutoReplyRule};
 use super::events::{CoreEvent, CoreEventSink, NoopEventSink};
 use crate::protocol::messaging::polling::PollState;
 use crate::protocol::messaging::Thread;
 use crate::protocol::session::Session;
 use crate::protocol::sync::SyncState;
+use crate::services::call_media::engine::CallAudioMode;
+use call::SessionCallSignalingTransport;
 use store_handle::StoreHandle;
 
 mod auth;
@@ -67,6 +70,8 @@ pub struct CoreEngine {
     pub(super) call_manager: Arc<CallManager>,
     /// Per-engine synchronization flags, temp key, status note, and ephemeral RSA keys.
     pub(super) sync_state: Arc<SyncState>,
+    /// Cached auto-reply rules loaded at engine startup and updated on save.
+    pub(super) autoreply_rules: Arc<StdMutex<Vec<AutoReplyRule>>>,
 }
 
 impl CoreEngine {
@@ -77,11 +82,23 @@ impl CoreEngine {
             .as_ref()
             .map(|l| l.uin.clone())
             .unwrap_or_default();
+        let session_arc = Arc::new(Mutex::new(session));
+        let store = StoreHandle::new(None, uin);
+        let signaling = Arc::new(SessionCallSignalingTransport::new(Arc::clone(&session_arc)));
+        let call_manager = Arc::new(CallManager::with_wiring(
+            call::DEFAULT_RING_TIMEOUT,
+            call::DEFAULT_MEDIA_WATCHDOG_TIMEOUT,
+            call::DEFAULT_ECHO_PROBE_TIMEOUT,
+            CallAudioMode::System,
+            signaling,
+            Some(store.clone()),
+            Arc::clone(&sink),
+        ));
         Arc::new(Self {
-            session: Arc::new(Mutex::new(session)),
+            session: session_arc,
             poll_state: Arc::new(Mutex::new(PollState::default())),
             known_threads: Arc::new(StdMutex::new(Vec::new())),
-            store: StoreHandle::new(None, uin),
+            store,
             sink,
             is_polling: Arc::new(AtomicBool::new(false)),
             poll_failures: Arc::new(AtomicU32::new(0)),
@@ -89,8 +106,9 @@ impl CoreEngine {
             session_verified: Arc::new(AtomicBool::new(false)),
             login_in_flight: Arc::new(AtomicBool::new(false)),
             current_qr_task: Mutex::new(None),
-            call_manager: Arc::new(CallManager::new()),
+            call_manager,
             sync_state: Arc::new(SyncState::default()),
+            autoreply_rules: Arc::new(StdMutex::new(load_autoreply_rules())),
         })
     }
 
@@ -124,11 +142,23 @@ impl CoreEngine {
             .as_ref()
             .map(|l| l.uin.clone())
             .unwrap_or_default();
+        let session_arc = Arc::new(Mutex::new(session));
+        let store = StoreHandle::new(Some(db_path.into()), uin);
+        let signaling = Arc::new(SessionCallSignalingTransport::new(Arc::clone(&session_arc)));
+        let call_manager = Arc::new(CallManager::with_wiring(
+            ring_timeout,
+            media_watchdog_timeout,
+            echo_probe_timeout,
+            CallAudioMode::Null,
+            signaling,
+            Some(store.clone()),
+            Arc::clone(&sink),
+        ));
         Arc::new(Self {
-            session: Arc::new(Mutex::new(session)),
+            session: session_arc,
             poll_state: Arc::new(Mutex::new(PollState::default())),
             known_threads: Arc::new(StdMutex::new(Vec::new())),
-            store: StoreHandle::new(Some(db_path.into()), uin),
+            store,
             sink,
             is_polling: Arc::new(AtomicBool::new(false)),
             poll_failures: Arc::new(AtomicU32::new(0)),
@@ -136,18 +166,39 @@ impl CoreEngine {
             session_verified: Arc::new(AtomicBool::new(false)),
             login_in_flight: Arc::new(AtomicBool::new(false)),
             current_qr_task: Mutex::new(None),
-            call_manager: Arc::new(CallManager::with_timeouts(
-                ring_timeout,
-                media_watchdog_timeout,
-                echo_probe_timeout,
-            )),
+            call_manager,
             sync_state: Arc::new(SyncState::default()),
+            autoreply_rules: Arc::new(StdMutex::new(load_autoreply_rules())),
         })
     }
 
     /// Create an engine for headless CLI/MCP usage with a no-op UI sink.
     pub fn headless(session: Session, db_path: impl Into<String>) -> Arc<Self> {
         Self::with_db_path(session, db_path, Arc::new(NoopEventSink))
+    }
+
+    /// Create an engine for headless CLI/MCP usage backed by the default per-account `Store` path.
+    pub fn headless_default(session: Session) -> Arc<Self> {
+        Self::new(session, Arc::new(NoopEventSink))
+    }
+
+    /// Return the cached auto-reply rule list.
+    pub fn autoreply_rules(&self) -> Vec<AutoReplyRule> {
+        self.autoreply_rules
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Persist and update the cached auto-reply rule list without blocking the Tokio worker (`INV-3`).
+    pub async fn save_autoreply_rules(&self, rules: Vec<AutoReplyRule>) -> anyhow::Result<()> {
+        let to_save = rules.clone();
+        tokio::task::spawn_blocking(move || save_autoreply_rules(&to_save)).await??;
+        *self
+            .autoreply_rules
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = rules;
+        Ok(())
     }
 
     /// Access the shared [`Session`] mutex.

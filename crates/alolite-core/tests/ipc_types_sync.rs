@@ -170,7 +170,7 @@ pub fn generate_ipc_typescript() -> String {
         .register::<AudioDeviceKind>()
         .register::<AudioDeviceInfo>()
         .register::<AudioDeviceList>()
-        .register::<alolite_core::mcp::AutoReplyRule>();
+        .register::<alolite_core::core::AutoReplyRule>();
 
     let types = specta_serde::Format
         .map_types(&types)

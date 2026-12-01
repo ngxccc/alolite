@@ -5,10 +5,11 @@ use std::time::Duration;
 
 use anyhow::Result;
 
+use super::store_handle::StoreHandle;
 use super::CoreEngine;
 use crate::clock::unix_now;
+use crate::core::autoreply::match_autoreply_rule;
 use crate::core::events::CoreEvent;
-use crate::mcp::{load_autoreply_rules, match_autoreply_rule};
 use crate::protocol::auth::login;
 use crate::protocol::messaging::attachments::dispatch_file_done_controls;
 use crate::protocol::messaging::send::{
@@ -25,14 +26,12 @@ use crate::protocol::sync::{
 };
 use crate::protocol::wire::next_client_message_id;
 use crate::services::updater::fetch_github_latest_release;
-use crate::storage::{
-    commit_mobile_backup_to_store, commit_sync_v2_messages_to_store, db_path_for_account,
-    extract_conv_archives_from_entries, load_threads_cache, persist_resolved_thread_names,
-};
+use crate::storage::extract_conv_archives_from_entries;
 
 async fn compose_import_mobile_backup(
     s: &Session,
     sync_state: &SyncState,
+    store: &StoreHandle,
     url: &str,
     encrypted_key: &str,
     raw_uid: Option<i64>,
@@ -51,36 +50,22 @@ async fn compose_import_mobile_backup(
         .as_ref()
         .map(|l| l.display_name.clone())
         .unwrap_or_else(|| "Tôi".into());
-    let db_path = db_path_for_account(&uin);
-    let db_path_names = db_path.clone();
-    let my_uid = uin.clone();
-    let (total_imported, mut hydrated_threads) = tokio::task::spawn_blocking(move || {
-        commit_mobile_backup_to_store(
-            &db_path,
-            &my_uid,
-            &my_name,
+    let epoch = store.current_epoch();
+    let (total_imported, mut hydrated_threads) = store
+        .commit_mobile_backup_for(
+            &uin,
+            epoch,
+            my_name,
             conv_archives,
-            &fid_map,
-            &gid_map,
+            fid_map,
+            gid_map,
             raw_uid,
         )
-    })
-    .await??;
+        .await?;
     resolve_thread_names(s, &mut hydrated_threads).await;
-    let resolved_snapshot = hydrated_threads;
-    match tokio::task::spawn_blocking(move || {
-        persist_resolved_thread_names(&db_path_names, &resolved_snapshot)
-    })
-    .await
-    {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => {
-            crate::logger::log_error("sync::persist_resolved_thread_names", &e.to_string());
-        }
-        Err(e) => {
-            crate::logger::log_error("sync::persist_resolved_thread_names_join", &e.to_string());
-        }
-    }
+    store
+        .persist_resolved_names_for(&uin, hydrated_threads)
+        .await;
     let _ = clean_sync(s, &downloaded.pub_key_b64).await;
     sync_state.clear_sync_keys();
     Ok(total_imported)
@@ -89,6 +74,7 @@ async fn compose_import_mobile_backup(
 async fn compose_import_sync_v2_messages(
     s: &Session,
     sync_state: &SyncState,
+    store: &StoreHandle,
     url: &str,
 ) -> Result<usize> {
     let partitions = fetch_sync_v2_messages(s, url).await?;
@@ -98,11 +84,10 @@ async fn compose_import_sync_v2_messages(
         .as_ref()
         .map(|l| l.display_name.clone())
         .unwrap_or_else(|| "Tôi".into());
-    let db_path = db_path_for_account(&uin);
-    let count = tokio::task::spawn_blocking(move || {
-        commit_sync_v2_messages_to_store(&db_path, &uin, &my_name, partitions)
-    })
-    .await??;
+    let epoch = store.current_epoch();
+    let count = store
+        .commit_sync_v2_messages_for(&uin, epoch, my_name, partitions)
+        .await?;
     if let Some(pub_k) = sync_state.get_sync_public_key() {
         let _ = clean_sync(s, &pub_k).await;
     }
@@ -333,6 +318,7 @@ impl CoreEngine {
                     match compose_import_mobile_backup(
                         &s_sync,
                         &engine.sync_state,
+                        &engine.store,
                         &url,
                         &encrypted_key,
                         raw_uid,
@@ -347,7 +333,9 @@ impl CoreEngine {
                                 .sync_state
                                 .set_last_mobile_sync_status(Some(note.clone()));
                             engine.emit(CoreEvent::StatusUpdate(note));
-                            engine.emit(CoreEvent::ThreadsUpdated(load_threads_cache()));
+                            engine.emit(CoreEvent::ThreadsUpdated(
+                                engine.store.load_cached_threads().await,
+                            ));
                         }
                         Err(e) => {
                             let err_note =
@@ -384,8 +372,13 @@ impl CoreEngine {
                             .set_last_mobile_sync_status(Some(note.clone()));
                         engine.emit(CoreEvent::StatusUpdate(note));
 
-                        match compose_import_sync_v2_messages(&s_sync, &engine.sync_state, &url)
-                            .await
+                        match compose_import_sync_v2_messages(
+                            &s_sync,
+                            &engine.sync_state,
+                            &engine.store,
+                            &url,
+                        )
+                        .await
                         {
                             Ok(count) => {
                                 let fin = format!(
@@ -395,7 +388,9 @@ impl CoreEngine {
                                     .sync_state
                                     .set_last_mobile_sync_status(Some(fin.clone()));
                                 engine.emit(CoreEvent::StatusUpdate(fin));
-                                engine.emit(CoreEvent::ThreadsUpdated(load_threads_cache()));
+                                engine.emit(CoreEvent::ThreadsUpdated(
+                                    engine.store.load_cached_threads().await,
+                                ));
                             }
                             Err(e) => {
                                 let err = format!("Lỗi giải mã tin nhắn Sync v2 ({sync_id}): {e}");
@@ -412,7 +407,7 @@ impl CoreEngine {
     }
 
     pub(super) async fn dispatch_autoreplies(&self, s: &Session, threads: &[Thread]) {
-        let rules = load_autoreply_rules();
+        let rules = self.autoreply_rules();
         if !rules.iter().any(|r| r.enabled) {
             return;
         }

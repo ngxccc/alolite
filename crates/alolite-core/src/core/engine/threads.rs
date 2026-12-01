@@ -7,6 +7,7 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use super::merge_thread_headers;
+use super::store_handle::StoreHandle;
 use super::sync_pipeline::{MessageSyncPipeline, PollTickOutcome, SessionSyncTransport};
 use super::CoreEngine;
 use crate::clock::unix_now;
@@ -21,30 +22,32 @@ use crate::protocol::messaging::unread::{
 };
 use crate::protocol::messaging::Thread;
 use crate::protocol::session::{Session, SessionStatus};
-use crate::protocol::social::friends::get_friends_with;
+use crate::protocol::social::friends::get_friends;
 use crate::protocol::social::groups::{get_groups, resolve_thread_names};
 use crate::protocol::sync::{
     fetch_phone_messages, fetch_thread_history, format_phone_sync_final_message, SyncState,
 };
-use crate::storage::{
-    commit_phone_sync_to_store, db_path_for_account, load_threads_cache, oldest_message_id,
-    persist_thread_snapshot, preload_account_history, MessageStore,
-};
+use crate::storage::MessageStore;
 
-async fn compose_sync_thread(s: &Session, sync_state: &SyncState, t: &mut Thread) -> Result<usize> {
+async fn compose_sync_thread(
+    s: &Session,
+    sync_state: &SyncState,
+    store: &StoreHandle,
+    t: &mut Thread,
+) -> Result<usize> {
     let id = t.id.clone();
     let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
-    let db_path = db_path_for_account(&uin);
-    let db_path_init = db_path.clone();
-    let cursor = tokio::task::spawn_blocking(move || oldest_message_id(&db_path_init, &id))
-        .await?
-        .unwrap_or_default();
-    let db_path_page = db_path.clone();
+    let cursor = store.oldest_message_id_for(&uin, &id).await?;
+    let epoch = store.current_epoch();
     fetch_thread_history(s, sync_state, t, &cursor, move |snapshot| {
-        let db_path_p = db_path_page.clone();
+        let store_p = store.clone();
+        let uin_p = uin.clone();
         let snap = snapshot.clone();
         async move {
-            tokio::task::spawn_blocking(move || persist_thread_snapshot(&db_path_p, &snap)).await?
+            store_p
+                .persist_thread_snapshot_for(&uin_p, epoch, snap)
+                .await
+                .map_err(anyhow::Error::from)
         }
     })
     .await
@@ -150,12 +153,10 @@ impl CoreEngine {
         self.emit(CoreEvent::StatusUpdate(
             "⏳ Đang làm mới danh bạ & nhóm từ máy chủ Zalo (1/3)…".into(),
         ));
-        let mut list = tokio::task::spawn_blocking(load_threads_cache)
-            .await
-            .unwrap_or_default();
+        let mut list = self.store.load_cached_threads().await;
         let mut errors = Vec::new();
         let uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or_default();
-        match get_friends_with(&s, |t| preload_account_history(uin, t)).await {
+        match get_friends(&s).await {
             Ok(friends) => merge_thread_headers(&mut list, friends, false),
             Err(e) => {
                 crate::logger::log_error("core::refresh_friends", &e.to_string());
@@ -311,7 +312,7 @@ impl CoreEngine {
                 is_group,
                 ..Default::default()
             };
-            match compose_sync_thread(&s, &self.sync_state, &mut t).await {
+            match compose_sync_thread(&s, &self.sync_state, &self.store, &mut t).await {
                 Ok(n) => added += n,
                 Err(e) => errors.push(format!("{}: {e}", t.name)),
             }
@@ -485,14 +486,13 @@ impl CoreEngine {
             Ok(outcome) if outcome.cancelled => Ok((0, 0)),
             Ok(_outcome) => {
                 let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
-                let db_path = db_path_for_account(&uin);
-                let snapshot = threads.clone();
-                let db_added = tokio::task::spawn_blocking(move || {
-                    commit_phone_sync_to_store(&db_path, &snapshot)
-                })
-                .await;
-                match db_added {
-                    Ok(Ok(added)) => {
+                let epoch = self.store.current_epoch();
+                match self
+                    .store
+                    .commit_phone_sync_for(&uin, epoch, threads.clone())
+                    .await
+                {
+                    Ok(added) => {
                         let active_threads =
                             threads.iter().filter(|t| !t.messages.is_empty()).count();
                         let final_msg = format_phone_sync_final_message(
@@ -506,8 +506,7 @@ impl CoreEngine {
                         });
                         Ok((added, active_threads))
                     }
-                    Ok(Err(e)) => Err(e),
-                    Err(e) => Err(anyhow::anyhow!("JoinError: {e}")),
+                    Err(e) => Err(anyhow::Error::from(e)),
                 }
             }
             Err(e) => Err(e),

@@ -10,14 +10,11 @@
 mod cli;
 mod desktop_entry;
 
+use alolite_core::{auth, core, data_dir, logger, mcp, session, ui};
 use anyhow::Result;
 use cli::{setup_panic_hook, CliOptions};
 use session::Session;
 
-pub use alolite_core::{
-    auth, clock, core, crypto, data_dir, endpoints, logger, mcp, messaging, param_cipher, registry,
-    services, session, social, socket, storage, sync, ui, wire,
-};
 pub const POLL_SECS: u64 = 4;
 
 #[tokio::main]
@@ -70,15 +67,23 @@ async fn main() -> Result<()> {
 
     let session_restored = !opts.force_logout && restore_session(&mut s, opts.dev_mode);
 
+    if (opts.force_mcp || opts.api_port.is_some())
+        && std::path::Path::new("zalo_history.db").exists()
+    {
+        eprintln!(
+            "! Phát hiện tệp lịch sử cũ ./zalo_history.db; chế độ headless hiện dùng accounts/<uin>_history.db."
+        );
+    }
+
     if opts.force_mcp {
-        let engine = core::CoreEngine::headless(s, "zalo_history.db");
+        let engine = core::CoreEngine::headless_default(s);
         return mcp::run_mcp_stdio_server(engine).await;
     }
 
     if let Some(port) = opts.api_port {
         println!("🌐 REST API & MCP HTTP server đang lắng nghe tại http://127.0.0.1:{port}/api/v1/status");
         if args.iter().any(|a| a == "--api-only") {
-            let engine = core::CoreEngine::headless(s, "zalo_history.db");
+            let engine = core::CoreEngine::headless_default(s);
             engine.start_background_loops(None);
             return mcp::run_local_http_server(engine, port).await;
         }
@@ -119,7 +124,6 @@ async fn run_terminal_login_flow(
     let _ = auth::login::fetch_and_apply_server_info(&mut s).await;
 
     println!("Khởi chạy chế độ dòng lệnh…");
-    let mut server_ok = false;
 
     if session_restored && s.is_expired_marked() {
         println!(
@@ -128,7 +132,7 @@ async fn run_terminal_login_flow(
         session_restored = false;
     } else if session_restored {
         match s.session_status().await {
-            session::SessionStatus::Valid => server_ok = true,
+            session::SessionStatus::Valid => {}
             session::SessionStatus::Expired => {
                 println!(
                     "Phiên đăng nhập đã hết hạn (máy chủ từ chối zpw_sek). Cần đăng nhập lại."
@@ -202,29 +206,6 @@ async fn run_terminal_login_flow(
     if logged_in_now {
         let _ = s.save_to_file("session.json");
         let _ = s.save_device_identity("device.json");
-        server_ok = true;
-    }
-
-    let mut initial_threads = storage::load_threads_cache();
-    storage::load_history_into_threads("zalo_history.db", &mut initial_threads, 200);
-
-    if s.login.is_some() && server_ok {
-        let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
-        if let Ok(list) =
-            social::friends::get_friends_with(&s, |t| storage::preload_account_history(&uin, t))
-                .await
-        {
-            for ft in list {
-                if let Some(ex) = initial_threads.iter_mut().find(|t| t.id == ft.id) {
-                    if !ft.name.is_empty() {
-                        ex.name = ft.name;
-                    }
-                    ex.is_group = ex.is_group || ft.is_group;
-                } else {
-                    initial_threads.push(ft);
-                }
-            }
-        }
     }
 
     println!(

@@ -262,7 +262,8 @@ impl CoreEngine {
                 .await;
             }
             CoreCommand::SaveAutoreplyRules { rules } => {
-                crate::mcp::save_autoreply_rules(&rules)
+                self.save_autoreply_rules(rules)
+                    .await
                     .map_err(|e| CoreErrorDto::internal(e.to_string()))?;
             }
             CoreCommand::StartCall {

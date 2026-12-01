@@ -914,7 +914,7 @@ pub enum CoreCommand {
         expected_sha256: Option<String>,
     },
     SaveAutoreplyRules {
-        rules: Vec<crate::mcp::AutoReplyRule>,
+        rules: Vec<crate::core::AutoReplyRule>,
     },
     StartCall {
         peer_id: String,

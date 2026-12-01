@@ -1212,6 +1212,48 @@ pub async fn send_conf(
     get_voicecall(session, voice_call::CONF, params, false).await
 }
 
+/// Serialize relay `serverAddr` entries and optional `p2pAddr` `extraInfo` for `402`/`416` offers.
+pub fn build_signal_relay_and_p2p_fields(
+    selected_relay: Option<&RelayServerAddr>,
+    relays: &[RelayServerAddr],
+    public_p2p_addr: Option<&str>,
+) -> (Option<Value>, Option<Value>) {
+    let mut ordered: Vec<&RelayServerAddr> = Vec::with_capacity(relays.len() + 1);
+    if let Some(sel) = selected_relay {
+        ordered.push(sel);
+    }
+    for r in relays {
+        if !ordered
+            .iter()
+            .any(|existing| existing.ip == r.ip && existing.port == r.port)
+        {
+            ordered.push(r);
+        }
+    }
+    let server_addr = if ordered.is_empty() {
+        None
+    } else {
+        Some(Value::Array(
+            ordered
+                .into_iter()
+                .map(|r| {
+                    serde_json::json!({
+                        "rtp": r.rtp_host_port(),
+                        "rtcp": r.rtcp_host_port(),
+                        "rtpIPv6": r.rtp_ipv6.as_deref().unwrap_or(""),
+                        "rtcpIPv6": r.rtcp_ipv6.as_deref().unwrap_or(""),
+                        "tpType": 0,
+                    })
+                })
+                .collect(),
+        ))
+    };
+    let extra_info = public_p2p_addr
+        .filter(|s| !s.is_empty())
+        .map(|addr| serde_json::json!({ "p2pAddr": addr }));
+    (server_addr, extra_info)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

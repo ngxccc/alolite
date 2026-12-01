@@ -12,17 +12,14 @@ use crate::protocol::messaging::polling::{poll_new_messages, PollState};
 use crate::protocol::messaging::stickers::fetch_sticker_suggest_keywords;
 use crate::protocol::messaging::unread::get_mute_snapshot;
 use crate::protocol::session::{Session, SessionStatus};
-use crate::protocol::social::friends::get_friends_with;
+use crate::protocol::social::friends::get_friends;
 use crate::protocol::social::groups::get_groups;
 use crate::services::account_manager::{
     delete_saved_account as svc_delete_saved_account,
     list_saved_accounts as svc_list_saved_accounts, save_current_account_snapshot,
     switch_to_account, AccountProfile,
 };
-use crate::storage::{
-    load_threads_cache, persist_account_threads_with_poll_state, preload_account_history,
-    MessageStore,
-};
+use crate::storage::MessageStore;
 
 impl CoreEngine {
     pub(super) async fn handle_expired_session(self: &Arc<Self>, message: &str) {
@@ -244,37 +241,34 @@ impl CoreEngine {
             avatar,
         });
 
-        let mut list = tokio::task::spawn_blocking(load_threads_cache)
-            .await
-            .unwrap_or_default();
-        if let Ok(friends) = get_friends_with(&s, |t| preload_account_history(&uin, t)).await {
+        let mut list = self.store.load_cached_threads().await;
+        if let Ok(friends) = get_friends(&s).await {
             merge_thread_headers(&mut list, friends, false);
         }
         if let Ok(groups) = get_groups(&s).await {
             merge_thread_headers(&mut list, groups, true);
         }
 
+        let epoch = self.store.current_epoch();
         self.store
             .preload_account_history_for(&uin, &mut list, MessageStore::PRELOAD_MSGS)
             .await;
         let persisted_ps = self.store.load_poll_state_for(&uin).await;
 
-        {
+        let ps_to_persist = {
             let mut ps = self.poll_state.lock().await;
             *ps = persisted_ps.unwrap_or_default();
             if poll_new_messages(&s, &mut ps, &mut list).await.is_ok() {
-                let uin_persist = uin.clone();
-                let list_persist = list.clone();
-                let ps_persist = ps.clone();
-                let _ = tokio::task::spawn_blocking(move || {
-                    persist_account_threads_with_poll_state(
-                        &uin_persist,
-                        &list_persist,
-                        Some(&ps_persist),
-                    );
-                })
-                .await;
+                Some(ps.clone())
+            } else {
+                None
             }
+        };
+        if let Some(ps_snap) = ps_to_persist {
+            let _ = self
+                .store
+                .persist_refresh_for(&uin, epoch, list.clone(), Some(ps_snap))
+                .await;
         }
         if let Ok(mute_snap) = get_mute_snapshot(&s, unix_now()).await {
             mute_snap.merge_into(&mut list);

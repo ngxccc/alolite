@@ -1,98 +1,25 @@
-//! Local HTTP REST API, Model Context Protocol (MCP) JSON-RPC 2.0 server, and Auto-Reply rules.
+//! Local HTTP REST API and Model Context Protocol (MCP) JSON-RPC 2.0 server.
 //!
 //! Enables third-party tools, automation scripts, and AI agents (Claude Desktop, Cursor, MCP clients)
 //! to query threads/messages, search local history, send messages, and configure auto-reply
 //! rules over `127.0.0.1` or `stdio`, sharing a single [`CoreEngine`].
 
+use crate::core::{AutoReplyRule, CoreEngine};
 use crate::protocol::wire::{opt_str, WireData};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-use crate::core::CoreEngine;
-
-pub const AUTOREPLY_FILE: &str = "autoreply_rules.json";
 pub const DEFAULT_API_PORT: u16 = 17890;
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
-pub struct AutoReplyRule {
-    pub id: String,
-    pub keyword: String,
-    /// `"contains"` (default), `"exact"`, or `"prefix"`.
-    #[serde(default = "default_match_mode")]
-    pub match_mode: String,
-    pub reply_text: String,
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    /// Optional filter: `"all"`, `"direct"`, or `"group"`.
-    #[serde(default = "default_scope")]
-    pub scope: String,
-}
-
-fn default_match_mode() -> String {
-    "contains".into()
-}
-
-fn default_true() -> bool {
-    true
-}
-
-fn default_scope() -> String {
-    "all".into()
-}
-
-pub fn load_autoreply_rules() -> Vec<AutoReplyRule> {
-    std::fs::read_to_string(AUTOREPLY_FILE)
-        .ok()
-        .and_then(|s| serde_json::from_str::<Vec<AutoReplyRule>>(&s).ok())
-        .unwrap_or_default()
-}
-
-pub fn save_autoreply_rules(rules: &[AutoReplyRule]) -> Result<()> {
-    let text = serde_json::to_string_pretty(rules)?;
-    crate::data_dir::write_private_atomic(std::path::Path::new(AUTOREPLY_FILE), text.as_bytes())?;
-    Ok(())
-}
-
-/// Match an incoming message against active auto-reply rules.
-pub fn match_autoreply_rule(
-    rules: &[AutoReplyRule],
-    incoming_text: &str,
-    is_group: bool,
-) -> Option<AutoReplyRule> {
-    let msg_lower = incoming_text.trim().to_lowercase();
-    if msg_lower.is_empty() {
-        return None;
-    }
-    for rule in rules {
-        if !rule.enabled {
-            continue;
-        }
-        let kw = rule.keyword.trim().to_lowercase();
-        if kw.is_empty() || rule.reply_text.trim().is_empty() {
-            continue;
-        }
-        match rule.scope.as_str() {
-            "direct" if is_group => continue,
-            "group" if !is_group => continue,
-            _ => {}
-        }
-        let matched = match rule.match_mode.as_str() {
-            "exact" => msg_lower == kw,
-            "prefix" => msg_lower.starts_with(&kw),
-            _ => msg_lower.contains(&kw),
-        };
-        if matched {
-            return Some(rule.clone());
-        }
-    }
-    None
-}
+const MAX_HTTP_HEADER_BYTES: usize = 16 * 1024;
+const MAX_HTTP_BODY_BYTES: usize = 1024 * 1024;
+const HTTP_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// MCP JSON-RPC 2.0 request envelope.
 ///
@@ -347,7 +274,7 @@ pub async fn handle_mcp_request(engine: &CoreEngine, req: &Value) -> Option<Valu
                     serde_json::to_string_pretty(&threads).unwrap_or_else(|_| "[]".into())
                 }
                 "zalo://autoreply" => {
-                    let rules = load_autoreply_rules();
+                    let rules = engine.autoreply_rules();
                     serde_json::to_string_pretty(&rules).unwrap_or_else(|_| "[]".into())
                 }
                 _ => json!({ "error": format!("Unknown resource URI: {uri}") }).to_string(),
@@ -546,12 +473,14 @@ async fn execute_tool_call(engine: &CoreEngine, name: &str, args: &Value) -> (bo
         }
         "zalo_configure_autoreply" => {
             let action = tool_args.action();
-            let mut rules = load_autoreply_rules();
+            let mut rules = engine.autoreply_rules();
             match action {
                 "list" => (false, json!({ "rules": rules })),
                 "clear" => {
                     rules.clear();
-                    let _ = save_autoreply_rules(&rules);
+                    if let Err(e) = engine.save_autoreply_rules(rules.clone()).await {
+                        return (true, json!({ "error": e.to_string() }));
+                    }
                     (false, json!({ "ok": true, "rules": rules }))
                 }
                 "add" => {
@@ -573,7 +502,7 @@ async fn execute_tool_call(engine: &CoreEngine, name: &str, args: &Value) -> (bo
                         scope: "all".into(),
                     };
                     rules.push(rule);
-                    if let Err(e) = save_autoreply_rules(&rules) {
+                    if let Err(e) = engine.save_autoreply_rules(rules.clone()).await {
                         return (true, json!({ "error": e.to_string() }));
                     }
                     (false, json!({ "ok": true, "rules": rules }))
@@ -690,9 +619,10 @@ pub async fn handle_rest_request(
             let (err, val) = execute_tool_call(engine, "zalo_send_message", &payload).await;
             (if err { 400 } else { 200 }, val)
         }
-        ("GET", "/api/v1/autoreply") => {
-            (200, json!({ "ok": true, "rules": load_autoreply_rules() }))
-        }
+        ("GET", "/api/v1/autoreply") => (
+            200,
+            json!({ "ok": true, "rules": engine.autoreply_rules() }),
+        ),
         ("POST", "/api/v1/autoreply") => {
             let payload: Value = serde_json::from_str(body).unwrap_or_else(|_| json!({}));
             let rules_payload = AutoReplyPayloadWireData::from_value(&payload);
@@ -702,7 +632,7 @@ pub async fn handle_rest_request(
                     .iter()
                     .filter_map(|v| serde_json::from_value(v.clone()).ok())
                     .collect();
-                match save_autoreply_rules(&rules) {
+                match engine.save_autoreply_rules(rules.clone()).await {
                     Ok(()) => (200, json!({ "ok": true, "rules": rules })),
                     Err(e) => (500, json!({ "ok": false, "error": e.to_string() })),
                 }
@@ -714,7 +644,7 @@ pub async fn handle_rest_request(
         }
         ("GET", "/api/v1/export") => {
             let threads = engine.list_threads(1000).await;
-            let autoreply = load_autoreply_rules();
+            let autoreply = engine.autoreply_rules();
             (
                 200,
                 json!({
@@ -761,6 +691,97 @@ pub async fn handle_rest_request(
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum HttpReadError {
+    EmptyOrClosed,
+    HeaderTooLarge,
+    PayloadTooLarge,
+    MalformedContentLength,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ParsedHttpRequest {
+    method: String,
+    path: String,
+    head: String,
+    body: String,
+}
+
+async fn read_http_request<R: AsyncRead + Unpin>(
+    reader: &mut R,
+) -> std::result::Result<ParsedHttpRequest, HttpReadError> {
+    let mut raw = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 4096];
+    let header_end;
+
+    loop {
+        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+            header_end = pos;
+            break;
+        }
+        if raw.len() >= MAX_HTTP_HEADER_BYTES {
+            return Err(HttpReadError::HeaderTooLarge);
+        }
+        let n = match tokio::time::timeout(HTTP_READ_TIMEOUT, reader.read(&mut chunk)).await {
+            Ok(Ok(n)) => n,
+            _ => return Err(HttpReadError::EmptyOrClosed),
+        };
+        if n == 0 {
+            if raw.is_empty() {
+                return Err(HttpReadError::EmptyOrClosed);
+            }
+            header_end = raw.len();
+            break;
+        }
+        raw.extend_from_slice(&chunk[..n]);
+    }
+
+    let head = String::from_utf8_lossy(&raw[..header_end]).into_owned();
+    let mut lines = head.lines();
+    let req_line = lines.next().unwrap_or("");
+    let mut parts = req_line.split_whitespace();
+    let method = parts.next().unwrap_or("GET").to_string();
+    let path = parts.next().unwrap_or("/").to_string();
+
+    let mut content_length: usize = 0;
+    for line in head.lines().skip(1) {
+        if let Some((name, val)) = line.split_once(':') {
+            if name.trim().eq_ignore_ascii_case("content-length") {
+                content_length = val
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| HttpReadError::MalformedContentLength)?;
+                if content_length > MAX_HTTP_BODY_BYTES {
+                    return Err(HttpReadError::PayloadTooLarge);
+                }
+            }
+        }
+    }
+
+    let body_start = (header_end + 4).min(raw.len());
+    let mut body_bytes = raw[body_start..].to_vec();
+    while body_bytes.len() < content_length {
+        let remaining = content_length - body_bytes.len();
+        let to_read = remaining.min(chunk.len());
+        let n = match tokio::time::timeout(HTTP_READ_TIMEOUT, reader.read(&mut chunk[..to_read]))
+            .await
+        {
+            Ok(Ok(n)) if n > 0 => n,
+            _ => break,
+        };
+        body_bytes.extend_from_slice(&chunk[..n]);
+    }
+    body_bytes.truncate(content_length);
+    let body = String::from_utf8_lossy(&body_bytes).into_owned();
+
+    Ok(ParsedHttpRequest {
+        method,
+        path,
+        head,
+        body,
+    })
+}
+
 /// Spawn the local HTTP REST & MCP server on `127.0.0.1:<port>`.
 pub async fn run_local_http_server(engine: Arc<CoreEngine>, port: u16) -> Result<()> {
     let bind_addr = format!("127.0.0.1:{port}");
@@ -774,29 +795,39 @@ pub async fn run_local_http_server(engine: Arc<CoreEngine>, port: u16) -> Result
         let eng = Arc::clone(&engine);
         let tok = expected_token.clone();
         tokio::spawn(async move {
-            let mut buf = vec![0u8; 65536];
-            let Ok(n) = stream.read(&mut buf).await else {
-                return;
+            let req = match read_http_request(&mut stream).await {
+                Ok(r) => r,
+                Err(HttpReadError::PayloadTooLarge) => {
+                    let body_str = json!({ "ok": false, "error": "Payload Too Large" }).to_string();
+                    let resp = format!(
+                        "HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body_str.len(),
+                        body_str
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                    return;
+                }
+                Err(HttpReadError::HeaderTooLarge | HttpReadError::MalformedContentLength) => {
+                    let body_str = json!({ "ok": false, "error": "Bad Request" }).to_string();
+                    let resp = format!(
+                        "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body_str.len(),
+                        body_str
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                    return;
+                }
+                Err(HttpReadError::EmptyOrClosed) => return,
             };
-            if n == 0 {
-                return;
-            }
-            let raw = String::from_utf8_lossy(&buf[..n]);
-            let (head, body_part) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
-            let mut lines = head.lines();
-            let req_line = lines.next().unwrap_or("");
-            let mut parts = req_line.split_whitespace();
-            let method = parts.next().unwrap_or("GET");
-            let path = parts.next().unwrap_or("/");
 
-            if method == "OPTIONS" {
+            if req.method == "OPTIONS" {
                 let cors = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization\r\nContent-Length: 0\r\n\r\n";
                 let _ = stream.write_all(cors.as_bytes()).await;
                 return;
             }
 
             if let Some(ref expected) = tok {
-                let authorized = head.lines().any(|line| {
+                let authorized = req.head.lines().any(|line| {
                     let lower = line.to_ascii_lowercase();
                     if lower.starts_with("authorization:") {
                         let val = line[14..].trim().trim_start_matches("Bearer ").trim();
@@ -817,7 +848,8 @@ pub async fn run_local_http_server(engine: Arc<CoreEngine>, port: u16) -> Result
                 }
             }
 
-            let (status, json_val) = handle_rest_request(&eng, method, path, body_part).await;
+            let (status, json_val) =
+                handle_rest_request(&eng, &req.method, &req.path, &req.body).await;
             let status_text = match status {
                 200 => "200 OK",
                 202 => "202 Accepted",
@@ -868,31 +900,38 @@ mod tests {
     use crate::protocol::Session;
     use crate::storage::{self, MessageStore};
 
-    #[test]
-    fn autoreply_rules_match_contains_exact_prefix_and_scope() {
-        let rules = vec![
-            AutoReplyRule {
-                id: "r1".into(),
-                keyword: "báo giá".into(),
-                match_mode: "contains".into(),
-                reply_text: "Cảm ơn bạn, mình sẽ gửi báo giá ngay.".into(),
-                enabled: true,
-                scope: "direct".into(),
-            },
-            AutoReplyRule {
-                id: "r2".into(),
-                keyword: "/ping".into(),
-                match_mode: "prefix".into(),
-                reply_text: "Pong từ AloLite!".into(),
-                enabled: true,
-                scope: "all".into(),
-            },
-        ];
+    #[tokio::test]
+    async fn read_http_request_handles_large_split_body_and_rejects_oversized() {
+        use tokio::io::AsyncWriteExt;
 
-        assert!(match_autoreply_rule(&rules, "Cho mình xin BÁO GIÁ nhé", false).is_some());
-        assert!(match_autoreply_rule(&rules, "Cho mình xin báo giá nhé", true).is_none());
-        let hit = match_autoreply_rule(&rules, "/ping server", true).unwrap();
-        assert_eq!(hit.id, "r2");
+        let large_body = "x".repeat(80 * 1024);
+        let req_bytes = format!(
+            "POST /api/v1/mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{}",
+            large_body.len(),
+            large_body
+        );
+        let (mut client, mut server) = tokio::io::duplex(4096);
+        let write_task = tokio::spawn(async move {
+            for chunk in req_bytes.as_bytes().chunks(1024) {
+                client.write_all(chunk).await.unwrap();
+            }
+            client.shutdown().await.unwrap();
+        });
+        let parsed = read_http_request(&mut server).await.unwrap();
+        write_task.await.unwrap();
+        assert_eq!(parsed.method, "POST");
+        assert_eq!(parsed.path, "/api/v1/mcp");
+        assert_eq!(parsed.body.len(), 80 * 1024);
+
+        let oversized_req = format!(
+            "POST /api/v1/mcp HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+            MAX_HTTP_BODY_BYTES + 1
+        );
+        let mut cursor = std::io::Cursor::new(oversized_req.into_bytes());
+        assert_eq!(
+            read_http_request(&mut cursor).await,
+            Err(HttpReadError::PayloadTooLarge)
+        );
     }
 
     #[tokio::test]

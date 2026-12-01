@@ -93,6 +93,7 @@ export type AudioDeviceList = {
 	outputs: AudioDeviceInfo[],
 };
 
+/**  User-configured auto-reply rule evaluated against incoming messages. */
 export type AutoReplyRule = {
 	id: string,
 	keyword: string,

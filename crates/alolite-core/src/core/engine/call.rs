@@ -4,22 +4,25 @@
 //! `INV-9` (`CallManager` lives outside `CoreEngine::session` mutex), and `EDGE-5`
 //! (headless mode ignores `401` invites and never opens local audio devices).
 
+use std::future::Future;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Mutex};
 
+use super::store_handle::StoreHandle;
 use super::CoreEngine;
 use crate::clock::now_ms;
-use crate::core::events::{CallPhase, CoreEvent};
+use crate::core::events::{CallPhase, CoreEvent, CoreEventSink, NoopEventSink};
 use crate::protocol::call::signaling::{
-    answer_call, cancel_call, end_call as send_end_call_http, hold_request, hold_response,
-    log_end_call, request_call, send_answer_ack, send_conf, send_request, send_ring_ring,
-    unhold_request, unhold_response, CallSignalCode, CallSignalWireData, ExtendData,
-    RelayServerAddr, SrtpKeyMaterial,
+    answer_call, build_signal_relay_and_p2p_fields, cancel_call, end_call as send_end_call_http,
+    hold_request, hold_response, log_end_call, request_call, send_answer_ack, send_conf,
+    send_request, send_ring_ring, unhold_request, unhold_response, CallSignalCode,
+    CallSignalWireData, ExtendData, RelayServerAddr, SrtpKeyMaterial,
 };
 use crate::protocol::call::{
     CallDirection, CallEffect, CallEndReason, CallEvent, CallSession, CallState,
@@ -27,12 +30,260 @@ use crate::protocol::call::{
 use crate::protocol::messaging::{CallOutcome, ChatMessage, MessageKind};
 use crate::protocol::session::Session;
 use crate::services::call_media::engine::{
-    CallAudioLevelState, CallAudioMode, CallMediaConfig, CallMediaEngine, CallMediaHandle,
-    MediaLoopCmd, MediaLoopEvent,
+    start_mic_test, CallAudioLevelState, CallAudioMode, CallMediaConfig, CallMediaEngine,
+    CallMediaHandle, MediaLoopCmd, MediaLoopEvent, MicTestHandle,
 };
 use crate::services::call_media::normalize_device_id;
-#[cfg(all(feature = "call", target_os = "linux"))]
-use crate::services::call_media::FRAME_SAMPLES;
+
+/// Boxed `Send` future alias used by [`CallSignalingTransport`] for object-safe async dispatch.
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Outbound VoIP signaling transport seam injected into [`CallManager`] (`INV-9`).
+///
+/// Hides [`Session`] credentials and HTTP transport behind one port so [`CallManager`] can
+/// drive outbound call setup, hold/mute signaling, busy rejection, and `LogEndCall` teardown
+/// in-process with an in-memory adapter.
+pub trait CallSignalingTransport: Send + Sync {
+    /// Return the authenticated local user's numeric media UID, or `0` if unavailable.
+    fn local_uid_u32(&self) -> BoxFuture<'_, u32>;
+
+    /// Initiate an outgoing call (`11300 requestcall`) and return the server's call offer.
+    fn request_call<'a>(&'a self, peer_id: &'a str) -> BoxFuture<'a, Result<CallSignalWireData>>;
+
+    /// Dispatch a mid-call or teardown signaling frame (`402`, `405`, `407`, `408`, `409`, `411`, `413`, `416`, `12006`).
+    #[allow(clippy::too_many_arguments)]
+    fn send_signal<'a>(
+        &'a self,
+        sig: CallSignalCode,
+        peer_id: &'a str,
+        call_id: u32,
+        sess_id: &'a str,
+        is_muted: bool,
+        is_ending: bool,
+        ext: ExtendData,
+    ) -> BoxFuture<'a, Result<()>>;
+
+    /// Reject an incoming call with busy status (`11303 answer` with `status = 1`).
+    fn reject_busy<'a>(
+        &'a self,
+        peer_id: &'a str,
+        call_id: u32,
+        sess_id: &'a str,
+    ) -> BoxFuture<'a, Result<()>>;
+
+    /// Report final call duration to the server (`11306` / `LogEndCall`).
+    fn log_end_call<'a>(
+        &'a self,
+        peer_id: &'a str,
+        call_id: u32,
+        sess_id: &'a str,
+        duration_secs: u64,
+    ) -> BoxFuture<'a, Result<()>>;
+
+    /// Acknowledge a peer's hold (`hold = true`) or unhold (`hold = false`) request.
+    fn ack_hold<'a>(
+        &'a self,
+        hold: bool,
+        peer_id: &'a str,
+        call_id: u32,
+        sess_id: &'a str,
+    ) -> BoxFuture<'a, Result<()>>;
+}
+
+/// Production [`CallSignalingTransport`] borrowing [`Session`] snapshots transiently (`INV-9`).
+pub struct SessionCallSignalingTransport {
+    session: Arc<Mutex<Session>>,
+}
+
+impl SessionCallSignalingTransport {
+    /// Create a signaling adapter backed by the shared [`Session`] mutex.
+    pub fn new(session: Arc<Mutex<Session>>) -> Self {
+        Self { session }
+    }
+
+    async fn snapshot(&self) -> Session {
+        self.session.lock().await.clone()
+    }
+}
+
+impl CallSignalingTransport for SessionCallSignalingTransport {
+    fn local_uid_u32(&self) -> BoxFuture<'_, u32> {
+        Box::pin(async move {
+            let s = self.snapshot().await;
+            s.login
+                .as_ref()
+                .and_then(|l| l.uin.parse::<u64>().ok())
+                .unwrap_or(0) as u32
+        })
+    }
+
+    fn request_call<'a>(&'a self, peer_id: &'a str) -> BoxFuture<'a, Result<CallSignalWireData>> {
+        Box::pin(async move {
+            let s = self.snapshot().await;
+            request_call(&s, peer_id, 0, &ExtendData::default()).await
+        })
+    }
+
+    fn send_signal<'a>(
+        &'a self,
+        sig: CallSignalCode,
+        peer_id: &'a str,
+        call_id: u32,
+        sess_id: &'a str,
+        is_muted: bool,
+        is_ending: bool,
+        ext: ExtendData,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let s = self.snapshot().await;
+            if !s.has_live_credentials() {
+                return Ok(());
+            }
+            match sig {
+                CallSignalCode::Request => {
+                    send_request(&s, peer_id, call_id, sess_id, &ext).await?;
+                }
+                CallSignalCode::RingRing => {
+                    send_ring_ring(&s, peer_id, call_id, sess_id, 0).await?;
+                }
+                CallSignalCode::Answer => {
+                    let status = if is_ending { 1 } else { 0 };
+                    answer_call(&s, peer_id, call_id, sess_id, status, &ext).await?;
+                }
+                CallSignalCode::AnswerAck => {
+                    send_answer_ack(&s, peer_id, call_id, sess_id).await?;
+                }
+                CallSignalCode::Cancel => {
+                    cancel_call(&s, peer_id, call_id, sess_id).await?;
+                }
+                CallSignalCode::EndCall => {
+                    send_end_call_http(&s, peer_id, call_id, sess_id, 0).await?;
+                }
+                CallSignalCode::HoldReq => {
+                    hold_request(&s, peer_id, call_id, sess_id).await?;
+                }
+                CallSignalCode::UnholdReq => {
+                    unhold_request(&s, peer_id, call_id, sess_id).await?;
+                }
+                CallSignalCode::Conf => {
+                    // In Zalo's 12006 `/api/voicecall/conf` contract, `isOnMic: 1` means mic is muted
+                    // on the peer's UI and `0` clears the mute indicator.
+                    send_conf(&s, peer_id, call_id, false, is_muted, None).await?;
+                }
+                _ => {}
+            }
+            Ok(())
+        })
+    }
+
+    fn reject_busy<'a>(
+        &'a self,
+        peer_id: &'a str,
+        call_id: u32,
+        sess_id: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let s = self.snapshot().await;
+            if !s.has_live_credentials() {
+                return Ok(());
+            }
+            answer_call(&s, peer_id, call_id, sess_id, 1, &ExtendData::default()).await?;
+            Ok(())
+        })
+    }
+
+    fn log_end_call<'a>(
+        &'a self,
+        peer_id: &'a str,
+        call_id: u32,
+        sess_id: &'a str,
+        duration_secs: u64,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let s = self.snapshot().await;
+            if !s.has_live_credentials() {
+                return Ok(());
+            }
+            log_end_call(&s, peer_id, call_id, sess_id, duration_secs, 0).await?;
+            Ok(())
+        })
+    }
+
+    fn ack_hold<'a>(
+        &'a self,
+        hold: bool,
+        peer_id: &'a str,
+        call_id: u32,
+        sess_id: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let s = self.snapshot().await;
+            if !s.has_live_credentials() {
+                return Ok(());
+            }
+            if hold {
+                hold_response(&s, peer_id, call_id, sess_id, 0).await?;
+            } else {
+                unhold_response(&s, peer_id, call_id, sess_id, 0).await?;
+            }
+            Ok(())
+        })
+    }
+}
+
+struct NoopCallSignalingTransport;
+
+impl CallSignalingTransport for NoopCallSignalingTransport {
+    fn local_uid_u32(&self) -> BoxFuture<'_, u32> {
+        Box::pin(async { 0 })
+    }
+
+    fn request_call<'a>(&'a self, _peer_id: &'a str) -> BoxFuture<'a, Result<CallSignalWireData>> {
+        Box::pin(async { bail!("no signaling transport configured") })
+    }
+
+    fn send_signal<'a>(
+        &'a self,
+        _sig: CallSignalCode,
+        _peer_id: &'a str,
+        _call_id: u32,
+        _sess_id: &'a str,
+        _is_muted: bool,
+        _is_ending: bool,
+        _ext: ExtendData,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn reject_busy<'a>(
+        &'a self,
+        _peer_id: &'a str,
+        _call_id: u32,
+        _sess_id: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn log_end_call<'a>(
+        &'a self,
+        _peer_id: &'a str,
+        _call_id: u32,
+        _sess_id: &'a str,
+        _duration_secs: u64,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn ack_hold<'a>(
+        &'a self,
+        _hold: bool,
+        _peer_id: &'a str,
+        _call_id: u32,
+        _sess_id: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+}
 
 /// Default ring timeout before unanswered incoming/outgoing calls auto-cancel (`60 s`).
 pub const DEFAULT_RING_TIMEOUT: Duration = Duration::from_secs(60);
@@ -81,8 +332,7 @@ struct CallManagerState {
     selected_mic_id: Option<String>,
     selected_speaker_id: Option<String>,
     peer_muted: bool,
-    mic_test_stop: Option<Arc<AtomicBool>>,
-    mic_test_thread: Option<std::thread::JoinHandle<()>>,
+    mic_test_handle: Option<MicTestHandle>,
     audio_device_opened_count: usize,
     ended_call_ids: std::collections::VecDeque<(u32, Instant)>,
 }
@@ -129,6 +379,9 @@ pub struct CallManager {
     audio_mode: CallAudioMode,
     srtp_drop_count: Arc<AtomicU64>,
     levels: CallAudioLevelState,
+    signaling: Arc<dyn CallSignalingTransport>,
+    store: Option<StoreHandle>,
+    sink: Arc<dyn CoreEventSink>,
 }
 
 /// Domain alias for [`CallManager`] coordinating the single active [`CallSession`] (`INV-7`).
@@ -151,6 +404,9 @@ impl CallManager {
             audio_mode: CallAudioMode::System,
             srtp_drop_count: Arc::new(AtomicU64::new(0)),
             levels: CallAudioLevelState::default(),
+            signaling: Arc::new(NoopCallSignalingTransport),
+            store: None,
+            sink: Arc::new(NoopEventSink),
         }
     }
 
@@ -168,6 +424,33 @@ impl CallManager {
             audio_mode: CallAudioMode::Null,
             srtp_drop_count: Arc::new(AtomicU64::new(0)),
             levels: CallAudioLevelState::default(),
+            signaling: Arc::new(NoopCallSignalingTransport),
+            store: None,
+            sink: Arc::new(NoopEventSink),
+        }
+    }
+
+    /// Create a [`CallManager`] wired to [`CallSignalingTransport`], [`StoreHandle`], and [`CoreEventSink`].
+    pub fn with_wiring(
+        ring_timeout: Duration,
+        media_watchdog_timeout: Duration,
+        echo_probe_timeout: Duration,
+        audio_mode: CallAudioMode,
+        signaling: Arc<dyn CallSignalingTransport>,
+        store: Option<StoreHandle>,
+        sink: Arc<dyn CoreEventSink>,
+    ) -> Self {
+        Self {
+            state: StdMutex::new(CallManagerState::default()),
+            ring_timeout,
+            media_watchdog_timeout,
+            echo_probe_timeout,
+            audio_mode,
+            srtp_drop_count: Arc::new(AtomicU64::new(0)),
+            levels: CallAudioLevelState::default(),
+            signaling,
+            store,
+            sink,
         }
     }
 
@@ -331,17 +614,7 @@ fn snapshot_from_state(g: &CallManagerState, end_reason: Option<CallEndReason>) 
     }
 }
 
-impl CoreEngine {
-    /// Return the current 1-1 call snapshot (`INV-9`: never acquires `CoreEngine::session`).
-    pub fn call_snapshot(&self) -> CallSnapshot {
-        self.call_manager.snapshot()
-    }
-
-    /// Start an outgoing 1-1 audio call to `peer_id` (`11300 requestcall`).
-    ///
-    /// # Errors
-    /// Returns an error if another call is already active (`INV-7`), the user is not logged in,
-    /// or `requestcall` signaling fails.
+impl CallManager {
     pub async fn start_call(
         self: &Arc<Self>,
         peer_id: String,
@@ -349,18 +622,13 @@ impl CoreEngine {
         peer_avatar: Option<String>,
     ) -> Result<()> {
         {
-            let g = self
-                .call_manager
-                .state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if g.session.state() != CallState::Idle {
                 bail!("Đang có cuộc gọi khác");
             }
         }
 
-        let s = self.session.lock().await.clone();
-        let resp = match request_call(&s, &peer_id, 0, &ExtendData::default()).await {
+        let resp = match self.signaling.request_call(&peer_id).await {
             Ok(r) => r,
             Err(err) => {
                 eprintln!("[alolite::call] start_call failed: {err:#}");
@@ -402,17 +670,16 @@ impl CoreEngine {
             peer_media_uid.is_some(),
         ));
 
-        let (resolved_name, resolved_avatar) =
-            self.resolve_call_peer(&peer_id, peer_name, peer_avatar);
-
         let effects = {
-            let mut g = self
-                .call_manager
-                .state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            g.peer_name = resolved_name;
-            g.peer_avatar = resolved_avatar;
+            let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let effects = g.session.apply(CallEvent::StartOutgoing {
+                call_id,
+                sess_id,
+                peer_id,
+                srtp_mode,
+            })?;
+            g.peer_name = peer_name;
+            g.peer_avatar = peer_avatar;
             g.local_media_uid = local_media_uid;
             g.peer_media_uid = peer_media_uid;
             g.relay_servers = relays;
@@ -421,30 +688,16 @@ impl CoreEngine {
             g.p2p_candidates = p2p_cands;
             g.srtp_key = srtp_key;
             g.started_at_ms = None;
-            g.session.apply(CallEvent::StartOutgoing {
-                call_id,
-                sess_id,
-                peer_id,
-                srtp_mode,
-            })?
+            effects
         };
 
-        self.execute_call_effects(&s, effects).await;
+        self.execute_call_effects(effects).await;
         Ok(())
     }
 
-    /// Accept (`accept = true`) or reject (`accept = false`) the current incoming call (`11303 answer`).
-    ///
-    /// # Errors
-    /// Returns an error if no matching incoming ringing call is active.
     pub async fn answer_call(self: &Arc<Self>, accept: bool) -> Result<()> {
-        let s = self.session.lock().await.clone();
-        let (call_id, effects) = {
-            let mut g = self
-                .call_manager
-                .state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+        let effects = {
+            let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let Some(cid) = g.session.call_id() else {
                 bail!("Không có cuộc gọi đến nào đang đổ chuông");
             };
@@ -453,131 +706,86 @@ impl CoreEngine {
             } else {
                 CallEvent::RejectIncoming { call_id: cid }
             };
-            (cid, g.session.apply(ev)?)
+            g.session.apply(ev)?
         };
-        let _ = call_id;
-        self.execute_call_effects(&s, effects).await;
+        self.execute_call_effects(effects).await;
         Ok(())
     }
 
-    /// End or cancel the current call (`11305 cancel` / `11306 endcall`, `ADV-4` idempotent).
     pub async fn end_call(self: &Arc<Self>) -> Result<()> {
         let effects = {
-            let mut g = self
-                .call_manager
-                .state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             g.session.apply(CallEvent::LocalEnd)?
         };
         if effects.is_empty() {
             return Ok(());
         }
-        let s = self.session.lock().await.clone();
-        self.execute_call_effects(&s, effects).await;
+        self.execute_call_effects(effects).await;
         Ok(())
     }
 
-    /// Mute or unmute local microphone during an active call (`12006 conf`).
-    pub async fn set_call_muted(self: &Arc<Self>, muted: bool) -> Result<()> {
+    pub async fn set_muted(self: &Arc<Self>, muted: bool) -> Result<()> {
         let effects = {
-            let mut g = self
-                .call_manager
-                .state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             g.session.apply(CallEvent::SetMuted { muted })?
         };
         if effects.is_empty() {
             return Ok(());
         }
-        let s = self.session.lock().await.clone();
-        self.execute_call_effects(&s, effects).await;
+        self.execute_call_effects(effects).await;
         Ok(())
     }
 
-    /// Put the active call on hold or resume (`11307 holdreq` / `11309 unholdreq`).
-    pub async fn set_call_held(self: &Arc<Self>, held: bool) -> Result<()> {
+    pub async fn set_held(self: &Arc<Self>, held: bool) -> Result<()> {
         let effects = {
-            let mut g = self
-                .call_manager
-                .state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             g.session.apply(CallEvent::SetHeld { held })?
         };
         if effects.is_empty() {
             return Ok(());
         }
-        let s = self.session.lock().await.clone();
-        self.execute_call_effects(&s, effects).await;
+        self.execute_call_effects(effects).await;
         Ok(())
     }
 
-    /// Select microphone and speaker devices for active and future calls (`None` / `"default"` = system default).
-    ///
-    /// # Errors
-    /// Returns `Ok(())` after storing the normalized device selection and notifying any active media loop.
-    pub async fn set_call_devices(
-        self: &Arc<Self>,
-        mic_id: Option<String>,
-        speaker_id: Option<String>,
-    ) -> Result<()> {
+    pub fn set_devices(&self, mic_id: Option<String>, speaker_id: Option<String>) {
         let norm_mic = normalize_device_id(mic_id.as_deref()).map(ToString::to_string);
         let norm_spk = normalize_device_id(speaker_id.as_deref()).map(ToString::to_string);
-        {
-            let mut g = self
-                .call_manager
-                .state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            g.selected_mic_id = norm_mic.clone();
-            g.selected_speaker_id = norm_spk.clone();
-            if let Some(ref handle) = g.media_handle {
-                handle.send_cmd(MediaLoopCmd::SetDevices {
-                    mic_id: norm_mic,
-                    speaker_id: norm_spk,
-                });
-            }
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        g.selected_mic_id = norm_mic.clone();
+        g.selected_speaker_id = norm_spk.clone();
+        if let Some(ref handle) = g.media_handle {
+            handle.send_cmd(MediaLoopCmd::SetDevices {
+                mic_id: norm_mic,
+                speaker_id: norm_spk,
+            });
         }
-        self.persist_call_audio_settings();
-        Ok(())
     }
 
-    /// Adjust live software microphone and speaker volume percentages (`0..=150`).
-    pub fn set_call_volume(&self, mic_pct: u8, speaker_pct: u8) {
-        self.call_manager
-            .levels
+    pub fn set_volume(&self, mic_pct: u8, speaker_pct: u8) {
+        self.levels
             .mic_volume_pct
             .store(mic_pct.min(150), Ordering::Relaxed);
-        self.call_manager
-            .levels
+        self.levels
             .speaker_volume_pct
             .store(speaker_pct.min(150), Ordering::Relaxed);
     }
 
-    /// Configure Auto (AGC) vs Manual mode and volume percentages (`0..=150`) for mic and speaker.
-    pub fn set_call_audio_config(
+    pub fn set_audio_config(
         &self,
         auto_mic: bool,
         auto_speaker: bool,
         mic_pct: u8,
         speaker_pct: u8,
     ) {
-        self.call_manager
-            .levels
-            .auto_mic_agc
-            .store(auto_mic, Ordering::Relaxed);
-        self.call_manager
-            .levels
+        self.levels.auto_mic_agc.store(auto_mic, Ordering::Relaxed);
+        self.levels
             .auto_speaker_agc
             .store(auto_speaker, Ordering::Relaxed);
-        self.set_call_volume(mic_pct, speaker_pct);
-        self.persist_call_audio_settings();
+        self.set_volume(mic_pct, speaker_pct);
     }
 
-    /// Synchronize persistent [`super::settings::AppSettings`] into runtime `CallManager` state.
-    pub fn apply_call_audio_settings(&self, settings: &crate::core::settings::AppSettings) {
+    pub fn apply_audio_settings(&self, settings: &crate::core::settings::AppSettings) {
         let norm_mic = normalize_device_id(Some(settings.selected_mic_device.as_str()))
             .map(ToString::to_string);
         let norm_spk = normalize_device_id(Some(settings.selected_speaker_device.as_str()))
@@ -585,21 +793,15 @@ impl CoreEngine {
         let mic_pct = u8::try_from(settings.mic_gain_percent.min(150)).unwrap_or(100);
         let spk_pct = u8::try_from(settings.speaker_gain_percent.min(150)).unwrap_or(100);
 
-        self.call_manager
-            .levels
+        self.levels
             .auto_mic_agc
             .store(settings.auto_mic_agc, Ordering::Relaxed);
-        self.call_manager
-            .levels
+        self.levels
             .auto_speaker_agc
             .store(settings.auto_speaker_agc, Ordering::Relaxed);
-        self.set_call_volume(mic_pct, spk_pct);
+        self.set_volume(mic_pct, spk_pct);
 
-        let mut g = self
-            .call_manager
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let changed = g.selected_mic_id != norm_mic || g.selected_speaker_id != norm_spk;
         g.selected_mic_id = norm_mic.clone();
         g.selected_speaker_id = norm_spk.clone();
@@ -613,179 +815,87 @@ impl CoreEngine {
         }
     }
 
-    fn persist_call_audio_settings(&self) {
-        if self.sink.is_headless() || self.call_manager.audio_mode == CallAudioMode::Null {
-            return;
-        }
-        let (mic_id, spk_id) = self.call_manager.selected_devices();
-        let mut settings = crate::core::settings::AppSettings::load();
-        settings.selected_mic_device = mic_id.unwrap_or_default();
-        settings.selected_speaker_device = spk_id.unwrap_or_default();
-        settings.auto_mic_agc = self
-            .call_manager
-            .levels
-            .auto_mic_agc
-            .load(Ordering::Relaxed);
-        settings.auto_speaker_agc = self
-            .call_manager
-            .levels
-            .auto_speaker_agc
-            .load(Ordering::Relaxed);
-        settings.mic_gain_percent = u32::from(
-            self.call_manager
-                .levels
-                .mic_volume_pct
-                .load(Ordering::Relaxed),
-        );
-        settings.speaker_gain_percent = u32::from(
-            self.call_manager
-                .levels
-                .speaker_volume_pct
-                .load(Ordering::Relaxed),
-        );
-        settings.save();
-    }
-
-    /// Start a pre-call local microphone test that emits [`CoreEvent::CallAudioLevels`]
-    /// every 100 ms while `CallPhase::Idle`.
-    ///
-    /// # Errors
-    /// Returns an error if a call is currently active.
-    pub fn start_call_mic_test(
-        self: &Arc<Self>,
+    pub fn start_mic_test(
+        &self,
         mic_id: Option<String>,
         auto_mic: bool,
         mic_pct: u8,
     ) -> Result<()> {
-        self.stop_call_mic_test();
+        self.stop_mic_test();
         let norm_mic = normalize_device_id(mic_id.as_deref()).map(ToString::to_string);
         {
-            let g = self
-                .call_manager
-                .state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if g.session.state() != CallState::Idle {
                 anyhow::bail!("Không thể thử micro khi đang có cuộc gọi");
             }
         }
-        self.call_manager
-            .levels
-            .auto_mic_agc
-            .store(auto_mic, Ordering::Relaxed);
-        self.call_manager
-            .levels
+        self.levels.auto_mic_agc.store(auto_mic, Ordering::Relaxed);
+        self.levels
             .mic_volume_pct
             .store(mic_pct.min(150), Ordering::Relaxed);
 
-        #[cfg(all(feature = "call", target_os = "linux"))]
-        if !self.sink.is_headless() && self.call_manager.audio_mode == CallAudioMode::System {
-            use crate::services::call_media::engine::{pcm_level_pct, scale_pcm_pct};
-            use crate::services::call_media::{
-                Apm, AudioLeveler, LevelerConfig, PulseCapture, CHANNELS, SAMPLE_RATE_HZ,
-            };
-            let stop_flag = Arc::new(AtomicBool::new(false));
-            let stop_worker = Arc::clone(&stop_flag);
-            let engine = Arc::clone(self);
-            let auto_flag = Arc::clone(&self.call_manager.levels.auto_mic_agc);
-            let vol_pct = Arc::clone(&self.call_manager.levels.mic_volume_pct);
-            let handle = std::thread::Builder::new()
-                .name("alolite-mic-test".to_string())
-                .spawn(move || {
-                    let mut cap = match PulseCapture::open(norm_mic.as_deref()) {
-                        Ok(c) => c,
-                        Err(_) => return,
-                    };
-                    let apm =
-                        Apm::new(SAMPLE_RATE_HZ as i32, CHANNELS as i32, false, true, true).ok();
-                    let mut leveler = AudioLeveler::new(LevelerConfig::mic(), None);
-                    let mut buf = [0i16; FRAME_SAMPLES];
-                    let mut last_emit = std::time::Instant::now();
-                    while !stop_worker.load(Ordering::Relaxed) {
-                        if cap.read_frame(&mut buf).is_err() {
-                            std::thread::sleep(Duration::from_millis(20));
-                            continue;
-                        }
-                        if let Some(ref a) = apm {
-                            a.process_capture(&mut buf);
-                        }
-                        let gain_pct = if auto_flag.load(Ordering::Relaxed) {
-                            leveler.process(&mut buf);
-                            leveler.gain_pct()
-                        } else {
-                            let pct = vol_pct.load(Ordering::Relaxed);
-                            scale_pcm_pct(&mut buf, pct);
-                            pct
-                        };
-                        if last_emit.elapsed() >= Duration::from_millis(100) {
-                            last_emit = std::time::Instant::now();
-                            engine.emit(CoreEvent::CallAudioLevels {
-                                mic_level: pcm_level_pct(&buf),
-                                speaker_level: 0,
-                                mic_gain_pct: gain_pct,
-                                speaker_gain_pct: engine
-                                    .call_manager
-                                    .levels
-                                    .live_spk_gain_pct
-                                    .load(Ordering::Relaxed),
-                            });
-                        }
-                    }
-                })
-                .ok();
-            if let Some(jh) = handle {
-                let mut g = self
-                    .call_manager
-                    .state
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
-                g.mic_test_stop = Some(stop_flag);
-                g.mic_test_thread = Some(jh);
+        if !self.sink.is_headless() {
+            let sink = Arc::clone(&self.sink);
+            let handle = start_mic_test(
+                norm_mic,
+                self.audio_mode,
+                &self.levels,
+                move |mic_level, speaker_level, mic_gain_pct, speaker_gain_pct| {
+                    sink.emit(CoreEvent::CallAudioLevels {
+                        mic_level,
+                        speaker_level,
+                        mic_gain_pct,
+                        speaker_gain_pct,
+                    });
+                },
+            );
+            if let Some(h) = handle {
+                let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                g.mic_test_handle = Some(h);
             }
         }
-        #[cfg(not(all(feature = "call", target_os = "linux")))]
-        let _ = norm_mic;
-
         Ok(())
     }
 
-    /// Stop any active pre-call microphone test and reset the live mic meter to 0.
-    pub fn stop_call_mic_test(&self) {
-        let (stop, thread) = {
-            let mut g = self
-                .call_manager
-                .state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            (g.mic_test_stop.take(), g.mic_test_thread.take())
+    pub fn stop_mic_test(&self) {
+        let handle = {
+            let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            g.mic_test_handle.take()
         };
-        if let Some(flag) = stop {
-            flag.store(true, Ordering::Relaxed);
+        if let Some(h) = handle {
+            if let Ok(rt) = tokio::runtime::Handle::try_current() {
+                rt.spawn_blocking(move || h.stop());
+            } else {
+                h.stop();
+            }
         }
-        if let Some(jh) = thread {
-            let _ = jh.join();
+        self.emit_mic_test_reset();
+    }
+
+    async fn stop_mic_test_async(&self) {
+        let handle = {
+            let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            g.mic_test_handle.take()
+        };
+        if let Some(h) = handle {
+            let _ = tokio::task::spawn_blocking(move || h.stop()).await;
         }
-        self.emit(CoreEvent::CallAudioLevels {
+        self.emit_mic_test_reset();
+    }
+
+    fn emit_mic_test_reset(&self) {
+        self.sink.emit(CoreEvent::CallAudioLevels {
             mic_level: 0,
             speaker_level: 0,
-            mic_gain_pct: self
-                .call_manager
-                .levels
-                .live_mic_gain_pct
-                .load(Ordering::Relaxed),
-            speaker_gain_pct: self
-                .call_manager
-                .levels
-                .live_spk_gain_pct
-                .load(Ordering::Relaxed),
+            mic_gain_pct: self.levels.live_mic_gain_pct.load(Ordering::Relaxed),
+            speaker_gain_pct: self.levels.live_spk_gain_pct.load(Ordering::Relaxed),
         });
     }
 
-    /// Dispatch a parsed VoIP signaling event (`401..409`) from WS `604` or `601..603`.
-    pub async fn handle_voip_signal(
+    pub async fn handle_signal_with_peer(
         self: &Arc<Self>,
-        s_snap: &Session,
         signal: CallSignalWireData,
+        resolved_peer: Option<(Option<String>, Option<String>)>,
     ) {
         let Some(code) = signal.signal_code() else {
             return;
@@ -829,17 +939,10 @@ impl CoreEngine {
                 let srtp_key = signal.srtp_key_material();
                 let local_media_uid = signal.to_media_uid_u32();
                 let peer_media_uid = signal.from_media_uid_u32();
-                let (resolved_name, resolved_avatar) = self.resolve_call_peer(
-                    &peer_id,
-                    signal.peer_display_name(),
-                    signal.peer_avatar_url(),
-                );
+                let (resolved_name, resolved_avatar) = resolved_peer
+                    .unwrap_or_else(|| (signal.peer_display_name(), signal.peer_avatar_url()));
 
-                let mut g = self
-                    .call_manager
-                    .state
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
+                let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 if g.is_ended_call(call_id) {
                     crate::logger::call_debug(&format!(
                         "[DEBUG-call] ignored late 401 for ended call_id={call_id}"
@@ -873,11 +976,7 @@ impl CoreEngine {
                 }
             }
             CallSignalCode::RingRing => {
-                let mut g = self
-                    .call_manager
-                    .state
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
+                let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 g.session
                     .apply(CallEvent::PeerRingRing { call_id })
                     .unwrap_or_default()
@@ -887,11 +986,7 @@ impl CoreEngine {
                 let relays = signal.relay_servers();
                 let p2p_cands = signal.p2p_candidates();
                 let srtp_key = signal.srtp_key_material();
-                let mut g = self
-                    .call_manager
-                    .state
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
+                let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 if accepted {
                     if !relays.is_empty() {
                         g.relay_servers = relays;
@@ -911,22 +1006,14 @@ impl CoreEngine {
                     .unwrap_or_default()
             }
             CallSignalCode::Cancel => {
-                let mut g = self
-                    .call_manager
-                    .state
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
+                let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 g.remember_ended_call(call_id);
                 g.session
                     .apply(CallEvent::PeerCancelled { call_id })
                     .unwrap_or_default()
             }
             CallSignalCode::EndCall => {
-                let mut g = self
-                    .call_manager
-                    .state
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
+                let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 g.remember_ended_call(call_id);
                 g.session
                     .apply(CallEvent::PeerEnded { call_id })
@@ -934,11 +1021,7 @@ impl CoreEngine {
             }
             CallSignalCode::HoldReq | CallSignalCode::UnholdReq => {
                 let ack = {
-                    let g = self
-                        .call_manager
-                        .state
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner());
+                    let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
                     if g.session.call_id() == Some(call_id) {
                         Some((
                             g.session.peer_id().unwrap_or_default().to_string(),
@@ -949,14 +1032,11 @@ impl CoreEngine {
                     }
                 };
                 if let Some((peer_id, sess_id)) = ack {
-                    let s_clone = s_snap.clone();
+                    let signaling = Arc::clone(&self.signaling);
+                    let hold = code == CallSignalCode::HoldReq;
                     tokio::spawn(async move {
-                        let res = if code == CallSignalCode::HoldReq {
-                            hold_response(&s_clone, &peer_id, call_id, &sess_id, 0).await
-                        } else {
-                            unhold_response(&s_clone, &peer_id, call_id, &sess_id, 0).await
-                        };
-                        if let Err(e) = res {
+                        if let Err(e) = signaling.ack_hold(hold, &peer_id, call_id, &sess_id).await
+                        {
                             crate::logger::log_error(
                                 "call::signal",
                                 &format!("hold/unhold ack failed: {e}"),
@@ -969,11 +1049,7 @@ impl CoreEngine {
             CallSignalCode::Conf => {
                 if let Some(peer_muted) = signal.peer_muted_update() {
                     let changed = {
-                        let mut g = self
-                            .call_manager
-                            .state
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner());
+                        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
                         if g.session.call_id() == Some(call_id) && g.peer_muted != peer_muted {
                             g.peer_muted = peer_muted;
                             true
@@ -982,7 +1058,7 @@ impl CoreEngine {
                         }
                     };
                     if changed {
-                        self.emit_call_snapshot(None);
+                        self.emit_snapshot(None);
                     }
                 }
                 return;
@@ -991,37 +1067,16 @@ impl CoreEngine {
         };
 
         if !effects.is_empty() {
-            self.execute_call_effects(s_snap, effects).await;
+            self.execute_call_effects(effects).await;
         }
     }
 
-    fn resolve_call_peer(
-        &self,
-        peer_id: &str,
-        explicit_name: Option<String>,
-        explicit_avatar: Option<String>,
-    ) -> (Option<String>, Option<String>) {
-        if explicit_name.is_some() {
-            return (explicit_name, explicit_avatar);
-        }
-        let threads = self.known_threads_snapshot();
-        let found_name = threads
-            .iter()
-            .find(|(id, _, _)| id == peer_id)
-            .map(|(_, name, _)| name.clone());
-        (found_name, explicit_avatar)
-    }
-
-    fn emit_call_snapshot(&self, end_reason: Option<CallEndReason>) {
+    fn emit_snapshot(&self, end_reason: Option<CallEndReason>) {
         let snap = {
-            let g = self
-                .call_manager
-                .state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             snapshot_from_state(&g, end_reason)
         };
-        self.emit(CoreEvent::CallStateChanged {
+        self.sink.emit(CoreEvent::CallStateChanged {
             phase: snap.phase,
             call_id: snap.call_id,
             peer_id: snap.peer_id,
@@ -1036,224 +1091,208 @@ impl CoreEngine {
         });
     }
 
-    async fn execute_call_effects(self: &Arc<Self>, s_snap: &Session, effects: Vec<CallEffect>) {
-        crate::logger::call_debug(&format!(
-            "[DEBUG-call] execute_effects count={} effects={effects:?}",
-            effects.len()
-        ));
-        let mut needs_teardown_complete = false;
-        let mut finished_reason: Option<CallEndReason> = None;
+    fn execute_call_effects(self: &Arc<Self>, effects: Vec<CallEffect>) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            crate::logger::call_debug(&format!(
+                "[DEBUG-call] execute_effects count={} effects={effects:?}",
+                effects.len()
+            ));
+            let mut needs_teardown_complete = false;
+            let mut finished_reason: Option<CallEndReason> = None;
 
-        for eff in effects {
-            match eff {
-                CallEffect::StateChanged(new_state) => {
-                    match new_state {
-                        CallState::OutgoingRinging | CallState::IncomingRinging => {
-                            self.arm_ring_timer();
-                        }
-                        CallState::Connecting => {
-                            self.cancel_ring_timer();
-                        }
-                        CallState::Active => {
-                            self.cancel_ring_timer();
-                            let mut g = self
-                                .call_manager
-                                .state
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner());
-                            if g.started_at_ms.is_none() {
-                                g.started_at_ms = Some(now_ms() as i64);
+            for eff in effects {
+                match eff {
+                    CallEffect::StateChanged(new_state) => {
+                        match new_state {
+                            CallState::OutgoingRinging | CallState::IncomingRinging => {
+                                self.arm_ring_timer();
+                            }
+                            CallState::Connecting => {
+                                self.cancel_ring_timer();
+                            }
+                            CallState::Active => {
+                                self.cancel_ring_timer();
+                                let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                                if g.started_at_ms.is_none() {
+                                    g.started_at_ms = Some(now_ms() as i64);
+                                }
+                            }
+                            CallState::Ending | CallState::Idle => {
+                                self.cancel_ring_timer();
                             }
                         }
-                        CallState::Ending => {
-                            self.cancel_ring_timer();
-                        }
-                        CallState::Idle => {
-                            self.cancel_ring_timer();
-                        }
+                        self.emit_snapshot(finished_reason);
                     }
-                    self.emit_call_snapshot(finished_reason);
-                }
-                CallEffect::SendSignal(sig) => {
-                    self.dispatch_outbound_signal(s_snap, sig).await;
-                }
-                CallEffect::RejectBusy {
-                    call_id,
-                    sess_id,
-                    peer_id,
-                } => {
-                    let s_clone = s_snap.clone();
-                    tokio::spawn(async move {
-                        if let Err(err) = answer_call(
-                            &s_clone,
-                            &peer_id,
-                            call_id,
-                            &sess_id,
-                            1,
-                            &ExtendData::default(),
-                        )
-                        .await
-                        {
-                            crate::logger::log_error(
-                                "call::signal",
-                                &format!(
-                                    "busy reject answer_call failed (call_id={call_id}): {err}"
-                                ),
-                            );
-                        }
-                    });
-                }
-                CallEffect::StartZrtpAndMedia => {
-                    self.stop_call_mic_test();
-                    self.start_media_loop(s_snap);
-                }
-                CallEffect::StopZrtpAndMedia { send_end_call_pkt } => {
-                    self.stop_media_loop(send_end_call_pkt).await;
-                    needs_teardown_complete = true;
-                }
-                CallEffect::MuteChanged(muted) => {
-                    let g = self
-                        .call_manager
-                        .state
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner());
-                    if let Some(ref handle) = g.media_handle {
-                        handle.send_cmd(MediaLoopCmd::SetMuted(muted));
+                    CallEffect::SendSignal(sig) => {
+                        self.dispatch_outbound_signal(sig).await;
                     }
-                    drop(g);
-                    self.emit_call_snapshot(None);
-                }
-                CallEffect::HoldChanged(held) => {
-                    let g = self
-                        .call_manager
-                        .state
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner());
-                    if let Some(ref handle) = g.media_handle {
-                        handle.send_cmd(MediaLoopCmd::SetHeld(held));
-                    }
-                    drop(g);
-                    self.emit_call_snapshot(None);
-                }
-                CallEffect::CallFinished { reason, .. } => {
-                    finished_reason = Some(reason);
-                }
-            }
-        }
-
-        if needs_teardown_complete {
-            let (
-                call_id,
-                sess_id,
-                peer_id,
-                peer_name,
-                is_outgoing,
-                was_connected,
-                duration_secs,
-                teardown_effects,
-            ) = {
-                let mut g = self
-                    .call_manager
-                    .state
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
-                let cid = g.session.call_id().unwrap_or(0);
-                let sid = g.session.sess_id().unwrap_or_default().to_string();
-                let pid = g.session.peer_id().unwrap_or_default().to_string();
-                let pname = g.peer_name.clone();
-                let outgoing = g.session.direction() == Some(CallDirection::Outgoing);
-                let connected = g.started_at_ms.is_some();
-                let dur = g
-                    .started_at_ms
-                    .map(|st| (((now_ms() as i64) - st).max(0) / 1000) as u64)
-                    .unwrap_or(0);
-                let effs = g
-                    .session
-                    .apply(CallEvent::TeardownComplete)
-                    .unwrap_or_default();
-                g.remember_ended_call(cid);
-                g.peer_muted = false;
-                g.peer_name = None;
-                g.peer_avatar = None;
-                g.local_media_uid = None;
-                g.peer_media_uid = None;
-                g.relay_servers.clear();
-                g.selected_relay = None;
-                g.public_p2p_addr = None;
-                g.p2p_candidates.clear();
-                g.srtp_key = None;
-                g.started_at_ms = None;
-                (cid, sid, pid, pname, outgoing, connected, dur, effs)
-            };
-
-            let mut end_reason_for_idle = None;
-            for eff in teardown_effects {
-                match eff {
-                    CallEffect::SendSignal(CallSignalCode::LogEndCall) => {
-                        if call_id != 0 && !peer_id.is_empty() && s_snap.has_live_credentials() {
+                    CallEffect::RejectBusy {
+                        call_id,
+                        sess_id,
+                        peer_id,
+                    } => {
+                        let signaling = Arc::clone(&self.signaling);
+                        tokio::spawn(async move {
                             if let Err(err) =
-                                log_end_call(s_snap, &peer_id, call_id, &sess_id, duration_secs, 0)
-                                    .await
+                                signaling.reject_busy(&peer_id, call_id, &sess_id).await
                             {
                                 crate::logger::log_error(
                                     "call::signal",
-                                    &format!("log_end_call failed (call_id={call_id}): {err}"),
+                                    &format!(
+                                        "busy reject answer_call failed (call_id={call_id}): {err}"
+                                    ),
                                 );
                             }
+                        });
+                    }
+                    CallEffect::StartZrtpAndMedia => {
+                        self.stop_mic_test_async().await;
+                        self.start_media_loop().await;
+                    }
+                    CallEffect::StopZrtpAndMedia { send_end_call_pkt } => {
+                        self.stop_media_loop(send_end_call_pkt).await;
+                        needs_teardown_complete = true;
+                    }
+                    CallEffect::MuteChanged(muted) => {
+                        let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(ref handle) = g.media_handle {
+                            handle.send_cmd(MediaLoopCmd::SetMuted(muted));
                         }
+                        drop(g);
+                        self.emit_snapshot(None);
+                    }
+                    CallEffect::HoldChanged(held) => {
+                        let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(ref handle) = g.media_handle {
+                            handle.send_cmd(MediaLoopCmd::SetHeld(held));
+                        }
+                        drop(g);
+                        self.emit_snapshot(None);
                     }
                     CallEffect::CallFinished { reason, .. } => {
-                        end_reason_for_idle = Some(reason);
+                        finished_reason = Some(reason);
                     }
-                    CallEffect::StateChanged(CallState::Idle) => {
-                        if call_id != 0
-                            && !peer_id.is_empty()
-                            && end_reason_for_idle != Some(CallEndReason::HandledElsewhere)
-                        {
-                            let reason = end_reason_for_idle.unwrap_or(CallEndReason::Normal);
-                            let msg = build_call_history_message(
-                                call_id,
-                                &peer_id,
-                                peer_name.as_deref(),
-                                is_outgoing,
-                                was_connected,
-                                duration_secs,
-                                reason,
-                                now_ms() as i64,
-                            );
-                            self.persist_call_history_message(&peer_id, &msg).await;
-                            self.emit(CoreEvent::CallHistoryRecorded {
-                                thread_id: peer_id.clone(),
-                                msg,
-                            });
-                        }
-                        self.emit_call_snapshot(end_reason_for_idle);
-                    }
-                    _ => {}
                 }
             }
-        }
+
+            if needs_teardown_complete {
+                let (
+                    call_id,
+                    sess_id,
+                    peer_id,
+                    peer_name,
+                    is_outgoing,
+                    was_connected,
+                    duration_secs,
+                    teardown_effects,
+                ) = {
+                    let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                    let cid = g.session.call_id().unwrap_or(0);
+                    let sid = g.session.sess_id().unwrap_or_default().to_string();
+                    let pid = g.session.peer_id().unwrap_or_default().to_string();
+                    let pname = g.peer_name.clone();
+                    let outgoing = g.session.direction() == Some(CallDirection::Outgoing);
+                    let connected = g.started_at_ms.is_some();
+                    let dur = g
+                        .started_at_ms
+                        .map(|st| (((now_ms() as i64) - st).max(0) / 1000) as u64)
+                        .unwrap_or(0);
+                    let effs = g
+                        .session
+                        .apply(CallEvent::TeardownComplete)
+                        .unwrap_or_default();
+                    g.remember_ended_call(cid);
+                    g.peer_muted = false;
+                    g.peer_name = None;
+                    g.peer_avatar = None;
+                    g.local_media_uid = None;
+                    g.peer_media_uid = None;
+                    g.relay_servers.clear();
+                    g.selected_relay = None;
+                    g.public_p2p_addr = None;
+                    g.p2p_candidates.clear();
+                    g.srtp_key = None;
+                    g.started_at_ms = None;
+                    (cid, sid, pid, pname, outgoing, connected, dur, effs)
+                };
+
+                let mut end_reason_for_idle = None;
+                for eff in teardown_effects {
+                    match eff {
+                        CallEffect::SendSignal(CallSignalCode::LogEndCall) => {
+                            if call_id != 0 && !peer_id.is_empty() {
+                                if let Err(err) = self
+                                    .signaling
+                                    .log_end_call(&peer_id, call_id, &sess_id, duration_secs)
+                                    .await
+                                {
+                                    crate::logger::log_error(
+                                        "call::signal",
+                                        &format!("log_end_call failed (call_id={call_id}): {err}"),
+                                    );
+                                }
+                            }
+                        }
+                        CallEffect::CallFinished { reason, .. } => {
+                            end_reason_for_idle = Some(reason);
+                        }
+                        CallEffect::StateChanged(CallState::Idle) => {
+                            if call_id != 0
+                                && !peer_id.is_empty()
+                                && end_reason_for_idle != Some(CallEndReason::HandledElsewhere)
+                            {
+                                let reason = end_reason_for_idle.unwrap_or(CallEndReason::Normal);
+                                let msg = build_call_history_message(
+                                    call_id,
+                                    &peer_id,
+                                    peer_name.as_deref(),
+                                    is_outgoing,
+                                    was_connected,
+                                    duration_secs,
+                                    reason,
+                                    now_ms() as i64,
+                                );
+                                if let Some(ref store) = self.store {
+                                    store.persist_call_history(&peer_id, &msg).await;
+                                }
+                                self.sink.emit(CoreEvent::CallHistoryRecorded {
+                                    thread_id: peer_id.clone(),
+                                    msg,
+                                });
+                            }
+                            self.emit_snapshot(end_reason_for_idle);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        })
     }
 
-    async fn persist_call_history_message(&self, thread_id: &str, msg: &ChatMessage) {
-        self.store.persist_call_history(thread_id, msg).await;
-    }
-
-    async fn dispatch_outbound_signal(&self, s_snap: &Session, sig: CallSignalCode) {
-        if !s_snap.has_live_credentials() {
-            return;
-        }
-        let (call_id, sess_id, peer_id, is_muted) = {
-            let g = self
-                .call_manager
-                .state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+    async fn dispatch_outbound_signal(&self, sig: CallSignalCode) {
+        let (call_id, sess_id, peer_id, is_muted, is_ending, ext) = {
+            let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let (server_addr, extra_info) =
+                if matches!(sig, CallSignalCode::Request | CallSignalCode::Answer) {
+                    build_signal_relay_and_p2p_fields(
+                        g.selected_relay.as_ref(),
+                        &g.relay_servers,
+                        g.public_p2p_addr.as_deref(),
+                    )
+                } else {
+                    (None, None)
+                };
             (
                 g.session.call_id().unwrap_or(0),
                 g.session.sess_id().unwrap_or_default().to_string(),
                 g.session.peer_id().unwrap_or_default().to_string(),
                 g.session.is_muted(),
+                g.session.state() == CallState::Ending,
+                ExtendData {
+                    server_addr,
+                    extra_info,
+                    ..ExtendData::default()
+                },
             )
         };
         if call_id == 0 || peer_id.is_empty() {
@@ -1263,70 +1302,10 @@ impl CoreEngine {
             "[DEBUG-call] send_signal sig={sig:?} call_id={call_id}"
         ));
 
-        let res = match sig {
-            CallSignalCode::Request => {
-                let (server_addr, extra_info) = {
-                    let g = self
-                        .call_manager
-                        .state
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner());
-                    build_signal_relay_and_p2p_fields(
-                        g.selected_relay.as_ref(),
-                        &g.relay_servers,
-                        g.public_p2p_addr.as_deref(),
-                    )
-                };
-                let ext = ExtendData {
-                    server_addr,
-                    extra_info,
-                    ..ExtendData::default()
-                };
-                send_request(s_snap, &peer_id, call_id, &sess_id, &ext).await
-            }
-            CallSignalCode::RingRing => {
-                send_ring_ring(s_snap, &peer_id, call_id, &sess_id, 0).await
-            }
-            CallSignalCode::Answer => {
-                let (status, server_addr, extra_info) = {
-                    let g = self
-                        .call_manager
-                        .state
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner());
-                    let st = if g.session.state() == CallState::Ending {
-                        1
-                    } else {
-                        0
-                    };
-                    let (srv, p2p_info) = build_signal_relay_and_p2p_fields(
-                        g.selected_relay.as_ref(),
-                        &g.relay_servers,
-                        g.public_p2p_addr.as_deref(),
-                    );
-                    (st, srv, p2p_info)
-                };
-                let ext = ExtendData {
-                    server_addr,
-                    extra_info,
-                    ..ExtendData::default()
-                };
-                answer_call(s_snap, &peer_id, call_id, &sess_id, status, &ext).await
-            }
-            CallSignalCode::AnswerAck => send_answer_ack(s_snap, &peer_id, call_id, &sess_id).await,
-            CallSignalCode::Cancel => cancel_call(s_snap, &peer_id, call_id, &sess_id).await,
-            CallSignalCode::EndCall => {
-                send_end_call_http(s_snap, &peer_id, call_id, &sess_id, 0).await
-            }
-            CallSignalCode::HoldReq => hold_request(s_snap, &peer_id, call_id, &sess_id).await,
-            CallSignalCode::UnholdReq => unhold_request(s_snap, &peer_id, call_id, &sess_id).await,
-            CallSignalCode::Conf => {
-                // In Zalo's 12006 `/api/voicecall/conf` contract, `isOnMic: 1` means mic is muted
-                // on the peer's UI and `0` clears the mute indicator.
-                send_conf(s_snap, &peer_id, call_id, false, is_muted, None).await
-            }
-            _ => return,
-        };
+        let res = self
+            .signaling
+            .send_signal(sig, &peer_id, call_id, &sess_id, is_muted, is_ending, ext)
+            .await;
 
         crate::logger::call_debug(&format!(
             "[DEBUG-call] send_signal_done sig={sig:?} ok={}",
@@ -1340,39 +1319,26 @@ impl CoreEngine {
 
     fn arm_ring_timer(self: &Arc<Self>) {
         self.cancel_ring_timer();
-        let engine = Arc::clone(self);
-        let timeout = self.call_manager.ring_timeout;
+        let mgr = Arc::clone(self);
+        let timeout = self.ring_timeout;
         let handle = tokio::spawn(async move {
             tokio::time::sleep(timeout).await;
             let effects = {
-                let mut g = engine
-                    .call_manager
-                    .state
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
+                let mut g = mgr.state.lock().unwrap_or_else(|e| e.into_inner());
                 g.ring_timer_task = None;
                 g.session.apply(CallEvent::RingTimeout).unwrap_or_default()
             };
             if !effects.is_empty() {
-                let s = engine.session.lock().await.clone();
-                engine.execute_call_effects(&s, effects).await;
+                mgr.execute_call_effects(effects).await;
             }
         });
-        let mut g = self
-            .call_manager
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
         g.ring_timer_task = Some(handle);
     }
 
     fn cancel_ring_timer(&self) {
         let handle = {
-            let mut g = self
-                .call_manager
-                .state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             g.ring_timer_task.take()
         };
         if let Some(h) = handle {
@@ -1380,7 +1346,7 @@ impl CoreEngine {
         }
     }
 
-    fn start_media_loop(self: &Arc<Self>, s_snap: &Session) {
+    async fn start_media_loop(self: &Arc<Self>) {
         let (
             already_running,
             call_id,
@@ -1395,11 +1361,7 @@ impl CoreEngine {
             init_mic,
             init_spk,
         ) = {
-            let g = self
-                .call_manager
-                .state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             (
                 g.media_handle.is_some(),
                 g.session.call_id().unwrap_or(0),
@@ -1419,19 +1381,16 @@ impl CoreEngine {
             return;
         }
 
-        let uid: u32 = local_media_uid.unwrap_or_else(|| {
-            s_snap
-                .login
-                .as_ref()
-                .and_then(|l| l.uin.parse::<u64>().ok())
-                .unwrap_or(0) as u32
-        });
+        let uid: u32 = match local_media_uid {
+            Some(u) => u,
+            None => self.signaling.local_uid_u32().await,
+        };
         let peer_uid: u32 =
             peer_media_uid.unwrap_or_else(|| peer_id.parse::<u64>().unwrap_or(0) as u32);
         let audio_mode = if self.sink.is_headless() {
             CallAudioMode::Null
         } else {
-            self.call_manager.audio_mode
+            self.audio_mode
         };
 
         crate::logger::call_debug(&format!(
@@ -1455,17 +1414,16 @@ impl CoreEngine {
             srtp_key,
             init_mic,
             init_spk,
-            echo_timeout: self.call_manager.echo_probe_timeout,
-            watchdog_timeout: self.call_manager.media_watchdog_timeout,
+            echo_timeout: self.echo_probe_timeout,
+            watchdog_timeout: self.media_watchdog_timeout,
             audio_mode,
-            levels: self.call_manager.levels.clone(),
-            srtp_drop_count: Arc::clone(&self.call_manager.srtp_drop_count),
+            levels: self.levels.clone(),
+            srtp_drop_count: Arc::clone(&self.srtp_drop_count),
         };
 
         let (event_tx, mut event_rx) = mpsc::unbounded_channel::<MediaLoopEvent>();
         let handle = CallMediaEngine::start(config, event_tx);
-        let engine = Arc::clone(self);
-        let s_clone = s_snap.clone();
+        let mgr = Arc::clone(self);
         let event_task = tokio::spawn(async move {
             while let Some(ev) = event_rx.recv().await {
                 match ev {
@@ -1473,54 +1431,37 @@ impl CoreEngine {
                         relay,
                         public_p2p_addr,
                     } => {
-                        let mut g = engine
-                            .call_manager
-                            .state
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner());
+                        let mut g = mgr.state.lock().unwrap_or_else(|e| e.into_inner());
                         g.selected_relay = Some(relay);
                         g.public_p2p_addr = public_p2p_addr;
                     }
                     MediaLoopEvent::MediaReady { call_id } => {
                         let effs = {
-                            let mut g = engine
-                                .call_manager
-                                .state
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner());
+                            let mut g = mgr.state.lock().unwrap_or_else(|e| e.into_inner());
                             g.session
                                 .apply(CallEvent::MediaReady { call_id })
                                 .unwrap_or_default()
                         };
                         if !effs.is_empty() {
-                            engine.execute_call_effects(&s_clone, effs).await;
+                            Box::pin(mgr.execute_call_effects(effs)).await;
                         }
                     }
                     MediaLoopEvent::MediaWatchdogTimeout => {
                         let effs = {
-                            let mut g = engine
-                                .call_manager
-                                .state
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner());
+                            let mut g = mgr.state.lock().unwrap_or_else(|e| e.into_inner());
                             g.session
                                 .apply(CallEvent::MediaWatchdogTimeout)
                                 .unwrap_or_default()
                         };
                         if !effs.is_empty() {
-                            let eng = Arc::clone(&engine);
-                            let sc = s_clone.clone();
+                            let m = Arc::clone(&mgr);
                             tokio::spawn(async move {
-                                eng.execute_call_effects(&sc, effs).await;
+                                Box::pin(m.execute_call_effects(effs)).await;
                             });
                         }
                     }
                     MediaLoopEvent::AudioDeviceOpened => {
-                        let mut g = engine
-                            .call_manager
-                            .state
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner());
+                        let mut g = mgr.state.lock().unwrap_or_else(|e| e.into_inner());
                         g.audio_device_opened_count += 1;
                     }
                     MediaLoopEvent::AudioLevels {
@@ -1529,7 +1470,7 @@ impl CoreEngine {
                         mic_gain_pct,
                         speaker_gain_pct,
                     } => {
-                        engine.emit(CoreEvent::CallAudioLevels {
+                        mgr.sink.emit(CoreEvent::CallAudioLevels {
                             mic_level,
                             speaker_level,
                             mic_gain_pct,
@@ -1540,22 +1481,14 @@ impl CoreEngine {
             }
         });
 
-        let mut g = self
-            .call_manager
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
         g.media_handle = Some(handle);
         g.media_event_task = Some(event_task);
     }
 
     async fn stop_media_loop(&self, send_end_call_pkt: bool) {
         let (handle, event_task) = {
-            let mut g = self
-                .call_manager
-                .state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             (g.media_handle.take(), g.media_event_task.take())
         };
         if let Some(h) = handle {
@@ -1567,45 +1500,169 @@ impl CoreEngine {
     }
 }
 
-fn build_signal_relay_and_p2p_fields(
-    selected_relay: Option<&RelayServerAddr>,
-    relays: &[RelayServerAddr],
-    public_p2p_addr: Option<&str>,
-) -> (Option<serde_json::Value>, Option<serde_json::Value>) {
-    let mut ordered: Vec<&RelayServerAddr> = Vec::with_capacity(relays.len() + 1);
-    if let Some(sel) = selected_relay {
-        ordered.push(sel);
+impl CoreEngine {
+    /// Return the current 1-1 call snapshot (`INV-9`: never acquires `CoreEngine::session`).
+    pub fn call_snapshot(&self) -> CallSnapshot {
+        self.call_manager.snapshot()
     }
-    for r in relays {
-        if !ordered
-            .iter()
-            .any(|existing| existing.ip == r.ip && existing.port == r.port)
-        {
-            ordered.push(r);
+
+    /// Start an outgoing 1-1 audio call to `peer_id` (`11300 requestcall`).
+    pub async fn start_call(
+        self: &Arc<Self>,
+        peer_id: String,
+        peer_name: Option<String>,
+        peer_avatar: Option<String>,
+    ) -> Result<()> {
+        let (resolved_name, resolved_avatar) =
+            self.resolve_call_peer(&peer_id, peer_name, peer_avatar);
+        self.call_manager
+            .start_call(peer_id, resolved_name, resolved_avatar)
+            .await
+    }
+
+    /// Accept (`accept = true`) or reject (`accept = false`) the current incoming call (`11303 answer`).
+    pub async fn answer_call(self: &Arc<Self>, accept: bool) -> Result<()> {
+        self.call_manager.answer_call(accept).await
+    }
+
+    /// End or cancel the current call (`11305 cancel` / `11306 endcall`, `ADV-4` idempotent).
+    pub async fn end_call(self: &Arc<Self>) -> Result<()> {
+        self.call_manager.end_call().await
+    }
+
+    /// Mute or unmute local microphone during an active call (`12006 conf`).
+    pub async fn set_call_muted(self: &Arc<Self>, muted: bool) -> Result<()> {
+        self.call_manager.set_muted(muted).await
+    }
+
+    /// Put the active call on hold or resume (`11307 holdreq` / `11309 unholdreq`).
+    pub async fn set_call_held(self: &Arc<Self>, held: bool) -> Result<()> {
+        self.call_manager.set_held(held).await
+    }
+
+    /// Select microphone and speaker devices for active and future calls (`None` / `"default"` = system default).
+    pub async fn set_call_devices(
+        self: &Arc<Self>,
+        mic_id: Option<String>,
+        speaker_id: Option<String>,
+    ) -> Result<()> {
+        self.call_manager.set_devices(mic_id, speaker_id);
+        self.persist_call_audio_settings();
+        Ok(())
+    }
+
+    /// Adjust live software microphone and speaker volume percentages (`0..=150`).
+    pub fn set_call_volume(&self, mic_pct: u8, speaker_pct: u8) {
+        self.call_manager.set_volume(mic_pct, speaker_pct);
+    }
+
+    /// Configure Auto (AGC) vs Manual mode and volume percentages (`0..=150`) for mic and speaker.
+    pub fn set_call_audio_config(
+        &self,
+        auto_mic: bool,
+        auto_speaker: bool,
+        mic_pct: u8,
+        speaker_pct: u8,
+    ) {
+        self.call_manager
+            .set_audio_config(auto_mic, auto_speaker, mic_pct, speaker_pct);
+        self.persist_call_audio_settings();
+    }
+
+    /// Synchronize persistent [`super::settings::AppSettings`] into runtime `CallManager` state.
+    pub fn apply_call_audio_settings(&self, settings: &crate::core::settings::AppSettings) {
+        self.call_manager.apply_audio_settings(settings);
+    }
+
+    fn persist_call_audio_settings(&self) {
+        if self.sink.is_headless() || self.call_manager.audio_mode == CallAudioMode::Null {
+            return;
         }
+        let (mic_id, spk_id) = self.call_manager.selected_devices();
+        let mut settings = crate::core::settings::AppSettings::load();
+        settings.selected_mic_device = mic_id.unwrap_or_default();
+        settings.selected_speaker_device = spk_id.unwrap_or_default();
+        settings.auto_mic_agc = self
+            .call_manager
+            .levels
+            .auto_mic_agc
+            .load(Ordering::Relaxed);
+        settings.auto_speaker_agc = self
+            .call_manager
+            .levels
+            .auto_speaker_agc
+            .load(Ordering::Relaxed);
+        settings.mic_gain_percent = u32::from(
+            self.call_manager
+                .levels
+                .mic_volume_pct
+                .load(Ordering::Relaxed),
+        );
+        settings.speaker_gain_percent = u32::from(
+            self.call_manager
+                .levels
+                .speaker_volume_pct
+                .load(Ordering::Relaxed),
+        );
+        settings.save();
     }
-    let server_addr = if ordered.is_empty() {
-        None
-    } else {
-        Some(serde_json::Value::Array(
-            ordered
-                .into_iter()
-                .map(|r| {
-                    serde_json::json!({
-                        "rtp": r.rtp_host_port(),
-                        "rtcp": r.rtcp_host_port(),
-                        "rtpIPv6": r.rtp_ipv6.as_deref().unwrap_or(""),
-                        "rtcpIPv6": r.rtcp_ipv6.as_deref().unwrap_or(""),
-                        "tpType": 0,
-                    })
-                })
-                .collect(),
-        ))
-    };
-    let extra_info = public_p2p_addr
-        .filter(|s| !s.is_empty())
-        .map(|addr| serde_json::json!({ "p2pAddr": addr }));
-    (server_addr, extra_info)
+
+    /// Start a pre-call local microphone test that emits [`CoreEvent::CallAudioLevels`]
+    /// every 100 ms while `CallPhase::Idle`.
+    pub fn start_call_mic_test(
+        self: &Arc<Self>,
+        mic_id: Option<String>,
+        auto_mic: bool,
+        mic_pct: u8,
+    ) -> Result<()> {
+        self.call_manager.start_mic_test(mic_id, auto_mic, mic_pct)
+    }
+
+    /// Stop any active pre-call microphone test and reset the live mic meter to 0.
+    pub fn stop_call_mic_test(&self) {
+        self.call_manager.stop_mic_test();
+    }
+
+    /// Dispatch a parsed VoIP signaling event (`401..409`) from WS `604` or `601..603`.
+    pub async fn handle_voip_signal(
+        self: &Arc<Self>,
+        _s_snap: &Session,
+        signal: CallSignalWireData,
+    ) {
+        let resolved_peer = if signal.signal_code() == Some(CallSignalCode::RequestCall) {
+            let peer_id = signal
+                .caller_id_str()
+                .or_else(|| signal.callee_id_str())
+                .unwrap_or_default();
+            Some(self.resolve_call_peer(
+                &peer_id,
+                signal.peer_display_name(),
+                signal.peer_avatar_url(),
+            ))
+        } else {
+            None
+        };
+        self.call_manager
+            .handle_signal_with_peer(signal, resolved_peer)
+            .await;
+    }
+
+    fn resolve_call_peer(
+        &self,
+        peer_id: &str,
+        explicit_name: Option<String>,
+        explicit_avatar: Option<String>,
+    ) -> (Option<String>, Option<String>) {
+        if explicit_name.is_some() {
+            return (explicit_name, explicit_avatar);
+        }
+        let threads = self.known_threads_snapshot();
+        let found_name = threads
+            .iter()
+            .find(|(id, _, _)| id == peer_id)
+            .map(|(_, name, _)| name.clone());
+        (found_name, explicit_avatar)
+    }
 }
 
 #[cfg(test)]
@@ -2091,7 +2148,10 @@ mod tests {
                 })
                 .unwrap()
         };
-        engine.execute_call_effects(&s_snap, start_effects).await;
+        engine
+            .call_manager
+            .execute_call_effects(start_effects)
+            .await;
         assert_eq!(engine.call_snapshot().phase, CallPhase::OutgoingRinging);
         assert!(engine.call_snapshot().started_at_ms.is_none());
 
@@ -2205,7 +2265,10 @@ mod tests {
                 })
                 .unwrap()
         };
-        engine.execute_call_effects(&s_snap, start_effects).await;
+        engine
+            .call_manager
+            .execute_call_effects(start_effects)
+            .await;
 
         let ans_sig = CallSignalWireData::from_value(&json!({
             "cmd": 402,
@@ -2389,7 +2452,7 @@ mod tests {
             Duration::from_secs(5),
             Duration::from_millis(500),
         );
-        let s_snap = engine.session_arc().lock().await.clone();
+        let _s_snap = engine.session_arc().lock().await.clone();
 
         let start_effects = {
             let mut g = engine.call_manager.state.lock().unwrap();
@@ -2413,7 +2476,10 @@ mod tests {
                 })
                 .unwrap()
         };
-        engine.execute_call_effects(&s_snap, start_effects).await;
+        engine
+            .call_manager
+            .execute_call_effects(start_effects)
+            .await;
 
         let _ = relay_task.await;
         tokio::time::sleep(Duration::from_millis(40)).await;
@@ -2534,5 +2600,155 @@ mod tests {
         }));
         engine.handle_voip_signal(&s_snap, conf_unmute).await;
         assert!(!engine.call_snapshot().peer_muted);
+    }
+
+    #[derive(Default)]
+    struct FakeCallSignalingTransport {
+        requested: StdMutex<Vec<String>>,
+        sent: StdMutex<Vec<CallSignalCode>>,
+        log_end_calls: StdMutex<Vec<(u32, u64)>>,
+    }
+
+    impl CallSignalingTransport for FakeCallSignalingTransport {
+        fn local_uid_u32(&self) -> BoxFuture<'_, u32> {
+            Box::pin(async { 1001 })
+        }
+
+        fn request_call<'a>(
+            &'a self,
+            peer_id: &'a str,
+        ) -> BoxFuture<'a, Result<CallSignalWireData>> {
+            let pid = peer_id.to_string();
+            self.requested.lock().unwrap().push(pid.clone());
+            Box::pin(async move {
+                Ok(CallSignalWireData::from_value(&serde_json::json!({
+                    "cmd": 401,
+                    "callId": 9200,
+                    "sessId": "sess-9200",
+                    "calleeId": pid,
+                    "extendData": { "srtpMode": 0 }
+                })))
+            })
+        }
+
+        fn send_signal<'a>(
+            &'a self,
+            sig: CallSignalCode,
+            _peer_id: &'a str,
+            _call_id: u32,
+            _sess_id: &'a str,
+            _is_muted: bool,
+            _is_ending: bool,
+            _ext: ExtendData,
+        ) -> BoxFuture<'a, Result<()>> {
+            self.sent.lock().unwrap().push(sig);
+            Box::pin(async { Ok(()) })
+        }
+
+        fn reject_busy<'a>(
+            &'a self,
+            _peer_id: &'a str,
+            _call_id: u32,
+            _sess_id: &'a str,
+        ) -> BoxFuture<'a, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn log_end_call<'a>(
+            &'a self,
+            _peer_id: &'a str,
+            call_id: u32,
+            _sess_id: &'a str,
+            duration_secs: u64,
+        ) -> BoxFuture<'a, Result<()>> {
+            self.log_end_calls
+                .lock()
+                .unwrap()
+                .push((call_id, duration_secs));
+            Box::pin(async { Ok(()) })
+        }
+
+        fn ack_hold<'a>(
+            &'a self,
+            _hold: bool,
+            _peer_id: &'a str,
+            _call_id: u32,
+            _sess_id: &'a str,
+        ) -> BoxFuture<'a, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    struct RecordingCallSink(StdMutex<Vec<CoreEvent>>);
+
+    impl CoreEventSink for RecordingCallSink {
+        fn emit(&self, ev: CoreEvent) {
+            self.0.lock().unwrap().push(ev);
+        }
+        fn is_headless(&self) -> bool {
+            false
+        }
+    }
+
+    #[tokio::test]
+    async fn call_manager_outbound_lifecycle_drives_signaling_and_teardown() {
+        let signaling = Arc::new(FakeCallSignalingTransport::default());
+        let sink = Arc::new(RecordingCallSink(StdMutex::new(Vec::new())));
+        let mgr = Arc::new(CallManager::with_wiring(
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+            Duration::from_millis(50),
+            CallAudioMode::Null,
+            Arc::clone(&signaling) as Arc<dyn CallSignalingTransport>,
+            None,
+            Arc::clone(&sink) as Arc<dyn CoreEventSink>,
+        ));
+
+        mgr.start_call("peer-9200".into(), Some("Peer".into()), None)
+            .await
+            .unwrap();
+        assert_eq!(mgr.snapshot().phase, CallPhase::OutgoingRinging);
+
+        mgr.handle_signal_with_peer(
+            CallSignalWireData::from_value(&serde_json::json!({
+                "cmd": 402,
+                "callId": 9200,
+                "status": 0
+            })),
+            None,
+        )
+        .await;
+        assert_eq!(mgr.snapshot().phase, CallPhase::Connecting);
+
+        let ready_effs = {
+            let mut g = mgr.state.lock().unwrap();
+            g.session
+                .apply(CallEvent::MediaReady { call_id: 9200 })
+                .unwrap()
+        };
+        mgr.execute_call_effects(ready_effs).await;
+        assert_eq!(mgr.snapshot().phase, CallPhase::Active);
+
+        mgr.set_muted(true).await.unwrap();
+        mgr.set_held(true).await.unwrap();
+        mgr.end_call().await.unwrap();
+        assert_eq!(mgr.snapshot().phase, CallPhase::Idle);
+
+        assert_eq!(
+            signaling.requested.lock().unwrap().as_slice(),
+            ["peer-9200"]
+        );
+        let sent = signaling.sent.lock().unwrap().clone();
+        assert!(sent.contains(&CallSignalCode::AnswerAck));
+        assert!(sent.contains(&CallSignalCode::Conf));
+        assert!(sent.contains(&CallSignalCode::HoldReq));
+        assert!(sent.contains(&CallSignalCode::EndCall));
+        assert_eq!(signaling.log_end_calls.lock().unwrap().len(), 1);
+        assert!(sink
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|ev| matches!(ev, CoreEvent::CallHistoryRecorded { .. })));
     }
 }

@@ -146,6 +146,96 @@ pub struct CallMediaConfig {
     pub srtp_drop_count: Arc<AtomicU64>,
 }
 
+/// Handle to an active pre-call microphone test worker thread.
+pub struct MicTestHandle {
+    stop_flag: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl MicTestHandle {
+    /// Signal the mic-test thread to stop and join it.
+    pub fn stop(mut self) {
+        self.stop_flag.store(true, Ordering::Relaxed);
+        if let Some(jh) = self.thread.take() {
+            // Best-effort thread join during mic-test teardown; worker panics are non-fatal.
+            let _ = jh.join();
+        }
+    }
+}
+
+/// Start a pre-call microphone capture + AGC level meter worker (`CallAudioMode::System` on Linux).
+pub fn start_mic_test<F>(
+    norm_mic: Option<String>,
+    audio_mode: CallAudioMode,
+    levels: &CallAudioLevelState,
+    on_levels: F,
+) -> Option<MicTestHandle>
+where
+    F: Fn(u8, u8, u8, u8) + Send + 'static,
+{
+    #[cfg(all(feature = "call", target_os = "linux"))]
+    {
+        if audio_mode != CallAudioMode::System {
+            let _ = (norm_mic, levels, on_levels);
+            return None;
+        }
+        use super::{Apm, AudioLeveler, LevelerConfig, PulseCapture, CHANNELS, SAMPLE_RATE_HZ};
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let stop_worker = Arc::clone(&stop_flag);
+        let auto_flag = Arc::clone(&levels.auto_mic_agc);
+        let vol_pct = Arc::clone(&levels.mic_volume_pct);
+        let spk_gain = Arc::clone(&levels.live_spk_gain_pct);
+        let thread = std::thread::Builder::new()
+            .name("alolite-mic-test".to_string())
+            .spawn(move || {
+                let mut cap = match PulseCapture::open(norm_mic.as_deref()) {
+                    Ok(c) => c,
+                    Err(_) => return,
+                };
+                let apm = Apm::new(SAMPLE_RATE_HZ as i32, CHANNELS as i32, false, true, true).ok();
+                let mut leveler = AudioLeveler::new(LevelerConfig::mic(), None);
+                let mut buf = [0i16; FRAME_SAMPLES];
+                let mut last_emit = std::time::Instant::now();
+                while !stop_worker.load(Ordering::Relaxed) {
+                    if cap.read_frame(&mut buf).is_err() {
+                        std::thread::sleep(Duration::from_millis(20));
+                        continue;
+                    }
+                    if let Some(ref a) = apm {
+                        a.process_capture(&mut buf);
+                    }
+                    let gain_pct = if auto_flag.load(Ordering::Relaxed) {
+                        leveler.process(&mut buf);
+                        leveler.gain_pct()
+                    } else {
+                        let pct = vol_pct.load(Ordering::Relaxed);
+                        scale_pcm_pct(&mut buf, pct);
+                        pct
+                    };
+                    if last_emit.elapsed() >= Duration::from_millis(100) {
+                        last_emit = std::time::Instant::now();
+                        on_levels(
+                            pcm_level_pct(&buf),
+                            0,
+                            gain_pct,
+                            spk_gain.load(Ordering::Relaxed),
+                        );
+                    }
+                }
+            })
+            .ok()?;
+        Some(MicTestHandle {
+            stop_flag,
+            thread: Some(thread),
+        })
+    }
+    #[cfg(not(all(feature = "call", target_os = "linux")))]
+    {
+        let _ = (norm_mic, audio_mode, levels, on_levels);
+        None
+    }
+}
+
 /// Handle to a running [`CallMediaEngine`] task and its audio I/O threads.
 pub struct CallMediaHandle {
     cmd_tx: mpsc::UnboundedSender<MediaLoopCmd>,

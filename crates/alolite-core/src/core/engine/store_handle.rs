@@ -8,13 +8,16 @@ use std::sync::{Arc, Mutex as StdMutex};
 use crate::protocol::messaging::polling::PollState;
 use crate::protocol::messaging::unread::UnreadState;
 use crate::protocol::messaging::{ChatMessage, Thread};
+use crate::protocol::sync::ParsedProtoPartition;
 use crate::storage::{
+    commit_mobile_backup_to_store, commit_phone_sync_to_store, commit_sync_v2_messages_to_store,
     db_path_for_account, import_history_from_path as storage_import_history,
-    load_history_into_threads, load_poll_state_for_account, load_threads_cache,
-    persist_account_threads_with_poll_state, persist_resolved_thread_names,
+    load_history_into_threads, load_poll_state_for_account, load_threads_cache, oldest_message_id,
+    persist_resolved_thread_names, persist_thread_snapshot,
     persist_threads as storage_persist_threads, persist_threads_with_poll_state,
     save_threads_cache, thread_cache::merge_threads_into_cache,
-    thread_cache::update_cached_thread_unread, ImportReport, MessageStore, StoredMessage,
+    thread_cache::update_cached_thread_unread, ConvArchive, ImportReport, MessageStore,
+    StoredMessage,
 };
 
 #[derive(Debug)]
@@ -137,6 +140,12 @@ impl StoreHandle {
         .unwrap_or(0)
     }
 
+    pub async fn load_cached_threads(&self) -> Vec<Thread> {
+        tokio::task::spawn_blocking(load_threads_cache)
+            .await
+            .unwrap_or_default()
+    }
+
     pub async fn list_threads(&self, preload_msgs: usize) -> Vec<Thread> {
         let db_path = self.active_db_path();
         tokio::task::spawn_blocking(move || {
@@ -236,6 +245,31 @@ impl StoreHandle {
         .map_err(|e| StoreError::Storage(anyhow::anyhow!("spawn_blocking join failed: {e}")))?
     }
 
+    async fn run_epoch_guarded<R, F>(
+        &self,
+        uin: &str,
+        expected_epoch: u64,
+        op: F,
+    ) -> Result<R, StoreError>
+    where
+        R: Send + 'static,
+        F: FnOnce(String) -> Result<R, StoreError> + Send + 'static,
+    {
+        if self.current_epoch() != expected_epoch {
+            return Err(StoreError::StaleEpoch);
+        }
+        let db_path = self.db_path_for_uin(uin);
+        let handle = self.clone();
+        tokio::task::spawn_blocking(move || {
+            if handle.current_epoch() != expected_epoch {
+                return Err(StoreError::StaleEpoch);
+            }
+            op(db_path)
+        })
+        .await
+        .map_err(|e| StoreError::Storage(anyhow::anyhow!("spawn_blocking join failed: {e}")))?
+    }
+
     pub async fn persist_refresh_for(
         &self,
         uin: &str,
@@ -243,20 +277,111 @@ impl StoreHandle {
         threads_persist: Vec<Thread>,
         ps_snap: Option<PollState>,
     ) -> Result<(), StoreError> {
-        if self.current_epoch() != expected_epoch {
-            return Err(StoreError::StaleEpoch);
-        }
-        let handle = self.clone();
-        let uin_owned = uin.to_string();
-        tokio::task::spawn_blocking(move || {
-            if handle.current_epoch() != expected_epoch {
-                return Err(StoreError::StaleEpoch);
+        self.run_epoch_guarded(uin, expected_epoch, move |db_path| {
+            match MessageStore::open(&db_path) {
+                Ok(mut store) => {
+                    if let Err(err) = persist_threads_with_poll_state(
+                        &mut store,
+                        &threads_persist,
+                        ps_snap.as_ref(),
+                    ) {
+                        crate::logger::log_error(
+                            "store::persist_refresh",
+                            &format!("persist_threads_with_poll_state failed: {err}"),
+                        );
+                    }
+                }
+                Err(err) => {
+                    crate::logger::log_error(
+                        "store::persist_refresh",
+                        &format!("MessageStore::open failed: {err}"),
+                    );
+                }
             }
-            persist_account_threads_with_poll_state(&uin_owned, &threads_persist, ps_snap.as_ref());
+            save_threads_cache(&threads_persist);
             Ok(())
         })
         .await
-        .map_err(|e| StoreError::Storage(anyhow::anyhow!("spawn_blocking join failed: {e}")))?
+    }
+
+    pub async fn oldest_message_id_for(
+        &self,
+        uin: &str,
+        thread_id: &str,
+    ) -> anyhow::Result<String> {
+        let db_path = self.db_path_for_uin(uin);
+        let tid = thread_id.to_string();
+        Ok(
+            tokio::task::spawn_blocking(move || oldest_message_id(&db_path, &tid))
+                .await?
+                .unwrap_or_default(),
+        )
+    }
+
+    pub async fn persist_thread_snapshot_for(
+        &self,
+        uin: &str,
+        expected_epoch: u64,
+        snapshot: Thread,
+    ) -> Result<usize, StoreError> {
+        self.run_epoch_guarded(uin, expected_epoch, move |db_path| {
+            persist_thread_snapshot(&db_path, &snapshot).map_err(StoreError::Storage)
+        })
+        .await
+    }
+
+    pub async fn commit_phone_sync_for(
+        &self,
+        uin: &str,
+        expected_epoch: u64,
+        snapshot: Vec<Thread>,
+    ) -> Result<usize, StoreError> {
+        self.run_epoch_guarded(uin, expected_epoch, move |db_path| {
+            commit_phone_sync_to_store(&db_path, &snapshot).map_err(StoreError::Storage)
+        })
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn commit_mobile_backup_for(
+        &self,
+        uin: &str,
+        expected_epoch: u64,
+        my_name: String,
+        conv_archives: Vec<ConvArchive>,
+        fid_map: HashMap<i64, String>,
+        gid_map: HashMap<i64, String>,
+        raw_uid: Option<i64>,
+    ) -> Result<(usize, Vec<Thread>), StoreError> {
+        let my_uid = uin.to_string();
+        self.run_epoch_guarded(uin, expected_epoch, move |db_path| {
+            commit_mobile_backup_to_store(
+                &db_path,
+                &my_uid,
+                &my_name,
+                conv_archives,
+                &fid_map,
+                &gid_map,
+                raw_uid,
+            )
+            .map_err(StoreError::Storage)
+        })
+        .await
+    }
+
+    pub async fn commit_sync_v2_messages_for(
+        &self,
+        uin: &str,
+        expected_epoch: u64,
+        my_name: String,
+        partitions: Vec<ParsedProtoPartition>,
+    ) -> Result<usize, StoreError> {
+        let my_uid = uin.to_string();
+        self.run_epoch_guarded(uin, expected_epoch, move |db_path| {
+            commit_sync_v2_messages_to_store(&db_path, &my_uid, &my_name, partitions)
+                .map_err(StoreError::Storage)
+        })
+        .await
     }
 
     pub async fn persist_resolved_names_for(&self, uin: &str, threads: Vec<Thread>) {
