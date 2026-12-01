@@ -1,10 +1,10 @@
-# Issue Tracking & Triage Standards
+# Issue tracking and triage standards
 
-Issues, specs and tickets live in **GitHub Issues** for `ngxccc/alolite`. Use the `gh` CLI for every operation.
+Issues, specs, and tickets live in GitHub Issues for `ngxccc/alolite`. Use the `gh` CLI for every operation.
 
 > Source of truth for ticket state. Local markdown notes under `re-notes/` are evidence, never tickets.
 
-## 1. CLI Command Conventions
+## 1. CLI command conventions
 
 | Operation    | Command                                        | Notes                                    |
 | :----------- | :--------------------------------------------- | :--------------------------------------- |
@@ -15,7 +15,7 @@ Issues, specs and tickets live in **GitHub Issues** for `ngxccc/alolite`. Use th
 | Apply labels | `gh issue edit <number> --add-label "<label>"` | Update type/area/priority.               |
 | Close issue  | `gh issue close <number> --comment "..."`      | Always close with a resolution summary.  |
 
-## 2. Label Taxonomy
+## 2. Label taxonomy
 
 ### A. Lifecycle (exceptions only)
 
@@ -57,7 +57,7 @@ State lives in the issue itself (`open`/`closed`), PR links (`Fixes #<id>`) and 
 | `priority:p1` | Blocks the next release milestone.                         |
 | `priority:p2` | Normal (default).                                          |
 
-## 3. Triage Label Vocabulary
+## 3. Triage label vocabulary
 
 Canonical vocabulary consumed by `/triage`. Do not introduce synonyms.
 
@@ -69,7 +69,7 @@ Canonical vocabulary consumed by `/triage`. Do not introduce synonyms.
 | `ready-for-human` | `priority:p0` / `priority:p1`, or requires protocol evidence / physical device testing. |
 | `wontfix`         | `wontfix` label + closing comment.                                                      |
 
-## 4. Native Sub-Issues Protocol
+## 4. Native sub-issues protocol
 
 1. Create the child with canonical body format:
 
@@ -106,15 +106,15 @@ Canonical vocabulary consumed by `/triage`. Do not introduce synonyms.
 
 ## 5. Wayfinding
 
-- **Map ticket**: one issue labeled `wayfinder:map`, holding decisions and the fog tracker.
-- **Child tickets**: labeled `wayfinder:<research|prototype|grilling|task>` and linked as native sub-issues.
-- **Blocking**: use native issue dependencies; a ticket is unblocked when every blocker is closed.
+- **Map ticket.** One issue labeled `wayfinder:map`, holding decisions and the fog tracker.
+- **Child tickets.** Labeled `wayfinder:<research|prototype|grilling|task>` and linked as native sub-issues.
+- **Blocking.** Use native issue dependencies; a ticket is unblocked when every blocker is closed.
 
-## 6. Ticket Quality Bar
+## 6. Ticket quality bar
 
-A ticket is actionable only when it adheres to the canonical issue body structure (enforced across `.github/ISSUE_TEMPLATE/` and CLI usage):
+A ticket is actionable only when it follows the canonical issue body structure (used in `.github/ISSUE_TEMPLATE/` and CLI templates):
 
-### A. Canonical Body Structure
+### A. Canonical body structure
 
 ```markdown
 ### Outcome
@@ -135,7 +135,7 @@ A ticket is actionable only when it adheres to the canonical issue body structur
 - <Explicit non-goal to prevent scope creep.>
 ```
 
-### B. Checklist Requirements
+### B. Checklist requirements
 
 - [ ] One-sentence outcome (observable behaviour, not file inventory).
 - [ ] Reproduction or acceptance checklist (`- [ ]`).
@@ -143,7 +143,7 @@ A ticket is actionable only when it adheres to the canonical issue body structur
 - [ ] Evidence for protocol changes (capture path, `re-notes/` reference, server `error_code`).
 - [ ] Explicit non-goals when scope is easy to over-read.
 
-### C. CLI Heredoc Creation Template
+### C. CLI heredoc creation template
 
 ```bash
 gh issue create \
@@ -165,6 +165,6 @@ EOF
 )"
 ```
 
-## 7. Security Rule
+## 7. Security rule
 
 Never paste `session.json`, `zpw_sek`, `zpw_enk`, cookies, IMEI or raw captures containing them into an issue. Redact to `zpw_sek=<redacted>` and attach only sanitized excerpts.

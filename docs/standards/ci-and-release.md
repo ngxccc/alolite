@@ -1,6 +1,6 @@
-# CI, Release & Automation Standards
+# CI, release, and automation standards
 
-## 1. Workflow Ownership
+## 1. Workflow ownership
 
 Each workflow under `.github/workflows/` owns one responsibility. A check runs in one workflow and nowhere else; other workflows reuse it via `workflow_call` or consume its artifact.
 
@@ -15,12 +15,12 @@ Each workflow under `.github/workflows/` owns one responsibility. A check runs i
 | `labeler.yml`       | `area:*` PR labels from `.github/labeler.yml`.                                                                                                  |
 | `pr-type-label.yml` | `type:*` PR labels from Conventional Commit PR titles.                                                                                          |
 
-- Do not duplicate quality commands across workflows; `release.yml` and `build.yml` reuse `ci.yml` or focus on packaging/publishing.
+- Do not duplicate quality commands across workflows; `release.yml` and `build.yml` reuse `ci.yml` or focus on packaging and publishing.
 - Keep `name:` short and stable. Renaming a workflow or job renames its status check and breaks branch protection.
 
-## 2. Area & Type Labels
+## 2. Area and type labels
 
-- `area:*` describes which workspace or crate a pull request modifies and is applied automatically by `labeler.yml` from `.github/labeler.yml` (`area:protocol`, `area:store`, `area:mcp`, `area:core`, `area:cli`, `area:ui`).
+- `area:*` describes which workspace or crate a pull request modifies and is applied by `labeler.yml` from `.github/labeler.yml` (`area:protocol`, `area:store`, `area:mcp`, `area:core`, `area:cli`, `area:ui`).
 - `type:*` (`type:feat`, `type:fix`, `type:perf`, `type:refactor`, `type:docs`, `type:test`, `type:chore`, `type:ci`, `type:style`) is synced from the PR title prefix by `pr-type-label.yml`.
 
 ## 3. Pipeline (`ci.yml`)
@@ -33,10 +33,10 @@ Each workflow under `.github/workflows/` owns one responsibility. A check runs i
 | `frontend`      | `bun scripts/version.ts check`, `bun install --frozen-lockfile`, `bun run check`, `bun test`, `bun run build` (uploads `apps/desktop/dist`)                    |
 | `desktop-check` | Downloads `desktop-dist` and runs `cargo check --release --all-targets` inside the GHCR CI container                                                           |
 
-- `docs.yml` triggers separately on `docs/**` changes so documentation PRs build `mdbook` without waiting for full Rust/Tauri builds.
+- `docs.yml` triggers separately on `docs/**` changes so documentation PRs build `mdbook` without waiting for full Rust and Tauri builds.
 - `build.yml` triggers on packaging, Tauri config, and manifest changes (`packaging/**`, `Cargo.toml`, `Cargo.lock`, `apps/desktop/package.json`).
 
-## 4. Required Checks & Branch Protection
+## 4. Required checks and branch protection
 
 Branch protection for `main` is repository configuration, not YAML. Require a pull request, require branches to be up to date, require conversation resolution, and leave force pushes and deletions disabled.
 

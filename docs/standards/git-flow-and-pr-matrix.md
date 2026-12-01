@@ -1,6 +1,6 @@
-# Git Flow & Pull Request Standards
+# Git flow and pull request standards
 
-## 1. Branch Naming
+## 1. Branch naming
 
 | Prefix                 | Use                                                         |
 | :--------------------- | :---------------------------------------------------------- |
@@ -15,9 +15,9 @@
 - One logical change per branch. Do not mix formatting sweeps with behaviour changes.
 - Rebase on `main` before opening the PR; no merge commits inside a feature branch.
 
-## 2. Conventional Commits
+## 2. Conventional commits
 
-**Format**: `<type>(<scope>): <summary>` — header ≤ 72 characters, imperative mood, no trailing period.
+**Format.** `<type>(<scope>): <summary>`. Header is 72 characters or fewer, imperative mood, no trailing period.
 
 | Type       | Use                               |
 | :--------- | :-------------------------------- |
@@ -45,17 +45,17 @@ Rules:
 - One commit = one atomic, buildable change.
 - Breaking protocol/schema changes use `!` and an ADR link in the body: `feat(store)!: ...`.
 
-## 3. Adaptive 3-Tier PR Matrix
+## 3. Adaptive 3-tier PR matrix
 
-| Tier                    | Scope & risk                                                       | Requirements                                                                             |
-| :---------------------- | :----------------------------------------------------------------- | :--------------------------------------------------------------------------------------- |
-| **Tier 1 — Patch**      | Typo, comment, docs, dependency bump with no API change.           | One-sentence summary, CI green.                                                          |
-| **Tier 2 — Standard**   | Feature, bugfix, refactor, test.                                   | Conventional Commits, 5-section PR body, tests pass, no new clippy warnings.             |
-| **Tier 3 — Enterprise** | Protocol/cipher/schema change, breaking change, release packaging. | Atomic commits, ADR/RFC link, protocol evidence, human audit, manual verification steps. |
+| Tier                   | Scope & risk                                                       | Requirements                                                                             |
+| :--------------------- | :----------------------------------------------------------------- | :--------------------------------------------------------------------------------------- |
+| **Tier 1: Patch**      | Typo, comment, docs, dependency bump with no API change.           | One-sentence summary, CI green.                                                          |
+| **Tier 2: Standard**   | Feature, bugfix, refactor, test.                                   | Conventional Commits, 5-section PR body, tests pass, no new clippy warnings.             |
+| **Tier 3: Enterprise** | Protocol/cipher/schema change, breaking change, release packaging. | Atomic commits, ADR/RFC link, protocol evidence, human audit, manual verification steps. |
 
-### Standard PR Body Schema (`.github/PULL_REQUEST_TEMPLATE.md`)
+### Standard PR body schema (`.github/PULL_REQUEST_TEMPLATE.md`)
 
-Every PR opened against `main` must adhere to the 5-section schema defined in `.github/PULL_REQUEST_TEMPLATE.md`:
+Every PR opened against `main` must follow the 5-section schema in `.github/PULL_REQUEST_TEMPLATE.md`:
 
 ```markdown
 ## Summary
@@ -96,18 +96,18 @@ Every PR opened against `main` must adhere to the 5-section schema defined in `.
 - [ ] Documentation updated if introducing new features, flags, or configuration options.
 ```
 
-Tier 3 additionally requires: ADR link in `## Summary`, protocol capture/evidence reference (`re-notes/...`), and a rollback note for schema or protocol changes under `## Verification & Evidence`.
+Tier 3 also requires an ADR link in `## Summary`, a protocol capture or evidence reference (`re-notes/...`), and a rollback note for schema or protocol changes under `## Verification & Evidence`.
 
-## 4. Human Audit & Verification Protocol
+## 4. Human audit and verification protocol
 
-1. **Inspection & proposal only**: before committing, run `git status` and `git diff`; propose the atomic commit slicing plan and show the formatted Conventional Commit messages.
-2. **No secrets in the diff**: verify `session.json`, `*.db`, `dump/`, `qr.png` and logs are untracked.
-3. **Explicit confirmation required**: never run `git commit` / `git push` until a human approves.
-4. **No hook bypass**: never use `--no-verify` unless the human approves and the reason is recorded.
-5. **Atomic sequencing**: sequence multi-step sweeps or migrations into small verifiable units that each end in a passing check before starting the next.
+1. **Inspection and proposal only.** Before committing, run `git status` and `git diff`; propose the atomic commit slicing plan and show the formatted Conventional Commit messages.
+2. **No secrets in the diff.** Verify `session.json`, `*.db`, `dump/`, `qr.png`, and logs are untracked.
+3. **Explicit confirmation required.** Never run `git commit` or `git push` until a human approves.
+4. **No hook bypass.** Never use `--no-verify` unless the human approves and the reason is recorded.
+5. **Atomic sequencing.** Sequence multi-step sweeps or migrations into small verifiable units that each end in a passing check before starting the next.
 6. **Commit bodies** use short bullet points, not paragraphs.
 
-## 5. Review Checklist
+## 5. Review checklist
 
 - [ ] Branch name matches the prefix table.
 - [ ] Commits are atomic and conventional; header ≤ 72 chars.

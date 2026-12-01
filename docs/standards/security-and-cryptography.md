@@ -1,10 +1,10 @@
-# Security & Cryptography Standards
+# Security and cryptography standards
 
 Threat model: local desktop client holding a live Zalo session. The main risks are credential leakage, session theft, and protocol misuse.
 
 ---
 
-## 1. Secret Inventory
+## 1. Secret inventory
 
 | Secret                     | Location             | Rule                                                            |
 | :------------------------- | :------------------- | :-------------------------------------------------------------- |
@@ -18,33 +18,33 @@ Threat model: local desktop client holding a live Zalo session. The main risks a
 
 ---
 
-## 2. Secret Handling in Code
+## 2. Secret handling in code
 
-- **Never** format a secret into an error, log line, panic message or UI toast.
+- Never format a secret into an error, log line, panic message, or UI toast.
   ```rust
   // Bad
   anyhow!("login failed with cookie {cookie}")
   // Good
   anyhow!("login failed: session cookie rejected (error_code 600)")
   ```
-- **Never** `Debug`-print a session struct; give it a manual `Debug` that redacts fields.
-- **Zeroize** derived key material after use where practical (`zeroize` crate) or keep its scope minimal.
-- Compare MACs, hashes and tokens with a **constant-time** comparison; never `==` on secret bytes.
+- Never `Debug`-print a session struct; give it a manual `Debug` that redacts fields.
+- Zeroize derived key material after use where practical (`zeroize` crate) or keep its scope minimal.
+- Compare MACs, hashes, and tokens with a constant-time comparison; never use `==` on secret bytes.
 - Do not add a dependency that phones home; audit new crates for network behaviour.
 
 ---
 
-## 3. `session.json` Lifecycle
+## 3. `session.json` lifecycle
 
-1. Write atomically (temp file + rename) with restrictive permissions (`0600` on Unix).
-2. On read failure/corruption, treat as logged out; never fall back to a default key.
+1. Write atomically (temp file and rename) with restrictive permissions (`0600` on Unix).
+2. On read failure or corruption, treat as logged out; never fall back to a default key.
 3. On expiry (`600` / `-102`), delete the file and restart QR login.
 4. On explicit logout, delete the file.
 5. Never copy it into logs, crash reports, backups under the repo, or issue trackers.
 
 ---
 
-## 4. Cryptography Rules
+## 4. Cryptography rules
 
 | Primitive                 | Usage                                   | Rule                                                                    |
 | :------------------------ | :-------------------------------------- | :---------------------------------------------------------------------- |
@@ -59,53 +59,53 @@ Threat model: local desktop client holding a live Zalo session. The main risks a
 
 ---
 
-## 5. Input & Content Safety
+## 5. Input and content safety
 
-- **Untrusted content**: message text, names, sticker payloads, link previews, file names, raw JSON.
-- Render as text; never interpret remote content as markup, commands or paths.
-- Validate and bound: lengths, counts, nesting depth, archive entry paths (no path traversal when unpacking stickers/attachments).
+- **Untrusted content.** Message text, names, sticker payloads, link previews, file names, and raw JSON.
+- Render as text; never interpret remote content as markup, commands, or paths.
+- Validate and bound lengths, counts, nesting depth, and archive entry paths (no path traversal when unpacking stickers or attachments).
 - Treat URLs from messages as untrusted: parse and restrict schemes before opening.
 - File writes go to app-owned directories with sanitized names; never to an attacker-chosen absolute path.
 
 ---
 
-## 6. Logging Rules
+## 6. Logging rules
 
-- Log identifiers (`thread_id`, `msg_id`) and `error_code`; never cookies, tokens, passwords, phone numbers or message bodies of others.
+- Log identifiers (`thread_id`, `msg_id`) and `error_code`; never cookies, tokens, passwords, phone numbers, or message bodies of others.
 - Truncate raw payloads (`truncate(&text, 200)`) and redact known secret fields before logging.
 - Logs are local only; do not add remote telemetry without an ADR and explicit user consent.
 
 ---
 
-## 7. Dependencies & Supply Chain
+## 7. Dependencies and supply chain
 
-- `cargo audit` before a release; no known-vulnerable dependency ships.
+- Run `cargo audit` before a release; no known-vulnerable dependency ships.
 - Prefer `rustls` (already used) over native TLS for reproducibility.
 - Pin versions in `Cargo.lock`; review lockfile diffs in PRs.
-- New crypto, network or parsing crates need a one-line justification in the PR.
+- New crypto, network, or parsing crates need a one-line justification in the PR.
 
 ---
 
-## 8. Release & Distribution
+## 8. Release and distribution
 
 - Release artifacts are built by CI from tagged commits; no local unsigned binary is published.
-- Do not embed credentials, dev tokens or debug endpoints in release builds.
-- Keep `dump/`, `qr.png`, `call_relay.json`, `session*.json` out of packaging and artifacts.
+- Do not embed credentials, dev tokens, or debug endpoints in release builds.
+- Keep `dump/`, `qr.png`, `call_relay.json`, and `session*.json` out of packaging and artifacts.
 
 ---
 
-## 9. Incident Response
+## 9. Incident response
 
-If a secret leaks (commit, issue, screenshot, log):
+If a secret leaks (commit, issue, screenshot, or log):
 
 1. Revoke the session from the Zalo mobile app (Login History / Active Sessions).
-2. Delete the exposed file/comment.
+2. Delete the exposed file or comment.
 3. Rotate anything derived from it.
 4. Record the incident and the prevention step in an ADR or issue.
 
 ---
 
-## 10. Review Checklist
+## 10. Review checklist
 
 - [ ] No new secret in code, logs, errors or tests.
 - [ ] New file writes are atomic and permission-restricted.

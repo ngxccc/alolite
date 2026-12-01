@@ -1,10 +1,10 @@
-# Testing & Fixture Standards
+# Testing and fixture standards
 
-Runner: `cargo test --locked` (CI runs it on Linux, Windows and macOS). Tests live in the crate they cover.
+Runner: `cargo test --locked` (CI runs it on Linux, Windows, and macOS). Tests live in the crate they cover.
 
 ---
 
-## 1. Test Hierarchy
+## 1. Test hierarchy
 
 | Level                  | Location                                                | Naming                               |
 | :--------------------- | :------------------------------------------------------ | :----------------------------------- |
@@ -33,7 +33,7 @@ Rules:
 
 ---
 
-## 2. Fixtures & Builders
+## 2. Fixtures and builders
 
 There is no DB-backed factory system; use small builders and static fixtures.
 
@@ -52,16 +52,16 @@ Rules:
 
 ---
 
-## 3. SUT Isolation
+## 3. SUT isolation
 
 - Test the module under test directly; do not route through GUI or worker unless the boundary is the SUT.
-- GUI/worker tests assert on emitted `WorkerEvent`s, not rendered pixels.
-- Crypto tests are known-answer tests: fixed key + fixed plaintext → fixed ciphertext.
+- GUI and worker tests assert on emitted `WorkerEvent`s, not rendered pixels.
+- Crypto tests are known-answer tests: fixed key and fixed plaintext produce fixed ciphertext.
 - Network-dependent behaviour is tested by parsing recorded frames, not by calling Zalo.
 
 ---
 
-## 4. What Must Be Tested
+## 4. What must be tested
 
 | Area                                                                                                                                                                                  | Minimum coverage                                                                                                         |
 | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------- |
@@ -77,7 +77,7 @@ Rules:
 
 ---
 
-## 5. Test Data & Secrets
+## 5. Test data and secrets
 
 - Never use a live session in tests.
 - Never commit captured traffic that still contains credentials.
@@ -86,7 +86,7 @@ Rules:
 
 ---
 
-## 6. Running Tests
+## 6. Running tests
 
 ```bash
 cargo test --locked            # full suite
@@ -99,16 +99,16 @@ cargo test -- --nocapture      # show logs for a failing test
 
 ---
 
-## 7. Benchmarks & Performance Checks
+## 7. Benchmarks and performance checks
 
-- Any change to the polling loop, media cache or history pagination must include a measurement (before/after) in the PR.
+- Any change to the polling loop, media cache, or history pagination must include a measurement (before and after) in the PR.
 - Benchmark output is a deterministic table or JSON: `task`, `iterations`, `min_ms`, `avg_ms`, `p50_ms`, `p95_ms`, `p99_ms`.
 - No emojis or decorative banners in benchmark output.
 - Report the hardware/OS and the dataset size alongside the numbers.
 
 ---
 
-## 8. Review Checklist
+## 8. Review checklist
 
 - [ ] New behaviour has a test that fails before the change.
 - [ ] Fixtures are sanitized and dated.

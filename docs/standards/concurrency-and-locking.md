@@ -1,10 +1,10 @@
-# Concurrency & Locking Standards
+# Concurrency and locking standards
 
-Runtime model: one UI thread (`apps/desktop` Tauri WebView), one Tokio runtime owned by `CoreEngine` (`crates/alolite-core/src/core/`), blocking work on `spawn_blocking`, SQLite accessed via `CoreEngine`/`spawn_blocking`.
+Runtime model: one UI thread (`apps/desktop` Tauri WebView), one Tokio runtime owned by `CoreEngine` (`crates/alolite-core/src/core/`), blocking work on `spawn_blocking`, SQLite accessed via `CoreEngine` and `spawn_blocking`.
 
 ---
 
-## 1. Thread Ownership Matrix
+## 1. Thread ownership matrix
 
 | Resource                                      | Owner                           | Access rule                              |
 | :-------------------------------------------- | :------------------------------ | :--------------------------------------- |
@@ -14,25 +14,25 @@ Runtime model: one UI thread (`apps/desktop` Tauri WebView), one Tokio runtime o
 | `session.json` / `Session`                    | `CoreEngine`                    | UI receives snapshots, not handles.      |
 | Media/sticker caches                          | `CoreEngine` (write), UI (read) | No shared `&mut`.                        |
 
-**INV-3**: the UI thread never blocks on network, disk, crypto or SQLite.
+**INV-3**: the UI thread never blocks on network, disk, crypto, or SQLite.
 
 ---
 
-## 2. Channel Rules
+## 2. Channel rules
 
 | Channel   | Type                                            | Direction       | Rule                                                  |
 | :-------- | :---------------------------------------------- | :-------------- | :---------------------------------------------------- |
-| Commands  | `tokio::sync::mpsc::UnboundedSender<WorkerCmd>` | UI → Worker     | One variant per user intent; no generic escape hatch. |
-| Events    | `std::sync::mpsc` (UI polled via `try_recv`)    | Worker → UI     | Terminal event required for every fallible command.   |
+| Commands  | `tokio::sync::mpsc::UnboundedSender<WorkerCmd>` | UI to Worker    | One variant per user intent; no generic escape hatch. |
+| Events    | `std::sync::mpsc` (UI polled via `try_recv`)    | Worker to UI    | Terminal event required for every fallible command.   |
 | WebSocket | Tokio task                                      | Worker internal | Read loop never blocks on decoding.                   |
 
-- Sending must never block the UI; use `send`/`try_send` appropriately and handle a closed channel.
-- A producer that can flood must rate-limit at the source (polling cadence, coalescing) rather than buffering unboundedly.
+- Sending must never block the UI; use `send` or `try_send` and handle a closed channel.
+- A producer that can flood must rate-limit at the source (polling cadence, coalescing) instead of buffering without bound.
 - Dropping the receiver must not panic the worker; log and shut down cleanly.
 
 ---
 
-## 3. Blocking Work
+## 3. Blocking work
 
 - `spawn_blocking` for: SQLite, image decode, ZIP/sticker unpack, file hashing.
 - Never call `block_on` inside async context.
@@ -41,35 +41,35 @@ Runtime model: one UI thread (`apps/desktop` Tauri WebView), one Tokio runtime o
 
 ---
 
-## 4. Shared State
+## 4. Shared state
 
-| Tier                         | Mechanism                                               | When                                      |
-| :--------------------------- | :------------------------------------------------------ | :---------------------------------------- |
-| **Tier 1 — message passing** | `mpsc` channels                                         | Default. Prefer over shared state.        |
-| **Tier 2 — single-writer**   | worker-owned struct                                     | Mutable state only the worker touches.    |
-| **Tier 3 — shared read**     | `Arc<T>` immutable snapshot                             | UI needs data the worker produced.        |
-| **Tier 4 — lock**            | `std::sync::Mutex` / `RwLock` (short critical sections) | Rare, and only when tiers 1–3 do not fit. |
+| Tier                        | Mechanism                                               | When                                         |
+| :-------------------------- | :------------------------------------------------------ | :------------------------------------------- |
+| **Tier 1: message passing** | `mpsc` channels                                         | Default. Prefer over shared state.           |
+| **Tier 2: single-writer**   | worker-owned struct                                     | Mutable state only the worker touches.       |
+| **Tier 3: shared read**     | `Arc<T>` immutable snapshot                             | UI needs data the worker produced.           |
+| **Tier 4: lock**            | `std::sync::Mutex` / `RwLock` (short critical sections) | Rare, and only when tiers 1 to 3 do not fit. |
 
 If a lock is unavoidable:
 
 - Document why in a Tier 2 comment.
-- Keep the critical section free of I/O, logging and allocation-heavy work.
+- Keep the critical section free of I/O, logging, and allocation-heavy work.
 - Never acquire a second lock while holding one unless an ordering rule is documented.
 
 ---
 
-## 5. Lock Ordering & Deadlock Prevention
+## 5. Lock ordering and deadlock prevention
 
 When multiple resources must be locked:
 
-1. Define a global order once (e.g. `session → store → cache`).
+1. Define a global order once (such as `session`, then `store`, then `cache`).
 2. Acquire in that order everywhere; never invert.
 3. Prefer try-lock with timeout over indefinite blocking on user-visible paths.
 4. If ordering cannot be guaranteed, restructure to message passing instead of adding a lock.
 
 ---
 
-## 6. Failure Policy
+## 6. Failure policy
 
 | Operation     | Policy          | Rationale                                      |
 | :------------ | :-------------- | :--------------------------------------------- |
@@ -80,16 +80,16 @@ When multiple resources must be locked:
 
 ---
 
-## 7. Timeouts & Cancellation
+## 7. Timeouts and cancellation
 
 - Every network await has a timeout; no unbounded `await`.
-- Long operations check a cancellation token / channel-closed state between units of work.
+- Long operations check a cancellation token or channel-closed state between units of work.
 - On app shutdown: signal cancellation, drain the command channel, join with a bounded wait, then exit.
-- Background tasks that outlive their owner are a leak — tie them to the worker lifetime.
+- Background tasks that outlive their owner are a leak. Tie them to the worker lifetime.
 
 ---
 
-## 8. Race Checklist
+## 8. Race checklist
 
 - [ ] No shared mutable state without a documented owner.
 - [ ] No `.await` while holding a lock.

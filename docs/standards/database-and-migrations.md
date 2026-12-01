@@ -1,10 +1,10 @@
-# Database & Migration Standards (SQLite)
+# Database and migration standards (SQLite)
 
 Persistence is local SQLite via `rusqlite` (bundled), owned by `crates/alolite-core/src/storage/` (`MessageStore`, `threads`, `messages`, `importer`, `sync_ingest`, `thread_cache`). There is no server database and `crates/alolite-core/src/protocol/` never imports `rusqlite`.
 
 ---
 
-## 1. Schema Conventions
+## 1. Schema conventions
 
 | Rule         | Detail                                                                                                                    |
 | :----------- | :------------------------------------------------------------------------------------------------------------------------ |
@@ -21,7 +21,7 @@ Current tables: `messages (msg_id, thread_id, sender_id, sender_name, text, msg_
 
 ---
 
-## 2. Connection Setup
+## 2. Connection setup
 
 Every opened connection MUST apply:
 
@@ -40,7 +40,7 @@ Rules:
 
 ---
 
-## 3. Indexing Strategy
+## 3. Indexing strategy
 
 | Index                           | Purpose                                                                  |
 | :------------------------------ | :----------------------------------------------------------------------- |
@@ -53,28 +53,28 @@ Rules:
 
 ---
 
-## 4. Query Rules
+## 4. Query rules
 
 - **No `SELECT *` on hot paths.** Project only required columns.
 - **Always parameterize** (`params![...]`); never interpolate values into SQL.
 - **Batch writes** inside one transaction (`conn.transaction()`), especially history sync.
-- **Upserts are idempotent**: `INSERT OR IGNORE` then targeted `UPDATE`, keyed by `msg_id`.
-- **Bounded reads**: always `LIMIT`; never load an unbounded thread into memory.
-- Escape/quote identifiers defensively when building any dynamic SQL.
+- **Upserts are idempotent.** Run `INSERT OR IGNORE`, then a targeted `UPDATE` keyed by `msg_id`.
+- **Bounded reads.** Always set `LIMIT`; never load an unbounded thread into memory.
+- Escape and quote identifiers defensively when building dynamic SQL.
 
 ---
 
 ## 5. Transactions
 
-- Wrap interdependent mutations in one transaction; history insert + thread `last_ts` update is one unit.
-- Keep transactions short — no network, crypto or `await` inside.
+- Wrap interdependent mutations in one transaction; history insert and thread `last_ts` update are one unit.
+- Keep transactions short. Do not run network, crypto, or `await` inside.
 - On failure, return the error; do not partially commit and log "best effort".
 
 ---
 
-## 6. Migration Policy
+## 6. Migration policy
 
-Schema evolves through **versioned, forward-only migrations** tracked by `PRAGMA user_version`.
+Schema evolves through versioned, forward-only migrations tracked by `PRAGMA user_version`.
 
 ```
 schema version N = PRAGMA user_version
@@ -92,32 +92,32 @@ Rules:
 | Startup safety       | Migration failure aborts startup with a clear error; never run on a corrupted/unknown newer version.                         |
 | Backup               | Before a destructive migration, copy the DB file to `<name>.bak-<user_version>` when feasible.                               |
 
-### Expand & Contract (SQLite adaptation)
+### Expand and contract (SQLite adaptation)
 
 SQLite has limited `ALTER TABLE`; use the rebuild pattern:
 
-1. **Expand**: create the new table/column (nullable or defaulted); code writes both old and new shapes.
-2. **Backfill**: copy/transform rows in a migration transaction.
-3. **Contract**: switch reads to the new shape; drop the old table/column in a later release.
+1. **Expand.** Create the new table or column (nullable or defaulted); code writes both old and new shapes.
+2. **Backfill.** Copy or transform rows in a migration transaction.
+3. **Contract.** Switch reads to the new shape; drop the old table or column in a later release.
 
 Never rename or drop a column in the same release that stops writing to it.
 
-### Unsupported-version Guard
+### Unsupported-version guard
 
-If `user_version > CURRENT_SCHEMA_VERSION`, refuse to open the store and tell the user to upgrade the app — do not silently write into a newer schema.
+If `user_version > CURRENT_SCHEMA_VERSION`, refuse to open the store and tell the user to upgrade the app. Do not write into a newer schema.
 
 ---
 
-## 7. Data Retention & Privacy
+## 7. Data retention and privacy
 
 - Local history is user data: deletion must be real (`DELETE`), not soft-deleted unless the UI exposes restore.
 - `session.json` is never stored in SQLite.
-- No raw credentials, cookies or tokens in any column.
+- No raw credentials, cookies, or tokens in any column.
 - Tests use `:memory:` or temp files; never the user's real database.
 
 ---
 
-## 8. Review Checklist
+## 8. Review checklist
 
 - [ ] New column is `snake_case`, typed, and nullable only when justified.
 - [ ] Migration bumps `user_version` atomically and handles fresh + existing DBs.
