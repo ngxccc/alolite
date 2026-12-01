@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import { getIpcClient } from "@/shared/api/ipc-client";
+import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import type { AudioDeviceList, CallPhase } from "@/shared/types/ipc.generated";
+import { useSettingsStore } from "./use-settings-store";
 import { useUIStore } from "./use-ui-store";
 
 export interface CallStateSnapshot {
@@ -154,13 +155,7 @@ export const useCallStore = create<CallStoreState>()(
       try {
         await getIpcClient().startCall(peerId, peerName, peerAvatar);
       } catch (err) {
-        const msg =
-          err && typeof err === "object" && "message" in err && typeof err.message === "string"
-            ? err.message
-            : err instanceof Error
-              ? err.message
-              : String(err);
-        useUIStore.getState().showToast(msg, "error");
+        useUIStore.getState().showToast(formatIpcError(err), "error");
       }
     },
 
@@ -172,10 +167,41 @@ export const useCallStore = create<CallStoreState>()(
 
     listAudioDevices: () => getIpcClient().listAudioDevices(),
 
-    setCallDevices: (micId, speakerId) => getIpcClient().setCallDevices(micId, speakerId),
+    setCallDevices: (micId, speakerId) => {
+      set((state) => {
+        state.selectedMicId = micId;
+        state.selectedSpeakerId = speakerId;
+      });
+      const curSettings = useSettingsStore.getState().settings;
+      if (curSettings) {
+        useSettingsStore.getState().setSettings({
+          ...curSettings,
+          selected_mic_device: micId ?? "",
+          selected_speaker_device: speakerId ?? "",
+        });
+      }
+      return getIpcClient().setCallDevices(micId, speakerId);
+    },
 
-    setCallAudioConfig: (autoMic, autoSpeaker, micPct, speakerPct) =>
-      getIpcClient().setCallAudioConfig(autoMic, autoSpeaker, micPct, speakerPct),
+    setCallAudioConfig: (autoMic, autoSpeaker, micPct, speakerPct) => {
+      set((state) => {
+        state.autoMic = autoMic;
+        state.autoSpeaker = autoSpeaker;
+        state.micVolume = micPct;
+        state.speakerVolume = speakerPct;
+      });
+      const curSettings = useSettingsStore.getState().settings;
+      if (curSettings) {
+        useSettingsStore.getState().setSettings({
+          ...curSettings,
+          auto_mic_agc: autoMic,
+          auto_speaker_agc: autoSpeaker,
+          mic_gain_percent: micPct,
+          speaker_gain_percent: speakerPct,
+        });
+      }
+      return getIpcClient().setCallAudioConfig(autoMic, autoSpeaker, micPct, speakerPct);
+    },
 
     startCallMicTest: (micId, autoMic, micPct) =>
       getIpcClient().startCallMicTest(micId, autoMic, micPct),

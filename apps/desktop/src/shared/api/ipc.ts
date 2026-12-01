@@ -25,6 +25,20 @@ export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__);
 }
 
+export function formatIpcError(err: unknown): string {
+  if (err && typeof err === "object" && "message" in err && typeof err.message === "string") {
+    return err.message;
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
+type IpcErrorHandler = (message: string) => void;
+let ipcErrorHandler: IpcErrorHandler | null = null;
+
+export function setIpcErrorHandler(handler: IpcErrorHandler | null): void {
+  ipcErrorHandler = handler;
+}
+
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!isTauriRuntime()) {
     throw new Error("Ứng dụng cần chạy bên trong cửa sổ Tauri AloLite.");
@@ -32,8 +46,22 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   return invoke<T>(cmd, args);
 }
 
-function dispatch(cmd: CoreCommand): Promise<void> {
-  return call<void>("dispatch_command", { cmd });
+async function dispatch(cmd: CoreCommand): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  try {
+    await invoke<void>("dispatch_command", { cmd });
+  } catch (err) {
+    ipcErrorHandler?.(formatIpcError(err));
+  }
+}
+
+async function dispatchStrict(cmd: CoreCommand): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke<void>("dispatch_command", { cmd });
 }
 
 export const ipc = {
@@ -168,7 +196,7 @@ export const ipc = {
       payload: { thread_id: threadId, is_group: isGroup, last_msg_id: lastMsgId },
     }),
   pinThread: (threadId: string, isGroup: boolean, pin: boolean) =>
-    dispatch({
+    dispatchStrict({
       type: "PinThread",
       payload: { thread_id: threadId, is_group: isGroup, pin },
     }),
@@ -178,7 +206,7 @@ export const ipc = {
       payload: { thread_id: threadId, is_group: isGroup, unread },
     }),
   muteThread: (threadId: string, isGroup: boolean, durationSec: number, mute: boolean) =>
-    dispatch({
+    dispatchStrict({
       type: "MuteThread",
       payload: {
         thread_id: threadId,
@@ -188,7 +216,7 @@ export const ipc = {
       },
     }),
   hideThread: (threadId: string, isGroup: boolean, hide: boolean) =>
-    dispatch({
+    dispatchStrict({
       type: "HideThread",
       payload: { thread_id: threadId, is_group: isGroup, hide },
     }),
@@ -251,12 +279,12 @@ export const ipc = {
   exportCustomStickersTemplate: () => call<string>("export_custom_stickers_tpl"),
   getAutoreplyRules: () => call<AutoReplyRule[]>("get_autoreply_rules"),
   saveAutoreplyRules: (rules: AutoReplyRule[]) =>
-    dispatch({ type: "SaveAutoreplyRules", payload: { rules } }),
+    dispatchStrict({ type: "SaveAutoreplyRules", payload: { rules } }),
   getDevDiagnostics: () => call<DevDiagnosticsSnapshot>("get_dev_diagnostics"),
   openPathInOs: (path: string) => call<void>("open_path_in_os", { path }),
   spawnMultiProfile: (profile: string) => call<void>("spawn_multi_profile", { profile }),
   startCall: (peerId: string, peerName?: string | null, peerAvatar?: string | null) =>
-    dispatch({
+    dispatchStrict({
       type: "StartCall",
       payload: {
         peer_id: peerId,
@@ -295,7 +323,7 @@ export const ipc = {
       },
     }),
   startCallMicTest: (micId: string | null, autoMic: boolean, micPct: number) =>
-    dispatch({
+    dispatchStrict({
       type: "StartCallMicTest",
       payload: { mic_id: micId, auto_mic: autoMic, mic_pct: micPct },
     }),
@@ -333,3 +361,26 @@ export const ipc = {
     return typeof res === "string" ? res : null;
   },
 };
+
+export type IpcClient = typeof ipc & {
+  isTauriRuntime: () => boolean;
+};
+
+const defaultIpcClient: IpcClient = {
+  ...ipc,
+  isTauriRuntime,
+};
+
+let activeIpcClient: IpcClient = defaultIpcClient;
+
+export function getIpcClient(): IpcClient {
+  return activeIpcClient;
+}
+
+export function setIpcClient(client: IpcClient): void {
+  activeIpcClient = client;
+}
+
+export function resetIpcClient(): void {
+  activeIpcClient = defaultIpcClient;
+}

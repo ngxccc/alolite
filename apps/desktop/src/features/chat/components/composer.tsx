@@ -88,7 +88,7 @@ export function Composer({ thread }: ComposerProps) {
   useEffect(() => {
     if (!firstUrl || linkMetadataCache[firstUrl]) return;
     const t = window.setTimeout(() => {
-      void useChatStore.getState().parseLinkPreview(firstUrl);
+      void useMediaCacheStore.getState().parseLinkPreview(firstUrl);
     }, 220);
     return () => window.clearTimeout(t);
   }, [firstUrl, linkMetadataCache]);
@@ -98,7 +98,7 @@ export function Composer({ thread }: ComposerProps) {
     const trimmed = text.trim();
     if (trimmed.length < 2 || trimmed.length > 24 || trimmed.includes("http")) return;
     const t = window.setTimeout(() => {
-      void useChatStore.getState().suggestComposerStickers(trimmed);
+      void useMediaCacheStore.getState().suggestComposerStickers(trimmed);
     }, 260);
     return () => window.clearTimeout(t);
   }, [text, settings?.suggest_stickers_while_typing]);
@@ -106,7 +106,7 @@ export function Composer({ thread }: ComposerProps) {
   useEffect(() => {
     if (stickerTab === "store" && stickerStorePacks.length === 0) {
       setStickerStoreLoading(true);
-      void useChatStore.getState().fetchStickerStore();
+      void useMediaCacheStore.getState().fetchStickerStore();
     }
   }, [stickerTab, stickerStorePacks.length, setStickerStoreLoading]);
 
@@ -368,7 +368,7 @@ export function Composer({ thread }: ComposerProps) {
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && stickerQuery.trim()) {
                       setStickerSearchLoading(true);
-                      void useChatStore.getState().searchStickers(stickerQuery.trim());
+                      void useMediaCacheStore.getState().searchStickers(stickerQuery.trim());
                     }
                   }}
                   placeholder="Tìm nhãn dán theo từ khóa…"
@@ -378,7 +378,7 @@ export function Composer({ thread }: ComposerProps) {
                   onClick={() => {
                     if (!stickerQuery.trim()) return;
                     setStickerSearchLoading(true);
-                    void useChatStore.getState().searchStickers(stickerQuery.trim());
+                    void useMediaCacheStore.getState().searchStickers(stickerQuery.trim());
                   }}
                 >
                   Tìm
@@ -402,7 +402,7 @@ export function Composer({ thread }: ComposerProps) {
                         onClick={() => {
                           setStickerTab(pack.id);
                           if (!stickerPackItems[pack.id]) {
-                            void useChatStore.getState().fetchStickerPack(pack.id, pack.name);
+                            void useMediaCacheStore.getState().fetchStickerPack(pack.id, pack.name);
                           }
                         }}
                       >

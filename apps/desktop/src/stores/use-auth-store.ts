@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import { getIpcClient } from "@/shared/api/ipc-client";
+import { getIpcClient } from "@/shared/api/ipc";
 import type { AccountProfile } from "@/shared/types/ipc.generated";
 
 export interface AuthState {

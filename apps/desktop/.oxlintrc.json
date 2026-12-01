@@ -88,10 +88,6 @@
               {
                 "name": "@/shared/api/ipc",
                 "message": "Features must call domain store actions instead of importing shared/api/ipc directly."
-              },
-              {
-                "name": "@/shared/api/ipc-client",
-                "message": "Features must call domain store actions instead of importing shared/api/ipc-client directly."
               }
             ]
           }

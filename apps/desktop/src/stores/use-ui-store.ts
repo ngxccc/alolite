@@ -1,13 +1,12 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import { getIpcClient } from "@/shared/api/ipc-client";
+import { getIpcClient } from "@/shared/api/ipc";
 import type { DevDiagnosticsSnapshot, UpdateCheckResult } from "@/shared/types/ipc.generated";
 import type { ImageViewerState, NavSection, SettingsTab } from "./types";
 
 let toastSeq = 1;
 
 export interface UIState {
-  themeMode: "light" | "dark" | "system";
   activeSection: NavSection;
   devMode: boolean;
   appLogoDataUrl: string;
@@ -37,7 +36,6 @@ export interface UIState {
   statusMessage: string;
   toast: { id?: number; message: string; kind?: "info" | "error" | "success" } | null;
 
-  setThemeMode: (mode: "light" | "dark" | "system") => void;
   setActiveSection: (section: NavSection) => void;
   setDevMode: (devMode: boolean) => void;
   setAppMeta: (meta: {
@@ -89,7 +87,6 @@ export interface UIState {
 
 export const useUIStore = create<UIState>()(
   immer((set) => ({
-    themeMode: "dark",
     activeSection: "chat",
     devMode: false,
     appLogoDataUrl: "",
@@ -118,11 +115,6 @@ export const useUIStore = create<UIState>()(
 
     statusMessage: "Trực tuyến · Sẵn sàng",
     toast: null,
-
-    setThemeMode: (mode) =>
-      set((state) => {
-        state.themeMode = mode;
-      }),
 
     setActiveSection: (section) =>
       set((state) => {

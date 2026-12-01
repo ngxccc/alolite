@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import { getIpcClient } from "@/shared/api/ipc-client";
+import { getIpcClient } from "@/shared/api/ipc";
 import {
   advanceUnreadSeenFromMessages,
   mergeThreadInto,
@@ -11,9 +11,7 @@ import type {
   ChatMessage,
   CoreEventDto,
   DeliveryState,
-  LinkMetadata,
   PinnedPackMeta,
-  StickerItem,
   Thread,
 } from "@/shared/types/ipc.generated";
 import { useSettingsStore } from "./use-settings-store";
@@ -40,9 +38,6 @@ export interface ChatStoreState {
 
   sendingMsgIds: Record<string, boolean | undefined>;
   pinnedPacks: PinnedPackMeta[];
-  composerStickerQuery: string | null;
-  composerStickerSuggestions: StickerItem[];
-  linkPreviews: Record<string, LinkMetadata | undefined>;
 
   isSyncing: boolean;
   syncProgress: { current: number; total: number } | null;
@@ -87,8 +82,6 @@ export interface ChatStoreState {
   resetChatSession: () => void;
 
   setPinnedPacks: (packs: PinnedPackMeta[]) => void;
-  setComposerStickerSuggestions: (items: StickerItem[], query: string | null) => void;
-  setLinkPreview: (url: string, meta: LinkMetadata) => void;
 
   setIsSyncing: (isSyncing: boolean) => void;
   setSyncProgress: (progress: { current: number; total: number } | null) => void;
@@ -145,11 +138,6 @@ export interface ChatStoreState {
     stickerType: number,
     isGroup: boolean,
   ) => Promise<void>;
-  suggestComposerStickers: (text: string) => Promise<void>;
-  searchStickers: (query: string) => Promise<void>;
-  fetchStickerStore: () => Promise<void>;
-  fetchStickerPack: (packId: number, packName: string) => Promise<void>;
-  parseLinkPreview: (url: string) => Promise<void>;
   downloadFile: (url: string, fileName: string, downloadDir: string) => Promise<void>;
   openExternalUrl: (url: string) => Promise<void>;
 }
@@ -172,9 +160,6 @@ export const useChatStore = create<ChatStoreState>()(
 
     sendingMsgIds: {},
     pinnedPacks: [],
-    composerStickerQuery: null,
-    composerStickerSuggestions: [],
-    linkPreviews: {},
 
     isSyncing: false,
     syncProgress: null,
@@ -449,17 +434,6 @@ export const useChatStore = create<ChatStoreState>()(
         state.pinnedPacks = packs;
       }),
 
-    setComposerStickerSuggestions: (items, query) =>
-      set((state) => {
-        state.composerStickerSuggestions = items;
-        state.composerStickerQuery = query;
-      }),
-
-    setLinkPreview: (url, meta) =>
-      set((state) => {
-        state.linkPreviews[url] = meta;
-      }),
-
     setIsSyncing: (isSyncing) =>
       set((state) => {
         state.isSyncing = isSyncing;
@@ -546,28 +520,6 @@ export const useChatStore = create<ChatStoreState>()(
 
     sendSticker: (toId, stickerId, cateId, stickerType, isGroup) =>
       getIpcClient().sendSticker(toId, stickerId, cateId, stickerType, isGroup),
-
-    suggestComposerStickers: (text) => {
-      const client = getIpcClient();
-      if (!client.isTauriRuntime()) return Promise.resolve();
-      return client.suggestComposerStickers(text);
-    },
-
-    searchStickers: (query) => getIpcClient().searchStickers(query),
-
-    fetchStickerStore: () => {
-      const client = getIpcClient();
-      if (!client.isTauriRuntime()) return Promise.resolve();
-      return client.fetchStickerStore();
-    },
-
-    fetchStickerPack: (packId, packName) => getIpcClient().fetchStickerPack(packId, packName),
-
-    parseLinkPreview: (url) => {
-      const client = getIpcClient();
-      if (!client.isTauriRuntime()) return Promise.resolve();
-      return client.parseLinkPreview(url);
-    },
 
     downloadFile: (url, fileName, downloadDir) =>
       getIpcClient().downloadFile(url, fileName, downloadDir),

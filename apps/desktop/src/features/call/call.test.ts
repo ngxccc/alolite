@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { formatCallDuration } from "@/shared/utils/text";
 import { useCallStore } from "@/stores/use-call-store";
 import { getCallStatusText } from "./components/active-call-bar";
-import { startIncomingRingtone } from "./components/incoming-call-modal";
+import { startIncomingRingtone } from "@/shared/lib/ringtone";
 
 describe("call store and active call bar helpers", () => {
   test("useCallStore tracks mute, hold, and selected audio devices", () => {

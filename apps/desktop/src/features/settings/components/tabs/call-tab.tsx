@@ -1,14 +1,11 @@
 import { useEffect, useState } from "react";
 import { Mic, Volume2 } from "lucide-react";
-import { startIncomingRingtone } from "@/features/call/components/incoming-call-modal";
+import { startIncomingRingtone } from "@/shared/lib/ringtone";
 import type { AudioDeviceList } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
-import { Label } from "@/shared/ui/label";
-import { Progress } from "@/shared/ui/progress";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
+import { CallAudioControls } from "@/shared/ui/call-audio-controls";
 import { Separator } from "@/shared/ui/separator";
 import { Slider } from "@/shared/ui/slider";
-import { Switch } from "@/shared/ui/switch";
 import { useCallStore, useUIStore } from "@/stores";
 import { SectionHeading, SettingCard, SwitchRow } from "../primitives";
 import type { SettingsTabProps } from "../types";
@@ -18,8 +15,9 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
   const phase = useCallStore((s) => s.phase);
   const micLevel = useCallStore((s) => s.micLevel);
   const micGainPct = useCallStore((s) => s.micGainPct);
-  const setSelectedDevices = useCallStore((s) => s.setSelectedDevices);
-  const setAudioConfig = useCallStore((s) => s.setAudioConfig);
+  const speakerGainPct = useCallStore((s) => s.speakerGainPct);
+  const setCallDevices = useCallStore((s) => s.setCallDevices);
+  const setCallAudioConfig = useCallStore((s) => s.setCallAudioConfig);
   const listAudioDevices = useCallStore((s) => s.listAudioDevices);
   const startCallMicTest = useCallStore((s) => s.startCallMicTest);
   const stopCallMicTest = useCallStore((s) => s.stopCallMicTest);
@@ -36,20 +34,11 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
     };
   }, [listAudioDevices, stopCallMicTest]);
 
-  const micOptions = [
-    { value: "", label: "Mặc định hệ thống" },
-    ...devices.inputs.map((d) => ({ value: d.id, label: d.name })),
-  ];
-  const spkOptions = [
-    { value: "", label: "Mặc định hệ thống" },
-    ...devices.outputs.map((d) => ({ value: d.id, label: d.name })),
-  ];
-
   const handleMicSelect = (val: string) => {
     const nextMic = val || null;
     const nextSpk = settings.selected_speaker_device || null;
+    void setCallDevices(nextMic, nextSpk);
     updateSettings({ selected_mic_device: val });
-    setSelectedDevices(nextMic, nextSpk);
     if (testingMic) {
       void startCallMicTest(nextMic, settings.auto_mic_agc, settings.mic_gain_percent).catch(
         () => undefined,
@@ -60,8 +49,8 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
   const handleSpeakerSelect = (val: string) => {
     const nextMic = settings.selected_mic_device || null;
     const nextSpk = val || null;
+    void setCallDevices(nextMic, nextSpk);
     updateSettings({ selected_speaker_device: val });
-    setSelectedDevices(nextMic, nextSpk);
   };
 
   const handleToggleMicTest = async () => {
@@ -82,177 +71,98 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
     }
   };
 
-  const handleMicAgcChange = (checked: boolean) => {
-    updateSettings({ auto_mic_agc: checked });
-    setAudioConfig(
-      checked,
-      settings.auto_speaker_agc,
-      settings.mic_gain_percent,
-      settings.speaker_gain_percent,
-    );
+  const handleAudioChange = (
+    autoMic: boolean,
+    autoSpk: boolean,
+    micPct: number,
+    spkPct: number,
+  ) => {
+    void setCallAudioConfig(autoMic, autoSpk, micPct, spkPct);
+    updateSettings({
+      auto_mic_agc: autoMic,
+      auto_speaker_agc: autoSpk,
+      mic_gain_percent: micPct,
+      speaker_gain_percent: spkPct,
+    });
   };
-
-  const handleMicGainChange = (val: number) => {
-    updateSettings({ mic_gain_percent: val });
-    setAudioConfig(
-      settings.auto_mic_agc,
-      settings.auto_speaker_agc,
-      val,
-      settings.speaker_gain_percent,
-    );
-  };
-
-  const handleSpeakerAgcChange = (checked: boolean) => {
-    updateSettings({ auto_speaker_agc: checked });
-    setAudioConfig(
-      settings.auto_mic_agc,
-      checked,
-      settings.mic_gain_percent,
-      settings.speaker_gain_percent,
-    );
-  };
-
-  const handleSpeakerGainChange = (val: number) => {
-    updateSettings({ speaker_gain_percent: val });
-    setAudioConfig(
-      settings.auto_mic_agc,
-      settings.auto_speaker_agc,
-      settings.mic_gain_percent,
-      val,
-    );
-  };
-
-  const displayedMicPct =
-    testingMic && settings.auto_mic_agc ? micGainPct : settings.mic_gain_percent;
 
   return (
     <>
-      <SectionHeading>Thiết bị âm thanh cuộc gọi</SectionHeading>
+      <SectionHeading>Thiết bị & âm lượng cuộc gọi</SectionHeading>
       <SettingCard>
-        <div className="space-y-1.5 px-4 py-3">
-          <div className="text-sm text-foreground">Micro đầu vào</div>
-          <Select
-            value={settings.selected_mic_device}
-            items={micOptions}
-            onValueChange={(v) => handleMicSelect(v ?? "")}
-          >
-            <SelectTrigger className="h-9 w-full border-border bg-canvas text-sm">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent align="start">
-              {micOptions.map((o) => (
-                <SelectItem key={o.value} value={o.value}>
-                  {o.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <Separator />
-        <div className="space-y-1.5 px-4 py-3">
-          <div className="text-sm text-foreground">Loa / tai nghe</div>
-          <Select
-            value={settings.selected_speaker_device}
-            items={spkOptions}
-            onValueChange={(v) => handleSpeakerSelect(v ?? "")}
-          >
-            <SelectTrigger className="h-9 w-full border-border bg-canvas text-sm">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent align="start">
-              {spkOptions.map((o) => (
-                <SelectItem key={o.value} value={o.value}>
-                  {o.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <Separator />
-        <div className="flex flex-col gap-2.5 px-4 py-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-sm text-foreground">
-              <Mic className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-              <span>Kiểm tra micro</span>
-            </div>
-            <Button
-              type="button"
-              variant={testingMic ? "secondary" : "outline"}
-              size="sm"
-              disabled={phase !== "idle"}
-              onClick={() => void handleToggleMicTest()}
-            >
-              {testingMic ? "Dừng thử micro" : "Thử micro"}
-            </Button>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="w-16 shrink-0 text-xs text-muted-foreground">Mức thu</span>
-            <Progress
-              value={testingMic ? micLevel : 0}
-              aria-label="Mức thu micro"
-              className="flex-1 **:data-[slot=progress-indicator]:bg-online **:data-[slot=progress-track]:h-2"
-            />
-            <span className="w-9 text-right text-xs text-muted-foreground tabular-nums">
-              {testingMic ? micLevel : 0}%
-            </span>
-          </div>
-        </div>
-      </SettingCard>
-
-      <SectionHeading>Âm lượng & tự động cân bằng (AGC)</SectionHeading>
-      <SettingCard>
-        <div className="space-y-2 px-4 py-3">
-          <div className="flex items-center justify-between">
-            <Label htmlFor="settings-mic-agc" className="text-sm font-normal text-foreground">
-              Micro · {displayedMicPct}%
-            </Label>
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-muted-foreground">Tự động (AGC)</span>
-              <Switch
-                id="settings-mic-agc"
-                checked={settings.auto_mic_agc}
-                onCheckedChange={handleMicAgcChange}
-              />
-            </div>
-          </div>
-          <Slider
-            min={0}
-            max={150}
-            step={5}
-            aria-label="Âm lượng micro"
-            disabled={settings.auto_mic_agc}
-            value={[displayedMicPct]}
-            onValueChange={(v: number | readonly number[]) =>
-              handleMicGainChange(Array.isArray(v) ? Number(v[0] ?? 0) : Number(v))
+        <div className="px-4 py-3">
+          <CallAudioControls
+            devices={{
+              inputs: [
+                { id: "", name: "Mặc định hệ thống", kind: "input", is_default: true },
+                ...devices.inputs,
+              ],
+              outputs: [
+                { id: "", name: "Mặc định hệ thống", kind: "output", is_default: true },
+                ...devices.outputs,
+              ],
+            }}
+            micValue={settings.selected_mic_device}
+            speakerValue={settings.selected_speaker_device}
+            autoMic={settings.auto_mic_agc}
+            autoSpeaker={settings.auto_speaker_agc}
+            micPct={settings.mic_gain_percent}
+            speakerPct={settings.speaker_gain_percent}
+            micGainPct={testingMic ? micGainPct : settings.mic_gain_percent}
+            speakerGainPct={speakerGainPct}
+            micLevel={testingMic ? micLevel : 0}
+            idPrefix="settings-call"
+            onMicChange={handleMicSelect}
+            onSpeakerChange={handleSpeakerSelect}
+            onAutoMicChange={(checked) =>
+              handleAudioChange(
+                checked,
+                settings.auto_speaker_agc,
+                settings.mic_gain_percent,
+                settings.speaker_gain_percent,
+              )
+            }
+            onAutoSpeakerChange={(checked) =>
+              handleAudioChange(
+                settings.auto_mic_agc,
+                checked,
+                settings.mic_gain_percent,
+                settings.speaker_gain_percent,
+              )
+            }
+            onMicPctChange={(val) =>
+              handleAudioChange(
+                settings.auto_mic_agc,
+                settings.auto_speaker_agc,
+                val,
+                settings.speaker_gain_percent,
+              )
+            }
+            onSpeakerPctChange={(val) =>
+              handleAudioChange(
+                settings.auto_mic_agc,
+                settings.auto_speaker_agc,
+                settings.mic_gain_percent,
+                val,
+              )
             }
           />
         </div>
         <Separator />
-        <div className="space-y-2 px-4 py-3">
-          <div className="flex items-center justify-between">
-            <Label htmlFor="settings-spk-agc" className="text-sm font-normal text-foreground">
-              Loa · {settings.speaker_gain_percent}%
-            </Label>
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-muted-foreground">Tự động (AGC)</span>
-              <Switch
-                id="settings-spk-agc"
-                checked={settings.auto_speaker_agc}
-                onCheckedChange={handleSpeakerAgcChange}
-              />
-            </div>
+        <div className="flex items-center justify-between gap-2 px-4 py-3">
+          <div className="flex items-center gap-2 text-sm text-foreground">
+            <Mic className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+            <span>Kiểm tra micro</span>
           </div>
-          <Slider
-            min={0}
-            max={150}
-            step={5}
-            aria-label="Âm lượng loa"
-            disabled={settings.auto_speaker_agc}
-            value={[settings.speaker_gain_percent]}
-            onValueChange={(v: number | readonly number[]) =>
-              handleSpeakerGainChange(Array.isArray(v) ? Number(v[0] ?? 0) : Number(v))
-            }
-          />
+          <Button
+            type="button"
+            variant={testingMic ? "secondary" : "outline"}
+            size="sm"
+            disabled={phase !== "idle"}
+            onClick={() => void handleToggleMicTest()}
+          >
+            {testingMic ? "Dừng thử micro" : "Thử micro"}
+          </Button>
         </div>
       </SettingCard>
 

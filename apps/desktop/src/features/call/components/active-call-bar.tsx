@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { Mic, MicOff, PhoneCall, PhoneOff, SlidersHorizontal, Volume2 } from "lucide-react";
+import { Mic, MicOff, PhoneCall, PhoneOff, SlidersHorizontal } from "lucide-react";
 import type { AudioDeviceList, CallPhase } from "@/shared/types/ipc.generated";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
-import { Label } from "@/shared/ui/label";
+import { CallAudioControls } from "@/shared/ui/call-audio-controls";
 import {
   Popover,
   PopoverContent,
@@ -11,10 +11,6 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@/shared/ui/popover";
-import { Progress } from "@/shared/ui/progress";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
-import { Slider } from "@/shared/ui/slider";
-import { Switch } from "@/shared/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { formatCallDuration } from "@/shared/utils/text";
@@ -263,163 +259,35 @@ export function ActiveCallBar() {
             {loadingDevices ? (
               <p className="text-xs text-muted-foreground">Đang tải thiết bị…</p>
             ) : (
-              <div className="flex flex-col gap-3">
-                <div className="flex flex-col gap-1">
-                  <span className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-                    <Mic className="h-3 w-3" aria-hidden="true" />
-                    Micro
-                  </span>
-                  <Select value={activeMicValue} onValueChange={(val) => void handleMicChange(val)}>
-                    <SelectTrigger size="sm" className="w-full min-w-0" aria-label="Chọn micro">
-                      <SelectValue placeholder="Micro mặc định">
-                        {selectedMicDev?.name ?? "Micro mặc định"}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent
-                      align="start"
-                      className="w-max max-w-[min(36rem,calc(100vw-2rem))] min-w-(--anchor-width)"
-                    >
-                      {devices.inputs.map((dev) => (
-                        <SelectItem key={dev.id} value={dev.id} title={dev.name}>
-                          {dev.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <div className="mt-1 flex flex-col gap-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <Label
-                        htmlFor="call-auto-mic"
-                        className="text-[11px] font-normal text-muted-foreground"
-                      >
-                        Tự động (AGC)
-                      </Label>
-                      <Switch
-                        id="call-auto-mic"
-                        size="sm"
-                        checked={autoMic}
-                        onCheckedChange={(checked) =>
-                          void handleAudioConfigChange(
-                            checked,
-                            autoSpeaker,
-                            micVolume,
-                            speakerVolume,
-                          )
-                        }
-                      />
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-[11px] text-muted-foreground">
-                        {autoMic ? "AGC" : "Thủ công"}
-                      </span>
-                      <Slider
-                        min={0}
-                        max={150}
-                        step={5}
-                        disabled={autoMic}
-                        value={[autoMic ? micGainPct : micVolume]}
-                        aria-label="Âm lượng micro"
-                        className="flex-1"
-                        onValueChange={(v: number | readonly number[]) => {
-                          const next = Array.isArray(v) ? Number(v[0] ?? 0) : Number(v);
-                          void handleAudioConfigChange(autoMic, autoSpeaker, next, speakerVolume);
-                        }}
-                      />
-                      <span className="w-9 text-right font-mono text-[11px] text-muted-foreground tabular-nums">
-                        {autoMic ? micGainPct : micVolume}%
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-[10px] text-muted-foreground">Mức thu</span>
-                      <Progress
-                        value={micLevel}
-                        aria-label="Mức thu micro"
-                        className="flex-1 **:data-[slot=progress-indicator]:bg-emerald-500 **:data-[slot=progress-track]:h-1.5"
-                      />
-                      <span className="w-9 text-right font-mono text-[10px] text-muted-foreground tabular-nums">
-                        {micLevel}%
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-1">
-                  <span className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-                    <Volume2 className="h-3 w-3" aria-hidden="true" />
-                    Loa
-                  </span>
-                  <Select
-                    value={activeSpeakerValue}
-                    onValueChange={(val) => void handleSpeakerChange(val)}
-                  >
-                    <SelectTrigger size="sm" className="w-full min-w-0" aria-label="Chọn loa">
-                      <SelectValue placeholder="Loa mặc định">
-                        {selectedSpeakerDev?.name ?? "Loa mặc định"}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent
-                      align="start"
-                      className="w-max max-w-[min(36rem,calc(100vw-2rem))] min-w-(--anchor-width)"
-                    >
-                      {devices.outputs.map((dev) => (
-                        <SelectItem key={dev.id} value={dev.id} title={dev.name}>
-                          {dev.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <div className="mt-1 flex flex-col gap-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <Label
-                        htmlFor="call-auto-spk"
-                        className="text-[11px] font-normal text-muted-foreground"
-                      >
-                        Tự động (AGC)
-                      </Label>
-                      <Switch
-                        id="call-auto-spk"
-                        size="sm"
-                        checked={autoSpeaker}
-                        onCheckedChange={(checked) =>
-                          void handleAudioConfigChange(autoMic, checked, micVolume, speakerVolume)
-                        }
-                      />
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-[11px] text-muted-foreground">
-                        {autoSpeaker ? "AGC" : "Thủ công"}
-                      </span>
-                      <Slider
-                        min={0}
-                        max={150}
-                        step={5}
-                        disabled={autoSpeaker}
-                        value={[autoSpeaker ? speakerGainPct : speakerVolume]}
-                        aria-label="Âm lượng loa"
-                        className="flex-1"
-                        onValueChange={(v: number | readonly number[]) => {
-                          const next = Array.isArray(v) ? Number(v[0] ?? 0) : Number(v);
-                          void handleAudioConfigChange(autoMic, autoSpeaker, micVolume, next);
-                        }}
-                      />
-                      <span className="w-9 text-right font-mono text-[11px] text-muted-foreground tabular-nums">
-                        {autoSpeaker ? speakerGainPct : speakerVolume}%
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-[10px] text-muted-foreground">Mức phát</span>
-                      <Progress
-                        value={speakerLevel}
-                        aria-label="Mức phát loa"
-                        className="flex-1 **:data-[slot=progress-indicator]:bg-emerald-500 **:data-[slot=progress-track]:h-1.5"
-                      />
-                      <span className="w-9 text-right font-mono text-[10px] text-muted-foreground tabular-nums">
-                        {speakerLevel}%
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
+              <CallAudioControls
+                devices={devices}
+                micValue={activeMicValue}
+                speakerValue={activeSpeakerValue}
+                autoMic={autoMic}
+                autoSpeaker={autoSpeaker}
+                micPct={micVolume}
+                speakerPct={speakerVolume}
+                micGainPct={micGainPct}
+                speakerGainPct={speakerGainPct}
+                micLevel={micLevel}
+                speakerLevel={speakerLevel}
+                showSpeakerLevel
+                idPrefix="active-call"
+                onMicChange={(val) => void handleMicChange(val)}
+                onSpeakerChange={(val) => void handleSpeakerChange(val)}
+                onAutoMicChange={(checked) =>
+                  void handleAudioConfigChange(checked, autoSpeaker, micVolume, speakerVolume)
+                }
+                onAutoSpeakerChange={(checked) =>
+                  void handleAudioConfigChange(autoMic, checked, micVolume, speakerVolume)
+                }
+                onMicPctChange={(next) =>
+                  void handleAudioConfigChange(autoMic, autoSpeaker, next, speakerVolume)
+                }
+                onSpeakerPctChange={(next) =>
+                  void handleAudioConfigChange(autoMic, autoSpeaker, micVolume, next)
+                }
+              />
             )}
           </PopoverContent>
         </Popover>

@@ -40,8 +40,6 @@ export function bootstrapStores(snap: CoreBootstrapSnapshot): void {
     inlineVideoSupported: snap.inline_video_supported,
     inlineVideoReason: snap.inline_video_reason ?? null,
   });
-  const tm = snap.settings.theme_mode;
-  ui.setThemeMode(tm === "light" || tm === "system" ? tm : "dark");
 
   useSettingsStore.getState().setSettings(snap.settings);
   call.setSelectedDevices(

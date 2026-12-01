@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { getIpcClient, resetIpcClient, setIpcClient } from "@/shared/api/ipc-client";
+import { getIpcClient, resetIpcClient, setIpcClient } from "@/shared/api/ipc";
 import { useAuthStore } from "./use-auth-store";
 import { useChatStore } from "./use-chat-store";
 import { useUIStore } from "./use-ui-store";
@@ -30,10 +30,8 @@ describe("Domain Stores Architecture", () => {
     expect(loggedOutState.uin).toBe("");
   });
 
-  it("useUIStore toggles theme and modals", () => {
+  it("useUIStore toggles modals and toast", () => {
     const ui = useUIStore.getState();
-    ui.setThemeMode("light");
-    expect(useUIStore.getState().themeMode).toBe("light");
 
     ui.setSettingsOpen(true, "privacy");
     expect(useUIStore.getState().settingsOpen).toBe(true);
@@ -235,5 +233,22 @@ describe("useSettingsStore & IpcClient port", () => {
     expect(useSettingsStore.getState().settings?.theme_mode).toBe("dark");
     expect(useUIStore.getState().toast?.kind).toBe("error");
     expect(useUIStore.getState().toast?.message).toBe("Không thể lưu cấu hình");
+  });
+
+  it("rolls back optimistic togglePinThread when pinThread rejects", async () => {
+    const base = sampleSettings({ pinned_threads: [] });
+    useSettingsStore.getState().setSettings(base);
+
+    setIpcClient({
+      ...getIpcClient(),
+      pinThread: () => Promise.reject(new Error("Chưa đăng nhập")),
+      saveSettings: (next) => Promise.resolve(next),
+    });
+
+    await useSettingsStore.getState().togglePinThread("thread-1", false);
+
+    expect(useSettingsStore.getState().settings?.pinned_threads).toEqual([]);
+    expect(useUIStore.getState().toast?.kind).toBe("error");
+    expect(useUIStore.getState().toast?.message).toBe("Chưa đăng nhập");
   });
 });

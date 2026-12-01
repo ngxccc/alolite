@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import { getIpcClient } from "@/shared/api/ipc-client";
+import { getIpcClient } from "@/shared/api/ipc";
 import type { FriendshipStatus, PhoneLookupResult } from "@/shared/types/ipc.generated";
 import type { ContactsSubTab } from "./types";
 

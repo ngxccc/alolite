@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
+import { getIpcClient } from "@/shared/api/ipc";
 import type { LinkMetadata, StickerItem, StickerPackInfo } from "@/shared/types/ipc.generated";
 
 export const DEFAULT_MEDIA_CACHE_LIMIT = 250;
@@ -32,6 +33,11 @@ export interface MediaCacheState {
   setComposerStickerSuggestions: (items: StickerItem[]) => void;
   setLinkMetadata: (url: string, meta: LinkMetadata) => void;
   resetMediaCache: () => void;
+  suggestComposerStickers: (text: string) => Promise<void>;
+  searchStickers: (query: string) => Promise<void>;
+  fetchStickerStore: () => Promise<void>;
+  fetchStickerPack: (packId: number, packName: string) => Promise<void>;
+  parseLinkPreview: (url: string) => Promise<void>;
 }
 
 export const useMediaCacheStore = create<MediaCacheState>()(
@@ -144,5 +150,15 @@ export const useMediaCacheStore = create<MediaCacheState>()(
         state.composerStickerSuggestions = [];
         state.linkMetadataCache = {};
       }),
+
+    suggestComposerStickers: (text) => getIpcClient().suggestComposerStickers(text),
+
+    searchStickers: (query) => getIpcClient().searchStickers(query),
+
+    fetchStickerStore: () => getIpcClient().fetchStickerStore(),
+
+    fetchStickerPack: (packId, packName) => getIpcClient().fetchStickerPack(packId, packName),
+
+    parseLinkPreview: (url) => getIpcClient().parseLinkPreview(url),
   })),
 );

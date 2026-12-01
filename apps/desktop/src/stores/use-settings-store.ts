@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import { getIpcClient } from "@/shared/api/ipc-client";
+import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import type {
   AppSettings,
   AutoReplyRule,
@@ -13,13 +13,6 @@ type MuteEventItem = Extract<
   CoreEventDto,
   { type: "MuteEventsReceived" }
 >["payload"]["events"][number];
-
-function formatIpcError(err: unknown): string {
-  if (err && typeof err === "object" && "message" in err && typeof err.message === "string") {
-    return err.message;
-  }
-  return err instanceof Error ? err.message : String(err);
-}
 
 export interface SettingsStoreState {
   settings: AppSettings | null;

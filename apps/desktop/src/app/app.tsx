@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { toast as sonnerToast } from "sonner";
-import { ipc, isTauriRuntime } from "@/shared/api/ipc";
+import { getIpcClient, setIpcErrorHandler } from "@/shared/api/ipc";
 import { Card } from "@/shared/ui/card";
 import { ImageViewerModal } from "@/shared/ui/image-viewer-modal";
 import { Toaster } from "@/shared/ui/sonner";
@@ -61,15 +61,17 @@ export function App() {
   }, [fontSize]);
 
   useEffect(() => {
-    if (!isTauriRuntime()) {
+    setIpcErrorHandler((message) => useUIStore.getState().showToast(message, "error"));
+    const client = getIpcClient();
+    if (!client.isTauriRuntime()) {
       setBootError("Giao diện cần chạy bên trong cửa sổ ứng dụng Tauri AloLite.");
-      return;
+      return () => setIpcErrorHandler(null);
     }
 
     let unlisten: (() => void) | undefined;
     let active = true;
 
-    void ipc
+    void client
       .onCoreEvent((event) => {
         if (active) dispatchCoreEvent(event);
       })
@@ -78,7 +80,7 @@ export function App() {
       })
       .catch((err) => setBootError(String(err)));
 
-    void ipc
+    void client
       .bootstrapState()
       .then((snapshot) => {
         if (active) {
@@ -93,6 +95,7 @@ export function App() {
     return () => {
       active = false;
       unlisten?.();
+      setIpcErrorHandler(null);
     };
   }, []);
 
