@@ -8,6 +8,7 @@
 #[cfg(feature = "call")]
 pub mod apm;
 pub mod audio_backend;
+pub mod engine;
 pub mod leveler;
 pub mod neteq;
 pub mod opus_codec;
