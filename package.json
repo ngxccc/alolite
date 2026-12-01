@@ -3,22 +3,27 @@
   "version": "0.2.1",
   "private": true,
   "type": "module",
+  "workspaces": [
+    "apps/desktop"
+  ],
   "scripts": {
     "release": "bun scripts/release.ts",
     "version:bump": "bun scripts/version.ts bump",
     "version:check": "bun scripts/version.ts check",
     "test:scripts": "bun test scripts/",
-    "lint:scripts": "./apps/desktop/node_modules/.bin/oxlint scripts/",
+    "lint:scripts": "./node_modules/.bin/oxlint scripts/",
     "format": "bun run format:md && bun run format:scripts",
     "format:check": "bun run format:md:check && bun run format:scripts:check",
-    "format:md": "./apps/desktop/node_modules/.bin/oxfmt --config .oxfmtrc.json '**/*.md'",
-    "format:md:check": "./apps/desktop/node_modules/.bin/oxfmt --config .oxfmtrc.json --check '**/*.md'",
-    "format:scripts": "./apps/desktop/node_modules/.bin/oxfmt --config .oxfmtrc.json scripts/",
-    "format:scripts:check": "./apps/desktop/node_modules/.bin/oxfmt --config .oxfmtrc.json --check scripts/",
+    "format:md": "./node_modules/.bin/oxfmt --config .oxfmtrc.json '**/*.md'",
+    "format:md:check": "./node_modules/.bin/oxfmt --config .oxfmtrc.json --check '**/*.md'",
+    "format:scripts": "./node_modules/.bin/oxfmt --config .oxfmtrc.json scripts/",
+    "format:scripts:check": "./node_modules/.bin/oxfmt --config .oxfmtrc.json --check scripts/",
     "prepare": "./scripts/setup-git-hooks.sh"
   },
   "devDependencies": {
     "@types/bun": "^1.4.4",
-    "@types/node": "^26.6.6"
+    "@types/node": "^26.6.6",
+    "oxfmt": "^0.78.0",
+    "oxlint": "^1.93.0"
   }
 }

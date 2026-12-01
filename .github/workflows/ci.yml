@@ -71,13 +71,15 @@ jobs:
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
 
+      - name: Install Dependencies
+        run: bun install --frozen-lockfile
+
       - name: Check Versions
         run: bun scripts/version.ts check
 
       - name: Check & Build Frontend
         working-directory: apps/desktop
         run: |
-          bun install --frozen-lockfile
           bun run check
           bun test
           bun run build

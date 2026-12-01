@@ -9,7 +9,8 @@ VERSION="${1:-$(cargo metadata --locked --no-deps --format-version 1 \
   | jq -r '.packages[] | select(.name == "alolite-cli") | .version')}"
 
 echo "=== [1/5] Building frontend and release binaries for AloLite v${VERSION} ==="
-(cd apps/desktop && bun install --frozen-lockfile && bun run build)
+bun install --frozen-lockfile
+(cd apps/desktop && bun run build)
 cargo build --release --locked --bin alolite --bin alolite-desktop
 strip target/release/alolite target/release/alolite-desktop || true
 

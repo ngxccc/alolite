@@ -10,7 +10,8 @@ VERSION="${1:-$(cargo metadata --locked --no-deps --format-version 1 \
 
 echo "=== Packaging .rpm for AloLite v${VERSION} ==="
 if [ ! -f target/release/alolite ] || [ ! -f target/release/alolite-desktop ]; then
-  (cd apps/desktop && bun install --frozen-lockfile && bun run build)
+  bun install --frozen-lockfile
+  (cd apps/desktop && bun run build)
   cargo build --release --locked --bin alolite --bin alolite-desktop
   strip target/release/alolite target/release/alolite-desktop || true
 fi

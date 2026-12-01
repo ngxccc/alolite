@@ -26,7 +26,7 @@ export { resolveTarget } from "./version";
 export const CHANGELOG = "CHANGELOG.md";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const OXFMT_BIN = resolve(REPO_ROOT, "apps/desktop/node_modules/.bin/oxfmt");
+const OXFMT_BIN = resolve(REPO_ROOT, "node_modules/.bin/oxfmt");
 const OXFMT_CONFIG = resolve(REPO_ROOT, ".oxfmtrc.json");
 
 function fail(message: string): never {

@@ -13,7 +13,7 @@ inputs:
   lockfile:
     description: "Path to lockfile for cache key"
     required: false
-    default: "apps/desktop/bun.lock"
+    default: "bun.lock"
 
 runs:
   using: "composite"
