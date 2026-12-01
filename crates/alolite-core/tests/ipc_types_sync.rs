@@ -6,8 +6,8 @@ use std::path::Path;
 use alolite_core::common::logger::{FindingLevel, LogEntry, ScanFinding};
 use alolite_core::core::events::CallPhase;
 use alolite_core::core::ipc::{
-    CoreBootstrapSnapshot, CoreEventDto, DevCryptoInfo, DevDiagnosticsSnapshot, ImportSummaryDto,
-    PinnedPackMeta,
+    CoreBootstrapSnapshot, CoreCommand, CoreErrorCode, CoreErrorDto, CoreEventDto, DevCryptoInfo,
+    DevDiagnosticsSnapshot, ImportSummaryDto, PinnedPackMeta,
 };
 use alolite_core::core::settings::AppSettings;
 use alolite_core::protocol::messaging::links::LinkMetadata;
@@ -132,6 +132,9 @@ fn remap_integers_to_number(dt: &mut DataType) {
 
 pub fn generate_ipc_typescript() -> String {
     let types = Types::default()
+        .register::<CoreCommand>()
+        .register::<CoreErrorCode>()
+        .register::<CoreErrorDto>()
         .register::<CoreEventDto>()
         .register::<CallPhase>()
         .register::<CoreBootstrapSnapshot>()

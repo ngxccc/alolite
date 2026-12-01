@@ -198,6 +198,171 @@ export type CoreBootstrapSnapshot = {
 	inline_video_reason: string | null,
 };
 
+/**  Consolidated action command dispatched from `alolite-desktop` to [`super::CoreEngine`]. */
+export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; payload: {
+	phone: string,
+	pass: string,
+	captcha_token: string | null,
+	captcha_answer: string | null,
+} } | { type: "RefreshCaptcha" } | { type: "Logout" } | { type: "SwitchAccount"; payload: {
+	target_uin: string,
+} } | { type: "AddNewAccount" } | { type: "DeleteSavedAccount"; payload: {
+	uin: string,
+} } | { type: "WipeLocalData" } | { type: "RefreshThreads"; payload: {
+	manual: boolean,
+} } | { type: "LoadGroupHistory"; payload: {
+	group_id: string,
+	is_group: boolean,
+	have: number,
+} } | { type: "SyncHistory"; payload: {
+	threads: ([string, string, boolean])[],
+} } | { type: "CancelCloudSync" } | { type: "SyncPhoneMessages"; payload: {
+	send_phone_prompt: boolean,
+} } | { type: "CancelPhoneSync" } | { type: "SendMessage"; payload: {
+	to_id: string,
+	text: string,
+	is_group: boolean,
+} } | { type: "SendQuote"; payload: {
+	to_id: string,
+	text: string,
+	quoted: ChatMessage,
+	is_group: boolean,
+} } | { type: "ForwardMessage"; payload: {
+	target_id: string,
+	target_is_group: boolean,
+	msg: ChatMessage,
+} } | { type: "ReactMessage"; payload: {
+	to_id: string,
+	is_group: boolean,
+	msg: ChatMessage,
+	reaction: string,
+} } | { type: "DeleteForMe"; payload: {
+	to_id: string,
+	is_group: boolean,
+	msg: ChatMessage,
+} } | { type: "RecallMessage"; payload: {
+	to_id: string,
+	is_group: boolean,
+	msg: ChatMessage,
+} } | { type: "SendSticker"; payload: {
+	to_id: string,
+	sticker_id: number,
+	cate_id: number,
+	sticker_type: number,
+	is_group: boolean,
+} } | { type: "SendAttachmentFile"; payload: {
+	to_id: string,
+	is_group: boolean,
+	path: string,
+	caption: string,
+} } | { type: "SendAttachmentBytes"; payload: {
+	to_id: string,
+	is_group: boolean,
+	file_name: string,
+	bytes: number[],
+	caption: string,
+} } | { type: "FetchStickerStore" } | { type: "FetchStickerPack"; payload: {
+	cate_id: number,
+	name: string,
+} } | { type: "SearchStickers"; payload: {
+	keyword: string,
+} } | { type: "SuggestComposerStickers"; payload: {
+	keyword: string,
+} } | { type: "ParseLinkPreview"; payload: {
+	url: string,
+} } | { type: "SendTyping"; payload: {
+	thread_id: string,
+	is_group: boolean,
+} } | { type: "SendSeen"; payload: {
+	thread_id: string,
+	is_group: boolean,
+	last_msg_id: string,
+} } | { type: "PinThread"; payload: {
+	thread_id: string,
+	is_group: boolean,
+	pin: boolean,
+} } | { type: "MarkThreadUnread"; payload: {
+	thread_id: string,
+	is_group: boolean,
+	unread: boolean,
+} } | { type: "MuteThread"; payload: {
+	thread_id: string,
+	is_group: boolean,
+	duration_sec: number,
+	mute: boolean,
+} } | { type: "HideThread"; payload: {
+	thread_id: string,
+	is_group: boolean,
+	hide: boolean,
+} } | { type: "DeleteThread"; payload: {
+	thread_id: string,
+	is_group: boolean,
+	last_cli_msg_id: string,
+} } | { type: "LookupPhone"; payload: {
+	phone: string,
+} } | { type: "AddFriend"; payload: {
+	user_id: string,
+	user_name: string,
+} } | { type: "CheckFriendStatus"; payload: {
+	user_id: string,
+} } | { type: "AcceptFriend"; payload: {
+	user_id: string,
+	user_name: string,
+} } | { type: "RejectFriend"; payload: {
+	user_id: string,
+	user_name: string,
+} } | { type: "UndoFriend"; payload: {
+	user_id: string,
+	user_name: string,
+} } | { type: "DownloadFile"; payload: {
+	url: string,
+	file_name: string,
+	download_dir: string,
+} } | { type: "CheckForUpdates"; payload: {
+	silent: boolean,
+} } | { type: "DownloadAndApplyUpdate"; payload: {
+	download_url: string,
+	asset_name: string,
+	target_version: string,
+	expected_sha256: string | null,
+} } | { type: "SaveAutoreplyRules"; payload: {
+	rules: AutoReplyRule[],
+} } | { type: "StartCall"; payload: {
+	peer_id: string,
+	peer_name: string | null,
+	peer_avatar: string | null,
+} } | { type: "AnswerCall"; payload: {
+	accept: boolean,
+} } | { type: "EndCall" } | { type: "SetCallMuted"; payload: {
+	muted: boolean,
+} } | { type: "SetCallHeld"; payload: {
+	held: boolean,
+} } | { type: "SetCallDevices"; payload: {
+	mic_id: string | null,
+	speaker_id: string | null,
+} } | { type: "SetCallVolume"; payload: {
+	mic_pct: number,
+	speaker_pct: number,
+} } | { type: "SetCallAudioConfig"; payload: {
+	auto_mic: boolean,
+	auto_speaker: boolean,
+	mic_pct: number,
+	speaker_pct: number,
+} } | { type: "StartCallMicTest"; payload: {
+	mic_id: string | null,
+	auto_mic: boolean,
+	mic_pct: number,
+} } | { type: "StopCallMicTest" };
+
+/**  Machine-readable synchronous error code returned by `dispatch_command`. */
+export type CoreErrorCode = "NotLoggedIn" | "CallAlreadyActive" | "Internal";
+
+/**  Structured synchronous error returned by `CoreEngine::dispatch_command`. */
+export type CoreErrorDto = {
+	code: CoreErrorCode,
+	message: string,
+};
+
 /**  JSON-serializable projection of [`CoreEvent`] for Tauri WebView IPC. */
 export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	request_id: number,

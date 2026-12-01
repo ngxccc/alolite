@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use base64::Engine as _;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::events::{CallPhase, CoreEvent};
 use super::settings::AppSettings;
@@ -690,4 +690,265 @@ mod tests {
         assert_eq!(diag.crypto.zpw_ver, crate::session::ZPW_VER);
         assert_eq!(diag.crypto.param_cipher_key_len, 32);
     }
+}
+
+/// Machine-readable synchronous error code returned by `dispatch_command`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub enum CoreErrorCode {
+    NotLoggedIn,
+    CallAlreadyActive,
+    Internal,
+}
+
+/// Structured synchronous error returned by `CoreEngine::dispatch_command`.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+pub struct CoreErrorDto {
+    pub code: CoreErrorCode,
+    pub message: String,
+}
+
+impl std::fmt::Display for CoreErrorDto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.message)
+    }
+}
+
+impl CoreErrorDto {
+    /// Construct an error indicating no authenticated session is active.
+    pub fn not_logged_in() -> Self {
+        Self {
+            code: CoreErrorCode::NotLoggedIn,
+            message: "Chưa đăng nhập".to_string(),
+        }
+    }
+
+    /// Construct an error indicating a call is already active (`INV-7`).
+    pub fn call_already_active(message: impl Into<String>) -> Self {
+        Self {
+            code: CoreErrorCode::CallAlreadyActive,
+            message: message.into(),
+        }
+    }
+
+    /// Construct an internal command failure error.
+    pub fn internal(message: impl Into<String>) -> Self {
+        Self {
+            code: CoreErrorCode::Internal,
+            message: message.into(),
+        }
+    }
+}
+
+/// Consolidated action command dispatched from `alolite-desktop` to [`super::CoreEngine`].
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(tag = "type", content = "payload")]
+pub enum CoreCommand {
+    RequestQr,
+    LoginPassword {
+        phone: String,
+        pass: String,
+        captcha_token: Option<String>,
+        captcha_answer: Option<String>,
+    },
+    RefreshCaptcha,
+    Logout,
+    SwitchAccount {
+        target_uin: String,
+    },
+    AddNewAccount,
+    DeleteSavedAccount {
+        uin: String,
+    },
+    WipeLocalData,
+    RefreshThreads {
+        manual: bool,
+    },
+    LoadGroupHistory {
+        group_id: String,
+        is_group: bool,
+        have: usize,
+    },
+    SyncHistory {
+        threads: Vec<(String, String, bool)>,
+    },
+    CancelCloudSync,
+    SyncPhoneMessages {
+        send_phone_prompt: bool,
+    },
+    CancelPhoneSync,
+    SendMessage {
+        to_id: String,
+        text: String,
+        is_group: bool,
+    },
+    SendQuote {
+        to_id: String,
+        text: String,
+        quoted: ChatMessage,
+        is_group: bool,
+    },
+    ForwardMessage {
+        target_id: String,
+        target_is_group: bool,
+        msg: ChatMessage,
+    },
+    ReactMessage {
+        to_id: String,
+        is_group: bool,
+        msg: ChatMessage,
+        reaction: String,
+    },
+    DeleteForMe {
+        to_id: String,
+        is_group: bool,
+        msg: ChatMessage,
+    },
+    RecallMessage {
+        to_id: String,
+        is_group: bool,
+        msg: ChatMessage,
+    },
+    SendSticker {
+        to_id: String,
+        sticker_id: u64,
+        cate_id: u64,
+        sticker_type: u32,
+        is_group: bool,
+    },
+    SendAttachmentFile {
+        to_id: String,
+        is_group: bool,
+        path: String,
+        caption: String,
+    },
+    SendAttachmentBytes {
+        to_id: String,
+        is_group: bool,
+        file_name: String,
+        bytes: Vec<u8>,
+        caption: String,
+    },
+    FetchStickerStore,
+    FetchStickerPack {
+        cate_id: u64,
+        name: String,
+    },
+    SearchStickers {
+        keyword: String,
+    },
+    SuggestComposerStickers {
+        keyword: String,
+    },
+    ParseLinkPreview {
+        url: String,
+    },
+    SendTyping {
+        thread_id: String,
+        is_group: bool,
+    },
+    SendSeen {
+        thread_id: String,
+        is_group: bool,
+        last_msg_id: String,
+    },
+    PinThread {
+        thread_id: String,
+        is_group: bool,
+        pin: bool,
+    },
+    MarkThreadUnread {
+        thread_id: String,
+        is_group: bool,
+        unread: bool,
+    },
+    MuteThread {
+        thread_id: String,
+        is_group: bool,
+        duration_sec: i64,
+        mute: bool,
+    },
+    HideThread {
+        thread_id: String,
+        is_group: bool,
+        hide: bool,
+    },
+    DeleteThread {
+        thread_id: String,
+        is_group: bool,
+        last_cli_msg_id: String,
+    },
+    LookupPhone {
+        phone: String,
+    },
+    AddFriend {
+        user_id: String,
+        user_name: String,
+    },
+    CheckFriendStatus {
+        user_id: String,
+    },
+    AcceptFriend {
+        user_id: String,
+        user_name: String,
+    },
+    RejectFriend {
+        user_id: String,
+        user_name: String,
+    },
+    UndoFriend {
+        user_id: String,
+        user_name: String,
+    },
+    DownloadFile {
+        url: String,
+        file_name: String,
+        download_dir: String,
+    },
+    CheckForUpdates {
+        silent: bool,
+    },
+    DownloadAndApplyUpdate {
+        download_url: String,
+        asset_name: String,
+        target_version: String,
+        expected_sha256: Option<String>,
+    },
+    SaveAutoreplyRules {
+        rules: Vec<crate::mcp::AutoReplyRule>,
+    },
+    StartCall {
+        peer_id: String,
+        peer_name: Option<String>,
+        peer_avatar: Option<String>,
+    },
+    AnswerCall {
+        accept: bool,
+    },
+    EndCall,
+    SetCallMuted {
+        muted: bool,
+    },
+    SetCallHeld {
+        held: bool,
+    },
+    SetCallDevices {
+        mic_id: Option<String>,
+        speaker_id: Option<String>,
+    },
+    SetCallVolume {
+        mic_pct: u8,
+        speaker_pct: u8,
+    },
+    SetCallAudioConfig {
+        auto_mic: bool,
+        auto_speaker: bool,
+        mic_pct: u8,
+        speaker_pct: u8,
+    },
+    StartCallMicTest {
+        mic_id: Option<String>,
+        auto_mic: bool,
+        mic_pct: u8,
+    },
+    StopCallMicTest,
 }

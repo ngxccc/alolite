@@ -20,6 +20,7 @@ use store_handle::StoreHandle;
 mod auth;
 mod background;
 pub mod call;
+mod dispatch;
 mod maintenance;
 mod media;
 mod messaging;
