@@ -56,10 +56,6 @@ impl ZaloClient {
         self.session.lock().await.clone()
     }
 
-    // ------------------------------------------------------------------------
-    // Authentication & QR Login
-    // ------------------------------------------------------------------------
-
     /// Request a new QR code ticket from Zalo auth servers.
     pub async fn request_qr(&self, language: &str) -> Result<QrLogin> {
         let s = self.session.lock().await.clone();
@@ -89,10 +85,6 @@ impl ZaloClient {
         let s = self.session.lock().await.clone();
         crate::protocol::auth::login::get_server_info(&s).await
     }
-
-    // ------------------------------------------------------------------------
-    // Friends & Profiles
-    // ------------------------------------------------------------------------
 
     /// Fetch the user's friend list and 1-1 conversations (no local history is hydrated;
     /// use `social::friends::get_friends_with` to hydrate through a caller-supplied hook).
@@ -142,10 +134,6 @@ impl ZaloClient {
         crate::protocol::social::friends::reject_friend_request(&s, fid).await
     }
 
-    // ------------------------------------------------------------------------
-    // Groups
-    // ------------------------------------------------------------------------
-
     /// Fetch all groups the current user belongs to.
     pub async fn get_groups(&self) -> Result<Vec<Thread>> {
         let s = self.session.lock().await.clone();
@@ -163,10 +151,6 @@ impl ZaloClient {
         let s = self.session.lock().await.clone();
         crate::protocol::social::groups::fetch_group_profiles(&s, group_ids).await
     }
-
-    // ------------------------------------------------------------------------
-    // Conversation History & Cloud Messages
-    // ------------------------------------------------------------------------
 
     /// Get preview / last messages for given thread IDs.
     pub async fn get_last_messages(&self, thread_ids: &[String]) -> Result<LastMsgsBatch> {
@@ -213,10 +197,6 @@ impl ZaloClient {
         )
         .await
     }
-
-    // ------------------------------------------------------------------------
-    // Messaging & Sending
-    // ------------------------------------------------------------------------
 
     /// Send a 1-1 text message.
     pub async fn send_direct_message(&self, to_id: &str, text: &str) -> Result<SendMessageReceipt> {
@@ -291,10 +271,6 @@ impl ZaloClient {
         .await
     }
 
-    // ------------------------------------------------------------------------
-    // Message Actions (Reaction, Delete, Recall, Forward)
-    // ------------------------------------------------------------------------
-
     /// Send or update a reaction on a message.
     pub async fn send_reaction(
         &self,
@@ -335,10 +311,6 @@ impl ZaloClient {
         let s = self.session.lock().await.clone();
         crate::protocol::messaging::send::recall_message(&s, to_id, is_group, msg).await
     }
-
-    // ------------------------------------------------------------------------
-    // Polling & Real-Time Sync
-    // ------------------------------------------------------------------------
 
     /// Long-poll for incoming messages (`lp_chat`) and merge them into `threads`.
     ///
@@ -394,9 +366,6 @@ impl ZaloClient {
         )
         .await
     }
-    // ------------------------------------------------------------------------
-    // Stickers
-    // ------------------------------------------------------------------------
 
     /// Fetch sticker store categories and metadata.
     pub async fn fetch_sticker_store_packs(&self) -> Result<Vec<StickerPackInfo>> {
@@ -419,10 +388,6 @@ impl ZaloClient {
         let s = self.session.lock().await.clone();
         crate::protocol::messaging::stickers::search_stickers_by_keyword(&s, keyword).await
     }
-
-    // ------------------------------------------------------------------------
-    // Centralized Command Registry Dispatch
-    // ------------------------------------------------------------------------
 
     /// Execute an authenticated `GET` for `spec` from [`crate::protocol::registry`].
     ///

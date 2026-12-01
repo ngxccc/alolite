@@ -224,7 +224,6 @@ impl P2pController {
         body: P2pBody,
         now_ms: u64,
     ) -> (P2pRxOutcome, Vec<P2pOutbound>) {
-        // ADV-3: reject spoofed/cross-call or echoed own-role P2P packets before any mutation.
         if call_id != self.call_id || sender_role == self.own_role {
             self.dropped_packets += 1;
             return (P2pRxOutcome::Drop, Vec::new());
@@ -537,7 +536,6 @@ mod tests {
         let caller_addr: SocketAddr = "198.51.100.1:40000".parse().unwrap();
         let callee_addr = peer_addr();
 
-        // Caller sends Bind (kind=1) to callee candidate.
         let probes = caller.add_candidates(vec![callee_addr]);
         assert_eq!(probes.len(), 1);
         let P2pOutbound::ToPeer(dst, bind_pkt) = &probes[0] else {
@@ -545,7 +543,6 @@ mod tests {
         };
         assert_eq!(*dst, callee_addr);
 
-        // Callee receives Bind (kind=1) -> replies BindPeer (kind=2).
         let ZRTPPacket::P2p {
             sender_role,
             call_id,
@@ -564,7 +561,6 @@ mod tests {
             panic!("expected BindPeer");
         };
 
-        // Caller receives BindPeer (kind=2) -> replies BindAnswer (kind=3) + Signal(Start, kind=5) and becomes Active.
         let ZRTPPacket::P2p {
             sender_role,
             call_id,
@@ -589,7 +585,6 @@ mod tests {
             )
         )));
 
-        // Callee receives BindAnswer (kind=3) -> becomes Active too.
         let P2pOutbound::ToPeer(_, bind_ans_pkt) = &caller_replies[0] else {
             panic!("expected BindAnswer");
         };
@@ -606,7 +601,6 @@ mod tests {
         let _ = callee.handle_p2p_packet(caller_addr, sender_role, call_id, kind, body, 1_040);
         assert_eq!(callee.active_peer(), Some(caller_addr));
 
-        // Keepalive ping (kind=4, subCmd=1) -> pong (subCmd=2).
         let (_, pong) = callee.handle_p2p_packet(
             caller_addr,
             0,
@@ -640,7 +634,6 @@ mod tests {
     fn p2p_rejects_wrong_call_id_and_own_sender_role_adv3() {
         let mut ctrl = P2pController::new(true, 100, 1, 2, "sess-1");
 
-        // ADV-3: wrong call_id must be dropped.
         let (out1, pkts1) = ctrl.handle_p2p_packet(
             peer_addr(),
             1,
@@ -652,7 +645,6 @@ mod tests {
         assert_eq!(out1, P2pRxOutcome::Drop);
         assert!(pkts1.is_empty());
 
-        // ADV-3: sender_role == own_role (0 == 0) must be dropped.
         let (out2, pkts2) = ctrl.handle_p2p_packet(
             peer_addr(),
             0,
@@ -674,7 +666,6 @@ mod tests {
         let mut ctrl = P2pController::new(true, 100, 1, 2, "sess-1");
         let p = peer_addr();
 
-        // Before P2P active -> routes via Relay (0x03 / 0x05).
         assert!(matches!(
             ctrl.build_outbound_audio(vec![1, 2, 3]),
             P2pOutbound::ToRelay(ZRTPPacket::RelayMediaUp {
@@ -684,7 +675,6 @@ mod tests {
             })
         ));
 
-        // Activate via BindPeer.
         let _ = ctrl.handle_p2p_packet(
             p,
             1,
@@ -698,7 +688,6 @@ mod tests {
             1_000,
         );
 
-        // Active -> routes via 0x7f kind=6 (Audio) and kind=7 (AudioRtcp).
         let out_audio = ctrl.build_outbound_audio(vec![0xaa, 0xbb]);
         let P2pOutbound::ToPeer(dst, pkt) = out_audio else {
             panic!("expected ToPeer");
@@ -717,7 +706,6 @@ mod tests {
             )
         ));
 
-        // Incoming kind=6 and kind=7 yield AudioMedia / AudioRtcp.
         let (rx_a, _) = ctrl.handle_p2p_packet(
             p,
             1,
@@ -757,7 +745,6 @@ mod tests {
         );
         assert_eq!(ctrl.active_peer(), Some(p));
 
-        // Baseline IP probe does not trigger handover.
         assert!(ctrl
             .on_local_ip_probe(Ipv4Addr::new(192, 168, 1, 10), 2_000)
             .is_empty());
@@ -765,7 +752,6 @@ mod tests {
             .on_local_ip_probe(Ipv4Addr::new(192, 168, 1, 10), 3_000)
             .is_empty());
 
-        // IP changes -> 3x P2P.SIGNAL(subCmd=2) + 3x REQ_FORWARD(subCmd=2) + 1x CHANGE_ADDRESS(cmd=14).
         let pkts = ctrl.on_local_ip_probe(Ipv4Addr::new(10, 0, 0, 5), 4_000);
         assert_eq!(ctrl.state(), P2pState::Stopped);
         assert!(ctrl.is_changing_address());
@@ -816,9 +802,7 @@ mod tests {
         assert_eq!(req_fwd_stops, 3);
         assert_eq!(change_addrs, 1);
 
-        // Before 3000ms -> no retry.
         assert!(ctrl.on_change_address_tick(6_999).is_empty());
-        // At >= 3000ms -> retries CHANGE_ADDRESS (cmd=14).
         let retry = ctrl.on_change_address_tick(7_000);
         assert_eq!(retry.len(), 1);
         assert!(matches!(
@@ -826,7 +810,6 @@ mod tests {
             P2pOutbound::ToRelay(ZRTPPacket::Control { cmd: 14, .. })
         ));
 
-        // SERVER_REPLY (cmd=14) clears changing_address flag.
         ctrl.on_server_reply(ZrtpCmd::ChangeAddress as u16, 99);
         assert!(!ctrl.is_changing_address());
         assert!(ctrl.on_change_address_tick(15_000).is_empty());
@@ -850,22 +833,18 @@ mod tests {
         );
         assert!(matches!(ctrl.state(), P2pState::Active { .. }));
 
-        // Before 5000ms uptime, even 30 relay packets do not stop P2P.
         for _ in 0..30 {
             ctrl.on_relay_audio_received(5_999);
         }
         assert!(matches!(ctrl.state(), P2pState::Active { .. }));
 
-        // A P2P audio packet resets the relay streak to 0.
         let _ = ctrl.handle_p2p_packet(p, 1, 100, P2pKind::Audio, P2pBody::Media(vec![1]), 6_000);
 
-        // 24 consecutive relay packets after >= 5000ms keep P2P Active.
         for _ in 0..24 {
             ctrl.on_relay_audio_received(6_100);
         }
         assert!(matches!(ctrl.state(), P2pState::Active { .. }));
 
-        // 25th consecutive relay packet triggers automatic P2P teardown.
         ctrl.on_relay_audio_received(6_120);
         assert_eq!(ctrl.state(), P2pState::Stopped);
     }
@@ -889,13 +868,11 @@ mod tests {
         );
         assert!(matches!(ctrl.state(), P2pState::Active { .. }));
 
-        // REQ_FORWARD subCmd=2 stops P2P.
         assert!(ctrl
             .on_req_forward(ReqForwardSubCmd::StopP2p as u8)
             .is_empty());
         assert_eq!(ctrl.state(), P2pState::Stopped);
 
-        // REQ_FORWARD subCmd=3 restarts P2P negotiation by probing known candidates.
         let probes = ctrl.on_req_forward(ReqForwardSubCmd::RestartP2p as u8);
         assert_eq!(ctrl.state(), P2pState::Negotiating);
         assert_eq!(probes.len(), 1);

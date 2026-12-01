@@ -36,7 +36,6 @@ fn render_terminal_png(q: &QrLogin, cols: u32) -> Result<String> {
     let (w, h, rgba) = q.rgba()?;
     let scale = (w.max(1)).div_ceil(cols.max(1));
     let out_w = (w / scale).max(1) as usize;
-    // Each cell holds two vertical pixels.
     let out_h_px = (h / scale).max(2);
 
     let mut art = String::new();

@@ -228,11 +228,9 @@ impl CallSession {
                 srtp_mode,
             } => {
                 if self.state != CallState::Idle {
-                    // ADV-1: deduplicate repeated 401 delivery for the same callId.
                     if self.call_id == Some(call_id) {
                         return Ok(Vec::new());
                     }
-                    // ADV-2 / INV-7: reject concurrent second call as busy, keep active call intact.
                     return Ok(vec![CallEffect::RejectBusy {
                         call_id,
                         sess_id,
@@ -342,27 +340,18 @@ impl CallSession {
                 self.begin_ending(CallEndReason::Cancelled, true, Some(CallSignalCode::Cancel))
             }
 
-            CallEvent::LocalEnd => {
-                // ADV-4: idempotent teardown if already Ending or Idle.
-                match self.state {
-                    CallState::Idle | CallState::Ending => Ok(Vec::new()),
-                    CallState::OutgoingRinging => self.begin_ending(
-                        CallEndReason::Cancelled,
-                        true,
-                        Some(CallSignalCode::Cancel),
-                    ),
-                    CallState::IncomingRinging => self.begin_ending(
-                        CallEndReason::Rejected,
-                        false,
-                        Some(CallSignalCode::Answer),
-                    ),
-                    CallState::Connecting | CallState::Active => self.begin_ending(
-                        CallEndReason::Normal,
-                        true,
-                        Some(CallSignalCode::EndCall),
-                    ),
+            CallEvent::LocalEnd => match self.state {
+                CallState::Idle | CallState::Ending => Ok(Vec::new()),
+                CallState::OutgoingRinging => {
+                    self.begin_ending(CallEndReason::Cancelled, true, Some(CallSignalCode::Cancel))
                 }
-            }
+                CallState::IncomingRinging => {
+                    self.begin_ending(CallEndReason::Rejected, false, Some(CallSignalCode::Answer))
+                }
+                CallState::Connecting | CallState::Active => {
+                    self.begin_ending(CallEndReason::Normal, true, Some(CallSignalCode::EndCall))
+                }
+            },
 
             CallEvent::PeerCancelled { call_id } => {
                 if self.call_id != Some(call_id)
@@ -374,7 +363,6 @@ impl CallSession {
             }
 
             CallEvent::PeerEnded { call_id } => {
-                // ADV-4: idempotent teardown if already Ending or Idle.
                 if self.call_id != Some(call_id)
                     || matches!(self.state, CallState::Idle | CallState::Ending)
                 {
@@ -481,7 +469,6 @@ impl CallSession {
     }
 }
 
-// Note: `CallSignalCode::Conf` is used in SetMuted above; ensure it exists on CallSignalCode.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -553,7 +540,6 @@ mod tests {
         assert!(eff.contains(&CallEffect::SendSignal(CallSignalCode::Request)));
         assert!(eff.contains(&CallEffect::SendSignal(CallSignalCode::RingRing)));
 
-        // (ADV-1) Duplicate 401 invite for same callId is deduplicated.
         let dup = s
             .apply(CallEvent::IncomingInvite {
                 call_id: 200,
@@ -564,7 +550,6 @@ mod tests {
             .unwrap();
         assert!(dup.is_empty());
 
-        // (INV-7, ADV-2) Second 401 from different callId is rejected as busy while keeping call 200.
         let busy = s
             .apply(CallEvent::IncomingInvite {
                 call_id: 201,
@@ -583,13 +568,11 @@ mod tests {
         );
         assert_eq!(s.call_id(), Some(200));
 
-        // Accept -> Connecting -> Active.
         s.apply(CallEvent::AcceptIncoming { call_id: 200 }).unwrap();
         assert_eq!(s.state(), CallState::Connecting);
         s.apply(CallEvent::MediaReady { call_id: 200 }).unwrap();
         assert_eq!(s.state(), CallState::Active);
 
-        // (ADV-4) Concurrent LocalEnd + PeerEnded executes teardown at most once.
         let first_end = s.apply(CallEvent::LocalEnd).unwrap();
         assert!(!first_end.is_empty());
         let second_end = s.apply(CallEvent::PeerEnded { call_id: 200 }).unwrap();

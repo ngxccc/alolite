@@ -2,14 +2,12 @@
 //!
 //! Ground-truth catalog extracted from `Zalo 26.11.10-universal/app.asar` (`re-notes/12` & `13`).
 
-// Session & heartbeat
 pub const AUTHEN: u16 = 1;
 pub const PING: u16 = 2;
 pub const PING_ACTIVE: u16 = 4;
 pub const SUB_KEEP_CONNECTION: u8 = 1;
 pub const SUB_KEEP_ACTIVE: u8 = 2;
 
-// Standard message push & pull
 pub const PUSH_MSG_1_1: u16 = 501;
 pub const PUSH_STATUS_1_1: u16 = 502;
 pub const CLEAR_UNREADS_1_1: u16 = 504;
@@ -32,7 +30,6 @@ pub const GET_STATUS_MSG_GROUP: u16 = 576;
 pub const GET_LAST_DELIVER_SEEN: u16 = 577;
 pub const GET_LAST_SEEN_CHAT_CONTAINER: u16 = 578;
 
-// Signal / E2EE (`SignalCommands`, `514..582`)
 pub const E2EE_RECEIVE_GROUP_OFFLINE: u16 = 514;
 pub const E2EE_VERIFY_MSG_515: u16 = 515;
 pub const E2EE_SESSION_OFFLINE: u16 = 516;
@@ -67,12 +64,10 @@ pub const E2EE_DISABLE: u16 = 580;
 pub const E2EE_ENABLE: u16 = 581;
 pub const E2EE_DOWNGRADE_GROUP: u16 = 582;
 
-// Sync V2 (`SYNC_MESSAGE`)
 pub const SYNC_MESSAGE_REQUEST: u16 = 590;
 pub const SYNC_ACK_DELETE_SESSION: u16 = 591;
 pub const SYNC_REQUEST_MOBILE_WAKE_UP: u16 = 592;
 
-// Control, VoIP, Reactions, Cloud & PC-to-Mobile Backup
 pub const CTRL_TESTING: u16 = 600;
 pub const CTRL_PUSH_CTRL: u16 = 601;
 pub const CTRL_ACTION: u16 = 602;
@@ -95,7 +90,6 @@ pub const GET_IN_APP_PAYMENT_LINK: u16 = 701;
 pub const GET_MEDIA_UPLOAD_URL: u16 = 800;
 pub const MAX_CONNECTION: u16 = 3000;
 
-// Custom application WebSocket close codes
 pub const CLOSE_NOT_AUTHENTICATED: u16 = 3000;
 pub const CLOSE_READ_MAX_CONNECTION: u16 = 3001;
 pub const CLOSE_NOT_FOUND_WORKER: u16 = 3002;

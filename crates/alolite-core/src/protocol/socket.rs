@@ -77,8 +77,6 @@ const UA: &str = crate::protocol::session::ZALO_UA;
 
 const PING_SECS: u64 = 15;
 
-// -- wire level ----------------------------------------------------------------
-
 fn trace_on() -> bool {
     std::env::var("ZCALL_WS_TRACE").ok().as_deref() == Some("1")
 }
@@ -226,8 +224,6 @@ pub fn decrypt_payload(cipher_key: Option<&[u8]>, encrypt: u8, data: &str) -> Re
         other => bail!("unsupported encrypt type {other}"),
     }
 }
-
-// -- client --------------------------------------------------------------------
 
 /// One decrypted socket event.
 #[derive(Debug, Clone)]
@@ -500,7 +496,7 @@ async fn run_once(
     let mut req_id = 0u64;
     let mut ping = tokio::time::interval(Duration::from_secs(PING_SECS));
     ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    ping.tick().await; // consume the immediate first tick
+    ping.tick().await;
 
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Vec<u8>>();
     if let Ok(mut g) = WS_OUTBOUND_TX.lock() {

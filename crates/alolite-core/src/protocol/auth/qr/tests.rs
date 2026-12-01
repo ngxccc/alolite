@@ -37,7 +37,6 @@ fn renders_scannable_looking_art() {
     let q = QrLogin::from_data(&v).unwrap();
     let art = render_terminal(&q).unwrap();
     let lines: Vec<&str> = art.lines().collect();
-    // A version-6 code is 41 modules + a 4-module quiet zone; two rows per line.
     assert!(lines.len() >= 20, "rows = {}", lines.len());
     assert!(
         lines[0].chars().count() >= 40,
@@ -48,7 +47,6 @@ fn renders_scannable_looking_art() {
         art.contains('█') || art.contains('▀') || art.contains('▄'),
         "the code must use block characters"
     );
-    // The quiet zone has to be blank on every side.
     assert!(lines[0].trim().is_empty());
     assert!(lines[lines.len() - 1].trim().is_empty());
 }
@@ -89,7 +87,6 @@ fn reqqr_url_carries_the_signed_encrypted_envelope() {
 /// never used as a substitute — and `rgba()` still produces drawable pixels.
 #[test]
 fn png_only_ticket_renders_without_a_payload() {
-    // 1x1 white PNG.
     let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
     let v = json!({
         "token_id": "zaloqr:v2_abc",
@@ -123,8 +120,6 @@ fn params_carry_the_documented_fields() {
     ] {
         assert!(p.get(k).is_some(), "missing {k}");
     }
-    // A device that never logged in sends an empty uid string, matching the official
-    // client's `logged_uids` field.
     assert_eq!(p["logged_uids"], json!(""));
     assert_eq!(p["self_g"], json!(1));
     assert_eq!(p["qr_form"], json!(0));

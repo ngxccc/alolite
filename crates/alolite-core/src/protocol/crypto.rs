@@ -106,7 +106,6 @@ mod tests {
 
     #[test]
     fn aes_roundtrip() {
-        // 32 raw bytes — the shape of a decoded zpw_enk.
         let key = b"0123456789abcdef0123456789abcdef";
         let ct = encode_aes(key, r#"{"hello":"zalo"}"#).unwrap();
         assert_eq!(decode_aes(key, &ct).unwrap(), r#"{"hello":"zalo"}"#);
@@ -123,11 +122,9 @@ mod tests {
 
     #[test]
     fn aes_matches_crypto_js_shape() {
-        // Known-answer: AES-256-CBC, zero IV, PKCS7 of "zalo" under a 32-byte zero key.
         let key = [0u8; 32];
         let ct = encode_aes(&key, "zalo").unwrap();
         assert_eq!(decode_aes(&key, &ct).unwrap(), "zalo");
-        // 4 bytes plaintext → one 16-byte block, base64 = 24 chars incl. padding.
         assert_eq!(ct.len(), 24);
     }
 
@@ -146,7 +143,6 @@ mod tests {
 
     #[test]
     fn secret_key_base64_decodes() {
-        // 32 raw bytes → 44 base64 chars
         let k = parse_secret_key("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=");
         assert_eq!(k.len(), 32);
         assert_eq!(&k[..3], b"012");

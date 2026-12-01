@@ -361,8 +361,8 @@ mod tests {
 
     fn make_rtp(seq: u16, ssrc: u32, payload: &[u8]) -> Vec<u8> {
         let mut pkt = Vec::with_capacity(12 + payload.len());
-        pkt.push(0x80); // V=2
-        pkt.push(111); // PT=111 (Opus)
+        pkt.push(0x80);
+        pkt.push(111);
         pkt.extend_from_slice(&seq.to_be_bytes());
         pkt.extend_from_slice(&(u32::from(seq) * 320).to_be_bytes());
         pkt.extend_from_slice(&ssrc.to_be_bytes());
@@ -372,7 +372,6 @@ mod tests {
 
     #[test]
     fn rfc3711_appendix_b3_key_derivation_known_answer() {
-        // Independent ground truth from RFC 3711 Appendix B.3.
         let master_key = hex_to_bytes::<16>("E1F97A0D3E018BE0D64FA32C06DE4139");
         let master_salt = hex_to_bytes::<14>("0EC675AD498AFEEBB6960B3AABE6");
         let ctx = SrtpContext::new(master_key, master_salt);
@@ -405,18 +404,15 @@ mod tests {
         let recovered = rx.unprotect_rtp(&srtp).unwrap();
         assert_eq!(recovered, rtp);
 
-        // Tamper with auth tag -> must fail.
         let mut tampered = srtp.clone();
         tampered[srtp.len() - 1] ^= 0xff;
         assert!(rx.unprotect_rtp(&tampered).is_err());
 
-        // (INV-8) Debug output must redact keys.
         assert!(!format!("{tx:?}").contains("42"));
     }
 
     #[test]
     fn roc_tracker_recovers_backward_seq_reset_across_handover() {
-        // EDGE-4: peer resets RTP seq from 50000 to 1000 with roc=0 across network handover.
         let key_and_salt = [0x77u8; 30];
         let mut tx_before = SrtpContext::from_combined(&key_and_salt).unwrap();
         let mut rx = SrtpContext::from_combined(&key_and_salt).unwrap();
@@ -431,9 +427,6 @@ mod tests {
         assert_eq!(rx.rx_roc().last_seq(), Some(50000));
         assert_eq!(rx.rx_roc().roc(), 0);
 
-        // Fresh sender state after handover starts at seq = 1000, roc = 0.
-        // RFC 3711 guess_roc(1000) when last_seq=50000 guesses roc + 1 = 1,
-        // so fallback [0, roc+1, roc-1] must recover roc = 0.
         let mut tx_after = SrtpContext::from_combined(&key_and_salt).unwrap();
         let p2 = tx_after
             .protect_rtp(&make_rtp(1000, 0xAABBCCDD, b"after"))
@@ -446,18 +439,12 @@ mod tests {
 
     #[test]
     fn extract_rtp_payload_skips_extension_and_padding() {
-        // V=2, P=1, X=1, CC=1 (0xB1), PT=112, seq=42, ts=160, ssrc=1, csrc=2,
-        // ext_profile=0xBEDE, ext_len=1 word (4 bytes), payload=b"opus", pad=[0, 2]
         let mut pkt = vec![
-            0xB1, 112, 0, 42, // V/P/X/CC, PT, seq=42
-            0, 0, 0, 160, // timestamp
-            0, 0, 0, 1, // SSRC
-            0, 0, 0, 2, // 1 CSRC
-            0xBE, 0xDE, 0, 1, // 1-word RTP header extension
-            0x11, 0x22, 0x33, 0x44, // extension body
+            0xB1, 112, 0, 42, 0, 0, 0, 160, 0, 0, 0, 1, 0, 0, 0, 2, 0xBE, 0xDE, 0, 1, 0x11, 0x22,
+            0x33, 0x44,
         ];
         pkt.extend_from_slice(b"opus");
-        pkt.extend_from_slice(&[0x00, 0x02]); // 2-byte padding
+        pkt.extend_from_slice(&[0x00, 0x02]);
 
         let (seq, payload) = extract_rtp_payload(&pkt).unwrap();
         assert_eq!(seq, 42);

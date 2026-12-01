@@ -132,7 +132,6 @@ impl Default for ExtendData {
             gcc_audio: 1,
             gcc_early_call: 0,
             gcc_svlr: 0,
-            // INV-8: always negotiate SRTP by default.
             srtp_mode: 1,
             srtcp: 0,
             s_p2p: 1,
@@ -1221,7 +1220,6 @@ mod tests {
     #[test]
     fn extend_data_defaults_to_srtp_mode_1_and_roundtrips() {
         let ext = ExtendData::default();
-        // (INV-8) SRTP must be negotiated by default.
         assert_eq!(ext.srtp_mode, 1);
         assert_eq!(ext.max_ft, 60);
         assert_eq!(ext.packet_mode, 2);
@@ -1258,7 +1256,7 @@ mod tests {
         assert_eq!(req_init["callId"], 464564007);
         assert_eq!(req_init["subCommand"], 3);
         let parsed_ext = ExtendData::from_value(&req_init["extendData"]).unwrap();
-        assert_eq!(parsed_ext.srtp_mode, 1); // (INV-8)
+        assert_eq!(parsed_ext.srtp_mode, 1);
 
         let ans = build_answer_params("user-1", 464564007, "sess-1", 0, &ext).unwrap();
         assert_eq!(ans["callerId"], "user-1");
@@ -1302,7 +1300,6 @@ mod tests {
         assert!(!parsed.is_video_call());
         assert_eq!(parsed.parsed_extend_data().srtp_mode, 1);
 
-        // (INV-8) Raw SRTP keys and peer IPs must never appear in Debug output.
         let dbg = format!("{parsed:?}");
         assert!(!dbg.contains("super-secret-master-key"));
         assert!(!dbg.contains("192.0.2.10"));
@@ -1350,7 +1347,6 @@ mod tests {
         assert_eq!(parsed.from_media_uid_u32(), Some(314159265));
         assert_eq!(parsed.to_media_uid_u32(), Some(271828182));
 
-        // (INV-8) When `srtpKey` is absent in 11300, first 30 ASCII bytes of `sessId` provide SRTP key+salt.
         let srtp = parsed
             .srtp_key_material()
             .expect("should fallback to 30-byte sessId prefix");

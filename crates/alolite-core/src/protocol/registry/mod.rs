@@ -221,10 +221,6 @@ pub fn commands_in_domain(domain: ApiDomain) -> impl Iterator<Item = CommandSpec
         .filter(move |spec| spec.domain == domain)
 }
 
-// ---------------------------------------------------------------------------
-// Ergonomic Named HTTP Command Constants by Feature Domain
-// ---------------------------------------------------------------------------
-
 /// Authentication, QR login, password login, and account security commands.
 pub mod auth {
     use super::{ApiDomain, CommandSpec};
@@ -588,10 +584,6 @@ pub mod voice_call {
         CommandSpec::new(12006, ApiDomain::VoiceCall, "/api/voicecall/conf");
 }
 
-// ---------------------------------------------------------------------------
-// Complete WebSocket Frame `cmd` & Close-Code Catalog (`re-notes/12` & `13`)
-// ---------------------------------------------------------------------------
-
 /// Complete WebSocket frame `cmd` identifiers (`u16` little-endian header bytes `1..3`).
 pub mod ws;
 
@@ -650,7 +642,7 @@ mod tests {
             .query_path(&s, Some(&payload))
             .unwrap();
         assert!(q.starts_with("/api/message/pull_mobile_msg?zpw_ver="));
-        assert!(q.contains("&params=")); // (INV-1)
+        assert!(q.contains("&params="));
     }
 
     #[test]
@@ -667,7 +659,6 @@ mod tests {
             assert!(cands[0].starts_with("https://"));
         }
 
-        // Verify extended zpw_service_map_v3 keys (e.g. `chat_e2e`, `backuppcmobile`) populate first!
         s.apply_server_info(&serde_json::json!({
             "zpw_service_map_v3": {
                 "chat_e2e": ["https://custom-e2ee.chat.zalo.me"],

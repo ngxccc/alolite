@@ -34,7 +34,6 @@ pub fn random_hex(len: usize) -> String {
     const HEX: &[u8] = b"0123456789abcdef";
     let mut out = String::with_capacity(len);
     for _ in 0..len {
-        // xorshift64*
         seed ^= seed >> 12;
         seed ^= seed << 25;
         seed ^= seed >> 27;
@@ -73,7 +72,6 @@ impl ParamCipher {
         let plain = format!("{api_type},{imei},{first_launch_time}");
         let zcid = encode_hex_upper(PARAM_CIPHER_KEY, &plain)?;
         let zcid_ext = random_hex(10);
-        // createEncryptKey(): md5(zcid_ext) hex UPPER, then processStr.
         let md5_upper = crypto::md5_hex(&zcid_ext).to_uppercase();
         let (n_even, _) = split_even_odd(&md5_upper);
         let (a_even, mut a_odd) = split_even_odd(&zcid);
@@ -152,7 +150,6 @@ mod tests {
     #[test]
     fn zcid_is_aes_hex_upper() {
         let p = ParamCipher::new("30", "abc", 1000).unwrap();
-        // "30,abc,1000" = 11 bytes → one 16-byte block → 32 hex chars.
         assert_eq!(p.zcid.len() % 32, 0);
         assert!(!p.zcid.is_empty());
         assert!(p
@@ -191,7 +188,6 @@ mod tests {
 
     #[test]
     fn signkey_matches_js_semantics() {
-        // Reproduce getSignKey exactly: sort keys, concat String(value).
         let mut m = serde_json::Map::new();
         m.insert("zcid".into(), json!("A"));
         m.insert("enc_ver".into(), json!("v2"));
@@ -199,7 +195,6 @@ mod tests {
         m.insert("params".into(), json!("P"));
         m.insert("client_version".into(), json!("693"));
         m.insert("zcid_ext".into(), json!("B"));
-        // sorted: client_version, enc_ver, params, type, zcid, zcid_ext
         let expect = crypto::md5_hex("zsecureTAG693v2P30AB");
         assert_eq!(crypto::sign_key("TAG", &m), expect);
     }

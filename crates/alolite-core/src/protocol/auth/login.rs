@@ -817,7 +817,6 @@ pub fn apply_login_config(s: &mut Session, typed: &LoginConfigWireData) {
 
     s.login = Some(current);
 
-    // Domain overrides: apply server info and endpoint tables directly.
     s.apply_server_info_wire(&typed.server_info);
     // A real login response means the session is fresh: drop the "refused" marker so it
     // cannot leak into the new `session.json` (#21).

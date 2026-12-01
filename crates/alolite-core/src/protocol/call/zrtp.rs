@@ -982,7 +982,6 @@ mod tests {
             assert_eq!(decoded, pkt);
         }
 
-        // Verify bare REQ_FORWARD subCmd=2 is exactly 21 bytes (`re-notes/16` §3).
         let bare = ZRTPPacket::req_forward_empty(1, 2, 3, ReqForwardSubCmd::StopP2p).encode();
         assert_eq!(bare.len(), 21);
     }
@@ -1070,7 +1069,6 @@ mod tests {
             assert_eq!(decoded, pkt);
         }
 
-        // Verify exact lengths from `re-notes/16` §4: Bind=15 B, Signal=14 B.
         assert_eq!(
             ZRTPPacket::P2p {
                 magic: 0,
