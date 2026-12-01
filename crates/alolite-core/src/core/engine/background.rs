@@ -109,9 +109,6 @@ impl CoreEngine {
     /// Start background message polling, `zpw_ws` WebSocket push listener, update checks,
     /// initial thread refresh, and optional local HTTP REST/MCP server inside the active Tokio runtime.
     pub fn start_background_loops(self: &Arc<Self>, api_port: Option<u16>) {
-        // 1. Validate the restored session first, then refresh threads/sticker keywords.
-        //    Nothing is sent when there is no stored session, and a session the server
-        //    refuses is never polled.
         {
             let engine = Arc::clone(self);
             tokio::spawn(async move {
@@ -139,7 +136,6 @@ impl CoreEngine {
             });
         }
 
-        // 2. Message poll timer (1200ms). Skips when a poll is already in flight or logged out.
         {
             let engine = Arc::clone(self);
             tokio::spawn(async move {
@@ -152,7 +148,6 @@ impl CoreEngine {
             });
         }
 
-        // 3. Optional local REST + MCP HTTP server sharing this single CoreEngine.
         if let Some(port) = api_port.filter(|&p| p > 0) {
             let engine = Arc::clone(self);
             tokio::spawn(async move {
@@ -160,7 +155,6 @@ impl CoreEngine {
             });
         }
 
-        // 4. Real-time `zpw_ws` WebSocket listener for push chat messages, file_done, mute, and phone sync.
         {
             let engine = Arc::clone(self);
             tokio::spawn(async move {
@@ -203,7 +197,6 @@ impl CoreEngine {
             });
         }
 
-        // 5. Periodic GitHub Releases API update check (every 30 minutes).
         {
             let engine = Arc::clone(self);
             tokio::spawn(async move {
@@ -281,7 +274,6 @@ impl CoreEngine {
                 error_msg,
                 ..
             } => {
-                // Clear rejected temp_key so a subsequent retry does not keep reusing stale material.
                 set_latest_mobile_temp_key("");
                 let note = if error_msg.is_empty() {
                     format!("Đồng bộ thất bại trên điện thoại (mã {error_code})")

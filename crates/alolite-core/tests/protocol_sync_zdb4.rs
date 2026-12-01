@@ -87,8 +87,8 @@ fn parse_bin_net_tlv_and_hydrate_roundtrips_photo_sticker_and_quote() {
         is_outgoing: false,
         raw_json,
     };
-    assert!(store.upsert_message(&sm).expect("first insert")); // (INV-4)
-    assert!(!store.upsert_message(&sm).expect("idempotent re-insert")); // (INV-4)
+    assert!(store.upsert_message(&sm).expect("first insert"));
+    assert!(!store.upsert_message(&sm).expect("idempotent re-insert"));
 
     let mut threads = Vec::new();
     assert_eq!(store.hydrate_threads(&mut threads, 10).expect("hydrate"), 1);

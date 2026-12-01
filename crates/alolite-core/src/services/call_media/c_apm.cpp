@@ -42,7 +42,7 @@ int alolite_apm_process_render(void* handle, const int16_t* pcm, int num_samples
         return -1;
     }
     AloliteApm* ctx = static_cast<AloliteApm*>(handle);
-    int chunk_size = ctx->sample_rate / 100; // 160 for 16kHz (10 ms)
+    int chunk_size = ctx->sample_rate / 100;
     std::vector<int16_t> scratch_dest(chunk_size, 0);
     for (int offset = 0; offset + chunk_size <= num_samples; offset += chunk_size) {
         ctx->apm->ProcessReverseStream(pcm + offset, ctx->config, ctx->config, scratch_dest.data());
@@ -58,7 +58,7 @@ int alolite_apm_process_capture(void* handle, int16_t* pcm, int num_samples, int
     if (delay_ms >= 0) {
         ctx->apm->set_stream_delay_ms(delay_ms);
     }
-    int chunk_size = ctx->sample_rate / 100; // 160 for 16kHz (10 ms)
+    int chunk_size = ctx->sample_rate / 100;
     for (int offset = 0; offset + chunk_size <= num_samples; offset += chunk_size) {
         ctx->apm->ProcessStream(pcm + offset, ctx->config, ctx->config, pcm + offset);
     }
@@ -74,9 +74,9 @@ void alolite_apm_destroy(void* handle) {
     delete ctx;
 }
 
-} // extern "C"
+}
 
-#else // !HAS_WEBRTC_APM
+#else
 
 extern "C" {
 
@@ -95,6 +95,6 @@ int alolite_apm_process_capture(void*, int16_t*, int, int) {
 void alolite_apm_destroy(void*) {
 }
 
-} // extern "C"
+}
 
-#endif // HAS_WEBRTC_APM
+#endif

@@ -200,7 +200,6 @@ fn linux_xdg_selects_local_share_alolite() {
         0o700
     );
 
-    // Also test explicit XDG_DATA_HOME override
     let custom_xdg = fixture.0.join("custom_xdg");
     let expected_custom = custom_xdg.join("alolite");
     let result = Command::new(env!("CARGO_BIN_EXE_alolite"))

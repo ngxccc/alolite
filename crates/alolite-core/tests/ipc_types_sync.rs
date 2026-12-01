@@ -220,7 +220,6 @@ fn test_ipc_types_sync_with_frontend() {
     if dest_path.exists() {
         let current_content = fs::read_to_string(dest_path).unwrap_or_default();
         if current_content != output {
-            // Write updated content so developers automatically get the refreshed file
             let _ = fs::write(dest_path, &output);
             assert_eq!(
                 current_content, output,

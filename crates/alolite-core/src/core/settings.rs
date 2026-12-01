@@ -5,13 +5,11 @@ use std::collections::{HashMap, HashSet};
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(default)]
 pub struct AppSettings {
-    // 1. Cài đặt chung
     pub show_all_contacts: bool,
     pub language: String,
     pub autostart_on_boot: bool,
     pub remember_login: bool,
     pub download_dir: String,
-    // 2. Quyền riêng tư
     pub show_birthday: String,
     pub show_online_status: bool,
     pub show_seen_status: bool,
@@ -24,27 +22,22 @@ pub struct AppSettings {
     pub friend_src_qr: bool,
     pub friend_src_group: bool,
     pub friend_src_card: bool,
-    // 3. Giao diện
-    pub theme_mode: String, // "light" | "dark" | "system"
-    pub font_size: String,  // "small" | "medium" | "large"
+    pub theme_mode: String,
+    pub font_size: String,
     pub use_avatar_as_wallpaper: bool,
-    // 4. Thông báo
     pub enable_notifications: bool,
     pub play_notification_sound: bool,
-    // 5. Tin nhắn
     pub quick_messages_enabled: bool,
     pub hidden_chat_pin_enabled: bool,
     pub split_priority_inbox: bool,
-    pub excel_paste_mode: String, // "image" | "text" | "ask"
+    pub excel_paste_mode: String,
     pub double_click_to_reply: bool,
     pub show_typing_indicator: bool,
-    pub send_message_key: String, // "enter" | "cmd_enter"
-    // 6. Tiện ích
+    pub send_message_key: String,
     pub suggest_stickers_while_typing: bool,
     pub suggest_mentions: bool,
     pub enable_gif_search: bool,
     pub enable_sticker_keyword_search: bool,
-    // 7. Thiết bị phụ trợ & Âm thanh cuộc gọi
     pub selected_mic_device: String,
     pub selected_speaker_device: String,
     pub selected_camera_device: String,
@@ -54,15 +47,12 @@ pub struct AppSettings {
     pub auto_speaker_agc: bool,
     pub call_ringtone_enabled: bool,
     pub call_ringtone_volume_percent: u32,
-    // 8. Quản lý hội thoại (Context menu: Ghim, Phân loại, Tắt thông báo, Ẩn)
     pub pinned_threads: Vec<String>,
     pub muted_threads: HashMap<String, i64>,
     pub hidden_threads: HashSet<String>,
     pub thread_labels: HashMap<String, String>,
-    // 9. Cập nhật tự động qua GitHub Releases API
     pub auto_check_updates: bool,
     pub skipped_update_version: String,
-    // 10. Đa tài khoản
     pub multi_profile_name: String,
     pub info_drawer_open: bool,
 }

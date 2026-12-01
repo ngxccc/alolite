@@ -180,7 +180,6 @@ async fn download_attachment_with_original_name(
         return Err(format!("Máy chủ trả về mã lỗi HTTP {}", resp.status()));
     }
 
-    // Try to extract original filename from Content-Disposition header if available
     let mut resolved_name = file_name.to_string();
     if let Some(cd) = resp.headers().get(reqwest::header::CONTENT_DISPOSITION) {
         if let Ok(cd_str) = cd.to_str() {

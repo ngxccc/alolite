@@ -80,11 +80,9 @@ async fn sync_phone_messages_emits_finished_error_when_already_running() {
     crate::protocol::sync::PHONE_SYNC_RUNNING.store(true, Ordering::SeqCst);
     let _guard = ResetGuard;
 
-    // Background sync (send_phone_prompt = false) must not clobber active UI state.
     engine.sync_phone_messages(Vec::new(), false).await;
     assert!(events.lock().unwrap().is_empty());
 
-    // User-triggered sync (send_phone_prompt = true) must emit terminal error with empty threads.
     engine.sync_phone_messages(Vec::new(), true).await;
 
     let captured = events.lock().unwrap();

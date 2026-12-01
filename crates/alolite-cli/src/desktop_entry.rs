@@ -17,14 +17,12 @@ pub fn install_desktop_entry() -> Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
 
-    // 1. Install application icon to ~/.local/share/icons/hicolor/256x256/apps/alolite.png
     let icon_dir = home.join(".local/share/icons/hicolor/256x256/apps");
     std::fs::create_dir_all(&icon_dir)?;
     let icon_path = icon_dir.join("alolite.png");
     let icon_bytes = include_bytes!("../../../assets/app_icon.png");
     std::fs::write(&icon_path, icon_bytes)?;
 
-    // 2. Dynamically generate ~/.local/share/applications/alolite.desktop with exact absolute paths
     let app_dir = home.join(".local/share/applications");
     std::fs::create_dir_all(&app_dir)?;
     let desktop_path = app_dir.join("alolite.desktop");
@@ -46,7 +44,6 @@ pub fn install_desktop_entry() -> Result<()> {
     );
     std::fs::write(&desktop_path, desktop_content)?;
 
-    // 3. Trigger desktop database update if tool exists
     if let Ok(mut child) = std::process::Command::new("update-desktop-database")
         .arg(&app_dir)
         .spawn()

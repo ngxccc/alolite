@@ -24,12 +24,10 @@ fn generate_linking_qr_matches_oracle_reference() {
     let sec = hex(k["sec"].as_str().unwrap());
     let ts = k["ts"].as_u64().unwrap();
 
-    // With secret, PC platform (wire value 1, input 2)
     let qr1 = generate_linking_qr(&pub_key, Some(&sec), "TOKEN_KAT", ts, Platform::Pc, None)
         .expect("qr1");
     assert_eq!(qr1, k["qr1"].as_str().unwrap());
 
-    // Relink variant (no secret, relinkId 32 bytes, Web platform)
     let relink_bytes = [0x55u8; 32];
     let qr2 = generate_linking_qr(
         &pub_key,
@@ -141,7 +139,6 @@ fn verify_device_list_flags_stale_device_past_expiry() {
     let k = kat();
     let bytes = hex(k["dlist_bytes"].as_str().unwrap());
     let me_pub = hex(k["mePub"].as_str().unwrap());
-    // d1 is active and checked first, so active TTL dominates even after d2's expiration.
     let exp = check_expiry_time(&bytes, &me_pub, 1_700_005_001).expect("check_expiry");
     assert!(!exp.is_expired);
 }

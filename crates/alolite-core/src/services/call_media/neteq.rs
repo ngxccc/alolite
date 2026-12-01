@@ -109,7 +109,6 @@ impl<D: OpusDecoderBackend> NetEq<D> {
     pub fn push(&mut self, seq: u16, payload: Vec<u8>) {
         let idx = self.unwrap_seq(seq);
         if self.next_idx.is_some_and(|next| idx < next) {
-            // Packet arrived after its playout slot already passed.
             return;
         }
         self.queue.insert(idx, payload);
@@ -261,12 +260,10 @@ mod tests {
                 decode_fec,
             });
             if decode_fec {
-                // Reconstruct 320 samples tagged with `packet[0] + 100`.
                 let fill = i16::from(packet[0]) + 100;
                 pcm[..FRAME_SAMPLES].fill(fill);
                 return Ok(FRAME_SAMPLES);
             }
-            // Payload encoding for test: `[tag, frame_count_20ms]`
             let tag = i16::from(packet[0]);
             let frames = usize::from(packet.get(1).copied().unwrap_or(1));
             let total = frames * FRAME_SAMPLES;
@@ -296,7 +293,6 @@ mod tests {
                 min_delay_packets: 1,
             },
         );
-        // Packet seq=10 carries 60 ms (3 x 320 = 960 samples), tagged with 7.
         neteq.push(10, vec![7, 3]);
         neteq.push(11, vec![8, 1]);
 
@@ -307,7 +303,6 @@ mod tests {
         assert_eq!(neteq.carry_samples(), 640);
         let idx_after_decode = neteq.next_idx();
 
-        // Tick 2 & 3 must drain carry_pcm without popping seq=11 or advancing next_idx.
         let o2 = neteq.pop_frame(&mut out).expect("tick 2");
         assert_eq!(o2, PopOutcome::Carry);
         assert!(out.iter().all(|&s| s == 71));
@@ -319,7 +314,6 @@ mod tests {
         assert_eq!(neteq.carry_samples(), 0);
         assert_eq!(neteq.next_idx(), idx_after_decode);
 
-        // Tick 4 pops seq=11.
         let o4 = neteq.pop_frame(&mut out).expect("tick 4");
         assert_eq!(o4, PopOutcome::Decoded { samples: 320 });
         assert!(out.iter().all(|&s| s == 80));
@@ -361,7 +355,6 @@ mod tests {
                 min_delay_packets: 1,
             },
         );
-        // Push 5 packets into a max_depth=3 buffer -> seq 1 and 2 are pruned; oldest becomes seq 3.
         for seq in 1..=5u16 {
             neteq.push(seq, vec![seq as u8, 1]);
         }
@@ -384,7 +377,6 @@ mod tests {
             },
         );
         neteq.push(10, vec![1, 1]);
-        // seq 11 is missing (single-packet hole); seq 12 is present.
         neteq.push(12, vec![3, 1]);
 
         let mut out = [0i16; FRAME_SAMPLES];
@@ -394,7 +386,6 @@ mod tests {
         );
         assert!(out.iter().all(|&s| s == 10));
 
-        // Missing seq 11 -> FEC from seq 12 with 320-sample buffer.
         assert_eq!(
             neteq.pop_frame(&mut out).expect("seq 11 FEC"),
             PopOutcome::FecRecovered
@@ -403,7 +394,6 @@ mod tests {
         assert!(neteq.decoder.calls.last().unwrap().decode_fec);
         assert_eq!(neteq.decoder.calls.last().unwrap().buf_len, FRAME_SAMPLES);
 
-        // Next tick decodes seq 12 normally.
         assert_eq!(
             neteq.pop_frame(&mut out).expect("seq 12 normal"),
             PopOutcome::Decoded { samples: 320 }
@@ -440,7 +430,6 @@ mod tests {
             assert!(out.iter().all(|&s| s == expected_tag));
         }
 
-        // 5 consecutive PLC ticks with empty queue reset primed state to Buffering.
         for _ in 0..5 {
             assert_eq!(neteq.pop_frame(&mut out).expect("plc"), PopOutcome::Plc);
         }
@@ -484,7 +473,6 @@ mod tests {
         pkt2.truncate(n2);
 
         neteq.push(0, pkt0);
-        // Drop seq 1; push seq 2.
         neteq.push(2, pkt2);
 
         let mut out = [0i16; FRAME_SAMPLES];

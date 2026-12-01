@@ -259,7 +259,6 @@ pub(super) fn extract_zalo_message_text_and_meta(
                 return ("[Nhãn dán]".to_string(), meta);
             }
         }
-        // Photo (msgType == 2)
         if mtype == 2 || wire.has_photo_keys() {
             let ori = jxl_to_jpg_url(wire.photo_url());
             let thumb = jxl_to_jpg_url(wire.photo_thumb_url());
@@ -277,7 +276,6 @@ pub(super) fn extract_zalo_message_text_and_meta(
             meta.insert("link_src".into(), serde_json::json!("Hình ảnh Zalo"));
             return (title.to_string(), meta);
         }
-        // Call bubble or link/file (msgType == 6, 18, 19)
         match wire.action() {
             "recommened.calltime" => return ("📞 Cuộc gọi thoại/video".to_string(), meta),
             "recommened.misscall" => return ("📞 Cuộc gọi nhỡ".to_string(), meta),

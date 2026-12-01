@@ -28,7 +28,6 @@ async fn main() -> Result<()> {
         cli::print_help();
         return Ok(());
     }
-    // 1. Instant standalone CLI flags
     if args.iter().any(|a| a == "--version" || a == "-V") {
         println!("alolite v{}", env!("CARGO_PKG_VERSION"));
         return Ok(());
@@ -43,7 +42,6 @@ async fn main() -> Result<()> {
         return desktop_entry::uninstall_desktop_entry();
     }
 
-    // 2. Initialize XDG storage directory (~/.local/share/alolite)
     let data_path = data_dir::initialize(&args)?;
     if args.iter().any(|a| a == "--print-data-dir") {
         println!("{}", data_path.display());
@@ -70,17 +68,13 @@ async fn main() -> Result<()> {
     let mut s = Session::new(opts.dev_mode, opts.dump, opts.dump_raw)?;
     s.load_or_init_device_identity("device.json");
 
-    // Attempt to restore persistent session from disk
     let session_restored = !opts.force_logout && restore_session(&mut s, opts.dev_mode);
 
-    // If `--mcp` is requested, run Model Context Protocol JSON-RPC server over stdio
     if opts.force_mcp {
         let engine = core::CoreEngine::headless(s, "zalo_history.db");
         return mcp::run_mcp_stdio_server(engine).await;
     }
 
-    // If `--api-port <PORT>` is set without GUI (`--api-only`), run headless REST + MCP HTTP server.
-    // When launched with GUI, the port is handed to `CoreEngine` inside the shared worker runtime.
     if let Some(port) = opts.api_port {
         println!("🌐 REST API & MCP HTTP server đang lắng nghe tại http://127.0.0.1:{port}/api/v1/status");
         if args.iter().any(|a| a == "--api-only") {
@@ -90,12 +84,10 @@ async fn main() -> Result<()> {
         }
     }
 
-    // If neither terminal login nor headless server was requested, launch the sibling Tauri desktop binary.
     if !opts.force_qr && !args.iter().any(|a| a.starts_with("--phone")) {
         return launch_desktop_app(&args);
     }
 
-    // Terminal fallback login flow
     run_terminal_login_flow(s, opts.force_qr, session_restored, &args).await
 }
 

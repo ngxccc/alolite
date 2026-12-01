@@ -201,13 +201,11 @@ fn scan_and_import_zalo_data_dir(
     dst: &mut MessageStore,
     report: &mut ImportReport,
 ) -> Result<()> {
-    // 1. Recover the 32-char XOR key from Local Storage LevelDB if present
     let mut cipher_key = recover_zalo_localstorage_key(root);
     if cipher_key.is_empty() {
         cipher_key = "de039414865b856ea650d3305b1f387f".to_string();
     }
 
-    // 2. Discover user folders under Database/_production
     let mut message_dirs = Vec::new();
     let mut index_files = Vec::new();
 
@@ -232,7 +230,6 @@ fn scan_and_import_zalo_data_dir(
         }
     }
 
-    // 3. Build contact/group name dictionary from Index.db
     let mut id_to_name: std::collections::HashMap<String, (String, bool)> =
         std::collections::HashMap::new();
     for idx_path in index_files {
@@ -249,7 +246,6 @@ fn scan_and_import_zalo_data_dir(
         }
     }
 
-    // 4. Import all message databases in Core/Message
     for msg_dir in message_dirs {
         if let Ok(entries) = std::fs::read_dir(msg_dir) {
             for entry in entries.flatten() {

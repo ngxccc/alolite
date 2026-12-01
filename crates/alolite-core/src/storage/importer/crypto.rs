@@ -99,7 +99,6 @@ pub fn decrypt_sqlcipher_bytes(bytes: &[u8], passphrase: &[u8]) -> Option<Vec<u8
     }
 
     let salt = &bytes[0..16];
-    // PBKDF2-HMAC-SHA512 256000 iterations -> 32-byte key
     let mut derived_key = [0u8; 32];
     pbkdf2_hmac_sha512(passphrase, salt, 256000, &mut derived_key);
 
@@ -123,7 +122,6 @@ pub fn decrypt_sqlcipher_bytes(bytes: &[u8], passphrase: &[u8]) -> Option<Vec<u8
             if decryptor.decrypt_padded::<NoPadding>(&mut dec_buf).is_err() {
                 return None;
             }
-            // Check SQLite magic page size (offset 0..2 in decrypted buffer)
             if dec_buf.len() < 16 || dec_buf[0] != 0x10 || dec_buf[1] != 0x00 {
                 return None;
             }

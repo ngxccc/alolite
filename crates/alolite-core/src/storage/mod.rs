@@ -77,8 +77,6 @@ impl MessageStore {
                 last_ts INTEGER
             );",
         )?;
-        // Migration 1: one-time cleanup of placeholder rows. This DELETE used to run (a full
-        // table scan) on every hydrate; new rows are filtered in `persist_threads` instead.
         if user_version < 1 {
             conn.execute_batch(
                 "BEGIN;
@@ -87,7 +85,6 @@ impl MessageStore {
                  COMMIT;",
             )?;
         }
-        // Migration 2: persist per-thread UnreadState and per-account PollState (`sync_state`).
         if user_version < 2 {
             migrate_v2(&conn)?;
         }
@@ -503,7 +500,6 @@ mod tests {
             })
             .unwrap();
 
-        // Generic placeholder must not overwrite a real name already stored.
         store
             .upsert_thread(&StoredThread {
                 thread_id: "123456".into(),
@@ -518,7 +514,6 @@ mod tests {
         assert_eq!(threads[0].name, "Team AloLite");
         assert_eq!(threads[0].last_ts, 2000);
 
-        // A new real name should still update the stored name.
         store
             .upsert_thread(&StoredThread {
                 thread_id: "123456".into(),
@@ -662,7 +657,6 @@ mod tests {
         ];
         persist_resolved_thread_names_in_store(&mut store, &resolved).unwrap();
 
-        // Simulate restart: hydrate into an empty thread list from SQLite.
         let mut fresh: Vec<Thread> = Vec::new();
         store.hydrate_threads(&mut fresh, 10).unwrap();
         assert_eq!(fresh.len(), 1);
@@ -704,15 +698,13 @@ mod tests {
         };
         persist_threads(&mut store, &[thread]).unwrap();
 
-        // Mark seen optimistically and verify restart hydration keeps unread_count = 0. (INV-6)
         store.mark_thread_seen("u_10", "105").unwrap();
         let mut restarted: Vec<Thread> = Vec::new();
         store.hydrate_threads(&mut restarted, 20).unwrap();
         assert_eq!(restarted.len(), 1);
         assert_eq!(restarted[0].unread.last_seen_id.as_deref(), Some("105"));
-        assert_eq!(restarted[0].unread.count(), 0); // (INV-6)
+        assert_eq!(restarted[0].unread.count(), 0);
 
-        // Older snapshot must never regress `last_seen_id`. (INV-6)
         let mut older_unread = UnreadState::default();
         older_unread.advance_seen("90");
         let older_thread = Thread {
@@ -725,7 +717,7 @@ mod tests {
 
         let mut after_older: Vec<Thread> = Vec::new();
         store.hydrate_threads(&mut after_older, 20).unwrap();
-        assert_eq!(after_older[0].unread.last_seen_id.as_deref(), Some("105")); // (INV-6)
+        assert_eq!(after_older[0].unread.last_seen_id.as_deref(), Some("105"));
     }
 
     #[test]
@@ -757,8 +749,8 @@ mod tests {
         persist_threads_with_poll_state(&mut store, &[t], Some(&ps)).unwrap();
 
         let loaded_ps = store.load_poll_state().unwrap().unwrap();
-        assert_eq!(loaded_ps.last_action_id, "999888777"); // (INV-6)
-        assert_eq!(loaded_ps.last_action_id_other, "111222333"); // (INV-6)
+        assert_eq!(loaded_ps.last_action_id, "999888777");
+        assert_eq!(loaded_ps.last_action_id_other, "111222333");
     }
 
     #[test]
@@ -849,7 +841,6 @@ mod tests {
         assert_eq!(sm.msg_type, "chat.call");
 
         assert!(store.upsert_message(&sm).unwrap());
-        // (INV-4) Re-inserting the same msg_id must be idempotent.
         assert!(!store.upsert_message(&sm).unwrap());
 
         let mut threads = vec![Thread {
