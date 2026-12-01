@@ -12,6 +12,7 @@
     "version:check": "bun scripts/version.ts check",
     "test:scripts": "bun test scripts/",
     "lint:scripts": "./node_modules/.bin/oxlint scripts/",
+    "check:arch": "bun scripts/check-architecture.ts",
     "format": "bun run format:md && bun run format:scripts",
     "format:check": "bun run format:md:check && bun run format:scripts:check",
     "format:md": "./node_modules/.bin/oxfmt --config .oxfmtrc.json '**/*.md'",

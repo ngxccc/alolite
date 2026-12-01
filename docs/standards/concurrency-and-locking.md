@@ -97,3 +97,17 @@ When multiple resources must be locked:
 - [ ] Every channel send handles a closed receiver.
 - [ ] Every spawned task has an owner and a termination path.
 - [ ] Polling loops have a fixed cadence and cannot overlap themselves.
+
+---
+
+## 9. Rule → Enforcer
+
+| Rule                                                                | Enforcer                                                                                             |
+| :------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------- |
+| `StoreHandle` sole `Store` seam (`INV-3`, `INV-6`)                  | `bun run check:arch` + `cargo test -p alolite-core --test architecture_boundaries`                   |
+| `protocol/` vs `storage/` purity (`INV-5`, `ADR-0002`)              | `bun run check:arch` (`checkProtocolStoragePurity`)                                                  |
+| Tauri commands must not block on `fs::read` (`INV-3`)               | `bun run check:arch` (`checkTauriCommandBlockingReads`)                                              |
+| `CallManager` isolated from `CoreEngine::session` (`INV-9`)         | `CallManager` + `CallSignalingTransport` (`call_verification`)                                       |
+| `features/` must not import `shared/api/ipc` or sibling UI (`UI-3`) | `oxlint` `eslint/no-restricted-imports` + `bun run check:arch` (`checkCrossFeatureComponentImports`) |
+| `CoreCommand` errors vs rollback (`dispatchStrict` vs `dispatch`)   | `bun run check:arch` (`checkIpcStrictDispatchContract`) + `stores.test.ts` rollback tests            |
+| Single root `bun.lock` & deduplicated devDependencies (`ADR-0009`)  | `bun run check:arch` (`checkBunWorkspaceHygiene`)                                                    |

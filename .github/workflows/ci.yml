@@ -74,8 +74,13 @@ jobs:
       - name: Install Dependencies
         run: bun install --frozen-lockfile
 
-      - name: Check Versions
-        run: bun scripts/version.ts check
+      - name: Check Root Scripts & Versions
+        run: |
+          bun scripts/version.ts check
+          bun run check:arch
+          bun run lint:scripts
+          bun run test:scripts
+          bun run format:check
 
       - name: Check & Build Frontend
         working-directory: apps/desktop

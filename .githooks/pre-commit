@@ -73,4 +73,16 @@ if [ -n "$SCRIPT_FILES" ]; then
   fi
 fi
 
+# 6. Check polyglot architecture guardrails
+echo "🔍 [pre-commit] Checking architecture guardrails..."
+if command -v bun >/dev/null 2>&1 && [ -f "scripts/check-architecture.ts" ]; then
+  if ! bun scripts/check-architecture.ts; then
+    echo ""
+    echo "❌ [pre-commit] Architecture guardrails failed!"
+    echo "   Fix the violations reported above before committing."
+    echo ""
+    exit 1
+  fi
+fi
+
 exit 0
