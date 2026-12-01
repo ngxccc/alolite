@@ -6,7 +6,7 @@ mod events;
 use std::sync::Arc;
 
 use alolite_core::session::Session;
-use alolite_core::{data_dir, logger, store, CoreEngine};
+use alolite_core::{data_dir, logger, storage, CoreEngine};
 use commands::AppCoreState;
 use events::TauriEventSink;
 use tauri::Manager;
@@ -47,17 +47,17 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
-    let mut initial_threads = store::load_threads_cache();
+    let mut initial_threads = storage::load_threads_cache();
     let uin = session
         .login
         .as_ref()
         .map(|l| l.uin.as_str())
         .unwrap_or_default();
-    let db_path = store::db_path_for_account(uin);
-    store::load_history_into_threads(
+    let db_path = storage::db_path_for_account(uin);
+    storage::load_history_into_threads(
         &db_path,
         &mut initial_threads,
-        store::MessageStore::PRELOAD_MSGS,
+        storage::MessageStore::PRELOAD_MSGS,
     );
 
     tauri::Builder::default()

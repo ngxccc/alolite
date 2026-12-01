@@ -136,7 +136,7 @@ pub async fn sync_phone_messages(
 ) -> Result<(), String> {
     let threads = state
         .engine
-        .list_threads(alolite_core::store::MessageStore::PRELOAD_MSGS)
+        .list_threads(alolite_core::storage::MessageStore::PRELOAD_MSGS)
         .await;
     state
         .engine

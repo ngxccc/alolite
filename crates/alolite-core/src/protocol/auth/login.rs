@@ -20,8 +20,8 @@ use sha2::{Digest, Sha256};
 use crate::clock::unix_now;
 use crate::param_cipher::ParamCipher;
 use crate::protocol::session::server_info::{ServerInfoResponseWireData, ServerInfoWireData};
-use crate::protocol::wire::{field_str, opt_text, WireData};
-use crate::session::{obj, urlencode, Session, ZPW_TYPE, ZPW_VER};
+use crate::protocol::wire::{field_str, obj, opt_text, WireData};
+use crate::session::{urlencode, Session, ZPW_TYPE, ZPW_VER};
 
 /// PasswordCipher (class `N`) — `re-notes/01-login.md` §2.2.
 ///

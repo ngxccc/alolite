@@ -18,9 +18,7 @@ pub use core::{
     AppSettings, CoreBootstrapSnapshot, CoreEngine, CoreEvent, CoreEventDto, CoreEventSink,
     CoreImageData, CoreStatus, DevDiagnosticsSnapshot, ImportSummaryDto, NoopEventSink,
 };
-pub use protocol as zalo;
 pub use protocol::{
     auth, client, crypto, endpoints, messaging, param_cipher, registry, session, social, socket,
     sync, wire, ActionAck, ApiDomain, CommandSpec, SendMessageReceipt, ZaloClient,
 };
-pub use storage as store;

@@ -26,7 +26,6 @@ pub mod transport;
 #[cfg(test)]
 mod tests;
 
-pub use crate::protocol::wire::obj;
 pub use domains::Domains;
 pub use persistence::{detect_device_name, official_imei, DeviceIdentity, LoginInfo, SavedSession};
 pub use privacy::{

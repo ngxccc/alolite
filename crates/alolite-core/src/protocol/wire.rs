@@ -56,15 +56,6 @@ pub fn pick_str(v: &Value, keys: &[&str]) -> Option<String> {
     None
 }
 
-/// Extract a lossless string or integer value from an optional JSON field.
-pub fn val_str(value: Option<&Value>) -> String {
-    match value {
-        Some(Value::String(s)) => s.clone(),
-        Some(Value::Number(n)) => n.to_string(),
-        _ => String::new(),
-    }
-}
-
 /// Parse an `i64` whether Zalo encoded the JSON field as a number or a stringified integer.
 pub fn val_i64(value: Option<&Value>) -> Option<i64> {
     value.and_then(|v| v.as_i64().or_else(|| v.as_str()?.trim().parse().ok()))

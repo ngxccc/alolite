@@ -5,7 +5,7 @@ use std::io::Cursor;
 
 use aes::cipher::{BlockModeEncrypt, KeyIvInit};
 use alolite_core::messaging::Thread;
-use alolite_core::store::{
+use alolite_core::storage::{
     commit_conv_archives_to_store, extract_conv_archives_from_entries, MessageStore, StoredMessage,
     StoredThread,
 };
