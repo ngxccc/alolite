@@ -13,7 +13,7 @@ AloLite is a Tauri v2 + React desktop client backed by `alolite-core` (Rust). Im
 Two alternative designs were evaluated:
 
 1. **WebView WebRTC Bridge**: Forward signaling/PCM across Tauri IPC to WebKitGTK `RTCPeerConnection` / WebAudio. Rejected because WebRTC cannot speak Zalo's custom UDP framing (`0x01`/`0x7f`), pushing 20 ms PCM frames over IPC introduces jitter and violates `INV-3`, and headless `--api-only` / `--mcp` hosts have no WebView.
-2. **Cross-Platform `cpal` Callback Timer vs `libpulse-simple` Hardware Pacing**: Empirical Linux testing (`re-notes/16`) showed that mixing `cpal` / timer-based 20 ms sleeps with PipeWire/Bluetooth quantum wakeups (15–19 ms) causes ~11% over-consumption and starves the jitter buffer into Opus PLC loops.
+2. **Cross-platform `cpal` callback timer vs. `libpulse-simple` hardware pacing.** Empirical Linux testing (`re-notes/16`) showed that mixing `cpal` or timer-based 20 ms sleeps with PipeWire/Bluetooth quantum wakeups (15 to 19 ms) causes ~11% over-consumption and starves the jitter buffer into Opus PLC loops.
 
 - **Target Module**: `crates/alolite-core/src/protocol/call/`, `crates/alolite-core/src/services/call_media/`
 

@@ -41,6 +41,6 @@ Migrate `apps/desktop/` UI primitives to a single-stack **shadcn/ui Base UI** (`
 
 ## Explicit Tradeoffs
 
-- **Single-Stack Big-Bang Primitive Swap vs Dual-Stack Incremental Migration**: Accept updating all `asChild` call sites in one coordinated migration rather than running `@radix-ui/*` and `@base-ui/react` simultaneously, avoiding competing portal/focus-trap stacks and double bundle weight.
-- **Demand-Driven Registry Audit vs Full shadcn Dump**: Install only components with concrete feature demand (`Select`, `AlertDialog`, `Card`, `Textarea`, `Label`) instead of adding all ~50+ registry components, avoiding unused dependencies (`recharts`, `react-day-picker`, `embla-carousel-react`) and unnecessary `oxlint`/`tsc` surface.
-- **Offline `@fontsource-variable/inter` vs System Font Fallback**: Accept ~300 KB local font asset overhead to guarantee consistent Vietnamese `Inter` + `tabular-nums` rendering across Linux distributions without CDN requests.
+- **Single-stack primitive swap vs. dual-stack incremental migration.** Accept updating all `asChild` call sites in one coordinated migration instead of running `@radix-ui/*` and `@base-ui/react` simultaneously to avoid competing portal or focus-trap stacks and double bundle weight.
+- **Demand-driven registry audit vs. full shadcn dump.** Install only components with concrete feature demand (`Select`, `AlertDialog`, `Card`, `Textarea`, `Label`) instead of adding all ~50+ registry components to avoid unused dependencies (`recharts`, `react-day-picker`, `embla-carousel-react`) and unnecessary `oxlint`/`tsc` overhead.
+- **Offline `@fontsource-variable/inter` vs. system font fallback.** Accept ~300 KB local font asset overhead to guarantee consistent Vietnamese `Inter` and `tabular-nums` rendering across Linux distributions without CDN requests.

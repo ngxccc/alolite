@@ -37,5 +37,5 @@ Consolidate frontend state management onto the four Zustand + Immer domain store
 
 ## Explicit Tradeoffs
 
-- **Refactor Surface vs Render & State Integrity**: Accept a multi-file migration across `apps/desktop/src/features/` now instead of keeping a monolithic reducer or leaving `syncDomainStores` in place.
-- **Explicit Cross-Store Coordination vs Single Global Reducer**: Accept explicit multi-store resets on lifecycle transitions (bootstrap, logout, account switch) in exchange for isolated per-domain updates on high-frequency chat/sync events.
+- **Refactor scope vs. render and state integrity.** Accept a multi-file migration across `apps/desktop/src/features/` now instead of keeping a monolithic reducer or leaving `syncDomainStores` in place.
+- **Explicit cross-store coordination vs. single global reducer.** Accept explicit multi-store resets on lifecycle transitions (bootstrap, logout, account switch) in exchange for isolated per-domain updates on high-frequency chat and sync events.

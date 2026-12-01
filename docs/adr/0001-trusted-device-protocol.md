@@ -43,7 +43,7 @@ Re-implement the entire Trusted Device Protocol in clean-room pure Rust under `s
 
 ### Negative / Trade-offs
 
-- Future protocol updates from upstream Zalo require re-verifying against updated official packages using the established REA harness (`re-notes/11-trusted-device-protocol.md`).
+- Future protocol updates from upstream Zalo require re-verifying against updated official packages using the REA test script (`re-notes/11-trusted-device-protocol.md`).
 
 ---
 
@@ -54,7 +54,7 @@ Re-implement the entire Trusted Device Protocol in clean-room pure Rust under `s
 - **INV-3:** Linking MACs must be verified in constant time before parsing inner metadata keys.
 - **INV-4:** Device list companions are strictly ordered by `companion_id` ascending; duplicates are resolved as last-write-wins.
 - **INV-5:** The QR2 companion flow MUST only be offered when the login-time server flag
-  `getServerInfo` → `setttings.authen.trusted_device.qr_format_trust_device` is `1`; with `0`
+  `getServerInfo` (`setttings.authen.trusted_device.qr_format_trust_device`) is `1`; with `0`
   (all live auth hosts, 2026-11-07) the client MUST fall back to plain QR1, matching the reference
   client. `ZALO_QR_TRUSTED=1|0` is the only sanctioned override, for protocol experiments.
 

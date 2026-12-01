@@ -57,7 +57,7 @@ A modern messaging client (`AloLite`) is fundamentally a **rich document, intern
 ## 3. Decision
 
 1. **Retain Tauri v2 + React 19 (`crates/alolite-desktop` + `apps/desktop`) as the canonical desktop UI architecture.**
-   - Do not migrate to Qt6, GPUI, Iced, Slint, or GTK4. The `CoreEngine` (`crates/alolite-core/src/core/`) boundary remains strictly UI-independent (`INV-3`), while `apps/desktop/` leverages the browser engine for text shaping, Vietnamese IME, variable-height virtualization, and media rendering.
+   - Do not migrate to Qt6, GPUI, Iced, Slint, or GTK4. The `CoreEngine` (`crates/alolite-core/src/core/`) boundary remains UI-independent (`INV-3`), while `apps/desktop/` uses the browser engine for text shaping, Vietnamese IME, variable-height virtualization, and media rendering.
 2. **Eliminate IPC & Heap Bottlenecks in the Existing Tauri v2 Layer:**
    - **Authoritative Rust Store for Phone Sync (`sync_phone_messages`):** Stop serializing `Vec<Thread>` from JavaScript back to Rust over JSON IPC when triggering `sync_phone_messages`. Instead, `crates/alolite-desktop/src/commands.rs` hydrates the authoritative thread list directly from `CoreEngine::list_threads` in Rust.
    - **Prune Legacy `egui`-Era IPC Commands:** Remove unused IPC commands (`persist_threads`, `set_known_threads`, `fetch_media_data`) that previously allowed full-thread-list round-trips or redundant PNG Base64 polling.
