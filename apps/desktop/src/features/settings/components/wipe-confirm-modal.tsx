@@ -1,5 +1,4 @@
 import { Trash2 } from "lucide-react";
-import { ipc } from "@/shared/api/ipc";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -11,7 +10,7 @@ import {
   AlertDialogMedia,
   AlertDialogTitle,
 } from "@/shared/ui/alert-dialog";
-import { useUIStore } from "@/stores";
+import { useAuthStore, useUIStore } from "@/stores";
 
 export function WipeConfirmModal() {
   const wipeConfirmOpen = useUIStore((s) => s.wipeConfirmOpen);
@@ -49,7 +48,7 @@ export function WipeConfirmModal() {
             variant="destructive"
             onClick={() => {
               setWipeConfirmOpen(false);
-              void ipc.wipeLocalData();
+              void useAuthStore.getState().wipeLocalData();
             }}
           >
             Xóa dữ liệu

@@ -1,5 +1,4 @@
 import { ChevronUp } from "lucide-react";
-import { ipc } from "@/shared/api/ipc";
 import type { Thread } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
 import { useChatStore } from "@/stores";
@@ -37,7 +36,9 @@ export function ChatHistoryBanners({
           variant="ghost"
           className="flex h-auto cursor-pointer items-center gap-1.5 self-center rounded-full bg-[rgba(255,255,255,0.05)] px-4 py-1 text-xs text-muted-foreground transition hover:bg-[rgba(255,255,255,0.09)] active:scale-95"
           onClick={() =>
-            void ipc.loadGroupHistory(thread.id, thread.is_group, thread.messages.length)
+            void useChatStore
+              .getState()
+              .loadGroupHistory(thread.id, thread.is_group, thread.messages.length)
           }
         >
           <ChevronUp className="h-3 w-3" />

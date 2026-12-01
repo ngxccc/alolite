@@ -1,6 +1,5 @@
 import { useEffect, useState, type SyntheticEvent } from "react";
 import { MessageSquare, Search, UserCheck, UserPlus } from "lucide-react";
-import { ipc, isTauriRuntime } from "@/shared/api/ipc";
 import { Alert, AlertDescription } from "@/shared/ui/alert";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
@@ -28,6 +27,10 @@ export function PhoneLookupModal() {
   const currentUin = useAuthStore((s) => s.uin);
   const setPhoneLookupLoading = useContactsStore((s) => s.setPhoneLookupLoading);
   const setPhoneLookupError = useContactsStore((s) => s.setPhoneLookupError);
+  const checkFriendStatus = useContactsStore((s) => s.checkFriendStatus);
+  const lookupPhone = useContactsStore((s) => s.lookupPhone);
+  const acceptFriend = useContactsStore((s) => s.acceptFriend);
+  const addFriend = useContactsStore((s) => s.addFriend);
   const mediaCache = useMediaCacheStore((s) => s.mediaCache);
   const [phone, setPhone] = useState("");
 
@@ -36,9 +39,9 @@ export function PhoneLookupModal() {
   const friendStatus = p ? friendStatusByUid[p.user_id] : undefined;
 
   useEffect(() => {
-    if (!phoneLookupOpen || !p || isSelf || friendStatus || !isTauriRuntime()) return;
-    void ipc.checkFriendStatus(p.user_id);
-  }, [phoneLookupOpen, p, isSelf, friendStatus]);
+    if (!phoneLookupOpen || !p || isSelf || friendStatus) return;
+    void checkFriendStatus(p.user_id);
+  }, [phoneLookupOpen, p, isSelf, friendStatus, checkFriendStatus]);
 
   if (!phoneLookupOpen) return null;
 
@@ -46,7 +49,7 @@ export function PhoneLookupModal() {
     if (!phone.trim()) return;
     setPhoneLookupError(null);
     setPhoneLookupLoading(true);
-    void ipc.lookupPhone(phone.trim());
+    void lookupPhone(phone.trim());
   };
 
   const submit = (e: SyntheticEvent<HTMLFormElement>) => {
@@ -137,7 +140,7 @@ export function PhoneLookupModal() {
                   <Button
                     type="button"
                     variant="default"
-                    onClick={() => void ipc.acceptFriend(p.user_id, p.display_name || p.zalo_name)}
+                    onClick={() => void acceptFriend(p.user_id, p.display_name || p.zalo_name)}
                     className="h-8 rounded-[6px] px-4 text-sm font-medium"
                   >
                     <UserCheck className="h-3.5 w-3.5" aria-hidden="true" /> Đồng ý
@@ -146,7 +149,7 @@ export function PhoneLookupModal() {
                   <Button
                     type="button"
                     variant="default"
-                    onClick={() => void ipc.addFriend(p.user_id, p.display_name || p.zalo_name)}
+                    onClick={() => void addFriend(p.user_id, p.display_name || p.zalo_name)}
                     className="h-8 rounded-[6px] px-4 text-sm font-medium"
                   >
                     <UserPlus className="h-3.5 w-3.5" aria-hidden="true" /> Kết bạn

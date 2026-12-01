@@ -10,6 +10,7 @@ import { useCallStore } from "./use-call-store";
 import { useChatStore } from "./use-chat-store";
 import { useContactsStore } from "./use-contacts-store";
 import { useMediaCacheStore } from "./use-media-cache-store";
+import { useSettingsStore } from "./use-settings-store";
 import { useUIStore } from "./use-ui-store";
 
 export function bootstrapStores(snap: CoreBootstrapSnapshot): void {
@@ -42,7 +43,7 @@ export function bootstrapStores(snap: CoreBootstrapSnapshot): void {
   const tm = snap.settings.theme_mode;
   ui.setThemeMode(tm === "light" || tm === "system" ? tm : "dark");
 
-  chat.setSettings(snap.settings);
+  useSettingsStore.getState().setSettings(snap.settings);
   call.setSelectedDevices(
     snap.settings.selected_mic_device || null,
     snap.settings.selected_speaker_device || null,
@@ -118,8 +119,9 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
 
     case "AccountSwitched": {
-      const sorted = chat.settings
-        ? sortThreads(event.payload.threads, chat.settings)
+      const currentSettings = useSettingsStore.getState().settings;
+      const sorted = currentSettings
+        ? sortThreads(event.payload.threads, currentSettings)
         : event.payload.threads;
       auth.setLoggedIn({
         uin: event.payload.uin,
@@ -339,8 +341,9 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
         : event.payload.cancelled
           ? `Đã dừng đồng bộ điện thoại (+${event.payload.added} tin nhắn)`
           : `Đồng bộ điện thoại hoàn tất (+${event.payload.added} tin nhắn từ ${event.payload.active_threads} hội thoại)`;
-      const sorted = chat.settings
-        ? sortThreads(event.payload.threads, chat.settings)
+      const currentSettings = useSettingsStore.getState().settings;
+      const sorted = currentSettings
+        ? sortThreads(event.payload.threads, currentSettings)
         : event.payload.threads;
       chat.setPhoneSyncRunning(false);
       chat.setPhoneSyncProgress({
@@ -354,10 +357,11 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
     }
 
     case "MuteSnapshotSynced":
-      chat.syncMuteSnapshot(event.payload.muted_threads);
+      useSettingsStore.getState().syncMuteSnapshot(event.payload.muted_threads);
       return;
 
     case "MuteEventsReceived":
+      useSettingsStore.getState().applyMuteEvents(event.payload.events);
       chat.applyMuteEvents(event.payload.events);
       return;
 

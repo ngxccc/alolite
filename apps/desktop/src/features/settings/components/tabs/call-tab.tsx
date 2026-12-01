@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { Mic, Volume2 } from "lucide-react";
 import { startIncomingRingtone } from "@/features/call/components/incoming-call-modal";
-import { ipc, isTauriRuntime } from "@/shared/api/ipc";
 import type { AudioDeviceList } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
 import { Label } from "@/shared/ui/label";
@@ -21,20 +20,21 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
   const micGainPct = useCallStore((s) => s.micGainPct);
   const setSelectedDevices = useCallStore((s) => s.setSelectedDevices);
   const setAudioConfig = useCallStore((s) => s.setAudioConfig);
+  const listAudioDevices = useCallStore((s) => s.listAudioDevices);
+  const startCallMicTest = useCallStore((s) => s.startCallMicTest);
+  const stopCallMicTest = useCallStore((s) => s.stopCallMicTest);
 
   const [devices, setDevices] = useState<AudioDeviceList>({ inputs: [], outputs: [] });
   const [testingMic, setTestingMic] = useState(false);
 
   useEffect(() => {
-    if (!isTauriRuntime()) return;
-    void ipc
-      .listAudioDevices()
+    void listAudioDevices()
       .then((list) => setDevices(list))
       .catch(() => undefined);
     return () => {
-      void ipc.stopCallMicTest().catch(() => undefined);
+      void stopCallMicTest().catch(() => undefined);
     };
-  }, []);
+  }, [listAudioDevices, stopCallMicTest]);
 
   const micOptions = [
     { value: "", label: "Mặc định hệ thống" },
@@ -50,10 +50,10 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
     const nextSpk = settings.selected_speaker_device || null;
     updateSettings({ selected_mic_device: val });
     setSelectedDevices(nextMic, nextSpk);
-    if (testingMic && isTauriRuntime()) {
-      void ipc
-        .startCallMicTest(nextMic, settings.auto_mic_agc, settings.mic_gain_percent)
-        .catch(() => undefined);
+    if (testingMic) {
+      void startCallMicTest(nextMic, settings.auto_mic_agc, settings.mic_gain_percent).catch(
+        () => undefined,
+      );
     }
   };
 
@@ -65,14 +65,13 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
   };
 
   const handleToggleMicTest = async () => {
-    if (!isTauriRuntime()) return;
     if (testingMic) {
       setTestingMic(false);
-      await ipc.stopCallMicTest().catch(() => undefined);
+      await stopCallMicTest().catch(() => undefined);
       return;
     }
     try {
-      await ipc.startCallMicTest(
+      await startCallMicTest(
         settings.selected_mic_device || null,
         settings.auto_mic_agc,
         settings.mic_gain_percent,

@@ -13,7 +13,6 @@ import {
   User,
   Users,
 } from "lucide-react";
-import { ipc } from "@/shared/api/ipc";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import {
@@ -29,8 +28,13 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { cn } from "cn";
-import { useAuthStore, useChatStore, useMediaCacheStore, useUIStore } from "@/stores";
-import type { AppSettings } from "@/shared/types/ipc.generated";
+import {
+  useAuthStore,
+  useChatStore,
+  useMediaCacheStore,
+  useSettingsStore,
+  useUIStore,
+} from "@/stores";
 import { threadUnreadCount } from "@/features/threads/utils/threads";
 
 function RailBtn({
@@ -82,8 +86,7 @@ function RailBtn({
 }
 
 function SettingsMenu({ isDark }: { isDark: boolean }) {
-  const settings = useChatStore((s) => s.settings);
-  const setSettings = useChatStore((s) => s.setSettings);
+  const updateSettings = useSettingsStore((s) => s.updateSettings);
   const setIsSyncing = useChatStore((s) => s.setIsSyncing);
   const devMode = useUIStore((s) => s.devMode);
   const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);
@@ -91,13 +94,7 @@ function SettingsMenu({ isDark }: { isDark: boolean }) {
   const setDevToolsOpen = useUIStore((s) => s.setDevToolsOpen);
   const [open, setOpen] = useState(false);
   const toggleTheme = () => {
-    if (!settings) return;
-    const next: AppSettings = {
-      ...settings,
-      theme_mode: isDark ? "light" : "dark",
-    };
-    setSettings(next);
-    void ipc.saveSettings(next);
+    void updateSettings({ theme_mode: isDark ? "light" : "dark" });
   };
 
   return (
@@ -175,7 +172,10 @@ function SettingsMenu({ isDark }: { isDark: boolean }) {
 
         <DropdownMenuSeparator />
 
-        <DropdownMenuItem variant="destructive" onClick={() => void ipc.logout()}>
+        <DropdownMenuItem
+          variant="destructive"
+          onClick={() => void useAuthStore.getState().logout()}
+        >
           <LogOut className="h-4 w-4 shrink-0 opacity-80" />
           Đăng xuất
         </DropdownMenuItem>
@@ -196,7 +196,7 @@ export function NavRail() {
   const showToast = useUIStore((s) => s.showToast);
   const threads = useChatStore((s) => s.threads);
   const unreadCounts = useChatStore((s) => s.unreadCounts);
-  const settings = useChatStore((s) => s.settings);
+  const settings = useSettingsStore((s) => s.settings);
   const selectThread = useChatStore((s) => s.selectThread);
   const setIsSyncing = useChatStore((s) => s.setIsSyncing);
 

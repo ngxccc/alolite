@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { Bug, RefreshCw, ShieldAlert, Terminal } from "lucide-react";
-import { ipc, isTauriRuntime } from "@/shared/api/ipc";
 import type { DevDiagnosticsSnapshot, LogEntry } from "@/shared/types/ipc.generated";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
@@ -14,14 +13,14 @@ import { useUIStore } from "@/stores";
 export function DevToolsModal() {
   const devToolsOpen = useUIStore((s) => s.devToolsOpen);
   const setDevToolsOpen = useUIStore((s) => s.setDevToolsOpen);
+  const fetchDevDiagnostics = useUIStore((s) => s.fetchDevDiagnostics);
   const [tab, setTab] = useState<"logs" | "scanner" | "crypto">("logs");
   const [diag, setDiag] = useState<DevDiagnosticsSnapshot | null>(null);
   const [selectedLog, setSelectedLog] = useState<LogEntry | null>(null);
 
   const load = async () => {
-    if (!isTauriRuntime()) return;
-    const snap = await ipc.getDevDiagnostics();
-    setDiag(snap);
+    const snap = await fetchDevDiagnostics();
+    if (snap) setDiag(snap);
   };
 
   useEffect(() => {

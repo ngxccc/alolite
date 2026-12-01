@@ -1,6 +1,7 @@
 export * from "./types";
 export * from "./use-auth-store";
 export * from "./use-ui-store";
+export * from "./use-settings-store";
 export * from "./use-chat-store";
 export * from "./use-contacts-store";
 export * from "./use-call-store";

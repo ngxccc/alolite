@@ -25,13 +25,16 @@ import {
   useAuthStore,
   useChatStore,
   useMediaCacheStore,
+  useSettingsStore,
   useUIStore,
 } from "@/stores";
 
 export function App() {
-  const themeMode = useChatStore((s) => s.settings?.theme_mode ?? "dark");
-  const fontSize = useChatStore((s) => s.settings?.font_size ?? "medium");
-  const downloadDir = useChatStore((s) => s.settings?.download_dir ?? "");
+  const themeMode = useSettingsStore((s) => s.settings?.theme_mode ?? "dark");
+  const fontSize = useSettingsStore((s) => s.settings?.font_size ?? "medium");
+  const downloadDir = useSettingsStore((s) => s.settings?.download_dir ?? "");
+  const downloadFile = useChatStore((s) => s.downloadFile);
+  const checkForUpdates = useUIStore((s) => s.checkForUpdates);
   const toast = useUIStore((s) => s.toast);
   const clearToast = useUIStore((s) => s.clearToast);
   const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);
@@ -81,7 +84,7 @@ export function App() {
         if (active) {
           bootstrapStores(snapshot);
           if (snapshot.logged_in && snapshot.settings.auto_check_updates) {
-            void ipc.checkForUpdates(true);
+            void checkForUpdates(true);
           }
         }
       })
@@ -166,6 +169,7 @@ export function App() {
         viewer={imageViewer}
         mediaCache={mediaCache}
         downloadDir={downloadDir}
+        onDownload={(url, fileName, dir) => void downloadFile(url, fileName, dir)}
         onClose={() => setImageViewerState(null)}
       />
 

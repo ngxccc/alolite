@@ -1,5 +1,4 @@
 import { Trash2 } from "lucide-react";
-import { ipc } from "@/shared/api/ipc";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
@@ -11,7 +10,10 @@ export function AccountTab() {
   const displayName = useAuthStore((s) => s.displayName);
   const avatar = useAuthStore((s) => s.avatar);
   const savedAccounts = useAuthStore((s) => s.savedAccounts);
-  const setSavedAccounts = useAuthStore((s) => s.setSavedAccounts);
+  const logout = useAuthStore((s) => s.logout);
+  const addNewAccount = useAuthStore((s) => s.addNewAccount);
+  const switchAccount = useAuthStore((s) => s.switchAccount);
+  const removeSavedAccount = useAuthStore((s) => s.removeSavedAccount);
   const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);
   const mediaCache = useMediaCacheStore((s) => s.mediaCache);
 
@@ -37,7 +39,7 @@ export function AccountTab() {
               </div>
             </div>
           </div>
-          <Button variant="destructive" size="sm" onClick={() => void ipc.logout()}>
+          <Button variant="destructive" size="sm" onClick={() => void logout()}>
             Đăng xuất
           </Button>
         </div>
@@ -52,7 +54,7 @@ export function AccountTab() {
             size="sm"
             onClick={() => {
               setSettingsOpen(false);
-              void ipc.addNewAccount();
+              void addNewAccount();
             }}
           >
             + Thêm tài khoản (QR)
@@ -91,18 +93,14 @@ export function AccountTab() {
                       <Button
                         variant="default"
                         size="sm"
-                        onClick={() => void ipc.switchAccount(acc.uin)}
+                        onClick={() => void switchAccount(acc.uin)}
                       >
                         Chuyển đổi
                       </Button>
                       <Button
                         variant="destructive"
                         size="icon-sm"
-                        onClick={async () => {
-                          await ipc.deleteSavedAccount(acc.uin);
-                          const next = await ipc.listSavedAccounts();
-                          setSavedAccounts(next);
-                        }}
+                        onClick={() => void removeSavedAccount(acc.uin)}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </Button>

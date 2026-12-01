@@ -1,10 +1,12 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
+import { getIpcClient, resetIpcClient, setIpcClient } from "@/shared/api/ipc-client";
 import { useAuthStore } from "./use-auth-store";
 import { useChatStore } from "./use-chat-store";
 import { useUIStore } from "./use-ui-store";
 import { useContactsStore } from "./use-contacts-store";
 import { useMediaCacheStore } from "./use-media-cache-store";
-import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
+import { useSettingsStore } from "./use-settings-store";
+import type { AppSettings, ChatMessage, Thread } from "@/shared/types/ipc.generated";
 
 describe("Domain Stores Architecture", () => {
   it("useAuthStore handles login and logout lifecycle", () => {
@@ -133,5 +135,105 @@ describe("Domain Stores Architecture", () => {
     expect(state.mediaCache.k1).toBe("data:image/png;base64,1-updated");
     expect(state.mediaCache.k3).toBe("data:image/png;base64,3");
     expect(state.mediaOrder).toEqual(["k1", "k3"]);
+  });
+});
+
+function sampleSettings(overrides: Partial<AppSettings> = {}): AppSettings {
+  return {
+    show_all_contacts: false,
+    language: "vi",
+    autostart_on_boot: false,
+    remember_login: true,
+    download_dir: "/tmp/alolite-downloads",
+    show_birthday: "all",
+    show_online_status: true,
+    show_seen_status: true,
+    allow_message_from: "all",
+    block_typing: false,
+    block_delivered: false,
+    block_seen: false,
+    allow_call_from: "all",
+    allow_search_by_phone: true,
+    friend_src_qr: true,
+    friend_src_group: true,
+    friend_src_card: true,
+    theme_mode: "dark",
+    font_size: "medium",
+    use_avatar_as_wallpaper: false,
+    enable_notifications: true,
+    play_notification_sound: true,
+    quick_messages_enabled: true,
+    hidden_chat_pin_enabled: false,
+    split_priority_inbox: false,
+    excel_paste_mode: "image",
+    double_click_to_reply: false,
+    show_typing_indicator: true,
+    send_message_key: "enter",
+    suggest_stickers_while_typing: true,
+    suggest_mentions: true,
+    enable_gif_search: true,
+    enable_sticker_keyword_search: true,
+    selected_mic_device: "",
+    selected_speaker_device: "",
+    selected_camera_device: "",
+    mic_gain_percent: 100,
+    speaker_gain_percent: 100,
+    auto_mic_agc: true,
+    auto_speaker_agc: true,
+    call_ringtone_enabled: true,
+    call_ringtone_volume_percent: 80,
+    pinned_threads: [],
+    muted_threads: {},
+    hidden_threads: [],
+    thread_labels: {},
+    auto_check_updates: true,
+    skipped_update_version: "",
+    multi_profile_name: "",
+    info_drawer_open: false,
+    ...overrides,
+  };
+}
+
+describe("useSettingsStore & IpcClient port", () => {
+  afterEach(() => {
+    resetIpcClient();
+    useSettingsStore.getState().setSettings(null);
+    useUIStore.getState().clearToast();
+  });
+
+  it("applies optimistic settings update and persists via injected IpcClient", async () => {
+    const base = sampleSettings();
+    useSettingsStore.getState().setSettings(base);
+
+    const savedPayloads: AppSettings[] = [];
+    setIpcClient({
+      ...getIpcClient(),
+      saveSettings: (next) => {
+        savedPayloads.push(next);
+        return Promise.resolve(next);
+      },
+    });
+
+    await useSettingsStore.getState().updateSettings({ theme_mode: "light" });
+
+    expect(savedPayloads.length).toBe(1);
+    expect(savedPayloads[0]?.theme_mode).toBe("light");
+    expect(useSettingsStore.getState().settings?.theme_mode).toBe("light");
+  });
+
+  it("rolls back optimistic settings update and surfaces error toast when saveSettings fails", async () => {
+    const base = sampleSettings({ theme_mode: "dark" });
+    useSettingsStore.getState().setSettings(base);
+
+    setIpcClient({
+      ...getIpcClient(),
+      saveSettings: () => Promise.reject(new Error("Không thể lưu cấu hình")),
+    });
+
+    await useSettingsStore.getState().updateSettings({ theme_mode: "light" });
+
+    expect(useSettingsStore.getState().settings?.theme_mode).toBe("dark");
+    expect(useUIStore.getState().toast?.kind).toBe("error");
+    expect(useUIStore.getState().toast?.message).toBe("Không thể lưu cấu hình");
   });
 });

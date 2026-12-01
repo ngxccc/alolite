@@ -12,13 +12,11 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { ipc, isTauriRuntime } from "@/shared/api/ipc";
-import type { AppSettings } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/shared/ui/dialog";
 import { ScrollArea } from "@/shared/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
-import { useAuthStore, useChatStore, useUIStore, type SettingsTab } from "@/stores";
+import { useAuthStore, useSettingsStore, useUIStore, type SettingsTab } from "@/stores";
 import {
   AccountTab,
   AppearanceTab,
@@ -64,24 +62,18 @@ export function SettingsModal() {
   const settingsOpen = useUIStore((s) => s.settingsOpen);
   const activeSettingsTab = useUIStore((s) => s.activeSettingsTab);
   const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);
-  const settings = useChatStore((s) => s.settings);
-  const setSettings = useChatStore((s) => s.setSettings);
-  const setSavedAccounts = useAuthStore((s) => s.setSavedAccounts);
+  const settings = useSettingsStore((s) => s.settings);
+  const updateSettings = useSettingsStore((s) => s.updateSettings);
+  const refreshSavedAccounts = useAuthStore((s) => s.refreshSavedAccounts);
 
   useEffect(() => {
-    if (!settingsOpen || !isTauriRuntime()) return;
+    if (!settingsOpen) return;
     if (activeSettingsTab === "account") {
-      void ipc.listSavedAccounts().then((accounts) => setSavedAccounts(accounts));
+      void refreshSavedAccounts();
     }
-  }, [settingsOpen, activeSettingsTab, setSavedAccounts]);
+  }, [settingsOpen, activeSettingsTab, refreshSavedAccounts]);
 
   if (!settingsOpen || !settings) return null;
-
-  const updateSettings = (patch: Partial<AppSettings>) => {
-    const next: AppSettings = { ...settings, ...patch };
-    setSettings(next);
-    void ipc.saveSettings(next);
-  };
 
   const ActiveTabContent = TAB_COMPONENTS[activeSettingsTab];
 

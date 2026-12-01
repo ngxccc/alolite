@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
+import { getIpcClient } from "@/shared/api/ipc-client";
 import type { DevDiagnosticsSnapshot, UpdateCheckResult } from "@/shared/types/ipc.generated";
 import type { ImageViewerState, NavSection, SettingsTab } from "./types";
 
@@ -75,6 +76,15 @@ export interface UIState {
     toast: { id?: number; message: string; kind?: "info" | "error" | "success" } | null,
   ) => void;
   clearToast: () => void;
+
+  fetchDevDiagnostics: () => Promise<DevDiagnosticsSnapshot | null>;
+  checkForUpdates: (silent: boolean) => Promise<void>;
+  downloadAndApplyUpdate: (
+    downloadUrl: string,
+    assetName: string,
+    targetVersion: string,
+    expectedSha256: string | null,
+  ) => Promise<void>;
 }
 
 export const useUIStore = create<UIState>()(
@@ -250,5 +260,20 @@ export const useUIStore = create<UIState>()(
       set((state) => {
         state.toast = null;
       }),
+
+    fetchDevDiagnostics: async () => {
+      const client = getIpcClient();
+      if (!client.isTauriRuntime()) return null;
+      const snap = await client.getDevDiagnostics();
+      set((state) => {
+        state.devDiagnostics = snap;
+      });
+      return snap;
+    },
+
+    checkForUpdates: (silent) => getIpcClient().checkForUpdates(silent),
+
+    downloadAndApplyUpdate: (downloadUrl, assetName, targetVersion, expectedSha256) =>
+      getIpcClient().downloadAndApplyUpdate(downloadUrl, assetName, targetVersion, expectedSha256),
   })),
 );

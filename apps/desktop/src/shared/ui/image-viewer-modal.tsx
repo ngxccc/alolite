@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, RotateCcw, X, ZoomIn, ZoomOut } from "lucide-react";
-import { ipc } from "@/shared/api/ipc";
 import { jxlToJpgUrl } from "@/shared/utils/text";
 import { cn } from "cn";
 import { Button } from "./button";
@@ -12,6 +11,7 @@ interface ImageViewerModalProps {
   viewer: ImageViewerState | null;
   mediaCache: Record<string, string | undefined>;
   downloadDir: string;
+  onDownload: (url: string, fileName: string, downloadDir: string) => void;
   onClose: () => void;
 }
 
@@ -26,6 +26,7 @@ export function ImageViewerModal({
   viewer,
   mediaCache,
   downloadDir,
+  onDownload,
   onClose,
 }: ImageViewerModalProps) {
   const [zoom, setZoom] = useState(1);
@@ -170,11 +171,7 @@ export function ImageViewerModal({
                 variant="default"
                 size="sm"
                 onClick={() =>
-                  void ipc.downloadFile(
-                    viewer.fullUrl,
-                    viewer.title || "zalo_image.jpg",
-                    downloadDir,
-                  )
+                  onDownload(viewer.fullUrl, viewer.title || "zalo_image.jpg", downloadDir)
                 }
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" /> Tải xuống

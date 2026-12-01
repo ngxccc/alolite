@@ -1,5 +1,4 @@
 import { useEffect, useRef } from "react";
-import { ipc, isTauriRuntime } from "@/shared/api/ipc";
 import type { Thread } from "@/shared/types/ipc.generated";
 import { cn } from "cn";
 import { dayKey, matchesVnQuery } from "@/shared/utils/text";
@@ -47,17 +46,19 @@ export function ChatArea() {
   }
 
   useEffect(() => {
-    if (!thread || !isTauriRuntime()) return;
+    if (!thread) return;
     if (!hydratedThreadIdsRef.current.has(thread.id)) {
       hydratedThreadIdsRef.current.add(thread.id);
-      void ipc.loadGroupHistory(thread.id, thread.is_group, thread.messages.length);
+      void useChatStore
+        .getState()
+        .loadGroupHistory(thread.id, thread.is_group, thread.messages.length);
     }
     if (
       !thread.is_group &&
       !thread.name.includes("Cloud của tôi") &&
       !friendStatusByUid[thread.id]
     ) {
-      void ipc.checkFriendStatus(thread.id);
+      void useContactsStore.getState().checkFriendStatus(thread.id);
     }
   }, [thread, friendStatusByUid]);
 

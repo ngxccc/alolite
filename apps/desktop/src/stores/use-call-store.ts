@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import type { CallPhase } from "@/shared/types/ipc.generated";
+import { getIpcClient } from "@/shared/api/ipc-client";
+import type { AudioDeviceList, CallPhase } from "@/shared/types/ipc.generated";
+import { useUIStore } from "./use-ui-store";
 
 export interface CallStateSnapshot {
   phase: CallPhase;
@@ -53,6 +55,21 @@ interface CallStoreState {
     speakerVolume: number,
   ) => void;
   resetCall: () => void;
+
+  startCall: (peerId: string, peerName: string | null, peerAvatar: string | null) => Promise<void>;
+  answerCall: (accept: boolean) => Promise<void>;
+  endCall: () => Promise<void>;
+  setCallMuted: (muted: boolean) => Promise<void>;
+  listAudioDevices: () => Promise<AudioDeviceList>;
+  setCallDevices: (micId: string | null, speakerId: string | null) => Promise<void>;
+  setCallAudioConfig: (
+    autoMic: boolean,
+    autoSpeaker: boolean,
+    micPct: number,
+    speakerPct: number,
+  ) => Promise<void>;
+  startCallMicTest: (micId: string | null, autoMic: boolean, micPct: number) => Promise<void>;
+  stopCallMicTest: () => Promise<void>;
 }
 
 export const useCallStore = create<CallStoreState>()(
@@ -132,5 +149,37 @@ export const useCallStore = create<CallStoreState>()(
         state.micLevel = 0;
         state.speakerLevel = 0;
       }),
+
+    startCall: async (peerId, peerName, peerAvatar) => {
+      try {
+        await getIpcClient().startCall(peerId, peerName, peerAvatar);
+      } catch (err) {
+        const msg =
+          err && typeof err === "object" && "message" in err && typeof err.message === "string"
+            ? err.message
+            : err instanceof Error
+              ? err.message
+              : String(err);
+        useUIStore.getState().showToast(msg, "error");
+      }
+    },
+
+    answerCall: (accept) => getIpcClient().answerCall(accept),
+
+    endCall: () => getIpcClient().endCall(),
+
+    setCallMuted: (muted) => getIpcClient().setCallMuted(muted),
+
+    listAudioDevices: () => getIpcClient().listAudioDevices(),
+
+    setCallDevices: (micId, speakerId) => getIpcClient().setCallDevices(micId, speakerId),
+
+    setCallAudioConfig: (autoMic, autoSpeaker, micPct, speakerPct) =>
+      getIpcClient().setCallAudioConfig(autoMic, autoSpeaker, micPct, speakerPct),
+
+    startCallMicTest: (micId, autoMic, micPct) =>
+      getIpcClient().startCallMicTest(micId, autoMic, micPct),
+
+    stopCallMicTest: () => getIpcClient().stopCallMicTest(),
   })),
 );

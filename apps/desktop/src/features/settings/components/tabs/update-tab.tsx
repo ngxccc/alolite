@@ -1,5 +1,4 @@
 import { Download, RefreshCw } from "lucide-react";
-import { ipc } from "@/shared/api/ipc";
 import { Button } from "@/shared/ui/button";
 import { useAuthStore, useUIStore } from "@/stores";
 import { RowDivider, SectionHeading, SettingCard, SwitchRow } from "../primitives";
@@ -12,6 +11,8 @@ export function UpdateTab({ settings, updateSettings }: SettingsTabProps) {
   const updateDownloading = useUIStore((s) => s.updateDownloading);
   const updateDownloadMessage = useUIStore((s) => s.updateDownloadMessage);
   const setUpdateChecking = useUIStore((s) => s.setUpdateChecking);
+  const checkForUpdates = useUIStore((s) => s.checkForUpdates);
+  const downloadAndApplyUpdate = useUIStore((s) => s.downloadAndApplyUpdate);
 
   return (
     <>
@@ -34,7 +35,7 @@ export function UpdateTab({ settings, updateSettings }: SettingsTabProps) {
             disabled={updateChecking}
             onClick={() => {
               setUpdateChecking(true);
-              void ipc.checkForUpdates(false);
+              void checkForUpdates(false);
             }}
           >
             <RefreshCw className="h-3.5 w-3.5" /> Kiểm tra ngay
@@ -48,7 +49,7 @@ export function UpdateTab({ settings, updateSettings }: SettingsTabProps) {
                 variant="default"
                 disabled={updateDownloading}
                 onClick={() =>
-                  void ipc.downloadAndApplyUpdate(
+                  void downloadAndApplyUpdate(
                     updateInfo.download_url!,
                     updateInfo.asset_name ?? "alolite",
                     updateInfo.latest_version,

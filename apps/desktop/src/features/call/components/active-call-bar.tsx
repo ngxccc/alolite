@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { Mic, MicOff, PhoneCall, PhoneOff, SlidersHorizontal, Volume2 } from "lucide-react";
-import { ipc } from "@/shared/api/ipc";
 import type { AudioDeviceList, CallPhase } from "@/shared/types/ipc.generated";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
@@ -90,7 +89,7 @@ export function ActiveCallBar() {
 
   const handleToggleMute = async () => {
     try {
-      await ipc.setCallMuted(!isMuted);
+      await useCallStore.getState().setCallMuted(!isMuted);
     } catch (err) {
       console.error("Failed to toggle call mute:", err);
       showToast("Không thể đổi trạng thái mic", "error");
@@ -104,7 +103,7 @@ export function ActiveCallBar() {
     }
     setLoadingDevices(true);
     try {
-      const list = await ipc.listAudioDevices();
+      const list = await useCallStore.getState().listAudioDevices();
       setDevices(list);
     } catch (err) {
       console.error("Failed to list audio devices:", err);
@@ -118,7 +117,7 @@ export function ActiveCallBar() {
     const nextMic = micId ?? null;
     setSelectedDevices(nextMic, selectedSpeakerId);
     try {
-      await ipc.setCallDevices(nextMic, selectedSpeakerId);
+      await useCallStore.getState().setCallDevices(nextMic, selectedSpeakerId);
     } catch (err) {
       console.error("Failed to change microphone:", err);
       showToast("Không thể đổi micro", "error");
@@ -129,7 +128,7 @@ export function ActiveCallBar() {
     const nextSpeaker = speakerId ?? null;
     setSelectedDevices(selectedMicId, nextSpeaker);
     try {
-      await ipc.setCallDevices(selectedMicId, nextSpeaker);
+      await useCallStore.getState().setCallDevices(selectedMicId, nextSpeaker);
     } catch (err) {
       console.error("Failed to change speaker:", err);
       showToast("Không thể đổi loa", "error");
@@ -144,7 +143,9 @@ export function ActiveCallBar() {
   ) => {
     setAudioConfig(nextAutoMic, nextAutoSpeaker, nextMic, nextSpeaker);
     try {
-      await ipc.setCallAudioConfig(nextAutoMic, nextAutoSpeaker, nextMic, nextSpeaker);
+      await useCallStore
+        .getState()
+        .setCallAudioConfig(nextAutoMic, nextAutoSpeaker, nextMic, nextSpeaker);
     } catch (err) {
       console.error("Failed to update call audio config:", err);
     }
@@ -152,7 +153,7 @@ export function ActiveCallBar() {
 
   const handleEndCall = async () => {
     try {
-      await ipc.endCall();
+      await useCallStore.getState().endCall();
     } catch (err) {
       console.error("Failed to end call:", err);
       showToast("Không thể kết thúc cuộc gọi", "error");

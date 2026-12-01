@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
+import { getIpcClient } from "@/shared/api/ipc-client";
 import {
   advanceUnreadSeenFromMessages,
   mergeThreadInto,
@@ -7,7 +8,6 @@ import {
   sortThreads,
 } from "@/features/threads/utils/threads";
 import type {
-  AppSettings,
   ChatMessage,
   CoreEventDto,
   DeliveryState,
@@ -16,6 +16,7 @@ import type {
   StickerItem,
   Thread,
 } from "@/shared/types/ipc.generated";
+import { useSettingsStore } from "./use-settings-store";
 
 type MuteEventItem = Extract<
   CoreEventDto,
@@ -48,8 +49,6 @@ export interface ChatStoreState {
   lastSyncStats: string | null;
   phoneSyncRunning: boolean;
   phoneSyncProgress: { current: number; total: number; stage?: string } | null;
-
-  settings: AppSettings | null;
 
   setThreads: (threads: Thread[]) => void;
   selectThread: (threadId: string | null) => void;
@@ -84,7 +83,6 @@ export interface ChatStoreState {
   deleteMessageLocal: (threadId: string, msgId: string | null | undefined, ts: number) => void;
   recallMessageLocal: (threadId: string, msgId: string | null | undefined, ts: number) => void;
   clearAllMessagesLocal: () => void;
-  syncMuteSnapshot: (mutedThreads: Record<string, number>) => void;
   applyMuteEvents: (events: MuteEventItem[]) => void;
   resetChatSession: () => void;
 
@@ -100,8 +98,60 @@ export interface ChatStoreState {
     progress: { current: number; total: number; stage?: string } | null,
   ) => void;
 
-  setSettings: (settings: AppSettings | null) => void;
-  updateSettings: (partial: Partial<AppSettings>) => void;
+  sendMessage: (toId: string, text: string, isGroup: boolean) => Promise<void>;
+  sendQuote: (toId: string, text: string, quoted: ChatMessage, isGroup: boolean) => Promise<void>;
+  sendAttachmentFile: (
+    toId: string,
+    isGroup: boolean,
+    path: string,
+    caption: string,
+  ) => Promise<void>;
+  sendAttachmentBytes: (
+    toId: string,
+    isGroup: boolean,
+    fileName: string,
+    bytes: number[],
+    caption: string,
+  ) => Promise<void>;
+  pickAndSendAttachment: (
+    toId: string,
+    isGroup: boolean,
+    imagesOnly: boolean,
+    caption: string,
+  ) => Promise<boolean>;
+  sendTyping: (threadId: string, isGroup: boolean) => Promise<void>;
+  reactMessage: (
+    toId: string,
+    isGroup: boolean,
+    msg: ChatMessage,
+    reaction: string,
+  ) => Promise<void>;
+  recallMessage: (toId: string, isGroup: boolean, msg: ChatMessage) => Promise<void>;
+  deleteForMe: (toId: string, isGroup: boolean, msg: ChatMessage) => Promise<void>;
+  forwardMessage: (targetId: string, isGroup: boolean, msg: ChatMessage) => Promise<void>;
+  loadGroupHistory: (threadId: string, isGroup: boolean, loadedCount: number) => Promise<void>;
+  sendSeen: (threadId: string, isGroup: boolean, newestNumericId: string) => Promise<void>;
+  markThreadUnread: (threadId: string, isGroup: boolean, markUnread: boolean) => Promise<void>;
+  deleteThread: (threadId: string, isGroup: boolean, lastCliMsgId: string) => Promise<void>;
+  refreshThreads: (manual: boolean) => Promise<void>;
+  syncPhoneMessages: (full: boolean) => Promise<void>;
+  cancelPhoneSync: () => Promise<void>;
+  syncHistory: (targets: [string, string, boolean][]) => Promise<void>;
+  cancelCloudSync: () => Promise<void>;
+  sendSticker: (
+    toId: string,
+    stickerId: number,
+    cateId: number,
+    stickerType: number,
+    isGroup: boolean,
+  ) => Promise<void>;
+  suggestComposerStickers: (text: string) => Promise<void>;
+  searchStickers: (query: string) => Promise<void>;
+  fetchStickerStore: () => Promise<void>;
+  fetchStickerPack: (packId: number, packName: string) => Promise<void>;
+  parseLinkPreview: (url: string) => Promise<void>;
+  downloadFile: (url: string, fileName: string, downloadDir: string) => Promise<void>;
+  openExternalUrl: (url: string) => Promise<void>;
 }
 
 export const useChatStore = create<ChatStoreState>()(
@@ -131,8 +181,6 @@ export const useChatStore = create<ChatStoreState>()(
     lastSyncStats: null,
     phoneSyncRunning: false,
     phoneSyncProgress: null,
-
-    settings: null,
 
     setThreads: (threads) =>
       set((state) => {
@@ -307,7 +355,8 @@ export const useChatStore = create<ChatStoreState>()(
           }
         }
         const rawList = Array.from(byId.values());
-        const sorted = state.settings ? sortThreads(rawList, state.settings) : rawList;
+        const currentSettings = useSettingsStore.getState().settings;
+        const sorted = currentSettings ? sortThreads(rawList, currentSettings) : rawList;
         state.threads = sorted;
         state.selectedThreadId =
           state.selectedThreadId && sorted.some((t) => t.id === state.selectedThreadId)
@@ -371,26 +420,9 @@ export const useChatStore = create<ChatStoreState>()(
         }
       }),
 
-    syncMuteSnapshot: (mutedThreads) =>
-      set((state) => {
-        if (!state.settings) return;
-        state.settings.muted_threads = {
-          ...state.settings.muted_threads,
-          ...mutedThreads,
-        };
-      }),
-
     applyMuteEvents: (events) =>
       set((state) => {
-        if (!state.settings) return;
         for (const ev of events) {
-          if (ev.muted) {
-            if (ev.settings_until != null) {
-              state.settings.muted_threads[ev.thread_id] = ev.settings_until;
-            }
-          } else {
-            delete state.settings.muted_threads[ev.thread_id];
-          }
           const thread = state.threads.find((t) => t.id === ev.thread_id);
           if (thread) {
             thread.presentation.muted = ev.muted;
@@ -453,19 +485,93 @@ export const useChatStore = create<ChatStoreState>()(
         state.phoneSyncProgress = progress;
       }),
 
-    setSettings: (settings) =>
-      set((state) => {
-        state.settings = settings;
-        if (settings) {
-          state.threads = sortThreads(state.threads, settings);
-        }
-      }),
+    sendMessage: (toId, text, isGroup) => getIpcClient().sendMessage(toId, text, isGroup),
 
-    updateSettings: (partial) =>
-      set((state) => {
-        if (state.settings) {
-          Object.assign(state.settings, partial);
-        }
-      }),
+    sendQuote: (toId, text, quoted, isGroup) =>
+      getIpcClient().sendQuote(toId, text, quoted, isGroup),
+
+    sendAttachmentFile: (toId, isGroup, path, caption) =>
+      getIpcClient().sendAttachmentFile(toId, isGroup, path, caption),
+
+    sendAttachmentBytes: (toId, isGroup, fileName, bytes, caption) =>
+      getIpcClient().sendAttachmentBytes(toId, isGroup, fileName, bytes, caption),
+
+    pickAndSendAttachment: async (toId, isGroup, imagesOnly, caption) => {
+      const client = getIpcClient();
+      const picked = await client.pickFile({
+        imagesOnly,
+        title: imagesOnly ? "Chọn hình ảnh để gửi" : "Chọn tập tin để gửi",
+      });
+      if (!picked) return false;
+      await client.sendAttachmentFile(toId, isGroup, picked, caption);
+      return true;
+    },
+
+    sendTyping: (threadId, isGroup) => getIpcClient().sendTyping(threadId, isGroup),
+
+    reactMessage: (toId, isGroup, msg, reaction) =>
+      getIpcClient().reactMessage(toId, isGroup, msg, reaction),
+
+    recallMessage: (toId, isGroup, msg) => getIpcClient().recallMessage(toId, isGroup, msg),
+
+    deleteForMe: (toId, isGroup, msg) => getIpcClient().deleteForMe(toId, isGroup, msg),
+
+    forwardMessage: (targetId, isGroup, msg) =>
+      getIpcClient().forwardMessage(targetId, isGroup, msg),
+
+    loadGroupHistory: (threadId, isGroup, loadedCount) => {
+      const client = getIpcClient();
+      if (!client.isTauriRuntime()) return Promise.resolve();
+      return client.loadGroupHistory(threadId, isGroup, loadedCount);
+    },
+
+    sendSeen: (threadId, isGroup, newestNumericId) =>
+      getIpcClient().sendSeen(threadId, isGroup, newestNumericId),
+
+    markThreadUnread: (threadId, isGroup, markUnread) =>
+      getIpcClient().markThreadUnread(threadId, isGroup, markUnread),
+
+    deleteThread: (threadId, isGroup, lastCliMsgId) =>
+      getIpcClient().deleteThread(threadId, isGroup, lastCliMsgId),
+
+    refreshThreads: (manual) => getIpcClient().refreshThreads(manual),
+
+    syncPhoneMessages: (full) => getIpcClient().syncPhoneMessages(full),
+
+    cancelPhoneSync: () => getIpcClient().cancelPhoneSync(),
+
+    syncHistory: (targets) => getIpcClient().syncHistory(targets),
+
+    cancelCloudSync: () => getIpcClient().cancelCloudSync(),
+
+    sendSticker: (toId, stickerId, cateId, stickerType, isGroup) =>
+      getIpcClient().sendSticker(toId, stickerId, cateId, stickerType, isGroup),
+
+    suggestComposerStickers: (text) => {
+      const client = getIpcClient();
+      if (!client.isTauriRuntime()) return Promise.resolve();
+      return client.suggestComposerStickers(text);
+    },
+
+    searchStickers: (query) => getIpcClient().searchStickers(query),
+
+    fetchStickerStore: () => {
+      const client = getIpcClient();
+      if (!client.isTauriRuntime()) return Promise.resolve();
+      return client.fetchStickerStore();
+    },
+
+    fetchStickerPack: (packId, packName) => getIpcClient().fetchStickerPack(packId, packName),
+
+    parseLinkPreview: (url) => {
+      const client = getIpcClient();
+      if (!client.isTauriRuntime()) return Promise.resolve();
+      return client.parseLinkPreview(url);
+    },
+
+    downloadFile: (url, fileName, downloadDir) =>
+      getIpcClient().downloadFile(url, fileName, downloadDir),
+
+    openExternalUrl: (url) => getIpcClient().openExternalUrl(url),
   })),
 );

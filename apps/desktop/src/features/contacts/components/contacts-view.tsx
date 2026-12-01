@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { Search, UserPlus, Users, UserCheck, ArrowUpDown } from "lucide-react";
-import { ipc } from "@/shared/api/ipc";
 import { Button } from "@/shared/ui/button";
 import { Card } from "@/shared/ui/card";
 import { Input } from "@/shared/ui/input";
@@ -449,14 +448,14 @@ function FriendRequestCard({ thread, mediaCache }: FriendRequestCardProps) {
         <Button
           variant="secondary"
           className="h-8 flex-1"
-          onClick={() => void ipc.rejectFriend(thread.id, thread.name)}
+          onClick={() => void useContactsStore.getState().rejectFriend(thread.id, thread.name)}
         >
           Từ chối
         </Button>
         <Button
           variant="default"
           className="h-8 flex-1"
-          onClick={() => void ipc.acceptFriend(thread.id, thread.name)}
+          onClick={() => void useContactsStore.getState().acceptFriend(thread.id, thread.name)}
         >
           Đồng ý
         </Button>

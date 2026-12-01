@@ -15,7 +15,6 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { ipc } from "@/shared/api/ipc";
 import type { Thread } from "@/shared/types/ipc.generated";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
@@ -38,7 +37,13 @@ import {
 } from "@/shared/ui/dropdown-menu";
 import { cn } from "cn";
 import { matchesVnQuery } from "@/shared/utils/text";
-import { useChatStore, useContactsStore, useMediaCacheStore, useUIStore } from "@/stores";
+import {
+  useChatStore,
+  useContactsStore,
+  useMediaCacheStore,
+  useSettingsStore,
+  useUIStore,
+} from "@/stores";
 import {
   isThreadMuted,
   threadMemberCount,
@@ -51,11 +56,17 @@ export function ThreadsSidebar() {
   const threadFilter = useChatStore((s) => s.threadFilter);
   const searchQuery = useChatStore((s) => s.searchQuery);
   const unreadCounts = useChatStore((s) => s.unreadCounts);
-  const settings = useChatStore((s) => s.settings);
+  const settings = useSettingsStore((s) => s.settings);
   const selectThread = useChatStore((s) => s.selectThread);
   const setThreadFilter = useChatStore((s) => s.setThreadFilter);
   const setSearchQuery = useChatStore((s) => s.setSearchQuery);
-  const setSettings = useChatStore((s) => s.setSettings);
+  const togglePinThread = useSettingsStore((s) => s.togglePinThread);
+  const muteThread = useSettingsStore((s) => s.muteThread);
+  const hideThread = useSettingsStore((s) => s.hideThread);
+  const lookupPhone = useContactsStore((s) => s.lookupPhone);
+  const sendSeen = useChatStore((s) => s.sendSeen);
+  const markThreadUnread = useChatStore((s) => s.markThreadUnread);
+  const deleteThread = useChatStore((s) => s.deleteThread);
   const mediaCache = useMediaCacheStore((s) => s.mediaCache);
   const setPhoneLookupOpen = useUIStore((s) => s.setPhoneLookupOpen);
   const setActiveSection = useUIStore((s) => s.setActiveSection);
@@ -118,43 +129,25 @@ export function ThreadsSidebar() {
       setPhoneLookupOpen(true);
       setPhoneLookupError(null);
       setPhoneLookupLoading(true);
-      void ipc.lookupPhone(searchQuery.trim());
+      void lookupPhone(searchQuery.trim());
     }
   };
 
   const togglePin = (thread: Thread) => {
-    if (!settings) return;
-    const isPinned = thread.presentation.pinned || pinnedSet.has(thread.id);
-    const nextPinned = isPinned
-      ? settings.pinned_threads.filter((id) => id !== thread.id)
-      : [...settings.pinned_threads, thread.id];
-    const nextSettings = { ...settings, pinned_threads: nextPinned };
-    setSettings(nextSettings);
-    void ipc.saveSettings(nextSettings);
-    void ipc.pinThread(thread.id, thread.is_group, !isPinned);
+    void togglePinThread(thread.id, thread.is_group);
   };
 
   const toggleMute = (thread: Thread, durationSec: number, mute: boolean) => {
-    if (!settings) return;
-    const nextMuted = { ...settings.muted_threads };
-    if (mute) {
-      nextMuted[thread.id] = durationSec > 0 ? Math.floor(Date.now() / 1000) + durationSec : -1;
-    } else {
-      delete nextMuted[thread.id];
-    }
-    const nextSettings = { ...settings, muted_threads: nextMuted };
-    setSettings(nextSettings);
-    void ipc.saveSettings(nextSettings);
-    void ipc.muteThread(thread.id, thread.is_group, durationSec, mute);
+    const untilMs = mute
+      ? durationSec > 0
+        ? Math.floor(Date.now() / 1000) + durationSec
+        : -1
+      : null;
+    void muteThread(thread.id, thread.is_group, durationSec, mute, untilMs);
   };
 
   const toggleHide = (thread: Thread) => {
-    if (!settings) return;
-    const nextHidden = [...settings.hidden_threads, thread.id];
-    const nextSettings = { ...settings, hidden_threads: nextHidden };
-    setSettings(nextSettings);
-    void ipc.saveSettings(nextSettings);
-    void ipc.hideThread(thread.id, thread.is_group, true);
+    void hideThread(thread.id, thread.is_group);
   };
 
   return (
@@ -237,7 +230,7 @@ export function ThreadsSidebar() {
                           t.messages.toReversed().find((m) => /^\d+$/.test(m.id))?.id ??
                           t.messages.at(-1)?.id ??
                           "";
-                        void ipc.sendSeen(t.id, t.is_group, newestNumeric);
+                        void sendSeen(t.id, t.is_group, newestNumeric);
                       }
                     }
                   }}
@@ -361,7 +354,7 @@ export function ThreadsSidebar() {
                             last?.id ??
                             "";
                           if (hadUnread || (last && !last.is_outgoing && newestNumeric)) {
-                            void ipc.sendSeen(t.id, t.is_group, newestNumeric);
+                            void sendSeen(t.id, t.is_group, newestNumeric);
                           }
                         }}
                         className={cn(
@@ -444,7 +437,7 @@ export function ThreadsSidebar() {
                     <ContextMenuItem
                       onClick={() => {
                         const markUnread = !t.unread.marked_unread;
-                        void ipc.markThreadUnread(t.id, t.is_group, markUnread);
+                        void markThreadUnread(t.id, t.is_group, markUnread);
                       }}
                     >
                       {t.unread.marked_unread ? (
@@ -479,7 +472,7 @@ export function ThreadsSidebar() {
                       variant="destructive"
                       onClick={() => {
                         const last = t.messages.at(-1);
-                        void ipc.deleteThread(
+                        void deleteThread(
                           t.id,
                           t.is_group,
                           last?.client_message_id ?? last?.id ?? "",

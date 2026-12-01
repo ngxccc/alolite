@@ -1,6 +1,5 @@
 import { useEffect, useRef } from "react";
 import { Phone, PhoneOff } from "lucide-react";
-import { ipc } from "@/shared/api/ipc";
 import { Button } from "@/shared/ui/button";
 import {
   Dialog,
@@ -10,7 +9,7 @@ import {
   DialogTitle,
 } from "@/shared/ui/dialog";
 import { UserAvatar } from "@/shared/ui/user-avatar";
-import { useCallStore, useChatStore, useMediaCacheStore, useUIStore } from "@/stores";
+import { useCallStore, useMediaCacheStore, useSettingsStore, useUIStore } from "@/stores";
 
 const noop = (): void => undefined;
 
@@ -117,8 +116,9 @@ export function IncomingCallModal() {
   const peerId = useCallStore((s) => s.peerId);
   const peerName = useCallStore((s) => s.peerName);
   const peerAvatar = useCallStore((s) => s.peerAvatar);
-  const ringtoneEnabled = useChatStore((s) => s.settings?.call_ringtone_enabled ?? true);
-  const ringtoneVolumePct = useChatStore((s) => s.settings?.call_ringtone_volume_percent ?? 80);
+  const ringtoneEnabled = useSettingsStore((s) => s.settings?.call_ringtone_enabled ?? true);
+  const ringtoneVolumePct = useSettingsStore((s) => s.settings?.call_ringtone_volume_percent ?? 80);
+  const answerCall = useCallStore((s) => s.answerCall);
   const mediaCache = useMediaCacheStore((s) => s.mediaCache);
   const showToast = useUIStore((s) => s.showToast);
   const stopRingtoneRef = useRef<(() => void) | null>(null);
@@ -149,7 +149,7 @@ export function IncomingCallModal() {
     stopRingtoneRef.current?.();
     stopRingtoneRef.current = null;
     try {
-      await ipc.answerCall(accept);
+      await answerCall(accept);
     } catch (err) {
       console.error("Failed to answer incoming call:", err);
       showToast("Không thể phản hồi cuộc gọi", "error");

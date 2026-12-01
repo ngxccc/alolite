@@ -13,13 +13,18 @@ import {
   UserX,
   X,
 } from "lucide-react";
-import { ipc } from "@/shared/api/ipc";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { Button } from "@/shared/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { cn } from "cn";
 import { jxlToJpgUrl } from "@/shared/utils/text";
-import { useChatStore, useContactsStore, useMediaCacheStore, useUIStore } from "@/stores";
+import {
+  useChatStore,
+  useContactsStore,
+  useMediaCacheStore,
+  useSettingsStore,
+  useUIStore,
+} from "@/stores";
 import { isFileMessage, isPhotoMessage, isVideoMessage } from "@/features/chat/utils/messages";
 import { isThreadMuted, threadMemberCount } from "@/features/threads/utils/threads";
 
@@ -54,9 +59,15 @@ export function InfoDrawer() {
   const threads = useChatStore((s) => s.threads);
   const selectedThreadId = useChatStore((s) => s.selectedThreadId);
   const infoDrawerOpen = useChatStore((s) => s.infoDrawerOpen);
-  const settings = useChatStore((s) => s.settings);
-  const setSettings = useChatStore((s) => s.setSettings);
+  const settings = useSettingsStore((s) => s.settings);
+  const togglePinThread = useSettingsStore((s) => s.togglePinThread);
+  const muteThread = useSettingsStore((s) => s.muteThread);
   const toggleInfoDrawer = useChatStore((s) => s.toggleInfoDrawer);
+  const deleteThread = useChatStore((s) => s.deleteThread);
+  const addFriend = useContactsStore((s) => s.addFriend);
+  const acceptFriend = useContactsStore((s) => s.acceptFriend);
+  const rejectFriend = useContactsStore((s) => s.rejectFriend);
+  const undoFriend = useContactsStore((s) => s.undoFriend);
   const friendStatusMap = useContactsStore((s) => s.friendStatusByUid);
   const userOnlineMap = useContactsStore((s) => s.userOnlineMap);
   const mediaCache = useMediaCacheStore((s) => s.mediaCache);
@@ -93,33 +104,11 @@ export function InfoDrawer() {
     .toReversed();
 
   const handleTogglePin = () => {
-    if (settings) {
-      const nextPinned = pinned
-        ? settings.pinned_threads.filter((id) => id !== thread.id)
-        : [...settings.pinned_threads, thread.id];
-      const nextSettings = {
-        ...settings,
-        pinned_threads: nextPinned,
-      };
-      setSettings(nextSettings);
-      void ipc.saveSettings(nextSettings);
-    }
-    void ipc.pinThread(thread.id, thread.is_group, !pinned);
+    void togglePinThread(thread.id, thread.is_group);
   };
 
   const handleToggleMute = () => {
-    if (settings) {
-      const nextMuted = { ...settings.muted_threads };
-      if (muted) delete nextMuted[thread.id];
-      else nextMuted[thread.id] = -1;
-      const nextSettings = {
-        ...settings,
-        muted_threads: nextMuted,
-      };
-      setSettings(nextSettings);
-      void ipc.saveSettings(nextSettings);
-    }
-    void ipc.muteThread(thread.id, thread.is_group, muted ? 0 : -1, !muted);
+    void muteThread(thread.id, thread.is_group, muted ? 0 : -1, !muted, muted ? null : -1);
   };
 
   const ActionBtn = ({
@@ -226,7 +215,7 @@ export function InfoDrawer() {
               <Button
                 variant="default"
                 size="sm"
-                onClick={() => void ipc.addFriend(thread.id, thread.name)}
+                onClick={() => void addFriend(thread.id, thread.name)}
               >
                 <UserPlus className="h-3.5 w-3.5" /> Kết bạn
               </Button>
@@ -236,14 +225,14 @@ export function InfoDrawer() {
                 <Button
                   variant="default"
                   size="sm"
-                  onClick={() => void ipc.acceptFriend(thread.id, thread.name)}
+                  onClick={() => void acceptFriend(thread.id, thread.name)}
                 >
                   <UserCheck className="h-3.5 w-3.5" /> Đồng ý
                 </Button>
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => void ipc.rejectFriend(thread.id, thread.name)}
+                  onClick={() => void rejectFriend(thread.id, thread.name)}
                 >
                   <UserX className="h-3.5 w-3.5" /> Từ chối
                 </Button>
@@ -253,7 +242,7 @@ export function InfoDrawer() {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => void ipc.undoFriend(thread.id, thread.name)}
+                onClick={() => void undoFriend(thread.id, thread.name)}
               >
                 Thu hồi lời mời
               </Button>
@@ -426,7 +415,7 @@ export function InfoDrawer() {
           className="flex h-auto w-full cursor-pointer items-center justify-center gap-2 rounded-none py-3 text-xs font-medium text-destructive hover:bg-destructive/5 hover:text-destructive"
           onClick={() => {
             const last = thread.messages.at(-1);
-            void ipc.deleteThread(
+            void deleteThread(
               thread.id,
               thread.is_group,
               last?.client_message_id ?? last?.id ?? "",

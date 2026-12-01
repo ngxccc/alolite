@@ -1,5 +1,4 @@
 import { FolderOpen, RefreshCw, Square } from "lucide-react";
-import { ipc } from "@/shared/api/ipc";
 import { Button } from "@/shared/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/shared/ui/dialog";
 import { Progress } from "@/shared/ui/progress";
@@ -72,7 +71,7 @@ export function PhoneSyncModal() {
             <Button
               variant="destructive"
               className="h-8 rounded-md px-4 text-sm"
-              onClick={() => void ipc.cancelPhoneSync()}
+              onClick={() => void useChatStore.getState().cancelPhoneSync()}
             >
               <Square className="h-3.5 w-3.5" /> Dừng đồng bộ
             </Button>
@@ -87,7 +86,7 @@ export function PhoneSyncModal() {
                   total: 100,
                   stage: "Đang gửi yêu cầu đồng bộ tin nhắn tới điện thoại…",
                 });
-                void ipc.syncPhoneMessages(true);
+                void useChatStore.getState().syncPhoneMessages(true);
               }}
             >
               <RefreshCw className="h-3.5 w-3.5" /> Bắt đầu đồng bộ ngay

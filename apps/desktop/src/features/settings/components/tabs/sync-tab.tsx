@@ -1,10 +1,9 @@
 import { useState } from "react";
 import { RefreshCw, Trash2 } from "lucide-react";
-import { ipc } from "@/shared/api/ipc";
 import { Button } from "@/shared/ui/button";
 import { Card } from "@/shared/ui/card";
 import { Input } from "@/shared/ui/input";
-import { useChatStore, useUIStore } from "@/stores";
+import { useChatStore, useSettingsStore, useUIStore } from "@/stores";
 import { SectionHeading, SettingCard } from "../primitives";
 
 export function SyncTab() {
@@ -73,7 +72,11 @@ export function SyncTab() {
               Đồng bộ từ điện thoại
             </Button>
             {isSyncing ? (
-              <Button variant="destructive" size="sm" onClick={() => void ipc.cancelCloudSync()}>
+              <Button
+                variant="destructive"
+                size="sm"
+                onClick={() => void useChatStore.getState().cancelCloudSync()}
+              >
                 Dừng đồng bộ Nhóm/Cloud
               </Button>
             ) : (
@@ -85,7 +88,7 @@ export function SyncTab() {
                     .filter((t) => t.is_group || t.name.includes("Cloud của tôi"))
                     .map<[string, string, boolean]>((t) => [t.id, t.name, t.is_group]);
                   setIsSyncing(true);
-                  void ipc.syncHistory(targets);
+                  void useChatStore.getState().syncHistory(targets);
                 }}
               >
                 <RefreshCw className="h-3.5 w-3.5" /> Đồng bộ Nhóm &amp; Cloud
@@ -107,9 +110,9 @@ export function SyncTab() {
             <Button
               variant="outline"
               onClick={async () => {
-                const p = await ipc.pickFile({
-                  title: "Chọn file hoặc thư mục dữ liệu Zalo",
-                });
+                const p = await useSettingsStore
+                  .getState()
+                  .pickFilePath("Chọn file hoặc thư mục dữ liệu Zalo");
                 if (p) setMigratePath(p);
               }}
             >
@@ -120,7 +123,7 @@ export function SyncTab() {
               onClick={async () => {
                 if (!migratePath.trim()) return;
                 try {
-                  await ipc.importLocalHistory(migratePath.trim());
+                  await useSettingsStore.getState().importLocalHistory(migratePath.trim());
                 } catch (e) {
                   showToast(String(e), "error");
                 }
@@ -135,7 +138,7 @@ export function SyncTab() {
             className="w-fit"
             onClick={async () => {
               try {
-                await ipc.autoDetectImportHistory();
+                await useSettingsStore.getState().autoDetectImportHistory();
               } catch (e) {
                 showToast(String(e), "error");
               }

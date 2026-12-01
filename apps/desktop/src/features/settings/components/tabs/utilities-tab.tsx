@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { ipc, isTauriRuntime } from "@/shared/api/ipc";
-import { useUIStore } from "@/stores";
+import { useSettingsStore, useUIStore } from "@/stores";
 import type { AutoReplyRule } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
@@ -9,17 +8,17 @@ import type { SettingsTabProps } from "../types";
 
 export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
   const showToast = useUIStore((s) => s.showToast);
-  const [autoReplyRules, setAutoReplyRules] = useState<AutoReplyRule[]>([]);
+  const autoReplyRules = useSettingsStore((s) => s.autoreplyRules);
+  const loadAutoreplyRules = useSettingsStore((s) => s.loadAutoreplyRules);
+  const saveAutoreplyRules = useSettingsStore((s) => s.saveAutoreplyRules);
+  const spawnMultiProfile = useSettingsStore((s) => s.spawnMultiProfile);
+  const exportCustomStickersTemplate = useSettingsStore((s) => s.exportCustomStickersTemplate);
   const [newRuleKw, setNewRuleKw] = useState("");
   const [newRuleReply, setNewRuleReply] = useState("");
 
   useEffect(() => {
-    if (!isTauriRuntime()) return;
-    void ipc
-      .getAutoreplyRules()
-      .then((r) => setAutoReplyRules(Array.isArray(r) ? r : []))
-      .catch(() => undefined);
-  }, []);
+    void loadAutoreplyRules();
+  }, [loadAutoreplyRules]);
 
   return (
     <>
@@ -43,7 +42,7 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
             />
             <Button
               variant="outline"
-              onClick={() => void ipc.spawnMultiProfile(settings.multi_profile_name)}
+              onClick={() => void spawnMultiProfile(settings.multi_profile_name)}
             >
               Mở Profile mới
             </Button>
@@ -68,8 +67,7 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
                 size="sm"
                 onClick={async () => {
                   const next = autoReplyRules.filter((r) => r.id !== rule.id);
-                  setAutoReplyRules(next);
-                  await ipc.saveAutoreplyRules(next);
+                  await saveAutoreplyRules(next);
                 }}
               >
                 Xóa
@@ -102,10 +100,9 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
                     scope: "direct",
                   },
                 ];
-                setAutoReplyRules(next);
                 setNewRuleKw("");
                 setNewRuleReply("");
-                await ipc.saveAutoreplyRules(next);
+                await saveAutoreplyRules(next);
               }}
             >
               Thêm
@@ -121,7 +118,7 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
             variant="outline"
             size="sm"
             onClick={async () => {
-              const p = await ipc.exportCustomStickersTemplate();
+              const p = await exportCustomStickersTemplate();
               showToast(`Đã xuất mẫu ${p}`);
             }}
           >

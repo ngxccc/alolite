@@ -11,8 +11,8 @@ import {
   Play,
   Video,
 } from "lucide-react";
-import { ipc } from "@/shared/api/ipc";
 import type { ChatMessage } from "@/shared/types/ipc.generated";
+import { useChatStore } from "@/stores";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { cn } from "cn";
@@ -159,13 +159,13 @@ export function VideoMessageMedia({
           onClick={() => {
             if (!inlineVideoSupported) {
               if (blockedClick) {
-                void ipc.openExternalUrl(videoUrl);
+                void useChatStore.getState().openExternalUrl(videoUrl);
               } else {
                 setBlockedClick(true);
                 onNotify(unsupportedMessage);
               }
             } else if (playbackError) {
-              void ipc.openExternalUrl(videoUrl);
+              void useChatStore.getState().openExternalUrl(videoUrl);
             } else {
               setPlaying(true);
             }
@@ -207,7 +207,7 @@ export function VideoMessageMedia({
           variant="ghost"
           size="xs"
           className="flex h-auto w-fit items-center gap-1 p-0 text-xs text-muted-foreground hover:bg-transparent hover:text-foreground"
-          onClick={() => void ipc.downloadFile(videoUrl, fileName, downloadDir)}
+          onClick={() => void useChatStore.getState().downloadFile(videoUrl, fileName, downloadDir)}
         >
           <Download className="h-3.5 w-3.5" />
           Tải xuống
@@ -280,7 +280,9 @@ export function FileMessageMedia({
         title="Tải xuống"
         className={cn("h-7 w-7 shrink-0", !flush && "text-foreground")}
         onClick={() =>
-          void ipc.downloadFile(msg.link_url!, msg.link_title ?? "attachment", downloadDir)
+          void useChatStore
+            .getState()
+            .downloadFile(msg.link_url!, msg.link_title ?? "attachment", downloadDir)
         }
       >
         <Download className="h-4 w-4" />
@@ -295,7 +297,7 @@ export function LinkPreviewCard({ msg }: { msg: ChatMessage }) {
     <Button
       type="button"
       variant="ghost"
-      onClick={() => void ipc.openExternalUrl(msg.link_url!)}
+      onClick={() => void useChatStore.getState().openExternalUrl(msg.link_url!)}
       className="mt-2 block h-auto w-full max-w-90 rounded-[6px] border border-border/60 bg-background/50 p-2.5 text-left font-normal whitespace-normal transition-colors hover:bg-background/80"
     >
       {msg.link_thumb ? (

@@ -1,5 +1,4 @@
 import { Star } from "lucide-react";
-import { ipc } from "@/shared/api/ipc";
 import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
 import {
@@ -9,7 +8,7 @@ import {
   ChatBubbleTimestamp,
 } from "@/shared/ui/chat";
 import { cn } from "cn";
-import { useChatStore, useMediaCacheStore, useUIStore } from "@/stores";
+import { useChatStore, useMediaCacheStore, useSettingsStore, useUIStore } from "@/stores";
 import {
   isFileMessage,
   isGifUrl,
@@ -51,8 +50,8 @@ export function MessageBubble({
   resolveReplySenderName,
   setRef,
 }: MessageBubbleProps) {
-  const doubleClickToReply = useChatStore((s) => s.settings?.double_click_to_reply ?? false);
-  const downloadDir = useChatStore((s) => s.settings?.download_dir ?? "");
+  const doubleClickToReply = useSettingsStore((s) => s.settings?.double_click_to_reply ?? false);
+  const downloadDir = useSettingsStore((s) => s.settings?.download_dir ?? "");
   const setReplyingTo = useChatStore((s) => s.setReplyingTo);
   const reactToMessage = useChatStore((s) => s.reactToMessage);
   const mediaCache = useMediaCacheStore((s) => s.mediaCache);
@@ -80,7 +79,7 @@ export function MessageBubble({
   const handleReaction = (reaction: string) => {
     reactToMessage(thread.id, msg.id, msg.ts, reaction, false);
     setStatusMessage("Đã thả cảm xúc");
-    void ipc.reactMessage(thread.id, thread.is_group, msg, reaction);
+    void useChatStore.getState().reactMessage(thread.id, thread.is_group, msg, reaction);
   };
 
   const bubbleContent = (

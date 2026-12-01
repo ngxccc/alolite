@@ -1,5 +1,4 @@
 import { PanelRight, Phone, Star, Users } from "lucide-react";
-import { ipc } from "@/shared/api/ipc";
 import type { Thread } from "@/shared/types/ipc.generated";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { Badge } from "@/shared/ui/badge";
@@ -32,7 +31,7 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
   const infoDrawerOpen = useChatStore((s) => s.infoDrawerOpen);
   const toggleInfoDrawer = useChatStore((s) => s.toggleInfoDrawer);
   const callPhase = useCallStore((s) => s.phase);
-  const showToast = useUIStore((s) => s.showToast);
+  const startCall = useCallStore((s) => s.startCall);
   const canAudioCall = !thread.is_group && !thread.name.includes("Cloud của tôi");
 
   return (
@@ -93,16 +92,7 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
                   disabled={callPhase !== "idle"}
                   className="h-8 w-8 text-muted-foreground hover:text-foreground"
                   onClick={() => {
-                    void ipc.startCall(thread.id, thread.name, thread.avatar).catch((err) => {
-                      console.error("Failed to start call:", err);
-                      const detail = err instanceof Error ? err.message : String(err);
-                      showToast(
-                        detail
-                          ? `Không thể bắt đầu cuộc gọi: ${detail}`
-                          : "Không thể bắt đầu cuộc gọi",
-                        "error",
-                      );
-                    });
+                    void startCall(thread.id, thread.name, thread.avatar);
                   }}
                 >
                   <Phone className="h-4.5 w-4.5" aria-hidden="true" />
