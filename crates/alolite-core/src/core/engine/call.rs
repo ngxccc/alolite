@@ -1645,10 +1645,8 @@ impl CoreEngine {
             let (tx_pcm_up, mut rx_pcm_up) = mpsc::channel::<[i16; FRAME_SAMPLES]>(16);
             let neteq = Arc::new(StdMutex::new(create_neteq()));
 
-            let spawned_threads = if !is_headless
-                && !force_null_audio
-                && cfg!(all(feature = "call", target_os = "linux"))
-            {
+            #[cfg(all(feature = "call", target_os = "linux"))]
+            let spawned_threads = if !is_headless && !force_null_audio {
                 {
                     let mut g = engine
                         .call_manager
@@ -1677,6 +1675,12 @@ impl CoreEngine {
                     neteq: Arc::clone(&neteq),
                 })
             } else {
+                drop(tx_pcm_up);
+                Vec::new()
+            };
+            #[cfg(not(all(feature = "call", target_os = "linux")))]
+            let spawned_threads: Vec<std::thread::JoinHandle<()>> = {
+                let _ = force_null_audio;
                 drop(tx_pcm_up);
                 Vec::new()
             };
@@ -2338,6 +2342,7 @@ fn pcm_level_pct(samples: &[i16]) -> u8 {
     (norm * 100.0).round() as u8
 }
 
+#[cfg(all(feature = "call", target_os = "linux"))]
 struct AudioThreadsConfig {
     call_id: u32,
     muted: Arc<AtomicBool>,
@@ -2358,390 +2363,380 @@ struct AudioThreadsConfig {
     neteq: Arc<StdMutex<NetEq<Box<dyn OpusDecoderBackend>>>>,
 }
 
+#[cfg(all(feature = "call", target_os = "linux"))]
 fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread::JoinHandle<()>> {
-    #[cfg(all(feature = "call", target_os = "linux"))]
-    {
-        let AudioThreadsConfig {
-            call_id,
-            muted,
-            held,
-            stop,
-            reopen_mic,
-            reopen_spk,
-            pending_devices,
-            mic_volume_pct,
-            speaker_volume_pct,
-            auto_mic_agc,
-            auto_speaker_agc,
-            live_mic_level,
-            live_spk_level,
-            live_mic_gain_pct,
-            live_spk_gain_pct,
-            tx_up,
-            neteq,
-        } = config;
-        use crate::services::call_media::{
-            wav_dump::{self, WavDumpMsg},
-            Apm, AudioLeveler, LevelerConfig, PopOutcome, PulseCapture, PulsePlayback, CHANNELS,
-            SAMPLE_RATE_HZ,
+    let AudioThreadsConfig {
+        call_id,
+        muted,
+        held,
+        stop,
+        reopen_mic,
+        reopen_spk,
+        pending_devices,
+        mic_volume_pct,
+        speaker_volume_pct,
+        auto_mic_agc,
+        auto_speaker_agc,
+        live_mic_level,
+        live_spk_level,
+        live_mic_gain_pct,
+        live_spk_gain_pct,
+        tx_up,
+        neteq,
+    } = config;
+    use crate::services::call_media::{
+        wav_dump::{self, WavDumpMsg},
+        Apm, AudioLeveler, LevelerConfig, PopOutcome, PulseCapture, PulsePlayback, CHANNELS,
+        SAMPLE_RATE_HZ,
+    };
+
+    let dump_dir = std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir());
+    let (cap_wav_tx, pb_wav_tx, wav_handle) = match wav_dump::start_from_env(call_id, &dump_dir) {
+        Some((c, p, h)) => (Some(c), Some(p), Some(h)),
+        None => (None, None, None),
+    };
+
+    let apm: Option<Arc<StdMutex<Apm>>> =
+        match Apm::new(SAMPLE_RATE_HZ as i32, CHANNELS as i32, true, true, true) {
+            Ok(a) => {
+                crate::logger::call_debug("[DEBUG-call] webrtc_apm enabled (AEC+NS+HPF+AGC)");
+                Some(Arc::new(StdMutex::new(a)))
+            }
+            Err(e) => {
+                crate::logger::call_debug(&format!("[DEBUG-call] webrtc_apm unavailable: {e}"));
+                None
+            }
         };
 
-        let dump_dir = std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir());
-        let (cap_wav_tx, pb_wav_tx, wav_handle) = match wav_dump::start_from_env(call_id, &dump_dir)
-        {
-            Some((c, p, h)) => (Some(c), Some(p), Some(h)),
-            None => (None, None, None),
-        };
+    let cap_latency_ms = Arc::new(AtomicI32::new(20));
+    let pb_latency_ms = Arc::new(AtomicI32::new(60));
+    let far_active = Arc::new(AtomicBool::new(false));
 
-        let apm: Option<Arc<StdMutex<Apm>>> =
-            match Apm::new(SAMPLE_RATE_HZ as i32, CHANNELS as i32, true, true, true) {
-                Ok(a) => {
-                    crate::logger::call_debug("[DEBUG-call] webrtc_apm enabled (AEC+NS+HPF+AGC)");
-                    Some(Arc::new(StdMutex::new(a)))
+    let (init_mic, init_spk) = pending_devices
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+
+    let cap_stop = Arc::clone(&stop);
+    let cap_held = Arc::clone(&held);
+    let cap_pending = Arc::clone(&pending_devices);
+    let cap_apm = apm.as_ref().map(Arc::clone);
+    let cap_lat_out = Arc::clone(&cap_latency_ms);
+    let cap_far_active = Arc::clone(&far_active);
+    let cap_handle = std::thread::spawn(move || {
+        let open_cap = |mic: Option<&str>| -> Option<PulseCapture> {
+            match PulseCapture::open(normalize_device_id(mic)) {
+                Ok(c) => {
+                    crate::logger::call_debug(&format!(
+                        "[DEBUG-call] capture_open ok mic={:?}",
+                        normalize_device_id(mic)
+                    ));
+                    Some(c)
                 }
                 Err(e) => {
-                    crate::logger::call_debug(&format!("[DEBUG-call] webrtc_apm unavailable: {e}"));
+                    crate::logger::call_debug(&format!(
+                        "[DEBUG-call] capture_open FAILED mic={:?} err={e}",
+                        normalize_device_id(mic)
+                    ));
+                    crate::logger::log_error(
+                        "call::audio",
+                        &format!("PulseCapture open failed: {e}"),
+                    );
                     None
                 }
-            };
+            }
+        };
 
-        let cap_latency_ms = Arc::new(AtomicI32::new(20));
-        let pb_latency_ms = Arc::new(AtomicI32::new(60));
-        let far_active = Arc::new(AtomicBool::new(false));
+        let mut capture = open_cap(init_mic.as_deref());
+        let mut mic_leveler =
+            AudioLeveler::new(LevelerConfig::mic(), Some(Arc::clone(&cap_far_active)));
+        let mut cap_buf = [0i16; FRAME_SAMPLES];
+        let silence = [0i16; FRAME_SAMPLES];
+        let mut last_stats_at = std::time::Instant::now();
+        let mut cap_ok: u64 = 0;
+        let mut cap_err: u64 = 0;
+        let mut cap_peak: i32 = 0;
+        let mut cap_max_ms: u128 = 0;
+        let mut tx_up_drop: u64 = 0;
 
-        let (init_mic, init_spk) = pending_devices
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
+        while !cap_stop.load(Ordering::Relaxed) {
+            if reopen_mic.swap(false, Ordering::AcqRel) {
+                let mic = cap_pending
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0
+                    .clone();
+                drop(capture);
+                capture = open_cap(mic.as_deref());
+            }
 
-        let cap_stop = Arc::clone(&stop);
-        let cap_held = Arc::clone(&held);
-        let cap_pending = Arc::clone(&pending_devices);
-        let cap_apm = apm.as_ref().map(Arc::clone);
-        let cap_lat_out = Arc::clone(&cap_latency_ms);
-        let cap_far_active = Arc::clone(&far_active);
-        let cap_handle = std::thread::spawn(move || {
-            let open_cap = |mic: Option<&str>| -> Option<PulseCapture> {
-                match PulseCapture::open(normalize_device_id(mic)) {
-                    Ok(c) => {
-                        crate::logger::call_debug(&format!(
-                            "[DEBUG-call] capture_open ok mic={:?}",
-                            normalize_device_id(mic)
-                        ));
-                        Some(c)
-                    }
+            let t0 = std::time::Instant::now();
+            let read_ok = match capture.as_mut() {
+                Some(cap) => match cap.read_frame(&mut cap_buf) {
+                    Ok(()) => true,
                     Err(e) => {
-                        crate::logger::call_debug(&format!(
-                            "[DEBUG-call] capture_open FAILED mic={:?} err={e}",
-                            normalize_device_id(mic)
-                        ));
-                        crate::logger::log_error(
-                            "call::audio",
-                            &format!("PulseCapture open failed: {e}"),
-                        );
-                        None
+                        cap_err += 1;
+                        if cap_err == 1 {
+                            crate::logger::call_debug(&format!(
+                                "[DEBUG-call] audio_read_err err={e}"
+                            ));
+                        }
+                        std::thread::sleep(Duration::from_millis(20));
+                        false
                     }
+                },
+                None => {
+                    std::thread::sleep(Duration::from_millis(20));
+                    cap_buf = silence;
+                    true
                 }
             };
 
-            let mut capture = open_cap(init_mic.as_deref());
-            let mut mic_leveler =
-                AudioLeveler::new(LevelerConfig::mic(), Some(Arc::clone(&cap_far_active)));
-            let mut cap_buf = [0i16; FRAME_SAMPLES];
-            let silence = [0i16; FRAME_SAMPLES];
-            let mut last_stats_at = std::time::Instant::now();
-            let mut cap_ok: u64 = 0;
-            let mut cap_err: u64 = 0;
-            let mut cap_peak: i32 = 0;
-            let mut cap_max_ms: u128 = 0;
-            let mut tx_up_drop: u64 = 0;
-
-            while !cap_stop.load(Ordering::Relaxed) {
-                if reopen_mic.swap(false, Ordering::AcqRel) {
-                    let mic = cap_pending
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .0
-                        .clone();
-                    drop(capture);
-                    capture = open_cap(mic.as_deref());
-                }
-
-                let t0 = std::time::Instant::now();
-                let read_ok = match capture.as_mut() {
-                    Some(cap) => match cap.read_frame(&mut cap_buf) {
-                        Ok(()) => true,
-                        Err(e) => {
-                            cap_err += 1;
-                            if cap_err == 1 {
-                                crate::logger::call_debug(&format!(
-                                    "[DEBUG-call] audio_read_err err={e}"
-                                ));
-                            }
-                            std::thread::sleep(Duration::from_millis(20));
-                            false
-                        }
-                    },
-                    None => {
-                        std::thread::sleep(Duration::from_millis(20));
-                        cap_buf = silence;
-                        true
+            if read_ok && !cap_held.load(Ordering::Relaxed) {
+                cap_ok += 1;
+                cap_max_ms = cap_max_ms.max(t0.elapsed().as_millis());
+                let raw_buf = cap_buf;
+                if !muted.load(Ordering::Relaxed) {
+                    if let Some(ref a) = cap_apm {
+                        a.lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .process_capture(&mut cap_buf);
                     }
-                };
-
-                if read_ok && !cap_held.load(Ordering::Relaxed) {
-                    cap_ok += 1;
-                    cap_max_ms = cap_max_ms.max(t0.elapsed().as_millis());
-                    let raw_buf = cap_buf;
-                    if !muted.load(Ordering::Relaxed) {
-                        if let Some(ref a) = cap_apm {
-                            a.lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .process_capture(&mut cap_buf);
-                        }
-                        if auto_mic_agc.load(Ordering::Relaxed) {
-                            mic_leveler.process(&mut cap_buf);
-                            live_mic_gain_pct.store(mic_leveler.gain_pct(), Ordering::Relaxed);
-                        } else {
-                            let pct = mic_volume_pct.load(Ordering::Relaxed);
-                            scale_pcm_pct(&mut cap_buf, pct);
-                            live_mic_gain_pct.store(pct, Ordering::Relaxed);
-                        }
-                        live_mic_level.store(pcm_level_pct(&cap_buf), Ordering::Relaxed);
-                        for &s in &cap_buf {
-                            cap_peak = cap_peak.max((s as i32).abs());
-                        }
-                        if let Some(ref tx) = cap_wav_tx {
-                            let _ = tx.try_send(WavDumpMsg::Capture {
-                                raw: raw_buf,
-                                proc: cap_buf,
-                            });
-                        }
-                        if tx_up.try_send(cap_buf).is_err() {
-                            tx_up_drop += 1;
-                        }
+                    if auto_mic_agc.load(Ordering::Relaxed) {
+                        mic_leveler.process(&mut cap_buf);
+                        live_mic_gain_pct.store(mic_leveler.gain_pct(), Ordering::Relaxed);
                     } else {
-                        live_mic_level.store(0, Ordering::Relaxed);
-                        if let Some(ref tx) = cap_wav_tx {
-                            let _ = tx.try_send(WavDumpMsg::Capture {
-                                raw: raw_buf,
-                                proc: silence,
-                            });
-                        }
-                        if tx_up.try_send(silence).is_err() {
-                            tx_up_drop += 1;
-                        }
+                        let pct = mic_volume_pct.load(Ordering::Relaxed);
+                        scale_pcm_pct(&mut cap_buf, pct);
+                        live_mic_gain_pct.store(pct, Ordering::Relaxed);
                     }
-                }
-
-                if last_stats_at.elapsed() >= Duration::from_secs(1) {
-                    if let Some(us) = capture.as_ref().and_then(PulseCapture::latency_us) {
-                        let ms = i32::try_from((us / 1000).min(200)).unwrap_or(20);
-                        cap_lat_out.store(ms, Ordering::Relaxed);
+                    live_mic_level.store(pcm_level_pct(&cap_buf), Ordering::Relaxed);
+                    for &s in &cap_buf {
+                        cap_peak = cap_peak.max((s as i32).abs());
                     }
-                    crate::logger::call_debug(&format!(
-                        "[DEBUG-call] capture_stats cap_ok={cap_ok} cap_err={cap_err} cap_peak={cap_peak} cap_max_ms={cap_max_ms} tx_up_drop={tx_up_drop}"
-                    ));
-                    last_stats_at = std::time::Instant::now();
-                    cap_ok = 0;
-                    cap_err = 0;
-                    cap_peak = 0;
-                    cap_max_ms = 0;
-                    tx_up_drop = 0;
+                    if let Some(ref tx) = cap_wav_tx {
+                        let _ = tx.try_send(WavDumpMsg::Capture {
+                            raw: raw_buf,
+                            proc: cap_buf,
+                        });
+                    }
+                    if tx_up.try_send(cap_buf).is_err() {
+                        tx_up_drop += 1;
+                    }
+                } else {
+                    live_mic_level.store(0, Ordering::Relaxed);
+                    if let Some(ref tx) = cap_wav_tx {
+                        let _ = tx.try_send(WavDumpMsg::Capture {
+                            raw: raw_buf,
+                            proc: silence,
+                        });
+                    }
+                    if tx_up.try_send(silence).is_err() {
+                        tx_up_drop += 1;
+                    }
                 }
             }
-        });
 
-        let pb_pending = Arc::clone(&pending_devices);
-        let pb_handle = std::thread::spawn(move || {
-            let open_pb = |spk: Option<&str>| -> Option<PulsePlayback> {
-                match PulsePlayback::open(normalize_device_id(spk)) {
-                    Ok(p) => {
-                        crate::logger::call_debug(&format!(
-                            "[DEBUG-call] playback_open ok spk={:?}",
-                            normalize_device_id(spk)
-                        ));
-                        Some(p)
+            if last_stats_at.elapsed() >= Duration::from_secs(1) {
+                if let Some(us) = capture.as_ref().and_then(PulseCapture::latency_us) {
+                    let ms = i32::try_from((us / 1000).min(200)).unwrap_or(20);
+                    cap_lat_out.store(ms, Ordering::Relaxed);
+                }
+                crate::logger::call_debug(&format!(
+                        "[DEBUG-call] capture_stats cap_ok={cap_ok} cap_err={cap_err} cap_peak={cap_peak} cap_max_ms={cap_max_ms} tx_up_drop={tx_up_drop}"
+                    ));
+                last_stats_at = std::time::Instant::now();
+                cap_ok = 0;
+                cap_err = 0;
+                cap_peak = 0;
+                cap_max_ms = 0;
+                tx_up_drop = 0;
+            }
+        }
+    });
+
+    let pb_pending = Arc::clone(&pending_devices);
+    let pb_handle = std::thread::spawn(move || {
+        let open_pb = |spk: Option<&str>| -> Option<PulsePlayback> {
+            match PulsePlayback::open(normalize_device_id(spk)) {
+                Ok(p) => {
+                    crate::logger::call_debug(&format!(
+                        "[DEBUG-call] playback_open ok spk={:?}",
+                        normalize_device_id(spk)
+                    ));
+                    Some(p)
+                }
+                Err(e) => {
+                    crate::logger::call_debug(&format!(
+                        "[DEBUG-call] playback_open FAILED spk={:?} err={e}",
+                        normalize_device_id(spk)
+                    ));
+                    crate::logger::log_error(
+                        "call::audio",
+                        &format!("PulsePlayback open failed: {e}"),
+                    );
+                    None
+                }
+            }
+        };
+
+        let mut playback = open_pb(init_spk.as_deref());
+        let mut spk_leveler = AudioLeveler::new(LevelerConfig::speaker(), None);
+        let mut last_far_speech = std::time::Instant::now()
+            .checked_sub(Duration::from_secs(1))
+            .unwrap_or_else(std::time::Instant::now);
+        let mut play_buf = [0i16; FRAME_SAMPLES];
+        let silence = [0i16; FRAME_SAMPLES];
+        let mut last_stats_at = std::time::Instant::now();
+        let mut play_ok: u64 = 0;
+        let mut play_plc: u64 = 0;
+        let mut play_buf_wait: u64 = 0;
+        let mut play_err: u64 = 0;
+        let mut play_peak: i32 = 0;
+        let mut play_max_ms: u128 = 0;
+
+        while !stop.load(Ordering::Relaxed) {
+            if reopen_spk.swap(false, Ordering::AcqRel) {
+                let spk = pb_pending
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .1
+                    .clone();
+                drop(playback);
+                playback = open_pb(spk.as_deref());
+            }
+
+            let frame = if held.load(Ordering::Relaxed) {
+                far_active.store(false, Ordering::Relaxed);
+                live_spk_level.store(0, Ordering::Relaxed);
+                silence
+            } else {
+                let outcome = {
+                    let mut g = neteq.lock().unwrap_or_else(|e| e.into_inner());
+                    g.pop_frame(&mut play_buf)
+                };
+                match outcome {
+                    Ok(
+                        PopOutcome::Decoded { .. } | PopOutcome::Carry | PopOutcome::FecRecovered,
+                    ) => {
+                        play_ok += 1;
+                        if auto_speaker_agc.load(Ordering::Relaxed) {
+                            spk_leveler.process(&mut play_buf);
+                            live_spk_gain_pct.store(spk_leveler.gain_pct(), Ordering::Relaxed);
+                        } else {
+                            let pct = speaker_volume_pct.load(Ordering::Relaxed);
+                            scale_pcm_pct(&mut play_buf, pct);
+                            live_spk_gain_pct.store(pct, Ordering::Relaxed);
+                        }
+                        live_spk_level.store(pcm_level_pct(&play_buf), Ordering::Relaxed);
+                        let sum_sq: i64 =
+                            play_buf.iter().map(|&v| i64::from(v) * i64::from(v)).sum();
+                        if sum_sq / FRAME_SAMPLES as i64 > 100_000 {
+                            last_far_speech = std::time::Instant::now();
+                            far_active.store(true, Ordering::Relaxed);
+                        } else if last_far_speech.elapsed() >= Duration::from_millis(300) {
+                            far_active.store(false, Ordering::Relaxed);
+                        }
+                        for &s in &play_buf {
+                            play_peak = play_peak.max((s as i32).abs());
+                        }
+                        play_buf
+                    }
+                    Ok(PopOutcome::Plc) => {
+                        play_plc += 1;
+                        if auto_speaker_agc.load(Ordering::Relaxed) {
+                            spk_leveler.process(&mut play_buf);
+                            live_spk_gain_pct.store(spk_leveler.gain_pct(), Ordering::Relaxed);
+                        } else {
+                            let pct = speaker_volume_pct.load(Ordering::Relaxed);
+                            scale_pcm_pct(&mut play_buf, pct);
+                            live_spk_gain_pct.store(pct, Ordering::Relaxed);
+                        }
+                        live_spk_level.store(pcm_level_pct(&play_buf), Ordering::Relaxed);
+                        play_buf
+                    }
+                    Ok(PopOutcome::Buffering) => {
+                        play_buf_wait += 1;
+                        live_spk_level.store(0, Ordering::Relaxed);
+                        if last_far_speech.elapsed() >= Duration::from_millis(300) {
+                            far_active.store(false, Ordering::Relaxed);
+                        }
+                        silence
                     }
                     Err(e) => {
-                        crate::logger::call_debug(&format!(
-                            "[DEBUG-call] playback_open FAILED spk={:?} err={e}",
-                            normalize_device_id(spk)
-                        ));
-                        crate::logger::log_error(
-                            "call::audio",
-                            &format!("PulsePlayback open failed: {e}"),
-                        );
-                        None
+                        play_err += 1;
+                        live_spk_level.store(0, Ordering::Relaxed);
+                        if play_err == 1 {
+                            crate::logger::call_debug(&format!(
+                                "[DEBUG-call] neteq_pop_err err={e}"
+                            ));
+                        }
+                        silence
                     }
                 }
             };
 
-            let mut playback = open_pb(init_spk.as_deref());
-            let mut spk_leveler = AudioLeveler::new(LevelerConfig::speaker(), None);
-            let mut last_far_speech = std::time::Instant::now()
-                .checked_sub(Duration::from_secs(1))
-                .unwrap_or_else(std::time::Instant::now);
-            let mut play_buf = [0i16; FRAME_SAMPLES];
-            let silence = [0i16; FRAME_SAMPLES];
-            let mut last_stats_at = std::time::Instant::now();
-            let mut play_ok: u64 = 0;
-            let mut play_plc: u64 = 0;
-            let mut play_buf_wait: u64 = 0;
-            let mut play_err: u64 = 0;
-            let mut play_peak: i32 = 0;
-            let mut play_max_ms: u128 = 0;
+            if let Some(ref tx) = pb_wav_tx {
+                let _ = tx.try_send(WavDumpMsg::Render(frame));
+            }
+            if let Some(ref a) = apm {
+                a.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .process_render(&frame);
+            }
 
-            while !stop.load(Ordering::Relaxed) {
-                if reopen_spk.swap(false, Ordering::AcqRel) {
-                    let spk = pb_pending
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .1
-                        .clone();
-                    drop(playback);
-                    playback = open_pb(spk.as_deref());
-                }
-
-                let frame = if held.load(Ordering::Relaxed) {
-                    far_active.store(false, Ordering::Relaxed);
-                    live_spk_level.store(0, Ordering::Relaxed);
-                    silence
-                } else {
-                    let outcome = {
-                        let mut g = neteq.lock().unwrap_or_else(|e| e.into_inner());
-                        g.pop_frame(&mut play_buf)
-                    };
-                    match outcome {
-                        Ok(
-                            PopOutcome::Decoded { .. }
-                            | PopOutcome::Carry
-                            | PopOutcome::FecRecovered,
-                        ) => {
-                            play_ok += 1;
-                            if auto_speaker_agc.load(Ordering::Relaxed) {
-                                spk_leveler.process(&mut play_buf);
-                                live_spk_gain_pct.store(spk_leveler.gain_pct(), Ordering::Relaxed);
-                            } else {
-                                let pct = speaker_volume_pct.load(Ordering::Relaxed);
-                                scale_pcm_pct(&mut play_buf, pct);
-                                live_spk_gain_pct.store(pct, Ordering::Relaxed);
-                            }
-                            live_spk_level.store(pcm_level_pct(&play_buf), Ordering::Relaxed);
-                            let sum_sq: i64 =
-                                play_buf.iter().map(|&v| i64::from(v) * i64::from(v)).sum();
-                            if sum_sq / FRAME_SAMPLES as i64 > 100_000 {
-                                last_far_speech = std::time::Instant::now();
-                                far_active.store(true, Ordering::Relaxed);
-                            } else if last_far_speech.elapsed() >= Duration::from_millis(300) {
-                                far_active.store(false, Ordering::Relaxed);
-                            }
-                            for &s in &play_buf {
-                                play_peak = play_peak.max((s as i32).abs());
-                            }
-                            play_buf
+            let t1 = std::time::Instant::now();
+            match playback.as_mut() {
+                Some(pb) => {
+                    if let Err(e) = pb.write_frame(&frame) {
+                        play_err += 1;
+                        if play_err == 1 {
+                            crate::logger::call_debug(&format!(
+                                "[DEBUG-call] audio_write_err err={e}"
+                            ));
                         }
-                        Ok(PopOutcome::Plc) => {
-                            play_plc += 1;
-                            if auto_speaker_agc.load(Ordering::Relaxed) {
-                                spk_leveler.process(&mut play_buf);
-                                live_spk_gain_pct.store(spk_leveler.gain_pct(), Ordering::Relaxed);
-                            } else {
-                                let pct = speaker_volume_pct.load(Ordering::Relaxed);
-                                scale_pcm_pct(&mut play_buf, pct);
-                                live_spk_gain_pct.store(pct, Ordering::Relaxed);
-                            }
-                            live_spk_level.store(pcm_level_pct(&play_buf), Ordering::Relaxed);
-                            play_buf
-                        }
-                        Ok(PopOutcome::Buffering) => {
-                            play_buf_wait += 1;
-                            live_spk_level.store(0, Ordering::Relaxed);
-                            if last_far_speech.elapsed() >= Duration::from_millis(300) {
-                                far_active.store(false, Ordering::Relaxed);
-                            }
-                            silence
-                        }
-                        Err(e) => {
-                            play_err += 1;
-                            live_spk_level.store(0, Ordering::Relaxed);
-                            if play_err == 1 {
-                                crate::logger::call_debug(&format!(
-                                    "[DEBUG-call] neteq_pop_err err={e}"
-                                ));
-                            }
-                            silence
-                        }
+                        std::thread::sleep(Duration::from_millis(20));
+                    } else {
+                        play_max_ms = play_max_ms.max(t1.elapsed().as_millis());
                     }
-                };
-
-                if let Some(ref tx) = pb_wav_tx {
-                    let _ = tx.try_send(WavDumpMsg::Render(frame));
                 }
+                None => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+
+            if last_stats_at.elapsed() >= Duration::from_secs(1) {
+                if let Some(us) = playback.as_ref().and_then(PulsePlayback::latency_us) {
+                    let ms = i32::try_from((us / 1000).min(200)).unwrap_or(60);
+                    pb_latency_ms.store(ms, Ordering::Relaxed);
+                }
+                let total_delay = (cap_latency_ms.load(Ordering::Relaxed)
+                    + pb_latency_ms.load(Ordering::Relaxed))
+                .clamp(20, 250);
                 if let Some(ref a) = apm {
                     a.lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .process_render(&frame);
+                        .set_delay_ms(total_delay);
                 }
-
-                let t1 = std::time::Instant::now();
-                match playback.as_mut() {
-                    Some(pb) => {
-                        if let Err(e) = pb.write_frame(&frame) {
-                            play_err += 1;
-                            if play_err == 1 {
-                                crate::logger::call_debug(&format!(
-                                    "[DEBUG-call] audio_write_err err={e}"
-                                ));
-                            }
-                            std::thread::sleep(Duration::from_millis(20));
-                        } else {
-                            play_max_ms = play_max_ms.max(t1.elapsed().as_millis());
-                        }
-                    }
-                    None => {
-                        std::thread::sleep(Duration::from_millis(20));
-                    }
-                }
-
-                if last_stats_at.elapsed() >= Duration::from_secs(1) {
-                    if let Some(us) = playback.as_ref().and_then(PulsePlayback::latency_us) {
-                        let ms = i32::try_from((us / 1000).min(200)).unwrap_or(60);
-                        pb_latency_ms.store(ms, Ordering::Relaxed);
-                    }
-                    let total_delay = (cap_latency_ms.load(Ordering::Relaxed)
-                        + pb_latency_ms.load(Ordering::Relaxed))
-                    .clamp(20, 250);
-                    if let Some(ref a) = apm {
-                        a.lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .set_delay_ms(total_delay);
-                    }
-                    crate::logger::call_debug(&format!(
+                crate::logger::call_debug(&format!(
                         "[DEBUG-call] playout_stats play_ok={play_ok} play_plc={play_plc} play_wait={play_buf_wait} play_err={play_err} play_peak={play_peak} play_max_ms={play_max_ms} apm_delay_ms={total_delay}"
                     ));
-                    last_stats_at = std::time::Instant::now();
-                    play_ok = 0;
-                    play_plc = 0;
-                    play_buf_wait = 0;
-                    play_err = 0;
-                    play_peak = 0;
-                    play_max_ms = 0;
-                }
+                last_stats_at = std::time::Instant::now();
+                play_ok = 0;
+                play_plc = 0;
+                play_buf_wait = 0;
+                play_err = 0;
+                play_peak = 0;
+                play_max_ms = 0;
             }
-        });
-
-        let mut handles = vec![cap_handle, pb_handle];
-        if let Some(h) = wav_handle {
-            handles.push(h);
         }
-        handles
+    });
+
+    let mut handles = vec![cap_handle, pb_handle];
+    if let Some(h) = wav_handle {
+        handles.push(h);
     }
-    #[cfg(not(all(feature = "call", target_os = "linux")))]
-    {
-        let _ = config;
-        Vec::new()
-    }
+    handles
 }
 
 #[cfg(test)]
