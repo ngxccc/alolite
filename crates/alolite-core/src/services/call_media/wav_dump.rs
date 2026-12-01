@@ -19,8 +19,10 @@ const CHANNEL_CAPACITY: usize = 256;
 const MAX_SKEW_FRAMES: usize = 4;
 
 /// PCM frame sent from capture/playout threads to the background WAV writer.
-// Inline fixed arrays avoid heap allocation on the 20 ms real-time audio threads.
-#[allow(clippy::large_enum_variant)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "inline fixed arrays avoid heap allocation on 20 ms real-time audio threads"
+)]
 pub enum WavDumpMsg {
     /// One 20 ms microphone frame before (`raw`) and after (`proc`) APM + AGC.
     Capture {
@@ -163,7 +165,6 @@ pub fn start_at_path(
                 }
             }
 
-            // Drain any remaining tail frames on teardown.
             while let Some((raw, proc)) = cap_q.pop_front() {
                 let ren = ren_q.pop_front().unwrap_or(silence);
                 data_bytes = data_bytes.saturating_add(write_interleaved_frame(
@@ -224,12 +225,12 @@ fn write_wav_header<W: Write>(writer: &mut W, data_bytes: u32) -> std::io::Resul
     hdr[8..12].copy_from_slice(b"WAVE");
     hdr[12..16].copy_from_slice(b"fmt ");
     hdr[16..20].copy_from_slice(&16u32.to_le_bytes());
-    hdr[20..22].copy_from_slice(&1u16.to_le_bytes()); // PCM
+    hdr[20..22].copy_from_slice(&1u16.to_le_bytes());
     hdr[22..24].copy_from_slice(&WAV_CHANNELS.to_le_bytes());
     hdr[24..28].copy_from_slice(&SAMPLE_RATE_HZ.to_le_bytes());
     hdr[28..32].copy_from_slice(&byte_rate.to_le_bytes());
     hdr[32..34].copy_from_slice(&block_align.to_le_bytes());
-    hdr[34..36].copy_from_slice(&16u16.to_le_bytes()); // bits per sample
+    hdr[34..36].copy_from_slice(&16u16.to_le_bytes());
     hdr[36..40].copy_from_slice(b"data");
     hdr[40..44].copy_from_slice(&data_bytes.to_le_bytes());
     writer.write_all(&hdr)

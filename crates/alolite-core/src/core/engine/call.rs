@@ -398,7 +398,6 @@ impl CoreEngine {
             }
         }
 
-        // INV-9: clone Session under a short lock and drop it before any network/media I/O.
         let s = self.session.lock().await.clone();
         let resp = match request_call(&s, &peer_id, 0, &ExtendData::default()).await {
             Ok(r) => r,
@@ -429,8 +428,6 @@ impl CoreEngine {
         let relays = resp.relay_servers();
         let p2p_cands = resp.p2p_candidates();
         let srtp_key = resp.srtp_key_material();
-        // Outgoing 11300 returns 32-bit VoIP media UIDs: `fromId` (caller) and `toId` (callee).
-        // Verified in ZaloCall ZCallInfo::_prepareCallConfig (0x1000d4552).
         let local_media_uid = resp.from_media_uid_u32();
         let peer_media_uid = resp.to_media_uid_u32();
         crate::logger::call_debug(&format!(
@@ -804,8 +801,6 @@ impl CoreEngine {
             return;
         };
 
-        // EDGE-5: Headless mode (`--mcp` / `--api-only`, `NoopEventSink`) ignores 401 invites,
-        // never auto-answers, and never opens a microphone or audio device.
         if self.sink.is_headless() {
             if code == CallSignalCode::RequestCall {
                 crate::logger::log_error(
@@ -839,9 +834,6 @@ impl CoreEngine {
                 let relays = signal.relay_servers();
                 let p2p_cands = signal.p2p_candidates();
                 let srtp_key = signal.srtp_key_material();
-                // Incoming invite (`act: "request"` / `401`) carries `uidTo` (callee's local media UID)
-                // and `uidFrom` (caller's peer media UID). Verified in ZaloCall
-                // ZCallInfo::_prepareCallConfig(ZIncomingCallInfo) (0x1000d63ba: `pshufd $0xe1`).
                 let local_media_uid = signal.to_media_uid_u32();
                 let peer_media_uid = signal.from_media_uid_u32();
                 let (resolved_name, resolved_avatar) = self.resolve_call_peer(
@@ -1097,7 +1089,6 @@ impl CoreEngine {
                     sess_id,
                     peer_id,
                 } => {
-                    // INV-7 / ADV-2: reject 2nd incoming call in background without touching active call.
                     let s_clone = s_snap.clone();
                     tokio::spawn(async move {
                         if let Err(err) = answer_call(
@@ -1137,7 +1128,6 @@ impl CoreEngine {
                         g.media_cmd_tx.clone()
                     };
                     if let Some(tx) = tx {
-                        // Best-effort notify media loop; loop may already be exiting.
                         let _ = tx.send(MediaLoopCmd::SetMuted(muted));
                     }
                     self.emit_call_snapshot(None);
@@ -1152,7 +1142,6 @@ impl CoreEngine {
                         g.media_cmd_tx.clone()
                     };
                     if let Some(tx) = tx {
-                        // Best-effort notify media loop; loop may already be exiting.
                         let _ = tx.send(MediaLoopCmd::SetHeld(held));
                     }
                     self.emit_call_snapshot(None);
@@ -1469,9 +1458,6 @@ impl CoreEngine {
                 g.selected_speaker_id.clone(),
             )
         };
-        // Use the 32-bit VoIP media UIDs (`fromId`/`toId` or `uidTo`/`uidFrom`) assigned by Zalo's
-        // signaling server (`_sendRequestInitZRTPToServer` @ `0x10019780e`). Fall back to parsed
-        // account IDs only in synthetic unit tests where media UIDs are omitted.
         let uid: u32 = local_media_uid.unwrap_or_else(|| {
             s_snap
                 .login
@@ -1521,16 +1507,13 @@ impl CoreEngine {
                 relay_addr,
             ));
 
-            // Send InitZRTP (cmd = 11 caller / 12 callee) when relay is available.
             let mut server_token = 0u32;
             let mut zrtp_ready = false;
             if let Some(target) = relay_addr {
                 let init_pkt =
                     ZRTPPacket::init_call(is_caller, 0, uid, call_id, peer_uid, sess_id.clone());
-                // Best-effort initial ZRTP handshake packet; timeout handles loss.
                 let _ = socket.send_to(&init_pkt.encode(), target).await;
 
-                // Wait for InitResponse (0x02, cmd = 11/12) and verify res == 0 before marking media ready.
                 let mut buf = [0u8; 2048];
                 let deadline = tokio::time::Instant::now() + echo_timeout;
                 while let Ok(Ok((n, _))) =
@@ -1561,7 +1544,6 @@ impl CoreEngine {
                         if cmd != ZrtpCmd::InitCallCaller as u16
                             && cmd != ZrtpCmd::InitCallCallee as u16
                         {
-                            // Ignore late Echo replies (`cmd = 5`) from slower candidate relays.
                             continue;
                         }
                         if is_init_response_ok(&bytes) {
@@ -1639,7 +1621,6 @@ impl CoreEngine {
                 return;
             }
 
-            // Emit MediaReady only after ZRTP InitResponse (res == 0) or when running relay-less P2P in tests.
             if zrtp_ready || (relays.is_empty() && !p2p_cands.is_empty()) {
                 let ready_effects = {
                     let mut g = engine
@@ -1656,7 +1637,6 @@ impl CoreEngine {
                 }
             }
 
-            // EDGE-5: never open hardware audio devices in headless mode.
             let muted_flag = Arc::new(AtomicBool::new(false));
             let held_flag = Arc::new(AtomicBool::new(false));
             let reopen_mic_flag = Arc::new(AtomicBool::new(false));
@@ -1677,25 +1657,25 @@ impl CoreEngine {
                         .unwrap_or_else(|e| e.into_inner());
                     g.audio_device_opened_count += 1;
                 }
-                spawn_audio_threads(
+                spawn_audio_threads(AudioThreadsConfig {
                     call_id,
-                    Arc::clone(&muted_flag),
-                    Arc::clone(&held_flag),
-                    Arc::clone(&stop_audio_for_loop),
-                    Arc::clone(&reopen_mic_flag),
-                    Arc::clone(&reopen_spk_flag),
-                    Arc::clone(&pending_devices),
-                    Arc::clone(&engine.call_manager.mic_volume_pct),
-                    Arc::clone(&engine.call_manager.speaker_volume_pct),
-                    Arc::clone(&engine.call_manager.auto_mic_agc),
-                    Arc::clone(&engine.call_manager.auto_speaker_agc),
-                    Arc::clone(&engine.call_manager.live_mic_level),
-                    Arc::clone(&engine.call_manager.live_spk_level),
-                    Arc::clone(&engine.call_manager.live_mic_gain_pct),
-                    Arc::clone(&engine.call_manager.live_spk_gain_pct),
-                    tx_pcm_up,
-                    Arc::clone(&neteq),
-                )
+                    muted: Arc::clone(&muted_flag),
+                    held: Arc::clone(&held_flag),
+                    stop: Arc::clone(&stop_audio_for_loop),
+                    reopen_mic: Arc::clone(&reopen_mic_flag),
+                    reopen_spk: Arc::clone(&reopen_spk_flag),
+                    pending_devices: Arc::clone(&pending_devices),
+                    mic_volume_pct: Arc::clone(&engine.call_manager.mic_volume_pct),
+                    speaker_volume_pct: Arc::clone(&engine.call_manager.speaker_volume_pct),
+                    auto_mic_agc: Arc::clone(&engine.call_manager.auto_mic_agc),
+                    auto_speaker_agc: Arc::clone(&engine.call_manager.auto_speaker_agc),
+                    live_mic_level: Arc::clone(&engine.call_manager.live_mic_level),
+                    live_spk_level: Arc::clone(&engine.call_manager.live_spk_level),
+                    live_mic_gain_pct: Arc::clone(&engine.call_manager.live_mic_gain_pct),
+                    live_spk_gain_pct: Arc::clone(&engine.call_manager.live_spk_gain_pct),
+                    tx_up: tx_pcm_up,
+                    neteq: Arc::clone(&neteq),
+                })
             } else {
                 drop(tx_pcm_up);
                 Vec::new()
@@ -1728,7 +1708,6 @@ impl CoreEngine {
                 dispatch_p2p_outbound(&socket, relay_addr, probes).await;
             }
             if let Some(target) = relay_addr {
-                // Initial REQ_FORWARD subCmd=8 channel prime (`re-notes/16` §3).
                 let prime = ZRTPPacket::Control {
                     is_reply: false,
                     magic: 0x01,
@@ -1740,7 +1719,6 @@ impl CoreEngine {
                     sub_cmd: ReqForwardSubCmd::ChannelPrime as u8,
                     body: ControlBody::ForwardPrime([4, 0, 0, 0, 0, 0, 0, 0]),
                 };
-                // Best-effort REQ_FORWARD subCmd=8 channel prime (`re-notes/16` §3).
                 let _ = socket.send_to(&prime.encode(), target).await;
             }
 
@@ -1794,7 +1772,6 @@ impl CoreEngine {
                                 if send_end_call_pkt {
                                     if let Some(target) = relay_addr {
                                         let end_pkt = ZRTPPacket::end_call(2, uid, server_token, call_id);
-                                        // Best-effort UDP END_CALL packet during teardown.
                                         let _ = socket.send_to(&end_pkt.encode(), target).await;
                                     }
                                 }
@@ -1806,8 +1783,6 @@ impl CoreEngine {
                         if (relay_addr.is_some() || p2p.active_peer().is_some())
                             && !held_flag.load(Ordering::Relaxed)
                         {
-                            // Send silent Opus frames while muted so the peer's media watchdog
-                            // does not treat a muted mic as a dropped connection.
                             let effective_pcm = if muted_flag.load(Ordering::Relaxed) {
                                 [0i16; FRAME_SAMPLES]
                             } else {
@@ -1942,7 +1917,6 @@ impl CoreEngine {
                     _ = ping_tick.tick() => {
                         if let Some(target) = relay_addr {
                             let ping = ZRTPPacket::ping(0, uid, server_token, sess_id.clone());
-                            // Best-effort keepalive ping to relay server.
                             let _ = socket.send_to(&ping.encode(), target).await;
                         }
                     }
@@ -2030,7 +2004,6 @@ impl CoreEngine {
                 std::mem::take(&mut g.audio_threads)
             };
             if !remaining_audio.is_empty() {
-                // Best-effort join on blocking pool so Tokio worker thread is never blocked.
                 let _ = tokio::task::spawn_blocking(move || {
                     for jh in remaining_audio {
                         if jh.join().is_err() {
@@ -2067,7 +2040,6 @@ impl CoreEngine {
             )
         };
         if let Some(tx) = tx {
-            // Best-effort signal media loop to stop; task may already have exited.
             let _ = tx.send(MediaLoopCmd::Stop { send_end_call_pkt });
         }
         if let Some(h) = handle {
@@ -2087,7 +2059,6 @@ impl CoreEngine {
             flag.store(true, Ordering::Relaxed);
         }
         if !audio_threads.is_empty() {
-            // Best-effort join on blocking pool so Tokio worker thread is never blocked.
             let _ = tokio::task::spawn_blocking(move || {
                 for jh in audio_threads {
                     if jh.join().is_err() {
@@ -2193,7 +2164,6 @@ async fn select_relay_with_echo(
     let encoded = echo_pkt.encode();
     for r in relays {
         if let Ok(addr) = format!("{}:{}", r.ip, r.port).parse::<SocketAddr>() {
-            // Best-effort Echo probe to candidate relay server.
             let _ = socket.send_to(&encoded, addr).await;
         }
     }
@@ -2231,10 +2201,9 @@ fn build_audio_rtcp_sr_sdes(
     octets: u32,
 ) -> Vec<u8> {
     let effective_ssrc = if ssrc != 0 { ssrc } else { 1 };
-    let secs = (now_ms / 1000) + 2_208_988_800; // Unix epoch -> NTP epoch (1900)
+    let secs = (now_ms / 1000) + 2_208_988_800;
     let frac = ((now_ms % 1000) << 32) / 1000;
     let mut rtcp = Vec::with_capacity(40);
-    // SR (PT=200, length=6 32-bit words = 28 bytes)
     rtcp.extend_from_slice(&[0x80, 200, 0x00, 0x06]);
     rtcp.extend_from_slice(&effective_ssrc.to_be_bytes());
     rtcp.extend_from_slice(&(secs as u32).to_be_bytes());
@@ -2242,7 +2211,6 @@ fn build_audio_rtcp_sr_sdes(
     rtcp.extend_from_slice(&rtp_ts.to_be_bytes());
     rtcp.extend_from_slice(&packets.to_be_bytes());
     rtcp.extend_from_slice(&octets.to_be_bytes());
-    // SDES (PT=202, SC=1, length=2 32-bit words = 12 bytes, CNAME len=0)
     rtcp.extend_from_slice(&[0x81, 202, 0x00, 0x02]);
     rtcp.extend_from_slice(&effective_ssrc.to_be_bytes());
     rtcp.extend_from_slice(&[0x01, 0x00, 0x00, 0x00]);
@@ -2259,7 +2227,6 @@ fn decode_and_queue_audio(
         match ctx.unprotect_rtp(payload) {
             Ok(p) => p,
             Err(e) => {
-                // ADV-3: drop bad SRTP HMAC and track redacted drop count.
                 let count = srtp_drop_count.fetch_add(1, Ordering::Relaxed) + 1;
                 if count == 1 || count.is_power_of_two() {
                     crate::logger::call_debug(&format!(
@@ -2297,12 +2264,10 @@ async fn dispatch_p2p_outbound(
     for item in pkts {
         match item {
             P2pOutbound::ToPeer(addr, pkt) => {
-                // Best-effort UDP send to peer P2P address.
                 let _ = socket.send_to(&pkt.encode(), addr).await;
             }
             P2pOutbound::ToRelay(pkt) => {
                 if let Some(relay) = relay_addr {
-                    // Best-effort UDP send to relay server.
                     let _ = socket.send_to(&pkt.encode(), relay).await;
                 }
             }
@@ -2373,8 +2338,7 @@ fn pcm_level_pct(samples: &[i16]) -> u8 {
     (norm * 100.0).round() as u8
 }
 
-#[allow(clippy::too_many_arguments)]
-fn spawn_audio_threads(
+struct AudioThreadsConfig {
     call_id: u32,
     muted: Arc<AtomicBool>,
     held: Arc<AtomicBool>,
@@ -2392,9 +2356,30 @@ fn spawn_audio_threads(
     live_spk_gain_pct: Arc<AtomicU8>,
     tx_up: mpsc::Sender<[i16; FRAME_SAMPLES]>,
     neteq: Arc<StdMutex<NetEq<Box<dyn OpusDecoderBackend>>>>,
-) -> Vec<std::thread::JoinHandle<()>> {
+}
+
+fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread::JoinHandle<()>> {
     #[cfg(all(feature = "call", target_os = "linux"))]
     {
+        let AudioThreadsConfig {
+            call_id,
+            muted,
+            held,
+            stop,
+            reopen_mic,
+            reopen_spk,
+            pending_devices,
+            mic_volume_pct,
+            speaker_volume_pct,
+            auto_mic_agc,
+            auto_speaker_agc,
+            live_mic_level,
+            live_spk_level,
+            live_mic_gain_pct,
+            live_spk_gain_pct,
+            tx_up,
+            neteq,
+        } = config;
         use crate::services::call_media::{
             wav_dump::{self, WavDumpMsg},
             Apm, AudioLeveler, LevelerConfig, PopOutcome, PulseCapture, PulsePlayback, CHANNELS,
@@ -2429,7 +2414,6 @@ fn spawn_audio_threads(
             .unwrap_or_else(|e| e.into_inner())
             .clone();
 
-        // Thread 1: Capture thread paced by PulseAudio record clock.
         let cap_stop = Arc::clone(&stop);
         let cap_held = Arc::clone(&held);
         let cap_pending = Arc::clone(&pending_devices);
@@ -2568,7 +2552,6 @@ fn spawn_audio_threads(
             }
         });
 
-        // Thread 2: Playout thread paced by PulseAudio playback clock (drives NetEq at exact 20 ms).
         let pb_pending = Arc::clone(&pending_devices);
         let pb_handle = std::thread::spawn(move || {
             let open_pb = |spk: Option<&str>| -> Option<PulsePlayback> {
@@ -2756,25 +2739,7 @@ fn spawn_audio_threads(
     }
     #[cfg(not(all(feature = "call", target_os = "linux")))]
     {
-        let _ = (
-            call_id,
-            muted,
-            held,
-            stop,
-            reopen_mic,
-            reopen_spk,
-            pending_devices,
-            mic_volume_pct,
-            speaker_volume_pct,
-            auto_mic_agc,
-            auto_speaker_agc,
-            live_mic_level,
-            live_spk_level,
-            live_mic_gain_pct,
-            live_spk_gain_pct,
-            tx_up,
-            neteq,
-        );
+        let _ = config;
         Vec::new()
     }
 }
@@ -2811,7 +2776,6 @@ mod tests {
         let engine = CoreEngine::headless(session, ":memory:");
         let s_snap = engine.session_arc().lock().await.clone();
 
-        // EDGE-5: headless mode must ignore incoming 401 and stay Idle.
         engine
             .handle_voip_signal(&s_snap, test_signal(401, 1001, "peer-1"))
             .await;
@@ -2834,13 +2798,11 @@ mod tests {
         assert_eq!(engine.call_snapshot().phase, CallPhase::IncomingRinging);
         assert_eq!(engine.call_snapshot().call_id, Some(2001));
 
-        // ADV-1: duplicate 401 for same callId is deduplicated.
         engine
             .handle_voip_signal(&s_snap, test_signal(401, 2001, "peer-1"))
             .await;
         assert_eq!(engine.call_snapshot().call_id, Some(2001));
 
-        // ADV-2 / INV-7: second 401 with different callId keeps first call undisturbed.
         engine
             .handle_voip_signal(&s_snap, test_signal(401, 2002, "peer-2"))
             .await;
@@ -2913,7 +2875,6 @@ mod tests {
             .await;
         engine.answer_call(true).await.unwrap();
 
-        // Wait for media watchdog to fire (> 60ms) with zero UDP packets arriving.
         tokio::time::sleep(Duration::from_millis(320)).await;
         assert_eq!(engine.call_snapshot().phase, CallPhase::Idle);
 
@@ -2940,12 +2901,10 @@ mod tests {
             .handle_voip_signal(&s_snap, test_signal(401, 5001, "peer-1"))
             .await;
 
-        // INV-9: Holding CoreEngine::session mutex must not block call_snapshot().
         let _session_guard = engine.session_arc().lock().await;
         assert_eq!(engine.call_snapshot().phase, CallPhase::IncomingRinging);
         drop(_session_guard);
 
-        // ADV-4: Concurrent local end + peer 409 end are idempotent.
         engine.end_call().await.unwrap();
         engine.end_call().await.unwrap();
         engine
@@ -2972,7 +2931,6 @@ mod tests {
         );
         let s_snap = engine.session_arc().lock().await.clone();
 
-        // Incoming 401 with peer_sock as P2P candidate.
         let sig = CallSignalWireData::from_value(&json!({
             "cmd": 401,
             "callId": 6001,
@@ -2989,7 +2947,6 @@ mod tests {
         engine.handle_voip_signal(&s_snap, sig).await;
         engine.answer_call(true).await.unwrap();
 
-        // Peer receives P2P.BIND (0x7f kind=1) from our media loop.
         let mut buf = [0u8; 256];
         let (n, engine_addr) =
             tokio::time::timeout(Duration::from_secs(2), peer_sock.recv_from(&mut buf))
@@ -3006,7 +2963,6 @@ mod tests {
             }
         ));
 
-        // Peer sends BindPeer (kind=2) -> engine responds with BindAnswer (kind=3) + Signal(Start).
         let bind_peer = ZRTPPacket::p2p_bind_peer(
             0,
             6001,
@@ -3033,7 +2989,6 @@ mod tests {
             }
         ));
 
-        // Peer sends direct P2P audio (kind=6) -> keeps watchdog alive and does not crash.
         let rtp = build_minimal_rtp(1, 1, &[0xf8, 0xff, 0xfe]);
         let p2p_audio = ZRTPPacket::p2p_audio(0, 6001, rtp);
         peer_sock
@@ -3068,14 +3023,12 @@ mod tests {
         );
         let s_snap = engine.session_arc().lock().await.clone();
 
-        // 1. Incoming call rejected locally -> CallOutcome::Rejected
         engine
             .handle_voip_signal(&s_snap, test_signal(401, 6001, "peer-hist-1"))
             .await;
         engine.answer_call(false).await.unwrap();
         assert_eq!(engine.call_snapshot().phase, CallPhase::Idle);
 
-        // 2. Incoming call ring timeout -> CallOutcome::Missed
         engine
             .handle_voip_signal(&s_snap, test_signal(401, 6002, "peer-hist-1"))
             .await;
@@ -3275,7 +3228,6 @@ mod tests {
         assert_eq!(engine.call_snapshot().phase, CallPhase::OutgoingRinging);
         assert!(engine.call_snapshot().started_at_ms.is_none());
 
-        // Peer 402 (accepted) -> Connecting -> Echo + InitZRTP -> InitResponse(res=0) -> Active.
         let ans_sig = CallSignalWireData::from_value(&json!({
             "cmd": 402,
             "callId": 7001,
@@ -3335,7 +3287,6 @@ mod tests {
                             };
                             let _ = relay_sock.send_to(&reply.encode(), from).await;
                         } else if cmd == ZrtpCmd::InitCallCaller as u16 {
-                            // Return non-zero error code (res = 1).
                             let reply = ZRTPPacket::Control {
                                 is_reply: true,
                                 magic: 1,
@@ -3459,7 +3410,6 @@ mod tests {
         engine.handle_voip_signal(&s_snap, sig).await;
         engine.answer_call(true).await.unwrap();
 
-        // Receive P2P.BIND so we learn engine_addr.
         let mut buf = [0u8; 256];
         let (_n, engine_addr) =
             tokio::time::timeout(Duration::from_secs(2), peer_sock.recv_from(&mut buf))
@@ -3467,11 +3417,10 @@ mod tests {
                 .unwrap()
                 .unwrap();
 
-        // Send forged unauthenticated P2P.AUDIO (kind=6) every 30ms for 210ms (> 120ms watchdog).
         for i in 0..7u16 {
             let forged = ZRTPPacket::P2p {
                 magic: 0x00,
-                sender_role: 0, // caller (callee own_role is 1)
+                sender_role: 0,
                 call_id: 7003,
                 kind: crate::protocol::call::P2pKind::Audio,
                 body: crate::protocol::call::zrtp::P2pBody::Media(vec![
@@ -3482,7 +3431,6 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(30)).await;
         }
 
-        // Watchdog must still fire because forged SRTP packets must NOT refresh last_rx_at.
         tokio::time::timeout(Duration::from_secs(1), async {
             loop {
                 if engine.call_snapshot().phase == CallPhase::Idle {
@@ -3520,8 +3468,6 @@ mod tests {
                     }) = ZRTPPacket::decode(&buf[..n])
                     {
                         if cmd == ZrtpCmd::Echo as u16 {
-                            // First Echo reply triggers select_relay_with_echo, second Echo reply arrives
-                            // while start_media_loop is waiting for InitCallCaller response.
                             let reply = ZRTPPacket::Control {
                                 is_reply: true,
                                 magic: 1,
@@ -3539,7 +3485,6 @@ mod tests {
                             if let ControlBody::InitCall { peer_uid, .. } = body {
                                 *observed_uids_clone.lock().unwrap() = Some((uid, peer_uid));
                             }
-                            // Valid InitResponse: res=0, callId=7010, token=0xCAFE_BABE, publicAddr="203.0.113.9|49000"
                             let mut resp_body = Vec::new();
                             resp_body.extend_from_slice(&0i32.to_le_bytes());
                             resp_body.extend_from_slice(&7010u32.to_le_bytes());
@@ -3638,13 +3583,11 @@ mod tests {
             .await;
         assert_eq!(engine.call_snapshot().phase, CallPhase::IncomingRinging);
 
-        // Phone answered the incoming call -> 402 arrives on desktop.
         engine
             .handle_voip_signal(&s_snap, test_signal(402, 8001, "peer-multi-1"))
             .await;
         assert_eq!(engine.call_snapshot().phase, CallPhase::Idle);
 
-        // Multi-device handling must not fabricate a local CallHistoryRecorded entry.
         {
             let ev_guard = events.lock().unwrap();
             assert!(!ev_guard
@@ -3660,7 +3603,6 @@ mod tests {
             )));
         }
 
-        // Late/replayed 401 for the same call_id must not cause ghost ringing.
         engine
             .handle_voip_signal(&s_snap, test_signal(401, 8001, "peer-multi-1"))
             .await;
