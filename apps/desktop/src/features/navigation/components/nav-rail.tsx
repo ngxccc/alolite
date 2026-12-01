@@ -14,6 +14,7 @@ import {
   Users,
 } from "lucide-react";
 import { ipc } from "@/shared/api/ipc";
+import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import {
   DropdownMenu,
@@ -67,9 +68,12 @@ function RailBtn({
       >
         {children}
         {badge != null && badge > 0 && (
-          <span className="absolute -top-1 -right-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] leading-none font-semibold text-destructive-foreground tabular-nums">
+          <Badge
+            variant="destructive"
+            className="absolute -top-1 -right-1 h-4 min-w-4 border-transparent bg-destructive px-1 text-[10px] leading-none font-semibold text-destructive-foreground tabular-nums"
+          >
             {badge > 99 ? "99+" : badge}
-          </span>
+          </Badge>
         )}
       </TooltipTrigger>
       <TooltipContent side="right">{label}</TooltipContent>

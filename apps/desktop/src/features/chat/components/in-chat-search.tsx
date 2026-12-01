@@ -1,6 +1,7 @@
 import { Search, X } from "lucide-react";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 
 interface InChatSearchProps {
   isOpen: boolean;
@@ -13,37 +14,48 @@ interface InChatSearchProps {
 export function InChatSearch({ isOpen, query, onOpen, onClose, onQueryChange }: InChatSearchProps) {
   if (isOpen) {
     return (
-      <div className="flex h-8 w-56 items-center gap-2 rounded-md border border-border bg-muted px-2.5 focus-within:border-primary/80">
-        <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
+      <div className="relative flex w-56 items-center">
+        <Search
+          className="pointer-events-none absolute left-2.5 h-4 w-4 text-muted-foreground"
+          aria-hidden="true"
+        />
         <Input
           autoFocus
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
           placeholder="Tìm trong cuộc trò chuyện…"
-          className="h-auto w-full border-0 bg-transparent p-0 text-sm text-foreground shadow-none placeholder:text-muted-foreground focus-visible:ring-0 dark:bg-transparent"
+          className="h-8 pr-8 pl-8 text-sm"
         />
         <Button
           type="button"
           variant="ghost"
           size="icon-xs"
+          aria-label="Đóng tìm kiếm"
           onClick={onClose}
-          className="inline-flex h-4 w-4 cursor-pointer items-center justify-center rounded p-0 text-muted-foreground hover:text-foreground"
+          className="absolute right-1.5 inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded p-0 text-muted-foreground hover:text-foreground"
         >
-          <X className="h-3.5 w-3.5" />
+          <X className="h-3.5 w-3.5" aria-hidden="true" />
         </Button>
       </div>
     );
   }
 
   return (
-    <Button
-      variant="ghost"
-      size="icon"
-      title="Tìm kiếm tin nhắn"
-      className="h-8 w-8 text-muted-foreground hover:text-foreground"
-      onClick={onOpen}
-    >
-      <Search className="h-5 w-5" />
-    </Button>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Tìm kiếm tin nhắn"
+            className="h-8 w-8 text-muted-foreground hover:text-foreground"
+            onClick={onOpen}
+          >
+            <Search className="h-5 w-5" aria-hidden="true" />
+          </Button>
+        }
+      />
+      <TooltipContent>Tìm kiếm tin nhắn</TooltipContent>
+    </Tooltip>
   );
 }

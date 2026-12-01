@@ -5,6 +5,7 @@ import { jxlToJpgUrl } from "@/shared/utils/text";
 import { cn } from "cn";
 import { Button } from "./button";
 import { Dialog, DialogContent } from "./dialog";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip";
 import type { ImageViewerState } from "@/stores";
 
 interface ImageViewerModalProps {
@@ -121,36 +122,49 @@ export function ImageViewerModal({
           </div>
 
           <div className="flex items-center gap-1.5">
-            <Button
-              variant="outline"
-              size="icon-sm"
-              aria-label="Thu nhỏ"
-              title="Thu nhỏ"
-              onClick={() => applyZoom(zoom - 0.25)}
-            >
-              <ZoomOut className="h-3.5 w-3.5" aria-hidden="true" />
-            </Button>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label="Thu nhỏ"
+                    onClick={() => applyZoom(zoom - 0.25)}
+                  >
+                    <ZoomOut className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
+                }
+              />
+              <TooltipContent>Thu nhỏ</TooltipContent>
+            </Tooltip>
             <span className="min-w-12 text-center font-mono text-xs text-muted-foreground tabular-nums">
               {Math.round(zoom * 100)}%
             </span>
-            <Button
-              variant="outline"
-              size="icon-sm"
-              aria-label="Phóng to"
-              title="Phóng to"
-              onClick={() => applyZoom(zoom + 0.25)}
-            >
-              <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
-            </Button>
-            <Button
-              variant="outline"
-              size="icon-sm"
-              aria-label="Đặt lại"
-              title="Đặt lại"
-              onClick={resetView}
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            </Button>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label="Phóng to"
+                    onClick={() => applyZoom(zoom + 0.25)}
+                  >
+                    <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
+                }
+              />
+              <TooltipContent>Phóng to</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button variant="outline" size="icon-sm" aria-label="Đặt lại" onClick={resetView}>
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
+                }
+              />
+              <TooltipContent>Đặt lại</TooltipContent>
+            </Tooltip>
             {viewer.fullUrl ? (
               <Button
                 variant="default"
@@ -166,15 +180,16 @@ export function ImageViewerModal({
                 <Download className="h-3.5 w-3.5" aria-hidden="true" /> Tải xuống
               </Button>
             ) : null}
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              onClick={onClose}
-              aria-label="Đóng"
-              title="Đóng (Esc)"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </Button>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Đóng">
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </Button>
+                }
+              />
+              <TooltipContent>Đóng (Esc)</TooltipContent>
+            </Tooltip>
           </div>
         </div>
 

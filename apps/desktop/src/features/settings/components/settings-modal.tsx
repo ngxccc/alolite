@@ -16,7 +16,8 @@ import { ipc, isTauriRuntime } from "@/shared/api/ipc";
 import type { AppSettings } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/shared/ui/dialog";
-import { cn } from "cn";
+import { ScrollArea } from "@/shared/ui/scroll-area";
+import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { useAuthStore, useChatStore, useUIStore, type SettingsTab } from "@/stores";
 import {
   AccountTab,
@@ -90,31 +91,32 @@ export function SettingsModal() {
         className="flex h-[min(42rem,calc(100vh-2rem))] w-[min(46rem,calc(100vw-2rem))] max-w-[min(46rem,calc(100vw-2rem))] flex-row gap-0 overflow-hidden rounded-lg p-0"
         showCloseButton={false}
       >
-        <nav className="flex w-44 shrink-0 flex-col gap-0.5 overflow-y-auto bg-card px-2 py-4 sm:w-48">
+        <Tabs
+          orientation="vertical"
+          value={activeSettingsTab}
+          onValueChange={(value) => setSettingsOpen(true, value as SettingsTab)}
+          className="w-44 shrink-0 flex-col gap-0 overflow-y-auto bg-card px-2 py-4 sm:w-48"
+        >
           <DialogTitle className="mb-2 px-2 text-lg font-medium text-foreground">
             Cài đặt
           </DialogTitle>
 
-          {SETTINGS_TABS.map((item) => {
-            const Icon = item.icon;
-            const active = activeSettingsTab === item.id;
-            return (
-              <Button
-                key={item.id}
-                type="button"
-                variant="ghost"
-                onClick={() => setSettingsOpen(true, item.id)}
-                className={cn(
-                  "flex h-9 w-full cursor-pointer items-center justify-start gap-2.5 rounded-md px-2.5 text-left text-sm font-normal transition-colors",
-                  active ? "bg-accent text-foreground" : "text-foreground hover:bg-white/5",
-                )}
-              >
-                <Icon className="h-4.5 w-4.5 shrink-0 text-muted-foreground" />
-                <span className="truncate">{item.label}</span>
-              </Button>
-            );
-          })}
-        </nav>
+          <TabsList variant="line" className="w-full gap-0.5 p-0">
+            {SETTINGS_TABS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <TabsTrigger
+                  key={item.id}
+                  value={item.id}
+                  className="h-9 flex-none gap-2.5 rounded-md px-2.5 text-sm font-normal text-foreground after:hidden hover:bg-white/5 data-active:bg-accent data-active:text-foreground"
+                >
+                  <Icon className="h-4.5 w-4.5 shrink-0 text-muted-foreground" />
+                  <span className="truncate">{item.label}</span>
+                </TabsTrigger>
+              );
+            })}
+          </TabsList>
+        </Tabs>
 
         <div className="relative flex flex-1 flex-col overflow-hidden bg-canvas">
           <Button
@@ -127,9 +129,11 @@ export function SettingsModal() {
             <X className="h-4.5 w-4.5" />
           </Button>
 
-          <div className="flex-1 overflow-y-auto px-6 py-4">
-            <ActiveTabContent settings={settings} updateSettings={updateSettings} />
-          </div>
+          <ScrollArea className="min-h-0 flex-1">
+            <div className="px-6 py-4">
+              <ActiveTabContent settings={settings} updateSettings={updateSettings} />
+            </div>
+          </ScrollArea>
         </div>
       </DialogContent>
     </Dialog>

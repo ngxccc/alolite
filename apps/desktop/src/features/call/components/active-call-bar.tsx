@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Mic, MicOff, PhoneCall, PhoneOff, SlidersHorizontal, Volume2 } from "lucide-react";
 import { ipc } from "@/shared/api/ipc";
 import type { AudioDeviceList, CallPhase } from "@/shared/types/ipc.generated";
+import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { Label } from "@/shared/ui/label";
 import {
@@ -11,9 +12,11 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@/shared/ui/popover";
+import { Progress } from "@/shared/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
 import { Slider } from "@/shared/ui/slider";
 import { Switch } from "@/shared/ui/switch";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { formatCallDuration } from "@/shared/utils/text";
 import { useCallStore, useMediaCacheStore, useUIStore } from "@/stores";
@@ -196,34 +199,43 @@ export function ActiveCallBar() {
             <PhoneCall className="h-3 w-3 shrink-0" aria-hidden="true" />
             <span>{statusText}</span>
             {peerMuted ? (
-              <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+              <Badge
+                variant="secondary"
+                className="h-auto rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
+              >
                 <MicOff className="h-2.5 w-2.5" aria-hidden="true" />
                 Đối phương tắt mic
-              </span>
+              </Badge>
             ) : null}
           </div>
         </div>
       </div>
 
       <div className="ml-2 flex shrink-0 items-center gap-1.5">
-        <Button
-          type="button"
-          variant={isMuted ? "secondary" : "ghost"}
-          size="sm"
-          aria-label={isMuted ? "Bật mic" : "Tắt mic"}
-          aria-pressed={isMuted}
-          title={isMuted ? "Bật mic" : "Tắt mic"}
-          className="h-8 gap-1.5 px-2.5 text-xs"
-          disabled={phase !== "active" && phase !== "connecting"}
-          onClick={() => void handleToggleMute()}
-        >
-          {isMuted ? (
-            <MicOff className="h-3.5 w-3.5 text-destructive" aria-hidden="true" />
-          ) : (
-            <Mic className="h-3.5 w-3.5" aria-hidden="true" />
-          )}
-          <span className="hidden md:inline">{isMuted ? "Bật mic" : "Tắt mic"}</span>
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant={isMuted ? "secondary" : "ghost"}
+                size="sm"
+                aria-label={isMuted ? "Bật mic" : "Tắt mic"}
+                aria-pressed={isMuted}
+                className="h-8 gap-1.5 px-2.5 text-xs"
+                disabled={phase !== "active" && phase !== "connecting"}
+                onClick={() => void handleToggleMute()}
+              >
+                {isMuted ? (
+                  <MicOff className="h-3.5 w-3.5 text-destructive" aria-hidden="true" />
+                ) : (
+                  <Mic className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span className="hidden md:inline">{isMuted ? "Bật mic" : "Tắt mic"}</span>
+              </Button>
+            }
+          />
+          <TooltipContent>{isMuted ? "Bật mic" : "Tắt mic"}</TooltipContent>
+        </Tooltip>
 
         <Popover open={devicesOpen} onOpenChange={(open) => void handleDevicesPopoverChange(open)}>
           <PopoverTrigger
@@ -304,17 +316,13 @@ export function ActiveCallBar() {
                         max={150}
                         step={5}
                         disabled={autoMic}
-                        value={autoMic ? micGainPct : micVolume}
+                        value={[autoMic ? micGainPct : micVolume]}
                         aria-label="Âm lượng micro"
                         className="flex-1"
-                        onChange={(e) =>
-                          void handleAudioConfigChange(
-                            autoMic,
-                            autoSpeaker,
-                            Number(e.target.value),
-                            speakerVolume,
-                          )
-                        }
+                        onValueChange={(v: number | readonly number[]) => {
+                          const next = Array.isArray(v) ? Number(v[0] ?? 0) : Number(v);
+                          void handleAudioConfigChange(autoMic, autoSpeaker, next, speakerVolume);
+                        }}
                       />
                       <span className="w-9 text-right font-mono text-[11px] text-muted-foreground tabular-nums">
                         {autoMic ? micGainPct : micVolume}%
@@ -322,12 +330,11 @@ export function ActiveCallBar() {
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="text-[10px] text-muted-foreground">Mức thu</span>
-                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
-                        <div
-                          className="h-full rounded-full bg-emerald-500 transition-[width] duration-75"
-                          style={{ width: `${micLevel}%` }}
-                        />
-                      </div>
+                      <Progress
+                        value={micLevel}
+                        aria-label="Mức thu micro"
+                        className="flex-1 **:data-[slot=progress-indicator]:bg-emerald-500 **:data-[slot=progress-track]:h-1.5"
+                      />
                       <span className="w-9 text-right font-mono text-[10px] text-muted-foreground tabular-nums">
                         {micLevel}%
                       </span>
@@ -386,17 +393,13 @@ export function ActiveCallBar() {
                         max={150}
                         step={5}
                         disabled={autoSpeaker}
-                        value={autoSpeaker ? speakerGainPct : speakerVolume}
+                        value={[autoSpeaker ? speakerGainPct : speakerVolume]}
                         aria-label="Âm lượng loa"
                         className="flex-1"
-                        onChange={(e) =>
-                          void handleAudioConfigChange(
-                            autoMic,
-                            autoSpeaker,
-                            micVolume,
-                            Number(e.target.value),
-                          )
-                        }
+                        onValueChange={(v: number | readonly number[]) => {
+                          const next = Array.isArray(v) ? Number(v[0] ?? 0) : Number(v);
+                          void handleAudioConfigChange(autoMic, autoSpeaker, micVolume, next);
+                        }}
                       />
                       <span className="w-9 text-right font-mono text-[11px] text-muted-foreground tabular-nums">
                         {autoSpeaker ? speakerGainPct : speakerVolume}%
@@ -404,12 +407,11 @@ export function ActiveCallBar() {
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="text-[10px] text-muted-foreground">Mức phát</span>
-                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
-                        <div
-                          className="h-full rounded-full bg-emerald-500 transition-[width] duration-75"
-                          style={{ width: `${speakerLevel}%` }}
-                        />
-                      </div>
+                      <Progress
+                        value={speakerLevel}
+                        aria-label="Mức phát loa"
+                        className="flex-1 **:data-[slot=progress-indicator]:bg-emerald-500 **:data-[slot=progress-track]:h-1.5"
+                      />
                       <span className="w-9 text-right font-mono text-[10px] text-muted-foreground tabular-nums">
                         {speakerLevel}%
                       </span>

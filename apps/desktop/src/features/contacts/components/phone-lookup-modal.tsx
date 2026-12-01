@@ -1,11 +1,19 @@
-import { useState, type SyntheticEvent } from "react";
-import { MessageSquare, Search, UserPlus } from "lucide-react";
-import { ipc } from "@/shared/api/ipc";
+import { useEffect, useState, type SyntheticEvent } from "react";
+import { MessageSquare, Search, UserCheck, UserPlus } from "lucide-react";
+import { ipc, isTauriRuntime } from "@/shared/api/ipc";
+import { Alert, AlertDescription } from "@/shared/ui/alert";
+import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/shared/ui/dialog";
-import { useChatStore, useContactsStore, useMediaCacheStore, useUIStore } from "@/stores";
+import {
+  useAuthStore,
+  useChatStore,
+  useContactsStore,
+  useMediaCacheStore,
+  useUIStore,
+} from "@/stores";
 
 export function PhoneLookupModal() {
   const phoneLookupOpen = useUIStore((s) => s.phoneLookupOpen);
@@ -16,10 +24,21 @@ export function PhoneLookupModal() {
   const phoneLookupLoading = useContactsStore((s) => s.phoneLookupLoading);
   const phoneLookupResult = useContactsStore((s) => s.phoneLookupResult);
   const phoneLookupError = useContactsStore((s) => s.phoneLookupError);
+  const friendStatusByUid = useContactsStore((s) => s.friendStatusByUid);
+  const currentUin = useAuthStore((s) => s.uin);
   const setPhoneLookupLoading = useContactsStore((s) => s.setPhoneLookupLoading);
   const setPhoneLookupError = useContactsStore((s) => s.setPhoneLookupError);
   const mediaCache = useMediaCacheStore((s) => s.mediaCache);
   const [phone, setPhone] = useState("");
+
+  const p = phoneLookupResult;
+  const isSelf = Boolean(p && currentUin && p.user_id === currentUin);
+  const friendStatus = p ? friendStatusByUid[p.user_id] : undefined;
+
+  useEffect(() => {
+    if (!phoneLookupOpen || !p || isSelf || friendStatus || !isTauriRuntime()) return;
+    void ipc.checkFriendStatus(p.user_id);
+  }, [phoneLookupOpen, p, isSelf, friendStatus]);
 
   if (!phoneLookupOpen) return null;
 
@@ -34,8 +53,6 @@ export function PhoneLookupModal() {
     e.preventDefault();
     startLookup();
   };
-
-  const p = phoneLookupResult;
 
   return (
     <Dialog
@@ -58,21 +75,19 @@ export function PhoneLookupModal() {
             <div className="flex h-10 items-center justify-center rounded-[6px] bg-canvas px-3 text-sm text-foreground">
               (+84)
             </div>
-            <div className="flex h-10 flex-1 items-center rounded-[6px] bg-canvas px-3">
-              <Input
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="Số điện thoại"
-                autoFocus
-                className="h-auto min-w-0 flex-1 border-0 bg-transparent p-0 text-sm text-foreground shadow-none placeholder:text-muted-foreground focus-visible:ring-0 dark:bg-transparent"
-              />
-            </div>
+            <Input
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="Số điện thoại"
+              autoFocus
+              className="h-10 flex-1 rounded-[6px] bg-canvas px-3 text-sm"
+            />
           </form>
 
           {phoneLookupError ? (
-            <div className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-              {phoneLookupError}
-            </div>
+            <Alert variant="destructive" className="border-destructive/30 bg-destructive/10">
+              <AlertDescription>{phoneLookupError}</AlertDescription>
+            </Alert>
           ) : null}
 
           {p ? (
@@ -97,7 +112,14 @@ export function PhoneLookupModal() {
                   ) : null}
                 </div>
               </div>
-              <div className="flex justify-end gap-2">
+              <div className="flex items-center justify-end gap-2">
+                {isSelf ? <Badge variant="secondary">Tài khoản của bạn</Badge> : null}
+                {!isSelf && friendStatus === "Friend" ? (
+                  <Badge variant="online">Đã kết bạn</Badge>
+                ) : null}
+                {!isSelf && friendStatus === "OutgoingPending" ? (
+                  <Badge variant="secondary">Đã gửi lời mời</Badge>
+                ) : null}
                 <Button
                   type="button"
                   variant="secondary"
@@ -109,16 +131,27 @@ export function PhoneLookupModal() {
                   }}
                   className="h-8 rounded-[6px] px-4 text-sm font-medium"
                 >
-                  <MessageSquare className="h-3.5 w-3.5" /> Nhắn tin
+                  <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" /> Nhắn tin
                 </Button>
-                <Button
-                  type="button"
-                  variant="default"
-                  onClick={() => void ipc.addFriend(p.user_id, p.display_name || p.zalo_name)}
-                  className="h-8 rounded-[6px] px-4 text-sm font-medium text-white"
-                >
-                  <UserPlus className="h-3.5 w-3.5" /> Kết bạn
-                </Button>
+                {!isSelf && friendStatus === "IncomingPending" ? (
+                  <Button
+                    type="button"
+                    variant="default"
+                    onClick={() => void ipc.acceptFriend(p.user_id, p.display_name || p.zalo_name)}
+                    className="h-8 rounded-[6px] px-4 text-sm font-medium"
+                  >
+                    <UserCheck className="h-3.5 w-3.5" aria-hidden="true" /> Đồng ý
+                  </Button>
+                ) : !isSelf && (friendStatus === "Stranger" || friendStatus === "Unknown") ? (
+                  <Button
+                    type="button"
+                    variant="default"
+                    onClick={() => void ipc.addFriend(p.user_id, p.display_name || p.zalo_name)}
+                    className="h-8 rounded-[6px] px-4 text-sm font-medium"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" aria-hidden="true" /> Kết bạn
+                  </Button>
+                ) : null}
               </div>
             </div>
           ) : null}
@@ -140,9 +173,9 @@ export function PhoneLookupModal() {
               form="phone-lookup-form"
               onClick={startLookup}
               disabled={phoneLookupLoading}
-              className="h-9 rounded-[6px] px-6 text-sm font-medium text-white"
+              className="h-9 rounded-[6px] px-6 text-sm font-medium"
             >
-              <Search className="h-3.5 w-3.5" />
+              <Search className="h-3.5 w-3.5" aria-hidden="true" />
               {phoneLookupLoading ? "Đang tìm…" : "Tìm kiếm"}
             </Button>
           </div>

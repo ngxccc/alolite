@@ -330,8 +330,10 @@ export function InfoDrawer() {
                   const fullUrl = m.link_url ?? m.link_thumb ?? "";
                   const thumbSrc = mediaCache[key] ?? jxlToJpgUrl(m.link_thumb ?? m.link_url ?? "");
                   return (
-                    <div
+                    <Button
                       key={key}
+                      type="button"
+                      variant="ghost"
                       onClick={() =>
                         setImageViewerState({
                           texKey: key,
@@ -341,7 +343,7 @@ export function InfoDrawer() {
                           time: m.time,
                         })
                       }
-                      className="aspect-square cursor-pointer overflow-hidden rounded border border-border bg-muted text-xs text-muted-foreground hover:opacity-90"
+                      className="aspect-square h-auto w-full overflow-hidden rounded border border-border bg-muted p-0 text-xs text-muted-foreground hover:opacity-90"
                     >
                       {thumbSrc ? (
                         <img
@@ -354,7 +356,7 @@ export function InfoDrawer() {
                       ) : (
                         <div className="flex h-full items-center justify-center">Ảnh</div>
                       )}
-                    </div>
+                    </Button>
                   );
                 })}
               </div>

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { SmilePlus, Undo2 } from "lucide-react";
+import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { PopoverContent } from "@/shared/ui/popover";
 import { cn } from "cn";
@@ -231,13 +232,14 @@ export function MessageReactionsChip({ reactions, isOutgoing }: MessageReactions
       {Array.from(counts.entries())
         .slice(0, 6)
         .map(([icon, count]) => (
-          <span
+          <Badge
             key={icon}
-            className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground tabular-nums"
+            variant="outline"
+            className="gap-1 bg-background px-2 py-0.5 text-[11px] font-medium text-foreground tabular-nums"
           >
             <span className="text-xs leading-none">{icon}</span>
             <span>{count}</span>
-          </span>
+          </Badge>
         ))}
     </div>
   );

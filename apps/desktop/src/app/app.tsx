@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { toast as sonnerToast } from "sonner";
 import { ipc, isTauriRuntime } from "@/shared/api/ipc";
+import { Card } from "@/shared/ui/card";
 import { ImageViewerModal } from "@/shared/ui/image-viewer-modal";
 import { Toaster } from "@/shared/ui/sonner";
 import { TooltipProvider } from "@/shared/ui/tooltip";
@@ -118,10 +119,10 @@ export function App() {
   if (bootError) {
     return (
       <div className="flex h-full w-full items-center justify-center bg-canvas p-6">
-        <div className="flex w-full max-w-md flex-col gap-3 rounded-xl border border-border bg-card p-6 shadow-xl">
+        <Card className="flex w-full max-w-md flex-col gap-3 rounded-xl p-6 shadow-xl">
           <div className="text-base font-bold text-foreground">AloLite</div>
           <div className="text-xs text-destructive">{bootError}</div>
-        </div>
+        </Card>
       </div>
     );
   }

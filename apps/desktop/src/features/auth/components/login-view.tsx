@@ -9,9 +9,11 @@ import {
   UserCheck,
 } from "lucide-react";
 import { ipc } from "@/shared/api/ipc";
+import { Alert, AlertDescription, AlertTitle } from "@/shared/ui/alert";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
+import { Card } from "@/shared/ui/card";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
@@ -106,7 +108,7 @@ export function LoginView() {
   return (
     <TooltipProvider delay={250}>
       <div className="flex h-full min-h-screen w-full items-center justify-center bg-canvas p-6 selection:bg-primary/20">
-        <div className="flex w-full max-w-110 flex-col gap-5 rounded-2xl border border-border/80 bg-card/95 p-7 text-card-foreground shadow-2xl backdrop-blur-md">
+        <Card className="flex w-full max-w-110 flex-col gap-5 rounded-2xl border border-border/80 bg-card/95 p-7 shadow-2xl ring-0 backdrop-blur-md">
           <div className="flex items-center justify-between border-b border-border/60 pb-4">
             <div className="flex items-center gap-3">
               {appLogoDataUrl ? (
@@ -336,13 +338,11 @@ export function LoginView() {
                 ) : null}
 
                 {loginError && tab === "password" && formattedError ? (
-                  <div className="flex items-start gap-2.5 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
-                    <AlertCircle className="mt-0.5 h-4.5 w-4.5 shrink-0" />
-                    <div>
-                      <div className="font-semibold">{formattedError.title}</div>
-                      <div className="mt-0.5 text-xs opacity-90">{formattedError.detail}</div>
-                    </div>
-                  </div>
+                  <Alert variant="destructive" className="border-destructive/30 bg-destructive/10">
+                    <AlertCircle className="h-4.5 w-4.5" />
+                    <AlertTitle>{formattedError.title}</AlertTitle>
+                    <AlertDescription className="text-xs">{formattedError.detail}</AlertDescription>
+                  </Alert>
                 ) : null}
 
                 <Button
@@ -408,7 +408,7 @@ export function LoginView() {
               </div>
             </div>
           ) : null}
-        </div>
+        </Card>
       </div>
     </TooltipProvider>
   );

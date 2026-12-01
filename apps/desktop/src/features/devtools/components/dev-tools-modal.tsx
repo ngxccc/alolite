@@ -4,7 +4,9 @@ import { ipc, isTauriRuntime } from "@/shared/api/ipc";
 import type { DevDiagnosticsSnapshot, LogEntry } from "@/shared/types/ipc.generated";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
+import { Card } from "@/shared/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/shared/ui/dialog";
+import { ScrollArea } from "@/shared/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { cn } from "cn";
 import { useUIStore } from "@/stores";
@@ -58,32 +60,36 @@ export function DevToolsModal() {
           </TabsList>
 
           <TabsContent value="logs" className="flex min-h-0 flex-1 gap-3 overflow-hidden">
-            <div className="flex w-80 flex-col gap-1 overflow-y-auto border-r border-border pr-2">
-              {(diag?.logs ?? []).toReversed().map((e) => (
-                <Button
-                  key={e.id}
-                  type="button"
-                  variant="ghost"
-                  onClick={() => setSelectedLog(e)}
-                  className={cn(
-                    "flex h-auto w-full cursor-pointer items-center justify-start gap-2 rounded-md px-2.5 py-1.5 text-left text-xs",
-                    selectedLog?.id === e.id
-                      ? "bg-accent text-accent-foreground"
-                      : "hover:bg-muted",
-                  )}
-                >
-                  <Badge variant={e.is_error ? "destructive" : "online"}>{e.status ?? "ERR"}</Badge>
-                  <span className="flex-1 truncate font-mono text-xs">
-                    {e.method} {e.url}
-                  </span>
-                  <span className="text-xs text-muted-foreground">{e.latency_ms}ms</span>
-                </Button>
-              ))}
-            </div>
+            <ScrollArea className="w-80 shrink-0 border-r border-border pr-2">
+              <div className="flex flex-col gap-1">
+                {(diag?.logs ?? []).toReversed().map((e) => (
+                  <Button
+                    key={e.id}
+                    type="button"
+                    variant="ghost"
+                    onClick={() => setSelectedLog(e)}
+                    className={cn(
+                      "flex h-auto w-full cursor-pointer items-center justify-start gap-2 rounded-md px-2.5 py-1.5 text-left text-xs",
+                      selectedLog?.id === e.id
+                        ? "bg-accent text-accent-foreground"
+                        : "hover:bg-muted",
+                    )}
+                  >
+                    <Badge variant={e.is_error ? "destructive" : "online"}>
+                      {e.status ?? "ERR"}
+                    </Badge>
+                    <span className="flex-1 truncate font-mono text-xs">
+                      {e.method} {e.url}
+                    </span>
+                    <span className="text-xs text-muted-foreground">{e.latency_ms}ms</span>
+                  </Button>
+                ))}
+              </div>
+            </ScrollArea>
 
-            <div className="flex-1 overflow-y-auto text-xs">
+            <ScrollArea className="min-h-0 flex-1 text-xs">
               {selectedLog ? (
-                <div className="flex flex-col gap-2">
+                <div className="flex flex-col gap-2 pr-2">
                   <div className="font-mono font-bold text-foreground">
                     {selectedLog.method} {selectedLog.url}
                   </div>
@@ -105,44 +111,44 @@ export function DevToolsModal() {
                     : "Chế độ ghi nhật ký HTTP chỉ bật khi chạy với cờ --dev."}
                 </div>
               )}
-            </div>
+            </ScrollArea>
           </TabsContent>
 
-          <TabsContent
-            value="scanner"
-            className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto"
-          >
-            {(diag?.findings ?? []).map((f, idx) => (
-              <div
-                key={idx}
-                className="flex flex-col gap-1 rounded-lg border border-border bg-card p-3 text-xs"
-              >
-                <div className="font-bold text-foreground">
-                  [{f.level}] {f.title}
-                </div>
-                <div className="text-muted-foreground">{f.detail}</div>
-                <div className="text-primary">Khắc phục: {f.suggestion}</div>
+          <TabsContent value="scanner" className="min-h-0 flex-1 overflow-hidden">
+            <ScrollArea className="h-full">
+              <div className="flex flex-col gap-2 pr-2">
+                {(diag?.findings ?? []).map((f, idx) => (
+                  <Card key={idx} className="flex flex-col gap-1 rounded-lg p-3 text-xs">
+                    <div className="font-bold text-foreground">
+                      [{f.level}] {f.title}
+                    </div>
+                    <div className="text-muted-foreground">{f.detail}</div>
+                    <div className="text-primary">Khắc phục: {f.suggestion}</div>
+                  </Card>
+                ))}
               </div>
-            ))}
+            </ScrollArea>
           </TabsContent>
 
-          <TabsContent value="crypto" className="min-h-0 flex-1 overflow-y-auto">
-            <div className="flex flex-col divide-y divide-border rounded-lg border border-border bg-card px-4 text-xs">
-              {[
-                ["API Version (zpw_ver)", diag?.crypto.zpw_ver],
-                ["API Type (zpw_type)", diag?.crypto.zpw_type],
-                ["Thuật toán", diag?.crypto.cipher_algo],
-                ["SignKey", diag?.crypto.sign_key_formula],
-                ["ParamCipher key bytes", `${diag?.crypto.param_cipher_key_len ?? 0} bytes`],
-              ].map(([label, val]) => (
-                <div key={String(label)} className="flex items-center justify-between py-2.5">
-                  <span className="text-muted-foreground">{label}</span>
-                  <code className="rounded bg-muted px-2 py-0.5 font-mono text-foreground">
-                    {val}
-                  </code>
-                </div>
-              ))}
-            </div>
+          <TabsContent value="crypto" className="min-h-0 flex-1 overflow-hidden">
+            <ScrollArea className="h-full">
+              <Card className="flex flex-col gap-0 divide-y divide-border rounded-lg px-4 py-0 text-xs">
+                {[
+                  ["API Version (zpw_ver)", diag?.crypto.zpw_ver],
+                  ["API Type (zpw_type)", diag?.crypto.zpw_type],
+                  ["Thuật toán", diag?.crypto.cipher_algo],
+                  ["SignKey", diag?.crypto.sign_key_formula],
+                  ["ParamCipher key bytes", `${diag?.crypto.param_cipher_key_len ?? 0} bytes`],
+                ].map(([label, val]) => (
+                  <div key={String(label)} className="flex items-center justify-between py-2.5">
+                    <span className="text-muted-foreground">{label}</span>
+                    <code className="rounded bg-muted px-2 py-0.5 font-mono text-foreground">
+                      {val}
+                    </code>
+                  </div>
+                ))}
+              </Card>
+            </ScrollArea>
           </TabsContent>
         </Tabs>
       </DialogContent>

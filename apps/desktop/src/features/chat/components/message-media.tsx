@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { ipc } from "@/shared/api/ipc";
 import type { ChatMessage } from "@/shared/types/ipc.generated";
+import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { cn } from "cn";
 import { jxlToJpgUrl } from "@/shared/utils/text";
@@ -64,9 +65,9 @@ export function PhotoMessageMedia({
     <div className="flex flex-col">
       {src ? (
         <div className="relative">
-          <span className="absolute top-2 left-2 z-10 rounded bg-black/60 px-1.5 py-0.5 text-xs font-bold text-white">
+          <Badge className="absolute top-2 left-2 z-10 h-auto rounded bg-black/60 px-1.5 py-0.5 text-xs font-bold text-white">
             HD
-          </span>
+          </Badge>
           <img
             src={src}
             alt={msg.link_title ?? "Hình ảnh"}
@@ -171,9 +172,9 @@ export function VideoMessageMedia({
           }}
           className="group/vid relative flex h-auto min-h-37.5 max-w-80 min-w-55 cursor-pointer items-center justify-center overflow-hidden rounded-[6px] border border-border bg-black/80 p-0"
         >
-          <span className="absolute top-2 left-2 z-10 rounded bg-black/60 px-1.5 py-0.5 text-xs font-bold text-white">
+          <Badge className="absolute top-2 left-2 z-10 h-auto rounded bg-black/60 px-1.5 py-0.5 text-xs font-bold text-white">
             HD
-          </span>
+          </Badge>
           {posterUrl ? (
             <img
               src={posterUrl}
@@ -291,9 +292,11 @@ export function FileMessageMedia({
 export function LinkPreviewCard({ msg }: { msg: ChatMessage }) {
   if (!msg.link_url) return null;
   return (
-    <div
+    <Button
+      type="button"
+      variant="ghost"
       onClick={() => void ipc.openExternalUrl(msg.link_url!)}
-      className="mt-2 max-w-90 cursor-pointer rounded-[6px] border border-border/60 bg-background/50 p-2.5 transition-colors hover:bg-background/80"
+      className="mt-2 block h-auto w-full max-w-90 rounded-[6px] border border-border/60 bg-background/50 p-2.5 text-left font-normal whitespace-normal transition-colors hover:bg-background/80"
     >
       {msg.link_thumb ? (
         <img
@@ -320,7 +323,7 @@ export function LinkPreviewCard({ msg }: { msg: ChatMessage }) {
           ) : null}
         </div>
       </div>
-    </div>
+    </Button>
   );
 }
 

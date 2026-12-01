@@ -2,6 +2,7 @@ import { FolderOpen, RefreshCw, Square } from "lucide-react";
 import { ipc } from "@/shared/api/ipc";
 import { Button } from "@/shared/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/shared/ui/dialog";
+import { Progress } from "@/shared/ui/progress";
 import { useChatStore, useUIStore } from "@/stores";
 
 export function PhoneSyncModal() {
@@ -43,14 +44,11 @@ export function PhoneSyncModal() {
 
           {phoneSyncRunning ? (
             <div className="flex flex-col gap-2">
-              <div className="h-2 overflow-hidden rounded-full bg-muted">
-                <div
-                  style={{
-                    width: `${Math.round(Math.max(0.05, Math.min(1, progressRatio)) * 100)}%`,
-                  }}
-                  className="h-full bg-primary transition-all duration-200"
-                />
-              </div>
+              <Progress
+                value={Math.round(Math.max(0.05, Math.min(1, progressRatio)) * 100)}
+                aria-label="Tiến trình đồng bộ tin nhắn"
+                className="**:data-[slot=progress-track]:h-2"
+              />
               <div className="text-xs text-muted-foreground">{progressStatus}</div>
             </div>
           ) : progressStatus ? (

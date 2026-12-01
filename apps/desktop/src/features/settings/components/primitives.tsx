@@ -1,7 +1,9 @@
 import type React from "react";
 import { ChevronRight } from "lucide-react";
+import { Button } from "@/shared/ui/button";
 import { Card } from "@/shared/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
+import { Separator } from "@/shared/ui/separator";
 import { Switch } from "@/shared/ui/switch";
 import { cn } from "cn";
 
@@ -59,13 +61,17 @@ export function SelectRow({
 
 export function ChevronRow({ label, desc }: { label: string; desc?: string }) {
   return (
-    <div className="flex min-h-11 cursor-pointer items-center justify-between gap-4 px-4 py-2 hover:bg-white/3">
+    <Button
+      type="button"
+      variant="ghost"
+      className="flex h-auto min-h-11 w-full items-center justify-between gap-4 rounded-none px-4 py-2 text-left font-normal hover:bg-white/3"
+    >
       <div className="min-w-0 flex-1">
         <div className="text-sm text-foreground">{label}</div>
         {desc ? <div className="mt-0.5 text-xs text-muted-foreground">{desc}</div> : null}
       </div>
       <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
-    </div>
+    </Button>
   );
 }
 
@@ -86,7 +92,7 @@ export function SettingCard({
 }
 
 export function RowDivider() {
-  return <div className="mx-4 h-px bg-border" />;
+  return <Separator className="mx-4 w-auto" />;
 }
 
 export function ThemeThumbnail({ mode }: { mode: "light" | "dark" | "system" }) {

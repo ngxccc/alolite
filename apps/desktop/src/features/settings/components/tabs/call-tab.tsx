@@ -5,7 +5,9 @@ import { ipc, isTauriRuntime } from "@/shared/api/ipc";
 import type { AudioDeviceList } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
 import { Label } from "@/shared/ui/label";
+import { Progress } from "@/shared/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
+import { Separator } from "@/shared/ui/separator";
 import { Slider } from "@/shared/ui/slider";
 import { Switch } from "@/shared/ui/switch";
 import { useCallStore, useUIStore } from "@/stores";
@@ -147,7 +149,7 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
             </SelectContent>
           </Select>
         </div>
-        <div className="border-t border-border" />
+        <Separator />
         <div className="space-y-1.5 px-4 py-3">
           <div className="text-sm text-foreground">Loa / tai nghe</div>
           <Select
@@ -167,7 +169,7 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
             </SelectContent>
           </Select>
         </div>
-        <div className="border-t border-border" />
+        <Separator />
         <div className="flex flex-col gap-2.5 px-4 py-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm text-foreground">
@@ -186,12 +188,11 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
           </div>
           <div className="flex items-center gap-2">
             <span className="w-16 shrink-0 text-xs text-muted-foreground">Mức thu</span>
-            <div className="h-2 flex-1 overflow-hidden rounded-full bg-muted">
-              <div
-                className="h-full rounded-full bg-online transition-[width] duration-100"
-                style={{ width: `${testingMic ? micLevel : 0}%` }}
-              />
-            </div>
+            <Progress
+              value={testingMic ? micLevel : 0}
+              aria-label="Mức thu micro"
+              className="flex-1 **:data-[slot=progress-indicator]:bg-online **:data-[slot=progress-track]:h-2"
+            />
             <span className="w-9 text-right text-xs text-muted-foreground tabular-nums">
               {testingMic ? micLevel : 0}%
             </span>
@@ -219,12 +220,15 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
             min={0}
             max={150}
             step={5}
+            aria-label="Âm lượng micro"
             disabled={settings.auto_mic_agc}
-            value={displayedMicPct}
-            onChange={(e) => handleMicGainChange(Number(e.target.value))}
+            value={[displayedMicPct]}
+            onValueChange={(v: number | readonly number[]) =>
+              handleMicGainChange(Array.isArray(v) ? Number(v[0] ?? 0) : Number(v))
+            }
           />
         </div>
-        <div className="border-t border-border" />
+        <Separator />
         <div className="space-y-2 px-4 py-3">
           <div className="flex items-center justify-between">
             <Label htmlFor="settings-spk-agc" className="text-sm font-normal text-foreground">
@@ -243,9 +247,12 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
             min={0}
             max={150}
             step={5}
+            aria-label="Âm lượng loa"
             disabled={settings.auto_speaker_agc}
-            value={settings.speaker_gain_percent}
-            onChange={(e) => handleSpeakerGainChange(Number(e.target.value))}
+            value={[settings.speaker_gain_percent]}
+            onValueChange={(v: number | readonly number[]) =>
+              handleSpeakerGainChange(Array.isArray(v) ? Number(v[0] ?? 0) : Number(v))
+            }
           />
         </div>
       </SettingCard>
@@ -257,7 +264,7 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
           checked={settings.call_ringtone_enabled}
           onChange={(v) => updateSettings({ call_ringtone_enabled: v })}
         />
-        <div className="border-t border-border" />
+        <Separator />
         <div className="space-y-2 px-4 py-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm text-foreground">
@@ -284,10 +291,13 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
             min={0}
             max={100}
             step={5}
+            aria-label="Âm lượng nhạc chuông"
             disabled={!settings.call_ringtone_enabled}
-            value={settings.call_ringtone_volume_percent}
-            onChange={(e) =>
-              updateSettings({ call_ringtone_volume_percent: Number(e.target.value) })
+            value={[settings.call_ringtone_volume_percent]}
+            onValueChange={(v: number | readonly number[]) =>
+              updateSettings({
+                call_ringtone_volume_percent: Array.isArray(v) ? Number(v[0] ?? 0) : Number(v),
+              })
             }
           />
         </div>

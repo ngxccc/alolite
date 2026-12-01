@@ -17,8 +17,11 @@ import {
 } from "lucide-react";
 import { ipc } from "@/shared/api/ipc";
 import type { Thread } from "@/shared/types/ipc.generated";
+import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
+import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import {
   ContextMenu,
@@ -170,6 +173,13 @@ export function ThreadsSidebar() {
                     type="button"
                     variant={threadFilter !== "all" ? "secondary" : "ghost"}
                     size="icon"
+                    aria-label={
+                      threadFilter === "direct"
+                        ? "Đang lọc: Cá nhân"
+                        : threadFilter === "groups"
+                          ? "Đang lọc: Nhóm"
+                          : "Phân loại hội thoại"
+                    }
                     title={
                       threadFilter === "direct"
                         ? "Đang lọc: Cá nhân"
@@ -208,6 +218,7 @@ export function ThreadsSidebar() {
                     type="button"
                     variant="ghost"
                     size="icon"
+                    aria-label="Tùy chọn khác"
                     title="Tùy chọn khác"
                     className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                   />
@@ -271,16 +282,23 @@ export function ThreadsSidebar() {
             className="h-auto w-full border-0 bg-transparent p-0 text-sm text-foreground shadow-none placeholder:text-muted-foreground focus-visible:ring-0 dark:bg-transparent"
           />
           {searchQuery ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              onClick={() => setSearchQuery("")}
-              title="Xóa tìm kiếm"
-              className="inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center p-0 text-muted-foreground hover:text-foreground"
-            >
-              <X className="h-3 w-3" />
-            </Button>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label="Xóa tìm kiếm"
+                    onClick={() => setSearchQuery("")}
+                    className="inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center p-0 text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </Button>
+                }
+              />
+              <TooltipContent>Xóa tìm kiếm</TooltipContent>
+            </Tooltip>
           ) : (
             <kbd className="shrink-0 rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
               {shortcutLabel}
@@ -288,34 +306,21 @@ export function ThreadsSidebar() {
           )}
         </div>
 
-        <div className="grid grid-cols-2 rounded-md bg-muted p-1 text-muted-foreground">
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => setUnreadOnly(false)}
-            className={cn(
-              "h-auto cursor-pointer rounded-sm py-1 text-xs font-medium transition-colors",
-              !unreadOnly
-                ? "bg-background text-foreground shadow-sm hover:bg-background"
-                : "text-muted-foreground hover:bg-transparent hover:text-foreground",
-            )}
-          >
-            Tất cả
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => setUnreadOnly(true)}
-            className={cn(
-              "h-auto cursor-pointer rounded-sm py-1 text-xs font-medium tabular-nums transition-colors",
-              unreadOnly
-                ? "bg-background text-foreground shadow-sm hover:bg-background"
-                : "text-muted-foreground hover:bg-transparent hover:text-foreground",
-            )}
-          >
-            {totalUnread > 0 ? `Chưa đọc (${totalUnread > 99 ? "99+" : totalUnread})` : "Chưa đọc"}
-          </Button>
-        </div>
+        <Tabs
+          value={unreadOnly ? "unread" : "all"}
+          onValueChange={(v) => setUnreadOnly(v === "unread")}
+        >
+          <TabsList className="grid h-auto w-full grid-cols-2 p-1">
+            <TabsTrigger value="all" className="py-1 text-xs font-medium">
+              Tất cả
+            </TabsTrigger>
+            <TabsTrigger value="unread" className="py-1 text-xs font-medium tabular-nums">
+              {totalUnread > 0
+                ? `Chưa đọc (${totalUnread > 99 ? "99+" : totalUnread})`
+                : "Chưa đọc"}
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
       </header>
 
       <div ref={listRef} className="flex-1 overflow-y-auto py-1">
@@ -413,9 +418,9 @@ export function ThreadsSidebar() {
                           {pinned ? <Pin className="h-3 w-3 text-muted-foreground" /> : null}
                           {muted ? <BellOff className="h-3 w-3 text-muted-foreground" /> : null}
                           {unread > 0 ? (
-                            <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground tabular-nums">
+                            <Badge className="h-4 min-w-4 px-1 text-[10px] font-semibold tabular-nums">
                               {unread > 99 ? "99+" : unread}
-                            </span>
+                            </Badge>
                           ) : t.unread.marked_unread ? (
                             <span className="h-2 w-2 rounded-full bg-primary" />
                           ) : null}

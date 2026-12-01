@@ -1,6 +1,7 @@
 import { Star } from "lucide-react";
 import { ipc } from "@/shared/api/ipc";
 import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
+import { Button } from "@/shared/ui/button";
 import {
   ChatBubble,
   ChatBubbleAvatar,
@@ -138,9 +139,11 @@ export function MessageBubble({
           ) : null}
 
           {msg.reply_to_text ? (
-            <div
+            <Button
+              type="button"
+              variant="ghost"
               onClick={() => jumpToQuoted(msg)}
-              className="mb-2 flex cursor-pointer items-stretch gap-2 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs hover:bg-accent/50"
+              className="mb-2 flex h-auto w-full items-stretch justify-start gap-2 rounded-md border border-border bg-background px-2.5 py-1.5 text-left text-xs font-normal whitespace-normal hover:bg-accent/50"
             >
               <div className="w-0.5 shrink-0 rounded-full bg-primary" />
               <div className="flex min-w-0 flex-col">
@@ -149,7 +152,7 @@ export function MessageBubble({
                 </span>
                 <span className="max-w-75 truncate text-muted-foreground">{msg.reply_to_text}</span>
               </div>
-            </div>
+            </Button>
           ) : null}
 
           {isRecalled ? (

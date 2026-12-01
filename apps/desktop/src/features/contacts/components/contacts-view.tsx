@@ -4,7 +4,10 @@ import { ipc } from "@/shared/api/ipc";
 import { Button } from "@/shared/ui/button";
 import { Card } from "@/shared/ui/card";
 import { Input } from "@/shared/ui/input";
+import { ScrollArea } from "@/shared/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
+import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { cn } from "cn";
 import { foldVnSearch, matchesVnQuery } from "@/shared/utils/text";
@@ -107,57 +110,69 @@ export function ContactsView() {
     <div className="flex min-h-0 min-w-0 flex-1">
       <aside className="flex h-full w-86.25 shrink-0 flex-col border-r border-border bg-background">
         <div className="flex h-16 shrink-0 items-center gap-1.5 px-3">
-          <div className="flex h-8 flex-1 items-center gap-1.5 rounded-[5px] bg-canvas px-2.5">
-            <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          <div className="relative flex flex-1 items-center">
+            <Search
+              className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground"
+              aria-hidden="true"
+            />
             <Input
               value={contactsSearchQuery}
               onChange={(e) => setContactsSearchQuery(e.target.value)}
               placeholder="Tìm kiếm"
-              className="h-auto min-w-0 flex-1 border-0 bg-transparent p-0 text-sm text-foreground shadow-none placeholder:text-muted-foreground focus-visible:ring-0 dark:bg-transparent"
+              className="h-8 rounded-[5px] bg-canvas pr-2.5 pl-8 text-sm"
             />
           </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            title="Thêm bạn"
-            onClick={() => setPhoneLookupOpen(true)}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
-          >
-            <UserPlus className="h-5 w-5" />
-          </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Thêm bạn"
+                  onClick={() => setPhoneLookupOpen(true)}
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
+                >
+                  <UserPlus className="h-5 w-5" aria-hidden="true" />
+                </Button>
+              }
+            />
+            <TooltipContent>Thêm bạn</TooltipContent>
+          </Tooltip>
         </div>
 
-        <nav className="flex flex-col gap-0.5 px-2 py-1">
-          {CONTACT_TABS.map((tab) => {
-            const Icon = tab.icon;
-            const active = sub === tab.id;
-            return (
-              <Button
-                key={tab.id}
-                type="button"
-                variant="ghost"
-                onClick={() => {
-                  setContactsSubTab(tab.id);
-                  setLocalSearch("");
-                  setUserSortKey(null);
-                }}
-                className={cn(
-                  "flex h-12 w-full cursor-pointer items-center justify-start gap-3 rounded-[6px] px-3 text-left text-sm font-normal transition-colors",
-                  active ? "bg-accent text-foreground" : "text-foreground hover:bg-foreground/5",
-                )}
-              >
-                <Icon
-                  className={cn(
-                    "h-5 w-5 shrink-0",
-                    active ? "text-foreground" : "text-muted-foreground",
-                  )}
-                />
-                <span className="truncate">{tab.label}</span>
-              </Button>
-            );
-          })}
-        </nav>
+        <Tabs
+          orientation="vertical"
+          value={sub}
+          onValueChange={(value) => {
+            setContactsSubTab(value as ContactsSubTab);
+            setLocalSearch("");
+            setUserSortKey(null);
+          }}
+          className="flex-col px-2 py-1"
+        >
+          <TabsList variant="line" className="w-full gap-0.5 p-0">
+            {CONTACT_TABS.map((tab) => {
+              const Icon = tab.icon;
+              const active = sub === tab.id;
+              return (
+                <TabsTrigger
+                  key={tab.id}
+                  value={tab.id}
+                  className="h-12 flex-none gap-3 rounded-[6px] px-3 text-sm font-normal text-foreground after:hidden hover:bg-foreground/5 data-active:bg-accent data-active:text-foreground"
+                >
+                  <Icon
+                    className={cn(
+                      "h-5 w-5 shrink-0",
+                      active ? "text-foreground" : "text-muted-foreground",
+                    )}
+                  />
+                  <span className="truncate">{tab.label}</span>
+                </TabsTrigger>
+              );
+            })}
+          </TabsList>
+        </Tabs>
       </aside>
 
       <main className="flex min-w-0 flex-1 flex-col bg-canvas">
@@ -166,22 +181,24 @@ export function ContactsView() {
           <span className="text-base font-medium text-foreground">{TAB_HEADER[sub]}</span>
         </header>
 
-        <div className="flex-1 overflow-y-auto px-4 py-3">
-          {sub === "friend_requests" ? (
-            <FriendRequestsPanel items={sorted} mediaCache={mediaCache} />
-          ) : (
-            <ContactListPanel
-              sub={sub}
-              items={sorted}
-              mediaCache={mediaCache}
-              localSearch={localSearch}
-              onSearch={setLocalSearch}
-              sortKey={sortKey}
-              onSort={setUserSortKey}
-              onSelectThread={openThread}
-            />
-          )}
-        </div>
+        <ScrollArea className="min-h-0 flex-1">
+          <div className="px-4 py-3">
+            {sub === "friend_requests" ? (
+              <FriendRequestsPanel items={sorted} mediaCache={mediaCache} />
+            ) : (
+              <ContactListPanel
+                sub={sub}
+                items={sorted}
+                mediaCache={mediaCache}
+                localSearch={localSearch}
+                onSearch={setLocalSearch}
+                sortKey={sortKey}
+                onSort={setUserSortKey}
+                onSelectThread={openThread}
+              />
+            )}
+          </div>
+        </ScrollArea>
       </main>
     </div>
   );
@@ -236,13 +253,16 @@ function ContactListPanel({
 
       <div className="rounded-lg bg-card">
         <div className="flex items-center gap-2 px-3 py-2.5">
-          <div className="flex h-8 flex-1 items-center gap-1.5 rounded-[5px] bg-canvas px-2.5">
-            <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          <div className="relative flex flex-1 items-center">
+            <Search
+              className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground"
+              aria-hidden="true"
+            />
             <Input
               value={localSearch}
               onChange={(e) => onSearch(e.target.value)}
               placeholder={isGroups ? "Tìm kiếm..." : "Tìm bạn"}
-              className="h-auto min-w-0 flex-1 border-0 bg-transparent p-0 text-sm text-foreground shadow-none placeholder:text-muted-foreground focus-visible:ring-0 dark:bg-transparent"
+              className="h-8 rounded-[5px] bg-canvas pr-2.5 pl-8 text-sm"
             />
           </div>
           <Select
@@ -323,9 +343,11 @@ interface RowProps {
 
 function FriendRow({ thread, mediaCache, onSelectThread }: RowProps) {
   return (
-    <div
+    <Button
+      type="button"
+      variant="ghost"
       onClick={() => onSelectThread(thread.id)}
-      className="group flex h-14 cursor-pointer items-center gap-3 px-4 hover:bg-foreground/5"
+      className="group flex h-14 w-full justify-start gap-3 rounded-none px-4 text-left font-normal hover:bg-foreground/5"
     >
       <UserAvatar
         id={thread.id}
@@ -338,16 +360,18 @@ function FriendRow({ thread, mediaCache, onSelectThread }: RowProps) {
       <span className="min-w-0 flex-1 truncate text-base font-medium text-foreground">
         {thread.name}
       </span>
-    </div>
+    </Button>
   );
 }
 
 function GroupRow({ thread, mediaCache, onSelectThread }: RowProps) {
   const memberCount = thread.presentation.member_count;
   return (
-    <div
+    <Button
+      type="button"
+      variant="ghost"
       onClick={() => onSelectThread(thread.id)}
-      className="group flex h-15 cursor-pointer items-center gap-3 px-4 hover:bg-foreground/5"
+      className="group flex h-15 w-full justify-start gap-3 rounded-none px-4 text-left font-normal hover:bg-foreground/5"
     >
       <UserAvatar
         id={thread.id}
@@ -364,7 +388,7 @@ function GroupRow({ thread, mediaCache, onSelectThread }: RowProps) {
           <div className="text-xs text-muted-foreground">{memberCount} thành viên</div>
         )}
       </div>
-    </div>
+    </Button>
   );
 }
 

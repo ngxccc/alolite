@@ -2,6 +2,7 @@ import { useState } from "react";
 import { RefreshCw, Trash2 } from "lucide-react";
 import { ipc } from "@/shared/api/ipc";
 import { Button } from "@/shared/ui/button";
+import { Card } from "@/shared/ui/card";
 import { Input } from "@/shared/ui/input";
 import { useChatStore, useUIStore } from "@/stores";
 import { SectionHeading, SettingCard } from "../primitives";
@@ -18,7 +19,7 @@ export function SyncTab() {
 
   return (
     <>
-      <div className="mb-4 flex flex-col items-center justify-center rounded-lg bg-card py-8">
+      <Card className="mb-4 flex flex-col items-center justify-center gap-0 rounded-lg py-8 ring-0">
         <div className="mb-3 flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-border">
             <svg
@@ -59,7 +60,7 @@ export function SyncTab() {
         <div className="mt-1 text-xs text-muted-foreground">
           Đồng bộ tin nhắn từ điện thoại sang Zalo PC
         </div>
-      </div>
+      </Card>
 
       <SettingCard>
         <div className="px-4 py-3">

@@ -2,7 +2,9 @@ import { PanelRight, Phone, Star, Users } from "lucide-react";
 import { ipc } from "@/shared/api/ipc";
 import type { Thread } from "@/shared/types/ipc.generated";
 import { UserAvatar } from "@/shared/ui/user-avatar";
+import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { cn } from "cn";
 import {
   useCallStore,
@@ -50,9 +52,12 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
               {thread.name || thread.id}
             </h1>
             {thread.is_group && thread.presentation.member_count ? (
-              <span className="shrink-0 rounded-full border border-border bg-secondary px-2 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
+              <Badge
+                variant="secondary"
+                className="shrink-0 border-border text-[11px] font-medium text-muted-foreground tabular-nums"
+              >
                 {thread.presentation.member_count} thành viên
-              </span>
+              </Badge>
             ) : null}
           </div>
           <div
@@ -77,27 +82,35 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
 
       <div className="flex shrink-0 items-center gap-1">
         {canAudioCall ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            title="Gọi thoại"
-            aria-label="Gọi thoại"
-            disabled={callPhase !== "idle"}
-            className="h-8 w-8 text-muted-foreground hover:text-foreground"
-            onClick={() => {
-              void ipc.startCall(thread.id, thread.name, thread.avatar).catch((err) => {
-                console.error("Failed to start call:", err);
-                const detail = err instanceof Error ? err.message : String(err);
-                showToast(
-                  detail ? `Không thể bắt đầu cuộc gọi: ${detail}` : "Không thể bắt đầu cuộc gọi",
-                  "error",
-                );
-              });
-            }}
-          >
-            <Phone className="h-4.5 w-4.5" aria-hidden="true" />
-          </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Gọi thoại"
+                  disabled={callPhase !== "idle"}
+                  className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                  onClick={() => {
+                    void ipc.startCall(thread.id, thread.name, thread.avatar).catch((err) => {
+                      console.error("Failed to start call:", err);
+                      const detail = err instanceof Error ? err.message : String(err);
+                      showToast(
+                        detail
+                          ? `Không thể bắt đầu cuộc gọi: ${detail}`
+                          : "Không thể bắt đầu cuộc gọi",
+                        "error",
+                      );
+                    });
+                  }}
+                >
+                  <Phone className="h-4.5 w-4.5" aria-hidden="true" />
+                </Button>
+              }
+            />
+            <TooltipContent>Gọi thoại</TooltipContent>
+          </Tooltip>
         ) : null}
 
         <InChatSearch
@@ -108,32 +121,49 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
           onQueryChange={setInChatSearchQuery}
         />
 
-        <Button
-          variant={filterStarredOnly ? "accent" : "ghost"}
-          size="icon"
-          title="Lọc tin nhắn đã gắn sao"
-          className="h-8 w-8 text-muted-foreground hover:text-foreground"
-          onClick={toggleFilterStarredOnly}
-        >
-          <Star className={cn("h-4.5 w-4.5", filterStarredOnly && "text-warning")} />
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant={filterStarredOnly ? "accent" : "ghost"}
+                size="icon"
+                aria-label="Lọc tin nhắn đã gắn sao"
+                className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                onClick={toggleFilterStarredOnly}
+              >
+                <Star
+                  className={cn("h-4.5 w-4.5", filterStarredOnly && "text-warning")}
+                  aria-hidden="true"
+                />
+              </Button>
+            }
+          />
+          <TooltipContent>Lọc tin nhắn đã gắn sao</TooltipContent>
+        </Tooltip>
 
-        <Button
-          type="button"
-          variant={infoDrawerOpen ? "secondary" : "ghost"}
-          size="icon"
-          title="Thông tin hội thoại"
-          aria-pressed={infoDrawerOpen}
-          className={cn(
-            "h-8 w-8",
-            infoDrawerOpen
-              ? "border border-border text-foreground"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-          onClick={toggleInfoDrawer}
-        >
-          <PanelRight className="h-4.5 w-4.5" />
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant={infoDrawerOpen ? "secondary" : "ghost"}
+                size="icon"
+                aria-label="Thông tin hội thoại"
+                aria-pressed={infoDrawerOpen}
+                className={cn(
+                  "h-8 w-8",
+                  infoDrawerOpen
+                    ? "border border-border text-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+                onClick={toggleInfoDrawer}
+              >
+                <PanelRight className="h-4.5 w-4.5" aria-hidden="true" />
+              </Button>
+            }
+          />
+          <TooltipContent>Thông tin hội thoại</TooltipContent>
+        </Tooltip>
       </div>
     </header>
   );

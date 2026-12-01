@@ -5,6 +5,7 @@ import { Button } from "@/shared/ui/button";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/shared/ui/dialog";
 import { Input } from "@/shared/ui/input";
+import { ScrollArea } from "@/shared/ui/scroll-area";
 import { matchesVnQuery } from "@/shared/utils/text";
 import { useChatStore, useMediaCacheStore, useUIStore } from "@/stores";
 
@@ -46,31 +47,33 @@ export function ForwardModal() {
             />
           </div>
 
-          <div className="flex max-h-72 flex-col gap-0.5 overflow-y-auto">
-            {candidates.map((t) => (
-              <Button
-                key={t.id}
-                type="button"
-                variant="ghost"
-                onClick={() => {
-                  void ipc.forwardMessage(t.id, t.is_group, forwardMsg);
-                  setForwardMsg(null);
-                  showToast(`Đang chuyển tiếp tới ${t.name}`);
-                }}
-                className="flex h-auto cursor-pointer items-center justify-start gap-3 rounded-md px-2.5 py-2 text-left text-sm font-medium transition hover:bg-accent hover:text-accent-foreground"
-              >
-                <UserAvatar
-                  id={t.id}
-                  name={t.name}
-                  avatarUrl={t.avatar}
-                  isGroup={t.is_group}
-                  size={36}
-                  mediaCache={mediaCache}
-                />
-                <span className="truncate">{t.is_group ? `[Nhóm] ${t.name}` : t.name}</span>
-              </Button>
-            ))}
-          </div>
+          <ScrollArea className="max-h-72 **:data-[slot=scroll-area-viewport]:max-h-72">
+            <div className="flex flex-col gap-0.5">
+              {candidates.map((t) => (
+                <Button
+                  key={t.id}
+                  type="button"
+                  variant="ghost"
+                  onClick={() => {
+                    void ipc.forwardMessage(t.id, t.is_group, forwardMsg);
+                    setForwardMsg(null);
+                    showToast(`Đang chuyển tiếp tới ${t.name}`);
+                  }}
+                  className="flex h-auto cursor-pointer items-center justify-start gap-3 rounded-md px-2.5 py-2 text-left text-sm font-medium transition hover:bg-accent hover:text-accent-foreground"
+                >
+                  <UserAvatar
+                    id={t.id}
+                    name={t.name}
+                    avatarUrl={t.avatar}
+                    isGroup={t.is_group}
+                    size={36}
+                    mediaCache={mediaCache}
+                  />
+                  <span className="truncate">{t.is_group ? `[Nhóm] ${t.name}` : t.name}</span>
+                </Button>
+              ))}
+            </div>
+          </ScrollArea>
         </div>
       </DialogContent>
     </Dialog>
