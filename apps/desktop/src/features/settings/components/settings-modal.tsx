@@ -86,12 +86,10 @@ export function SettingsModal() {
 
   return (
     <Dialog open={settingsOpen} onOpenChange={(open) => !open && setSettingsOpen(false)}>
-      {/* Responsive settings dialog with bounded viewport sizing */}
       <DialogContent
         className="flex h-[min(42rem,calc(100vh-2rem))] w-[min(46rem,calc(100vw-2rem))] max-w-[min(46rem,calc(100vw-2rem))] flex-row gap-0 overflow-hidden rounded-lg p-0"
         showCloseButton={false}
       >
-        {/* ── Left nav ── */}
         <nav className="flex w-44 shrink-0 flex-col gap-0.5 overflow-y-auto bg-card px-2 py-4 sm:w-48">
           <DialogTitle className="mb-2 px-2 text-lg font-medium text-foreground">
             Cài đặt
@@ -118,9 +116,7 @@ export function SettingsModal() {
           })}
         </nav>
 
-        {/* ── Right body bg-canvas ── */}
         <div className="relative flex flex-1 flex-col overflow-hidden bg-canvas">
-          {/* Close X */}
           <Button
             type="button"
             variant="ghost"

@@ -3,13 +3,6 @@
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
-/*
- * Single Source of Truth Design Tokens (shadcn/ui Base UI + Tailwind v4 + Zinc Chat Tokens)
- * Layer 1: App 4-Column Shell (--rail, --sidebar, --canvas)
- * Layer 2: shadcn/ui Core Tokens (--background, --foreground, --card, --popover, --primary, --secondary, --muted, --accent, --destructive, --border, --input, --ring, --radius)
- * Layer 3: Chat Semantic Tokens (--bubble-in, --bubble-out, --online, --warning)
- */
-
 :root {
   --font-sans:
     "Inter Variable", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
@@ -36,7 +29,6 @@
 [data-theme="light"] {
   --radius: 0.5rem;
 
-  /* Layer 1: 4-Column Shell (Zinc Light) */
   --rail: #fafafa;
   --rail-foreground: #09090b;
   --rail-muted: rgba(9, 9, 11, 0.06);
@@ -44,7 +36,6 @@
   --sidebar-foreground: #09090b;
   --canvas: #ffffff;
 
-  /* Layer 2: shadcn/ui Core (Zinc Light) */
   --background: #ffffff;
   --foreground: #09090b;
   --card: #ffffff;
@@ -65,7 +56,6 @@
   --input: #e4e4e7;
   --ring: #18181b;
 
-  /* Layer 3: Chat Semantic Tokens (Zinc Light) */
   --bubble-in: #f4f4f5;
   --bubble-in-foreground: #09090b;
   --bubble-in-border: #e4e4e7;
@@ -79,7 +69,6 @@
 [data-theme="dark"] {
   --radius: 0.5rem;
 
-  /* Layer 1: 4-Column Shell (Zinc Dark) */
   --rail: #09090b;
   --rail-foreground: #fafafa;
   --rail-muted: rgba(255, 255, 255, 0.08);
@@ -87,7 +76,6 @@
   --sidebar-foreground: #fafafa;
   --canvas: #09090b;
 
-  /* Layer 2: shadcn/ui Core (Zinc Dark) */
   --background: #09090b;
   --foreground: #fafafa;
   --card: #18181b;
@@ -108,7 +96,6 @@
   --input: #27272a;
   --ring: #d4d4d8;
 
-  /* Layer 3: Chat Semantic Tokens (Zinc Dark) */
   --bubble-in: #18181b;
   --bubble-in-foreground: #fafafa;
   --bubble-in-border: #27272a;
@@ -229,7 +216,6 @@
     font-size: var(--app-font-size);
   }
 
-  /* Custom subtle desktop scrollbars */
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;

@@ -12,9 +12,6 @@ import { useContactsStore } from "./use-contacts-store";
 import { useMediaCacheStore } from "./use-media-cache-store";
 import { useUIStore } from "./use-ui-store";
 
-/**
- * Hydrate all domain stores from a single `CoreBootstrapSnapshot` round trip.
- */
 export function bootstrapStores(snap: CoreBootstrapSnapshot): void {
   const sorted = sortThreads(snap.threads, snap.settings);
   const auth = useAuthStore.getState();
@@ -70,9 +67,6 @@ export function bootstrapStores(snap: CoreBootstrapSnapshot): void {
   }
 }
 
-/**
- * Route an incoming `CoreEventDto` directly to the owning Zustand domain store(s).
- */
 export function dispatchCoreEvent(event: CoreEventDto): void {
   const auth = useAuthStore.getState();
   const ui = useUIStore.getState();

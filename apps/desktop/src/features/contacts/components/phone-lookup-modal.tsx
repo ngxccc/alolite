@@ -47,23 +47,17 @@ export function PhoneLookupModal() {
         }
       }}
     >
-      {/* Zalo-style: rounded-lg (8px), dark overlay, bg-card body */}
       <DialogContent className="max-w-115 rounded-lg border border-border bg-card p-0 shadow-2xl">
-        {/* Dialog header: bg-background, 52px */}
         <DialogHeader className="flex h-13 flex-row items-center gap-2 rounded-t-lg border-b border-border bg-background px-4">
           <UserPlus className="h-5 w-5 text-muted-foreground" />
           <DialogTitle className="text-lg font-medium text-foreground">Thêm bạn</DialogTitle>
         </DialogHeader>
 
-        {/* Body */}
         <div className="flex flex-col gap-4 p-5">
-          {/* Phone input row with (+84) prefix */}
           <form id="phone-lookup-form" onSubmit={submit} className="flex gap-2">
-            {/* Country prefix badge */}
             <div className="flex h-10 items-center justify-center rounded-[6px] bg-canvas px-3 text-sm text-foreground">
               (+84)
             </div>
-            {/* Phone number input */}
             <div className="flex h-10 flex-1 items-center rounded-[6px] bg-canvas px-3">
               <Input
                 value={phone}
@@ -75,14 +69,12 @@ export function PhoneLookupModal() {
             </div>
           </form>
 
-          {/* Error message */}
           {phoneLookupError ? (
             <div className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
               {phoneLookupError}
             </div>
           ) : null}
 
-          {/* Lookup result card */}
           {p ? (
             <div className="flex flex-col gap-3 rounded-lg border border-border bg-background p-3">
               <div className="flex items-center gap-3">
@@ -131,7 +123,6 @@ export function PhoneLookupModal() {
             </div>
           ) : null}
 
-          {/* Footer buttons */}
           <div className="flex justify-end gap-2 pt-1">
             <Button
               type="button"

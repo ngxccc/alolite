@@ -32,8 +32,6 @@ import { useAuthStore, useChatStore, useMediaCacheStore, useUIStore } from "@/st
 import type { AppSettings } from "@/shared/types/ipc.generated";
 import { threadUnreadCount } from "@/features/threads/utils/threads";
 
-// ─── Shared rail button ───────────────────────────────────────────────────────
-
 function RailBtn({
   active = false,
   label,
@@ -78,8 +76,6 @@ function RailBtn({
     </Tooltip>
   );
 }
-
-// ─── Settings popup menu ──────────────────────────────────────────────────────
 
 function SettingsMenu({ isDark }: { isDark: boolean }) {
   const settings = useChatStore((s) => s.settings);
@@ -128,20 +124,17 @@ function SettingsMenu({ isDark }: { isDark: boolean }) {
         <TooltipContent side="right">Cài đặt</TooltipContent>
       </Tooltip>
       <DropdownMenuContent side="right" align="end" sideOffset={8} className="min-w-49">
-        {/* Account information */}
         <DropdownMenuItem onClick={() => setSettingsOpen(true, "account")}>
           <User className="h-4 w-4 shrink-0 opacity-70" />
           Thông tin tài khoản
         </DropdownMenuItem>
 
-        {/* General settings */}
         <DropdownMenuItem onClick={() => setSettingsOpen(true, "general")}>
           <Settings className="h-4 w-4 shrink-0 opacity-70" />
           Cài đặt
         </DropdownMenuItem>
         <DropdownMenuSeparator />
 
-        {/* Data sub-menu */}
         <DropdownMenuSub>
           <DropdownMenuSubTrigger>
             <Database className="h-4 w-4 shrink-0 opacity-70" />
@@ -160,7 +153,6 @@ function SettingsMenu({ isDark }: { isDark: boolean }) {
         </DropdownMenuSub>
         <DropdownMenuSeparator />
 
-        {/* Theme toggle */}
         <DropdownMenuItem onClick={toggleTheme}>
           {isDark ? (
             <Sun className="h-4 w-4 shrink-0 opacity-60" />
@@ -170,7 +162,6 @@ function SettingsMenu({ isDark }: { isDark: boolean }) {
           {isDark ? "Giao diện sáng" : "Giao diện tối"}
         </DropdownMenuItem>
 
-        {/* Dev tools – only in devMode */}
         {devMode && (
           <DropdownMenuItem onClick={() => setDevToolsOpen(true)}>
             <Bug className="h-4 w-4 shrink-0 opacity-60" />
@@ -180,7 +171,6 @@ function SettingsMenu({ isDark }: { isDark: boolean }) {
 
         <DropdownMenuSeparator />
 
-        {/* Logout */}
         <DropdownMenuItem variant="destructive" onClick={() => void ipc.logout()}>
           <LogOut className="h-4 w-4 shrink-0 opacity-80" />
           Đăng xuất
@@ -189,8 +179,6 @@ function SettingsMenu({ isDark }: { isDark: boolean }) {
     </DropdownMenu>
   );
 }
-
-// ─── Main NavRail ─────────────────────────────────────────────────────────────
 
 export function NavRail() {
   const uin = useAuthStore((s) => s.uin);
@@ -226,9 +214,7 @@ export function NavRail() {
       aria-label="Thanh điều hướng chính"
       className="flex h-full w-16 shrink-0 flex-col items-center justify-between border-r border-border bg-rail py-4 text-rail-foreground"
     >
-      {/* ── Top group: avatar + main navigation tabs ── */}
       <div className="flex w-full flex-col items-center gap-5">
-        {/* User avatar – opens account settings */}
         <Tooltip>
           <TooltipTrigger
             render={
@@ -253,7 +239,6 @@ export function NavRail() {
         </Tooltip>
 
         <nav className="flex w-full flex-col items-center gap-1.5 px-2">
-          {/* Messages tab */}
           <RailBtn
             active={activeSection === "chat"}
             label="Tin nhắn"
@@ -266,7 +251,6 @@ export function NavRail() {
             />
           </RailBtn>
 
-          {/* Contacts tab */}
           <RailBtn
             active={activeSection === "contacts"}
             label="Danh bạ"
@@ -275,21 +259,17 @@ export function NavRail() {
             <Users className="h-5 w-5" strokeWidth={activeSection === "contacts" ? 2.25 : 1.75} />
           </RailBtn>
 
-          {/* My Documents – opens Cloud của tôi thread */}
           <RailBtn label="Cloud của tôi" onClick={openCloudThread}>
             <FolderOpen className="h-5 w-5" strokeWidth={1.75} />
           </RailBtn>
         </nav>
       </div>
 
-      {/* ── Bottom group: utility / settings buttons ── */}
       <div className="flex w-full flex-col items-center gap-1.5 px-2">
-        {/* zCloud – trigger cloud sync */}
         <RailBtn label="zCloud" onClick={() => setIsSyncing(true)}>
           <Cloud className="h-5 w-5" strokeWidth={1.75} />
         </RailBtn>
 
-        {/* Settings dropdown */}
         <SettingsMenu isDark={isDark} />
       </div>
     </aside>

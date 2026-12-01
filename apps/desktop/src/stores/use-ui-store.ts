@@ -15,7 +15,6 @@ export interface UIState {
   inlineVideoReason: string | null;
   devDiagnostics: DevDiagnosticsSnapshot | null;
 
-  // Modals & Panels
   settingsOpen: boolean;
   activeSettingsTab: SettingsTab;
   devToolsOpen: boolean;
@@ -24,11 +23,9 @@ export interface UIState {
   wipeConfirmOpen: boolean;
   imageViewerState: ImageViewerState | null;
 
-  // In-chat Search
   inChatSearchOpen: boolean;
   inChatSearchQuery: string;
 
-  // App Updates
   updateChecking: boolean;
   updateInfo: UpdateCheckResult | null;
   updateError: string | null;
@@ -36,11 +33,9 @@ export interface UIState {
   updateDownloadMessage: string;
   updateProgress: { downloaded: number; total: number } | null;
 
-  // Status & Toast
   statusMessage: string;
   toast: { id?: number; message: string; kind?: "info" | "error" | "success" } | null;
 
-  // Actions
   setThemeMode: (mode: "light" | "dark" | "system") => void;
   setActiveSection: (section: NavSection) => void;
   setDevMode: (devMode: boolean) => void;

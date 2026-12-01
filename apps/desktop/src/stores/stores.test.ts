@@ -125,7 +125,6 @@ describe("Domain Stores Architecture", () => {
 
     media.putMedia("k1", "data:image/png;base64,1");
     media.putMedia("k2", "data:image/png;base64,2");
-    // Touch k1 again so k2 becomes the least-recently-used key.
     media.putMedia("k1", "data:image/png;base64,1-updated");
     media.putMedia("k3", "data:image/png;base64,3");
 

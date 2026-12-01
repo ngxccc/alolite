@@ -17,7 +17,6 @@ import {
   type ContactsSubTab,
 } from "@/stores";
 
-// Nav items in the left column
 const CONTACT_TABS: {
   id: ContactsSubTab;
   label: string;
@@ -28,14 +27,12 @@ const CONTACT_TABS: {
   { id: "friend_requests", label: "Lời mời kết bạn", icon: UserPlus },
 ];
 
-// Header display label for each sub-tab
 const TAB_HEADER: Record<ContactsSubTab, string> = {
   friends: "Danh sách bạn bè",
   groups: "Danh sách nhóm và cộng đồng",
   friend_requests: "Lời mời kết bạn",
 };
 
-// Caption prefix for each sub-tab
 const TAB_CAPTION: Record<ContactsSubTab, string> = {
   friends: "Bạn bè",
   groups: "Nhóm và cộng đồng",
@@ -44,7 +41,6 @@ const TAB_CAPTION: Record<ContactsSubTab, string> = {
 
 type SortKey = "name_asc" | "name_desc" | "recent";
 
-/** Strip Vietnamese diacritics and return uppercase first letter for grouping */
 function groupLetter(name: string): string {
   const folded = foldVnSearch(name.trim());
   const firstChar = folded.charAt(0).toUpperCase();
@@ -71,13 +67,11 @@ export function ContactsView() {
     selectThread(threadId);
   };
 
-  // Per-tab search query (local state)
   const [localSearch, setLocalSearch] = useState("");
   const [userSortKey, setUserSortKey] = useState<SortKey | null>(null);
 
   const sortKey: SortKey = userSortKey ?? (sub === "groups" ? "recent" : "name_asc");
 
-  // Build items list based on the active sub-tab
   const rawItems = threads.filter((t) => {
     if (sub === "friend_requests") {
       return !t.is_group && friendStatusMap[t.id] === "IncomingPending";
@@ -85,7 +79,6 @@ export function ContactsView() {
     if (sub === "groups") {
       return t.is_group && !t.name.includes("Cloud của tôi");
     }
-    // friends: non-group, not incoming pending, not Cloud của tôi
     return (
       !t.is_group &&
       !t.name.includes("Cloud của tôi") &&
@@ -93,16 +86,13 @@ export function ContactsView() {
     );
   });
 
-  // Apply search filter (from local search input or left sidebar search input)
   const searchQuery = (localSearch || contactsSearchQuery).trim();
   const searched = searchQuery
     ? rawItems.filter((t) => matchesVnQuery(t.name, searchQuery))
     : rawItems;
-  // Sort
   const sorted = [...searched].sort((a, b) => {
     if (sortKey === "name_asc") return foldVnSearch(a.name).localeCompare(foldVnSearch(b.name));
     if (sortKey === "name_desc") return foldVnSearch(b.name).localeCompare(foldVnSearch(a.name));
-    // recent: last_message_ts descending
     return b.presentation.last_message_ts - a.presentation.last_message_ts;
   });
 
@@ -115,11 +105,8 @@ export function ContactsView() {
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
-      {/* Left nav column — 345px */}
       <aside className="flex h-full w-86.25 shrink-0 flex-col border-r border-border bg-background">
-        {/* Top row: 64px, search + add-friend */}
         <div className="flex h-16 shrink-0 items-center gap-1.5 px-3">
-          {/* Search input */}
           <div className="flex h-8 flex-1 items-center gap-1.5 rounded-[5px] bg-canvas px-2.5">
             <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             <Input
@@ -129,7 +116,6 @@ export function ContactsView() {
               className="h-auto min-w-0 flex-1 border-0 bg-transparent p-0 text-sm text-foreground shadow-none placeholder:text-muted-foreground focus-visible:ring-0 dark:bg-transparent"
             />
           </div>
-          {/* Add friend button (opens PhoneLookupModal) */}
           <Button
             type="button"
             variant="ghost"
@@ -142,7 +128,6 @@ export function ContactsView() {
           </Button>
         </div>
 
-        {/* Nav items */}
         <nav className="flex flex-col gap-0.5 px-2 py-1">
           {CONTACT_TABS.map((tab) => {
             const Icon = tab.icon;
@@ -175,15 +160,12 @@ export function ContactsView() {
         </nav>
       </aside>
 
-      {/* Right main area */}
       <main className="flex min-w-0 flex-1 flex-col bg-canvas">
-        {/* Header: 52px */}
         <header className="flex h-13 shrink-0 items-center gap-2.5 border-b border-border bg-background px-4">
           {headerIcon}
           <span className="text-base font-medium text-foreground">{TAB_HEADER[sub]}</span>
         </header>
 
-        {/* Body (scrollable) */}
         <div className="flex-1 overflow-y-auto px-4 py-3">
           {sub === "friend_requests" ? (
             <FriendRequestsPanel items={sorted} mediaCache={mediaCache} />
@@ -204,8 +186,6 @@ export function ContactsView() {
     </div>
   );
 }
-
-// ─── Friends / Groups list panel ─────────────────────────────────────────────
 
 interface ContactListPanelProps {
   sub: ContactsSubTab;
@@ -231,7 +211,6 @@ function ContactListPanel({
   const isGroups = sub === "groups";
   const captionLabel = TAB_CAPTION[sub];
 
-  // Build grouped sections (friends only; groups are flat)
   const sections: { letter: string; rows: Thread[] }[] = [];
   if (!isGroups) {
     const map = new Map<string, Thread[]>();
@@ -251,16 +230,12 @@ function ContactListPanel({
 
   return (
     <>
-      {/* Caption */}
       <div className="mb-3 text-sm font-medium text-foreground">
         {captionLabel} ({items.length})
       </div>
 
-      {/* Card */}
       <div className="rounded-lg bg-card">
-        {/* Toolbar row */}
         <div className="flex items-center gap-2 px-3 py-2.5">
-          {/* Search */}
           <div className="flex h-8 flex-1 items-center gap-1.5 rounded-[5px] bg-canvas px-2.5">
             <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             <Input
@@ -270,7 +245,6 @@ function ContactListPanel({
               className="h-auto min-w-0 flex-1 border-0 bg-transparent p-0 text-sm text-foreground shadow-none placeholder:text-muted-foreground focus-visible:ring-0 dark:bg-transparent"
             />
           </div>
-          {/* Sort select */}
           <Select
             value={sortKey}
             items={
@@ -308,13 +282,11 @@ function ContactListPanel({
           </Select>
         </div>
 
-        {/* Rows */}
         {items.length === 0 ? (
           <div className="px-4 py-8 text-center text-sm text-muted-foreground">
             Không có mục nào phù hợp
           </div>
         ) : isGroups ? (
-          // Groups: flat list, no letter headings
           items.map((t) => (
             <GroupRow
               key={t.id}
@@ -324,7 +296,6 @@ function ContactListPanel({
             />
           ))
         ) : (
-          // Friends: alphabetical sections
           sections.map(({ letter, rows }) => (
             <div key={letter}>
               <div className="px-4 pt-3 pb-1 text-base font-medium text-foreground">{letter}</div>
@@ -343,8 +314,6 @@ function ContactListPanel({
     </>
   );
 }
-
-// ─── Individual row components ────────────────────────────────────────────────
 
 interface RowProps {
   thread: Thread;
@@ -398,7 +367,6 @@ function GroupRow({ thread, mediaCache, onSelectThread }: RowProps) {
     </div>
   );
 }
-// ─── Friend Requests panel ────────────────────────────────────────────────────
 
 interface FriendRequestsPanelProps {
   items: Thread[];
@@ -434,7 +402,6 @@ interface FriendRequestCardProps {
 function FriendRequestCard({ thread, mediaCache }: FriendRequestCardProps) {
   return (
     <Card className="w-99.25 gap-0 p-3">
-      {/* Top row: avatar + name + time + icon */}
       <div className="mb-2 flex items-start gap-3">
         <UserAvatar
           id={thread.id}
@@ -450,12 +417,10 @@ function FriendRequestCard({ thread, mediaCache }: FriendRequestCardProps) {
         </div>
       </div>
 
-      {/* Message box (read-only textarea appearance) */}
       <div className="mb-3 min-h-15 rounded-md border border-border bg-canvas px-3 py-2 text-sm text-muted-foreground">
         Xin chào, mình là {thread.name}. Mình biết bạn qua số điện thoại.
       </div>
 
-      {/* Action buttons */}
       <div className="flex gap-2">
         <Button
           variant="secondary"

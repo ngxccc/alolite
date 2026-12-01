@@ -14,7 +14,6 @@ interface UserAvatarProps {
   className?: string;
 }
 
-/** Domain avatar wrapper built on Base UI `Avatar` with cached media and group badge support. */
 export function UserAvatar({
   id,
   name,

@@ -18,10 +18,8 @@ export function SyncTab() {
 
   return (
     <>
-      {/* Illustration card matching set_sync.png */}
       <div className="mb-4 flex flex-col items-center justify-center rounded-lg bg-card py-8">
         <div className="mb-3 flex items-center gap-3">
-          {/* phone icon */}
           <div className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-border">
             <svg
               width="20"
@@ -41,7 +39,6 @@ export function SyncTab() {
             <div className="h-1.5 w-1.5 rounded-full bg-primary/60" />
             <div className="h-1.5 w-1.5 rounded-full bg-primary" />
           </div>
-          {/* PC icon */}
           <div className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-primary bg-primary/10">
             <svg
               width="20"

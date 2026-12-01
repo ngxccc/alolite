@@ -43,17 +43,14 @@ export interface ChatStoreState {
   composerStickerSuggestions: StickerItem[];
   linkPreviews: Record<string, LinkMetadata | undefined>;
 
-  // Sync state
   isSyncing: boolean;
   syncProgress: { current: number; total: number } | null;
   lastSyncStats: string | null;
   phoneSyncRunning: boolean;
   phoneSyncProgress: { current: number; total: number; stage?: string } | null;
 
-  // App settings cache
   settings: AppSettings | null;
 
-  // Actions
   setThreads: (threads: Thread[]) => void;
   selectThread: (threadId: string | null) => void;
   setThreadFilter: (filter: "all" | "direct" | "groups") => void;
@@ -200,7 +197,6 @@ export const useChatStore = create<ChatStoreState>()(
       set((state) => {
         const thread = state.threads.find((t) => t.id === threadId);
         if (thread) {
-          // Avoid duplicate messages
           const existingIdx = thread.messages.findIndex(
             (m) =>
               (m.id && m.id === msg.id) ||

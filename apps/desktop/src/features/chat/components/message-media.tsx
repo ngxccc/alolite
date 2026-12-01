@@ -64,7 +64,6 @@ export function PhotoMessageMedia({
     <div className="flex flex-col">
       {src ? (
         <div className="relative">
-          {/* HD badge as in Zalo */}
           <span className="absolute top-2 left-2 z-10 rounded bg-black/60 px-1.5 py-0.5 text-xs font-bold text-white">
             HD
           </span>
@@ -172,7 +171,6 @@ export function VideoMessageMedia({
           }}
           className="group/vid relative flex h-auto min-h-37.5 max-w-80 min-w-55 cursor-pointer items-center justify-center overflow-hidden rounded-[6px] border border-border bg-black/80 p-0"
         >
-          {/* HD badge */}
           <span className="absolute top-2 left-2 z-10 rounded bg-black/60 px-1.5 py-0.5 text-xs font-bold text-white">
             HD
           </span>
@@ -202,7 +200,6 @@ export function VideoMessageMedia({
       {!shouldHideMediaCaption(msg) ? (
         <span className="text-base select-text">{msg.text}</span>
       ) : null}
-      {/* Download button for videos */}
       {videoUrl ? (
         <Button
           type="button"
@@ -219,7 +216,6 @@ export function VideoMessageMedia({
   );
 }
 
-/** Derive file extension color for the file icon badge */
 export function fileIconColor(fileName?: string): string {
   const ext = (fileName ?? "").split(".").pop()?.toLowerCase() ?? "";
   if (["pdf"].includes(ext)) return "bg-red-500";
@@ -231,10 +227,8 @@ export function fileIconColor(fileName?: string): string {
   return "bg-primary";
 }
 
-/** Format file size from bytes string */
 export function formatFileSize(desc?: string): string {
   if (!desc) return "";
-  // If desc already has KB/MB, just return it
   if (/[KMG]B/i.test(desc)) return desc;
   const n = parseFloat(desc);
   if (isNaN(n)) return desc;

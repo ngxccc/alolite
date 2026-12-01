@@ -21,14 +21,12 @@ export function PhoneSyncModal() {
   return (
     <Dialog open={phoneSyncOpen} onOpenChange={(open) => !open && setPhoneSyncOpen(false)}>
       <DialogContent className="w-120 max-w-120 rounded-lg p-0">
-        {/* Header */}
         <div className="border-b border-border px-5 py-4">
           <DialogTitle className="text-base font-medium text-foreground">
             Đồng bộ tin nhắn từ điện thoại
           </DialogTitle>
         </div>
 
-        {/* Body */}
         <div className="flex flex-col gap-3 px-5 py-4">
           <div className="rounded-lg bg-card px-4 py-3 text-sm">
             <div className="mb-2 font-medium text-foreground">
@@ -60,7 +58,6 @@ export function PhoneSyncModal() {
           ) : null}
         </div>
 
-        {/* Footer */}
         <div className="flex items-center justify-between border-t border-border px-5 py-3">
           <Button
             variant="secondary"

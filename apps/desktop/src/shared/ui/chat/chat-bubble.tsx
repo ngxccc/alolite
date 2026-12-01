@@ -4,7 +4,6 @@ import { Button, type ButtonProps } from "@/shared/ui/button";
 import { cn } from "cn";
 import { Children, cloneElement, forwardRef, isValidElement } from "react";
 
-// ── ChatBubble ───────────────────────────────────────────────
 const chatBubbleVariant = cva(
   "group relative flex max-w-[76%] items-start gap-2.5 transition-colors",
   {
@@ -44,7 +43,6 @@ export const ChatBubble = forwardRef<HTMLDivElement, ChatBubbleProps>(
 );
 ChatBubble.displayName = "ChatBubble";
 
-// ── ChatBubbleAvatar ─────────────────────────────────────────
 export interface ChatBubbleAvatarProps {
   id?: string;
   name?: string;
@@ -72,7 +70,6 @@ export const ChatBubbleAvatar: React.FC<ChatBubbleAvatarProps> = ({
   />
 );
 
-// ── ChatBubbleMessage ────────────────────────────────────────
 const chatBubbleMessageVariants = cva(
   "relative max-w-160 text-sm leading-relaxed wrap-break-word whitespace-pre-wrap transition-colors",
   {
@@ -120,7 +117,6 @@ export const ChatBubbleMessage = forwardRef<HTMLDivElement, ChatBubbleMessagePro
 );
 ChatBubbleMessage.displayName = "ChatBubbleMessage";
 
-// ── ChatBubbleTimestamp ──────────────────────────────────────
 export interface ChatBubbleTimestampProps extends React.HTMLAttributes<HTMLDivElement> {
   timestamp: string;
 }
@@ -137,7 +133,6 @@ export const ChatBubbleTimestamp: React.FC<ChatBubbleTimestampProps> = ({
   </div>
 );
 
-// ── ChatBubbleAction ─────────────────────────────────────────
 export type ChatBubbleActionProps = ButtonProps & {
   icon: React.ReactNode;
 };
@@ -161,7 +156,6 @@ export const ChatBubbleAction: React.FC<ChatBubbleActionProps> = ({
   </Button>
 );
 
-// ── ChatBubbleActionWrapper ──────────────────────────────────
 export interface ChatBubbleActionWrapperProps extends React.HTMLAttributes<HTMLDivElement> {
   variant?: "sent" | "received";
   className?: string;

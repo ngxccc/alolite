@@ -249,7 +249,6 @@ export function ThreadsSidebar() {
           </div>
         </div>
 
-        {/* Command Search Input */}
         <div
           onClick={() => searchInputRef.current?.focus()}
           className="flex h-9 cursor-text items-center gap-2 rounded-md border border-input bg-background px-3 focus-within:ring-1 focus-within:ring-ring"
@@ -289,7 +288,6 @@ export function ThreadsSidebar() {
           )}
         </div>
 
-        {/* Segmented TabsList */}
         <div className="grid grid-cols-2 rounded-md bg-muted p-1 text-muted-foreground">
           <Button
             type="button"
@@ -320,7 +318,6 @@ export function ThreadsSidebar() {
         </div>
       </header>
 
-      {/* Conversation list — virtualised, items use inset-x-2 for 8 px side margins */}
       <div ref={listRef} className="flex-1 overflow-y-auto py-1">
         {visibleThreads.length === 0 ? (
           <div className="p-6 text-center text-sm text-muted-foreground">

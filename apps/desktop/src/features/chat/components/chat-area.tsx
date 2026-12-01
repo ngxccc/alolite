@@ -89,19 +89,15 @@ export function ChatArea() {
 
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-canvas">
-      {/* ── Chat Header ── 68px per spec ── */}
       <ChatHeader thread={thread} />
 
-      {/* ── Pinned message bar ── */}
       <PinnedBar
         pinnedMessages={pinnedMessages}
         onJumpToPinned={jumpToQuoted}
         onToggleInfoDrawer={toggleInfoDrawer}
       />
 
-      {/* ── Message list (shadcn-chat ChatMessageList) ── */}
       <ChatMessageList ref={scrollRef}>
-        {/* Load history banners — styled as quiet chips */}
         <ChatHistoryBanners
           thread={thread}
           canShowMoreLocal={canShowMoreLocal}
@@ -126,10 +122,8 @@ export function ChatArea() {
               key={msgKey}
               className={cn("flex flex-col", isGroupedWithPrev ? "mt-0.5" : "mt-2")}
             >
-              {/* Date divider chip */}
               {showDivider ? <DateDivider ts={msg.ts} /> : null}
 
-              {/* Message row */}
               <MessageBubble
                 msg={msg}
                 thread={thread}

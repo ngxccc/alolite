@@ -73,7 +73,6 @@ export function Composer({ thread }: ComposerProps) {
   } | null>(null);
   const lastTypingAt = useRef(0);
 
-  // Check if thread is restricted to owner/admin only
   const isSendLocked =
     thread.is_group &&
     (thread.preview === "Only owner/admins can send messages" ||
@@ -205,7 +204,6 @@ export function Composer({ thread }: ComposerProps) {
             ? (stickerPackItems[stickerTab] ?? [])
             : [];
 
-  // Locked-group notice bar at the bottom
   if (isSendLocked) {
     return (
       <div className="flex h-14 shrink-0 items-center justify-center gap-2 border-t border-border bg-sidebar px-4 text-sm text-muted-foreground dark:border-[rgba(255,255,255,0.1)]">
@@ -224,7 +222,6 @@ export function Composer({ thread }: ComposerProps) {
       onDrop={(e) => void handleDrop(e)}
       className="relative flex shrink-0 flex-col border-t border-border bg-sidebar px-4 py-1.5 dark:border-[rgba(255,255,255,0.1)]"
     >
-      {/* Sticker typing suggestions */}
       {composerStickerSuggestions.length > 0 && text.trim().length >= 2 ? (
         <div className="flex gap-1.5 overflow-x-auto pb-1">
           {composerStickerSuggestions.slice(0, 8).map((item) => (
@@ -247,7 +244,6 @@ export function Composer({ thread }: ComposerProps) {
         </div>
       ) : null}
 
-      {/* Link preview bar */}
       {firstUrl && firstUrl !== dismissedLinkFor ? (
         <div className="mb-1 flex items-center justify-between rounded-lg border border-border bg-muted/60 px-2.5 py-1.5 text-xs">
           <div className="min-w-0">
@@ -264,7 +260,6 @@ export function Composer({ thread }: ComposerProps) {
         </div>
       ) : null}
 
-      {/* Replying-to bar */}
       {replyingTo ? (
         <div className="mb-1 flex items-center justify-between gap-3 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs">
           <div className="flex min-w-0 items-center gap-2">
@@ -281,7 +276,6 @@ export function Composer({ thread }: ComposerProps) {
         </div>
       ) : null}
 
-      {/* Pending upload preview */}
       {pendingUpload ? (
         <div className="mb-1 flex items-center justify-between rounded-lg border border-border bg-muted/60 px-2.5 py-1.5">
           <div className="flex items-center gap-2.5">
@@ -300,7 +294,6 @@ export function Composer({ thread }: ComposerProps) {
         </div>
       ) : null}
 
-      {/* ── Toolbar row: 24px icons at 40px pitch ── */}
       <div className="flex items-center text-muted-foreground">
         <Popover open={stickerOpen} onOpenChange={setStickerOpen}>
           <PopoverTrigger
@@ -450,7 +443,6 @@ export function Composer({ thread }: ComposerProps) {
         </Button>
       </div>
 
-      {/* ── Input row ── */}
       <div className="flex items-center gap-2 pt-0.5">
         <Textarea
           rows={1}

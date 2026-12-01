@@ -153,7 +153,6 @@ export function ReactionPickerContent({ onSelectReaction }: ReactionPickerConten
         </Button>
       </div>
 
-      {/* Pinned row */}
       <div className="flex flex-wrap gap-1">
         {PINNED_REACTIONS.map((em) => (
           <Button
@@ -169,7 +168,6 @@ export function ReactionPickerContent({ onSelectReaction }: ReactionPickerConten
         ))}
       </div>
 
-      {/* Category tabs */}
       <div className="no-scrollbar flex items-center gap-0.5 overflow-x-auto border-t border-border pt-1">
         {Object.keys(EMOJI_CATEGORIES).map((catName) => (
           <Button
@@ -191,7 +189,6 @@ export function ReactionPickerContent({ onSelectReaction }: ReactionPickerConten
         ))}
       </div>
 
-      {/* Emoji grid for active category */}
       <div className="grid max-h-44 grid-cols-8 gap-1 overflow-y-auto pr-1">
         {categoryEmojis.map((em, idx) => (
           <Button

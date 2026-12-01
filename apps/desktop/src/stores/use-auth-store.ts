@@ -19,7 +19,6 @@ export interface AuthState {
   captchaImg: string | null;
   savedAccounts: AccountProfile[];
 
-  // Actions
   setBootstrapped: (bootstrapped: boolean, appVersion?: string) => void;
   setLoggedIn: (profile: { uin: string; displayName: string; avatar?: string | null }) => void;
   setLoggedOut: () => void;

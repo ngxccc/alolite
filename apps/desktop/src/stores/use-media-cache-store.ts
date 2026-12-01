@@ -52,7 +52,6 @@ export const useMediaCacheStore = create<MediaCacheState>()(
 
     putMedia: (key, dataUrl) =>
       set((state) => {
-        // Refresh recency when updating an existing key so hot assets stay cached.
         const existingIdx = state.mediaOrder.indexOf(key);
         if (existingIdx !== -1) {
           state.mediaOrder.splice(existingIdx, 1);

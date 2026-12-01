@@ -23,7 +23,6 @@ import { useChatStore, useContactsStore, useMediaCacheStore, useUIStore } from "
 import { isFileMessage, isPhotoMessage, isVideoMessage } from "@/features/chat/utils/messages";
 import { isThreadMuted, threadMemberCount } from "@/features/threads/utils/threads";
 
-/** Collapsible section header row */
 function SectionHeader({
   label,
   expanded,
@@ -123,7 +122,6 @@ export function InfoDrawer() {
     void ipc.muteThread(thread.id, thread.is_group, muted ? 0 : -1, !muted);
   };
 
-  /** Circular action button used in the quick-action row */
   const ActionBtn = ({
     icon,
     label,
@@ -157,9 +155,6 @@ export function InfoDrawer() {
     </Button>
   );
 
-  /* ------------------------------------------------------------------ */
-  /* Action button sets per thread type                                   */
-  /* ------------------------------------------------------------------ */
   const actionButtons = (
     <div className="grid grid-cols-2 gap-1 px-3 py-4">
       <ActionBtn
@@ -182,7 +177,6 @@ export function InfoDrawer() {
       aria-label="Thông tin hội thoại"
       className="fixed inset-y-0 right-0 z-40 flex h-full w-75 shrink-0 flex-col overflow-y-auto border-l border-border bg-background/95 text-foreground shadow-xl backdrop-blur-xs lg:static lg:bg-muted/20 lg:shadow-none"
     >
-      {/* Header: 64px */}
       <div className="relative flex h-16 shrink-0 items-center justify-center border-b border-border px-4">
         <span className="text-sm font-semibold text-foreground">
           {thread.is_group ? "Thông tin nhóm" : "Thông tin hội thoại"}
@@ -199,7 +193,6 @@ export function InfoDrawer() {
         </Button>
       </div>
 
-      {/* Avatar + Name row */}
       <div className="flex flex-col items-center gap-1.5 border-b border-border px-4 py-4 text-center">
         <UserAvatar
           id={thread.id}
@@ -215,7 +208,6 @@ export function InfoDrawer() {
           </span>
         </div>
 
-        {/* Subtitle */}
         <div className="text-xs text-muted-foreground tabular-nums">
           {thread.is_group
             ? `${memberCount} thành viên`
@@ -228,7 +220,6 @@ export function InfoDrawer() {
                   : "Đang kiểm tra…"}
         </div>
 
-        {/* Friend action buttons (non-group, non-cloud, not Friend) */}
         {!thread.is_group && !isCloud && friendStatus !== "Friend" ? (
           <div className="mt-2 flex flex-wrap justify-center gap-1.5">
             {friendStatus === "Stranger" ? (
@@ -271,12 +262,8 @@ export function InfoDrawer() {
         ) : null}
       </div>
 
-      {/* Quick action buttons */}
       <div className="border-b border-border">{actionButtons}</div>
 
-      {/* ---- Sections ---- */}
-
-      {/* Group-specific section: Thành viên nhóm */}
       {thread.is_group ? (
         <div className="border-b border-border">
           <SectionHeader
@@ -311,7 +298,6 @@ export function InfoDrawer() {
         </div>
       ) : null}
 
-      {/* Shared Media Tabs (Ảnh | File | Link) */}
       <Tabs defaultValue="photos" className="flex flex-1 flex-col">
         <div className="border-b border-border p-3">
           <TabsList className="grid w-full grid-cols-3 rounded-md bg-muted p-1">
@@ -431,7 +417,6 @@ export function InfoDrawer() {
         </TabsContent>
       </Tabs>
 
-      {/* Delete conversation — quiet red text row */}
       <div className="border-t border-border">
         <Button
           type="button"

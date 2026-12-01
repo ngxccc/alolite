@@ -54,7 +54,6 @@ export function startIncomingRingtone(options?: RingtoneOptions): () => void {
 
   let stopped = false;
   const peakGain = 0.12 * (clampedVol / 100);
-  // Gentle 4-note chime motif (G5 - E5 - G5 - C6) with soft attack/decay.
   const notes = [
     { freq: 783.99, offset: 0.0, dur: 0.2 },
     { freq: 659.25, offset: 0.18, dur: 0.2 },
@@ -83,9 +82,7 @@ export function startIncomingRingtone(options?: RingtoneOptions): () => void {
         osc.start(t0);
         osc.stop(t0 + n.dur + 0.02);
       }
-    } catch {
-      // Best-effort ringtone playback; ignore Web Audio autoplay restrictions.
-    }
+    } catch {}
   };
 
   playBurst();

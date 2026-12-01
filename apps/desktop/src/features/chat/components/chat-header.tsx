@@ -75,7 +75,6 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
         </div>
       </div>
 
-      {/* Right-side icon buttons — 32px each */}
       <div className="flex shrink-0 items-center gap-1">
         {canAudioCall ? (
           <Button
@@ -119,7 +118,6 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
           <Star className={cn("h-4.5 w-4.5", filterStarredOnly && "text-warning")} />
         </Button>
 
-        {/* Info panel toggle */}
         <Button
           type="button"
           variant={infoDrawerOpen ? "secondary" : "ghost"}

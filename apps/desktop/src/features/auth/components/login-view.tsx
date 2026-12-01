@@ -80,7 +80,6 @@ export function LoginView() {
   const [captchaCode, setCaptchaCode] = useState("");
   const [qrRequested, setQrRequested] = useState(false);
 
-  // Starting a login is an explicit user action: mounting the view must not touch the network.
   const startQr = () => {
     if (loginInProgress) return;
     setQrRequested(true);
@@ -108,7 +107,6 @@ export function LoginView() {
     <TooltipProvider delay={250}>
       <div className="flex h-full min-h-screen w-full items-center justify-center bg-canvas p-6 selection:bg-primary/20">
         <div className="flex w-full max-w-110 flex-col gap-5 rounded-2xl border border-border/80 bg-card/95 p-7 text-card-foreground shadow-2xl backdrop-blur-md">
-          {/* ── Header ── */}
           <div className="flex items-center justify-between border-b border-border/60 pb-4">
             <div className="flex items-center gap-3">
               {appLogoDataUrl ? (
@@ -134,7 +132,6 @@ export function LoginView() {
             </div>
           </div>
 
-          {/* ── Auth Tabs ── */}
           <Tabs
             value={tab}
             onValueChange={(v) => {
@@ -157,11 +154,8 @@ export function LoginView() {
               </TabsTrigger>
             </TabsList>
 
-            {/* ── QR Login Tab ── */}
             <TabsContent value="qr" className="m-0 flex flex-col items-center gap-3">
-              {/* Soft Elevated White Plate */}
               <div className="relative flex h-60 w-60 items-center justify-center overflow-hidden rounded-2xl border border-black/10 bg-white p-3 shadow-md">
-                {/* State A: Phone scanned, awaiting mobile confirmation */}
                 {qrScannedName ? (
                   <div className="flex animate-in flex-col items-center justify-center gap-2.5 p-2 text-center duration-200 zoom-in-95 fade-in">
                     <div className="relative">
@@ -190,7 +184,6 @@ export function LoginView() {
                     </div>
                   </div>
                 ) : hasQrError && formattedError ? (
-                  /* State B: Error / Timeout directly on QR plate */
                   <div className="flex animate-in flex-col items-center justify-center gap-2 p-3 text-center duration-150 fade-in">
                     <div className="flex h-11 w-11 items-center justify-center rounded-full bg-destructive/15 text-destructive">
                       <AlertCircle className="h-6 w-6" />
@@ -209,14 +202,12 @@ export function LoginView() {
                     </Button>
                   </div>
                 ) : qrDataUrl ? (
-                  /* State C: QR ready to be scanned */
                   <img
                     src={qrDataUrl}
                     alt="Zalo QR"
                     className="h-full w-full object-contain select-none [image-rendering:pixelated]"
                   />
                 ) : qrRequested ? (
-                  /* State D: Loading QR skeleton */
                   <div className="flex flex-col items-center justify-center gap-2.5 text-center">
                     <div className="relative flex h-14 w-14 items-center justify-center rounded-xl border-2 border-dashed border-primary/40 bg-primary/10">
                       <Loader2 className="h-6 w-6 animate-spin text-primary" />
@@ -226,7 +217,6 @@ export function LoginView() {
                     </div>
                   </div>
                 ) : (
-                  /* State E: Idle — nothing requested until the user asks for a code */
                   <div className="flex flex-col items-center justify-center gap-2.5 p-3 text-center">
                     <div className="flex h-14 w-14 items-center justify-center rounded-xl border-2 border-dashed border-primary/40 bg-primary/10 text-primary">
                       <QrCode className="h-6 w-6" />
@@ -246,7 +236,6 @@ export function LoginView() {
                 )}
               </div>
 
-              {/* Status explanation below plate */}
               {qrScannedName ? (
                 <div className="flex items-center gap-1.5 text-center text-xs font-medium text-foreground">
                   <Smartphone className="h-3.5 w-3.5 animate-bounce text-primary" />
@@ -273,7 +262,6 @@ export function LoginView() {
               ) : null}
             </TabsContent>
 
-            {/* ── Password Login Tab ── */}
             <TabsContent value="password" className="m-0">
               <form onSubmit={handlePasswordLogin} className="flex flex-col gap-3.5">
                 <div className="flex flex-col gap-1.5">
@@ -381,7 +369,6 @@ export function LoginView() {
             </TabsContent>
           </Tabs>
 
-          {/* ── Saved accounts switcher (macOS Switch User Style) ── */}
           {savedAccounts.length > 0 ? (
             <div className="border-t border-border/60 pt-3.5">
               <div className="mb-2 text-xs font-semibold tracking-wider text-muted-foreground uppercase">

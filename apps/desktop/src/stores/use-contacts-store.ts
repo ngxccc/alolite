@@ -13,7 +13,6 @@ export interface ContactsStoreState {
   friendStatusByUid: Record<string, FriendshipStatus | undefined>;
   userOnlineMap: Record<string, [boolean, string] | undefined>;
 
-  // Actions
   setContactsSubTab: (tab: ContactsSubTab) => void;
   setContactsSearchQuery: (query: string) => void;
   setPhoneLookupQuery: (query: string) => void;

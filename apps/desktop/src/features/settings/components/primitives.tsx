@@ -5,7 +5,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/shared/ui/switch";
 import { cn } from "cn";
 
-/** Zalo-style row: label+optional desc on left, toggle on right */
 export function SwitchRow({
   label,
   desc,
@@ -23,13 +22,11 @@ export function SwitchRow({
         <div className="text-sm text-foreground">{label}</div>
         {desc ? <div className="mt-0.5 text-xs text-muted-foreground">{desc}</div> : null}
       </div>
-      {/* 40x22 toggle */}
       <Switch size="lg" checked={checked} onCheckedChange={onChange} />
     </div>
   );
 }
 
-/** Select row */
 export function SelectRow({
   label,
   value,
@@ -60,7 +57,6 @@ export function SelectRow({
   );
 }
 
-/** Chevron-only nav row (block messages, manage quick messages, etc.) */
 export function ChevronRow({ label, desc }: { label: string; desc?: string }) {
   return (
     <div className="flex min-h-11 cursor-pointer items-center justify-between gap-4 px-4 py-2 hover:bg-white/3">
@@ -73,14 +69,12 @@ export function ChevronRow({ label, desc }: { label: string; desc?: string }) {
   );
 }
 
-/** Section heading (not inside a card) */
 export function SectionHeading({ children }: { children: React.ReactNode }) {
   return (
     <div className="mt-4 mb-2 text-base font-medium text-foreground first:mt-0">{children}</div>
   );
 }
 
-/** Card wrapper */
 export function SettingCard({
   children,
   className,
@@ -91,12 +85,10 @@ export function SettingCard({
   return <Card className={cn("gap-0 overflow-hidden py-0", className)}>{children}</Card>;
 }
 
-/** Divider between rows inside card */
 export function RowDivider() {
   return <div className="mx-4 h-px bg-border" />;
 }
 
-/** CSS mini-mockup for theme picker (Zinc Light / Dark / System) */
 export function ThemeThumbnail({ mode }: { mode: "light" | "dark" | "system" }) {
   if (mode === "light") {
     return (
@@ -118,15 +110,12 @@ export function ThemeThumbnail({ mode }: { mode: "light" | "dark" | "system" }) 
       </div>
     );
   }
-  // system: half-and-half
   return (
     <div className="relative h-18 w-full overflow-hidden rounded border border-border">
-      {/* left half dark */}
       <div className="absolute inset-y-0 left-0 w-1/2 bg-[#09090b]">
         <div className="absolute inset-y-0 left-0 w-[35%] border-r border-[#27272a] bg-[#09090b]" />
         <div className="absolute inset-x-0 top-0 h-3.5 border-b border-[#27272a] bg-[#09090b]" />
       </div>
-      {/* right half light */}
       <div className="absolute inset-y-0 right-0 w-1/2 bg-[#fafafa]">
         <div className="absolute inset-x-0 top-0 h-3.5 border-b border-[#e4e4e7] bg-white" />
         <div className="absolute right-2 bottom-3 h-2.5 w-[55%] rounded-sm bg-[#18181b]" />
@@ -135,7 +124,6 @@ export function ThemeThumbnail({ mode }: { mode: "light" | "dark" | "system" }) 
   );
 }
 
-/** CSS mini-mockup for notification toggle (laptop outline) */
 export function NotifThumbnail({ active }: { active: boolean }) {
   return (
     <div
@@ -144,7 +132,6 @@ export function NotifThumbnail({ active }: { active: boolean }) {
         active ? "border-primary" : "border-border",
       )}
     >
-      {/* laptop screen */}
       <div
         className={cn(
           "h-8 w-14 rounded-t border-2",
@@ -153,7 +140,6 @@ export function NotifThumbnail({ active }: { active: boolean }) {
       >
         {active && <div className="mt-1 ml-1 h-2 w-6 rounded-sm bg-primary/40" />}
       </div>
-      {/* laptop base */}
       <div
         className={cn(
           "h-1.5 w-16 rounded-b border-x-2 border-b-2",

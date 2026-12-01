@@ -93,7 +93,6 @@ export function MessageBubble({
       }}
       className={cn(highlighted && "rounded-lg bg-primary/10 p-1 ring-2 ring-primary/60")}
     >
-      {/* ── Avatar for received messages ── */}
       {!msg.is_outgoing && senderInfo ? (
         !isGroupedWithPrev ? (
           <ChatBubbleAvatar
@@ -108,14 +107,12 @@ export function MessageBubble({
         )
       ) : null}
 
-      {/* ── Bubble column ── */}
       <div
         className={cn(
           "relative flex min-w-0 flex-col",
           msg.is_outgoing ? "items-end" : "items-start",
         )}
       >
-        {/* ── shadcn-chat ChatBubbleMessage ── */}
         <ChatBubbleMessage
           variant={bubbleVariant}
           className={cn(
@@ -124,7 +121,6 @@ export function MessageBubble({
             isRecalled && "italic opacity-70",
           )}
         >
-          {/* Sender display name for group chats */}
           {!msg.is_outgoing &&
           thread.is_group &&
           !isGroupedWithPrev &&
@@ -141,7 +137,6 @@ export function MessageBubble({
             </div>
           ) : null}
 
-          {/* Reply quote snippet */}
           {msg.reply_to_text ? (
             <div
               onClick={() => jumpToQuoted(msg)}
@@ -157,7 +152,6 @@ export function MessageBubble({
             </div>
           ) : null}
 
-          {/* Message content dispatcher */}
           {isRecalled ? (
             <span>Tin nhắn đã được thu hồi</span>
           ) : msg.sticker_id ? (
@@ -195,7 +189,6 @@ export function MessageBubble({
             </div>
           )}
 
-          {/* Inline Timestamp & delivery status */}
           {isTextOrRich && !isRecalled ? (
             <ChatBubbleTimestamp
               timestamp={msg.time}
@@ -220,7 +213,6 @@ export function MessageBubble({
           ) : null}
         </ChatBubbleMessage>
 
-        {/* Timestamp below for stickers & recalled messages */}
         {isBareSticker || isRecalled ? (
           <div className="flex items-center gap-1 px-1 pt-0.5 text-xs text-muted-foreground select-none">
             <span>{msg.time}</span>
@@ -228,7 +220,6 @@ export function MessageBubble({
           </div>
         ) : null}
 
-        {/* Reaction badge/chip */}
         <MessageReactionsChip reactions={msg.reactions} isOutgoing={msg.is_outgoing} />
       </div>
     </ChatBubble>
