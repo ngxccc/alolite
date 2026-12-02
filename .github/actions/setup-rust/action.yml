@@ -14,6 +14,10 @@ inputs:
     description: "Cache the target/ directory (false for fast PR/test jobs, true for full builds)"
     required: false
     default: "false"
+  cache-key:
+    description: "Shared cache key prefix for Swatinem/rust-cache (isolate per job when cache-targets is true)"
+    required: false
+    default: "alolite-cargo-cache"
   cache-all-crates:
     description: "Cache all crates in the cargo cache"
     required: false
@@ -151,7 +155,7 @@ runs:
       if: inputs.cache == 'true'
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       with:
-        shared-key: "alolite-cargo-cache"
+        shared-key: ${{ inputs.cache-key }}
         cache-targets: ${{ inputs.cache-targets }}
         cache-all-crates: ${{ inputs.cache-all-crates }}
         cache-on-failure: "true"

@@ -1,4 +1,4 @@
-name: Build Linux Packages
+name: Build
 
 on:
   push:
@@ -54,7 +54,8 @@ jobs:
           packaging-tools: "true"
           gui-dependencies: "true"
           sccache: "true"
-          cache-targets: "false"
+          cache-targets: "true"
+          cache-key: "build-linux"
 
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
@@ -69,6 +70,11 @@ jobs:
           path: dist/*
           retention-days: 7
 
+      - name: Show sccache stats
+        if: always()
+        shell: bash
+        run: sccache --show-stats || true
+
   build-windows:
     name: Package Windows
     runs-on: windows-latest
@@ -80,10 +86,19 @@ jobs:
         uses: ./.github/actions/setup-rust
         with:
           sccache: "true"
-          cache-targets: "false"
+          cache-targets: "true"
+          cache-key: "build-windows"
 
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
+
+      - name: Cache Tauri Bundle Tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/AppData/Local/tauri
+          key: Windows-tauri-tools-${{ hashFiles('packaging/windows/package-windows.ps1', 'packaging/windows/tauri.ci.conf.json') }}
+          restore-keys: |
+            Windows-tauri-tools-
 
       - name: Package
         run: pwsh -NoProfile -File ./packaging/windows/package-windows.ps1
@@ -94,3 +109,8 @@ jobs:
           name: alolite-windows-packages
           path: dist/*.exe
           retention-days: 7
+
+      - name: Show sccache stats
+        if: always()
+        shell: bash
+        run: sccache --show-stats || true
