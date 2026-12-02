@@ -6,6 +6,8 @@ import {
   evaluateCrossPlatformPackageScripts,
   evaluateGithubYamlHygiene,
   evaluateIpcStrictDispatch,
+  evaluateReNotesCleanRoom,
+  evaluateReNotesIndexCoverage,
   evaluateRustLineRules,
   evaluateWorkspaceManifests,
   runAllArchitectureChecks,
@@ -181,22 +183,81 @@ runs:
     expect(evaluateCrossPlatformPackageScripts("package.json", fixedPkg)).toEqual([]);
   });
 
-  it("rejects nonexistent backticked docs/*.md pointers in AGENTS.md and accepts real paths", () => {
+  it("rejects nonexistent backticked docs/*.md and re-notes/*.md pointers in AGENTS.md and accepts real paths", () => {
     const redHits = evaluateAgentsDocPointers(
       REPO_ROOT,
       "AGENTS.md",
-      "Read `docs/ROADMAP.md` and `docs/standards/*.md` before coding.",
+      "Read `docs/ROADMAP.md`, `re-notes/01-login.md`, and `docs/standards/*.md` before coding.",
     );
-    expect(redHits.length).toBe(1);
+    expect(redHits.length).toBe(2);
     expect(redHits[0]?.rule).toBe("agents-doc-pointers");
     expect(redHits[0]?.message).toContain("docs/ROADMAP.md");
+    expect(redHits[1]?.message).toContain("re-notes/01-login.md");
 
     const greenHits = evaluateAgentsDocPointers(
       REPO_ROOT,
       "AGENTS.md",
-      "Read `docs/standards/code-review.md` and `docs/standards/*.md` before coding.",
+      "Read `docs/standards/code-review.md`, `re-notes/README.md`, and `re-notes/specs/*.md` before coding.",
     );
     expect(greenHits).toEqual([]);
+  });
+
+  it("enforces clean-room IP, secret, language, placement, and path rules on re-notes/", () => {
+    expect(evaluateReNotesCleanRoom(REPO_ROOT, "re-notes/03-diary.md", "# Old Diary").length).toBe(
+      1,
+    );
+
+    const dirtySpec = [
+      "Bad First Line",
+      "```js",
+      "setAppCookie(zpw_sek);",
+      "```",
+      "See compact-app-pc.cfeba43a9a8e4e40dda3.js @15107307 and ev_11f283c23d.",
+      "zpw_sek=abcdefghijklmnopqrstuvwx",
+      "Contact +84987654321 and read `crates/alolite-core/src/missing.rs`.",
+      "Ghi chú tiếng Việt chưa dịch.",
+    ].join("\n");
+
+    const redHits = evaluateReNotesCleanRoom(REPO_ROOT, "re-notes/specs/sample-spec.md", dirtySpec);
+    expect(redHits.some((h) => h.message.includes("level-1 Markdown"))).toBe(true);
+    expect(redHits.some((h) => h.message.includes("Clean-Room Compliance Notice"))).toBe(true);
+    expect(redHits.some((h) => h.message.includes("forbidden code fence language `js`"))).toBe(
+      true,
+    );
+    expect(redHits.some((h) => h.message.includes("bundle chunk hash"))).toBe(true);
+    expect(redHits.some((h) => h.message.includes("offset"))).toBe(true);
+    expect(redHits.some((h) => h.message.includes("evidence ID"))).toBe(true);
+    expect(redHits.some((h) => h.message.includes("zpw_sek"))).toBe(true);
+    expect(redHits.some((h) => h.message.includes("phone number"))).toBe(true);
+    expect(redHits.some((h) => h.message.includes("Vietnamese prose"))).toBe(true);
+    expect(redHits.some((h) => h.message.includes("does not exist on disk"))).toBe(true);
+
+    const cleanSpec = [
+      "# Sample Clean-Room Spec",
+      "",
+      "Domain: `sample-spec`",
+      "Last verified: 2026-12-02",
+      "Status: Ground-Truth Verified",
+      "Evidence tags: **[O]** Observed in wire traffic.",
+      "",
+      "> **Clean-Room Compliance Notice (`docs/standards/compliance-and-ip.md`):** Wire schemas only.",
+      "",
+      'Placeholder phone `+84901234567`, quoted server string `"zpw_sek bị thiếu hoặc không đúng"`.',
+      "Implemented in `crates/alolite-core/src/protocol/wire.rs`.",
+    ].join("\n");
+
+    expect(evaluateReNotesCleanRoom(REPO_ROOT, "re-notes/specs/sample-spec.md", cleanSpec)).toEqual(
+      [],
+    );
+  });
+
+  it("catches unindexed re-notes/specs/*.md files in re-notes/README.md", () => {
+    const missingHits = evaluateReNotesIndexCoverage(
+      "# Index\n- [Auth](specs/auth-and-session.md)\n",
+      ["specs/auth-and-session.md", "specs/orphan.md"],
+    );
+    expect(missingHits.length).toBe(1);
+    expect(missingHits[0]?.message).toContain("specs/orphan.md");
   });
 
   it("passes cleanly on the live repository", () => {
