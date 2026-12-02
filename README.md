@@ -16,7 +16,7 @@ _No Node.js at runtime • No Electron • No Chromium bloat_
 [![Vite](https://img.shields.io/badge/Vite-8.3-646CFF?logo=vite&logoColor=white)](https://vitejs.dev)
 [![Tokio](https://img.shields.io/badge/Tokio-Async-FF4088?logo=rust&logoColor=white)](https://tokio.rs)
 [![SQLite](https://img.shields.io/badge/SQLite-rusqlite-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org)
-[![Platform](https://img.shields.io/badge/Platform-Linux_x64_%7C_Windows_x64-FCC624?logo=linux&logoColor=black)](https://www.kernel.org)
+[![Platform](https://img.shields.io/badge/Platform-Linux_x64_%7C_Windows_x64-FCC624?logo=gnubash&logoColor=black)](https://www.kernel.org)
 [![License: Source-Available](https://img.shields.io/badge/License-Source--Available-blue.svg)](LICENSE)
 
 </div>
@@ -77,7 +77,7 @@ curl -fsSL https://raw.githubusercontent.com/ngxccc/alolite/main/scripts/install
 Install a specific version or uninstall:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ngxccc/alolite/main/scripts/install.sh | bash -s -- --version v0.2.1
+curl -fsSL https://raw.githubusercontent.com/ngxccc/alolite/main/scripts/install.sh | bash -s -- --version v0.3.0
 curl -fsSL https://raw.githubusercontent.com/ngxccc/alolite/main/scripts/install.sh | bash -s -- --uninstall
 ```
 
@@ -193,15 +193,12 @@ cargo run -p alolite-desktop --bin alolite-desktop -- --api-port 18128   # Deskt
 
 ## Architecture
 
-```
-crates/alolite-core/      UI-independent core: CoreEngine, protocol/, storage/, mcp/, services/, and `alolite-mcp` binary
-crates/alolite-desktop/   `alolite-desktop` binary: Tauri v2 host wrapping alolite-core
-```
-
-apps/desktop/ React + TypeScript UI (src/{app,shared,features})
-docs/ Engineering standards, ADRs, design, legal
-packaging/ Linux (.deb, .rpm, .AppImage, .tar.gz) and Windows (NSIS installer) packaging
-
+```text
+crates/alolite-core/      UI-independent core: CoreEngine, protocol/, storage/, mcp/, services/, and alolite-mcp binary
+crates/alolite-desktop/   alolite-desktop binary: Tauri v2 host wrapping alolite-core
+apps/desktop/             React + TypeScript UI (src/{app,shared,features})
+docs/                     Engineering standards, ADRs, design, legal
+packaging/                Linux (.deb, .rpm, .AppImage, .tar.gz) and Windows (NSIS installer) packaging
 ```
 
 Boundaries are enforced strictly:
@@ -245,4 +242,3 @@ Any change to protocol parameters, signatures, frame IDs, or the cipher flow nee
 ## License
 
 Licensed under the [Alolite Source-Available & Non-Commercial License](LICENSE). Personal, non-commercial, and technical research use only.
-```
