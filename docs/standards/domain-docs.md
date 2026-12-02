@@ -69,5 +69,5 @@ Rules:
 See `GLOSSARY.md` (Product & Workspace Naming) for canonical terms and avoided synonyms:
 
 - **Product display name.** `AloLite` (UI headers, window title, desktop entry name, notifications, documentation headers).
-- **Binaries.** `alolite` (CLI/launcher) and `alolite-desktop` (GUI desktop host).
-- **Crates and packages.** `alolite-core`, `alolite-cli`, `alolite-desktop` (Rust workspace) and `alolite-desktop` (UI package `apps/desktop/package.json`).
+- **Binaries.** `alolite-mcp` (headless MCP stdio server) and `alolite-desktop` (GUI desktop host).
+- **Crates and packages.** `alolite-core`, `alolite-desktop` (Rust workspace) and `alolite-desktop` (UI package `apps/desktop/package.json`).

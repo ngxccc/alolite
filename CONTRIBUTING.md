@@ -28,17 +28,16 @@ See [`docs/LEGAL.md`](docs/LEGAL.md) and [`docs/standards/compliance-and-ip.md`]
 
 ### Common Commands
 
-| Task                     | Command                                                                   |
-| :----------------------- | :------------------------------------------------------------------------ |
-| **Build CLI & Core**     | `cargo build`                                                             |
-| **Build Desktop App**    | `(cd apps/desktop && bun run build) && cargo build --bin alolite-desktop` |
-| **Run Desktop App**      | `cargo run --bin alolite-desktop`                                         |
-| **Run Headless Daemon**  | `cargo run --bin alolite -- --api-port 18128 --api-only`                  |
-| **Run MCP (stdio)**      | `cargo run --bin alolite -- --mcp`                                        |
-| **Test Rust Core & CLI** | `cargo test --locked`                                                     |
-| **Test Desktop UI**      | `(cd apps/desktop && bun run typecheck && bun test && bun run build)`     |
-| **Format Check**         | `cargo fmt --all -- --check`                                              |
-| **Lint**                 | `cargo clippy --workspace --all-targets -- -D warnings`                   |
+| Task                    | Command                                                                   |
+| :---------------------- | :------------------------------------------------------------------------ |
+| **Build Core & MCP**    | `cargo build`                                                             |
+| **Build Desktop App**   | `(cd apps/desktop && bun run build) && cargo build --bin alolite-desktop` |
+| **Run Desktop App**     | `cargo run --bin alolite-desktop`                                         |
+| **Run MCP (stdio)**     | `cargo run -p alolite-core --bin alolite-mcp`                             |
+| **Test Rust Workspace** | `cargo test --locked`                                                     |
+| **Test Desktop UI**     | `(cd apps/desktop && bun run typecheck && bun test && bun run build)`     |
+| **Format Check**        | `cargo fmt --all -- --check`                                              |
+| **Lint**                | `cargo clippy --workspace --all-targets -- -D warnings`                   |
 
 ---
 
@@ -49,11 +48,10 @@ AloLite is organized as a Cargo workspace with a dedicated web frontend:
 ```
 alolite/
 ├── crates/
-│   ├── alolite-core/      # Protocol state machines, crypto, SQLite storage, MCP runtime
-│   ├── alolite-cli/       # CLI launcher, headless daemon (--api-only), MCP stdio
+│   ├── alolite-core/      # Protocol state machines, crypto, SQLite storage, MCP runtime + `alolite-mcp` bin
 │   └── alolite-desktop/   # Tauri v2 native desktop host embedding frontend dist
 ├── apps/
-│   └── desktop/           # Feature-sliced React 18 + TypeScript frontend
+│   └── desktop/           # Feature-sliced React 19 + TypeScript frontend
 └── docs/
     └── standards/         # Authoritative engineering standards and ADRs
 ```

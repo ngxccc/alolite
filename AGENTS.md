@@ -4,7 +4,7 @@ Operating guide for AI agents and humans working in this repository.
 
 ## Project
 
-`alolite` is a lightweight native desktop messaging client organized as a clean Cargo workspace (`alolite-core` + `alolite-cli` + `apps/desktop` Tauri v2 + TypeScript), zero Node.js runtime, zero Electron/Chromium.
+`alolite` is a lightweight native desktop messaging client organized as a clean Cargo workspace (`alolite-core` + `alolite-desktop` Tauri v2 + TypeScript), zero Node.js runtime, zero Electron/Chromium.
 
 - Repository: <https://github.com/ngxccc/alolite>
 - Rust 1.100+ / edition 2021
@@ -12,30 +12,29 @@ Operating guide for AI agents and humans working in this repository.
 
 ## Commands
 
-| Task                         | Command                                                                   |
-| :--------------------------- | :------------------------------------------------------------------------ |
-| Build CLI & core             | `cargo build`                                                             |
-| Build Desktop app            | `(cd apps/desktop && bun run build) && cargo build --bin alolite-desktop` |
-| Build Release binaries       | `cargo build --release --bin alolite --bin alolite-desktop`               |
-| Test Rust core & CLI         | `cargo test --locked`                                                     |
-| Test Desktop UI              | `(cd apps/desktop && bun run typecheck && bun test && bun run build)`     |
-| Format                       | `cargo fmt --all`                                                         |
-| Lint                         | `cargo clippy --workspace --all-targets -- -D warnings`                   |
-| Run Desktop                  | `cargo run --bin alolite-desktop`                                         |
-| Run MCP (stdio)              | `cargo run --bin alolite -- --mcp`                                        |
-| Run headless REST + MCP HTTP | `cargo run --bin alolite -- --api-port 18128 --api-only`                  |
+| Task                            | Command                                                                   |
+| :------------------------------ | :------------------------------------------------------------------------ |
+| Build core & MCP binary         | `cargo build`                                                             |
+| Build Desktop app               | `(cd apps/desktop && bun run build) && cargo build --bin alolite-desktop` |
+| Build Release binaries          | `cargo build --release --bin alolite-mcp --bin alolite-desktop`           |
+| Test Rust workspace             | `cargo test --locked`                                                     |
+| Test Desktop UI                 | `(cd apps/desktop && bun run typecheck && bun test && bun run build)`     |
+| Format                          | `cargo fmt --all`                                                         |
+| Lint                            | `cargo clippy --workspace --all-targets -- -D warnings`                   |
+| Run Desktop                     | `cargo run --bin alolite-desktop`                                         |
+| Run MCP (stdio)                 | `cargo run -p alolite-core --bin alolite-mcp`                             |
+| Run Desktop with local HTTP API | `cargo run --bin alolite-desktop -- --api-port 18128`                     |
 
 ## Architecture Map
 
-| Path                      | Responsibility                                                                                     |
-| :------------------------ | :------------------------------------------------------------------------------------------------- |
-| `crates/alolite-core/`    | UI-independent `CoreEngine`, `protocol/`, `storage/`, `mcp/`, `services/`, and `common/`           |
-| `assets/`                 | Shared desktop icon (`app_icon.png`, `.ico`, `.svg`) and branding assets                           |
-| `crates/alolite-cli/`     | `alolite` binary (`--mcp`, `--api-only`, `--qr`, `--phone`, desktop launcher)                      |
-| `crates/alolite-desktop/` | Tauri v2 native desktop host (`alolite-desktop`) over `alolite-core` embedding `apps/desktop/dist` |
-| `apps/desktop/`           | Pure feature-based TypeScript + React frontend (`src/{app,shared,features}/`)                      |
-| `docs/`                   | Engineering standards, ADRs (`docs/adr/`), `book.toml`, `ROADMAP.md`, `LEGAL.md`                   |
-| `packaging/`              | Linux `.deb`, `.rpm`, `.AppImage`, `.tar.gz` packaging scripts                                     |
+| Path                      | Responsibility                                                                                                 |
+| :------------------------ | :------------------------------------------------------------------------------------------------------------- |
+| `crates/alolite-core/`    | UI-independent `CoreEngine`, `protocol/`, `storage/`, `mcp/`, `services/`, `common/`, and `alolite-mcp` binary |
+| `assets/`                 | Shared desktop icon (`app_icon.png`, `.ico`, `.svg`) and branding assets                                       |
+| `crates/alolite-desktop/` | Tauri v2 native desktop host (`alolite-desktop`) over `alolite-core` embedding `apps/desktop/dist`             |
+| `apps/desktop/`           | Pure feature-based TypeScript + React frontend (`src/{app,shared,features}/`)                                  |
+| `docs/`                   | Engineering standards, ADRs (`docs/adr/`), `book.toml`, `ROADMAP.md`, `LEGAL.md`                               |
+| `packaging/`              | Linux (`.deb`, `.rpm`, `.AppImage`, `.tar.gz`) and Windows (NSIS) packaging scripts                            |
 
 ### Protocol Submodule Map (`crates/alolite-core/src/protocol/`)
 

@@ -16,7 +16,7 @@ _No Node.js at runtime • No Electron • No Chromium bloat_
 [![Vite](https://img.shields.io/badge/Vite-8.3-646CFF?logo=vite&logoColor=white)](https://vitejs.dev)
 [![Tokio](https://img.shields.io/badge/Tokio-Async-FF4088?logo=rust&logoColor=white)](https://tokio.rs)
 [![SQLite](https://img.shields.io/badge/SQLite-rusqlite-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org)
-[![Linux](https://img.shields.io/badge/Platform-Linux_x64-FCC624?logo=linux&logoColor=black)](https://www.kernel.org)
+[![Platform](https://img.shields.io/badge/Platform-Linux_x64_%7C_Windows_x64-FCC624?logo=linux&logoColor=black)](https://www.kernel.org)
 [![License: Source-Available](https://img.shields.io/badge/License-Source--Available-blue.svg)](LICENSE)
 
 </div>
@@ -48,12 +48,13 @@ AloLite is a desktop messaging client written in Rust and Tauri v2. It connects 
 
 - Messages and threads are stored in SQLite for offline reading.
 - History sync from the phone (Sync V1 and V2, `ZDB4.0` container) and import from older data directories.
-- Data lives in `$XDG_DATA_HOME/alolite` (default `~/.local/share/alolite`) with `0700` directory and `0600` file permissions.
+- Data lives in `$XDG_DATA_HOME/alolite` (default `~/.local/share/alolite`) with `0700` directory and `0600` file permissions on Linux, and in `%LOCALAPPDATA%\alolite` (fallback `%APPDATA%\alolite`) on Windows.
 
 **Integration and automation**
 
-- MCP server (JSON-RPC over stdio or HTTP) exposing `zalo_status`, `zalo_list_threads`, `zalo_get_messages`, `zalo_search_messages`, `zalo_send_message`, and `zalo_configure_autoreply`.
-- Headless mode (REST and MCP HTTP) with no GUI.
+- Headless MCP stdio server (`alolite-mcp`) for AI agents, exposing `zalo_status`, `zalo_list_threads`, `zalo_get_messages`, `zalo_search_messages`, `zalo_send_message`, and `zalo_configure_autoreply`.
+- Optional embedded local REST + MCP HTTP server when launching desktop (`alolite-desktop --api-port <PORT>`).
+- 1-1 ZRTC voice calls are currently supported on Linux (`libopus` + PulseAudio/PipeWire) and gracefully disabled in the Windows Desktop MVP.
 - Rule-based auto-reply, light/dark/system themes, and update checks against GitHub Releases.
 
 **Security**
@@ -64,6 +65,8 @@ AloLite is a desktop messaging client written in Rust and Tauri v2. It connects 
 ---
 
 ## Installation and runtime packages
+
+### Linux
 
 Install the latest Linux release (`.deb` on Debian and Ubuntu, `.rpm` on Fedora and RHEL, `.AppImage` on Arch and other distributions):
 
@@ -126,6 +129,12 @@ These match the `Recommends` of the `.deb`/`.rpm` packages.
 
 </details>
 
+### Windows
+
+Download `alolite-<version>-setup-windows-x86_64.exe` from [GitHub Releases](https://github.com/ngxccc/alolite/releases). The NSIS installer installs per-user into `%LOCALAPPDATA%` (no administrator UAC prompt required) and renders the UI via the system Microsoft Edge WebView2 runtime.
+
+> **Note:** Voice calls are not yet enabled in the Windows MVP; chat, media, history sync, and settings work natively.
+
 ---
 
 ## Build from source
@@ -155,27 +164,26 @@ make dev-desktop        # builds the UI, then runs alolite-desktop
 
 See the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for the authoritative list.
 
-### Command-line and headless modes
+### Command-line and MCP modes
 
 ```bash
-cargo run -p alolite-cli --bin alolite -- --qr                          # QR sign-in in the terminal
-cargo run -p alolite-cli --bin alolite -- --mcp                         # MCP server over stdio
-cargo run -p alolite-cli --bin alolite -- --api-port 18128 --api-only   # REST + MCP HTTP, no GUI
-cargo run -p alolite-cli --bin alolite -- --help                        # All options
+cargo run -p alolite-core --bin alolite-mcp                              # Headless MCP server over stdio
+cargo run -p alolite-core --bin alolite-mcp -- --help                    # MCP server options
+cargo run -p alolite-desktop --bin alolite-desktop -- --api-port 18128   # Desktop + local REST/MCP HTTP
 ```
 
 ### Build, test, package
 
 | Task                                                    | Command                                                               |
 | :------------------------------------------------------ | :-------------------------------------------------------------------- |
-| Build CLI and core                                      | `cargo build`                                                         |
-| Release build                                           | `cargo build --release --bin alolite --bin alolite-desktop`           |
+| Build core and MCP binary                               | `cargo build`                                                         |
+| Release build                                           | `cargo build --release --bin alolite-mcp --bin alolite-desktop`       |
 | Rust tests                                              | `cargo test --locked`                                                 |
 | UI tests                                                | `(cd apps/desktop && bun run typecheck && bun test && bun run build)` |
 | Format                                                  | `cargo fmt --all`                                                     |
 | Lint                                                    | `cargo clippy --workspace --all-targets -- -D warnings`               |
 | Linux packages (`.deb`, `.rpm`, `.AppImage`, `.tar.gz`) | `make package`                                                        |
-| Install desktop entry into `~/.local`                   | `make install`                                                        |
+| Windows NSIS installer                                  | `pwsh -NoProfile -File ./packaging/windows/package-windows.ps1`       |
 
 `make help` lists every available command.
 
@@ -186,12 +194,14 @@ cargo run -p alolite-cli --bin alolite -- --help                        # All op
 ## Architecture
 
 ```
-crates/alolite-core/      UI-independent core: CoreEngine, protocol/, storage/, mcp/, services/
-crates/alolite-cli/       `alolite` binary: --mcp, --api-only, --qr, --phone, desktop launcher
+crates/alolite-core/      UI-independent core: CoreEngine, protocol/, storage/, mcp/, services/, and `alolite-mcp` binary
 crates/alolite-desktop/   `alolite-desktop` binary: Tauri v2 host wrapping alolite-core
-apps/desktop/             React + TypeScript UI (src/{app,shared,features})
-docs/                     Engineering standards, ADRs, design, roadmap, legal
-packaging/                Linux packaging: .deb, .rpm, .AppImage, .tar.gz
+```
+
+apps/desktop/ React + TypeScript UI (src/{app,shared,features})
+docs/ Engineering standards, ADRs, design, roadmap, legal
+packaging/ Linux (.deb, .rpm, .AppImage, .tar.gz) and Windows (NSIS installer) packaging
+
 ```
 
 Boundaries are enforced strictly:
@@ -235,3 +245,4 @@ Any change to protocol parameters, signatures, frame IDs, or the cipher flow nee
 ## License
 
 Licensed under the [Alolite Source-Available & Non-Commercial License](LICENSE). Personal, non-commercial, and technical research use only.
+```
