@@ -56,10 +56,10 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Clippy
-        run: cargo clippy -p alolite-core -p alolite-cli --all-targets -- -D warnings
+        run: cargo clippy -p alolite-core --all-targets -- -D warnings
 
       - name: Tests
-        run: cargo test -p alolite-core -p alolite-cli --locked
+        run: cargo test -p alolite-core --locked
 
   frontend:
     name: Frontend Desktop UI
@@ -124,3 +124,30 @@ jobs:
 
       - name: Release Check
         run: cargo check --release --all-targets
+
+  windows-check:
+    name: Windows Desktop Check
+    needs: [frontend]
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Download Frontend Artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: desktop-dist
+          path: apps/desktop/dist
+
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-targets: "false"
+          sccache: "true"
+          gui-dependencies: "false"
+
+      - name: Core Tests
+        run: cargo test -p alolite-core --locked
+
+      - name: Desktop Release Check
+        run: cargo check --release -p alolite-desktop --all-targets

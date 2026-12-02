@@ -6,14 +6,14 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
 VERSION="${1:-$(cargo metadata --locked --no-deps --format-version 1 \
-  | jq -r '.packages[] | select(.name == "alolite-cli") | .version')}"
+  | jq -r '.packages[] | select(.name == "alolite-core") | .version')}"
 
 echo "=== Packaging .rpm for AloLite v${VERSION} ==="
-if [ ! -f target/release/alolite ] || [ ! -f target/release/alolite-desktop ]; then
+if [ ! -f target/release/alolite-mcp ] || [ ! -f target/release/alolite-desktop ]; then
   bun install --frozen-lockfile
   (cd apps/desktop && bun run build)
-  cargo build --release --locked --bin alolite --bin alolite-desktop
-  strip target/release/alolite target/release/alolite-desktop || true
+  cargo build --release --locked --bin alolite-mcp --bin alolite-desktop
+  strip target/release/alolite-mcp target/release/alolite-desktop || true
 fi
 
 mkdir -p dist rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
@@ -37,14 +37,14 @@ mkdir -p %{buildroot}/usr/bin
 mkdir -p %{buildroot}/usr/share/applications
 mkdir -p %{buildroot}/usr/share/icons/hicolor/256x256/apps
 mkdir -p %{buildroot}/usr/share/metainfo
-install -m 755 %{_topdir}/../target/release/alolite %{buildroot}/usr/bin/alolite
+install -m 755 %{_topdir}/../target/release/alolite-mcp %{buildroot}/usr/bin/alolite-mcp
 install -m 755 %{_topdir}/../target/release/alolite-desktop %{buildroot}/usr/bin/alolite-desktop
 install -m 644 %{_topdir}/../packaging/linux/alolite.desktop %{buildroot}/usr/share/applications/alolite.desktop
 install -m 644 %{_topdir}/../assets/app_icon.png %{buildroot}/usr/share/icons/hicolor/256x256/apps/alolite.png
 install -m 644 %{_topdir}/../packaging/linux/io.github.ngxccc.alolite.metainfo.xml %{buildroot}/usr/share/metainfo/io.github.ngxccc.alolite.metainfo.xml
 
 %files
-/usr/bin/alolite
+/usr/bin/alolite-mcp
 /usr/bin/alolite-desktop
 /usr/share/applications/alolite.desktop
 /usr/share/icons/hicolor/256x256/apps/alolite.png

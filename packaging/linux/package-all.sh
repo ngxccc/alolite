@@ -6,13 +6,13 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
 VERSION="${1:-$(cargo metadata --locked --no-deps --format-version 1 \
-  | jq -r '.packages[] | select(.name == "alolite-cli") | .version')}"
+  | jq -r '.packages[] | select(.name == "alolite-core") | .version')}"
 
 echo "=== [1/5] Building frontend and release binaries for AloLite v${VERSION} ==="
 bun install --frozen-lockfile
 (cd apps/desktop && bun run build)
-cargo build --release --locked --bin alolite --bin alolite-desktop
-strip target/release/alolite target/release/alolite-desktop || true
+cargo build --release --locked --bin alolite-mcp --bin alolite-desktop
+strip target/release/alolite-mcp target/release/alolite-desktop || true
 
 echo "=== [2/5] Packaging .deb ==="
 ./packaging/linux/package-deb.sh "$VERSION"

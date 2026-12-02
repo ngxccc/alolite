@@ -20,7 +20,7 @@ fi
 
 mkdir -p "$BIN_DIR" "$APP_DIR" "$ICON_DIR" "$METAINFO_DIR"
 
-install -m 755 "$SCRIPT_DIR/alolite" "$BIN_DIR/alolite"
+install -m 755 "$SCRIPT_DIR/alolite-mcp" "$BIN_DIR/alolite-mcp"
 install -m 755 "$SCRIPT_DIR/alolite-desktop" "$BIN_DIR/alolite-desktop"
 install -m 644 "$SCRIPT_DIR/alolite.desktop" "$APP_DIR/alolite.desktop"
 install -m 644 "$SCRIPT_DIR/alolite.png" "$ICON_DIR/alolite.png"
@@ -30,5 +30,5 @@ if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
 fi
 
-echo "Đã cài đặt thành công AloLite tại $BIN_DIR/{alolite,alolite-desktop}"
+echo "Đã cài đặt thành công AloLite tại $BIN_DIR/{alolite-mcp,alolite-desktop}"
 echo "Chạy ứng dụng bằng lệnh: alolite-desktop (hoặc mở từ menu ứng dụng)."

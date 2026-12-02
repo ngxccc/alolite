@@ -76,10 +76,16 @@ jobs:
       - name: Verify workspace versions align
         run: bun run version:check
 
-      - name: Download Artifacts
+      - name: Download Linux Artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: alolite-linux-packages
+          path: release_assets
+
+      - name: Download Windows Artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: alolite-windows-packages
           path: release_assets
 
       - name: Checksums

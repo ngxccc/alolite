@@ -6,19 +6,19 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
 VERSION="${1:-$(cargo metadata --locked --no-deps --format-version 1 \
-  | jq -r '.packages[] | select(.name == "alolite-cli") | .version')}"
+  | jq -r '.packages[] | select(.name == "alolite-core") | .version')}"
 
 echo "=== Packaging .AppImage for AloLite v${VERSION} ==="
-if [ ! -f target/release/alolite ] || [ ! -f target/release/alolite-desktop ]; then
+if [ ! -f target/release/alolite-mcp ] || [ ! -f target/release/alolite-desktop ]; then
   bun install --frozen-lockfile
   (cd apps/desktop && bun run build)
-  cargo build --release --locked --bin alolite --bin alolite-desktop
-  strip target/release/alolite target/release/alolite-desktop || true
+  cargo build --release --locked --bin alolite-mcp --bin alolite-desktop
+  strip target/release/alolite-mcp target/release/alolite-desktop || true
 fi
 
 mkdir -p dist AppDir/usr/bin AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/256x256/apps AppDir/usr/share/metainfo
 
-cp target/release/alolite AppDir/usr/bin/alolite
+cp target/release/alolite-mcp AppDir/usr/bin/alolite-mcp
 cp target/release/alolite-desktop AppDir/usr/bin/alolite-desktop
 cp packaging/linux/alolite.desktop AppDir/alolite.desktop
 cp packaging/linux/alolite.desktop AppDir/usr/share/applications/alolite.desktop

@@ -68,3 +68,29 @@ jobs:
           name: alolite-linux-packages
           path: dist/*
           retention-days: 7
+
+  build-windows:
+    name: Package Windows
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          sccache: "true"
+          cache-targets: "false"
+
+      - name: Setup Bun
+        uses: ./.github/actions/setup-bun
+
+      - name: Package
+        run: pwsh -NoProfile -File ./packaging/windows/package-windows.ps1
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: alolite-windows-packages
+          path: dist/*.exe
+          retention-days: 7

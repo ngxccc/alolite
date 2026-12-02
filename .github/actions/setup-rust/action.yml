@@ -123,6 +123,7 @@ runs:
     # Ensure non-root runner owns CARGO_HOME / RUSTUP_HOME inside container environments
     # to prevent tar extraction failure (exit code 2: Cannot utime / Cannot change mode).
     - name: Ensure toolchain directory permissions
+      if: runner.os != 'Windows'
       shell: bash
       run: |
         for dir in "${CARGO_HOME:-}" "${RUSTUP_HOME:-}" /usr/local/cargo /usr/local/rustup; do
