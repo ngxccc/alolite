@@ -73,10 +73,11 @@ export const useAuthStore = create<AuthState>()(
 
     setLoggedIn: (profile) =>
       set((state) => {
+        const sameAccount = Boolean(state.uin && state.uin === profile.uin);
         state.loggedIn = true;
         state.uin = profile.uin;
-        state.displayName = profile.displayName;
-        state.avatar = profile.avatar ?? null;
+        state.displayName = profile.displayName || (sameAccount ? state.displayName : "");
+        state.avatar = profile.avatar ?? (sameAccount ? state.avatar : null);
         state.loginInProgress = false;
         state.loginError = "";
         state.captchaToken = null;

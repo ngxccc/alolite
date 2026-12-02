@@ -211,3 +211,42 @@ fn trusted_companion_qr_linking_and_confirm_url_construction() {
     assert!(params.contains("&encDeviceSign="));
     assert!(params.contains("&encPK="));
 }
+
+#[test]
+fn qr_scanned_user_wire_data_normalizes_avatar_variants() {
+    use super::polling::QrScannedUserWireData;
+    use crate::protocol::wire::WireData;
+
+    let http_jxl = QrScannedUserWireData::from_value(&json!({
+        "display_name": "Test User",
+        "avatar": "http://s120-ava-talk.zadn.vn/jxl/sample.jxl?jxlstatus=1"
+    }));
+    assert_eq!(
+        http_jxl.avatar().as_deref(),
+        Some("https://s120-ava-talk.zadn.vn/jpg/sample.jpg")
+    );
+
+    let raw_jpeg_b64 = QrScannedUserWireData::from_value(&json!({
+        "display_name": "Test User",
+        "avatar": "/9j/4AAQSkZJRgABAQ=="
+    }));
+    assert_eq!(
+        raw_jpeg_b64.avatar().as_deref(),
+        Some("data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==")
+    );
+
+    let default_ava = QrScannedUserWireData::from_value(&json!({
+        "display_name": "Test User",
+        "avatar": "https://s120-ava-talk.zadn.vn/default"
+    }));
+    assert_eq!(default_ava.avatar(), None);
+
+    let data_png = QrScannedUserWireData::from_value(&json!({
+        "display_name": "Test User",
+        "avatar": "data:image/png;base64,iVBORw0KGgo="
+    }));
+    assert_eq!(
+        data_png.avatar().as_deref(),
+        Some("data:image/png;base64,iVBORw0KGgo=")
+    );
+}

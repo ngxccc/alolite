@@ -328,3 +328,32 @@ impl Session {
         self.apply_server_info_wire(&info);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_me_wire_data_parses_avatar_and_falls_back_to_avt() {
+        let primary = serde_json::json!({
+            "userId": "1000001",
+            "displayName": "Ngoc",
+            "avatar": "https://s160-26-ava-talk.zadn.vn/sample.jpg",
+            "avt": "https://s160-26-ava-talk.zadn.vn/fallback.jpg"
+        });
+        let p1: ProfileMeWireData = serde_json::from_value(primary).unwrap();
+        assert_eq!(p1.uid().as_deref(), Some("1000001"));
+        assert_eq!(p1.display_name(), "Ngoc");
+        assert_eq!(p1.avatar(), "https://s160-26-ava-talk.zadn.vn/sample.jpg");
+
+        let fallback = serde_json::json!({
+            "uid": 1000002,
+            "zaloName": "Zalo User",
+            "avt": "https://s160-26-ava-talk.zadn.vn/fallback.jpg"
+        });
+        let p2: ProfileMeWireData = serde_json::from_value(fallback).unwrap();
+        assert_eq!(p2.uid().as_deref(), Some("1000002"));
+        assert_eq!(p2.display_name(), "Zalo User");
+        assert_eq!(p2.avatar(), "https://s160-26-ava-talk.zadn.vn/fallback.jpg");
+    }
+}

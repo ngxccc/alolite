@@ -68,6 +68,8 @@ pub struct QrScannedUserWireData {
     pub display_name_snake: Option<Value>,
     #[serde(rename = "displayName")]
     pub display_name_camel: Option<Value>,
+    #[serde(rename = "avatarUrl")]
+    pub avatar_url_camel: Option<Value>,
     #[serde(rename = "avatar")]
     pub avatar_url: Option<Value>,
     #[serde(rename = "avatar_url")]
@@ -91,18 +93,18 @@ impl QrScannedUserWireData {
             .to_string()
     }
 
-    /// Avatar URL (`avatar` > `avatar_url` > `thumb` > `avt`); empty values are dropped.
+    /// Avatar URL (`avatar` > `avatarUrl` > `avatar_url` > `thumb` > `avt`), normalized for WebView rendering.
     pub fn avatar(&self) -> Option<String> {
         [
             &self.avatar_url,
+            &self.avatar_url_camel,
             &self.avatar_url_snake,
             &self.thumb,
             &self.avt,
         ]
         .into_iter()
         .find_map(|v| v.as_ref().and_then(Value::as_str))
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
+        .and_then(normalize_qr_avatar)
     }
 
     /// Companion linking proof material, if the payload carries any.
@@ -112,6 +114,37 @@ impl QrScannedUserWireData {
             .map(QrLinkDataWireData::from_value)
             .unwrap_or_default()
     }
+}
+
+/// Normalize a QR-scanned avatar payload (`https://` upgrade, `.jxl` -> `.jpg`, data-URL base64 fallback).
+pub fn normalize_qr_avatar(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.ends_with("/default") {
+        return None;
+    }
+    if trimmed.starts_with("data:image/") {
+        return Some(trimmed.to_string());
+    }
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        let upgraded = if let Some(rest) = trimmed.strip_prefix("http://") {
+            format!("https://{rest}")
+        } else {
+            trimmed.to_string()
+        };
+        return Some(crate::protocol::messaging::attachments::jxl_to_jpg_url(
+            &upgraded,
+        ));
+    }
+    if trimmed.starts_with("/9j/") {
+        return Some(format!("data:image/jpeg;base64,{trimmed}"));
+    }
+    if trimmed.starts_with("iVBOR") {
+        return Some(format!("data:image/png;base64,{trimmed}"));
+    }
+    if trimmed.starts_with("UklGR") {
+        return Some(format!("data:image/webp;base64,{trimmed}"));
+    }
+    None
 }
 
 /// Long-poll the scan endpoint until the phone reports the scan.

@@ -1,13 +1,5 @@
 import { useState, type SyntheticEvent } from "react";
-import {
-  AlertCircle,
-  KeyRound,
-  Loader2,
-  QrCode,
-  RefreshCw,
-  Smartphone,
-  UserCheck,
-} from "lucide-react";
+import { AlertCircle, KeyRound, Loader2, QrCode, RefreshCw, Smartphone } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/shared/ui/alert";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { Badge } from "@/shared/ui/badge";
@@ -164,17 +156,13 @@ export function LoginView() {
                 {qrScannedName ? (
                   <div className="flex animate-in flex-col items-center justify-center gap-2.5 p-2 text-center duration-200 zoom-in-95 fade-in">
                     <div className="relative">
-                      {qrScannedAvatar ? (
-                        <img
-                          src={qrScannedAvatar}
-                          alt={qrScannedName}
-                          className="h-16 w-16 animate-pulse rounded-full border-2 border-white object-cover shadow-md ring-4 ring-online/30"
-                        />
-                      ) : (
-                        <div className="flex h-16 w-16 animate-pulse items-center justify-center rounded-full bg-primary/10 text-primary ring-4 ring-online/30">
-                          <UserCheck className="h-8 w-8" />
-                        </div>
-                      )}
+                      <UserAvatar
+                        id="qr-scanned"
+                        name={qrScannedName}
+                        avatarUrl={qrScannedAvatar}
+                        size={64}
+                        className="animate-pulse border-2 border-white shadow-md ring-4 ring-online/30"
+                      />
                       <span className="absolute right-0 bottom-0 flex h-4 w-4 items-center justify-center rounded-full bg-online text-white shadow-xs">
                         <span className="h-2 w-2 rounded-full bg-white" />
                       </span>

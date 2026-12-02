@@ -30,6 +30,33 @@ describe("Domain Stores Architecture", () => {
     expect(loggedOutState.uin).toBe("");
   });
 
+  it("useAuthStore setLoggedIn preserves same-account avatar when null arrives and clears on account switch", () => {
+    const auth = useAuthStore.getState();
+    auth.setLoggedIn({
+      uin: "12345678",
+      displayName: "Nguyễn Văn A",
+      avatar: "https://s160-26-ava-talk.zadn.vn/sample.jpg",
+    });
+
+    useAuthStore.getState().setLoggedIn({
+      uin: "12345678",
+      displayName: "",
+      avatar: null,
+    });
+    expect(useAuthStore.getState().avatar).toBe("https://s160-26-ava-talk.zadn.vn/sample.jpg");
+    expect(useAuthStore.getState().displayName).toBe("Nguyễn Văn A");
+
+    useAuthStore.getState().setLoggedIn({
+      uin: "99999999",
+      displayName: "Tài khoản khác",
+      avatar: null,
+    });
+    expect(useAuthStore.getState().avatar).toBeNull();
+    expect(useAuthStore.getState().displayName).toBe("Tài khoản khác");
+
+    useAuthStore.getState().setLoggedOut();
+  });
+
   it("useUIStore toggles modals and toast", () => {
     const ui = useUIStore.getState();
 

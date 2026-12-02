@@ -132,6 +132,13 @@ export function extractFirstUrl(text: string): string | null {
 export function jxlToJpgUrl(url: string): string {
   return url.replace("/jxl/", "/jpg/").replace(/\.jxl(\?|$)/i, ".jpg$1");
 }
+
+export function normalizeAvatarUrl(url: string): string {
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.endsWith("/default")) return "";
+  if (trimmed.startsWith("data:") || trimmed.startsWith("blob:")) return trimmed;
+  return jxlToJpgUrl(trimmed.replace(/^http:\/\//i, "https://"));
+}
 export function avatarColor(name: string): string {
   const palette = ["#2563EB", "#059669", "#D97706", "#7C3AED", "#DB2777", "#0891B2", "#DC2626"];
   let hash = 0;

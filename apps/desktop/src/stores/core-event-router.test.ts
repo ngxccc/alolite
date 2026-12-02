@@ -5,7 +5,7 @@ import type {
   CoreBootstrapSnapshot,
   Thread,
 } from "@/shared/types/ipc.generated";
-import { matchesVnQuery } from "@/shared/utils/text";
+import { matchesVnQuery, normalizeAvatarUrl } from "@/shared/utils/text";
 import { uniqueReferenceIndex } from "@/features/chat/utils/messages";
 import {
   bootstrapStores,
@@ -455,5 +455,16 @@ describe("coreEventRouter + feature domain invariants", () => {
     expect(useCallStore.getState().voiceCallReason).toBe(
       "Gọi thoại hiện chưa hỗ trợ trên nền tảng này.",
     );
+  });
+
+  it("normalizes QR and profile avatar URLs cleanly", () => {
+    expect(normalizeAvatarUrl("http://s120-ava-talk.zadn.vn/jxl/avatar.jxl?jxlstatus=1")).toBe(
+      "https://s120-ava-talk.zadn.vn/jpg/avatar.jpg?jxlstatus=1",
+    );
+    expect(normalizeAvatarUrl("data:image/png;base64,iVBORw0KGgo=")).toBe(
+      "data:image/png;base64,iVBORw0KGgo=",
+    );
+    expect(normalizeAvatarUrl("https://s120-ava-talk.zadn.vn/default")).toBe("");
+    expect(normalizeAvatarUrl("   ")).toBe("");
   });
 });

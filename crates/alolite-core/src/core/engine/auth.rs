@@ -2,6 +2,7 @@
 //! logout, and multi-account switching.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::merge_thread_headers;
 use super::CoreEngine;
@@ -20,6 +21,50 @@ use crate::services::account_manager::{
     switch_to_account, AccountProfile,
 };
 use crate::storage::MessageStore;
+
+async fn fetch_avatar_data_url(s: &Session, url: &str) -> Option<String> {
+    use base64::Engine;
+
+    if url.starts_with("data:image/") {
+        return Some(url.to_string());
+    }
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return None;
+    }
+    let resp = tokio::time::timeout(Duration::from_millis(2500), s.http.get(url).send())
+        .await
+        .ok()?
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mime = if content_type.contains("image/png") {
+        "image/png"
+    } else if content_type.contains("image/webp") {
+        "image/webp"
+    } else if content_type.contains("image/gif") {
+        "image/gif"
+    } else {
+        "image/jpeg"
+    };
+    let bytes = tokio::time::timeout(Duration::from_millis(2500), resp.bytes())
+        .await
+        .ok()?
+        .ok()?;
+    if bytes.is_empty() || bytes.len() > 512 * 1024 {
+        return None;
+    }
+    Some(format!(
+        "data:{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&bytes)
+    ))
+}
 
 impl CoreEngine {
     pub(super) async fn handle_expired_session(self: &Arc<Self>, message: &str) {
@@ -89,9 +134,16 @@ impl CoreEngine {
                         }
                         return;
                     };
+                    let scanned_avatar_url = scanned.avatar.clone();
+                    let scanned_avatar_display = match scanned_avatar_url.as_deref() {
+                        Some(u) => fetch_avatar_data_url(&s_snap, u)
+                            .await
+                            .or_else(|| Some(u.to_string())),
+                        None => None,
+                    };
                     engine.emit(CoreEvent::QrScanned {
                         name: scanned.display_name,
-                        avatar: scanned.avatar,
+                        avatar: scanned_avatar_display,
                     });
 
                     match qr::confirm(&s_snap, &q).await {
@@ -101,6 +153,13 @@ impl CoreEngine {
                             let _ = s.save_to_file("session.json");
                             let _ = login::fetch_and_apply_login_info(&mut s).await;
                             let _ = s.sync_profile_me().await;
+                            if let (Some(li), Some(url)) =
+                                (&mut s.login, scanned_avatar_url.as_deref())
+                            {
+                                if li.avatar.is_empty() && url.starts_with("https://") {
+                                    li.avatar = url.to_string();
+                                }
+                            }
                             let _ = s.save_to_file("session.json");
                             let _ = s.save_device_identity("device.json");
                             let s_clone = s.clone();
@@ -170,6 +229,7 @@ impl CoreEngine {
         {
             Ok(login::LoginPasswordOutcome::Success(_)) => {
                 let _ = login::fetch_and_apply_login_info(&mut s).await;
+                let _ = s.sync_profile_me().await;
                 let _ = s.save_to_file("session.json");
                 let _ = s.save_device_identity("device.json");
                 let s_clone = s.clone();

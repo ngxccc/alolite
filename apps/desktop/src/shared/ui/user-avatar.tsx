@@ -1,7 +1,7 @@
 import { Users } from "lucide-react";
 import { Avatar, AvatarBadge, AvatarFallback, AvatarImage } from "@/shared/ui/avatar";
 import { cn } from "cn";
-import { avatarColor, initialsOf, jxlToJpgUrl } from "@/shared/utils/text";
+import { avatarColor, initialsOf, normalizeAvatarUrl } from "@/shared/utils/text";
 
 interface UserAvatarProps {
   id: string;
@@ -25,7 +25,7 @@ export function UserAvatar({
   className,
 }: UserAvatarProps) {
   const cachedDataUrl = mediaCache?.[`ava_${id}`];
-  const src = cachedDataUrl || (avatarUrl ? jxlToJpgUrl(avatarUrl) : "");
+  const src = cachedDataUrl || (avatarUrl ? normalizeAvatarUrl(avatarUrl) : "");
 
   return (
     <Avatar

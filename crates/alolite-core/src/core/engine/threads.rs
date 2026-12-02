@@ -29,6 +29,24 @@ use crate::protocol::sync::{
 };
 use crate::storage::MessageStore;
 
+pub(super) fn apply_synced_profile(
+    session: &mut Session,
+    uid: &str,
+    name: &str,
+    avatar: Option<&str>,
+) -> Option<String> {
+    let clean_avatar = avatar.map(str::trim).filter(|a| !a.is_empty());
+    let li = session.login.as_mut()?;
+    li.uin = uid.to_string();
+    if !name.is_empty() {
+        li.display_name = name.to_string();
+    }
+    if let Some(ava) = clean_avatar {
+        li.avatar = ava.to_string();
+    }
+    (!li.avatar.is_empty()).then(|| li.avatar.clone())
+}
+
 async fn compose_sync_thread(
     s: &Session,
     sync_state: &SyncState,
@@ -136,21 +154,19 @@ impl CoreEngine {
             }
         }
         if let Some((uid, name)) = s.sync_profile_me().await {
-            {
-                let mut sl = self.session.lock().await;
-                if let Some(li) = &mut sl.login {
-                    li.uin = uid.clone();
-                    if !name.is_empty() {
-                        li.display_name = name.clone();
-                    }
-                }
-                let _ = sl.save_to_file("session.json");
-            }
-            let u_ava = s
+            let synced_avatar = s
                 .login
                 .as_ref()
                 .map(|l| l.avatar.clone())
                 .filter(|a| !a.is_empty());
+            let u_ava = {
+                let mut sl = self.session.lock().await;
+                let resolved_ava =
+                    apply_synced_profile(&mut sl, &uid, &name, synced_avatar.as_deref());
+                let _ = sl.save_to_file("session.json");
+                resolved_ava
+            };
+            let _ = crate::services::account_manager::save_current_account_snapshot(&uid);
             self.emit(CoreEvent::LoginSuccess {
                 name,
                 uin: uid,
@@ -562,5 +578,51 @@ impl CoreEngine {
 
     pub fn cancel_phone_sync(&self) {
         self.sync_state.phone_cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::session::LoginInfo;
+
+    #[test]
+    fn apply_synced_profile_updates_and_preserves_login_avatar() {
+        let mut s = Session::new(false, false, false).unwrap();
+        s.login = Some(LoginInfo {
+            uin: "100".into(),
+            display_name: "Old Name".into(),
+            avatar: String::new(),
+            ..Default::default()
+        });
+
+        let updated = apply_synced_profile(
+            &mut s,
+            "100",
+            "New Name",
+            Some("https://s160-26-ava-talk.zadn.vn/sample.jpg"),
+        );
+        assert_eq!(
+            updated.as_deref(),
+            Some("https://s160-26-ava-talk.zadn.vn/sample.jpg")
+        );
+        assert_eq!(
+            s.login.as_ref().map(|l| l.avatar.as_str()),
+            Some("https://s160-26-ava-talk.zadn.vn/sample.jpg")
+        );
+        assert_eq!(
+            s.login.as_ref().map(|l| l.display_name.as_str()),
+            Some("New Name")
+        );
+
+        let preserved = apply_synced_profile(&mut s, "100", "", None);
+        assert_eq!(
+            preserved.as_deref(),
+            Some("https://s160-26-ava-talk.zadn.vn/sample.jpg")
+        );
+        assert_eq!(
+            s.login.as_ref().map(|l| l.avatar.as_str()),
+            Some("https://s160-26-ava-talk.zadn.vn/sample.jpg")
+        );
     }
 }

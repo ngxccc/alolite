@@ -92,7 +92,7 @@ impl CoreEngine {
         settings.apply_privacy_blockers();
         self.apply_call_audio_settings(&settings);
 
-        let (logged_in, uin, display_name, avatar, send2me_id) = {
+        let (logged_in, uin, mut display_name, mut avatar, send2me_id) = {
             let s = self.session.lock().await;
             // Authenticated endpoints need the cookie plus the AES key; a snapshot holding
             // only `login` cannot work, so it must not unlock the chat UI.
@@ -111,6 +111,32 @@ impl CoreEngine {
                 .unwrap_or_default();
             (logged_in, uin, display_name, avatar, send2me_id)
         };
+        if logged_in && avatar.is_none() {
+            let mut s_probe = self.session.lock().await.clone();
+            if let Some((uid, name)) = s_probe.sync_profile_me().await {
+                let synced_avatar = s_probe
+                    .login
+                    .as_ref()
+                    .map(|l| l.avatar.clone())
+                    .filter(|a| !a.is_empty());
+                if let Some(ava) = synced_avatar.as_deref() {
+                    let updated_ava = {
+                        let mut sl = self.session.lock().await;
+                        let out =
+                            super::threads::apply_synced_profile(&mut sl, &uid, &name, Some(ava));
+                        let _ = sl.save_to_file("session.json");
+                        out
+                    };
+                    let _ = crate::services::account_manager::save_current_account_snapshot(&uid);
+                    if updated_ava.is_some() {
+                        avatar = updated_ava;
+                    }
+                    if display_name.is_empty() && !name.is_empty() {
+                        display_name = name;
+                    }
+                }
+            }
+        }
 
         let mut threads = if preloaded_threads.is_empty() && logged_in {
             self.list_threads(MessageStore::PRELOAD_MSGS).await
