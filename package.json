@@ -13,12 +13,14 @@
     "test:scripts": "bun test scripts/",
     "lint:scripts": "./node_modules/.bin/oxlint scripts/",
     "check:arch": "bun scripts/check-architecture.ts",
-    "format": "bun run format:md && bun run format:scripts",
-    "format:check": "bun run format:md:check && bun run format:scripts:check",
+    "format": "bun run format:md && bun run format:scripts && bun run format:config",
+    "format:check": "bun run format:md:check && bun run format:scripts:check && bun run format:config:check",
     "format:md": "./node_modules/.bin/oxfmt --config .oxfmtrc.json '**/*.md'",
     "format:md:check": "./node_modules/.bin/oxfmt --config .oxfmtrc.json --check '**/*.md'",
     "format:scripts": "./node_modules/.bin/oxfmt --config .oxfmtrc.json scripts/",
     "format:scripts:check": "./node_modules/.bin/oxfmt --config .oxfmtrc.json --check scripts/",
+    "format:config": "./node_modules/.bin/oxfmt --config .oxfmtrc.json --no-error-on-unmatched-pattern '**/*.json' '**/*.toml' '**/*.yml' '**/*.yaml'",
+    "format:config:check": "./node_modules/.bin/oxfmt --config .oxfmtrc.json --check --no-error-on-unmatched-pattern '**/*.json' '**/*.toml' '**/*.yml' '**/*.yaml'",
     "prepare": "bun scripts/setup-git-hooks.ts"
   },
   "devDependencies": {

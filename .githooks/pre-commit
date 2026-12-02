@@ -24,7 +24,7 @@ if [ -n "$RS_FILES" ]; then
 fi
 
 # 3. Check Desktop UI formatting if any frontend file is staged
-UI_FILES=$(echo "$STAGED_FILES" | grep -E '^apps/desktop/.*\.(ts|tsx|js|jsx|css|json|md)$' || true)
+UI_FILES=$(echo "$STAGED_FILES" | grep -E '^apps/desktop/.*\.(ts|tsx|js|jsx|css|html|json|md|toml|yml|yaml)$' || true)
 if [ -n "$UI_FILES" ]; then
   echo "🔍 [pre-commit] Checking Desktop UI code format (oxfmt)..."
   if command -v bun >/dev/null 2>&1; then
@@ -40,15 +40,15 @@ if [ -n "$UI_FILES" ]; then
   fi
 fi
 
-# 4. Check Markdown & scripts formatting if any .md or scripts/ file is staged
-MD_OR_SCRIPT_FILES=$(echo "$STAGED_FILES" | grep -E '(\.md$|^scripts/.*\.(ts|js|json)$)' || true)
-if [ -n "$MD_OR_SCRIPT_FILES" ]; then
-  echo "🔍 [pre-commit] Checking Markdown & scripts format (oxfmt)..."
+# 4. Check Markdown, scripts & config formatting if any non-desktop .md/.json/.toml/.yml/.yaml or scripts/ file is staged
+ROOT_FMT_FILES=$(echo "$STAGED_FILES" | grep -v '^apps/desktop/' | grep -E '(\.(md|json|toml|yml|yaml)$|^scripts/.*\.(ts|js|mjs|cjs)$)' || true)
+if [ -n "$ROOT_FMT_FILES" ]; then
+  echo "🔍 [pre-commit] Checking Markdown, scripts & config format (oxfmt)..."
   if [ -x "./node_modules/.bin/oxfmt" ] && [ -f ".oxfmtrc.json" ]; then
-    # shellcheck disable=SC2086
-    if ! ./node_modules/.bin/oxfmt --config .oxfmtrc.json --check --no-error-on-unmatched-pattern $MD_OR_SCRIPT_FILES >/dev/null 2>&1; then
+    mapfile -t ROOT_FMT_ARRAY <<< "$ROOT_FMT_FILES"
+    if ! ./node_modules/.bin/oxfmt --config .oxfmtrc.json --check --no-error-on-unmatched-pattern "${ROOT_FMT_ARRAY[@]}" >/dev/null 2>&1; then
       echo ""
-      echo "❌ [pre-commit] Markdown or scripts formatting check failed!"
+      echo "❌ [pre-commit] Markdown, scripts, or config formatting check failed!"
       echo "   Please run:"
       echo "     make fmt"
       echo "   and re-stage your changes before committing."
