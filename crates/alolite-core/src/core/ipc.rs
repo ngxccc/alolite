@@ -71,6 +71,8 @@ pub struct CoreBootstrapSnapshot {
     pub phone_sync_running: bool,
     pub inline_video_supported: bool,
     pub inline_video_reason: Option<String>,
+    pub voice_call_supported: bool,
+    pub voice_call_reason: Option<String>,
 }
 
 fn encode_png_asset(bytes: &[u8]) -> String {

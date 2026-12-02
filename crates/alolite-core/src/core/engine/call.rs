@@ -615,12 +615,26 @@ fn snapshot_from_state(g: &CallManagerState, end_reason: Option<CallEndReason>) 
 }
 
 impl CallManager {
+    fn ensure_voice_call_supported(&self) -> Result<()> {
+        if self.audio_mode == CallAudioMode::System
+            && !crate::services::call_media::is_voice_call_supported()
+        {
+            let (_, reason) = crate::services::call_media::voice_call_capability();
+            anyhow::bail!(
+                "{}",
+                reason.unwrap_or_else(|| "Gọi thoại hiện chưa hỗ trợ trên nền tảng này.".into())
+            );
+        }
+        Ok(())
+    }
+
     pub async fn start_call(
         self: &Arc<Self>,
         peer_id: String,
         peer_name: Option<String>,
         peer_avatar: Option<String>,
     ) -> Result<()> {
+        self.ensure_voice_call_supported()?;
         {
             let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if g.session.state() != CallState::Idle {
@@ -696,6 +710,9 @@ impl CallManager {
     }
 
     pub async fn answer_call(self: &Arc<Self>, accept: bool) -> Result<()> {
+        if accept {
+            self.ensure_voice_call_supported()?;
+        }
         let effects = {
             let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let Some(cid) = g.session.call_id() else {
@@ -821,6 +838,7 @@ impl CallManager {
         auto_mic: bool,
         mic_pct: u8,
     ) -> Result<()> {
+        self.ensure_voice_call_supported()?;
         self.stop_mic_test();
         let norm_mic = normalize_device_id(mic_id.as_deref()).map(ToString::to_string);
         {
@@ -2750,5 +2768,45 @@ mod tests {
             .unwrap()
             .iter()
             .any(|ev| matches!(ev, CoreEvent::CallHistoryRecorded { .. })));
+    }
+
+    #[tokio::test]
+    async fn voice_call_capability_guard_allows_null_mode_and_gates_system_mode() {
+        let signaling = Arc::new(FakeCallSignalingTransport::default());
+        let sink = Arc::new(RecordingCallSink(StdMutex::new(Vec::new())));
+
+        let null_mgr = Arc::new(CallManager::with_wiring(
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+            Duration::from_millis(50),
+            CallAudioMode::Null,
+            Arc::clone(&signaling) as Arc<dyn CallSignalingTransport>,
+            None,
+            Arc::clone(&sink) as Arc<dyn CoreEventSink>,
+        ));
+        assert!(null_mgr.ensure_voice_call_supported().is_ok());
+        assert!(null_mgr.start_mic_test(None, true, 100).is_ok());
+
+        let sys_mgr = Arc::new(CallManager::with_wiring(
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+            Duration::from_millis(50),
+            CallAudioMode::System,
+            Arc::clone(&signaling) as Arc<dyn CallSignalingTransport>,
+            None,
+            Arc::clone(&sink) as Arc<dyn CoreEventSink>,
+        ));
+        let supported = crate::services::call_media::is_voice_call_supported();
+        assert_eq!(sys_mgr.ensure_voice_call_supported().is_ok(), supported);
+        if !supported {
+            assert!(sys_mgr
+                .start_call("peer-gated".into(), None, None)
+                .await
+                .is_err());
+            assert!(sys_mgr.start_mic_test(None, true, 100).is_err());
+            // Rejecting an incoming call remains allowed even without native audio.
+            assert!(sys_mgr.answer_call(false).await.is_err());
+            assert!(signaling.requested.lock().unwrap().is_empty());
+        }
     }
 }

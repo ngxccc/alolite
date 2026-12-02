@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use super::FRAME_SAMPLES;
-#[cfg(all(feature = "call", target_os = "linux"))]
+#[cfg(alolite_call_native)]
 use super::{CHANNELS, PLAYBACK_TLENGTH_BYTES, SAMPLE_RATE_HZ};
 
 /// Direction/kind of an audio device.
@@ -60,7 +60,7 @@ pub fn normalize_device_id(id: Option<&str>) -> Option<&str> {
 /// falling back to [`NullAudioBackend::list_devices`] if the daemon is unreachable or
 /// on headless/non-`call` builds.
 pub fn list_audio_devices() -> AudioDeviceList {
-    #[cfg(all(feature = "call", target_os = "linux"))]
+    #[cfg(alolite_call_native)]
     {
         if let Ok(list) = PulseAudioBackend::list_devices() {
             if !list.inputs.is_empty() || !list.outputs.is_empty() {
@@ -227,7 +227,7 @@ fn device_id_hint(id: &str) -> Option<String> {
     None
 }
 
-#[cfg(all(feature = "call", target_os = "linux"))]
+#[cfg(alolite_call_native)]
 mod pulse {
     use super::*;
     use std::ffi::{CStr, CString};
@@ -959,7 +959,7 @@ mod pulse {
     }
 }
 
-#[cfg(all(feature = "call", target_os = "linux"))]
+#[cfg(alolite_call_native)]
 pub use pulse::{PulseAudioBackend, PulseCapture, PulsePlayback};
 
 #[cfg(test)]
@@ -993,7 +993,7 @@ mod tests {
         assert!(backend.write_frame(&short).is_err());
     }
 
-    #[cfg(all(feature = "call", target_os = "linux"))]
+    #[cfg(alolite_call_native)]
     #[test]
     fn pulse_playback_attr_uses_hardware_clock_tlength_1920() {
         let attr = PulseAudioBackend::playback_buffer_attr();

@@ -906,7 +906,7 @@ fn neteq_drops_replayed_late_rtp_packets_after_playout() {
     assert_eq!(neteq.queued_packets(), 0);
 }
 
-#[cfg(feature = "call")]
+#[cfg(alolite_call_native)]
 #[test]
 fn libopus_60ms_multiframe_roundtrip_through_neteq() {
     use alolite_core::services::call_media::{

@@ -1,12 +1,15 @@
 //! Build script for `alolite-core`.
 //!
-//! When the `call` Cargo feature is enabled, links system `opus` and (on Linux)
-//! `libpulse-simple` via `pkg-config`.
+//! When the `call` Cargo feature is enabled on Linux, emits `alolite_call_native`
+//! and links system `opus`, `libpulse-simple`, and optional `webrtc-audio-processing-1`.
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(alolite_call_native)");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_CALL");
 
-    if std::env::var_os("CARGO_FEATURE_CALL").is_some() {
+    let is_linux = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux");
+    if std::env::var_os("CARGO_FEATURE_CALL").is_some() && is_linux {
+        println!("cargo:rustc-cfg=alolite_call_native");
         #[cfg(feature = "call")]
         link_call_media_libs();
     }

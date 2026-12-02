@@ -1,11 +1,11 @@
 //! Feature-gated ZRTC call media pipeline (`NetEq` jitter buffer, Opus codec, and audio I/O).
 //!
-//! System `libopus` and Linux `libpulse-simple` bindings are compiled only when the
-//! `call` Cargo feature is enabled (`docs/adr/0008-pure-rust-zrtc-audio-call-engine.md`).
-//! Default builds provide [`NullAudioBackend`] and [`NullOpusCodec`] so headless and
-//! non-call builds stay green without native audio headers.
+//! System `libopus`, `libpulse-simple`, and optional WebRTC APM bindings are compiled only when
+//! `alolite_call_native` is enabled (`call` feature on Linux, `docs/adr/0008-pure-rust-zrtc-audio-call-engine.md`).
+//! Non-native targets and default builds provide [`NullAudioBackend`] and [`NullOpusDecoder`]/[`NullOpusEncoder`]
+//! so headless, Windows MVP, and non-`call` builds stay green without native audio headers.
 
-#[cfg(feature = "call")]
+#[cfg(alolite_call_native)]
 pub mod apm;
 pub mod audio_backend;
 pub mod engine;
@@ -29,16 +29,33 @@ pub const MAX_OPUS_FRAME_SAMPLES: usize = 1_920;
 /// PulseAudio playback `tlength` in bytes (`60 ms` = 3 frames of 320 `i16` samples = 1920 bytes).
 pub const PLAYBACK_TLENGTH_BYTES: u32 = 1_920;
 
-#[cfg(feature = "call")]
+/// Whether native audio capture/playback and Opus encoding are compiled for this target.
+pub const fn is_voice_call_supported() -> bool {
+    cfg!(alolite_call_native)
+}
+
+/// Host voice-call capability flag and user-facing Vietnamese reason when unavailable.
+pub fn voice_call_capability() -> (bool, Option<String>) {
+    if is_voice_call_supported() {
+        (true, None)
+    } else {
+        (
+            false,
+            Some("Gọi thoại hiện chưa hỗ trợ trên nền tảng này.".to_string()),
+        )
+    }
+}
+
+#[cfg(alolite_call_native)]
 pub use apm::Apm;
 pub use audio_backend::{
     list_audio_devices, normalize_device_id, AudioBackend, AudioDeviceInfo, AudioDeviceKind,
     AudioDeviceList, NullAudioBackend,
 };
-#[cfg(all(feature = "call", target_os = "linux"))]
+#[cfg(alolite_call_native)]
 pub use audio_backend::{PulseAudioBackend, PulseCapture, PulsePlayback};
 pub use leveler::{AudioLeveler, LevelerConfig};
 pub use neteq::{NetEq, NetEqConfig, PopOutcome};
-#[cfg(feature = "call")]
+#[cfg(alolite_call_native)]
 pub use opus_codec::{LibOpusDecoder, LibOpusEncoder};
 pub use opus_codec::{NullOpusDecoder, NullOpusEncoder, OpusDecoderBackend, OpusEncoderBackend};

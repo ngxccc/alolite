@@ -380,7 +380,7 @@ pub fn parse_github_release_value(
     // Legacy single-asset `latest.json` fallback when `assets` array is absent
     if best_url.is_none() && !release.has_assets_key() {
         let fallback_name = match target_os {
-            "windows" => format!("alolite-{latest_ver}-portable-windows-x86_64.exe"),
+            "windows" => format!("alolite-{latest_ver}-setup-windows-x86_64.exe"),
             "macos" => match target_arch {
                 "aarch64" => format!("alolite-{latest_ver}-macos-arm64.dmg"),
                 "x86_64" => format!("alolite-{latest_ver}-macos-x86_64.dmg"),

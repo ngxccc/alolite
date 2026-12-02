@@ -179,6 +179,8 @@ impl CoreEngine {
             tokio::task::spawn_blocking(detect_inline_video_support)
                 .await
                 .unwrap_or((true, None));
+        let (voice_call_supported, voice_call_reason) =
+            crate::services::call_media::voice_call_capability();
 
         CoreBootstrapSnapshot {
             app_version: env!("CARGO_PKG_VERSION"),
@@ -199,6 +201,8 @@ impl CoreEngine {
             phone_sync_running: self.sync_state.phone_running.load(Ordering::Relaxed),
             inline_video_supported,
             inline_video_reason,
+            voice_call_supported,
+            voice_call_reason,
         }
     }
 
@@ -239,27 +243,11 @@ impl CoreEngine {
         Ok(dto)
     }
 
-    /// Scan common Linux/Wine/Flatpak Zalo directories and import the first existing store.
+    /// Scan common OS-specific Zalo directories and import the first existing store.
     pub async fn auto_detect_and_import_history(
         &self,
     ) -> std::result::Result<ImportSummaryDto, String> {
-        let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-        let home_p = PathBuf::from(home);
-        let candidates = [
-            home_p.join(".local/share/zalo"),
-            home_p.join(".local/share/Zalo"),
-            home_p.join(".config/zalo"),
-            home_p.join(".config/Zalo"),
-            home_p.join(".var/app/com.vng.zalo/data/zalo"),
-            home_p.join(".var/app/com.vng.zalo/config/zalo"),
-            home_p
-                .join(".wine/drive_c/users")
-                .join(std::env::var("USER").unwrap_or_default())
-                .join("AppData/Roaming/Zalo"),
-            home_p.join("zalo_history.db"),
-            home_p.join("threads_cache.json"),
-        ];
-        for cand in candidates {
+        for cand in zalo_history_candidates() {
             if cand.exists() {
                 return self.import_history_from_path(cand).await;
             }
@@ -281,5 +269,45 @@ impl CoreEngine {
                 param_cipher_key_len: crate::param_cipher::PARAM_CIPHER_KEY.len(),
             },
         }
+    }
+}
+
+fn zalo_history_candidates() -> Vec<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        let mut out = Vec::new();
+        if let Some(app_data) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
+            let p = PathBuf::from(app_data);
+            out.push(p.join("ZaloData"));
+            out.push(p.join("Zalo"));
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            out.push(PathBuf::from(local).join("ZaloPC"));
+        }
+        if let Some(profile) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
+            let p = PathBuf::from(profile);
+            out.push(p.join("zalo_history.db"));
+            out.push(p.join("threads_cache.json"));
+        }
+        out
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+        let home_p = PathBuf::from(home);
+        vec![
+            home_p.join(".local/share/zalo"),
+            home_p.join(".local/share/Zalo"),
+            home_p.join(".config/zalo"),
+            home_p.join(".config/Zalo"),
+            home_p.join(".var/app/com.vng.zalo/data/zalo"),
+            home_p.join(".var/app/com.vng.zalo/config/zalo"),
+            home_p
+                .join(".wine/drive_c/users")
+                .join(std::env::var("USER").unwrap_or_default())
+                .join("AppData/Roaming/Zalo"),
+            home_p.join("zalo_history.db"),
+            home_p.join("threads_cache.json"),
+        ]
     }
 }

@@ -439,7 +439,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "call")]
+    #[cfg(alolite_call_native)]
     #[test]
     fn neteq_with_libopus_handles_60ms_carry_and_single_packet_fec() {
         use super::super::opus_codec::{LibOpusDecoder, LibOpusEncoder, OpusEncoderBackend};

@@ -6,17 +6,65 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 
+/// Target operating system used for deterministic storage path resolution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetPlatform {
+    /// Linux / XDG desktop environment.
+    Linux,
+    /// macOS desktop / `.app` bundle environment.
+    MacOs,
+    /// Windows desktop environment.
+    Windows,
+}
+
+/// Pure path and environment inputs for [`resolve`].
+#[derive(Debug, Clone, Copy)]
+pub struct StorageEnv<'a> {
+    /// Operating system path conventions to apply.
+    pub platform: TargetPlatform,
+    /// Current working directory fallback for portable/unbundled launches.
+    pub cwd: &'a Path,
+    /// Path to the running executable.
+    pub executable: &'a Path,
+    /// Unix `HOME` directory when present.
+    pub home: Option<&'a Path>,
+    /// Linux `XDG_DATA_HOME` directory when present.
+    pub xdg_data_home: Option<&'a Path>,
+    /// Windows `LOCALAPPDATA` directory when present.
+    pub local_app_data: Option<&'a Path>,
+    /// Windows `APPDATA` directory fallback when `LOCALAPPDATA` is unset.
+    pub app_data: Option<&'a Path>,
+}
+
+fn non_empty_path(path: Option<&Path>) -> Option<&Path> {
+    path.filter(|p| !p.as_os_str().is_empty())
+}
+
+fn is_absolute_for_platform(path: &Path, platform: TargetPlatform) -> bool {
+    if path.is_absolute() {
+        return true;
+    }
+    let Some(raw) = path.to_str() else {
+        return false;
+    };
+    match platform {
+        TargetPlatform::Linux | TargetPlatform::MacOs => raw.starts_with('/'),
+        TargetPlatform::Windows => {
+            let bytes = raw.as_bytes();
+            raw.starts_with(r"\\")
+                || (bytes.len() >= 3
+                    && bytes[0].is_ascii_alphabetic()
+                    && bytes[1] == b':'
+                    && (bytes[2] == b'\\' || bytes[2] == b'/'))
+        }
+    }
+}
+
 /// Resolve paths without changing process state, including in parallel tests.
 ///
 /// # Errors
 /// Returns an error for invalid storage options or a missing/relative bundle HOME.
-pub fn resolve(
-    args: &[String],
-    cwd: &Path,
-    executable: &Path,
-    home: Option<&Path>,
-    macos: bool,
-) -> Result<(PathBuf, bool)> {
+pub fn resolve(args: &[String], env: &StorageEnv<'_>) -> Result<(PathBuf, bool)> {
     let mut explicit = None;
     let mut profile_name = None;
     let mut i = 0;
@@ -69,38 +117,50 @@ pub fn resolve(
     }
     if let Some(path) = explicit {
         return Ok((
-            if path.is_absolute() || path.to_str().is_some_and(|s| s.starts_with('/')) {
+            if is_absolute_for_platform(&path, env.platform) {
                 path
             } else {
-                cwd.join(path)
+                env.cwd.join(path)
             },
             true,
         ));
     }
-    let bundled = executable
+    let bundled = env
+        .executable
         .parent()
         .filter(|p| p.file_name().is_some_and(|n| n == "MacOS"))
         .and_then(Path::parent)
         .filter(|p| p.file_name().is_some_and(|n| n == "Contents"))
         .and_then(Path::parent)
         .is_some_and(|p| p.extension().is_some_and(|e| e == "app"));
-    let (base, is_private) = if macos && bundled {
-        let home = home.context("Cần HOME để xác định Application Support")?;
-        if !home.is_absolute() && !home.to_str().is_some_and(|s| s.starts_with('/')) {
-            bail!("HOME phải là đường dẫn tuyệt đối");
+    let (base, is_private) = match env.platform {
+        TargetPlatform::Windows => {
+            if let Some(dir) =
+                non_empty_path(env.local_app_data).or_else(|| non_empty_path(env.app_data))
+            {
+                (dir.join("alolite"), true)
+            } else {
+                (env.cwd.to_path_buf(), false)
+            }
         }
-        (home.join("Library/Application Support/alolite"), true)
-    } else if !macos {
-        if let Some(home) = home {
-            let xdg_data = std::env::var_os("XDG_DATA_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".local/share"));
-            (xdg_data.join("alolite"), true)
-        } else {
-            (cwd.to_path_buf(), false)
+        TargetPlatform::MacOs if bundled => {
+            let home =
+                non_empty_path(env.home).context("Cần HOME để xác định Application Support")?;
+            if !is_absolute_for_platform(home, TargetPlatform::MacOs) {
+                bail!("HOME phải là đường dẫn tuyệt đối");
+            }
+            (home.join("Library/Application Support/alolite"), true)
         }
-    } else {
-        (cwd.to_path_buf(), false)
+        TargetPlatform::MacOs => (env.cwd.to_path_buf(), false),
+        TargetPlatform::Linux => {
+            if let Some(xdg_data) = non_empty_path(env.xdg_data_home) {
+                (xdg_data.join("alolite"), true)
+            } else if let Some(home) = non_empty_path(env.home) {
+                (home.join(".local/share").join("alolite"), true)
+            } else {
+                (env.cwd.to_path_buf(), false)
+            }
+        }
     };
     if let Some(prof) = profile_name {
         return Ok((base.join("profiles").join(prof), true));
@@ -147,13 +207,26 @@ pub fn initialize(args: &[String]) -> Result<PathBuf> {
     let executable =
         std::env::current_exe().context("Không xác định được đường dẫn chương trình")?;
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let (path, private) = resolve(
-        args,
-        &cwd,
-        &executable,
-        home.as_deref(),
-        cfg!(target_os = "macos"),
-    )?;
+    let xdg_data_home = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
+    let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let app_data = std::env::var_os("APPDATA").map(PathBuf::from);
+    let platform = if cfg!(target_os = "windows") {
+        TargetPlatform::Windows
+    } else if cfg!(target_os = "macos") {
+        TargetPlatform::MacOs
+    } else {
+        TargetPlatform::Linux
+    };
+    let env = StorageEnv {
+        platform,
+        cwd: &cwd,
+        executable: &executable,
+        home: home.as_deref(),
+        xdg_data_home: xdg_data_home.as_deref(),
+        local_app_data: local_app_data.as_deref(),
+        app_data: app_data.as_deref(),
+    };
+    let (path, private) = resolve(args, &env)?;
     prepare(&path, private)?;
     // Legacy storage callers use relative paths; switch once before creating workers.
     std::env::set_current_dir(&path)
@@ -228,62 +301,132 @@ mod tests {
         path
     }
 
+    fn env_for<'a>(
+        platform: TargetPlatform,
+        cwd: &'a Path,
+        executable: &'a Path,
+        home: Option<&'a Path>,
+    ) -> StorageEnv<'a> {
+        StorageEnv {
+            platform,
+            cwd,
+            executable,
+            home,
+            xdg_data_home: None,
+            local_app_data: None,
+            app_data: None,
+        }
+    }
+
     #[test]
     fn resolves_bundle_cli_and_explicit_paths() {
         let cwd = Path::new("/work");
         let exe = Path::new("/Applications/Zalo.app/Contents/MacOS/alolite");
         assert_eq!(
-            resolve(&[], cwd, exe, Some(Path::new("/Users/fixture")), true).unwrap(),
+            resolve(
+                &[],
+                &env_for(
+                    TargetPlatform::MacOs,
+                    cwd,
+                    exe,
+                    Some(Path::new("/Users/fixture"))
+                ),
+            )
+            .unwrap(),
             (
                 PathBuf::from("/Users/fixture/Library/Application Support/alolite"),
                 true
             )
         );
         assert_eq!(
-            resolve(&[], cwd, Path::new("/bin/alolite"), None, true).unwrap(),
+            resolve(
+                &[],
+                &env_for(TargetPlatform::MacOs, cwd, Path::new("/bin/alolite"), None),
+            )
+            .unwrap(),
             (cwd.to_path_buf(), false)
         );
         assert_eq!(
-            resolve(&[], cwd, exe, None, false).unwrap(),
+            resolve(&[], &env_for(TargetPlatform::Linux, cwd, exe, None)).unwrap(),
             (cwd.to_path_buf(), false)
         );
         assert_eq!(
-            resolve(&[], cwd, exe, Some(Path::new("/home/fixture")), false).unwrap(),
+            resolve(
+                &[],
+                &env_for(
+                    TargetPlatform::Linux,
+                    cwd,
+                    exe,
+                    Some(Path::new("/home/fixture"))
+                ),
+            )
+            .unwrap(),
             (PathBuf::from("/home/fixture/.local/share/alolite"), true)
         );
         assert_eq!(
             resolve(
                 &["--data-dir".into(), "fixture".into()],
-                cwd,
-                exe,
-                None,
-                true
+                &env_for(TargetPlatform::MacOs, cwd, exe, None),
             )
             .unwrap(),
             (cwd.join("fixture"), true)
         );
-        assert!(resolve(&[], cwd, exe, None, true).is_err());
-        assert!(resolve(&["--data-dir".into()], cwd, exe, None, true).is_err());
-        assert!(resolve(&["--data-dir=".into()], cwd, exe, None, true).is_err());
+        assert!(resolve(&[], &env_for(TargetPlatform::MacOs, cwd, exe, None)).is_err());
+        assert!(resolve(
+            &["--data-dir".into()],
+            &env_for(TargetPlatform::MacOs, cwd, exe, None),
+        )
+        .is_err());
+        assert!(resolve(
+            &["--data-dir=".into()],
+            &env_for(TargetPlatform::MacOs, cwd, exe, None),
+        )
+        .is_err());
         assert!(resolve(
             &["--data-dir=a".into(), "--data-dir=b".into()],
-            cwd,
-            exe,
-            None,
-            true
+            &env_for(TargetPlatform::MacOs, cwd, exe, None),
         )
         .is_err());
         assert_eq!(
             resolve(
                 &["--profile".into(), "acc_2".into()],
-                cwd,
-                Path::new("/bin/alolite"),
-                None,
-                true
+                &env_for(TargetPlatform::MacOs, cwd, Path::new("/bin/alolite"), None),
             )
             .unwrap(),
             (cwd.join("profiles").join("acc_2"), true)
         );
+    }
+
+    #[test]
+    fn windows_storage_prefers_local_appdata_then_appdata_then_cwd() {
+        let cwd = Path::new(r"C:\Program Files\AloLite");
+        let exe = Path::new(r"C:\Program Files\AloLite\alolite-desktop.exe");
+        let local = Path::new(r"C:\Users\dev\AppData\Local");
+        let roaming = Path::new(r"C:\Users\dev\AppData\Roaming");
+
+        let mut env = env_for(TargetPlatform::Windows, cwd, exe, None);
+        env.local_app_data = Some(local);
+        env.app_data = Some(roaming);
+        assert_eq!(resolve(&[], &env).unwrap(), (local.join("alolite"), true));
+        assert_eq!(
+            resolve(&["--profile".into(), "acc2".into()], &env).unwrap(),
+            (local.join("alolite").join("profiles").join("acc2"), true)
+        );
+        let explicit = PathBuf::from(r"D:\AloLiteData");
+        assert_eq!(
+            resolve(
+                &["--data-dir".into(), explicit.to_string_lossy().into_owned()],
+                &env,
+            )
+            .unwrap(),
+            (explicit, true)
+        );
+
+        env.local_app_data = None;
+        assert_eq!(resolve(&[], &env).unwrap(), (roaming.join("alolite"), true));
+
+        env.app_data = None;
+        assert_eq!(resolve(&[], &env).unwrap(), (cwd.to_path_buf(), false));
     }
 
     #[test]
@@ -314,17 +457,32 @@ mod tests {
         let cwd = Path::new("/work");
         let exe = Path::new("/Applications/Fixture.app/Contents/MacOS/alolite");
         assert_eq!(
-            resolve(&["--data-dir=/fixture-data".into()], cwd, exe, None, true).unwrap(),
+            resolve(
+                &["--data-dir=/fixture-data".into()],
+                &env_for(TargetPlatform::MacOs, cwd, exe, None),
+            )
+            .unwrap(),
             (PathBuf::from("/fixture-data"), true)
         );
-        assert!(resolve(&[], cwd, exe, Some(Path::new("relative-home")), true).is_err());
+        assert!(resolve(
+            &[],
+            &env_for(
+                TargetPlatform::MacOs,
+                cwd,
+                exe,
+                Some(Path::new("relative-home"))
+            ),
+        )
+        .is_err());
         assert_eq!(
             resolve(
                 &[],
-                cwd,
-                Path::new("/Fixture.app/Contents/MacOS-extra/alolite"),
-                None,
-                true
+                &env_for(
+                    TargetPlatform::MacOs,
+                    cwd,
+                    Path::new("/Fixture.app/Contents/MacOS-extra/alolite"),
+                    None,
+                ),
             )
             .unwrap(),
             (cwd.to_path_buf(), false)
@@ -364,7 +522,11 @@ mod tests {
         let exe = Path::new("/bin/alolite");
         for flag in ["-d", "-v", "-V", "--logout"] {
             assert!(
-                resolve(&["--data-dir".into(), flag.into()], cwd, exe, None, true).is_err(),
+                resolve(
+                    &["--data-dir".into(), flag.into()],
+                    &env_for(TargetPlatform::MacOs, cwd, exe, None),
+                )
+                .is_err(),
                 "accepted {flag}"
             );
         }
@@ -372,7 +534,8 @@ mod tests {
             vec!["--data-dir=-d".into()],
             vec!["--data-dir".into(), "./-d".into()],
         ] {
-            let (path, private) = resolve(&args, cwd, exe, None, true).unwrap();
+            let (path, private) =
+                resolve(&args, &env_for(TargetPlatform::MacOs, cwd, exe, None)).unwrap();
             assert_eq!(path, cwd.join("-d"));
             assert!(private);
         }

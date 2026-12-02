@@ -78,7 +78,7 @@ impl OpusEncoderBackend for NullOpusEncoder {
     }
 }
 
-#[cfg(feature = "call")]
+#[cfg(alolite_call_native)]
 mod libopus {
     use super::*;
     use crate::services::call_media::{CHANNELS, SAMPLE_RATE_HZ};
@@ -324,7 +324,7 @@ mod libopus {
     }
 }
 
-#[cfg(feature = "call")]
+#[cfg(alolite_call_native)]
 pub use libopus::{LibOpusDecoder, LibOpusEncoder};
 
 #[cfg(test)]
@@ -345,7 +345,7 @@ mod tests {
         assert!(plc.iter().all(|&s| s == 0));
     }
 
-    #[cfg(feature = "call")]
+    #[cfg(alolite_call_native)]
     #[test]
     fn libopus_encodes_and_decodes_20ms_40ms_60ms_frames() {
         use crate::services::call_media::MAX_OPUS_FRAME_SAMPLES;

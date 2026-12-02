@@ -173,7 +173,7 @@ pub fn start_mic_test<F>(
 where
     F: Fn(u8, u8, u8, u8) + Send + 'static,
 {
-    #[cfg(all(feature = "call", target_os = "linux"))]
+    #[cfg(alolite_call_native)]
     {
         if audio_mode != CallAudioMode::System {
             let _ = (norm_mic, levels, on_levels);
@@ -229,7 +229,7 @@ where
             thread: Some(thread),
         })
     }
-    #[cfg(not(all(feature = "call", target_os = "linux")))]
+    #[cfg(not(alolite_call_native))]
     {
         let _ = (norm_mic, audio_mode, levels, on_levels);
         None
@@ -445,7 +445,7 @@ impl CallMediaEngine {
         let (tx_pcm_up, mut rx_pcm_up) = mpsc::channel::<[i16; FRAME_SAMPLES]>(16);
         let neteq = Arc::new(StdMutex::new(create_neteq()));
 
-        #[cfg(all(feature = "call", target_os = "linux"))]
+        #[cfg(alolite_call_native)]
         let spawned_threads = if audio_mode == CallAudioMode::System {
             let _ = event_tx.send(MediaLoopEvent::AudioDeviceOpened);
             spawn_audio_threads(AudioThreadsConfig {
@@ -471,7 +471,7 @@ impl CallMediaEngine {
             drop(tx_pcm_up);
             Vec::new()
         };
-        #[cfg(not(all(feature = "call", target_os = "linux")))]
+        #[cfg(not(alolite_call_native))]
         let spawned_threads: Vec<std::thread::JoinHandle<()>> = {
             let _ = audio_mode;
             drop(tx_pcm_up);
@@ -956,7 +956,7 @@ fn probe_local_ipv4() -> Option<Ipv4Addr> {
 }
 
 fn create_opus_encoder() -> Box<dyn OpusEncoderBackend> {
-    #[cfg(feature = "call")]
+    #[cfg(alolite_call_native)]
     if let Ok(enc) = super::LibOpusEncoder::new(24_000) {
         return Box::new(enc);
     }
@@ -965,14 +965,14 @@ fn create_opus_encoder() -> Box<dyn OpusEncoderBackend> {
 
 fn create_neteq() -> NetEq<Box<dyn OpusDecoderBackend>> {
     let dec: Box<dyn OpusDecoderBackend> = {
-        #[cfg(feature = "call")]
+        #[cfg(alolite_call_native)]
         {
             match super::LibOpusDecoder::new() {
                 Ok(d) => Box::new(d),
                 Err(_) => Box::new(NullOpusDecoder),
             }
         }
-        #[cfg(not(feature = "call"))]
+        #[cfg(not(alolite_call_native))]
         {
             Box::new(NullOpusDecoder)
         }
@@ -991,7 +991,7 @@ impl OpusDecoderBackend for Box<dyn OpusDecoderBackend> {
 }
 
 /// Scale 16-bit PCM samples in place by `pct` percent (`0..=150`), saturating to `i16`.
-#[cfg(all(feature = "call", target_os = "linux"))]
+#[cfg(alolite_call_native)]
 pub fn scale_pcm_pct(samples: &mut [i16], pct: u8) {
     if pct == 100 {
         return;
@@ -1004,14 +1004,14 @@ pub fn scale_pcm_pct(samples: &mut [i16], pct: u8) {
 }
 
 /// Compute normalized `0..=100` audio meter percentage from a 16-bit PCM frame.
-#[cfg(all(feature = "call", target_os = "linux"))]
+#[cfg(alolite_call_native)]
 pub fn pcm_level_pct(samples: &[i16]) -> u8 {
     let db = super::AudioLeveler::compute_level_db(samples);
     let norm = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
     (norm * 100.0).round() as u8
 }
 
-#[cfg(all(feature = "call", target_os = "linux"))]
+#[cfg(alolite_call_native)]
 struct AudioThreadsConfig {
     call_id: u32,
     muted: Arc<AtomicBool>,
@@ -1032,7 +1032,7 @@ struct AudioThreadsConfig {
     neteq: Arc<StdMutex<NetEq<Box<dyn OpusDecoderBackend>>>>,
 }
 
-#[cfg(all(feature = "call", target_os = "linux"))]
+#[cfg(alolite_call_native)]
 fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread::JoinHandle<()>> {
     use std::sync::atomic::AtomicI32;
 
