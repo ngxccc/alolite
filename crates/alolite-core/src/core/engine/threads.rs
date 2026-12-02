@@ -7,7 +7,9 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use super::store_handle::StoreHandle;
-use super::sync_pipeline::{MessageSyncPipeline, PollTickOutcome, SessionSyncTransport};
+use super::sync_pipeline::{
+    MessageSyncPipeline, PollTickOutcome, SessionSyncTransport, SyncPollContext, SyncRefreshContext,
+};
 use super::CoreEngine;
 use crate::clock::unix_now;
 use crate::core::events::CoreEvent;
@@ -185,18 +187,15 @@ impl CoreEngine {
         mutes: std::collections::HashMap<String, i64>,
     ) -> std::collections::HashMap<String, i64> {
         let normalized = self.normalize_mute_map(mutes);
-        let updated = self.update_settings_with(|settings| {
-            for (k, &until) in &normalized {
-                let is_group = k.starts_with('g') || k.starts_with("group_");
-                for alias in thread_id_aliases(k, is_group) {
-                    if alias != *k {
-                        settings.muted_threads.remove(&alias);
-                    }
-                }
-                settings.muted_threads.insert(k.clone(), until);
+        if let Some(updated) = self.settings.update_if_changed(|settings| {
+            if settings.muted_threads == normalized {
+                return false;
             }
-        });
-        let _ = updated;
+            settings.muted_threads = normalized.clone();
+            true
+        }) {
+            self.emit(CoreEvent::SettingsUpdated(updated));
+        }
         normalized
     }
 
@@ -463,13 +462,15 @@ impl CoreEngine {
         let transport = SessionSyncTransport(&s);
         let outcome = MessageSyncPipeline::refresh_threads(
             &transport,
-            &self.store,
-            &self.poll_state,
-            &self.known_threads,
-            uin,
-            send2me_id,
-            unix_now(),
-            false,
+            SyncRefreshContext {
+                store: &self.store,
+                poll_state: &self.poll_state,
+                known_threads: &self.known_threads,
+                uin,
+                send2me_id,
+                now_unix: unix_now(),
+                reload_poll_state_always: false,
+            },
             |msg| self.emit(CoreEvent::StatusUpdate(msg.to_string())),
         )
         .await;
@@ -509,13 +510,15 @@ impl CoreEngine {
             let now_secs = unix_now().max(0) as u64;
             let outcome = MessageSyncPipeline::poll_tick(
                 &transport,
-                &self.store,
-                &self.poll_state,
-                &self.poll_failures,
-                &self.poll_paused_until,
-                &uin,
-                &self.known_threads,
-                now_secs,
+                SyncPollContext {
+                    store: &self.store,
+                    poll_state: &self.poll_state,
+                    poll_failures: &self.poll_failures,
+                    poll_paused_until: &self.poll_paused_until,
+                    uin: &uin,
+                    known_threads: &self.known_threads,
+                    now_secs,
+                },
             )
             .await;
 
@@ -832,8 +835,9 @@ mod tests {
 
     #[test]
     fn apply_synced_profile_updates_and_preserves_login_avatar() {
+        let dir = tempfile::tempdir().unwrap();
         let mut s = Session::new(
-            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            crate::common::data_dir::AppPaths::new(dir.path()),
             false,
             false,
             false,
@@ -942,17 +946,14 @@ mod tests {
 
     #[tokio::test]
     async fn pin_mute_hide_sync_app_settings_store_and_canonical_group_ids() {
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let db_file = std::env::temp_dir().join(format!("alolite-pin-mute-hide-{nonce}.db"));
+        let dir = tempfile::tempdir().unwrap();
+        let db_file = dir.path().join("pin-mute-hide.db");
         let db_path = db_file.to_string_lossy().into_owned();
 
         let events = Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
         let mut session = Session::new(
-            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            crate::common::data_dir::AppPaths::new(dir.path()),
             false,
             false,
             false,
@@ -1032,18 +1033,15 @@ mod tests {
             ),
             "expected CoreEvent::SettingsUpdated to be emitted"
         );
-
-        let _ = std::fs::remove_file(&db_file);
-        let _ = std::fs::remove_file(format!("{db_path}-wal"));
-        let _ = std::fs::remove_file(format!("{db_path}-shm"));
     }
 
     #[tokio::test]
     async fn pin_mute_hide_failure_leaves_settings_and_store_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
         let events = Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
         let session = Session::new(
-            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            crate::common::data_dir::AppPaths::new(dir.path()),
             false,
             false,
             false,
@@ -1087,5 +1085,62 @@ mod tests {
         assert!(settings.muted_threads.is_empty());
         assert!(settings.hidden_threads.is_empty());
         assert!(events.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn sync_mute_snapshot_into_settings_prunes_unmuted_and_emits_only_on_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = Arc::new(CollectSink(Arc::clone(&events)));
+        let session = Session::new(
+            crate::common::data_dir::AppPaths::new(dir.path()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
+        let engine = CoreEngine::builder(session)
+            .db_path(":memory:")
+            .sink(sink)
+            .call_audio_mode(crate::core::CallAudioMode::Null)
+            .persist_settings(false)
+            .build();
+        engine.set_known_threads(vec![("12345".into(), "Group A".into(), true)]);
+
+        let mut initial = engine.settings();
+        initial.muted_threads.insert("g12345".into(), -1);
+        initial.muted_threads.insert("peer_stale".into(), -1);
+        engine.save_settings(initial);
+
+        let remote = [("g12345".to_string(), -1)]
+            .into_iter()
+            .collect::<std::collections::HashMap<_, _>>();
+        let normalized = engine.sync_mute_snapshot_into_settings(remote.clone());
+        assert_eq!(normalized.get("12345"), Some(&-1));
+        assert!(!normalized.contains_key("g12345"));
+
+        let after_first = engine.settings();
+        assert_eq!(after_first.muted_threads.get("12345"), Some(&-1));
+        assert!(!after_first.muted_threads.contains_key("g12345"));
+        assert!(
+            !after_first.muted_threads.contains_key("peer_stale"),
+            "expected remotely unmuted peer_stale to be pruned"
+        );
+        assert_eq!(
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|e| matches!(e, CoreEvent::SettingsUpdated(_)))
+                .count(),
+            1
+        );
+
+        events.lock().unwrap().clear();
+        let _ = engine.sync_mute_snapshot_into_settings(remote);
+        assert!(
+            events.lock().unwrap().is_empty(),
+            "unchanged mute snapshot should not re-emit SettingsUpdated"
+        );
     }
 }

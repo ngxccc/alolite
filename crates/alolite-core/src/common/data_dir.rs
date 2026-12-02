@@ -86,13 +86,15 @@ impl AppPaths {
     /// Saved account session snapshot (`accounts/<uin>.json`).
     #[must_use]
     pub fn account_session_file(&self, uin: &str) -> PathBuf {
-        self.accounts_dir().join(format!("{uin}.json"))
+        let safe = safe_account_segment(uin);
+        self.accounts_dir().join(format!("{safe}.json"))
     }
 
     /// Scoped fast-first-paint JSON thread cache (`accounts/<uin>_threads.json`).
     #[must_use]
     pub fn account_threads_cache_file(&self, uin: &str) -> PathBuf {
-        self.accounts_dir().join(format!("{uin}_threads.json"))
+        let safe = safe_account_segment(uin);
+        self.accounts_dir().join(format!("{safe}_threads.json"))
     }
 
     /// Scoped SQLite history database (`accounts/<uin>_history.db`), or legacy DB when `uin` is empty.
@@ -101,7 +103,8 @@ impl AppPaths {
         if uin.is_empty() {
             self.legacy_history_db()
         } else {
-            self.accounts_dir().join(format!("{uin}_history.db"))
+            let safe = safe_account_segment(uin);
+            self.accounts_dir().join(format!("{safe}_history.db"))
         }
     }
 
@@ -143,6 +146,41 @@ impl AppPaths {
             self.data_dir.join("sync_v2_session.bin"),
             self.data_dir.join("sync_v2_keys.json"),
         ]
+    }
+}
+
+/// Validate that an account identifier is a single safe path segment without traversal tokens.
+///
+/// # Errors
+/// Returns an error if `uin` is empty, `.`, `..`, or contains `/`, `\`, `..`, or NUL bytes.
+pub fn validate_account_id(uin: &str) -> Result<&str> {
+    if uin.is_empty()
+        || uin == "."
+        || uin.contains("..")
+        || uin.contains('/')
+        || uin.contains('\\')
+        || uin.contains('\0')
+    {
+        bail!("Mã tài khoản (UIN) không hợp lệ");
+    }
+    Ok(uin)
+}
+
+fn safe_account_segment(uin: &str) -> String {
+    if validate_account_id(uin).is_ok() {
+        return uin.to_string();
+    }
+    let sanitized: String = uin
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | '.' | '\0' => '_',
+            _ => c,
+        })
+        .collect();
+    if sanitized.is_empty() {
+        "invalid".to_string()
+    } else {
+        sanitized
     }
 }
 

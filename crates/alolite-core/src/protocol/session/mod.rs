@@ -124,4 +124,8 @@ impl Session {
     pub fn paths(&self) -> &AppPaths {
         &self.paths
     }
+
+    pub(crate) fn set_paths(&mut self, paths: AppPaths) {
+        self.paths = paths;
+    }
 }

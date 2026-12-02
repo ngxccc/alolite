@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use crate::common::data_dir::AppPaths;
+use crate::common::data_dir::{validate_account_id, AppPaths};
 
 /// `login` object of a persisted `session.json` (one per Zalo account).
 ///
@@ -145,6 +145,7 @@ pub fn save_current_account_snapshot(paths: &AppPaths, uin: &str) -> Result<()> 
     if uin.is_empty() {
         return Ok(());
     }
+    let uin = validate_account_id(uin)?;
     let dir = accounts_dir(paths);
     std::fs::create_dir_all(&dir)?;
     let session_file = paths.session_file();
@@ -166,9 +167,7 @@ pub fn save_current_account_snapshot(paths: &AppPaths, uin: &str) -> Result<()> 
 /// 1. Saves current account snapshot to `<data_dir>/accounts/<current_uin>.*`
 /// 2. Restores `<data_dir>/accounts/<target_uin>.*` into active session, thread cache, and DB paths
 pub fn switch_to_account(paths: &AppPaths, current_uin: &str, target_uin: &str) -> Result<()> {
-    if target_uin.is_empty() {
-        anyhow::bail!("Target UIN is empty");
-    }
+    let target_uin = validate_account_id(target_uin)?;
     let target_session = paths.account_session_file(target_uin);
     // Validate the target before touching the live session files: a bad UIN must not
     // leave the app without `session.json`.
@@ -176,6 +175,7 @@ pub fn switch_to_account(paths: &AppPaths, current_uin: &str, target_uin: &str) 
         anyhow::bail!("Không tìm thấy dữ liệu phiên của tài khoản {target_uin}");
     }
     if !current_uin.is_empty() {
+        validate_account_id(current_uin)?;
         let _ = save_current_account_snapshot(paths, current_uin);
     }
     let session_file = paths.session_file();
@@ -201,11 +201,50 @@ pub fn switch_to_account(paths: &AppPaths, current_uin: &str, target_uin: &str) 
 
 /// Delete a saved account from `<data_dir>/accounts/`.
 pub fn delete_saved_account(paths: &AppPaths, uin: &str) -> Result<()> {
-    if uin.is_empty() {
-        return Ok(());
-    }
+    let uin = validate_account_id(uin)?;
     let _ = std::fs::remove_file(paths.account_session_file(uin));
     let _ = std::fs::remove_file(paths.account_threads_cache_file(uin));
     let _ = std::fs::remove_file(paths.account_history_db(uin));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn account_manager_rejects_path_traversal_and_empty_uin() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path());
+        std::fs::create_dir_all(paths.accounts_dir()).unwrap();
+        let sentinel = dir.path().join("outside.json");
+        std::fs::write(&sentinel, b"keep-me").unwrap();
+
+        assert!(delete_saved_account(&paths, "").is_err());
+        for bad in ["../outside", "..\\outside", "a/b", "a\\b", "..", "."] {
+            assert!(
+                delete_saved_account(&paths, bad).is_err(),
+                "delete_saved_account accepted {bad:?}"
+            );
+            assert!(
+                switch_to_account(&paths, "100", bad).is_err(),
+                "switch_to_account accepted target {bad:?}"
+            );
+            assert!(
+                save_current_account_snapshot(&paths, bad).is_err(),
+                "save_current_account_snapshot accepted {bad:?}"
+            );
+            assert!(paths
+                .account_session_file(bad)
+                .starts_with(paths.accounts_dir()));
+            assert!(paths
+                .account_threads_cache_file(bad)
+                .starts_with(paths.accounts_dir()));
+            assert!(paths
+                .account_history_db(bad)
+                .starts_with(paths.accounts_dir()));
+        }
+
+        assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep-me");
+    }
 }

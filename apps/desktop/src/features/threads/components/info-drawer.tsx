@@ -27,7 +27,7 @@ import {
   useUIStore,
 } from "@/stores";
 import { isFileMessage, isPhotoMessage, isVideoMessage } from "@/features/chat/utils/messages";
-import { isThreadMuted, threadMemberCount } from "@/features/threads/utils/threads";
+import { isThreadMuted, isThreadPinned, threadMemberCount } from "@/features/threads/utils/threads";
 
 function SectionHeader({
   label,
@@ -78,8 +78,7 @@ export function InfoDrawer() {
   const friendStatus = friendStatusMap[thread.id] ?? "Unknown";
   const online = userOnlineMap[thread.id];
   const muted = settings ? isThreadMuted(thread, settings) : false;
-  const pinned =
-    thread.presentation.pinned || (settings?.pinned_threads.includes(thread.id) ?? false);
+  const pinned = isThreadPinned(thread, settings);
   const memberCount = threadMemberCount(thread);
 
   const sharedPhotos = thread.messages

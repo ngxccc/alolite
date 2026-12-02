@@ -236,11 +236,15 @@ impl Session {
         if self.login.is_none() || self.zpw_sek.is_none() {
             return SessionStatus::Expired;
         }
-        let body = serde_json::json!({
-            "avatar_size": 160,
-            "imei": self.imei,
-        });
-        let resp = if self.encoded_params(&body).is_ok() {
+        let has_usable_key = self
+            .secret_key
+            .as_deref()
+            .is_some_and(|k| matches!(k.len(), 16 | 32));
+        let resp = if has_usable_key {
+            let body = serde_json::json!({
+                "avatar_size": 160,
+                "imei": self.imei,
+            });
             self.api_get_with_query(
                 crate::protocol::registry::social::PROFILE_ME_V2,
                 Some(&body),

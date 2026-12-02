@@ -412,38 +412,131 @@ async fn execute_tool_call(engine: &CoreEngine, name: &str, args: &Value) -> (bo
     }
 }
 
+async fn process_mcp_line(engine: &CoreEngine, line: &str) -> Result<Option<String>> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let resp = match serde_json::from_str::<Value>(trimmed) {
+        Ok(req) => handle_mcp_request(engine, &req).await,
+        Err(e) => Some(json!({
+            "jsonrpc": "2.0",
+            "id": null,
+            "error": {
+                "code": -32700,
+                "message": format!("Parse error: {e}")
+            }
+        })),
+    };
+    let Some(r) = resp else {
+        return Ok(None);
+    };
+    let mut out = serde_json::to_string(&r)?;
+    out.push('\n');
+    Ok(Some(out))
+}
+
+/// Serve MCP JSON-RPC 2.0 requests over arbitrary Tokio async streams.
+///
+/// # Errors
+/// Returns an error if reading from `reader` or writing/flushing `writer` fails.
+pub async fn serve_mcp_io<R, W>(engine: Arc<CoreEngine>, reader: R, mut writer: W) -> Result<()>
+where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let mut lines = BufReader::new(reader);
+    let mut buf = String::new();
+    loop {
+        buf.clear();
+        if lines.read_line(&mut buf).await? == 0 {
+            break;
+        }
+        if let Some(out) = process_mcp_line(&engine, &buf).await? {
+            writer.write_all(out.as_bytes()).await?;
+            writer.flush().await?;
+        }
+    }
+    Ok(())
+}
+
 /// Run the MCP JSON-RPC 2.0 server over `stdin`/`stdout` (`alolite-mcp`).
+///
+/// Blocking `stdin`/`stdout` calls run inside `tokio::task::spawn_blocking` so Tokio
+/// worker threads never block (`INV-3`).
 ///
 /// # Errors
 /// Returns an error if reading `stdin` or writing/flushing `stdout` fails.
 pub async fn run_mcp_stdio_server(engine: Arc<CoreEngine>) -> Result<()> {
-    use std::io::{BufRead, Write};
-    let stdin = std::io::stdin();
-    let mut stdout = std::io::stdout();
+    loop {
+        let line_opt = tokio::task::spawn_blocking(|| -> std::io::Result<Option<String>> {
+            let mut line = String::new();
+            if std::io::stdin().read_line(&mut line)? == 0 {
+                Ok(None)
+            } else {
+                Ok(Some(line))
+            }
+        })
+        .await??;
 
-    for line_res in stdin.lock().lines() {
-        let line = line_res?;
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let resp = match serde_json::from_str::<Value>(trimmed) {
-            Ok(req) => handle_mcp_request(&engine, &req).await,
-            Err(e) => Some(json!({
-                "jsonrpc": "2.0",
-                "id": null,
-                "error": {
-                    "code": -32700,
-                    "message": format!("Parse error: {e}")
-                }
-            })),
+        let Some(line) = line_opt else {
+            break;
         };
-        if let Some(r) = resp {
-            let mut out = serde_json::to_string(&r)?;
-            out.push('\n');
-            stdout.write_all(out.as_bytes())?;
-            stdout.flush()?;
+
+        if let Some(out) = process_mcp_line(&engine, &line).await? {
+            tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+                use std::io::Write;
+                let mut stdout = std::io::stdout().lock();
+                stdout.write_all(out.as_bytes())?;
+                stdout.flush()
+            })
+            .await??;
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::data_dir::AppPaths;
+    use crate::core::CallAudioMode;
+    use crate::protocol::Session;
+
+    #[tokio::test]
+    async fn serve_mcp_io_handles_requests_parse_errors_and_eof_over_async_streams() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let dir = tempfile::tempdir().unwrap();
+        let session = Session::new(AppPaths::new(dir.path()), false, false, false).unwrap();
+        let engine = CoreEngine::builder(session)
+            .db_path(":memory:")
+            .call_audio_mode(CallAudioMode::Null)
+            .persist_settings(false)
+            .build();
+
+        let (mut in_tx, in_rx) = tokio::io::duplex(4096);
+        let (out_tx, mut out_rx) = tokio::io::duplex(4096);
+
+        let server = tokio::spawn(serve_mcp_io(engine, in_rx, out_tx));
+        in_tx
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n{bad-json\n")
+            .await
+            .unwrap();
+        in_tx.shutdown().await.unwrap();
+
+        server.await.unwrap().unwrap();
+        let mut resp_bytes = Vec::new();
+        out_rx.read_to_end(&mut resp_bytes).await.unwrap();
+        let resp_text = String::from_utf8(resp_bytes).unwrap();
+        let lines: Vec<Value> = resp_text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["id"], 1);
+        assert_eq!(lines[1]["error"]["code"], -32700);
+    }
 }

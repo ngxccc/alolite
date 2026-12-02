@@ -254,14 +254,25 @@ pub async fn get_mute_conversations(
 #[derive(Debug, Clone, Default)]
 pub struct MuteSnapshot {
     pub mutes: std::collections::HashMap<String, i64>,
+    pub authoritative: bool,
     raw: Value,
 }
 
 impl MuteSnapshot {
     /// Parse a mute snapshot from a raw `/api/social/profile/getmute` response envelope.
     pub fn from_wire(raw: Value, now_unix: i64) -> Self {
-        let mutes = extract_mute_map(&raw, now_unix).unwrap_or_default();
-        Self { mutes, raw }
+        match extract_mute_map(&raw, now_unix) {
+            Some(mutes) => Self {
+                mutes,
+                authoritative: true,
+                raw,
+            },
+            None => Self {
+                mutes: std::collections::HashMap::new(),
+                authoritative: false,
+                raw,
+            },
+        }
     }
 
     /// Apply mute metadata from this snapshot onto in-memory threads.

@@ -11,10 +11,10 @@ pub mod rest;
 
 pub use http::{run_local_http_server, serve_http_listener, DEFAULT_API_PORT};
 pub use jsonrpc::{
-    handle_mcp_request, run_mcp_stdio_server, McpParamsWireData, McpRequestWireData,
+    handle_mcp_request, run_mcp_stdio_server, serve_mcp_io, McpParamsWireData, McpRequestWireData,
     ToolArgsWireData,
 };
-pub use rest::{handle_rest_request, AutoReplyPayloadWireData};
+pub use rest::handle_rest_request;
 
 #[cfg(test)]
 mod tests {

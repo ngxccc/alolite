@@ -127,19 +127,49 @@ impl SettingsOwner {
             snap
         };
         if should_spawn {
-            let state = Arc::clone(&self.state);
-            let flushed = Arc::clone(&self.flushed);
-            let path = self.settings_path.clone();
-            let writer = Arc::clone(&self.writer);
-            if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                handle.spawn(Self::drain_disk_writes(state, flushed, path, writer));
-            } else {
-                std::thread::spawn(move || {
-                    Self::drain_disk_writes_blocking(state, flushed, path, writer);
-                });
-            }
+            self.spawn_disk_writer();
         }
         snapshot
+    }
+
+    pub(super) fn update_if_changed(
+        &self,
+        f: impl FnOnce(&mut AppSettings) -> bool,
+    ) -> Option<AppSettings> {
+        let mut should_spawn = false;
+        let snapshot = {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !f(&mut guard.current) {
+                return None;
+            }
+            let snap = guard.current.clone();
+            if self.persist_to_disk {
+                guard.pending_disk_write = Some(snap.clone());
+                if !guard.writer_active {
+                    guard.writer_active = true;
+                    should_spawn = true;
+                }
+            }
+            snap
+        };
+        if should_spawn {
+            self.spawn_disk_writer();
+        }
+        Some(snapshot)
+    }
+
+    fn spawn_disk_writer(&self) {
+        let state = Arc::clone(&self.state);
+        let flushed = Arc::clone(&self.flushed);
+        let path = self.settings_path.clone();
+        let writer = Arc::clone(&self.writer);
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(Self::drain_disk_writes(state, flushed, path, writer));
+        } else {
+            std::thread::spawn(move || {
+                Self::drain_disk_writes_blocking(state, flushed, path, writer);
+            });
+        }
     }
 
     async fn drain_disk_writes(
@@ -255,6 +285,7 @@ impl CoreEngineBuilder {
     /// Override the [`AppPaths`] used for SQLite, settings, auto-reply rules, and call dumps.
     #[must_use]
     pub fn paths(mut self, paths: AppPaths) -> Self {
+        self.session.set_paths(paths.clone());
         self.paths = paths;
         self
     }

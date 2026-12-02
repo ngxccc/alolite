@@ -7,6 +7,7 @@ import { useContactsStore } from "./use-contacts-store";
 import { useMediaCacheStore } from "./use-media-cache-store";
 import { useSettingsStore } from "./use-settings-store";
 import type { AppSettings, ChatMessage, Thread } from "@/shared/types/ipc.generated";
+import { isThreadPinned, sortThreads } from "@/features/threads/utils/threads";
 
 describe("Domain Stores Architecture", () => {
   it("useAuthStore handles login and logout lifecycle", () => {
@@ -356,5 +357,114 @@ describe("useSettingsStore & IpcClient port", () => {
     expect(useSettingsStore.getState().settings?.hidden_threads).toEqual([]);
     expect(useUIStore.getState().toast?.message).toBe("Lỗi ẩn hội thoại");
     expect(saveCalls).toBe(0);
+  });
+
+  it("treats expired muted_threads timestamps as unmuted in applySettingsSync", () => {
+    const futureUntil = Math.floor(Date.now() / 1000) + 3600;
+    const makeThread = (id: string, ts: number): Thread => ({
+      id,
+      name: id,
+      preview: "",
+      time: "10:00",
+      avatar: null,
+      is_group: false,
+      messages: [],
+      pinned_messages: [],
+      presentation: {
+        members: [],
+        member_count: null,
+        last_message_ts: ts,
+        last_message_id: "",
+        last_sender: "",
+        last_sender_id: "",
+        last_outgoing: false,
+        pinned: false,
+        muted: true,
+        hidden: false,
+      },
+      unread: {
+        last_seen_id: null,
+        unread_ids: [],
+        mention_ids: [],
+        marked_unread: false,
+        muted: true,
+        muted_until: 100,
+      },
+    });
+
+    useChatStore
+      .getState()
+      .setThreads([
+        makeThread("expired", 1000),
+        makeThread("indef", 900),
+        makeThread("future", 800),
+      ]);
+
+    useChatStore.getState().applySettingsSync(
+      sampleSettings({
+        muted_threads: {
+          expired: 100,
+          indef: -1,
+          future: futureUntil,
+        },
+      }),
+    );
+
+    const byId = new Map(useChatStore.getState().threads.map((t) => [t.id, t]));
+    expect(byId.get("expired")?.presentation.muted).toBe(false);
+    expect(byId.get("expired")?.unread.muted).toBe(false);
+    expect(byId.get("expired")?.unread.muted_until).toBeNull();
+
+    expect(byId.get("indef")?.presentation.muted).toBe(true);
+    expect(byId.get("indef")?.unread.muted).toBe(true);
+    expect(byId.get("indef")?.unread.muted_until).toBeNull();
+
+    expect(byId.get("future")?.presentation.muted).toBe(true);
+    expect(byId.get("future")?.unread.muted).toBe(true);
+    expect(byId.get("future")?.unread.muted_until).toBe(futureUntil);
+    useChatStore.getState().resetChatSession();
+  });
+
+  it("derives pin sorting from settings.pinned_threads on optimistic unpin before SettingsUpdated arrives", () => {
+    const makeThread = (id: string, ts: number, pinned: boolean): Thread => ({
+      id,
+      name: id,
+      preview: "",
+      time: "10:00",
+      avatar: null,
+      is_group: false,
+      messages: [],
+      pinned_messages: [],
+      presentation: {
+        members: [],
+        member_count: null,
+        last_message_ts: ts,
+        last_message_id: "",
+        last_sender: "",
+        last_sender_id: "",
+        last_outgoing: false,
+        pinned,
+        muted: false,
+        hidden: false,
+      },
+      unread: {
+        last_seen_id: null,
+        unread_ids: [],
+        mention_ids: [],
+        marked_unread: false,
+        muted: false,
+        muted_until: null,
+      },
+    });
+
+    const stalePinnedThread = makeThread("t-unpinned-optimistically", 1000, true);
+    const newerThread = makeThread("t-newer", 5000, false);
+    const optimisticSettings = sampleSettings({ pinned_threads: [] });
+
+    expect(isThreadPinned(stalePinnedThread, optimisticSettings)).toBe(false);
+    expect(isThreadPinned(stalePinnedThread, null)).toBe(true);
+
+    const sorted = sortThreads([stalePinnedThread, newerThread], optimisticSettings);
+    expect(sorted.map((t) => t.id)).toEqual(["t-newer", "t-unpinned-optimistically"]);
   });
 });

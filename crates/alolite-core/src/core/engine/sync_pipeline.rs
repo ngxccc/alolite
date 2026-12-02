@@ -234,23 +234,47 @@ fn hydrate_missing_unreads(threads: &mut [Thread], stored_unreads: &HashMap<Stri
     }
 }
 
+/// Inputs for a single [`MessageSyncPipeline::poll_tick`] execution.
+pub(super) struct SyncPollContext<'a> {
+    pub(super) store: &'a StoreHandle,
+    pub(super) poll_state: &'a Mutex<PollState>,
+    pub(super) poll_failures: &'a AtomicU32,
+    pub(super) poll_paused_until: &'a AtomicU64,
+    pub(super) uin: &'a str,
+    pub(super) known_threads: &'a StdMutex<Vec<(String, String, bool)>>,
+    pub(super) now_secs: u64,
+}
+
+/// Inputs for [`MessageSyncPipeline::refresh_threads`].
+pub(super) struct SyncRefreshContext<'a> {
+    pub(super) store: &'a StoreHandle,
+    pub(super) poll_state: &'a Mutex<PollState>,
+    pub(super) known_threads: &'a StdMutex<Vec<(String, String, bool)>>,
+    pub(super) uin: &'a str,
+    pub(super) send2me_id: &'a str,
+    pub(super) now_unix: i64,
+    pub(super) reload_poll_state_always: bool,
+}
+
 /// Stateless coordinator executing message sync steps over [`SyncTransport`] and [`StoreHandle`].
 pub(super) struct MessageSyncPipeline;
 
 impl MessageSyncPipeline {
     /// Execute one long-poll drain, `has_reset` recovery, `UnreadState` observation, and
     /// atomic `INV-6` persistence tick.
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn poll_tick<T: SyncTransport>(
         transport: &T,
-        store: &StoreHandle,
-        poll_state: &Mutex<PollState>,
-        poll_failures: &AtomicU32,
-        poll_paused_until: &AtomicU64,
-        uin: &str,
-        known_threads: &StdMutex<Vec<(String, String, bool)>>,
-        now_secs: u64,
+        ctx: SyncPollContext<'_>,
     ) -> PollTickOutcome {
+        let SyncPollContext {
+            store,
+            poll_state,
+            poll_failures,
+            poll_paused_until,
+            uin,
+            known_threads,
+            now_secs,
+        } = ctx;
         if now_secs < poll_paused_until.load(Ordering::Relaxed) {
             return PollTickOutcome::Paused;
         }
@@ -448,18 +472,20 @@ impl MessageSyncPipeline {
 
     /// Execute full roster + history preload + poll/preview/cloud/mute refresh or login bootstrap
     /// behind [`SyncTransport`] and [`StoreHandle`], updating `poll_state` and `known_threads`.
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn refresh_threads<T: SyncTransport>(
         transport: &T,
-        store: &StoreHandle,
-        poll_state: &Mutex<PollState>,
-        known_threads: &StdMutex<Vec<(String, String, bool)>>,
-        uin: &str,
-        send2me_id: &str,
-        now_unix: i64,
-        reload_poll_state_always: bool,
+        ctx: SyncRefreshContext<'_>,
         mut on_progress: impl FnMut(&str),
     ) -> RefreshOutcome {
+        let SyncRefreshContext {
+            store,
+            poll_state,
+            known_threads,
+            uin,
+            send2me_id,
+            now_unix,
+            reload_poll_state_always,
+        } = ctx;
         let epoch = store.current_epoch();
         on_progress("⏳ Đang làm mới danh bạ & nhóm từ máy chủ Zalo (1/3)…");
         let mut list = store.load_cached_threads().await;
@@ -584,7 +610,7 @@ impl MessageSyncPipeline {
         let mutes = match transport.get_mute_snapshot(now_unix).await {
             Ok(mute_snap) => {
                 mute_snap.merge_into(&mut list);
-                Some(mute_snap.mutes)
+                mute_snap.authoritative.then_some(mute_snap.mutes)
             }
             Err(_) => None,
         };
@@ -745,20 +771,19 @@ mod tests {
         }
     }
 
-    fn temp_db(tag: &str) -> (String, std::path::PathBuf) {
-        let ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!("alolite_sync_pipe_{tag}_{ts}.db"));
-        (path.to_string_lossy().to_string(), path)
-    }
-
-    fn cleanup_db(path: &std::path::Path) {
-        let s = path.to_string_lossy();
-        let _ = std::fs::remove_file(path);
-        let _ = std::fs::remove_file(format!("{s}-wal"));
-        let _ = std::fs::remove_file(format!("{s}-shm"));
+    fn test_store(tag: &str, uin: &str) -> (tempfile::TempDir, String, StoreHandle) {
+        let dir = tempfile::tempdir().unwrap();
+        let db_str = dir
+            .path()
+            .join(format!("sync_pipe_{tag}.db"))
+            .to_string_lossy()
+            .into_owned();
+        let store = StoreHandle::new(
+            crate::common::data_dir::AppPaths::new(dir.path()),
+            Some(db_str.clone()),
+            uin,
+        );
+        (dir, db_str, store)
     }
 
     fn wire_msg(msg_id: &str, uid_from: &str, id_to: &str, ts_ms: i64) -> serde_json::Value {
@@ -775,12 +800,7 @@ mod tests {
 
     #[tokio::test]
     async fn poll_tick_persists_messages_unread_and_poll_cursor_when_batch_arrives_inv6() {
-        let (db_str, db_path) = temp_db("inv6");
-        let store = StoreHandle::new(
-            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-            Some(db_str.clone()),
-            "uin_test",
-        );
+        let (_dir, db_str, store) = test_store("inv6", "uin_test");
         store
             .persist_threads(vec![Thread {
                 id: "peer_1".into(),
@@ -808,13 +828,15 @@ mod tests {
 
         let outcome = MessageSyncPipeline::poll_tick(
             &transport,
-            &store,
-            &poll_state,
-            &failures,
-            &paused,
-            "uin_test",
-            &known_threads,
-            100,
+            SyncPollContext {
+                store: &store,
+                poll_state: &poll_state,
+                poll_failures: &failures,
+                poll_paused_until: &paused,
+                uin: "uin_test",
+                known_threads: &known_threads,
+                now_secs: 100,
+            },
         )
         .await;
 
@@ -842,17 +864,11 @@ mod tests {
             known_threads.lock().unwrap().as_slice(),
             &[("peer_1".into(), "Alice".into(), false)]
         );
-        cleanup_db(&db_path);
     }
 
     #[tokio::test]
     async fn poll_tick_recovers_via_get_last_msgs_when_has_reset_is_true() {
-        let (db_str, db_path) = temp_db("reset");
-        let store = StoreHandle::new(
-            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-            Some(db_str),
-            "uin_reset",
-        );
+        let (_dir, _db_str, store) = test_store("reset", "uin_reset");
         let poll_state = Mutex::new(PollState::default());
         let failures = AtomicU32::new(0);
         let paused = AtomicU64::new(0);
@@ -877,13 +893,15 @@ mod tests {
 
         let outcome = MessageSyncPipeline::poll_tick(
             &transport,
-            &store,
-            &poll_state,
-            &failures,
-            &paused,
-            "uin_reset",
-            &known_threads,
-            100,
+            SyncPollContext {
+                store: &store,
+                poll_state: &poll_state,
+                poll_failures: &failures,
+                poll_paused_until: &paused,
+                uin: "uin_reset",
+                known_threads: &known_threads,
+                now_secs: 100,
+            },
         )
         .await;
 
@@ -892,17 +910,11 @@ mod tests {
             matches!(outcome, PollTickOutcome::Updated { ref threads, .. } if threads.len() == 1)
         );
         assert_eq!(store.messages_for("peer_2", 10).await.unwrap().len(), 1);
-        cleanup_db(&db_path);
     }
 
     #[tokio::test]
     async fn poll_tick_backs_off_when_transient_errors_repeat() {
-        let (db_str, db_path) = temp_db("backoff");
-        let store = StoreHandle::new(
-            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-            Some(db_str),
-            "uin_err",
-        );
+        let (_dir, _db_str, store) = test_store("backoff", "uin_err");
         let poll_state = Mutex::new(PollState::default());
         let failures = AtomicU32::new(0);
         let paused = AtomicU64::new(0);
@@ -919,13 +931,15 @@ mod tests {
 
         let o1 = MessageSyncPipeline::poll_tick(
             &transport,
-            &store,
-            &poll_state,
-            &failures,
-            &paused,
-            "uin_err",
-            &known_threads,
-            100,
+            SyncPollContext {
+                store: &store,
+                poll_state: &poll_state,
+                poll_failures: &failures,
+                poll_paused_until: &paused,
+                uin: "uin_err",
+                known_threads: &known_threads,
+                now_secs: 100,
+            },
         )
         .await;
         assert!(matches!(
@@ -938,13 +952,15 @@ mod tests {
 
         let o2 = MessageSyncPipeline::poll_tick(
             &transport,
-            &store,
-            &poll_state,
-            &failures,
-            &paused,
-            "uin_err",
-            &known_threads,
-            101,
+            SyncPollContext {
+                store: &store,
+                poll_state: &poll_state,
+                poll_failures: &failures,
+                poll_paused_until: &paused,
+                uin: "uin_err",
+                known_threads: &known_threads,
+                now_secs: 101,
+            },
         )
         .await;
         assert!(matches!(
@@ -957,13 +973,15 @@ mod tests {
 
         let o3 = MessageSyncPipeline::poll_tick(
             &transport,
-            &store,
-            &poll_state,
-            &failures,
-            &paused,
-            "uin_err",
-            &known_threads,
-            102,
+            SyncPollContext {
+                store: &store,
+                poll_state: &poll_state,
+                poll_failures: &failures,
+                poll_paused_until: &paused,
+                uin: "uin_err",
+                known_threads: &known_threads,
+                now_secs: 102,
+            },
         )
         .await;
         assert!(matches!(
@@ -977,27 +995,23 @@ mod tests {
 
         let o_paused = MessageSyncPipeline::poll_tick(
             &transport,
-            &store,
-            &poll_state,
-            &failures,
-            &paused,
-            "uin_err",
-            &known_threads,
-            105,
+            SyncPollContext {
+                store: &store,
+                poll_state: &poll_state,
+                poll_failures: &failures,
+                poll_paused_until: &paused,
+                uin: "uin_err",
+                known_threads: &known_threads,
+                now_secs: 105,
+            },
         )
         .await;
         assert!(matches!(o_paused, PollTickOutcome::Paused));
-        cleanup_db(&db_path);
     }
 
     #[tokio::test]
     async fn poll_tick_resets_backoff_when_session_expires() {
-        let (db_str, db_path) = temp_db("expired");
-        let store = StoreHandle::new(
-            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-            Some(db_str),
-            "uin_exp",
-        );
+        let (_dir, _db_str, store) = test_store("expired", "uin_exp");
         let poll_state = Mutex::new(PollState::default());
         let failures = AtomicU32::new(3);
         let paused = AtomicU64::new(50);
@@ -1008,19 +1022,20 @@ mod tests {
 
         let o_exp = MessageSyncPipeline::poll_tick(
             &transport,
-            &store,
-            &poll_state,
-            &failures,
-            &paused,
-            "uin_exp",
-            &known_threads,
-            110,
+            SyncPollContext {
+                store: &store,
+                poll_state: &poll_state,
+                poll_failures: &failures,
+                poll_paused_until: &paused,
+                uin: "uin_exp",
+                known_threads: &known_threads,
+                now_secs: 110,
+            },
         )
         .await;
         assert!(matches!(o_exp, PollTickOutcome::SessionExpired));
         assert_eq!(failures.load(Ordering::Relaxed), 0);
         assert_eq!(paused.load(Ordering::Relaxed), 0);
-        cleanup_db(&db_path);
     }
 
     #[tokio::test]
@@ -1028,12 +1043,7 @@ mod tests {
         use crate::protocol::registry::ws;
         use crate::protocol::socket::{WsEvent, WsQueueState};
 
-        let (db_str, db_path) = temp_db("ws_inv6");
-        let store = StoreHandle::new(
-            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-            Some(db_str),
-            "uin_ws",
-        );
+        let (_dir, _db_str, store) = test_store("ws_inv6", "uin_ws");
         store
             .persist_threads(vec![Thread {
                 id: "peer_1".into(),
@@ -1102,7 +1112,6 @@ mod tests {
         let kt = known_threads.lock().unwrap().clone();
         assert!(kt.contains(&("peer_1".into(), "Alice".into(), false)));
         assert!(kt.contains(&("peer_2".into(), "Bob".into(), false)));
-        cleanup_db(&db_path);
     }
 
     #[tokio::test]
@@ -1110,12 +1119,7 @@ mod tests {
         use crate::protocol::messaging::polling::CloudMessagesPage;
         use crate::protocol::messaging::unread::MuteSnapshot;
 
-        let (db_str, db_path) = temp_db("refresh");
-        let store = StoreHandle::new(
-            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-            Some(db_str),
-            "uin_refresh",
-        );
+        let (_dir, _db_str, store) = test_store("refresh", "uin_refresh");
         store
             .persist_threads(vec![Thread {
                 id: "peer_1".into(),
@@ -1188,13 +1192,15 @@ mod tests {
 
         let outcome = MessageSyncPipeline::refresh_threads(
             &transport,
-            &store,
-            &poll_state,
-            &known_threads,
-            "uin_refresh",
-            "send2me_1",
-            200,
-            true,
+            SyncRefreshContext {
+                store: &store,
+                poll_state: &poll_state,
+                known_threads: &known_threads,
+                uin: "uin_refresh",
+                send2me_id: "send2me_1",
+                now_unix: 200,
+                reload_poll_state_always: true,
+            },
             |_| {},
         )
         .await;
@@ -1236,17 +1242,11 @@ mod tests {
                 .last_action_id,
             "999"
         ); // (INV-6)
-        cleanup_db(&db_path);
     }
 
     #[tokio::test]
     async fn poll_batch_and_ws_ingest_reject_stale_epoch_via_run_epoch_guarded() {
-        let (db_str, db_path) = temp_db("epoch_guard");
-        let store = StoreHandle::new(
-            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-            Some(db_str),
-            "uin_a",
-        );
+        let (_dir, _db_str, store) = test_store("epoch_guard", "uin_a");
         let stale_epoch = store.current_epoch();
         store.switch_account("uin_b");
 
@@ -1311,17 +1311,18 @@ mod tests {
 
         let stale_outcome = MessageSyncPipeline::poll_tick(
             &transport,
-            &store,
-            &poll_state,
-            &failures,
-            &paused,
-            "uin_b",
-            &known_threads,
-            120,
+            SyncPollContext {
+                store: &store,
+                poll_state: &poll_state,
+                poll_failures: &failures,
+                poll_paused_until: &paused,
+                uin: "uin_b",
+                known_threads: &known_threads,
+                now_secs: 120,
+            },
         )
         .await;
         assert!(matches!(stale_outcome, PollTickOutcome::StaleEpoch)); // (INV-3)
         assert!(known_threads.lock().unwrap().is_empty());
-        cleanup_db(&db_path);
     }
 }

@@ -108,6 +108,7 @@ dependencies = [
  "specta-serde",
  "specta-typescript",
  "subtle",
+ "tempfile",
  "tokio",
  "tokio-tungstenite",
  "zeroize",

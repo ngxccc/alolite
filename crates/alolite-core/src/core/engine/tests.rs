@@ -4,11 +4,8 @@ use crate::storage::{MessageStore, StoredMessage};
 
 #[tokio::test]
 async fn core_engine_runs_ui_free_and_queries_sqlite_store() {
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let db_file = std::env::temp_dir().join(format!("alolite-core-test-{nonce}.db"));
+    let dir = tempfile::tempdir().unwrap();
+    let db_file = dir.path().join("core-test.db");
     let db_path = db_file.to_string_lossy().into_owned();
 
     {
@@ -37,7 +34,7 @@ async fn core_engine_runs_ui_free_and_queries_sqlite_store() {
     }
 
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        crate::common::data_dir::AppPaths::new(dir.path()),
         false,
         false,
         false,
@@ -59,8 +56,6 @@ async fn core_engine_runs_ui_free_and_queries_sqlite_store() {
 
     let msgs = engine.get_messages("t_core", 10).await.unwrap();
     assert_eq!(msgs.len(), 1);
-
-    let _ = std::fs::remove_file(&db_file);
 }
 
 #[tokio::test]
@@ -75,10 +70,11 @@ async fn sync_phone_messages_emits_finished_error_when_already_running() {
         }
     }
 
+    let dir = tempfile::tempdir().unwrap();
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        crate::common::data_dir::AppPaths::new(dir.path()),
         false,
         false,
         false,
@@ -134,17 +130,14 @@ async fn handle_ws_event_routes_through_pipeline_for_inv6_unreads_and_known_thre
         }
     }
 
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let db_file = std::env::temp_dir().join(format!("alolite-ws-engine-{nonce}.db"));
+    let dir = tempfile::tempdir().unwrap();
+    let db_file = dir.path().join("ws-engine.db");
     let db_path = db_file.to_string_lossy().into_owned();
 
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let mut session = Session::new(
-        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        crate::common::data_dir::AppPaths::new(dir.path()),
         false,
         false,
         false,
@@ -212,25 +205,27 @@ async fn handle_ws_event_routes_through_pipeline_for_inv6_unreads_and_known_thre
         vec![("peer_1".into(), "Alice".into(), false)]
     );
     assert_eq!(engine.get_messages("peer_1", 10).await.unwrap().len(), 1);
-
-    let _ = std::fs::remove_file(&db_file);
-    let _ = std::fs::remove_file(format!("{db_path}-wal"));
-    let _ = std::fs::remove_file(format!("{db_path}-shm"));
 }
 
 #[tokio::test]
 async fn bootstrap_snapshot_syncs_pin_mute_hide_from_engine_settings() {
+    use crate::common::data_dir::AppPaths;
     use crate::protocol::messaging::Thread;
+    use crate::protocol::session::LoginInfo;
+    use crate::storage::save_threads_cache;
 
-    let session = Session::new(
-        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-        false,
-        false,
-        false,
-    )
-    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(dir.path());
+    let mut session = Session::new(paths.clone(), false, false, false).unwrap();
+    session.zpw_sek = Some("sek_bootstrap_test".into());
+    session.secret_key = Some(vec![7u8; 32]);
+    session.login = Some(LoginInfo {
+        uin: "100".into(),
+        display_name: "Tester".into(),
+        avatar: "https://example.com/me.jpg".into(),
+        ..Default::default()
+    });
     let engine = CoreEngine::builder(session)
-        .db_path(":memory:")
         .call_audio_mode(crate::core::CallAudioMode::Null)
         .persist_settings(false)
         .build();
@@ -241,22 +236,39 @@ async fn bootstrap_snapshot_syncs_pin_mute_hide_from_engine_settings() {
     settings.hidden_threads.insert("u_hidden".into());
     engine.save_settings(settings);
 
-    let preloaded = vec![
-        Thread {
-            id: "12345".into(),
-            name: "Group A".into(),
-            is_group: true,
-            ..Default::default()
+    let mut group = Thread {
+        id: "12345".into(),
+        name: "Group A".into(),
+        preview: "Latest msg".into(),
+        avatar: Some("https://example.com/group.jpg".into()),
+        is_group: true,
+        ..Default::default()
+    };
+    group.presentation.member_count = Some(2);
+    group.presentation.members = vec![
+        crate::protocol::messaging::threads::SidebarMember {
+            id: "100".into(),
+            name: "Tester".into(),
+            avatar: None,
         },
-        Thread {
-            id: "u_hidden".into(),
-            name: "Hidden User".into(),
-            is_group: false,
-            ..Default::default()
+        crate::protocol::messaging::threads::SidebarMember {
+            id: "200".into(),
+            name: "Member".into(),
+            avatar: None,
         },
     ];
 
-    let snap = engine.bootstrap_snapshot_with_threads(preloaded).await;
+    let hidden_user = Thread {
+        id: "u_hidden".into(),
+        name: "Hidden User".into(),
+        avatar: Some("https://example.com/user.jpg".into()),
+        is_group: false,
+        ..Default::default()
+    };
+
+    save_threads_cache(&paths, "100", &[group, hidden_user]);
+
+    let snap = engine.bootstrap_snapshot().await;
     let grp = snap.threads.iter().find(|t| t.id == "12345").unwrap();
     assert!(grp.presentation.pinned);
     assert!(grp.presentation.muted);
@@ -284,13 +296,8 @@ async fn load_startup_session_and_bootstrap_snapshot_hydrate_session_and_threads
         }
     }
 
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let root = std::env::temp_dir().join(format!("alolite-startup-session-{nonce}"));
-    std::fs::create_dir_all(&root).unwrap();
-    let paths = AppPaths::new(&root);
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(dir.path());
 
     {
         let mut seed = Session::new(paths.clone(), false, false, false).unwrap();
@@ -357,8 +364,6 @@ async fn load_startup_session_and_bootstrap_snapshot_hydrate_session_and_threads
     assert_eq!(snap.threads[0].messages.len(), 1);
     assert_eq!(snap.threads[0].messages[0].text, "Loaded inside CoreEngine");
     assert_eq!(engine.session_arc().lock().await.imei, "a".repeat(69));
-
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[tokio::test]
@@ -366,13 +371,8 @@ async fn export_custom_stickers_template_runs_inside_core_engine() {
     use crate::common::data_dir::AppPaths;
     use crate::core::stickers::load_custom_sticker_packs;
 
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let root = std::env::temp_dir().join(format!("alolite-stickers-tpl-{nonce}"));
-    std::fs::create_dir_all(&root).unwrap();
-    let paths = AppPaths::new(&root);
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(dir.path());
 
     let session = Session::new(paths.clone(), false, false, false).unwrap();
     let engine = CoreEngine::builder(session)
@@ -388,8 +388,6 @@ async fn export_custom_stickers_template_runs_inside_core_engine() {
     );
     let packs = load_custom_sticker_packs(paths.custom_stickers_file());
     assert_eq!(packs.len(), 1);
-
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[tokio::test]
@@ -406,13 +404,8 @@ async fn persist_call_audio_settings_serializes_without_blocking_or_session_lock
         }
     }
 
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let root = std::env::temp_dir().join(format!("alolite-call-settings-{nonce}"));
-    std::fs::create_dir_all(&root).unwrap();
-    let paths = AppPaths::new(&root);
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(dir.path());
 
     let session = Session::new(paths.clone(), false, false, false).unwrap();
     let engine = CoreEngine::builder(session)
@@ -441,19 +434,12 @@ async fn persist_call_audio_settings_serializes_without_blocking_or_session_lock
     assert!(!persisted.auto_speaker_agc);
     assert_eq!(persisted.mic_gain_percent, 88);
     assert_eq!(persisted.speaker_gain_percent, 112);
-
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[tokio::test]
 async fn settings_owner_does_not_block_caller_and_serializes_out_of_order_writes_inv3() {
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let root = std::env::temp_dir().join(format!("alolite-settings-owner-{nonce}"));
-    std::fs::create_dir_all(&root).unwrap();
-    let settings_file = root.join("app_settings.json");
+    let dir = tempfile::tempdir().unwrap();
+    let settings_file = dir.path().join("app_settings.json");
 
     let first_write_started = Arc::new(tokio::sync::Notify::new());
     let release_first_write = Arc::new(tokio::sync::Notify::new());
@@ -501,8 +487,6 @@ async fn settings_owner_does_not_block_caller_and_serializes_out_of_order_writes
     let final_disk = crate::core::settings::AppSettings::load(&settings_file);
     assert_eq!(final_disk.mic_gain_percent, 99);
     assert_eq!(seen_mic_values.lock().unwrap().last().copied(), Some(99));
-
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[tokio::test]
@@ -510,8 +494,10 @@ async fn builder_respects_explicit_app_paths_and_call_audio_mode() {
     use crate::common::data_dir::AppPaths;
     use crate::services::call_media::engine::CallAudioMode;
 
-    let session_paths = AppPaths::new(std::env::temp_dir().join("alolite-builder-session"));
-    let explicit_paths = AppPaths::new(std::env::temp_dir().join("alolite-builder-explicit"));
+    let session_dir = tempfile::tempdir().unwrap();
+    let explicit_dir = tempfile::tempdir().unwrap();
+    let session_paths = AppPaths::new(session_dir.path());
+    let explicit_paths = AppPaths::new(explicit_dir.path());
     let session = Session::new(session_paths, false, false, false).unwrap();
 
     let null_engine = CoreEngine::builder(session.clone())
@@ -520,7 +506,11 @@ async fn builder_respects_explicit_app_paths_and_call_audio_mode() {
         .call_audio_mode(CallAudioMode::Null)
         .persist_settings(false)
         .build();
-    assert_eq!(null_engine.paths(), &explicit_paths);
+    assert_eq!(null_engine.paths().data_dir(), explicit_paths.data_dir());
+    assert_eq!(
+        null_engine.session_arc().lock().await.paths().data_dir(),
+        explicit_paths.data_dir()
+    );
     assert_eq!(null_engine.call_audio_mode(), CallAudioMode::Null);
 
     let system_engine = CoreEngine::builder(session)
@@ -529,7 +519,11 @@ async fn builder_respects_explicit_app_paths_and_call_audio_mode() {
         .call_audio_mode(CallAudioMode::System)
         .persist_settings(false)
         .build();
-    assert_eq!(system_engine.paths(), &explicit_paths);
+    assert_eq!(system_engine.paths().data_dir(), explicit_paths.data_dir());
+    assert_eq!(
+        system_engine.session_arc().lock().await.paths().data_dir(),
+        explicit_paths.data_dir()
+    );
     assert_eq!(system_engine.call_audio_mode(), CallAudioMode::System);
 }
 
@@ -539,13 +533,8 @@ async fn engine_autoreply_add_and_clear_allocate_monotonic_ids_and_persist() {
     use crate::core::autoreply::load_autoreply_rules;
     use crate::services::call_media::engine::CallAudioMode;
 
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("alolite-autoreply-engine-{nonce}"));
-    std::fs::create_dir_all(&dir).unwrap();
-    let paths = AppPaths::new(&dir);
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(dir.path());
     let session = Session::new(paths.clone(), false, false, false).unwrap();
     let engine = CoreEngine::builder(session)
         .paths(paths.clone())
@@ -589,6 +578,4 @@ async fn engine_autoreply_add_and_clear_allocate_monotonic_ids_and_persist() {
         .unwrap();
     assert_eq!(rules[0].id, "rule_4");
     assert_eq!(load_autoreply_rules(paths.autoreply_file()), rules);
-
-    let _ = std::fs::remove_dir_all(&dir);
 }

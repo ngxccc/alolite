@@ -47,6 +47,8 @@ import {
 } from "@/stores";
 import {
   isThreadMuted,
+  isThreadPinned,
+  sortThreads,
   threadMemberCount,
   threadUnreadCount,
 } from "@/features/threads/utils/threads";
@@ -94,9 +96,9 @@ export function ThreadsSidebar() {
   const totalUnread = threads.reduce((sum, t) => sum + threadUnreadCount(t), 0);
 
   const hiddenSet = new Set(settings?.hidden_threads ?? []);
-  const pinnedSet = new Set(settings?.pinned_threads ?? []);
+  const orderedThreads = settings ? sortThreads(threads, settings) : threads;
 
-  const visibleThreads = threads.filter((t) => {
+  const visibleThreads = orderedThreads.filter((t) => {
     if (hiddenSet.has(t.id) || t.presentation.hidden) return false;
     if (threadFilter === "direct" && t.is_group) return false;
     if (threadFilter === "groups" && !t.is_group) return false;
@@ -324,7 +326,7 @@ export function ThreadsSidebar() {
               if (!t) return null;
               const selected = t.id === selectedThreadId;
               const muted = settings ? isThreadMuted(t, settings) : false;
-              const pinned = t.presentation.pinned || pinnedSet.has(t.id);
+              const pinned = isThreadPinned(t, settings);
               const unread = threadUnreadCount(t);
               const hasDot = unread > 0 || t.unread.marked_unread;
               const isOnline = !t.is_group && Boolean(userOnlineMap[t.id]?.[0]);

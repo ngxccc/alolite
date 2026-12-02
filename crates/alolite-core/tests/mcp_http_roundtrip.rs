@@ -338,3 +338,30 @@ async fn rest_endpoints_and_mcp_resources_preserve_wire_contracts() {
     .unwrap();
     assert_eq!(unknown["error"]["code"], -32601);
 }
+
+#[tokio::test]
+async fn rest_rejects_malformed_non_empty_json_with_400_and_allows_empty_body() {
+    let dir = TempDir::new("alolite-mcp-json");
+    let engine = build_test_engine_with_message(dir.path());
+
+    let (status, send_err) =
+        handle_rest_request(&engine, "POST", "/api/v1/messages/send", "{not-json").await;
+    assert_eq!(status, 400);
+    assert!(send_err["error"]
+        .as_str()
+        .unwrap_or("")
+        .contains("Invalid JSON"));
+
+    let (status, auto_err) =
+        handle_rest_request(&engine, "POST", "/api/v1/autoreply", "{not-json").await;
+    assert_eq!(status, 400);
+    assert!(auto_err["error"]
+        .as_str()
+        .unwrap_or("")
+        .contains("Invalid JSON"));
+
+    let (status, auto_empty) =
+        handle_rest_request(&engine, "POST", "/api/v1/autoreply", "   ").await;
+    assert_eq!(status, 200);
+    assert!(auto_empty["rules"].is_array());
+}

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::sync_pipeline::{MessageSyncPipeline, SessionSyncTransport};
+use super::sync_pipeline::{MessageSyncPipeline, SessionSyncTransport, SyncRefreshContext};
 use super::CoreEngine;
 use crate::clock::unix_now;
 use crate::core::events::{CoreEvent, CoreImageData};
@@ -353,13 +353,15 @@ impl CoreEngine {
         let transport = SessionSyncTransport(&s);
         let outcome = MessageSyncPipeline::refresh_threads(
             &transport,
-            &self.store,
-            &self.poll_state,
-            &self.known_threads,
-            &uin,
-            &send2me_id,
-            unix_now(),
-            true,
+            SyncRefreshContext {
+                store: &self.store,
+                poll_state: &self.poll_state,
+                known_threads: &self.known_threads,
+                uin: &uin,
+                send2me_id: &send2me_id,
+                now_unix: unix_now(),
+                reload_poll_state_always: true,
+            },
             |_| {},
         )
         .await;

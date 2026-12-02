@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::actions;
@@ -10,24 +10,21 @@ use super::jsonrpc::handle_mcp_request;
 use crate::core::{AutoReplyRule, CoreEngine};
 use crate::protocol::wire::opt_str;
 
-/// Body of `POST /api/v1/autoreply`: either a full `rules` list to persist or an action command.
-///
-/// # Wire Response Example
-/// ```json
-/// { "rules": [ { "id": "rule_1", "keyword": "giá", "match_mode": "contains", "reply_text": "…" } ] }
-/// ```
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AutoReplyPayloadWireData {
-    #[serde(rename = "rules")]
-    pub rules: Option<Vec<Value>>,
-}
-
-impl AutoReplyPayloadWireData {
-    /// Raw rule objects.
-    pub fn rules(&self) -> &[Value] {
-        self.rules.as_deref().unwrap_or_default()
+fn parse_json_body<T: serde::de::DeserializeOwned + Default>(
+    body: &str,
+) -> Result<T, (u16, Value)> {
+    if body.trim().is_empty() {
+        return Ok(T::default());
     }
+    serde_json::from_str::<T>(body).map_err(|e| {
+        (
+            400,
+            json!({
+                "ok": false,
+                "error": format!("Invalid JSON: {e}")
+            }),
+        )
+    })
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -135,7 +132,10 @@ pub async fn handle_rest_request(
             (if err { 400 } else { 200 }, val)
         }
         ("POST", "/api/v1/messages/send") => {
-            let args: SendMessageBodyWireData = serde_json::from_str(body).unwrap_or_default();
+            let args: SendMessageBodyWireData = match parse_json_body(body) {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            };
             let Some(to_id) = args.to_id() else {
                 return (400, json!({ "error": "Missing required argument: to_id" }));
             };
@@ -150,7 +150,10 @@ pub async fn handle_rest_request(
             json!({ "ok": true, "rules": engine.autoreply_rules() }),
         ),
         ("POST", "/api/v1/autoreply") => {
-            let payload: AutoReplyRestWireData = serde_json::from_str(body).unwrap_or_default();
+            let payload: AutoReplyRestWireData = match parse_json_body(body) {
+                Ok(v) => v,
+                Err(resp) => return resp,
+            };
             if let Some(raw_rules) = payload.rules {
                 let rules: Vec<AutoReplyRule> = raw_rules
                     .into_iter()

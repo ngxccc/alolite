@@ -300,11 +300,12 @@ export const useChatStore = create<ChatStoreState>()(
       set((state) => {
         const pinnedSet = new Set(settings.pinned_threads);
         const hiddenSet = new Set(settings.hidden_threads);
+        const nowUnix = Math.floor(Date.now() / 1000);
         for (const t of state.threads) {
           t.presentation.pinned = pinnedSet.has(t.id);
           t.presentation.hidden = hiddenSet.has(t.id);
           const until = settings.muted_threads[t.id];
-          if (until !== undefined) {
+          if (until === -1 || (typeof until === "number" && until > nowUnix)) {
             t.presentation.muted = true;
             t.unread.muted = true;
             t.unread.muted_until = until > 0 ? until : null;

@@ -31,11 +31,18 @@ export function threadLastActivityTs(thread: Thread): number {
   );
 }
 
+export function isThreadPinned(thread: Thread, settings: AppSettings | null): boolean {
+  if (settings) {
+    return settings.pinned_threads.includes(thread.id);
+  }
+  return thread.presentation.pinned;
+}
+
 export function sortThreads(threads: Thread[], settings: AppSettings): Thread[] {
   const pinnedSet = new Set(settings.pinned_threads);
   return [...threads].sort((a, b) => {
-    const aPinned = a.presentation.pinned || pinnedSet.has(a.id) ? 1 : 0;
-    const bPinned = b.presentation.pinned || pinnedSet.has(b.id) ? 1 : 0;
+    const aPinned = pinnedSet.has(a.id) ? 1 : 0;
+    const bPinned = pinnedSet.has(b.id) ? 1 : 0;
     if (aPinned !== bPinned) return bPinned - aPinned;
     return threadLastActivityTs(b) - threadLastActivityTs(a);
   });

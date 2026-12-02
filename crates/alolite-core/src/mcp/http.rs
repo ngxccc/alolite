@@ -110,14 +110,20 @@ async fn read_http_request<R: AsyncRead + Unpin>(
 }
 
 fn is_bearer_authorized(head: &str, expected: &str) -> bool {
+    use subtle::ConstantTimeEq;
+
+    let expected_bytes = expected.as_bytes();
     head.lines().any(|line| {
-        let lower = line.to_ascii_lowercase();
-        if lower.starts_with("authorization:") {
-            let val = line[14..].trim().trim_start_matches("Bearer ").trim();
-            val == expected
-        } else {
-            false
+        let Some((name, val)) = line.split_once(':') else {
+            return false;
+        };
+        if !name.trim().eq_ignore_ascii_case("authorization") {
+            return false;
         }
+        let Some(token) = val.trim().strip_prefix("Bearer ").map(str::trim) else {
+            return false;
+        };
+        bool::from(token.as_bytes().ct_eq(expected_bytes))
     })
 }
 
@@ -269,6 +275,14 @@ mod tests {
         ));
         assert!(!is_bearer_authorized(
             "Host: localhost\r\nAuthorization: Bearer wrong",
+            "tok-123"
+        ));
+        assert!(!is_bearer_authorized(
+            "Host: localhost\r\nAuthorization: Bearer tok-124",
+            "tok-123"
+        ));
+        assert!(!is_bearer_authorized(
+            "Host: localhost\r\nAuthorization: tok-123",
             "tok-123"
         ));
         assert!(!is_bearer_authorized("Host: localhost", "tok-123"));

@@ -16,7 +16,6 @@ use crate::core::stickers::{
     builtin_pack_stickers, load_custom_sticker_packs, FEATURED_PACK_TABS, ONION_STICKERS,
     POPULAR_STICKERS,
 };
-use crate::protocol::messaging::Thread;
 use crate::services::native_notifications::{request_if_user_action, status as notif_status};
 use crate::services::updater::{apply_github_release_update, fetch_github_latest_release};
 use crate::storage::MessageStore;
@@ -85,13 +84,6 @@ impl CoreEngine {
 
     /// Build the full initial snapshot required by desktop UI hosts (Tauri WebView, etc.).
     pub async fn bootstrap_snapshot(&self) -> CoreBootstrapSnapshot {
-        self.bootstrap_snapshot_with_threads(Vec::new()).await
-    }
-
-    pub(super) async fn bootstrap_snapshot_with_threads(
-        &self,
-        preloaded_threads: Vec<Thread>,
-    ) -> CoreBootstrapSnapshot {
         if self.settings.persists_to_disk() {
             self.load_startup_session().await;
         }
@@ -148,10 +140,10 @@ impl CoreEngine {
             }
         }
 
-        let mut threads = if preloaded_threads.is_empty() && logged_in {
+        let mut threads = if logged_in {
             self.list_threads(MessageStore::PRELOAD_MSGS).await
         } else {
-            preloaded_threads
+            Vec::new()
         };
         if logged_in && !threads.is_empty() {
             let s_snap = self.session.lock().await.clone();
