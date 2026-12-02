@@ -227,11 +227,12 @@ impl CoreEngine {
         }
     }
 
+    pub(super) fn set_known_threads_from_threads(&self, threads: &[Thread]) {
+        sync_pipeline::replace_known_threads(&self.known_threads, threads);
+    }
+
     pub(super) fn known_threads_snapshot(&self) -> Vec<(String, String, bool)> {
-        self.known_threads
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default()
+        sync_pipeline::snapshot_known_threads(&self.known_threads)
     }
 
     /// Return current session status and stored thread count.

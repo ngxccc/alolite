@@ -266,6 +266,12 @@ pub struct MuteSnapshot {
 }
 
 impl MuteSnapshot {
+    /// Parse a mute snapshot from a raw `/api/social/profile/getmute` response envelope.
+    pub fn from_wire(raw: Value, now_unix: i64) -> Self {
+        let mutes = extract_mute_map(&raw, now_unix).unwrap_or_default();
+        Self { mutes, raw }
+    }
+
     /// Apply mute metadata from this snapshot onto in-memory threads.
     pub fn merge_into(&self, threads: &mut [Thread]) {
         merge_mute_metadata(threads, &self.raw);
@@ -281,8 +287,7 @@ pub async fn get_mute_snapshot(
     now_unix: i64,
 ) -> anyhow::Result<MuteSnapshot> {
     let raw = get_mute_conversations(s).await?;
-    let mutes = extract_mute_map(&raw, now_unix).unwrap_or_default();
-    Ok(MuteSnapshot { mutes, raw })
+    Ok(MuteSnapshot::from_wire(raw, now_unix))
 }
 
 /// Real-time mute/unmute control notification (`act_type: "mute"`, `act: "set" | "unset"`, `#67`).

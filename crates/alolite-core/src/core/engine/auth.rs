@@ -4,23 +4,19 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::merge_thread_headers;
+use super::sync_pipeline::{MessageSyncPipeline, SessionSyncTransport};
 use super::CoreEngine;
 use crate::clock::unix_now;
 use crate::core::events::{CoreEvent, CoreImageData};
 use crate::protocol::auth::{login, qr};
-use crate::protocol::messaging::polling::{poll_new_messages, PollState};
+use crate::protocol::messaging::polling::PollState;
 use crate::protocol::messaging::stickers::fetch_sticker_suggest_keywords;
-use crate::protocol::messaging::unread::get_mute_snapshot;
 use crate::protocol::session::{Session, SessionStatus};
-use crate::protocol::social::friends::get_friends;
-use crate::protocol::social::groups::get_groups;
 use crate::services::account_manager::{
     delete_saved_account as svc_delete_saved_account,
     list_saved_accounts as svc_list_saved_accounts, save_current_account_snapshot,
     switch_to_account, AccountProfile,
 };
-use crate::storage::MessageStore;
 
 async fn fetch_avatar_data_url(s: &Session, url: &str) -> Option<String> {
     use base64::Engine;
@@ -70,6 +66,7 @@ impl CoreEngine {
     pub(super) async fn handle_expired_session(self: &Arc<Self>, message: &str) {
         self.set_session_verified(false);
         self.store.switch_account("");
+        self.set_known_threads(Vec::new());
         {
             let mut sl = self.session.lock().await;
             sl.mark_expired();
@@ -282,7 +279,17 @@ impl CoreEngine {
             return;
         }
         let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
+        let send2me_id = s
+            .login
+            .as_ref()
+            .map(|l| l.send2me_id.clone())
+            .unwrap_or_default();
         self.store.switch_account(&uin);
+        let persisted_ps = self.store.load_poll_state_for(&uin).await;
+        {
+            let mut ps = self.poll_state.lock().await;
+            *ps = persisted_ps.unwrap_or_default();
+        }
         self.set_session_verified(true);
         let _ = save_current_account_snapshot(&uin);
         let name = s
@@ -301,41 +308,31 @@ impl CoreEngine {
             avatar,
         });
 
-        let mut list = self.store.load_cached_threads().await;
-        if let Ok(friends) = get_friends(&s).await {
-            merge_thread_headers(&mut list, friends, false);
-        }
-        if let Ok(groups) = get_groups(&s).await {
-            merge_thread_headers(&mut list, groups, true);
-        }
-
-        let epoch = self.store.current_epoch();
-        self.store
-            .preload_account_history_for(&uin, &mut list, MessageStore::PRELOAD_MSGS)
-            .await;
-        let persisted_ps = self.store.load_poll_state_for(&uin).await;
-
-        let ps_to_persist = {
-            let mut ps = self.poll_state.lock().await;
-            *ps = persisted_ps.unwrap_or_default();
-            if poll_new_messages(&s, &mut ps, &mut list).await.is_ok() {
-                Some(ps.clone())
-            } else {
-                None
+        let transport = SessionSyncTransport(&s);
+        let outcome = MessageSyncPipeline::refresh_threads(
+            &transport,
+            &self.store,
+            &self.poll_state,
+            &self.known_threads,
+            &uin,
+            &send2me_id,
+            unix_now(),
+            true,
+            |_| {},
+        )
+        .await;
+        if !outcome.stale_epoch {
+            if let Some(mutes) = outcome.mutes {
+                self.emit(CoreEvent::MuteSnapshotSynced(mutes));
             }
-        };
-        if let Some(ps_snap) = ps_to_persist {
-            let _ = self
-                .store
-                .persist_refresh_for(&uin, epoch, list.clone(), Some(ps_snap))
-                .await;
+            if !outcome.mute_events.is_empty() {
+                self.emit(CoreEvent::MuteEventsReceived(outcome.mute_events));
+            }
+            for sync_ev in outcome.sync_controls {
+                self.handle_sync_control_event(&s, sync_ev).await;
+            }
+            self.emit(CoreEvent::ThreadsUpdated(outcome.threads));
         }
-        if let Ok(mute_snap) = get_mute_snapshot(&s, unix_now()).await {
-            mute_snap.merge_into(&mut list);
-            self.emit(CoreEvent::MuteSnapshotSynced(mute_snap.mutes));
-        }
-
-        self.emit(CoreEvent::ThreadsUpdated(list));
 
         let engine_kw = Arc::clone(self);
         tokio::spawn(async move {
@@ -350,6 +347,7 @@ impl CoreEngine {
     pub async fn logout(&self) {
         self.set_session_verified(false);
         self.store.switch_account("");
+        self.set_known_threads(Vec::new());
         let cur_uin = {
             let s = self.session.lock().await;
             s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default()
@@ -419,6 +417,7 @@ impl CoreEngine {
                 let mut ps = self.poll_state.lock().await;
                 *ps = saved_ps.unwrap_or_default();
             }
+            self.set_known_threads_from_threads(&threads);
             self.emit(CoreEvent::AccountSwitched {
                 uin,
                 name,
@@ -430,6 +429,7 @@ impl CoreEngine {
 
     pub async fn wipe_local_data(&self) {
         self.store.wipe_local_data().await;
+        self.set_known_threads(Vec::new());
         let _ = std::fs::remove_file("zalo_history.db");
         let _ = std::fs::remove_file("threads_cache.json");
         self.emit(CoreEvent::LocalDataWiped);

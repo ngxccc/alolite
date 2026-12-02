@@ -153,6 +153,90 @@ pub async fn get_chat_from_polling(s: &Session, state: &mut PollState) -> Result
     }
 }
 
+fn newest_numeric_message_id(thread: &Thread) -> Option<String> {
+    thread
+        .messages
+        .iter()
+        .filter(|m| !m.id.is_empty() && m.id.bytes().all(|b| b.is_ascii_digit()))
+        .max_by(|a, b| {
+            crate::protocol::messaging::unread::compare_ids(&a.id, &b.id)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .map(|m| m.id.clone())
+}
+
+/// Snapshot the newest numeric message ID per thread prior to preview recovery.
+pub fn snapshot_newest_numeric_ids(
+    threads: &[Thread],
+) -> std::collections::HashMap<String, String> {
+    threads
+        .iter()
+        .filter_map(|t| newest_numeric_message_id(t).map(|id| (t.id.clone(), id)))
+        .collect()
+}
+
+/// Collect thread IDs formatted for `get-last-msgs` (`g`-prefixed for groups).
+pub fn collect_known_preview_ids(threads: &[Thread]) -> Vec<String> {
+    threads
+        .iter()
+        .filter(|t| !t.id.is_empty())
+        .map(|t| {
+            if t.is_group && !t.id.starts_with('g') && !t.id.starts_with("group_") {
+                format!("g{}", t.id)
+            } else {
+                t.id.clone()
+            }
+        })
+        .collect()
+}
+
+/// Select group thread IDs that need cloud history recovery during refresh/bootstrap.
+pub fn collect_cloud_refresh_group_ids(
+    threads: &[Thread],
+    saw_reset: bool,
+    pre_preview_newest: &std::collections::HashMap<String, String>,
+) -> Vec<String> {
+    threads
+        .iter()
+        .filter(|t| {
+            if !t.is_group || t.id.is_empty() {
+                return false;
+            }
+            if t.messages.is_empty() {
+                return true;
+            }
+            if !saw_reset {
+                return false;
+            }
+            let Some(prev_id) = pre_preview_newest.get(&t.id) else {
+                return true;
+            };
+            t.messages.iter().any(|m| {
+                crate::protocol::messaging::unread::compare_ids(&m.id, prev_id)
+                    .is_some_and(|o| o.is_gt())
+            })
+        })
+        .map(|t| t.id.clone())
+        .collect()
+}
+
+/// Prune empty placeholder threads, deduplicate, anchor initial `last_seen_id`, and observe unreads (`INV-6`).
+pub fn finalize_bootstrap_threads(threads: &mut Vec<Thread>, uin: &str) {
+    threads.retain(|t| !t.messages.is_empty() || !t.name.starts_with("Người dùng "));
+    deduplicate_threads(threads, None);
+
+    // Anchor `last_seen_id` on first-ever bootstrap if the server omitted a read point so
+    // historical messages do not fabricate unread badges while future messages still count.
+    for t in threads.iter_mut() {
+        if t.unread.last_seen_id.is_none() {
+            if let Some(newest_id) = newest_numeric_message_id(t) {
+                t.unread.advance_seen(&newest_id);
+            }
+        }
+        t.unread.observe_for_account(&t.messages, uin);
+    }
+}
+
 /// Poll `getChatFromPolling`, `get-last-msgs`, and `/api/cm/getrecentv2`, and merge messages into `threads`.
 ///
 /// Pure protocol: nothing is written to disk. The caller persists the merged `threads`
@@ -186,35 +270,11 @@ pub async fn poll_new_messages(
     }
     // Snapshot newest known message IDs before `get_last_msgs` so `has_reset` only pulls
     // cloud history for threads whose server preview is strictly newer than local SQLite.
-    let pre_preview_newest: std::collections::HashMap<String, String> = threads
-        .iter()
-        .filter_map(|t| {
-            let newest = t
-                .messages
-                .iter()
-                .filter(|m| !m.id.is_empty() && m.id.bytes().all(|b| b.is_ascii_digit()))
-                .max_by(|a, b| {
-                    crate::protocol::messaging::unread::compare_ids(&a.id, &b.id)
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
-                .map(|m| m.id.clone())?;
-            Some((t.id.clone(), newest))
-        })
-        .collect();
+    let pre_preview_newest = snapshot_newest_numeric_ids(threads);
     if let Ok(preview_batch) = get_last_msgs(s, &[]).await {
         preview_batch.merge_into(threads);
     }
-    let known_ids: Vec<String> = threads
-        .iter()
-        .filter(|t| !t.id.is_empty())
-        .map(|t| {
-            if t.is_group && !t.id.starts_with('g') && !t.id.starts_with("group_") {
-                format!("g{}", t.id)
-            } else {
-                t.id.clone()
-            }
-        })
-        .collect();
+    let known_ids = collect_known_preview_ids(threads);
     for chunk in known_ids.chunks(25) {
         if let Ok(preview_batch) = get_last_msgs(s, chunk).await {
             preview_batch.merge_into(threads);
@@ -238,28 +298,7 @@ pub async fn poll_new_messages(
     }
     // Only fetch cloud history for groups that have zero local messages, or when `has_reset`
     // occurred and `get_last_msgs` revealed a strictly newer message ID than local SQLite.
-    let target_group_ids: Vec<String> = threads
-        .iter()
-        .filter(|t| {
-            if !t.is_group || t.id.is_empty() {
-                return false;
-            }
-            if t.messages.is_empty() {
-                return true;
-            }
-            if !saw_reset {
-                return false;
-            }
-            let Some(prev_id) = pre_preview_newest.get(&t.id) else {
-                return true;
-            };
-            t.messages.iter().any(|m| {
-                crate::protocol::messaging::unread::compare_ids(&m.id, prev_id)
-                    .is_some_and(|o| o.is_gt())
-            })
-        })
-        .map(|t| t.id.clone())
-        .collect();
+    let target_group_ids = collect_cloud_refresh_group_ids(threads, saw_reset, &pre_preview_newest);
     for gid in target_group_ids {
         if let Ok(cm_page) = get_cloud_messages(s, &gid, "0", false, 50).await {
             if let Some(t) = threads.iter_mut().find(|t| t.id == gid) {
@@ -268,28 +307,7 @@ pub async fn poll_new_messages(
         }
     }
     resolve_thread_names(s, threads).await;
-    threads.retain(|t| !t.messages.is_empty() || !t.name.starts_with("Người dùng "));
-    deduplicate_threads(threads, None);
-
-    // Anchor `last_seen_id` on first-ever bootstrap if the server omitted a read point so
-    // historical messages do not fabricate unread badges while future messages still count.
-    for t in threads.iter_mut() {
-        if t.unread.last_seen_id.is_none() {
-            if let Some(newest_id) = t
-                .messages
-                .iter()
-                .filter(|m| !m.id.is_empty() && m.id.bytes().all(|b| b.is_ascii_digit()))
-                .max_by(|a, b| {
-                    crate::protocol::messaging::unread::compare_ids(&a.id, &b.id)
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
-                .map(|m| m.id.clone())
-            {
-                t.unread.advance_seen(&newest_id);
-            }
-        }
-        t.unread.observe_for_account(&t.messages, &login.uin);
-    }
+    finalize_bootstrap_threads(threads, &login.uin);
     Ok(())
 }
 

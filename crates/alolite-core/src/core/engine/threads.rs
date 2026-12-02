@@ -6,13 +6,12 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
-use super::merge_thread_headers;
 use super::store_handle::StoreHandle;
 use super::sync_pipeline::{MessageSyncPipeline, PollTickOutcome, SessionSyncTransport};
 use super::CoreEngine;
 use crate::clock::unix_now;
 use crate::core::events::CoreEvent;
-use crate::protocol::messaging::polling::{get_cloud_messages, get_last_msgs, poll_new_messages};
+use crate::protocol::messaging::polling::{get_cloud_messages, get_last_msgs};
 use crate::protocol::messaging::threads::{
     delete_conversation, fetch_pinned_topics, is_generic_thread_name, set_hidden_conversation,
     update_pinned_conversation,
@@ -22,12 +21,10 @@ use crate::protocol::messaging::unread::{
 };
 use crate::protocol::messaging::Thread;
 use crate::protocol::session::{Session, SessionStatus};
-use crate::protocol::social::friends::get_friends;
-use crate::protocol::social::groups::{get_groups, resolve_thread_names};
+use crate::protocol::social::groups::resolve_thread_names;
 use crate::protocol::sync::{
     fetch_phone_messages, fetch_thread_history, format_phone_sync_final_message, SyncState,
 };
-use crate::storage::MessageStore;
 
 pub(super) fn apply_synced_profile(
     session: &mut Session,
@@ -174,81 +171,45 @@ impl CoreEngine {
             });
         }
 
-        self.emit(CoreEvent::StatusUpdate(
-            "⏳ Đang làm mới danh bạ & nhóm từ máy chủ Zalo (1/3)…".into(),
-        ));
-        let mut list = self.store.load_cached_threads().await;
-        let mut errors = Vec::new();
         let uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or_default();
-        match get_friends(&s).await {
-            Ok(friends) => merge_thread_headers(&mut list, friends, false),
-            Err(e) => {
-                crate::logger::log_error("core::refresh_friends", &e.to_string());
-                errors.push(format!("Danh bạ: {e}"));
-            }
+        let send2me_id = s
+            .login
+            .as_ref()
+            .map(|l| l.send2me_id.as_str())
+            .unwrap_or_default();
+        let transport = SessionSyncTransport(&s);
+        let outcome = MessageSyncPipeline::refresh_threads(
+            &transport,
+            &self.store,
+            &self.poll_state,
+            &self.known_threads,
+            uin,
+            send2me_id,
+            unix_now(),
+            false,
+            |msg| self.emit(CoreEvent::StatusUpdate(msg.to_string())),
+        )
+        .await;
+        if outcome.stale_epoch {
+            return;
+        }
+        if let Some(mutes) = outcome.mutes {
+            self.emit(CoreEvent::MuteSnapshotSynced(mutes));
+        }
+        if !outcome.mute_events.is_empty() {
+            self.emit(CoreEvent::MuteEventsReceived(outcome.mute_events));
+        }
+        for sync_ev in outcome.sync_controls {
+            self.handle_sync_control_event(&s, sync_ev).await;
         }
 
-        self.emit(CoreEvent::StatusUpdate(
-            "⏳ Đang tải danh sách nhóm Zalo (2/3)…".into(),
-        ));
-        match get_groups(&s).await {
-            Ok(groups) => merge_thread_headers(&mut list, groups, true),
-            Err(e) => {
-                crate::logger::log_error("core::refresh_groups", &e.to_string());
-                errors.push(format!("Nhóm: {e}"));
-            }
-        }
-
-        let epoch = self.store.current_epoch();
-        self.store
-            .preload_account_history_for(uin, &mut list, MessageStore::PRELOAD_MSGS)
-            .await;
-
-        self.emit(CoreEvent::StatusUpdate(format!(
-            "⏳ Đang làm mới tin nhắn cho {} hội thoại (3/3)…",
-            list.len()
-        )));
-        let mut fresh_ps = {
-            let ps = self.poll_state.lock().await;
-            ps.clone()
-        };
-        if fresh_ps.last_action_id == "1" {
-            if let Some(saved_ps) = self.store.load_poll_state_for(uin).await {
-                fresh_ps = saved_ps;
-            }
-        }
-        match poll_new_messages(&s, &mut fresh_ps, &mut list).await {
-            Ok(()) => {
-                let _ = self
-                    .store
-                    .persist_refresh_for(uin, epoch, list.clone(), Some(fresh_ps.clone()))
-                    .await;
-            }
-            Err(e) => {
-                crate::logger::log_error("core::refresh_poll", &e.to_string());
-                errors.push(format!("Tin nhắn: {e}"));
-            }
-        }
-        {
-            let mut ps = self.poll_state.lock().await;
-            *ps = fresh_ps;
-        }
-        if let Ok(mute_snap) = get_mute_snapshot(&s, unix_now()).await {
-            mute_snap.merge_into(&mut list);
-            self.emit(CoreEvent::MuteSnapshotSynced(mute_snap.mutes));
-        }
-        resolve_thread_names(&s, &mut list).await;
-        self.store
-            .persist_resolved_names_for(uin, list.clone())
-            .await;
-
-        let total_msgs: usize = list.iter().map(|t| t.messages.len()).sum();
-        let n_threads = list.len();
-        self.emit(CoreEvent::ThreadsUpdated(list));
+        let total_msgs: usize = outcome.threads.iter().map(|t| t.messages.len()).sum();
+        let n_threads = outcome.threads.len();
+        self.emit(CoreEvent::ThreadsUpdated(outcome.threads));
         self.emit(CoreEvent::RefreshFinished {
             threads: n_threads,
             messages: total_msgs,
-            errors,
+            errors: outcome.errors,
             manual,
         });
     }
@@ -259,7 +220,6 @@ impl CoreEngine {
         }
         let s = self.session.lock().await.clone();
         if s.has_live_credentials() && self.is_session_verified() {
-            let known_threads = self.known_threads_snapshot();
             let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
             let transport = SessionSyncTransport(&s);
             let now_secs = unix_now().max(0) as u64;
@@ -270,13 +230,13 @@ impl CoreEngine {
                 &self.poll_failures,
                 &self.poll_paused_until,
                 &uin,
-                known_threads,
+                &self.known_threads,
                 now_secs,
             )
             .await;
 
             match outcome {
-                PollTickOutcome::Paused => {}
+                PollTickOutcome::Paused | PollTickOutcome::StaleEpoch => {}
                 PollTickOutcome::SessionExpired => {
                     self.handle_expired_session("Phiên đăng nhập (zpw_sek) đã hết hạn")
                         .await;

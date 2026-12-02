@@ -13,7 +13,7 @@ use crate::protocol::sync::ParsedProtoPartition;
 use crate::storage::{
     commit_mobile_backup_to_store, commit_phone_sync_to_store, commit_sync_v2_messages_to_store,
     db_path_for_account, import_history_from_path as storage_import_history,
-    load_history_into_threads, load_poll_state_for_account, load_threads_cache, oldest_message_id,
+    load_history_into_threads, load_threads_cache, oldest_message_id,
     persist_resolved_thread_names, persist_thread_snapshot,
     persist_threads as storage_persist_threads, persist_threads_with_poll_state,
     persist_threads_with_ws_state, save_threads_cache, thread_cache::merge_threads_into_cache,
@@ -72,6 +72,8 @@ pub struct StoreHandle {
 }
 
 impl StoreHandle {
+    pub(super) const PRELOAD_MSGS: usize = MessageStore::PRELOAD_MSGS;
+
     pub fn new(explicit_path: Option<String>, active_uin: impl Into<String>) -> Self {
         Self {
             inner: Arc::new(StdMutex::new(StoreLocation {
@@ -164,13 +166,13 @@ impl StoreHandle {
         preload_msgs: usize,
     ) -> (Vec<Thread>, Option<PollState>) {
         let db_path = self.db_path_for_uin(uin);
-        let uin_ps = uin.to_string();
         tokio::task::spawn_blocking(move || {
             let mut threads = load_threads_cache();
+            let mut ps = None;
             if let Ok(store) = MessageStore::open(&db_path) {
                 let _ = store.hydrate_threads(&mut threads, preload_msgs);
+                ps = store.load_poll_state().ok().flatten();
             }
-            let ps = load_poll_state_for_account(&uin_ps);
             (threads, ps)
         })
         .await
@@ -226,15 +228,7 @@ impl StoreHandle {
         threads_persist: Vec<Thread>,
         ps_snap: PollState,
     ) -> Result<(), StoreError> {
-        if self.current_epoch() != expected_epoch {
-            return Err(StoreError::StaleEpoch);
-        }
-        let db_path = self.db_path_for_uin(uin);
-        let handle = self.clone();
-        tokio::task::spawn_blocking(move || {
-            if handle.current_epoch() != expected_epoch {
-                return Err(StoreError::StaleEpoch);
-            }
+        self.run_epoch_guarded(uin, expected_epoch, move |db_path| {
             if let Ok(mut store) = MessageStore::open(&db_path) {
                 let _ =
                     persist_threads_with_poll_state(&mut store, &threads_persist, Some(&ps_snap));
@@ -243,7 +237,6 @@ impl StoreHandle {
             Ok(())
         })
         .await
-        .map_err(|e| StoreError::Storage(anyhow::anyhow!("spawn_blocking join failed: {e}")))?
     }
 
     async fn run_epoch_guarded<R, F>(
@@ -413,11 +406,15 @@ impl StoreHandle {
     }
 
     pub async fn load_poll_state_for(&self, uin: &str) -> Option<PollState> {
-        let uin_owned = uin.to_string();
-        tokio::task::spawn_blocking(move || load_poll_state_for_account(&uin_owned))
-            .await
-            .ok()
-            .flatten()
+        let db_path = self.db_path_for_uin(uin);
+        tokio::task::spawn_blocking(move || {
+            MessageStore::open(&db_path)
+                .ok()
+                .and_then(|store| store.load_poll_state().ok().flatten())
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
     pub async fn load_ws_queue_state_for(&self, uin: &str) -> WsQueueState {

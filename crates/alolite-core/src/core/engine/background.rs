@@ -6,6 +6,7 @@ use std::time::Duration;
 use anyhow::Result;
 
 use super::store_handle::StoreHandle;
+use super::sync_pipeline::{MessageSyncPipeline, SessionSyncTransport};
 use super::CoreEngine;
 use crate::clock::unix_now;
 use crate::core::autoreply::match_autoreply_rule;
@@ -16,7 +17,6 @@ use crate::protocol::messaging::send::{
     send_group_message_with_client_id, send_message_with_client_id,
 };
 use crate::protocol::messaging::stickers::fetch_sticker_suggest_keywords;
-use crate::protocol::messaging::unread::extract_mute_controls;
 use crate::protocol::messaging::Thread;
 use crate::protocol::session::Session;
 use crate::protocol::social::groups::resolve_thread_names;
@@ -210,17 +210,13 @@ impl CoreEngine {
         }
     }
 
-    async fn handle_ws_event(self: &Arc<Self>, s_snap: &Session, ev: crate::socket::WsEvent) {
+    pub(super) async fn handle_ws_event(
+        self: &Arc<Self>,
+        s_snap: &Session,
+        ev: crate::socket::WsEvent,
+    ) {
         let data_node = ev.payload.get("data").unwrap_or(&ev.payload);
         dispatch_file_done_controls(s_snap, data_node);
-        let mute_evs = extract_mute_controls(data_node, unix_now());
-        if !mute_evs.is_empty() {
-            self.emit(CoreEvent::MuteEventsReceived(mute_evs));
-        }
-
-        for sync_ev in crate::protocol::sync::extract_mobile_sync_controls(data_node) {
-            self.handle_sync_control_event(s_snap, sync_ev).await;
-        }
 
         if ev.is_voip_ish() {
             for item in crate::protocol::wire::iter_control_items(data_node) {
@@ -236,45 +232,35 @@ impl CoreEngine {
             .as_ref()
             .map(|l| l.uin.clone())
             .unwrap_or_default();
-        let epoch = self.store.current_epoch();
-        let has_more = data_node.get("more").and_then(serde_json::Value::as_i64) == Some(1);
+        let send2me_id = s_snap
+            .login
+            .as_ref()
+            .map(|l| l.send2me_id.clone())
+            .unwrap_or_default();
+        let transport = SessionSyncTransport(s_snap);
+        let outcome = MessageSyncPipeline::ingest_ws_event(
+            &transport,
+            &self.store,
+            &self.known_threads,
+            &uin,
+            &send2me_id,
+            &ev,
+            unix_now(),
+        )
+        .await;
 
-        if ev.is_chat_ish() {
-            let mut ws_threads = Vec::new();
-            if let Some(li) = s_snap.login.as_ref() {
-                if !li.send2me_id.is_empty() {
-                    ws_threads.push(Thread {
-                        id: li.send2me_id.clone(),
-                        name: "Cloud của tôi (Lưu trữ)".into(),
-                        ..Default::default()
-                    });
-                }
-            }
-            crate::protocol::messaging::polling::merge_previews(&mut ws_threads, &ev.payload);
-            ws_threads.retain(|t| !t.messages.is_empty());
-            if !ws_threads.is_empty() {
-                resolve_thread_names(s_snap, &mut ws_threads).await;
-                let _ = self
-                    .store
-                    .persist_ws_batch_for(
-                        &uin,
-                        epoch,
-                        ws_threads.clone(),
-                        ev.ws_cursor_snapshot.clone(),
-                    )
-                    .await;
-                self.emit(CoreEvent::ThreadsUpdated(ws_threads));
-            } else if ev.ws_cursor_snapshot.is_some() && !has_more {
-                let _ = self
-                    .store
-                    .persist_ws_batch_for(&uin, epoch, Vec::new(), ev.ws_cursor_snapshot.clone())
-                    .await;
-            }
-        } else if ev.ws_cursor_snapshot.is_some() && !has_more {
-            let _ = self
-                .store
-                .persist_ws_batch_for(&uin, epoch, Vec::new(), ev.ws_cursor_snapshot.clone())
-                .await;
+        if outcome.stale_epoch {
+            return;
+        }
+        if !outcome.mute_events.is_empty() {
+            self.emit(CoreEvent::MuteEventsReceived(outcome.mute_events));
+        }
+        for sync_ev in outcome.sync_controls {
+            self.handle_sync_control_event(s_snap, sync_ev).await;
+        }
+        if !outcome.threads.is_empty() {
+            self.dispatch_autoreplies(s_snap, &outcome.threads).await;
+            self.emit(CoreEvent::ThreadsUpdated(outcome.threads));
         }
     }
 

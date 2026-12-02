@@ -94,3 +94,94 @@ async fn sync_phone_messages_emits_finished_error_when_already_running() {
         "expected PhoneSyncFinished with empty threads and error, got: {captured:?}"
     );
 }
+
+#[tokio::test]
+async fn handle_ws_event_routes_through_pipeline_for_inv6_unreads_and_known_threads() {
+    use std::sync::{Arc, Mutex as StdMutex};
+
+    use serde_json::json;
+
+    use crate::protocol::messaging::Thread;
+    use crate::protocol::registry::ws;
+    use crate::protocol::session::LoginInfo;
+    use crate::protocol::socket::WsEvent;
+
+    struct CollectSink(Arc<StdMutex<Vec<CoreEvent>>>);
+    impl CoreEventSink for CollectSink {
+        fn emit(&self, ev: CoreEvent) {
+            self.0.lock().unwrap().push(ev);
+        }
+    }
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let db_file = std::env::temp_dir().join(format!("alolite-ws-engine-{nonce}.db"));
+    let db_path = db_file.to_string_lossy().into_owned();
+
+    let events = Arc::new(StdMutex::new(Vec::new()));
+    let sink = Arc::new(CollectSink(Arc::clone(&events)));
+    let mut session = Session::new(false, false, false).unwrap();
+    session.login = Some(LoginInfo {
+        uin: "uin_ws_engine".into(),
+        display_name: "Tester".into(),
+        ..Default::default()
+    });
+    let engine = CoreEngine::with_db_path(session, &db_path, sink);
+    engine
+        .store
+        .persist_threads(vec![Thread {
+            id: "peer_1".into(),
+            name: "Alice".into(),
+            ..Default::default()
+        }])
+        .await;
+    engine.store.mark_thread_seen("peer_1", "1000").await;
+    engine.set_known_threads(vec![("peer_1".into(), "Alice".into(), false)]);
+
+    let s_snap = engine.session_arc().lock().await.clone();
+    let ev = WsEvent {
+        cmd: ws::PUSH_MSG_1_1,
+        sub_cmd: 0,
+        version: 1,
+        payload: json!({
+            "data": {
+                "msgs": [{
+                    "msgId": "1002",
+                    "uidFrom": "peer_1",
+                    "idTo": "peer_1",
+                    "content": "ws push hello",
+                    "msgType": "webchat",
+                    "ts": "1700000005000",
+                    "dName": "Alice"
+                }]
+            }
+        }),
+        ws_cursor_snapshot: None,
+    };
+
+    engine.handle_ws_event(&s_snap, ev).await;
+
+    {
+        let captured = events.lock().unwrap();
+        let updated_threads = captured
+            .iter()
+            .find_map(|e| match e {
+                CoreEvent::ThreadsUpdated(t) => Some(t),
+                _ => None,
+            })
+            .expect("ThreadsUpdated emitted");
+        assert_eq!(updated_threads.len(), 1);
+        assert!(updated_threads[0].unread.unread_ids.contains("1002")); // (INV-6)
+    }
+    assert_eq!(
+        engine.known_threads_snapshot(),
+        vec![("peer_1".into(), "Alice".into(), false)]
+    );
+    assert_eq!(engine.get_messages("peer_1", 10).await.unwrap().len(), 1);
+
+    let _ = std::fs::remove_file(&db_file);
+    let _ = std::fs::remove_file(format!("{db_path}-wal"));
+    let _ = std::fs::remove_file(format!("{db_path}-shm"));
+}
