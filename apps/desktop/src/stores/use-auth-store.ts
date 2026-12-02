@@ -112,7 +112,9 @@ export const useAuthStore = create<AuthState>()(
 
     setQrExpired: (message) =>
       set((state) => {
-        state.qrStatus = message ?? "Mã QR đã hết hạn. Đang tạo mã mới...";
+        const msg = message ?? "Mã QR đã hết hạn. Vui lòng thử lại.";
+        state.qrStatus = msg;
+        state.loginError = msg;
         state.qrDataUrl = null;
         state.qrScannedName = null;
       }),
