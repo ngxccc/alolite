@@ -199,7 +199,18 @@ pub(crate) fn process_companion_link_data(cs: &mut CompanionState, data: &Value)
 }
 
 pub async fn wait_for_scan(s: &Session, q: &mut QrLogin) -> Result<QrScannedProfile> {
-    let url = format!("{}&lang=vi", q.chk_wait_scan);
+    wait_for_scan_with(s, q, |_| {}).await
+}
+
+pub async fn wait_for_scan_with<F>(
+    s: &Session,
+    q: &mut QrLogin,
+    mut on_qr_refresh: F,
+) -> Result<QrScannedProfile>
+where
+    F: FnMut(&QrLogin),
+{
+    let mut url = format!("{}&lang=vi", q.chk_wait_scan);
     let deadline = std::time::Instant::now() + Duration::from_secs(q.qr_timeout.max(30));
     let mut attempts: u32 = 0;
     loop {
@@ -231,6 +242,32 @@ pub async fn wait_for_scan(s: &Session, q: &mut QrLogin) -> Result<QrScannedProf
                             display_name: scanned.display_name(),
                             avatar: scanned.avatar(),
                         });
+                    }
+                } else if let Some(data) = v.get("data").filter(|d| !d.is_null()) {
+                    if data.get("token_id").is_some()
+                        || data.get("base64_qr").is_some()
+                        || data.get("qr_cnt").is_some()
+                    {
+                        if let Ok(mut next_q) = QrLogin::from_data(data) {
+                            next_q.companion_state = q.companion_state.take();
+                            if next_q.chk_wait_scan.is_empty() {
+                                next_q.chk_wait_scan = q.chk_wait_scan.clone();
+                            }
+                            *q = next_q;
+                            url = format!("{}&lang=vi", q.chk_wait_scan);
+                            attempts = 0;
+                            on_qr_refresh(q);
+                            tokio::time::sleep(Duration::from_millis(800)).await;
+                            continue;
+                        }
+                    }
+                    attempts += 1;
+                    if attempts > q.qr_retry.max(1) {
+                        bail!(
+                            "waiting scan: server error {}: {}",
+                            env.code(),
+                            env.message()
+                        );
                     }
                 } else {
                     attempts += 1;
@@ -310,6 +347,13 @@ pub async fn confirm(s: &Session, q: &QrLogin) -> Result<QrConfirmResult> {
                 if !sek.is_empty() && sek != "EXPIRED" {
                     return Ok(QrConfirmResult::new(sek, v));
                 }
+            }
+            if v.get("data")
+                .and_then(|d| d.get("chatUid").or_else(|| d.get("uid")))
+                .and_then(Value::as_str)
+                .is_some_and(|u| !u.is_empty())
+            {
+                return Ok(QrConfirmResult::new(String::new(), v));
             }
             // Still waiting for user confirmation
             tokio::time::sleep(Duration::from_millis(800)).await;

@@ -166,7 +166,19 @@ impl CoreEngine {
                         },
                     });
 
-                    let scan_res = qr::wait_for_scan(&s_snap, &mut q).await;
+                    let scan_res = qr::wait_for_scan_with(&s_snap, &mut q, |next_q| {
+                        if let Ok((w, h, pixels)) = next_q.rgba() {
+                            engine.emit(CoreEvent::QrReady {
+                                qr_login: next_q.clone(),
+                                qr_image: CoreImageData {
+                                    width: w,
+                                    height: h,
+                                    rgba: pixels,
+                                },
+                            });
+                        }
+                    })
+                    .await;
                     let Ok(scanned) = scan_res else {
                         if let Err(e) = scan_res {
                             engine.emit(CoreEvent::QrExpired(format!("Mã QR đã hết hạn ({e})")));
