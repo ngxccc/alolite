@@ -199,7 +199,7 @@ crates/alolite-desktop/   `alolite-desktop` binary: Tauri v2 host wrapping aloli
 ```
 
 apps/desktop/ React + TypeScript UI (src/{app,shared,features})
-docs/ Engineering standards, ADRs, design, roadmap, legal
+docs/ Engineering standards, ADRs, design, legal
 packaging/ Linux (.deb, .rpm, .AppImage, .tar.gz) and Windows (NSIS installer) packaging
 
 ```

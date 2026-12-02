@@ -21,3 +21,14 @@ Repo-specific overrides and structural invariants for `/code-review` (complement
 - **Model the domain and type discipline.** Encode stateful logic and repeated shape assumptions in explicit state machines, tables or registries, or typed wire structs so illegal states are unrepresentable; parse external Zalo wire payloads at boundaries and keep domain logic pure.
 - **Minimize reader load and subtract first.** Remove dead weight before adding abstractions, collapse one-caller wrappers, and shrink mutable scope.
 - **Clean cutover (migrate and delete in one wave).** When introducing a new internal API or target architecture, migrate all callers and delete legacy APIs or throwaway compatibility shims in the same wave.
+
+## Rule to Enforcer map
+
+| Rule / invariant                                                                                      | Automated enforcer                                                             |
+| :---------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------- |
+| `StoreHandle` persistence boundary, `protocol/` ↔ `storage/` purity, Tauri command non-blocking reads | `bun run check:arch` (`scripts/check-architecture.ts`)                         |
+| UI cross-feature boundary, Bun workspace lockfile hygiene, strict IPC dispatch coverage               | `bun run check:arch` (`scripts/check-architecture.ts`)                         |
+| `.github` YAML syntax, `labeler.yml` glob safety, `RUNNER_OS` guards for `GITHUB_ENV` paths           | `bun run check:arch` (`github-yaml-hygiene`)                                   |
+| Cross-platform `package.json` lifecycle hooks (no POSIX `./*.sh`) and valid `AGENTS.md` doc links     | `bun run check:arch` (`cross-platform-package-scripts`, `agents-doc-pointers`) |
+| Cross-OS LF line endings                                                                              | `.gitattributes` + Rust `ipc_types_sync` test                                  |
+| Script lint, unit tests, Rust/UI formatting & guardrails on commit                                    | `.githooks/pre-commit`                                                         |

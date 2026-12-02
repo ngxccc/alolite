@@ -58,11 +58,18 @@ if [ -n "$MD_OR_SCRIPT_FILES" ]; then
   fi
 fi
 
-# 5. Check scripts tests if any release/version script is staged
+# 5. Check scripts lint & tests if any release/version/guardrail script is staged
 SCRIPT_FILES=$(echo "$STAGED_FILES" | grep -E '^scripts/.*\.(ts|js)$' || true)
 if [ -n "$SCRIPT_FILES" ]; then
   echo "🔍 [pre-commit] Verifying release and versioning scripts..."
   if command -v bun >/dev/null 2>&1; then
+    if ! bun run lint:scripts >/dev/null 2>&1; then
+      echo ""
+      echo "❌ [pre-commit] Linter failed for modified scripts in scripts/!"
+      echo "   Please run 'bun run lint:scripts' to inspect."
+      echo ""
+      exit 1
+    fi
     if ! bun test scripts/ >/dev/null 2>&1; then
       echo ""
       echo "❌ [pre-commit] Tests failed for modified scripts in scripts/!"

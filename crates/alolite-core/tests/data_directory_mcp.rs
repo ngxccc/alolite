@@ -1,5 +1,5 @@
 //! Process-level storage checks for `alolite-mcp` without touching a real session or HOME.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -36,13 +36,22 @@ impl Drop for Fixture {
     }
 }
 
+fn mcp_command_clean_env(cwd: &Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_alolite-mcp"));
+    cmd.env_remove("HOME")
+        .env_remove("XDG_DATA_HOME")
+        .env_remove("LOCALAPPDATA")
+        .env_remove("APPDATA")
+        .current_dir(cwd);
+    cmd
+}
+
 #[test]
 fn explicit_storage_is_stable_and_invalid_directory_fails_before_network() {
     let fixture = Fixture::new();
     let data = fixture.0.join("explicit-data");
-    let result = Command::new(env!("CARGO_BIN_EXE_alolite-mcp"))
+    let result = mcp_command_clean_env(&fixture.0)
         .args(["--data-dir", data.to_str().unwrap(), "--print-data-dir"])
-        .current_dir(&fixture.0)
         .output()
         .unwrap();
     assert!(
@@ -55,9 +64,8 @@ fn explicit_storage_is_stable_and_invalid_directory_fails_before_network() {
         data.to_str().unwrap()
     );
     std::fs::write(data.join("keep.fixture"), b"retained fixture").unwrap();
-    let result = Command::new(env!("CARGO_BIN_EXE_alolite-mcp"))
+    let result = mcp_command_clean_env(&fixture.0)
         .args(["--data-dir", data.to_str().unwrap(), "--print-data-dir"])
-        .current_dir(&fixture.0)
         .output()
         .unwrap();
     assert!(result.status.success());
@@ -65,13 +73,12 @@ fn explicit_storage_is_stable_and_invalid_directory_fails_before_network() {
         std::fs::read(data.join("keep.fixture")).unwrap(),
         b"retained fixture"
     );
-    let bad = Command::new(env!("CARGO_BIN_EXE_alolite-mcp"))
+    let bad = mcp_command_clean_env(&fixture.0)
         .args([
             "--data-dir",
             data.join("keep.fixture").to_str().unwrap(),
             "--print-data-dir",
         ])
-        .current_dir(&fixture.0)
         .output()
         .unwrap();
     assert!(!bad.status.success());
@@ -131,13 +138,8 @@ fn finder_bundle_with_root_cwd_selects_private_application_support() {
 #[test]
 fn fallback_keeps_cwd_when_env_unset_and_version_does_not_prepare_storage() {
     let fixture = Fixture::new();
-    let result = Command::new(env!("CARGO_BIN_EXE_alolite-mcp"))
+    let result = mcp_command_clean_env(&fixture.0)
         .args(["--print-data-dir"])
-        .env_remove("HOME")
-        .env_remove("XDG_DATA_HOME")
-        .env_remove("LOCALAPPDATA")
-        .env_remove("APPDATA")
-        .current_dir(&fixture.0)
         .output()
         .unwrap();
     assert!(result.status.success());
@@ -146,12 +148,8 @@ fn fallback_keeps_cwd_when_env_unset_and_version_does_not_prepare_storage() {
         fixture.0.to_str().unwrap()
     );
     let data = fixture.0.join("not-created");
-    let result = Command::new(env!("CARGO_BIN_EXE_alolite-mcp"))
+    let result = mcp_command_clean_env(&fixture.0)
         .args(["--version", "--data-dir", data.to_str().unwrap()])
-        .env_remove("HOME")
-        .env_remove("LOCALAPPDATA")
-        .env_remove("APPDATA")
-        .current_dir(&fixture.0)
         .output()
         .unwrap();
     assert!(result.status.success());
@@ -230,11 +228,10 @@ fn windows_appdata_selects_local_then_roaming_alolite() {
     std::fs::create_dir(&local).unwrap();
     std::fs::create_dir(&roaming).unwrap();
 
-    let result = Command::new(env!("CARGO_BIN_EXE_alolite-mcp"))
+    let result = mcp_command_clean_env(&fixture.0)
         .args(["--print-data-dir"])
         .env("LOCALAPPDATA", &local)
         .env("APPDATA", &roaming)
-        .current_dir(&fixture.0)
         .output()
         .unwrap();
     assert!(
@@ -247,11 +244,9 @@ fn windows_appdata_selects_local_then_roaming_alolite() {
         local.join("alolite").to_str().unwrap()
     );
 
-    let result = Command::new(env!("CARGO_BIN_EXE_alolite-mcp"))
+    let result = mcp_command_clean_env(&fixture.0)
         .args(["--print-data-dir"])
-        .env_remove("LOCALAPPDATA")
         .env("APPDATA", &roaming)
-        .current_dir(&fixture.0)
         .output()
         .unwrap();
     assert!(
@@ -276,13 +271,9 @@ fn malformed_storage_options_fail_before_startup() {
         vec!["--data-dir", "-d"],
         vec!["--data-dir", "-v"],
     ] {
-        let result = Command::new(env!("CARGO_BIN_EXE_alolite-mcp"))
+        let result = mcp_command_clean_env(&fixture.0)
             .args(&args)
             .arg("--print-data-dir")
-            .env_remove("HOME")
-            .env_remove("LOCALAPPDATA")
-            .env_remove("APPDATA")
-            .current_dir(&fixture.0)
             .output()
             .unwrap();
         assert!(!result.status.success(), "accepted {args:?}");
@@ -321,12 +312,8 @@ fn bundled_version_does_not_create_application_support_or_require_home() {
 fn relative_storage_is_private_and_unrelated_cwd_state_is_untouched() {
     let fixture = Fixture::new();
     std::fs::write(fixture.0.join("session.json"), b"existing fixture").unwrap();
-    let result = Command::new(env!("CARGO_BIN_EXE_alolite-mcp"))
+    let result = mcp_command_clean_env(&fixture.0)
         .args(["--data-dir=relative-data", "--print-data-dir"])
-        .env_remove("HOME")
-        .env_remove("LOCALAPPDATA")
-        .env_remove("APPDATA")
-        .current_dir(&fixture.0)
         .output()
         .unwrap();
     assert!(
@@ -366,12 +353,8 @@ fn relative_storage_is_private_and_unrelated_cwd_state_is_untouched() {
 fn mcp_stdio_exits_cleanly_on_empty_stdin() {
     let fixture = Fixture::new();
     let data = fixture.0.join("data");
-    let result = Command::new(env!("CARGO_BIN_EXE_alolite-mcp"))
+    let result = mcp_command_clean_env(&fixture.0)
         .args(["--data-dir", data.to_str().unwrap()])
-        .env_remove("HOME")
-        .env_remove("LOCALAPPDATA")
-        .env_remove("APPDATA")
-        .current_dir(&fixture.0)
         .stdin(Stdio::null())
         .output()
         .unwrap();
