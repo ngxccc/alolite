@@ -31,6 +31,8 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
   const infoDrawerOpen = useChatStore((s) => s.infoDrawerOpen);
   const toggleInfoDrawer = useChatStore((s) => s.toggleInfoDrawer);
   const callPhase = useCallStore((s) => s.phase);
+  const voiceCallSupported = useCallStore((s) => s.voiceCallSupported);
+  const voiceCallReason = useCallStore((s) => s.voiceCallReason);
   const startCall = useCallStore((s) => s.startCall);
   const canAudioCall = !thread.is_group && !thread.name.includes("Cloud của tôi");
 
@@ -89,7 +91,7 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
                   variant="ghost"
                   size="icon"
                   aria-label="Gọi thoại"
-                  disabled={callPhase !== "idle"}
+                  disabled={callPhase !== "idle" || !voiceCallSupported}
                   className="h-8 w-8 text-muted-foreground hover:text-foreground"
                   onClick={() => {
                     void startCall(thread.id, thread.name, thread.avatar);
@@ -99,7 +101,9 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
                 </Button>
               }
             />
-            <TooltipContent>Gọi thoại</TooltipContent>
+            <TooltipContent>
+              {!voiceCallSupported && voiceCallReason ? voiceCallReason : "Gọi thoại"}
+            </TooltipContent>
           </Tooltip>
         ) : null}
 

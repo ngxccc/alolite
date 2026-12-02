@@ -41,6 +41,8 @@ interface CallStoreState {
   speakerLevel: number;
   micGainPct: number;
   speakerGainPct: number;
+  voiceCallSupported: boolean;
+  voiceCallReason: string | null;
   applyCallState: (snap: CallStateSnapshot) => void;
   applyAudioLevels: (levels: {
     mic_level: number;
@@ -48,6 +50,7 @@ interface CallStoreState {
     mic_gain_pct: number;
     speaker_gain_pct: number;
   }) => void;
+  setVoiceCallSupport: (supported: boolean, reason: string | null) => void;
   setSelectedDevices: (micId: string | null, speakerId: string | null) => void;
   setAudioConfig: (
     autoMic: boolean,
@@ -96,6 +99,8 @@ export const useCallStore = create<CallStoreState>()(
     speakerLevel: 0,
     micGainPct: 100,
     speakerGainPct: 100,
+    voiceCallSupported: true,
+    voiceCallReason: null,
 
     applyCallState: (snap) =>
       set((state) => {
@@ -118,6 +123,12 @@ export const useCallStore = create<CallStoreState>()(
         state.speakerLevel = levels.speaker_level;
         state.micGainPct = levels.mic_gain_pct;
         state.speakerGainPct = levels.speaker_gain_pct;
+      }),
+
+    setVoiceCallSupport: (supported, reason) =>
+      set((state) => {
+        state.voiceCallSupported = supported;
+        state.voiceCallReason = reason;
       }),
 
     setSelectedDevices: (micId, speakerId) =>

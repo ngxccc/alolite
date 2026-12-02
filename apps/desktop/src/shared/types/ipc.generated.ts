@@ -197,6 +197,8 @@ export type CoreBootstrapSnapshot = {
 	phone_sync_running: boolean,
 	inline_video_supported: boolean,
 	inline_video_reason: string | null,
+	voice_call_supported: boolean,
+	voice_call_reason: string | null,
 };
 
 /**  Consolidated action command dispatched from `alolite-desktop` to [`super::CoreEngine`]. */

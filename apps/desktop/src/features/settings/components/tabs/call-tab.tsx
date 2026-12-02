@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Mic, Volume2 } from "lucide-react";
+import { Info, Mic, Volume2 } from "lucide-react";
 import { startIncomingRingtone } from "@/shared/lib/ringtone";
 import type { AudioDeviceList } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
@@ -13,6 +13,8 @@ import type { SettingsTabProps } from "../types";
 export function CallTab({ settings, updateSettings }: SettingsTabProps) {
   const showToast = useUIStore((s) => s.showToast);
   const phase = useCallStore((s) => s.phase);
+  const voiceCallSupported = useCallStore((s) => s.voiceCallSupported);
+  const voiceCallReason = useCallStore((s) => s.voiceCallReason);
   const micLevel = useCallStore((s) => s.micLevel);
   const micGainPct = useCallStore((s) => s.micGainPct);
   const speakerGainPct = useCallStore((s) => s.speakerGainPct);
@@ -88,6 +90,16 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
 
   return (
     <>
+      {!voiceCallSupported ? (
+        <div
+          role="status"
+          className="mb-4 flex items-start gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground"
+        >
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-foreground" aria-hidden="true" />
+          <span>{voiceCallReason ?? "Gọi thoại hiện chưa hỗ trợ trên nền tảng này."}</span>
+        </div>
+      ) : null}
+
       <SectionHeading>Thiết bị & âm lượng cuộc gọi</SectionHeading>
       <SettingCard>
         <div className="px-4 py-3">
@@ -158,7 +170,7 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
             type="button"
             variant={testingMic ? "secondary" : "outline"}
             size="sm"
-            disabled={phase !== "idle"}
+            disabled={phase !== "idle" || !voiceCallSupported}
             onClick={() => void handleToggleMicTest()}
           >
             {testingMic ? "Dừng thử micro" : "Thử micro"}

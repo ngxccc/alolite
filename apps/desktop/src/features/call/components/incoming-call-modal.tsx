@@ -17,6 +17,8 @@ export function IncomingCallModal() {
   const peerId = useCallStore((s) => s.peerId);
   const peerName = useCallStore((s) => s.peerName);
   const peerAvatar = useCallStore((s) => s.peerAvatar);
+  const voiceCallSupported = useCallStore((s) => s.voiceCallSupported);
+  const voiceCallReason = useCallStore((s) => s.voiceCallReason);
   const ringtoneEnabled = useSettingsStore((s) => s.settings?.call_ringtone_enabled ?? true);
   const ringtoneVolumePct = useSettingsStore((s) => s.settings?.call_ringtone_volume_percent ?? 80);
   const answerCall = useCallStore((s) => s.answerCall);
@@ -82,7 +84,9 @@ export function IncomingCallModal() {
             {displayName}
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
-            Cuộc gọi thoại đến · Đang đổ chuông…
+            {voiceCallSupported
+              ? "Cuộc gọi thoại đến · Đang đổ chuông…"
+              : `${voiceCallReason ?? "Gọi thoại hiện chưa hỗ trợ trên nền tảng này."} Hãy nghe máy trên điện thoại.`}
           </DialogDescription>
         </DialogHeader>
 
@@ -99,6 +103,7 @@ export function IncomingCallModal() {
           <Button
             type="button"
             variant="default"
+            disabled={!voiceCallSupported}
             className="gap-2 bg-online text-primary-foreground hover:bg-online/90"
             onClick={() => void handleAnswer(true)}
           >

@@ -154,6 +154,8 @@ describe("coreEventRouter + feature domain invariants", () => {
       phone_sync_running: false,
       inline_video_supported: true,
       inline_video_reason: null,
+      voice_call_supported: true,
+      voice_call_reason: null,
     };
 
     bootstrapStores(snapshot);
@@ -218,6 +220,8 @@ describe("coreEventRouter + feature domain invariants", () => {
       phone_sync_running: false,
       inline_video_supported: true,
       inline_video_reason: null,
+      voice_call_supported: true,
+      voice_call_reason: null,
     });
     useChatStore.getState().selectThread("u_200");
 
@@ -271,6 +275,8 @@ describe("coreEventRouter + feature domain invariants", () => {
       phone_sync_running: false,
       inline_video_supported: true,
       inline_video_reason: null,
+      voice_call_supported: true,
+      voice_call_reason: null,
     });
 
     dispatchCoreEvent({
@@ -418,5 +424,36 @@ describe("coreEventRouter + feature domain invariants", () => {
     ];
     expect(uniqueReferenceIndex(dupMessages, "ok")).toBeNull();
     expect(uniqueReferenceIndex(dupMessages, "2")).toBe(1);
+  });
+
+  it("propagates voice_call_supported and voice_call_reason from bootstrap snapshot into call store", () => {
+    const settings = makeSettings();
+    bootstrapStores({
+      app_version: "0.0.1",
+      dev_mode: false,
+      logged_in: false,
+      uin: "",
+      display_name: "",
+      avatar: null,
+      threads: [],
+      settings,
+      saved_accounts: [],
+      popular_stickers: [],
+      onion_stickers: [],
+      pinned_packs: [],
+      app_logo_data_url: "",
+      active_db_path: "test.db",
+      sync_running: false,
+      phone_sync_running: false,
+      inline_video_supported: true,
+      inline_video_reason: null,
+      voice_call_supported: false,
+      voice_call_reason: "Gọi thoại hiện chưa hỗ trợ trên nền tảng này.",
+    });
+
+    expect(useCallStore.getState().voiceCallSupported).toBe(false);
+    expect(useCallStore.getState().voiceCallReason).toBe(
+      "Gọi thoại hiện chưa hỗ trợ trên nền tảng này.",
+    );
   });
 });

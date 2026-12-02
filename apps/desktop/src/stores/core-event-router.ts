@@ -52,6 +52,7 @@ export function bootstrapStores(snap: CoreBootstrapSnapshot): void {
     snap.settings.mic_gain_percent,
     snap.settings.speaker_gain_percent,
   );
+  call.setVoiceCallSupport(snap.voice_call_supported, snap.voice_call_reason ?? null);
   chat.setThreads(sorted);
   chat.selectThread(sorted[0]?.id ?? null);
   chat.setInfoDrawerOpen(snap.settings.info_drawer_open);
