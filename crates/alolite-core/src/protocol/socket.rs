@@ -26,6 +26,8 @@ use futures_util::{SinkExt, StreamExt};
 use generic_array::typenum::U16;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio_tungstenite::connect_async;
@@ -35,8 +37,10 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::clock::now_ms;
+use crate::protocol::messaging::polling::state::QueueStatusEntryWireData;
+use crate::protocol::messaging::polling::QueueCursor;
 use crate::protocol::registry::ws;
-use crate::protocol::wire::WireData;
+use crate::protocol::wire::{field_str, pick_str, WireData};
 use crate::session::{truncate, Session};
 
 /// Send a raw encoded frame over the active `zpw_ws` WebSocket if connected.
@@ -229,6 +233,134 @@ pub fn decrypt_payload(cipher_key: Option<&[u8]>, encrypt: u8, data: &str) -> Re
     }
 }
 
+/// Persisted per-queue offline pull cursors (`"510_1"`, `"511_1"`, `"603_1"`, …) for `zpw_ws`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WsQueueState {
+    #[serde(default)]
+    pub queues: BTreeMap<String, QueueCursor>,
+}
+
+impl WsQueueState {
+    /// Cursor `(lastId, preIds)` to send in a WS offline pull frame (`first: true`).
+    pub fn cursor_for(&self, cmd: u16, sub_cmd: u8) -> (Value, Value) {
+        let qkey = format!("{cmd}_{sub_cmd}");
+        if let Some(entry) = self.queues.get(&qkey) {
+            if entry.last_id.parse::<u128>().unwrap_or(0) > 1 {
+                return (Value::String(entry.last_id.clone()), json!(entry.ids));
+            }
+        }
+        (json!(1), json!([]))
+    }
+
+    fn advance_queue(
+        &mut self,
+        qkey: &str,
+        new_last_id: Option<&str>,
+        new_ids: Option<&[Value]>,
+    ) -> bool {
+        let entry = self
+            .queues
+            .entry(qkey.to_string())
+            .or_insert_with(|| QueueCursor {
+                last_id: "1".into(),
+                ids: Vec::new(),
+            });
+        let mut changed = false;
+
+        if let Some(lid) = new_last_id {
+            let new_num = lid.parse::<u128>().unwrap_or(0);
+            let cur_num = entry.last_id.parse::<u128>().unwrap_or(0);
+            if new_num > 1 && new_num > cur_num {
+                entry.last_id = lid.to_string();
+                changed = true;
+            }
+        }
+
+        if let Some(ids_arr) = new_ids {
+            if !ids_arr.is_empty() {
+                let max_lid = if entry.last_id.parse::<u128>().unwrap_or(0) > 1 {
+                    entry.last_id.parse::<u128>().unwrap_or(u128::MAX)
+                } else {
+                    u128::MAX
+                };
+                let mut parsed: Vec<String> = ids_arr
+                    .iter()
+                    .filter_map(|v| match v {
+                        Value::String(s) if !s.is_empty() => Some(s.clone()),
+                        Value::Number(n) => Some(n.to_string()),
+                        _ => None,
+                    })
+                    .filter(|s| s.parse::<u128>().map(|n| n <= max_lid).unwrap_or(true))
+                    .collect();
+                if !parsed.is_empty() {
+                    parsed.sort_by_key(|s| std::cmp::Reverse(s.parse::<u128>().unwrap_or(0)));
+                    parsed.dedup();
+                    parsed.truncate(10);
+                    parsed.reverse();
+                    if entry.ids != parsed {
+                        entry.ids = parsed;
+                        changed = true;
+                    }
+                }
+            }
+        }
+
+        changed
+    }
+
+    /// Monotonically advance queue cursors from a decrypted WebSocket payload.
+    ///
+    /// Returns `true` iff any queue cursor changed.
+    pub fn update_from_payload(&mut self, cmd: u16, sub_cmd: u8, payload: &Value) -> bool {
+        let mut data_node = payload.get("data").unwrap_or(payload);
+        if let Some(inner) = data_node.get("data").filter(|v| v.is_object()) {
+            data_node = inner;
+        }
+        let qkey_self = format!("{cmd}_{sub_cmd}");
+        if let Some(reset_id) = pick_str(data_node, &["resetLastActionId"]) {
+            if reset_id.parse::<u128>().unwrap_or(0) > 1 {
+                let entry = self.queues.entry(qkey_self).or_insert_with(|| QueueCursor {
+                    last_id: "1".into(),
+                    ids: Vec::new(),
+                });
+                let next_ids: Vec<String> = Vec::new();
+                if entry.last_id != reset_id || entry.ids != next_ids {
+                    entry.last_id = reset_id;
+                    entry.ids.clear();
+                    return true;
+                }
+                return false;
+            }
+        }
+
+        let mut changed = false;
+        if let Some(qs) = data_node.get("queueStatus").and_then(Value::as_object) {
+            for (qkey, qval) in qs {
+                let wire = QueueStatusEntryWireData::from_value(qval);
+                let lid = wire.last_id();
+                let ids = wire.ids();
+                if self.advance_queue(qkey, lid.as_deref(), Some(ids)) {
+                    changed = true;
+                }
+            }
+        }
+
+        let is_pull_queue = !matches!(
+            cmd,
+            ws::AUTHEN | ws::PING | ws::PING_ACTIVE | ws::PUSH_MSG_1_1 | ws::PUSH_MSG_GROUP
+        );
+        if is_pull_queue {
+            if let Some(lai) = field_str(data_node.get("lastActionId")) {
+                if self.advance_queue(&qkey_self, Some(&lai), None) {
+                    changed = true;
+                }
+            }
+        }
+
+        changed
+    }
+}
+
 /// One decrypted socket event.
 #[derive(Debug, Clone)]
 pub struct WsEvent {
@@ -237,6 +369,8 @@ pub struct WsEvent {
     pub version: u8,
     /// Decrypted body when possible, otherwise the raw envelope.
     pub payload: Value,
+    /// Point-in-time cursor snapshot if this frame advanced [`WsQueueState`].
+    pub ws_cursor_snapshot: Option<WsQueueState>,
 }
 
 impl WsEvent {
@@ -412,12 +546,18 @@ fn queues_from_auth(auth: &Value) -> Vec<(u16, u8)> {
     out
 }
 
-fn pull_frame(cmd: u16, sub_cmd: u8, req_id: &str) -> Vec<u8> {
+fn pull_frame_with_cursor(
+    cmd: u16,
+    sub_cmd: u8,
+    req_id: &str,
+    last_id: Value,
+    pre_ids: Value,
+) -> Vec<u8> {
     let data = json!({
         "first": true,
         "reqId": req_id,
-        "lastId": 1,
-        "preIds": [],
+        "lastId": last_id,
+        "preIds": pre_ids,
     });
     encode_frame(cmd, sub_cmd, 1, Some(&data))
 }
@@ -435,13 +575,16 @@ fn pull_next_frame(cmd: u16, sub_cmd: u8, req_id: &str, last_id: Value, pre_ids:
 /// Connect, authenticate, pull the control/voip queues, then stream events.
 ///
 /// Reconnects forever with capped backoff. Dropping the returned receiver stops the task.
-pub fn spawn(sess: Session) -> mpsc::UnboundedReceiver<WsEvent> {
+pub fn spawn(
+    sess: Session,
+    queue_state: Arc<StdMutex<WsQueueState>>,
+) -> mpsc::UnboundedReceiver<WsEvent> {
     let (tx, rx) = mpsc::unbounded_channel();
     tokio::spawn(async move {
         let mut backoff = 2u64;
         let mut endpoint_idx = 0usize;
         loop {
-            match run_once(&sess, &tx, endpoint_idx).await {
+            match run_once(&sess, &tx, endpoint_idx, &queue_state).await {
                 Ok(reason) => trace(format!("closed: {reason}")),
                 Err(e) => trace(format!("error: {e:#}")),
             }
@@ -461,6 +604,7 @@ async fn run_once(
     sess: &Session,
     tx: &mpsc::UnboundedSender<WsEvent>,
     endpoint_idx: usize,
+    queue_state: &Arc<StdMutex<WsQueueState>>,
 ) -> Result<String> {
     let url = build_url(sess, endpoint_idx);
     trace(format!("connect {url}"));
@@ -571,13 +715,25 @@ async fn run_once(
                         return Err(anyhow!("auth rejected: {text}"));
                     }
                     authed = true;
-                    let _ = tx.send(WsEvent { cmd, sub_cmd, version, payload: auth.clone() });
+                    let _ = tx.send(WsEvent {
+                        cmd,
+                        sub_cmd,
+                        version,
+                        payload: auth.clone(),
+                        ws_cursor_snapshot: None,
+                    });
 
                     for (qcmd, qsub) in queues_from_auth(&auth) {
                         let id = format!("req_{req_id}");
                         req_id += 1;
-                        ws.send(Message::Binary(pull_frame(qcmd, qsub, &id).into())).await?;
-                        trace(format!("-> pull {qcmd}_{qsub} {id}"));
+                        let (last_id, pre_ids) = queue_state
+                            .lock()
+                            .map(|st| st.cursor_for(qcmd, qsub))
+                            .unwrap_or_else(|_| (json!(1), json!([])));
+                        let frame =
+                            pull_frame_with_cursor(qcmd, qsub, &id, last_id.clone(), pre_ids);
+                        ws.send(Message::Binary(frame.into())).await?;
+                        trace(format!("-> pull {qcmd}_{qsub} {id} lastId={last_id}"));
                     }
                     continue;
                 }
@@ -638,7 +794,17 @@ async fn run_once(
                         .await;
                     trace(format!("-> pull next {qkey} {id}"));
                 }
-                let _ = tx.send(WsEvent { cmd, sub_cmd, version, payload });
+                let ws_cursor_snapshot = queue_state.lock().ok().and_then(|mut st| {
+                    st.update_from_payload(cmd, sub_cmd, &payload)
+                        .then(|| st.clone())
+                });
+                let _ = tx.send(WsEvent {
+                    cmd,
+                    sub_cmd,
+                    version,
+                    payload,
+                    ws_cursor_snapshot,
+                });
             }
         }
     }
@@ -694,5 +860,69 @@ mod tests {
     fn gcm_rejects_short_blob() {
         let err = gcm_decrypt(&[0u8; 32], &[0u8; 16]).unwrap_err().to_string();
         assert!(err.contains("too short"), "{err}");
+    }
+
+    #[test]
+    fn ws_queue_state_tracks_monotonic_cursors_and_caps_ids() {
+        let mut st = WsQueueState::default();
+        assert_eq!(st.cursor_for(510, 1), (json!(1), json!([])));
+
+        let pull_510 = json!({
+            "error_code": 0,
+            "data": {
+                "lastActionId": "8399086511016",
+                "queueStatus": {
+                    "510_1": {
+                        "lastId": "8399086511016",
+                        "ids": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]
+                    }
+                }
+            }
+        });
+        assert!(st.update_from_payload(510, 1, &pull_510));
+        assert!(!st.update_from_payload(510, 1, &pull_510));
+        let (lid, pids) = st.cursor_for(510, 1);
+        assert_eq!(lid, json!("8399086511016"));
+        assert_eq!(
+            pids,
+            json!(["3", "4", "5", "6", "7", "8", "9", "10", "11", "12"])
+        );
+
+        let sentinel = json!({
+            "error_code": 0,
+            "data": {
+                "lastActionId": "1",
+                "queueStatus": { "510_1": { "lastId": "1", "ids": [] } }
+            }
+        });
+        assert!(!st.update_from_payload(510, 1, &sentinel));
+        assert_eq!(st.cursor_for(510, 1).0, json!("8399086511016"));
+
+        let push_501 = json!({
+            "error_code": 0,
+            "data": {
+                "lastActionId": "9999999999999",
+                "queueStatus": {
+                    "510_0": { "lastId": "8399086511999", "ids": ["8399086511999"] },
+                    "510_1": { "lastId": "8399086511999", "ids": ["8399086511999"] }
+                }
+            }
+        });
+        assert!(st.update_from_payload(501, 0, &push_501));
+        assert_eq!(st.cursor_for(510, 1).0, json!("8399086511999"));
+        assert!(!st.queues.contains_key("501_0"));
+
+        let frame = pull_frame_with_cursor(
+            510,
+            1,
+            "req_0",
+            json!("8399086511999"),
+            json!(["8399086511999"]),
+        );
+        let (_, cmd, sub, decoded) = decode_frame(&frame).unwrap();
+        assert_eq!((cmd, sub), (510, 1));
+        assert_eq!(decoded["first"], json!(true));
+        assert_eq!(decoded["lastId"], json!("8399086511999"));
+        assert_eq!(decoded["preIds"], json!(["8399086511999"]));
     }
 }

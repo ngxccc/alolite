@@ -160,7 +160,14 @@ impl CoreEngine {
                         let cur_sek = s_snap.zpw_sek.clone().unwrap_or_default();
                         if !cur_sek.is_empty() && (ws_rx.is_none() || ws_sek != cur_sek) {
                             ws_sek = cur_sek;
-                            ws_rx = Some(crate::socket::spawn(s_snap.clone()));
+                            let uin = s_snap
+                                .login
+                                .as_ref()
+                                .map(|l| l.uin.clone())
+                                .unwrap_or_default();
+                            let initial_ws = engine.store.load_ws_queue_state_for(&uin).await;
+                            let ws_state = Arc::new(std::sync::Mutex::new(initial_ws));
+                            ws_rx = Some(crate::socket::spawn(s_snap.clone(), ws_state));
                         }
                         if let Some(rx) = ws_rx.as_mut() {
                             match tokio::time::timeout(Duration::from_millis(1500), rx.recv()).await
@@ -224,6 +231,14 @@ impl CoreEngine {
             }
         }
 
+        let uin = s_snap
+            .login
+            .as_ref()
+            .map(|l| l.uin.clone())
+            .unwrap_or_default();
+        let epoch = self.store.current_epoch();
+        let has_more = data_node.get("more").and_then(serde_json::Value::as_i64) == Some(1);
+
         if ev.is_chat_ish() {
             let mut ws_threads = Vec::new();
             if let Some(li) = s_snap.login.as_ref() {
@@ -239,8 +254,27 @@ impl CoreEngine {
             ws_threads.retain(|t| !t.messages.is_empty());
             if !ws_threads.is_empty() {
                 resolve_thread_names(s_snap, &mut ws_threads).await;
+                let _ = self
+                    .store
+                    .persist_ws_batch_for(
+                        &uin,
+                        epoch,
+                        ws_threads.clone(),
+                        ev.ws_cursor_snapshot.clone(),
+                    )
+                    .await;
                 self.emit(CoreEvent::ThreadsUpdated(ws_threads));
+            } else if ev.ws_cursor_snapshot.is_some() && !has_more {
+                let _ = self
+                    .store
+                    .persist_ws_batch_for(&uin, epoch, Vec::new(), ev.ws_cursor_snapshot.clone())
+                    .await;
             }
+        } else if ev.ws_cursor_snapshot.is_some() && !has_more {
+            let _ = self
+                .store
+                .persist_ws_batch_for(&uin, epoch, Vec::new(), ev.ws_cursor_snapshot.clone())
+                .await;
         }
     }
 

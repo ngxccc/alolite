@@ -6,6 +6,7 @@ use crate::protocol::messaging::threads::{
     deduplicate_threads, is_generic_thread_name, ChatMessage, Thread,
 };
 use crate::protocol::messaging::unread::{compare_ids, UnreadState};
+use crate::protocol::socket::WsQueueState;
 use crate::protocol::wire::{opt_string, opt_u64, strip_group_prefix, WireData};
 use anyhow::Result;
 use rusqlite::{params, OptionalExtension};
@@ -359,28 +360,34 @@ impl MessageStore {
         write_thread_unread_on_conn(&self.conn, thread_id, state)
     }
 
+    fn load_sync_state_json<T: serde::de::DeserializeOwned>(
+        &self,
+        key: &str,
+        log_tag: &str,
+    ) -> Result<Option<T>> {
+        let raw: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT value FROM sync_state WHERE key = ?1",
+                [key],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(raw.and_then(|s| match serde_json::from_str::<T>(&s) {
+            Ok(val) => Some(val),
+            Err(e) => {
+                crate::logger::log_error(log_tag, &e.to_string());
+                None
+            }
+        }))
+    }
+
     /// Load persisted [`PollState`] from `sync_state`, returning `None` if absent.
     ///
     /// # Errors
     /// Returns an error if the SQLite query fails.
     pub fn load_poll_state(&self) -> Result<Option<PollState>> {
-        let raw: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT value FROM sync_state WHERE key = 'poll_state'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
-        Ok(
-            raw.and_then(|s| match serde_json::from_str::<PollState>(&s) {
-                Ok(ps) => Some(ps),
-                Err(e) => {
-                    crate::logger::log_error("storage::load_poll_state", &e.to_string());
-                    None
-                }
-            }),
-        )
+        self.load_sync_state_json("poll_state", "storage::load_poll_state")
     }
 
     /// Persist [`PollState`] into `sync_state`.
@@ -388,7 +395,23 @@ impl MessageStore {
     /// # Errors
     /// Returns an error if serialization or SQLite write fails.
     pub fn save_poll_state(&self, state: &PollState) -> Result<()> {
-        save_poll_state_on_conn(&self.conn, state)
+        save_sync_state_json_on_conn(&self.conn, "poll_state", state)
+    }
+
+    /// Load persisted [`WsQueueState`] from `sync_state`, returning `None` if absent.
+    ///
+    /// # Errors
+    /// Returns an error if the SQLite query fails.
+    pub fn load_ws_queue_state(&self) -> Result<Option<WsQueueState>> {
+        self.load_sync_state_json("ws_queue_state", "storage::load_ws_queue_state")
+    }
+
+    /// Persist [`WsQueueState`] into `sync_state`.
+    ///
+    /// # Errors
+    /// Returns an error if serialization or SQLite write fails.
+    pub fn save_ws_queue_state(&self, state: &WsQueueState) -> Result<()> {
+        save_sync_state_json_on_conn(&self.conn, "ws_queue_state", state)
     }
 
     /// Hydrate `threads` with persisted threads and message history from SQLite.
@@ -696,12 +719,16 @@ fn write_thread_unread_on_conn(
     Ok(())
 }
 
-fn save_poll_state_on_conn(conn: &rusqlite::Connection, state: &PollState) -> Result<()> {
-    let json = serde_json::to_string(state)?;
+fn save_sync_state_json_on_conn<T: Serialize>(
+    conn: &rusqlite::Connection,
+    key: &str,
+    value: &T,
+) -> Result<()> {
+    let json = serde_json::to_string(value)?;
     conn.execute(
-        "INSERT INTO sync_state (key, value) VALUES ('poll_state', ?1)
+        "INSERT INTO sync_state (key, value) VALUES (?1, ?2)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        params![json],
+        params![key, json],
     )?;
     Ok(())
 }
@@ -752,11 +779,40 @@ pub fn persist_threads_with_poll_state(
     threads: &[Thread],
     poll_state: Option<&PollState>,
 ) -> Result<usize> {
+    persist_threads_with_sync_state(store, threads, "poll_state", poll_state)
+}
+
+/// Persist threads, messages, [`UnreadState`], and optional [`WsQueueState`] in one SQLite transaction.
+///
+/// # Errors
+/// Returns an error if the transaction, thread/message upsert, or `WsQueueState` write fails.
+///
+/// # Invariants
+/// - INV-6: `last_seen_id` is monotonic and `WsQueueState` commits atomically with ingested WS messages.
+pub fn persist_threads_with_ws_state(
+    store: &mut MessageStore,
+    threads: &[Thread],
+    ws_state: Option<&WsQueueState>,
+) -> Result<usize> {
+    persist_threads_with_sync_state(store, threads, "ws_queue_state", ws_state)
+}
+
+fn persist_threads_with_sync_state<T: Serialize>(
+    store: &mut MessageStore,
+    threads: &[Thread],
+    state_key: &str,
+    sync_state: Option<&T>,
+) -> Result<usize> {
     // One transaction for the whole snapshot: in autocommit every row was its own fsync.
     store.conn.execute_batch("BEGIN")?;
-    let res = persist_threads_inner(store, threads).and_then(|count| {
-        if let Some(ps) = poll_state {
-            save_poll_state_on_conn(&store.conn, ps)?;
+    let res = (if threads.is_empty() {
+        Ok(0)
+    } else {
+        persist_threads_inner(store, threads)
+    })
+    .and_then(|count| {
+        if let Some(st) = sync_state {
+            save_sync_state_json_on_conn(&store.conn, state_key, st)?;
         }
         Ok(count)
     });
@@ -826,6 +882,14 @@ pub fn load_poll_state_for_account(uin: &str) -> Option<PollState> {
     MessageStore::open(&db_path)
         .ok()
         .and_then(|store| store.load_poll_state().ok().flatten())
+}
+
+/// Load persisted [`WsQueueState`] for account `uin`, returning `None` if not yet saved.
+pub fn load_ws_queue_state_for_account(uin: &str) -> Option<WsQueueState> {
+    let db_path = super::models::db_path_for_account(uin);
+    MessageStore::open(&db_path)
+        .ok()
+        .and_then(|store| store.load_ws_queue_state().ok().flatten())
 }
 
 /// Hydrate `threads` from the SQLite history of account `uin` (`PRELOAD_MSGS` messages per thread).

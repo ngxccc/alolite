@@ -22,9 +22,9 @@ pub use sync_ingest::{
 };
 pub use thread_cache::{load_threads_cache, save_threads_cache};
 pub use threads::{
-    load_history_into_threads, load_poll_state_for_account, persist_account_threads,
-    persist_account_threads_with_poll_state, persist_threads, persist_threads_with_poll_state,
-    preload_account_history,
+    load_history_into_threads, load_poll_state_for_account, load_ws_queue_state_for_account,
+    persist_account_threads, persist_account_threads_with_poll_state, persist_threads,
+    persist_threads_with_poll_state, persist_threads_with_ws_state, preload_account_history,
 };
 
 /// Current SQLite schema version tracked via `PRAGMA user_version`.
@@ -751,6 +751,50 @@ mod tests {
         let loaded_ps = store.load_poll_state().unwrap().unwrap();
         assert_eq!(loaded_ps.last_action_id, "999888777");
         assert_eq!(loaded_ps.last_action_id_other, "111222333");
+    }
+
+    #[test]
+    fn ws_queue_state_persists_atomically_and_roundtrips() {
+        let mut store = MessageStore::open(":memory:").unwrap();
+        assert_eq!(store.load_ws_queue_state().unwrap(), None);
+
+        let mut ws = crate::protocol::socket::WsQueueState::default();
+        ws.update_from_payload(
+            510,
+            1,
+            &serde_json::json!({
+                "data": {
+                    "lastActionId": "14762018147282",
+                    "queueStatus": {
+                        "510_1": { "lastId": "14762018147282", "ids": ["14762018147282"] }
+                    }
+                }
+            }),
+        );
+
+        let t = Thread {
+            id: "peer_ws".into(),
+            name: "Alice".into(),
+            messages: vec![crate::protocol::ChatMessage {
+                id: "14762018147282".into(),
+                sender: "Alice".into(),
+                text: "Realtime".into(),
+                ts: 1700000900,
+                is_outgoing: false,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let inserted = persist_threads_with_ws_state(&mut store, &[t], Some(&ws)).unwrap();
+        assert_eq!(inserted, 1);
+
+        let loaded_ws = store.load_ws_queue_state().unwrap().unwrap();
+        assert_eq!(loaded_ws, ws);
+        assert_eq!(
+            loaded_ws.cursor_for(510, 1).0,
+            serde_json::json!("14762018147282")
+        );
     }
 
     #[test]

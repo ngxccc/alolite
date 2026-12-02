@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use crate::protocol::messaging::polling::PollState;
 use crate::protocol::messaging::unread::UnreadState;
 use crate::protocol::messaging::{ChatMessage, Thread};
+use crate::protocol::socket::WsQueueState;
 use crate::protocol::sync::ParsedProtoPartition;
 use crate::storage::{
     commit_mobile_backup_to_store, commit_phone_sync_to_store, commit_sync_v2_messages_to_store,
@@ -15,7 +16,7 @@ use crate::storage::{
     load_history_into_threads, load_poll_state_for_account, load_threads_cache, oldest_message_id,
     persist_resolved_thread_names, persist_thread_snapshot,
     persist_threads as storage_persist_threads, persist_threads_with_poll_state,
-    save_threads_cache, thread_cache::merge_threads_into_cache,
+    persist_threads_with_ws_state, save_threads_cache, thread_cache::merge_threads_into_cache,
     thread_cache::update_cached_thread_unread, ConvArchive, ImportReport, MessageStore,
     StoredMessage,
 };
@@ -419,6 +420,38 @@ impl StoreHandle {
             .flatten()
     }
 
+    pub async fn load_ws_queue_state_for(&self, uin: &str) -> WsQueueState {
+        let db_path = self.db_path_for_uin(uin);
+        tokio::task::spawn_blocking(move || {
+            MessageStore::open(&db_path)
+                .ok()
+                .and_then(|store| store.load_ws_queue_state().ok().flatten())
+                .unwrap_or_default()
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    pub async fn persist_ws_batch_for(
+        &self,
+        uin: &str,
+        expected_epoch: u64,
+        threads_persist: Vec<Thread>,
+        ws_state: Option<WsQueueState>,
+    ) -> Result<(), StoreError> {
+        self.run_epoch_guarded(uin, expected_epoch, move |db_path| {
+            if let Ok(mut store) = MessageStore::open(&db_path) {
+                let _ =
+                    persist_threads_with_ws_state(&mut store, &threads_persist, ws_state.as_ref());
+            }
+            if !threads_persist.is_empty() {
+                merge_threads_into_cache(&threads_persist);
+            }
+            Ok(())
+        })
+        .await
+    }
+
     pub async fn load_group_history_for(
         &self,
         uin: &str,
@@ -623,6 +656,47 @@ mod tests {
 
         assert!(matches!(res, Err(StoreError::StaleEpoch))); // (INV-3)
         assert_eq!(store.thread_count_for("uin_b").await, 0); // (INV-3)
+
+        let ws_res = store
+            .persist_ws_batch_for(
+                "uin_a",
+                stale_epoch,
+                Vec::new(),
+                Some(WsQueueState::default()),
+            )
+            .await;
+        assert!(matches!(ws_res, Err(StoreError::StaleEpoch))); // (INV-3)
+
+        let _ = std::fs::remove_file(&db_file);
+        let _ = std::fs::remove_file(format!("{db_str}-wal"));
+        let _ = std::fs::remove_file(format!("{db_str}-shm"));
+    }
+
+    #[tokio::test]
+    async fn persist_ws_batch_saves_and_reloads_cursor() {
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let db_file = std::env::temp_dir().join(format!("alolite_ws_handle_{ts}.db"));
+        let db_str = db_file.to_string_lossy().to_string();
+
+        let store = StoreHandle::new(Some(db_str.clone()), "uin_a");
+        let epoch = store.current_epoch();
+        let mut ws = WsQueueState::default();
+        ws.update_from_payload(
+            511,
+            1,
+            &serde_json::json!({ "data": { "lastActionId": "9000001" } }),
+        );
+
+        store
+            .persist_ws_batch_for("uin_a", epoch, Vec::new(), Some(ws.clone()))
+            .await
+            .unwrap();
+
+        let reloaded = store.load_ws_queue_state_for("uin_a").await;
+        assert_eq!(reloaded, ws);
 
         let _ = std::fs::remove_file(&db_file);
         let _ = std::fs::remove_file(format!("{db_str}-wal"));
