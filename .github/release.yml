@@ -4,10 +4,12 @@ changelog:
       - dependencies
       - github_actions
   categories:
+    - title: Breaking Changes
+      labels:
+        - breaking-change
     - title: Features
       labels:
         - type:feat
-        - feature
         - enhancement
     - title: Bug Fixes
       labels:
@@ -17,19 +19,18 @@ changelog:
     - title: Performance
       labels:
         - type:perf
-        - performance
     - title: Refactors
       labels:
         - type:refactor
-        - refactor
     - title: Security
       labels:
         - security
-    - title: CI
+    - title: Maintenance
       labels:
         - type:ci
         - type:chore
-        - CI
+        - type:task
+        - type:style
     - title: Documentation
       labels:
         - type:docs
@@ -37,7 +38,6 @@ changelog:
     - title: Tests
       labels:
         - type:test
-        - test
     - title: Other Changes
       labels:
         - "*"
