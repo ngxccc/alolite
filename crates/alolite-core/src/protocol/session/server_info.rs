@@ -240,23 +240,21 @@ impl Session {
             "avatar_size": 160,
             "imei": self.imei,
         });
-        let url = match self.encoded_params(&body) {
-            Ok(enc) => format!(
-                "{}/api/social/profile/me-v2?{}&params={enc}&os=8",
-                self.domains.profile,
-                self.common_params()
-            ),
-            Err(_) => format!(
-                "{}/api/social/profile/me-v2?{}",
-                self.domains.profile,
-                self.common_params()
-            ),
+        let resp = if self.encoded_params(&body).is_ok() {
+            self.api_get_with_query(
+                crate::protocol::registry::social::PROFILE_ME_V2,
+                Some(&body),
+                "os=8",
+            )
+            .await
+        } else {
+            self.api_get(crate::protocol::registry::social::PROFILE_ME_V2, None)
+                .await
         };
-        let resp = match self.get(&url).await {
+        let dec = match resp {
             Ok(r) => r,
             Err(e) => return SessionStatus::from_error(&e),
         };
-        let dec = self.maybe_decrypt(resp, self.session_key_bytes()).await;
         let probe: SessionProbeWireData = serde_json::from_value(dec.clone()).unwrap_or_default();
         match probe.error_code() {
             Some(code) => SessionStatus::from_error_code(code),
@@ -273,14 +271,14 @@ impl Session {
             "avatar_size": 160,
             "imei": self.imei,
         });
-        let enc = self.encoded_params(&body).ok()?;
-        let url = format!(
-            "{}/api/social/profile/me-v2?{}&params={enc}&os=8",
-            self.domains.profile,
-            self.common_params()
-        );
-        let resp = self.get(&url).await.ok()?;
-        let dec = self.maybe_decrypt(resp, self.session_key_bytes()).await;
+        let dec = self
+            .api_get_with_query(
+                crate::protocol::registry::social::PROFILE_ME_V2,
+                Some(&body),
+                "os=8",
+            )
+            .await
+            .ok()?;
         let profile_value = dec
             .get("data")
             .and_then(|d| d.get("profile"))
@@ -355,5 +353,88 @@ mod tests {
         assert_eq!(p2.uid().as_deref(), Some("1000002"));
         assert_eq!(p2.display_name(), "Zalo User");
         assert_eq!(p2.avatar(), "https://s160-26-ava-talk.zadn.vn/fallback.jpg");
+    }
+
+    #[tokio::test]
+    async fn session_status_and_sync_profile_me_fail_over_and_send_os8() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let spawn_seq = |responses: Vec<(u16, String)>| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let host = format!("http://{}", listener.local_addr().unwrap());
+            let h = std::thread::spawn(move || {
+                let mut targets = Vec::new();
+                for (status, body) in responses {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(3)))
+                        .unwrap();
+                    let mut raw = Vec::new();
+                    while !raw.ends_with(b"\r\n\r\n") {
+                        let mut b = [0u8];
+                        stream.read_exact(&mut b).unwrap();
+                        raw.push(b[0]);
+                    }
+                    let head = String::from_utf8(raw).unwrap();
+                    let target = head
+                        .lines()
+                        .next()
+                        .unwrap()
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap()
+                        .to_string();
+                    targets.push(target);
+                    let reason = if status == 404 { "Not Found" } else { "OK" };
+                    write!(
+                        stream,
+                        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                    .unwrap();
+                }
+                targets
+            });
+            (host, h)
+        };
+
+        let key = b"1234567890123456".to_vec();
+        let inner = serde_json::json!({
+            "error_code": 0,
+            "data": { "profile": { "userId": "777", "displayName": "Test User" } }
+        });
+        let enc_resp = serde_json::json!({
+            "error_code": 0,
+            "data": crate::crypto::encode_aes(&key, &inner.to_string()).unwrap()
+        })
+        .to_string();
+
+        let (bad_host, bad_h) = spawn_seq(vec![(404, "missing".into())]);
+        let (good_host, good_h) = spawn_seq(vec![(200, enc_resp.clone()), (200, enc_resp)]);
+
+        let mut s = Session::new(false, false, false).unwrap();
+        s.login = Some(super::super::LoginInfo::default());
+        s.set_zpw_sek("sek-test".into());
+        s.secret_key = Some(key);
+        s.domains.skip_builtin_candidates = true;
+        s.domains.profile = bad_host;
+        s.domains
+            .service_map_candidates
+            .insert("profile".into(), vec![good_host]);
+
+        assert_eq!(s.session_status().await, SessionStatus::Valid);
+        let me = s.sync_profile_me().await.unwrap();
+        assert_eq!(me, ("777".into(), "Test User".into()));
+
+        let _ = bad_h.join().unwrap();
+        let targets = good_h.join().unwrap();
+        assert_eq!(targets.len(), 2);
+        for t in targets {
+            assert!(t.starts_with("/api/social/profile/me-v2?"));
+            assert!(t.contains("&os=8"));
+        }
     }
 }

@@ -310,6 +310,8 @@ pub mod message {
     pub const DELETE_CONVER: CommandSpec =
         CommandSpec::new(11778, ApiDomain::Chat, "/api/message/deleteconver");
     pub const DELETE: CommandSpec = CommandSpec::new(11779, ApiDomain::Chat, "/api/message/delete");
+    pub const PHOTO_ORIGINAL_SEND: CommandSpec =
+        CommandSpec::new(11773, ApiDomain::File, "/api/message/photo_original/send");
     pub const MULTI_UNDO: CommandSpec =
         CommandSpec::new(12115, ApiDomain::Chat, "/api/message/multi_undo");
     pub const DELIVERED_V2: CommandSpec =
@@ -357,11 +359,21 @@ pub mod group {
         CommandSpec::new(11198, ApiDomain::Group, "/api/group/mention");
     pub const HISTORY: CommandSpec =
         CommandSpec::new(11240, ApiDomain::Group, "/api/group/history");
+    pub const PHOTO_ORIGINAL_SEND: CommandSpec =
+        CommandSpec::new(11826, ApiDomain::File, "/api/group/photo_original/send");
+    pub const DELETE_MSG: CommandSpec =
+        CommandSpec::new(11834, ApiDomain::Group, "/api/group/deletemsg");
+    pub const DELETE_CONVER: CommandSpec =
+        CommandSpec::new(11835, ApiDomain::Group, "/api/group/deleteconver");
+    pub const GET_MG_V2: CommandSpec =
+        CommandSpec::new(12028, ApiDomain::Group, "/api/group/getmg-v2");
     pub const DELIVERED_V2: CommandSpec =
         CommandSpec::new(12119, ApiDomain::Group, "/api/group/deliveredv2");
     pub const SEEN_V2: CommandSpec = CommandSpec::new(12124, ApiDomain::Group, "/api/group/seenv2");
     pub const UPLOAD_PHOTO: CommandSpec =
         CommandSpec::new(12652, ApiDomain::Photo, "/api/group/upload/photo");
+    pub const ASYNC_FILE_MSG: CommandSpec =
+        CommandSpec::new(13001, ApiDomain::File, "/api/group/asyncfile/msg");
 }
 
 /// Group & My Cloud message history commands (`group_cloud_message` domain).
@@ -536,12 +548,22 @@ pub mod social {
         CommandSpec::new(11288, ApiDomain::Profile, "/api/social/profile/setmute");
     pub const SEARCH_FRIEND_BY_USERNAME: CommandSpec =
         CommandSpec::new(10004, ApiDomain::Friend, "/api/friend/search/by-user-name");
+    pub const FRIEND_PROFILE_GET: CommandSpec =
+        CommandSpec::new(11420, ApiDomain::Friend, "/api/friend/profile/get");
     pub const FRIEND_SEND_REQ: CommandSpec =
         CommandSpec::new(11424, ApiDomain::Friend, "/api/friend/sendreq");
     pub const FRIEND_ACCEPT: CommandSpec =
         CommandSpec::new(11427, ApiDomain::Friend, "/api/friend/accept");
     pub const FRIEND_REJECT: CommandSpec =
         CommandSpec::new(11428, ApiDomain::Friend, "/api/friend/reject");
+    pub const FRIEND_REQ_STATUS: CommandSpec =
+        CommandSpec::new(11430, ApiDomain::Friend, "/api/friend/reqstatus");
+    pub const FRIEND_UNDO: CommandSpec =
+        CommandSpec::new(11441, ApiDomain::Friend, "/api/friend/undo");
+    pub const GROUP_MEMBERS: CommandSpec =
+        CommandSpec::new(12030, ApiDomain::Profile, "/api/social/group/members");
+    pub const PROFILE_LAST_ONLINE: CommandSpec =
+        CommandSpec::new(12090, ApiDomain::Profile, "/api/social/profile/lastOnline");
     pub const ALIAS_LIST_V2: CommandSpec =
         CommandSpec::new(12205, ApiDomain::Alias, "/api/alias/list/v2");
     pub const ALIAS_UPDATE: CommandSpec =
@@ -550,6 +572,34 @@ pub mod social {
         CommandSpec::new(12410, ApiDomain::Reaction, "/api/message/reaction");
     pub const GROUP_REACTION: CommandSpec =
         CommandSpec::new(12411, ApiDomain::Reaction, "/api/group/reaction");
+}
+
+/// Sticker store, category, keyword suggestion, and search commands (`sticker` domain).
+pub mod sticker {
+    use super::{ApiDomain, CommandSpec};
+
+    pub const CATEGORY_DETAIL: CommandSpec = CommandSpec::new(
+        11284,
+        ApiDomain::Sticker,
+        "/api/message/sticker/category/sticker_detail",
+    );
+    pub const SUGGEST_KEYWORDS: CommandSpec = CommandSpec::new(
+        11740,
+        ApiDomain::Sticker,
+        "/api/message/sticker/suggest/keywords",
+    );
+    pub const SUGGEST_STICKERS: CommandSpec = CommandSpec::new(
+        11741,
+        ApiDomain::Sticker,
+        "/api/message/sticker/suggest/stickers",
+    );
+    pub const SEARCH: CommandSpec =
+        CommandSpec::new(11747, ApiDomain::Sticker, "/api/message/sticker/search");
+    pub const CATEGORY_LIST_V2: CommandSpec = CommandSpec::new(
+        12020,
+        ApiDomain::Sticker,
+        "/api/message/sticker/category/list/v2",
+    );
 }
 
 /// 1-1 VoIP signaling endpoints (`ApiDomain::VoiceCall`).
@@ -628,6 +678,26 @@ mod tests {
         assert_eq!(lookup_command(12507), Some(cloud::GET_OLD_V2));
         assert_eq!(lookup_command(16000), Some(e2ee::MSG_SMS));
         assert_eq!(lookup_command(16100), Some(e2ee::GROUP_SMS));
+        for spec in [
+            message::PHOTO_ORIGINAL_SEND,
+            group::PHOTO_ORIGINAL_SEND,
+            group::DELETE_MSG,
+            group::DELETE_CONVER,
+            group::GET_MG_V2,
+            group::ASYNC_FILE_MSG,
+            social::FRIEND_PROFILE_GET,
+            social::FRIEND_REQ_STATUS,
+            social::FRIEND_UNDO,
+            social::GROUP_MEMBERS,
+            social::PROFILE_LAST_ONLINE,
+            sticker::CATEGORY_DETAIL,
+            sticker::SUGGEST_KEYWORDS,
+            sticker::SUGGEST_STICKERS,
+            sticker::SEARCH,
+            sticker::CATEGORY_LIST_V2,
+        ] {
+            assert_eq!(lookup_command(spec.id), Some(spec));
+        }
         assert_eq!(
             lookup_command_by_path("/api/preloadconvers/get-last-msgs"),
             Some(conv::PRELOAD_GET_LAST_MSGS)

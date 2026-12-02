@@ -260,16 +260,12 @@ pub async fn fetch_manual_unread_marks(
     if session.login.is_none() {
         anyhow::bail!("No active session");
     }
-    let params = session.encoded_params(&serde_json::json!({}))?;
-    let url = format!(
-        "{}/api/conv/getUnreadMark?{}&params={params}",
-        session.domains.conversation.trim_end_matches('/'),
-        session.common_params()
-    );
-    let raw = session.get(&url).await?;
     let response = session
-        .maybe_decrypt(raw, session.session_key_bytes())
-        .await;
+        .api_get(
+            crate::protocol::registry::conv::GET_UNREAD_MARK,
+            Some(&serde_json::json!({})),
+        )
+        .await?;
     parse_manual_unread_marks(&response)
 }
 
@@ -293,10 +289,9 @@ pub async fn send_seen_v2(
     if clean.is_empty() || last_msg_id.trim().is_empty() {
         return Ok(crate::protocol::wire::ActionAck::ok());
     }
-    let (endpoint, path_and_q, body) = if is_group {
+    let (spec, body) = if is_group {
         (
-            "group",
-            format!("/api/group/seenv2?{}", s.common_params()),
+            crate::protocol::registry::group::SEEN_V2,
             serde_json::json!({
                 "msgInfos": serde_json::json!({
                     "data": [{ "gmi": last_msg_id, "cmi": last_msg_id }],
@@ -307,8 +302,7 @@ pub async fn send_seen_v2(
         )
     } else {
         (
-            "chat",
-            format!("/api/message/seenv2?{}", s.common_params()),
+            crate::protocol::registry::message::SEEN_V2,
             serde_json::json!({
                 "msgInfos": serde_json::json!({
                     "data": [{ "gmi": last_msg_id, "cmi": last_msg_id }],
@@ -318,11 +312,7 @@ pub async fn send_seen_v2(
             }),
         )
     };
-    let params = s.encoded_params(&body)?;
-    let resp = s
-        .post_endpoint_form(endpoint, &path_and_q, format!("params={params}"))
-        .await?;
-    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let dec = s.api_post(spec, Some(&body)).await?;
     Ok(crate::protocol::wire::ActionAck::from_wire(&dec))
 }
 
@@ -343,9 +333,9 @@ pub async fn set_unread_mark(
     } else {
         (Vec::<&str>::new(), vec![clean])
     };
-    let (path, inner) = if unread {
+    let (spec, inner) = if unread {
         (
-            "/api/conv/addUnreadMark",
+            crate::protocol::registry::conv::ADD_UNREAD_MARK,
             serde_json::json!({
                 "convsGroup": convs_group,
                 "convsUser": convs_user,
@@ -354,7 +344,7 @@ pub async fn set_unread_mark(
         )
     } else {
         (
-            "/api/conv/removeUnreadMark",
+            crate::protocol::registry::conv::REMOVE_UNREAD_MARK,
             serde_json::json!({
                 "convsGroup": convs_group,
                 "convsUser": convs_user,
@@ -364,10 +354,7 @@ pub async fn set_unread_mark(
         )
     };
     let outer = serde_json::json!({ "param": inner.to_string() });
-    let params = s.encoded_params(&outer)?;
-    let url = format!("{}{path}?{}", s.domains.conversation, s.common_params());
-    let resp = s.post_form(&url, format!("params={params}")).await?;
-    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let dec = s.api_post(spec, Some(&outer)).await?;
     Ok(crate::protocol::wire::ActionAck::from_wire(&dec))
 }
 
@@ -383,5 +370,102 @@ mod tests {
             &serde_json::json!({"clearUnreads":[{"idTo":"42","lastMsgId":"0","isGroup":0},{"idTo":"43","lastMsgId":"99","isGroup":1,"type":2,"sct":1}]}),
         );
         assert!(threads.is_empty());
+    }
+
+    #[tokio::test]
+    async fn manual_unread_fetch_and_set_fail_over_on_404_and_decrypt() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let spawn = |responses: Vec<(u16, String)>| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let host = format!("http://{}", listener.local_addr().unwrap());
+            let h = std::thread::spawn(move || {
+                let mut paths = Vec::new();
+                for (status, body) in responses {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(3)))
+                        .unwrap();
+                    let mut raw = Vec::new();
+                    while !raw.ends_with(b"\r\n\r\n") {
+                        let mut b = [0u8];
+                        stream.read_exact(&mut b).unwrap();
+                        raw.push(b[0]);
+                    }
+                    let head = String::from_utf8(raw).unwrap();
+                    let target = head
+                        .lines()
+                        .next()
+                        .unwrap()
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap()
+                        .to_string();
+                    let clen: usize = head
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse().unwrap())
+                        })
+                        .unwrap_or(0);
+                    if clen > 0 {
+                        let mut buf = vec![0u8; clen];
+                        stream.read_exact(&mut buf).unwrap();
+                    }
+                    paths.push(target);
+                    let reason = if status == 404 { "Not Found" } else { "OK" };
+                    write!(
+                        stream,
+                        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                    .unwrap();
+                }
+                paths
+            });
+            (host, h)
+        };
+
+        let key = b"1234567890123456".to_vec();
+        let marks_enc = serde_json::json!({
+            "error_code": 0,
+            "data": crate::crypto::encode_aes(
+                &key,
+                r#"{"error_code":0,"data":{"convsGroup":[],"convsUser":[{"id":"42","cliMsgId":"9"}]}}"#
+            ).unwrap()
+        })
+        .to_string();
+        let ack_enc = serde_json::json!({
+            "error_code": 0,
+            "data": crate::crypto::encode_aes(&key, r#"{"error_code":0,"data":{}}"#).unwrap()
+        })
+        .to_string();
+
+        let (bad_host, bad_h) = spawn(vec![(404, "missing".into())]);
+        let (good_host, good_h) = spawn(vec![(200, marks_enc), (200, ack_enc)]);
+
+        let mut s = crate::session::Session::new(false, false, false).unwrap();
+        s.login = Some(crate::session::LoginInfo::default());
+        s.secret_key = Some(key);
+        s.domains.skip_builtin_candidates = true;
+        s.domains.convers_api = bad_host;
+        s.domains
+            .service_map_candidates
+            .insert("conversation".into(), vec![good_host]);
+
+        let marks = fetch_manual_unread_marks(&s).await.unwrap();
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].thread_id, "42");
+        assert!(set_unread_mark(&s, "42", false, true)
+            .await
+            .unwrap()
+            .is_ok());
+
+        let _ = bad_h.join().unwrap();
+        assert_eq!(good_h.join().unwrap().len(), 2);
     }
 }

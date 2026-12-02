@@ -55,6 +55,12 @@ pub struct Domains {
     /// Winning host per endpoint remembered in-memory for the current session (#27).
     #[serde(skip)]
     pub preferred_host: Arc<Mutex<BTreeMap<String, String>>>,
+    /// Unit-test guard that restricts [`Self::candidates`] to explicit test slots (`slot_for`,
+    /// `service_map_candidates`, `saved_candidates`, `preferred_host`) so loopback failover tests
+    /// never touch live Zalo hosts.
+    #[cfg(test)]
+    #[serde(skip)]
+    pub(crate) skip_builtin_candidates: bool,
 }
 
 pub(super) fn default_lp_chat() -> String {
@@ -115,6 +121,8 @@ impl Default for Domains {
             service_map_candidates: BTreeMap::new(),
             saved_candidates: BTreeMap::new(),
             preferred_host: Arc::new(Mutex::new(BTreeMap::new())),
+            #[cfg(test)]
+            skip_builtin_candidates: false,
         };
         domains.heal_from_verified();
         domains
@@ -267,8 +275,14 @@ impl Domains {
             }
         }
         push_unique_host(&mut list, self.slot_for(canonical));
-        if let Some(v) = crate::endpoints::service(canonical) {
-            push_unique_host(&mut list, v);
+        #[cfg(test)]
+        let skip_builtin = self.skip_builtin_candidates;
+        #[cfg(not(test))]
+        let skip_builtin = false;
+        if !skip_builtin {
+            if let Some(v) = crate::endpoints::service(canonical) {
+                push_unique_host(&mut list, v);
+            }
         }
         if let Some(mapped) = self.service_map_candidates.get(canonical) {
             for u in mapped {
@@ -278,16 +292,24 @@ impl Domains {
         if let Some(saved) = self.saved_candidates.get(canonical) {
             push_unique_host(&mut list, saved);
         }
-        if canonical == "group_cloud_message" {
-            for &host in crate::endpoints::GROUP_CLOUD_CANDIDATES {
-                push_unique_host(&mut list, host);
+        if !skip_builtin {
+            if canonical == "group_cloud_message" {
+                for &host in crate::endpoints::GROUP_CLOUD_CANDIDATES {
+                    push_unique_host(&mut list, host);
+                }
             }
-        }
-        if canonical == "friend" {
-            push_unique_host(&mut list, &self.profile);
-        }
-        if let Some(fb) = crate::endpoints::fallback_host(canonical) {
-            push_unique_host(&mut list, fb);
+            if canonical == "reaction" {
+                push_unique_host(&mut list, crate::endpoints::REACTION_API);
+            }
+            if canonical == "sticker" {
+                push_unique_host(&mut list, crate::endpoints::STICKER_LEGACY_HOST);
+            }
+            if canonical == "friend" {
+                push_unique_host(&mut list, &self.profile);
+            }
+            if let Some(fb) = crate::endpoints::fallback_host(canonical) {
+                push_unique_host(&mut list, fb);
+            }
         }
         list
     }

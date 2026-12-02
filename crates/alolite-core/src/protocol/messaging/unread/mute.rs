@@ -231,12 +231,9 @@ pub async fn set_mute_conversation(
         "muteType": if is_group { 2 } else { 1 },
         "imei": s.imei
     });
-    let params = s.encoded_params(&body)?;
-    let path = format!("/api/social/profile/setmute?{}", s.common_params());
-    let resp = s
-        .post_endpoint_form("profile", &path, format!("params={params}"))
+    let dec = s
+        .api_post(crate::protocol::registry::social::SET_MUTE, Some(&body))
         .await?;
-    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
     Ok(crate::protocol::wire::ActionAck::from_wire(&dec))
 }
 
@@ -249,13 +246,8 @@ pub async fn get_mute_conversations(
 ) -> anyhow::Result<Value> {
     crate::protocol::wire::require_login(s)?;
     let body = serde_json::json!({ "imei": s.imei });
-    let params = s.encoded_params(&body)?;
-    let path = format!(
-        "/api/social/profile/getmute?{}&params={params}",
-        s.common_params()
-    );
-    let resp = s.get_endpoint("profile", &path).await?;
-    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+    s.api_get(crate::protocol::registry::social::GET_MUTE, Some(&body))
+        .await
 }
 
 /// Decoded conversation mute snapshot returned by `get_mute_snapshot`.

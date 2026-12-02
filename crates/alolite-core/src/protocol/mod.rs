@@ -2,7 +2,6 @@
 
 pub mod auth;
 pub mod call;
-pub mod client;
 pub mod crypto;
 pub mod endpoints;
 pub mod messaging;
@@ -15,7 +14,6 @@ pub mod sync;
 pub mod wire;
 
 pub use auth::{QrConfirmResult, QrLogin, QrScannedProfile};
-pub use client::ZaloClient;
 pub use messaging::{
     CallOutcome, ChatMessage, CloudMessagesPage, DeliveryState, LastMsgsBatch, LinkMetadata,
     MessageKind, MuteSnapshot, PollBatch, PollState, StickerItem, StickerPackInfo, Thread,

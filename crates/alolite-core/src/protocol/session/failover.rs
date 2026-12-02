@@ -97,7 +97,56 @@ impl Session {
         spec: crate::protocol::registry::CommandSpec,
         params: Option<&Value>,
     ) -> Result<Value> {
-        let pq = spec.query_path(self, params)?;
+        self.api_get_with_query(spec, params, "").await
+    }
+
+    /// Execute an authenticated `GET` against a centralized [`crate::protocol::registry::CommandSpec`]
+    /// with extra trailing query flags such as `"os=8"` or `"nretry=0"` (`INV-1`).
+    ///
+    /// # Errors
+    /// Returns an error if parameter encryption fails or all candidate hosts fail.
+    pub async fn api_get_with_query(
+        &self,
+        spec: crate::protocol::registry::CommandSpec,
+        params: Option<&Value>,
+        extra_query: &str,
+    ) -> Result<Value> {
+        let mut pq = spec.query_path(self, params)?;
+        let trimmed = extra_query.trim_start_matches('&');
+        if !trimmed.is_empty() {
+            pq.push('&');
+            pq.push_str(trimmed);
+        }
+        let resp = self.get_endpoint(spec.domain.service_key(), &pq).await?;
+        Ok(self.maybe_decrypt(resp, self.session_key_bytes()).await)
+    }
+
+    /// Execute a `GET` against a centralized [`crate::protocol::registry::CommandSpec`], falling
+    /// back to unencrypted `params=` when the session lacks an AES key while preserving host failover.
+    ///
+    /// # Errors
+    /// Returns an error if all candidate hosts fail.
+    pub async fn api_get_with_plain_fallback(
+        &self,
+        spec: crate::protocol::registry::CommandSpec,
+        params: Option<&Value>,
+        log_scope: &str,
+    ) -> Result<Value> {
+        let pq = match params {
+            Some(v) => match self.encoded_params(v) {
+                Ok(enc) => format!("{}?{}&params={enc}", spec.path, self.common_params()),
+                Err(e) => {
+                    crate::logger::log_error(log_scope, &e.to_string());
+                    format!(
+                        "{}?{}&{}",
+                        spec.path,
+                        self.common_params(),
+                        Self::plain_params(v)
+                    )
+                }
+            },
+            None => format!("{}?{}", spec.path, self.common_params()),
+        };
         let resp = self.get_endpoint(spec.domain.service_key(), &pq).await?;
         Ok(self.maybe_decrypt(resp, self.session_key_bytes()).await)
     }

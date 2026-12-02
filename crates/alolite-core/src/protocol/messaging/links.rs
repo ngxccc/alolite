@@ -1,8 +1,8 @@
 //! URL detection, `/api/message/parselink` resolution, safe OpenGraph HTML fallback, and link message sending.
 
 use crate::protocol::wire::{
-    chat_send_host, next_client_message_id, obj, opt_str, require_login, strip_group_prefix,
-    unwrap_data, SendMessageReceipt, WireData,
+    next_client_message_id, obj, opt_str, require_login, strip_group_prefix, unwrap_data,
+    SendMessageReceipt, WireData,
 };
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -422,20 +422,12 @@ pub async fn send_link_message_with_client_id(
                 ("ttl", json!(0)),
                 ("imei", json!(s.imei)),
             ]);
-            let params = s.encoded_params(&body)?;
-            let url = format!(
-                "{}/api/group/sendlink?{}",
-                s.domains.group,
-                s.common_params()
-            );
-            let resp = s.post_form(&url, format!("params={params}")).await?;
-            let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+            let dec = s.api_post(registry::group::SEND_LINK, Some(&body)).await?;
             if dec.get("error_code").and_then(Value::as_i64).unwrap_or(0) != 0 {
                 anyhow::bail!("sendlink group error");
             }
             Ok(dec)
         } else {
-            let host = chat_send_host(s);
             let body = obj(&[
                 ("toId", json!(to_id)),
                 ("msg", json!(msg_str)),
@@ -452,10 +444,7 @@ pub async fn send_link_message_with_client_id(
                 ("ttl", json!(0)),
                 ("imei", json!(s.imei)),
             ]);
-            let params = s.encoded_params(&body)?;
-            let url = format!("{host}/api/message/link?{}", s.common_params());
-            let resp = s.post_form(&url, format!("params={params}")).await?;
-            let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+            let dec = s.api_post(registry::message::LINK, Some(&body)).await?;
             if dec.get("error_code").and_then(Value::as_i64).unwrap_or(0) != 0 {
                 anyhow::bail!("sendlink error");
             }

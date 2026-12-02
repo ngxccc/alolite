@@ -9,6 +9,7 @@ use serde_json::{json, Map, Value};
 use crate::protocol::messaging::threads::{
     avatar_http_url_count, is_generic_thread_name, should_replace_avatar, SidebarMember, Thread,
 };
+use crate::protocol::registry;
 use crate::protocol::session::Session;
 use crate::protocol::wire::{
     obj, require_login, strip_group_prefix, strip_vn_diacritics, unwrap_data,
@@ -162,20 +163,15 @@ pub async fn get_group_history(s: &Session, group_id: &str, count: u32) -> Resul
         ("count", json!(count)),
         ("imei", json!(s.imei)),
     ]);
-    let params = match s.encoded_params(&body) {
-        Ok(p) => format!("params={p}"),
-        Err(e) => {
-            crate::logger::log_error("groups::get_group_history::encoded_params", &e.to_string());
-            Session::plain_params(&body)
-        }
-    };
-    let url = format!(
-        "{}/api/group/history?{}&{params}",
-        s.domains.group,
-        s.common_params()
-    );
-    match s.get(&url).await {
-        Ok(resp) => Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await),
+    match s
+        .api_get_with_plain_fallback(
+            registry::group::HISTORY,
+            Some(&body),
+            "groups::get_group_history::encoded_params",
+        )
+        .await
+    {
+        Ok(resp) => Ok(resp),
         Err(_) => get_group_history_raw(s, grid, count).await,
     }
 }
@@ -188,23 +184,12 @@ pub async fn get_group_history_raw(s: &Session, grid: &str, count: u32) -> Resul
     require_login(s)?;
     let grid = strip_group_prefix(grid);
     let body = obj(&[("grid", json!(grid)), ("count", json!(count))]);
-    let params = match s.encoded_params(&body) {
-        Ok(p) => format!("params={p}"),
-        Err(e) => {
-            crate::logger::log_error(
-                "groups::get_group_history_raw::encoded_params",
-                &e.to_string(),
-            );
-            Session::plain_params(&body)
-        }
-    };
-    let url = format!(
-        "{}/api/group/history?{}&{params}",
-        s.domains.group,
-        s.common_params()
-    );
-    let resp = s.get(&url).await?;
-    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+    s.api_get_with_plain_fallback(
+        registry::group::HISTORY,
+        Some(&body),
+        "groups::get_group_history_raw::encoded_params",
+    )
+    .await
 }
 
 /// Envelope of `POST /api/group/getmg-v2` (cmd `12028`).
@@ -283,14 +268,7 @@ pub async fn fetch_group_profiles(
     }
     let gv_str = serde_json::to_string(&gv_zero)?;
     let body = obj(&[("gridVerMap", json!(gv_str)), ("imei", json!(s.imei))]);
-    let params = s.encoded_params(&body)?;
-    let mg_url = format!(
-        "{}/api/group/getmg-v2?{}",
-        s.domains.group,
-        s.common_params()
-    );
-    let mg_resp = s.post_form(&mg_url, format!("params={params}")).await?;
-    let mut mg_dec = s.maybe_decrypt(mg_resp, s.session_key_bytes()).await;
+    let mut mg_dec = s.api_post(registry::group::GET_MG_V2, Some(&body)).await?;
     if let Some(code) = mg_dec.get("error_code").and_then(Value::as_i64) {
         if code != 0 {
             let msg = mg_dec
@@ -415,13 +393,7 @@ pub async fn get_groups(s: &Session) -> Result<Vec<Thread>> {
     if s.login.is_none() {
         return Ok(Vec::new());
     }
-    let url = format!(
-        "{}/api/group/getlg/v4?{}",
-        s.domains.group,
-        s.common_params()
-    );
-    let resp = s.get(&url).await?;
-    let mut resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let mut resp = s.api_get(registry::group::GET_LIST_V4, None).await?;
     if let Some(code) = resp.get("error_code").and_then(Value::as_i64) {
         if code != 0 {
             let msg = resp
@@ -552,14 +524,9 @@ pub async fn get_mini_profiles(
         })
         .collect();
     let body = obj(&[("friend_pversion_map", json!(versioned_ids))]);
-    let params = s.encoded_params(&body)?;
-    let url = format!(
-        "{}/api/social/group/members?{}",
-        s.domains.profile,
-        s.common_params()
-    );
-    let resp = s.post_form(&url, format!("params={params}")).await?;
-    let mut resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let mut resp = s
+        .api_post(registry::social::GROUP_MEMBERS, Some(&body))
+        .await?;
     if let Some(code) = resp.get("error_code").and_then(Value::as_i64) {
         if code != 0 {
             let msg = resp
@@ -896,5 +863,107 @@ mod tests {
             Some("https://s120-ava-grp-talk.zadn.vn/full.jpg")
         );
         assert_eq!(info.total_member(), 12);
+    }
+
+    #[tokio::test]
+    async fn group_history_and_mini_profiles_fail_over_on_404_and_decrypt() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let spawn = |responses: Vec<(u16, String)>| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let host = format!("http://{}", listener.local_addr().unwrap());
+            let h = std::thread::spawn(move || {
+                let mut paths = Vec::new();
+                for (status, body) in responses {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(3)))
+                        .unwrap();
+                    let mut raw = Vec::new();
+                    while !raw.ends_with(b"\r\n\r\n") {
+                        let mut b = [0u8];
+                        stream.read_exact(&mut b).unwrap();
+                        raw.push(b[0]);
+                    }
+                    let head = String::from_utf8(raw).unwrap();
+                    let target = head
+                        .lines()
+                        .next()
+                        .unwrap()
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap()
+                        .to_string();
+                    let clen: usize = head
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse().unwrap())
+                        })
+                        .unwrap_or(0);
+                    if clen > 0 {
+                        let mut buf = vec![0u8; clen];
+                        stream.read_exact(&mut buf).unwrap();
+                    }
+                    paths.push(target);
+                    let reason = if status == 404 { "Not Found" } else { "OK" };
+                    write!(
+                        stream,
+                        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                    .unwrap();
+                }
+                paths
+            });
+            (host, h)
+        };
+
+        let key = b"1234567890123456".to_vec();
+        let hist_enc = serde_json::json!({
+            "error_code": 0,
+            "data": crate::crypto::encode_aes(&key, r#"{"error_code":0,"data":{"msgs":[]}}"#).unwrap()
+        })
+        .to_string();
+        let members_enc = serde_json::json!({
+            "error_code": 0,
+            "data": crate::crypto::encode_aes(
+                &key,
+                r#"{"error_code":0,"data":{"profiles":{"101":{"zaloName":"Alice"}}}}"#
+            ).unwrap()
+        })
+        .to_string();
+
+        let (bad_group, bad_gh) = spawn(vec![(404, "missing".into())]);
+        let (good_group, good_gh) = spawn(vec![(200, hist_enc)]);
+        let (bad_prof, bad_ph) = spawn(vec![(404, "missing".into())]);
+        let (good_prof, good_ph) = spawn(vec![(200, members_enc)]);
+
+        let mut s = Session::new(false, false, false).unwrap();
+        s.login = Some(crate::session::LoginInfo::default());
+        s.secret_key = Some(key);
+        s.domains.skip_builtin_candidates = true;
+        s.domains.group = bad_group;
+        s.domains
+            .service_map_candidates
+            .insert("group".into(), vec![good_group]);
+        s.domains.profile = bad_prof;
+        s.domains
+            .service_map_candidates
+            .insert("profile".into(), vec![good_prof]);
+
+        let hist = get_group_history(&s, "g99", 20).await.unwrap();
+        assert_eq!(hist["error_code"], 0);
+        let profiles = get_mini_profiles(&s, &["101".into()]).await.unwrap();
+        assert_eq!(profiles["101"].display_name().as_deref(), Some("Alice"));
+
+        let _ = bad_gh.join().unwrap();
+        let _ = bad_ph.join().unwrap();
+        assert_eq!(good_gh.join().unwrap().len(), 1);
+        assert_eq!(good_ph.join().unwrap().len(), 1);
     }
 }

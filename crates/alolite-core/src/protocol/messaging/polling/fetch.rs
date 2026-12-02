@@ -36,20 +36,13 @@ pub async fn get_last_msgs(s: &Session, thread_ids: &[String]) -> Result<LastMsg
         ("threadIdLocalMsgId", json!(map_str)),
         ("imei", json!(s.imei)),
     ]);
-    let params = match s.encoded_params(&body) {
-        Ok(p) => format!("params={p}"),
-        Err(e) => {
-            crate::logger::log_error("polling::get_last_msgs::encoded_params", &e.to_string());
-            Session::plain_params(&body)
-        }
-    };
-    let url = format!(
-        "{}/api/preloadconvers/get-last-msgs?{}&{params}",
-        s.domains.convers_api,
-        s.common_params()
-    );
-    let resp = s.get(&url).await?;
-    let raw = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let raw = s
+        .api_get_with_plain_fallback(
+            crate::protocol::registry::conv::PRELOAD_GET_LAST_MSGS,
+            Some(&body),
+            "polling::get_last_msgs::encoded_params",
+        )
+        .await?;
     Ok(LastMsgsBatch::new(raw))
 }
 
@@ -88,19 +81,12 @@ pub async fn get_cloud_messages(
     }
     map.insert("src".into(), json!(-1));
     let body = Value::Object(map);
-    let params = s.encoded_params(&body)?;
-    let ep = if is_old {
-        "/api/cm/getoldv2"
+    let spec = if is_old {
+        crate::protocol::registry::cloud::GET_OLD_V2
     } else {
-        "/api/cm/getrecentv2"
+        crate::protocol::registry::cloud::GET_RECENT_V2
     };
-    let host = domain_or(
-        &s.domains.cloud_msg,
-        crate::endpoints::GROUP_CLOUD_CANDIDATES[1],
-    );
-    let url = format!("{host}{ep}?{}&params={params}&nretry=0", s.common_params());
-    let resp = s.get(&url).await?;
-    let mut dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let mut dec = s.api_get_with_query(spec, Some(&body), "nretry=0").await?;
     if let Some(d_str) = dec.get("data").and_then(Value::as_str) {
         let trimmed = d_str.trim();
         if (trimmed.starts_with('{') && trimmed.ends_with('}'))
@@ -324,5 +310,97 @@ mod tests {
 
         let err = get_chat_from_polling(&s, &mut state).await.unwrap_err();
         assert!(err.to_string().contains("zpw_sek/secret_key"));
+    }
+
+    #[tokio::test]
+    async fn get_last_msgs_and_get_cloud_messages_fail_over_and_preserve_wire_format() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let spawn = |responses: Vec<(u16, String)>| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let host = format!("http://{}", listener.local_addr().unwrap());
+            let h = std::thread::spawn(move || {
+                let mut targets = Vec::new();
+                for (status, body) in responses {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(3)))
+                        .unwrap();
+                    let mut raw = Vec::new();
+                    while !raw.ends_with(b"\r\n\r\n") {
+                        let mut b = [0u8];
+                        stream.read_exact(&mut b).unwrap();
+                        raw.push(b[0]);
+                    }
+                    let head = String::from_utf8(raw).unwrap();
+                    let target = head
+                        .lines()
+                        .next()
+                        .unwrap()
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap()
+                        .to_string();
+                    targets.push(target);
+                    let reason = if status == 404 { "Not Found" } else { "OK" };
+                    write!(
+                        stream,
+                        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                    .unwrap();
+                }
+                targets
+            });
+            (host, h)
+        };
+
+        let key = b"1234567890123456".to_vec();
+        let last_msgs_ok = r#"{"error_code":0,"data":{"msgs":[]}}"#.to_string();
+        let cloud_enc = serde_json::json!({
+            "error_code": 0,
+            "data": crate::crypto::encode_aes(
+                &key,
+                r#"{"error_code":0,"data":{"msgs":[]}}"#
+            ).unwrap()
+        })
+        .to_string();
+
+        let (bad_conv, bad_ch) = spawn(vec![(404, "missing".into())]);
+        let (good_conv, good_ch) = spawn(vec![(200, last_msgs_ok)]);
+        let (bad_cloud, bad_clh) = spawn(vec![(404, "missing".into())]);
+        let (good_cloud, good_clh) = spawn(vec![(200, cloud_enc)]);
+
+        let mut s = Session::new(false, false, false).unwrap();
+        s.login = Some(LoginInfo::default());
+        s.domains.skip_builtin_candidates = true;
+        s.domains.convers_api = bad_conv;
+        s.domains
+            .service_map_candidates
+            .insert("conversation".into(), vec![good_conv]);
+        s.domains.cloud_msg = bad_cloud;
+        s.domains
+            .service_map_candidates
+            .insert("group_cloud_message".into(), vec![good_cloud]);
+
+        // Plain fallback path when secret_key is absent.
+        let batch = get_last_msgs(&s, &["123".into()]).await.unwrap();
+        assert_eq!(batch.raw_value()["error_code"], 0);
+
+        s.secret_key = Some(key);
+        let page = get_cloud_messages(&s, "g99", "0", false, 20).await.unwrap();
+        assert!(!page.has_more);
+        assert_eq!(page.raw_value()["error_code"], 0);
+
+        let _ = bad_ch.join().unwrap();
+        let _ = bad_clh.join().unwrap();
+        let conv_targets = good_ch.join().unwrap();
+        let cloud_targets = good_clh.join().unwrap();
+        assert!(conv_targets[0].starts_with("/api/preloadconvers/get-last-msgs?"));
+        assert!(cloud_targets[0].starts_with("/api/cm/getrecentv2?"));
+        assert!(cloud_targets[0].ends_with("&nretry=0"));
     }
 }

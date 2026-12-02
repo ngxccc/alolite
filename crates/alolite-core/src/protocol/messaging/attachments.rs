@@ -13,6 +13,7 @@ use tokio::sync::oneshot;
 
 use super::threads::ChatMessage;
 use crate::crypto::{md5_hex, md5_hex_bytes};
+use crate::protocol::registry;
 use crate::protocol::session::{Session, SessionError};
 use crate::protocol::wire::{
     domain_or, error_text, field_str, next_client_message_id, obj, opt_str, opt_url, require_login,
@@ -699,10 +700,10 @@ pub async fn send_attachment(
         let thumb_url = photo.thumb_url().unwrap_or_else(|| normal_url.clone());
 
         let send_resp = if let Some(pid) = photo_id.filter(|_| !normal_url.is_empty()) {
-            let send_ep = if is_group {
-                "/api/group/photo_original/send"
+            let send_spec = if is_group {
+                registry::group::PHOTO_ORIGINAL_SEND
             } else {
-                "/api/message/photo_original/send"
+                registry::message::PHOTO_ORIGINAL_SEND
             };
             let pid_val = pid
                 .parse::<u64>()
@@ -729,10 +730,8 @@ pub async fn send_attachment(
             } else {
                 send_obj.insert("toid".into(), json!(clean_target));
             }
-            let params = s.encoded_params(&Value::Object(send_obj))?;
-            let url = format!("{file_host}{send_ep}?{}", s.common_params());
-            let r = s.post_form(&url, format!("params={params}")).await?;
-            s.maybe_decrypt(r, s.session_key_bytes()).await
+            s.api_post(send_spec, Some(&Value::Object(send_obj)))
+                .await?
         } else {
             let single_ep = if is_group {
                 "/api/group/sendpt"
@@ -886,10 +885,10 @@ pub async fn send_attachment(
     }
 
     let mut send_resp = if let Some(fid) = file_id {
-        let msg_ep = if is_group {
-            "/api/group/asyncfile/msg"
+        let msg_spec = if is_group {
+            registry::group::ASYNC_FILE_MSG
         } else {
-            "/api/message/asyncfile/msg"
+            registry::message::ASYNC_FILE_MSG
         };
         let fid_val = fid
             .parse::<u64>()
@@ -915,10 +914,7 @@ pub async fn send_attachment(
         } else {
             msg_obj.insert("toid".into(), json!(clean_target));
         }
-        let params = s.encoded_params(&Value::Object(msg_obj))?;
-        let url = format!("{file_host}{msg_ep}?{}", s.common_params());
-        let r = s.post_form(&url, format!("params={params}")).await?;
-        s.maybe_decrypt(r, s.session_key_bytes()).await
+        s.api_post(msg_spec, Some(&Value::Object(msg_obj))).await?
     } else {
         json!({ "error_code": -1 })
     };

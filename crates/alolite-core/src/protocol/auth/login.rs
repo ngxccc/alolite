@@ -19,6 +19,7 @@ use sha2::{Digest, Sha256};
 
 use crate::clock::unix_now;
 use crate::param_cipher::ParamCipher;
+use crate::protocol::registry;
 use crate::protocol::session::server_info::{ServerInfoResponseWireData, ServerInfoWireData};
 use crate::protocol::wire::{field_str, obj, opt_text, WireData};
 use crate::session::{urlencode, Session, ZPW_TYPE, ZPW_VER};
@@ -158,11 +159,12 @@ pub async fn get_server_info(s: &Session) -> Result<Value> {
     };
     let query = flatten_query(&p);
 
-    let url = format!(
-        "{}/api/login/getServerInfo?{query}&signkey={sig}",
-        s.domains.auth
+    let pq = format!(
+        "{}?{query}&signkey={sig}",
+        registry::auth::GET_SERVER_INFO.path
     );
-    s.get(&url).await
+    s.get_endpoint(registry::auth::GET_SERVER_INFO.domain.service_key(), &pq)
+        .await
 }
 
 /// Authenticate using phone number and password via v1 diagnostic protocol (`POST /api/login/loginByPassw`).
@@ -209,9 +211,14 @@ pub async fn login_by_password_v1(
         m.insert("signkey".into(), json!(sig));
     }
 
-    let url = format!("{}/api/login/loginByPassw", s.domains.auth);
     let form = format!("params={}", urlencode(&o.to_string()));
-    let resp = s.post_form(&url, form).await?;
+    let resp = s
+        .post_endpoint_form(
+            registry::ApiDomain::Auth.service_key(),
+            "/api/login/loginByPassw",
+            form,
+        )
+        .await?;
 
     let env = LoginResponseWireData::from_value(&resp);
     let code = env.code();
@@ -301,9 +308,14 @@ pub async fn login_by_password(
 
     // Official client sends parameters in POST body (application/x-www-form-urlencoded)
     // and does NOT attach `ref` on desktop.
-    let url = format!("{}/api/login/loginByPasswv2", s.domains.auth);
     let form_body = flatten_query(&body);
-    let resp = s.post_form(&url, form_body).await?;
+    let resp = s
+        .post_endpoint_form(
+            registry::auth::LOGIN_BY_PASSW_V2.domain.service_key(),
+            registry::auth::LOGIN_BY_PASSW_V2.path,
+            form_body,
+        )
+        .await?;
     let resp = s.maybe_decrypt(resp, cipher.key().as_bytes()).await;
 
     let env = LoginResponseWireData::from_value(&resp);
@@ -363,8 +375,10 @@ pub async fn get_login_captcha(s: &Session) -> Result<CaptchaChallenge> {
     let body = cipher.build_body(ZPW_TYPE, ZPW_VER, &payload, "getcaptcha")?;
 
     let query = flatten_query(&body);
-    let url = format!("{}/api/login/getCaptcha?{query}", s.domains.auth);
-    let resp = s.get(&url).await?;
+    let pq = format!("{}?{query}", registry::auth::GET_CAPTCHA.path);
+    let resp = s
+        .get_endpoint(registry::auth::GET_CAPTCHA.domain.service_key(), &pq)
+        .await?;
     let dec = s.maybe_decrypt(resp, cipher.key().as_bytes()).await;
 
     let env = crate::protocol::wire::ErrorEnvelopeWireData::parse(&dec);
@@ -468,12 +482,14 @@ pub async fn get_login_info(s: &Session) -> Result<Value> {
 
     // Try both auth host (wpa.zaloapp.com, where PC session cookies live)
     // and wpa_chat (wpa.chat.zalo.me, where web session cookies live).
-    let hosts = [&s.domains.auth, &s.domains.wpa_chat];
+    let pq = format!("{}?{query}&nretry=0", registry::auth::GET_LOGIN_INFO.path);
     let mut last_err = anyhow::anyhow!("get_login_info failed on all hosts");
 
-    for host in hosts {
-        let url = format!("{host}/api/login/getLoginInfo?{query}&nretry=0");
-        match s.get(&url).await {
+    for endpoint in [
+        registry::auth::GET_LOGIN_INFO.domain.service_key(),
+        "wpa_chat",
+    ] {
+        match s.get_endpoint(endpoint, &pq).await {
             Ok(resp) => {
                 let decrypted = s.maybe_decrypt(resp, cipher.key().as_bytes()).await;
                 let env = crate::protocol::wire::ErrorEnvelopeWireData::parse(&decrypted);
@@ -932,5 +948,71 @@ mod tests {
         assert!(form_body.contains("signkey="));
         assert!(form_body.contains("params="));
         assert!(form_body.contains("enc_ver=v2"));
+    }
+
+    fn spawn_http_once(
+        status: u16,
+        resp_body: String,
+    ) -> (String, std::thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut raw = Vec::new();
+            while !raw.ends_with(b"\r\n\r\n") {
+                let mut b = [0u8];
+                stream.read_exact(&mut b).unwrap();
+                raw.push(b[0]);
+            }
+            let head = String::from_utf8(raw).unwrap();
+            let req_target = head
+                .lines()
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .to_string();
+            let reason = if status == 404 { "Not Found" } else { "OK" };
+            write!(
+                stream,
+                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                resp_body.len(),
+                resp_body
+            )
+            .unwrap();
+            req_target
+        });
+        (host, handle)
+    }
+
+    #[tokio::test]
+    async fn get_server_info_fails_over_on_404_with_signed_query() {
+        let (bad_host, bad_h) = spawn_http_once(404, "missing".into());
+        let (good_host, good_h) = spawn_http_once(
+            200,
+            r#"{"error_code":0,"data":{"zpw_ws":["wss://ws9.example.test"]}}"#.into(),
+        );
+
+        let mut s = Session::new(false, false, false).unwrap();
+        s.domains.skip_builtin_candidates = true;
+        s.domains.auth = bad_host;
+        s.domains
+            .service_map_candidates
+            .insert("auth".into(), vec![good_host]);
+
+        let resp = get_server_info(&s).await.unwrap();
+        assert_eq!(resp["data"]["zpw_ws"][0], "wss://ws9.example.test");
+        let _ = bad_h.join().unwrap();
+        let req_target = good_h.join().unwrap();
+        assert!(req_target.starts_with("/api/login/getServerInfo?"));
+        assert!(req_target.contains("&signkey="));
     }
 }

@@ -1,8 +1,8 @@
 //! Text/RTF messaging, quoted replies, forwarding, delete-for-me, recall, and typing indicators.
 
 use crate::protocol::wire::{
-    chat_send_host, error_text, next_client_message_id, obj, require_login, strip_group_prefix,
-    ActionAck, SendMessageReceipt, WireData,
+    error_text, next_client_message_id, obj, require_login, strip_group_prefix, ActionAck,
+    SendMessageReceipt, WireData,
 };
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use super::stickers::send_sticker_with_client_id;
 use super::threads::ChatMessage;
 use crate::clock::now_ms;
+use crate::protocol::registry;
 use crate::protocol::session::{Session, SessionError};
 
 /// Convert inline Markdown (`**bold**`, `__underline__`, `~~strikethrough~~`, `*italic*`) and
@@ -261,14 +262,7 @@ pub async fn send_message_with_client_id(
     if let (Some(tp), Some(map)) = (text_props_opt, body.as_object_mut()) {
         map.insert("textProperties".into(), json!(tp));
     }
-    let params = s.encoded_params(&body)?;
-    let url = format!(
-        "{}/api/message/sms?{}",
-        chat_send_host(s),
-        s.common_params()
-    );
-    let resp = s.post_form(&url, format!("params={params}")).await?;
-    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let resp = s.api_post(registry::message::SMS, Some(&body)).await?;
     check_session_error(&resp)?;
     Ok(SendMessageReceipt::from_wire(&resp))
 }
@@ -304,14 +298,7 @@ pub async fn send_group_message_with_client_id(
     if let (Some(tp), Some(map)) = (text_props_opt, body.as_object_mut()) {
         map.insert("textProperties".into(), json!(tp));
     }
-    let params = s.encoded_params(&body)?;
-    let url = format!(
-        "{}/api/group/sendmsg?{}",
-        s.domains.group,
-        s.common_params()
-    );
-    let resp = s.post_form(&url, format!("params={params}")).await?;
-    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let resp = s.api_post(registry::group::SEND_MSG, Some(&body)).await?;
     check_session_error(&resp)?;
     Ok(SendMessageReceipt::from_wire(&resp))
 }
@@ -390,10 +377,7 @@ pub async fn send_quote_message_with_client_id(
             if let (Some(tp), Some(map)) = (text_props_opt, body.as_object_mut()) {
                 map.insert("textProperties".into(), json!(tp));
             }
-            let params = s.encoded_params(&body)?;
-            let url = format!("{}/api/group/quote?{}", s.domains.group, s.common_params());
-            let resp = s.post_form(&url, format!("params={params}")).await?;
-            let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+            let resp = s.api_post(registry::group::QUOTE, Some(&body)).await?;
             if crate::protocol::wire::ErrorEnvelopeWireData::parse(&resp).code() != 0 {
                 anyhow::bail!("quote error");
             }
@@ -416,14 +400,7 @@ pub async fn send_quote_message_with_client_id(
             if let (Some(tp), Some(map)) = (text_props_opt, body.as_object_mut()) {
                 map.insert("textProperties".into(), json!(tp));
             }
-            let params = s.encoded_params(&body)?;
-            let url = format!(
-                "{}/api/message/quote?{}",
-                chat_send_host(s),
-                s.common_params()
-            );
-            let resp = s.post_form(&url, format!("params={params}")).await?;
-            let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+            let resp = s.api_post(registry::message::QUOTE, Some(&body)).await?;
             if crate::protocol::wire::ErrorEnvelopeWireData::parse(&resp).code() != 0 {
                 anyhow::bail!("quote error");
             }
@@ -522,14 +499,7 @@ pub async fn delete_message_for_me(
             ("msgs", msgs_arr),
             ("onlyMe", json!(1)),
         ]);
-        let params = s.encoded_params(&body)?;
-        let url = format!(
-            "{}/api/group/deletemsg?{}",
-            s.domains.group,
-            s.common_params()
-        );
-        let resp = s.post_form(&url, format!("params={params}")).await?;
-        let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+        let dec = s.api_post(registry::group::DELETE_MSG, Some(&body)).await?;
         Ok(ActionAck::from_wire(&dec))
     } else {
         let body = obj(&[
@@ -539,14 +509,7 @@ pub async fn delete_message_for_me(
             ("onlyMe", json!(1)),
             ("imei", json!(s.imei)),
         ]);
-        let params = s.encoded_params(&body)?;
-        let url = format!(
-            "{}/api/message/delete?{}",
-            chat_send_host(s),
-            s.common_params()
-        );
-        let resp = s.post_form(&url, format!("params={params}")).await?;
-        let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+        let dec = s.api_post(registry::message::DELETE, Some(&body)).await?;
         Ok(ActionAck::from_wire(&dec))
     }
 }
@@ -579,14 +542,7 @@ pub async fn recall_message(
             ("cliMsgIdUndo", json!(cli_id)),
             ("imei", json!(s.imei)),
         ]);
-        let params = s.encoded_params(&body)?;
-        let url = format!(
-            "{}/api/group/undomsg?{}",
-            s.domains.group,
-            s.common_params()
-        );
-        let resp = s.post_form(&url, format!("params={params}")).await?;
-        let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+        let dec = s.api_post(registry::group::UNDO_MSG, Some(&body)).await?;
         Ok(ActionAck::from_wire(&dec))
     } else {
         let body = obj(&[
@@ -595,14 +551,7 @@ pub async fn recall_message(
             ("clientId", json!(now)),
             ("cliMsgIdUndo", json!(cli_id)),
         ]);
-        let params = s.encoded_params(&body)?;
-        let url = format!(
-            "{}/api/message/undo?{}",
-            chat_send_host(s),
-            s.common_params()
-        );
-        let resp = s.post_form(&url, format!("params={params}")).await?;
-        let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+        let dec = s.api_post(registry::message::UNDO, Some(&body)).await?;
         Ok(ActionAck::from_wire(&dec))
     }
 }
@@ -624,10 +573,9 @@ pub async fn send_typing_indicator(
     if clean.is_empty() {
         return Ok(ActionAck::ok());
     }
-    let (endpoint, path_and_q, body) = if is_group {
+    let (spec, body) = if is_group {
         (
-            "group",
-            format!("/api/group/typing?{}", s.common_params()),
+            registry::group::TYPING,
             json!({
                 "grid": clean,
                 "imei": s.imei,
@@ -635,8 +583,7 @@ pub async fn send_typing_indicator(
         )
     } else {
         (
-            "chat",
-            format!("/api/message/typing?{}", s.common_params()),
+            registry::message::TYPING,
             json!({
                 "toid": clean,
                 "destType": 0,
@@ -644,11 +591,7 @@ pub async fn send_typing_indicator(
             }),
         )
     };
-    let params = s.encoded_params(&body)?;
-    let resp = s
-        .post_endpoint_form(endpoint, &path_and_q, format!("params={params}"))
-        .await?;
-    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let dec = s.api_post(spec, Some(&body)).await?;
     Ok(ActionAck::from_wire(&dec))
 }
 
@@ -808,5 +751,125 @@ mod tests {
         for (_, body) in requests {
             assert_eq!(body["clientId"], json!(client_id));
         }
+    }
+
+    #[tokio::test]
+    async fn send_and_message_mutations_fail_over_on_404_and_decrypt() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let spawn = |responses: Vec<(u16, String)>| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let host = format!("http://{}", listener.local_addr().unwrap());
+            let h = std::thread::spawn(move || {
+                let mut paths = Vec::new();
+                for (status, body) in responses {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(3)))
+                        .unwrap();
+                    let mut raw = Vec::new();
+                    while !raw.ends_with(b"\r\n\r\n") {
+                        let mut b = [0u8];
+                        stream.read_exact(&mut b).unwrap();
+                        raw.push(b[0]);
+                    }
+                    let head = String::from_utf8(raw).unwrap();
+                    let target = head
+                        .lines()
+                        .next()
+                        .unwrap()
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap()
+                        .to_string();
+                    let clen: usize = head
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse().unwrap())
+                        })
+                        .unwrap_or(0);
+                    if clen > 0 {
+                        let mut buf = vec![0u8; clen];
+                        stream.read_exact(&mut buf).unwrap();
+                    }
+                    paths.push(target);
+                    let reason = if status == 404 { "Not Found" } else { "OK" };
+                    write!(
+                        stream,
+                        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                    .unwrap();
+                }
+                paths
+            });
+            (host, h)
+        };
+
+        let key = b"1234567890123456".to_vec();
+        let ok_enc = serde_json::json!({
+            "error_code": 0,
+            "data": crate::crypto::encode_aes(&key, r#"{"error_code":0,"data":{"msgId":"m-1"}}"#).unwrap()
+        })
+        .to_string();
+
+        let (bad_chat, bad_ch) = spawn(vec![(404, "missing".into())]);
+        let (good_chat, good_ch) = spawn(vec![
+            (200, ok_enc.clone()),
+            (200, ok_enc.clone()),
+            (200, ok_enc.clone()),
+        ]);
+        let (bad_group, bad_gh) = spawn(vec![(404, "missing".into())]);
+        let (good_group, good_gh) = spawn(vec![(200, ok_enc.clone()), (200, ok_enc)]);
+
+        let mut s = Session::new(false, false, false).unwrap();
+        s.login = Some(crate::session::LoginInfo::default());
+        s.secret_key = Some(key);
+        s.domains.skip_builtin_candidates = true;
+        s.domains.chat = bad_chat;
+        s.domains
+            .service_map_candidates
+            .insert("chat".into(), vec![good_chat]);
+        s.domains.group = bad_group;
+        s.domains
+            .service_map_candidates
+            .insert("group".into(), vec![good_group]);
+
+        let sample_msg = ChatMessage {
+            id: "100".into(),
+            ts: 1000,
+            ..Default::default()
+        };
+        let r1 = send_message_with_client_id(&s, "u-1", "hi", 1001)
+            .await
+            .unwrap();
+        assert_eq!(r1.msg_id, "m-1");
+        assert!(delete_message_for_me(&s, "u-1", false, &sample_msg)
+            .await
+            .unwrap()
+            .is_ok());
+        assert!(recall_message(&s, "u-1", false, &sample_msg)
+            .await
+            .unwrap()
+            .is_ok());
+
+        let r2 = send_group_message_with_client_id(&s, "g9", "hi", 1002)
+            .await
+            .unwrap();
+        assert_eq!(r2.msg_id, "m-1");
+        assert!(recall_message(&s, "g9", true, &sample_msg)
+            .await
+            .unwrap()
+            .is_ok());
+
+        let _ = bad_ch.join().unwrap();
+        let _ = bad_gh.join().unwrap();
+        assert_eq!(good_ch.join().unwrap().len(), 3);
+        assert_eq!(good_gh.join().unwrap().len(), 2);
     }
 }

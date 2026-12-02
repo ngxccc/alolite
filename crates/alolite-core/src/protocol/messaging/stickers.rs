@@ -10,10 +10,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::crypto::{encode_aes, md5_hex};
+use crate::protocol::registry;
 use crate::protocol::session::{urlencode, Session, SessionError};
 use crate::protocol::wire::{
-    chat_send_host, domain_or, error_text, next_client_message_id, obj, require_login,
-    strip_group_prefix, strip_vn_diacritics, SendMessageReceipt, WireData,
+    error_text, next_client_message_id, obj, require_login, strip_group_prefix,
+    strip_vn_diacritics, SendMessageReceipt, WireData,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
@@ -70,14 +71,10 @@ pub async fn send_sticker_with_client_id(
     now: u64,
 ) -> Result<SendMessageReceipt> {
     require_login(s)?;
-    let (url, body) = if is_group {
+    let (spec, body) = if is_group {
         let clean_grid = strip_group_prefix(to_id);
         (
-            format!(
-                "{}/api/group/sticker?{}",
-                s.domains.group,
-                s.common_params()
-            ),
+            registry::group::STICKER,
             obj(&[
                 ("grid", json!(clean_grid)),
                 ("stickerId", json!(sticker_id)),
@@ -90,11 +87,7 @@ pub async fn send_sticker_with_client_id(
         )
     } else {
         (
-            format!(
-                "{}/api/message/sticker?{}",
-                chat_send_host(s),
-                s.common_params()
-            ),
+            registry::message::STICKER,
             obj(&[
                 ("toid", json!(to_id)),
                 ("stickerId", json!(sticker_id)),
@@ -107,9 +100,7 @@ pub async fn send_sticker_with_client_id(
         )
     };
 
-    let params = s.encoded_params(&body)?;
-    let resp = s.post_form(&url, format!("params={params}")).await?;
-    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let resp = s.api_post(spec, Some(&body)).await?;
     let env = crate::protocol::wire::ErrorEnvelopeWireData::parse(&resp);
     if let Some(code) = env.code_opt() {
         if code != 0 {
@@ -117,11 +108,6 @@ pub async fn send_sticker_with_client_id(
         }
     }
     Ok(SendMessageReceipt::from_wire(&resp))
-}
-
-fn default_sticker_host(s: &Session) -> &str {
-    let fallback = crate::endpoints::service("sticker").unwrap_or_default();
-    domain_or(&s.domains.sticker, fallback)
 }
 
 /// `data` array of a sticker endpoint, falling back to a bare array root.
@@ -360,17 +346,22 @@ pub async fn fetch_sticker_store_packs(s: &Session) -> Result<Vec<StickerPackInf
     }
 
     require_login(s)?;
-    let sticker_host = default_sticker_host(s);
     let key = s.session_key_bytes();
     if key.is_empty() {
         anyhow::bail!("thiếu session key để tải kho nhãn dán");
     }
     let encoded_param = urlencode(&encode_aes(key, "")?);
-    let list_url = format!(
-        "{sticker_host}/api/message/sticker/category/list/v2?{}&params={encoded_param}",
+    let pq = format!(
+        "{}?{}&params={encoded_param}",
+        registry::sticker::CATEGORY_LIST_V2.path,
         s.common_params()
     );
-    let resp = s.get(&list_url).await?;
+    let resp = s
+        .get_endpoint(
+            registry::sticker::CATEGORY_LIST_V2.domain.service_key(),
+            &pq,
+        )
+        .await?;
     let dec = s.maybe_decrypt(resp, key).await;
     let catalog = StickerCatalogWireData::from_value(dec.get("data").unwrap_or(&dec));
 
@@ -449,14 +440,12 @@ pub async fn fetch_sticker_pack_items(
     }
 
     require_login(s)?;
-    let sticker_host = default_sticker_host(s);
-    let params = s.encoded_params(&json!({ "cid": cate_id.to_string() }))?;
-    let url = format!(
-        "{sticker_host}/api/message/sticker/category/sticker_detail?{}&params={params}",
-        s.common_params()
-    );
-    let resp = s.get(&url).await?;
-    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let dec = s
+        .api_get(
+            registry::sticker::CATEGORY_DETAIL,
+            Some(&json!({ "cid": cate_id.to_string() })),
+        )
+        .await?;
     let arr = data_array(&dec);
 
     let mut items = Vec::with_capacity(arr.len());
@@ -589,24 +578,12 @@ pub async fn fetch_sticker_suggest_keywords(s: &Session) -> Result<Vec<String>> 
         }
     }
     require_login(s)?;
-    let sticker_host = default_sticker_host(s);
-    let params = s.encoded_params(&json!({ "imei": s.imei }))?;
-    let url = format!(
-        "{sticker_host}/api/message/sticker/suggest/keywords?{}&params={params}",
-        s.common_params()
-    );
-    let resp = match s.get(&url).await {
-        Ok(r) => r,
-        Err(_) => {
-            let fallback_url = format!(
-                "{}/api/message/sticker/suggest/keywords?{}&params={params}",
-                crate::endpoints::STICKER_LEGACY_HOST,
-                s.common_params()
-            );
-            s.get(&fallback_url).await?
-        }
-    };
-    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let dec = s
+        .api_get(
+            registry::sticker::SUGGEST_KEYWORDS,
+            Some(&json!({ "imei": s.imei })),
+        )
+        .await?;
     let mut seen = HashSet::new();
     let mut kws: Vec<String> = Vec::new();
     let keywords = StickerKeywordsWireData::from_value(dec.get("data").unwrap_or(&dec));
@@ -631,11 +608,7 @@ pub async fn fetch_sticker_suggest_keywords(s: &Session) -> Result<Vec<String>> 
     Ok(kws)
 }
 
-async fn query_sticker_endpoints_once(
-    s: &Session,
-    sticker_host: &str,
-    queries: &[String],
-) -> Vec<(u64, u64, u32, u8)> {
+async fn query_sticker_endpoints_once(s: &Session, queries: &[String]) -> Vec<(u64, u64, u32, u8)> {
     let mut futs = Vec::with_capacity(queries.len());
     for (q_idx, q) in queries.iter().enumerate() {
         let sugg_body = obj(&[
@@ -644,33 +617,29 @@ async fn query_sticker_endpoints_once(
             ("guggy", json!(0)),
             ("imei", json!(s.imei)),
         ]);
-        if let Ok(params) = s.encoded_params(&sugg_body) {
-            let url = format!(
-                "{sticker_host}/api/message/sticker/suggest/stickers?{}&params={params}",
-                s.common_params()
-            );
-            let is_primary = q_idx == 0;
-            futs.push(async move {
-                let Ok(resp) = s.get(&url).await else {
-                    return Vec::new();
-                };
-                let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
-                let sugg = StickerSuggestWireData::from_value(dec.get("data").unwrap_or(&dec));
-                sugg.entries()
-                    .iter()
-                    .filter_map(|it| {
-                        let wire = StickerItemWireData::from_value(it);
-                        let sid = wire.sticker_id()?;
-                        Some((
-                            wire.cate_id_snake(),
-                            sid,
-                            wire.sticker_type(),
-                            if is_primary { 3u8 } else { 2u8 },
-                        ))
-                    })
-                    .collect::<Vec<_>>()
-            });
-        }
+        let is_primary = q_idx == 0;
+        futs.push(async move {
+            let Ok(dec) = s
+                .api_get(registry::sticker::SUGGEST_STICKERS, Some(&sugg_body))
+                .await
+            else {
+                return Vec::new();
+            };
+            let sugg = StickerSuggestWireData::from_value(dec.get("data").unwrap_or(&dec));
+            sugg.entries()
+                .iter()
+                .filter_map(|it| {
+                    let wire = StickerItemWireData::from_value(it);
+                    let sid = wire.sticker_id()?;
+                    Some((
+                        wire.cate_id_snake(),
+                        sid,
+                        wire.sticker_type(),
+                        if is_primary { 3u8 } else { 2u8 },
+                    ))
+                })
+                .collect::<Vec<_>>()
+        });
     }
 
     let mut search_futs = Vec::with_capacity(queries.len());
@@ -681,32 +650,28 @@ async fn query_sticker_endpoints_once(
             ("srcType", json!(0)),
             ("imei", json!(s.imei)),
         ]);
-        if let Ok(params) = s.encoded_params(&search_body) {
-            let url = format!(
-                "{sticker_host}/api/message/sticker/search?{}&params={params}",
-                s.common_params()
-            );
-            let is_primary = q_idx == 0;
-            search_futs.push(async move {
-                let Ok(resp) = s.get(&url).await else {
-                    return Vec::new();
-                };
-                let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
-                let arr = data_array(&dec);
-                arr.into_iter()
-                    .filter_map(|it| {
-                        let wire = StickerItemWireData::from_value(&it);
-                        let sid = wire.sticker_id()?;
-                        Some((
-                            wire.cate_id_snake(),
-                            sid,
-                            wire.sticker_type(),
-                            if is_primary { 3u8 } else { 2u8 },
-                        ))
-                    })
-                    .collect::<Vec<_>>()
-            });
-        }
+        let is_primary = q_idx == 0;
+        search_futs.push(async move {
+            let Ok(dec) = s
+                .api_get(registry::sticker::SEARCH, Some(&search_body))
+                .await
+            else {
+                return Vec::new();
+            };
+            let arr = data_array(&dec);
+            arr.into_iter()
+                .filter_map(|it| {
+                    let wire = StickerItemWireData::from_value(&it);
+                    let sid = wire.sticker_id()?;
+                    Some((
+                        wire.cate_id_snake(),
+                        sid,
+                        wire.sticker_type(),
+                        if is_primary { 3u8 } else { 2u8 },
+                    ))
+                })
+                .collect::<Vec<_>>()
+        });
     }
 
     let (sugg_batches, search_batches) = tokio::join!(
@@ -755,10 +720,9 @@ pub async fn search_stickers_by_keyword(s: &Session, keyword: &str) -> Result<Ve
         }
     }
     require_login(s)?;
-    let sticker_host = default_sticker_host(s);
 
     let queries = canonical_vn_sticker_queries(&kw);
-    let mut raw_items = query_sticker_endpoints_once(s, sticker_host, &queries).await;
+    let mut raw_items = query_sticker_endpoints_once(s, &queries).await;
 
     if raw_items.is_empty() {
         let words: Vec<&str> = kw.split_whitespace().collect();
@@ -777,7 +741,7 @@ pub async fn search_stickers_by_keyword(s: &Session, keyword: &str) -> Result<Ve
             }
             for fb in fallback_phrases {
                 let fb_queries = canonical_vn_sticker_queries(&fb);
-                raw_items = query_sticker_endpoints_once(s, sticker_host, &fb_queries).await;
+                raw_items = query_sticker_endpoints_once(s, &fb_queries).await;
                 if !raw_items.is_empty() {
                     break;
                 }
@@ -859,5 +823,90 @@ mod tests {
         let q2 = canonical_vn_sticker_queries("khoc");
         assert!(q2.contains(&"khoc".to_string()));
         assert!(q2.contains(&"khóc".to_string()));
+    }
+
+    #[tokio::test]
+    async fn send_sticker_fails_over_on_404_and_decrypts() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let spawn = |responses: Vec<(u16, String)>| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let host = format!("http://{}", listener.local_addr().unwrap());
+            let h = std::thread::spawn(move || {
+                let mut paths = Vec::new();
+                for (status, body) in responses {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(3)))
+                        .unwrap();
+                    let mut raw = Vec::new();
+                    while !raw.ends_with(b"\r\n\r\n") {
+                        let mut b = [0u8];
+                        stream.read_exact(&mut b).unwrap();
+                        raw.push(b[0]);
+                    }
+                    let head = String::from_utf8(raw).unwrap();
+                    let target = head
+                        .lines()
+                        .next()
+                        .unwrap()
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap()
+                        .to_string();
+                    let clen: usize = head
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse().unwrap())
+                        })
+                        .unwrap_or(0);
+                    if clen > 0 {
+                        let mut buf = vec![0u8; clen];
+                        stream.read_exact(&mut buf).unwrap();
+                    }
+                    paths.push(target);
+                    let reason = if status == 404 { "Not Found" } else { "OK" };
+                    write!(
+                        stream,
+                        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                    .unwrap();
+                }
+                paths
+            });
+            (host, h)
+        };
+
+        let key = b"1234567890123456".to_vec();
+        let ok_enc = serde_json::json!({
+            "error_code": 0,
+            "data": crate::crypto::encode_aes(&key, r#"{"error_code":0,"data":{"msgId":"s-1"}}"#).unwrap()
+        })
+        .to_string();
+
+        let (bad_host, bad_h) = spawn(vec![(404, "missing".into())]);
+        let (good_host, good_h) = spawn(vec![(200, ok_enc)]);
+
+        let mut s = Session::new(false, false, false).unwrap();
+        s.login = Some(crate::session::LoginInfo::default());
+        s.secret_key = Some(key);
+        s.domains.skip_builtin_candidates = true;
+        s.domains.chat = bad_host;
+        s.domains
+            .service_map_candidates
+            .insert("chat".into(), vec![good_host]);
+
+        let rec = send_sticker_with_client_id(&s, "u-1", 1, 2, 7, false, 12345)
+            .await
+            .unwrap();
+        assert_eq!(rec.msg_id, "s-1");
+        let _ = bad_h.join().unwrap();
+        assert_eq!(good_h.join().unwrap().len(), 1);
     }
 }

@@ -245,3 +245,234 @@ fn extract_set_cookie_sek_ignores_other_cookies_and_attributes() {
     none.append(SET_COOKIE, HeaderValue::from_static("zpw_sek=; Path=/"));
     assert!(super::cookies::extract_set_cookie_sek(&none).is_none());
 }
+
+fn spawn_loopback_http_sequence(
+    responses: Vec<(u16, String)>,
+) -> (String, std::thread::JoinHandle<Vec<(String, String)>>) {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base_url = format!("http://{}", listener.local_addr().unwrap());
+    let handle = std::thread::spawn(move || {
+        let mut recorded = Vec::with_capacity(responses.len());
+        for (status, resp_body) in responses {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut raw_head = Vec::new();
+            while !raw_head.ends_with(b"\r\n\r\n") {
+                let mut byte = [0u8];
+                stream.read_exact(&mut byte).unwrap();
+                raw_head.push(byte[0]);
+                assert!(raw_head.len() < 16_384);
+            }
+            let head = String::from_utf8(raw_head).unwrap();
+            let request_target = head
+                .lines()
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .to_string();
+            let content_len: usize = head
+                .lines()
+                .find_map(|line| {
+                    let (name, val) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| val.trim().parse().unwrap())
+                })
+                .unwrap_or(0);
+            let mut body_bytes = vec![0u8; content_len];
+            if content_len > 0 {
+                stream.read_exact(&mut body_bytes).unwrap();
+            }
+            let body = String::from_utf8(body_bytes).unwrap();
+            recorded.push((request_target, body));
+
+            let reason = if status == 404 { "Not Found" } else { "OK" };
+            write!(
+                stream,
+                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                resp_body.len(),
+                resp_body
+            )
+            .unwrap();
+        }
+        recorded
+    });
+    (base_url, handle)
+}
+
+#[test]
+fn candidates_include_reaction_and_sticker_legacy_fallbacks() {
+    let domains = Domains::default();
+    let reaction_cands = domains.candidates("reaction");
+    assert!(
+        reaction_cands.contains(&crate::endpoints::REACTION_API.to_string()),
+        "reaction candidates missing REACTION_API: {reaction_cands:?}"
+    );
+    let sticker_cands = domains.candidates("sticker");
+    assert!(
+        sticker_cands.contains(&crate::endpoints::STICKER_LEGACY_HOST.to_string()),
+        "sticker candidates missing STICKER_LEGACY_HOST: {sticker_cands:?}"
+    );
+}
+
+#[tokio::test]
+async fn api_get_with_query_fails_over_on_404_appends_query_and_decrypts() {
+    let key = b"1234567890123456".to_vec();
+    let inner = serde_json::json!({
+        "error_code": 0,
+        "data": { "profile": { "userId": "42", "displayName": "Alice" } }
+    });
+    let enc_resp = serde_json::json!({
+        "error_code": 0,
+        "data": crate::crypto::encode_aes(&key, &inner.to_string()).unwrap()
+    });
+    let (bad_host, bad_h) = spawn_loopback_http_sequence(vec![(404, "missing".into())]);
+    let (good_host, good_h) = spawn_loopback_http_sequence(vec![(200, enc_resp.to_string())]);
+
+    let mut s = Session::new(false, false, false).unwrap();
+    s.secret_key = Some(key.clone());
+    s.domains.skip_builtin_candidates = true;
+    s.domains.profile = bad_host;
+    s.domains
+        .service_map_candidates
+        .insert("profile".into(), vec![good_host]);
+
+    let body = serde_json::json!({ "avatar_size": 160, "imei": "test-imei" });
+    let dec = s
+        .api_get_with_query(
+            crate::protocol::registry::social::PROFILE_ME_V2,
+            Some(&body),
+            "os=8",
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(dec["data"]["profile"]["userId"], "42");
+    let bad_reqs = bad_h.join().unwrap();
+    let good_reqs = good_h.join().unwrap();
+    assert_eq!(bad_reqs.len(), 1);
+    assert_eq!(good_reqs.len(), 1);
+    let req_url =
+        reqwest::Url::parse(&format!("http://fixture.invalid{}", good_reqs[0].0)).unwrap();
+    assert_eq!(req_url.path(), "/api/social/profile/me-v2");
+    let pairs: std::collections::HashMap<_, _> = req_url.query_pairs().into_owned().collect();
+    assert_eq!(pairs.get("os").map(String::as_str), Some("8"));
+    let decoded_params = crate::crypto::decode_aes(&key, pairs.get("params").unwrap()).unwrap(); // (INV-1)
+    let parsed: serde_json::Value = serde_json::from_str(&decoded_params).unwrap();
+    assert_eq!(parsed["imei"], "test-imei");
+}
+
+#[tokio::test]
+async fn api_get_with_plain_fallback_uses_plain_when_key_missing_and_encrypts_when_present() {
+    let key = b"1234567890123456".to_vec();
+    let (bad_host, bad_h) = spawn_loopback_http_sequence(vec![(404, "missing".into())]);
+    let (good_host, good_h) = spawn_loopback_http_sequence(vec![
+        (200, r#"{"error_code":0,"data":{"mode":"plain"}}"#.into()),
+        (
+            200,
+            serde_json::json!({
+                "error_code": 0,
+                "data": crate::crypto::encode_aes(
+                    &key,
+                    &serde_json::json!({"error_code": 0, "data": {"mode": "enc"}}).to_string()
+                ).unwrap()
+            })
+            .to_string(),
+        ),
+    ]);
+
+    let mut s = Session::new(false, false, false).unwrap();
+    s.domains.skip_builtin_candidates = true;
+    s.domains.group = bad_host;
+    s.domains
+        .service_map_candidates
+        .insert("group".into(), vec![good_host]);
+
+    let body = serde_json::json!({ "grid": "99", "count": 10 });
+    let plain_res = s
+        .api_get_with_plain_fallback(
+            crate::protocol::registry::group::HISTORY,
+            Some(&body),
+            "test::plain",
+        )
+        .await
+        .unwrap();
+    assert_eq!(plain_res["data"]["mode"], "plain");
+
+    s.secret_key = Some(key.clone());
+    let enc_res = s
+        .api_get_with_plain_fallback(
+            crate::protocol::registry::group::HISTORY,
+            Some(&body),
+            "test::enc",
+        )
+        .await
+        .unwrap();
+    assert_eq!(enc_res["data"]["mode"], "enc");
+
+    let _ = bad_h.join().unwrap();
+    let good_reqs = good_h.join().unwrap();
+    assert_eq!(good_reqs.len(), 2);
+
+    let url1 = reqwest::Url::parse(&format!("http://fixture.invalid{}", good_reqs[0].0)).unwrap();
+    let p1: std::collections::HashMap<_, _> = url1.query_pairs().into_owned().collect();
+    let plain_json: serde_json::Value = serde_json::from_str(p1.get("params").unwrap()).unwrap();
+    assert_eq!(plain_json["grid"], "99");
+
+    let url2 = reqwest::Url::parse(&format!("http://fixture.invalid{}", good_reqs[1].0)).unwrap();
+    let p2: std::collections::HashMap<_, _> = url2.query_pairs().into_owned().collect();
+    let dec_json: serde_json::Value = serde_json::from_str(
+        &crate::crypto::decode_aes(&key, p2.get("params").unwrap()).unwrap(), // (INV-1)
+    )
+    .unwrap();
+    assert_eq!(dec_json["grid"], "99");
+}
+
+#[tokio::test]
+async fn api_post_fails_over_on_404_and_decrypts_form_response() {
+    let key = b"1234567890123456".to_vec();
+    let inner = serde_json::json!({ "error_code": 0, "data": { "msgId": "m-99" } });
+    let enc_resp = serde_json::json!({
+        "error_code": 0,
+        "data": crate::crypto::encode_aes(&key, &inner.to_string()).unwrap()
+    });
+    let (bad_host, bad_h) = spawn_loopback_http_sequence(vec![(404, "missing".into())]);
+    let (good_host, good_h) = spawn_loopback_http_sequence(vec![(200, enc_resp.to_string())]);
+
+    let mut s = Session::new(false, false, false).unwrap();
+    s.secret_key = Some(key.clone());
+    s.domains.skip_builtin_candidates = true;
+    s.domains.chat = bad_host;
+    s.domains
+        .service_map_candidates
+        .insert("chat".into(), vec![good_host]);
+
+    let body = serde_json::json!({ "toid": "u-1", "message": "hi" });
+    let dec = s
+        .api_post(crate::protocol::registry::message::SMS, Some(&body))
+        .await
+        .unwrap();
+
+    assert_eq!(dec["data"]["msgId"], "m-99");
+    let _ = bad_h.join().unwrap();
+    let good_reqs = good_h.join().unwrap();
+    assert_eq!(good_reqs.len(), 1);
+    let form_url =
+        reqwest::Url::parse(&format!("http://fixture.invalid/?{}", good_reqs[0].1)).unwrap();
+    let enc_param = form_url
+        .query_pairs()
+        .find(|(k, _)| k == "params")
+        .unwrap()
+        .1
+        .into_owned();
+    let dec_body: serde_json::Value =
+        serde_json::from_str(&crate::crypto::decode_aes(&key, &enc_param).unwrap()).unwrap(); // (INV-1)
+    assert_eq!(dec_body["toid"], "u-1");
+}

@@ -7,9 +7,10 @@ use serde_json::{json, Value};
 use super::groups::{get_groups, resolve_thread_names};
 use crate::clock::{message_time, unix_now};
 use crate::protocol::messaging::threads::{merge_thread_into, Thread};
+use crate::protocol::registry::{self, CommandSpec};
 use crate::protocol::session::Session;
 use crate::protocol::wire::{
-    domain_or, is_group_flag, obj, require_login, unwrap_data, val_i64, ActionAck, WireData,
+    is_group_flag, obj, require_login, unwrap_data, val_i64, ActionAck, WireData,
 };
 
 /// Friendship status between current account and target user.
@@ -51,16 +52,6 @@ pub struct PhoneLookupResult {
     pub status: String,
     #[serde(default)]
     pub friendship: FriendshipStatus,
-}
-
-fn default_friend_host(s: &Session) -> &str {
-    let fallback = crate::endpoints::service("friend").unwrap_or_default();
-    domain_or(&s.domains.friend, fallback)
-}
-
-fn default_profile_host(s: &Session) -> &str {
-    let fallback = crate::endpoints::service("profile").unwrap_or_default();
-    domain_or(&s.domains.profile, fallback)
 }
 
 /// Ordered alias lookup over optional wire fields, mirroring [`crate::protocol::wire::pick_str`] semantics.
@@ -285,27 +276,14 @@ where
         ("actiontime", json!(0)),
         ("imei", json!(s.imei)),
     ]);
-    let params = match s.encoded_params(&body) {
-        Ok(p) => format!("params={p}"),
-        Err(e) => {
-            crate::logger::log_error("friends::get_friends::encoded_params", &e.to_string());
-            Session::plain_params(&body)
-        }
-    };
-    let path_and_query = format!(
-        "/api/social/friend/getfriends?{}{}",
-        s.common_params(),
-        if params.is_empty() {
-            String::new()
-        } else {
-            format!("&{params}")
-        }
-    );
-    let raw = s
-        .get_endpoint("profile", &path_and_query)
+    let resp = s
+        .api_get_with_plain_fallback(
+            registry::social::GET_FRIENDS,
+            Some(&body),
+            "friends::get_friends::encoded_params",
+        )
         .await
         .map_err(|e| e.context("không tải được danh sách bạn bè"))?;
-    let resp = s.maybe_decrypt(raw, s.session_key_bytes()).await;
     let data_root = resp.get("data").unwrap_or(&resp);
     let mut threads: Vec<Thread> = match data_root {
         Value::Array(items) => items.iter().filter_map(parse_thread).collect(),
@@ -419,14 +397,8 @@ pub async fn check_friendship_status(s: &Session, fid: &str) -> Result<Friendshi
 pub async fn get_friend_request_status(s: &Session, fid: &str) -> Result<Value> {
     require_login(s)?;
     let body = obj(&[("fid", json!(fid)), ("imei", json!(s.imei))]);
-    let enc = s.encoded_params(&body)?;
-    let host = default_friend_host(s);
-    let url = format!(
-        "{host}/api/friend/reqstatus?{}&params={enc}",
-        s.common_params()
-    );
-    let resp = s.get(&url).await?;
-    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+    s.api_get(registry::social::FRIEND_REQ_STATUS, Some(&body))
+        .await
 }
 
 /// Upstream user privacy settings returned in profile responses.
@@ -520,14 +492,9 @@ pub async fn get_user_online_status(s: &Session, uid: &str) -> Result<(bool, Str
         ("conv_type", json!(1)),
         ("imei", json!(s.imei)),
     ]);
-    let enc = s.encoded_params(&body)?;
-    let host = default_profile_host(s);
-    let url = format!(
-        "{host}/api/social/profile/lastOnline?{}&params={enc}",
-        s.common_params()
-    );
-    let resp = s.get(&url).await?;
-    let mut dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let mut dec = s
+        .api_get(registry::social::PROFILE_LAST_ONLINE, Some(&body))
+        .await?;
     if let Some(d_str) = dec.get("data").and_then(Value::as_str) {
         if let Ok(parsed) = serde_json::from_str::<Value>(d_str.trim()) {
             dec["data"] = parsed;
@@ -564,13 +531,9 @@ pub async fn get_user_online_status(s: &Session, uid: &str) -> Result<(bool, Str
     Ok((false, format!("Truy cập {days} ngày trước")))
 }
 
-/// Helper: encode params, POST to friend endpoint, and decrypt response.
-async fn post_friend_api(s: &Session, endpoint_path: &str, body: &Value) -> Result<Value> {
-    let enc = s.encoded_params(body)?;
-    let host = default_friend_host(s);
-    let url = format!("{host}{endpoint_path}?{}", s.common_params());
-    let resp = s.post_form(&url, format!("params={enc}")).await?;
-    Ok(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+/// Helper: encode params, POST to friend endpoint via failover, and decrypt response.
+async fn post_friend_api(s: &Session, spec: CommandSpec, body: &Value) -> Result<Value> {
+    s.api_post(spec, Some(body)).await
 }
 
 /// Send a friend request (`/api/friend/sendreq`, cmd `11424`).
@@ -586,7 +549,7 @@ pub async fn send_friend_request(s: &Session, to_id: &str, msg: &str) -> Result<
         ("imei", json!(s.imei)),
         ("language", json!("vi")),
     ]);
-    let dec = post_friend_api(s, "/api/friend/sendreq", &body).await?;
+    let dec = post_friend_api(s, registry::social::FRIEND_SEND_REQ, &body).await?;
     crate::protocol::wire::ensure_ok_code(&dec, "sendreq error")?;
     Ok(ActionAck::from_wire(&dec))
 }
@@ -598,7 +561,7 @@ pub async fn send_friend_request(s: &Session, to_id: &str, msg: &str) -> Result<
 pub async fn accept_friend_request(s: &Session, fid: &str) -> Result<ActionAck> {
     require_login(s)?;
     let body = obj(&[("fid", json!(fid)), ("language", json!("vi"))]);
-    let dec = post_friend_api(s, "/api/friend/accept", &body).await?;
+    let dec = post_friend_api(s, registry::social::FRIEND_ACCEPT, &body).await?;
     crate::protocol::wire::ensure_ok_code(&dec, "accept error")?;
     Ok(ActionAck::from_wire(&dec))
 }
@@ -610,7 +573,7 @@ pub async fn accept_friend_request(s: &Session, fid: &str) -> Result<ActionAck> 
 pub async fn undo_friend_request(s: &Session, fid: &str) -> Result<ActionAck> {
     require_login(s)?;
     let body = obj(&[("fid", json!(fid)), ("imei", json!(s.imei))]);
-    let dec = post_friend_api(s, "/api/friend/undo", &body).await?;
+    let dec = post_friend_api(s, registry::social::FRIEND_UNDO, &body).await?;
     Ok(ActionAck::from_wire(&dec))
 }
 
@@ -621,7 +584,7 @@ pub async fn undo_friend_request(s: &Session, fid: &str) -> Result<ActionAck> {
 pub async fn reject_friend_request(s: &Session, fid: &str) -> Result<ActionAck> {
     require_login(s)?;
     let body = obj(&[("fid", json!(fid)), ("imei", json!(s.imei))]);
-    let dec = post_friend_api(s, "/api/friend/reject", &body).await?;
+    let dec = post_friend_api(s, registry::social::FRIEND_REJECT, &body).await?;
     Ok(ActionAck::from_wire(&dec))
 }
 
@@ -652,14 +615,9 @@ pub async fn find_user_by_phone(s: &Session, raw_phone: &str) -> Result<PhoneLoo
         ("imei", json!(s.imei)),
         ("reqSrc", json!(40)),
     ]);
-    let enc = s.encoded_params(&body)?;
-    let host = default_friend_host(s);
-    let url = format!(
-        "{host}/api/friend/profile/get?{}&params={enc}",
-        s.common_params()
-    );
-    let resp = s.get(&url).await?;
-    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let dec = s
+        .api_get(registry::social::FRIEND_PROFILE_GET, Some(&body))
+        .await?;
     let env = crate::protocol::wire::ErrorEnvelopeWireData::parse(&dec);
     let code = env.code();
     if code != 0 {
@@ -733,5 +691,103 @@ mod tests {
         assert!(thread.is_group);
         assert_eq!(thread.name, "Nhom Chem Gio");
         assert!(!thread.time.is_empty());
+    }
+
+    #[tokio::test]
+    async fn friend_endpoints_fail_over_on_404_and_decrypt() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let spawn = |responses: Vec<(u16, String)>| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let host = format!("http://{}", listener.local_addr().unwrap());
+            let h = std::thread::spawn(move || {
+                let mut paths = Vec::new();
+                for (status, body) in responses {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(3)))
+                        .unwrap();
+                    let mut raw = Vec::new();
+                    while !raw.ends_with(b"\r\n\r\n") {
+                        let mut b = [0u8];
+                        stream.read_exact(&mut b).unwrap();
+                        raw.push(b[0]);
+                    }
+                    let head = String::from_utf8(raw).unwrap();
+                    let target = head
+                        .lines()
+                        .next()
+                        .unwrap()
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap()
+                        .to_string();
+                    let clen: usize = head
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse().unwrap())
+                        })
+                        .unwrap_or(0);
+                    if clen > 0 {
+                        let mut buf = vec![0u8; clen];
+                        stream.read_exact(&mut buf).unwrap();
+                    }
+                    paths.push(target);
+                    let reason = if status == 404 { "Not Found" } else { "OK" };
+                    write!(
+                        stream,
+                        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                    .unwrap();
+                }
+                paths
+            });
+            (host, h)
+        };
+
+        let key = b"1234567890123456".to_vec();
+        let status_inner = serde_json::json!({
+            "error_code": 0,
+            "data": { "is_friend": 1, "is_requesting": 0, "is_requested": 0 }
+        });
+        let status_enc = serde_json::json!({
+            "error_code": 0,
+            "data": crate::crypto::encode_aes(&key, &status_inner.to_string()).unwrap()
+        })
+        .to_string();
+        let ack_enc = serde_json::json!({
+            "error_code": 0,
+            "data": crate::crypto::encode_aes(&key, r#"{"error_code":0,"data":{}}"#).unwrap()
+        })
+        .to_string();
+
+        let (bad_friend, bad_fh) = spawn(vec![(404, "missing".into())]);
+        let (good_friend, good_fh) = spawn(vec![(200, status_enc), (200, ack_enc)]);
+
+        let mut s = Session::new(false, false, false).unwrap();
+        s.login = Some(crate::session::LoginInfo::default());
+        s.secret_key = Some(key);
+        s.domains.skip_builtin_candidates = true;
+        s.domains.friend = bad_friend;
+        s.domains
+            .service_map_candidates
+            .insert("friend".into(), vec![good_friend]);
+
+        let st = check_friendship_status(&s, "u-1").await.unwrap();
+        assert_eq!(st, FriendshipStatus::Friend);
+        let ack = send_friend_request(&s, "u-1", "hi").await.unwrap();
+        assert!(ack.is_ok());
+
+        let _ = bad_fh.join().unwrap();
+        let paths = good_fh.join().unwrap();
+        assert_eq!(paths.len(), 2);
+        assert!(paths[0].starts_with("/api/friend/reqstatus?"));
+        assert!(paths[1].starts_with("/api/friend/sendreq?"));
     }
 }

@@ -19,6 +19,6 @@ pub use core::{
     CoreImageData, CoreStatus, DevDiagnosticsSnapshot, ImportSummaryDto, NoopEventSink,
 };
 pub use protocol::{
-    auth, client, crypto, endpoints, messaging, param_cipher, registry, session, social, socket,
-    sync, wire, ActionAck, ApiDomain, CommandSpec, SendMessageReceipt, ZaloClient,
+    auth, crypto, endpoints, messaging, param_cipher, registry, session, social, socket, sync,
+    wire, ActionAck, ApiDomain, CommandSpec, SendMessageReceipt,
 };

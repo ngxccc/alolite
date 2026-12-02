@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use crate::clock::{message_time, now_ms};
 use crate::protocol::messaging::threads::ChatMessage;
+use crate::protocol::registry;
 use crate::protocol::session::Session;
 use crate::protocol::wire::{
     field_str, obj, require_login, strip_group_prefix, unwrap_data, ActionAck, WireData,
@@ -70,12 +71,7 @@ impl PinnedConversationWireData {
 /// Returns an error if unauthenticated or the HTTP call fails.
 pub async fn get_pinned(s: &Session) -> Result<Vec<String>> {
     require_login(s)?;
-    let url = format!(
-        "{}/api/pinconvers/list?{}",
-        s.domains.conversation,
-        s.common_params()
-    );
-    let resp = s.get(&url).await?;
+    let resp = s.api_get(registry::conv::PIN_LIST, None).await?;
     let data = unwrap_data(&resp);
     let wire = PinnedConversationsWireData::from_value(data);
     Ok(wire
@@ -212,14 +208,9 @@ pub async fn update_pinned_conversation(
         "conversations": [prefixed],
         "tab": 0
     });
-    let params = s.encoded_params(&body)?;
-    let url = format!(
-        "{}/api/pinconvers/updatev2?{}",
-        s.domains.conversation,
-        s.common_params()
-    );
-    let resp = s.post_form(&url, format!("params={params}")).await?;
-    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let dec = s
+        .api_post(registry::conv::PIN_UPDATE_V2, Some(&body))
+        .await?;
     Ok(ActionAck::from_wire(&dec))
 }
 
@@ -249,14 +240,9 @@ pub async fn set_hidden_conversation(
         "add_threads": add_str,
         "imei": s.imei
     });
-    let params = s.encoded_params(&body)?;
-    let url = format!(
-        "{}/api/hiddenconvers/add-remove?{}",
-        s.domains.conversation,
-        s.common_params()
-    );
-    let resp = s.post_form(&url, format!("params={params}")).await?;
-    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let dec = s
+        .api_post(registry::conv::HIDDEN_ADD_REMOVE, Some(&body))
+        .await?;
     Ok(ActionAck::from_wire(&dec))
 }
 
@@ -285,14 +271,9 @@ pub async fn delete_conversation(
             "onlyMe": 1,
             "imei": s.imei
         });
-        let params = s.encoded_params(&body)?;
-        let url = format!(
-            "{}/api/group/deleteconver?{}",
-            s.domains.group,
-            s.common_params()
-        );
-        let resp = s.post_form(&url, format!("params={params}")).await?;
-        let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+        let dec = s
+            .api_post(registry::group::DELETE_CONVER, Some(&body))
+            .await?;
         Ok(ActionAck::from_wire(&dec))
     } else {
         let body = json!({
@@ -302,14 +283,130 @@ pub async fn delete_conversation(
             "onlyMe": 1,
             "imei": s.imei
         });
-        let params = s.encoded_params(&body)?;
-        let url = format!(
-            "{}/api/message/deleteconver?{}",
-            s.domains.chat,
-            s.common_params()
-        );
-        let resp = s.post_form(&url, format!("params={params}")).await?;
-        let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+        let dec = s
+            .api_post(registry::message::DELETE_CONVER, Some(&body))
+            .await?;
         Ok(ActionAck::from_wire(&dec))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn thread_mutations_fail_over_on_404_and_decrypt() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let spawn = |responses: Vec<(u16, String)>| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let host = format!("http://{}", listener.local_addr().unwrap());
+            let h = std::thread::spawn(move || {
+                let mut paths = Vec::new();
+                for (status, body) in responses {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(3)))
+                        .unwrap();
+                    let mut raw = Vec::new();
+                    while !raw.ends_with(b"\r\n\r\n") {
+                        let mut b = [0u8];
+                        stream.read_exact(&mut b).unwrap();
+                        raw.push(b[0]);
+                    }
+                    let head = String::from_utf8(raw).unwrap();
+                    let target = head
+                        .lines()
+                        .next()
+                        .unwrap()
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap()
+                        .to_string();
+                    let clen: usize = head
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse().unwrap())
+                        })
+                        .unwrap_or(0);
+                    if clen > 0 {
+                        let mut buf = vec![0u8; clen];
+                        stream.read_exact(&mut buf).unwrap();
+                    }
+                    paths.push(target);
+                    let reason = if status == 404 { "Not Found" } else { "OK" };
+                    write!(
+                        stream,
+                        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                    .unwrap();
+                }
+                paths
+            });
+            (host, h)
+        };
+
+        let key = b"1234567890123456".to_vec();
+        let pinned_enc = serde_json::json!({
+            "error_code": 0,
+            "data": crate::crypto::encode_aes(
+                &key,
+                r#"{"error_code":0,"data":{"conversations":["u1"]}}"#
+            ).unwrap()
+        })
+        .to_string();
+        let ack_enc = serde_json::json!({
+            "error_code": 0,
+            "data": crate::crypto::encode_aes(&key, r#"{"error_code":0,"data":{}}"#).unwrap()
+        })
+        .to_string();
+
+        let (bad_conv, bad_ch) = spawn(vec![(404, "missing".into())]);
+        let (good_conv, good_ch) = spawn(vec![
+            (200, pinned_enc),
+            (200, ack_enc.clone()),
+            (200, ack_enc.clone()),
+        ]);
+        let (bad_chat, bad_chat_h) = spawn(vec![(404, "missing".into())]);
+        let (good_chat, good_chat_h) = spawn(vec![(200, ack_enc)]);
+
+        let mut s = Session::new(false, false, false).unwrap();
+        s.login = Some(crate::session::LoginInfo::default());
+        s.secret_key = Some(key);
+        s.domains.skip_builtin_candidates = true;
+        s.domains.convers_api = bad_conv.clone();
+        s.domains.conversation = bad_conv;
+        s.domains
+            .service_map_candidates
+            .insert("conversation".into(), vec![good_conv]);
+        s.domains.chat = bad_chat;
+        s.domains
+            .service_map_candidates
+            .insert("chat".into(), vec![good_chat]);
+
+        assert_eq!(get_pinned(&s).await.unwrap(), vec!["u1".to_string()]);
+        assert!(update_pinned_conversation(&s, "u1", false, true)
+            .await
+            .unwrap()
+            .is_ok());
+        assert!(set_hidden_conversation(&s, "u1", false, true)
+            .await
+            .unwrap()
+            .is_ok());
+        assert!(delete_conversation(&s, "u1", false, "1")
+            .await
+            .unwrap()
+            .is_ok());
+
+        let _ = bad_ch.join().unwrap();
+        let _ = bad_chat_h.join().unwrap();
+        assert_eq!(good_ch.join().unwrap().len(), 3);
+        assert_eq!(good_chat_h.join().unwrap().len(), 1);
     }
 }

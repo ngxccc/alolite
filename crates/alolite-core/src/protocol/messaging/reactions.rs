@@ -1041,14 +1041,10 @@ pub async fn send_reaction(
         "clientId": now
     }]);
 
-    let (url, body) = if is_group {
+    let (spec, body) = if is_group {
         let clean_grid = crate::protocol::wire::strip_group_prefix(to_id);
         (
-            format!(
-                "{}/api/group/reaction?{}",
-                crate::endpoints::REACTION_API,
-                s.common_params()
-            ),
+            crate::protocol::registry::social::GROUP_REACTION,
             crate::protocol::wire::obj(&[
                 ("react_list", react_list),
                 ("grid", serde_json::json!(clean_grid)),
@@ -1057,11 +1053,7 @@ pub async fn send_reaction(
         )
     } else {
         (
-            format!(
-                "{}/api/message/reaction?{}",
-                crate::endpoints::REACTION_API,
-                s.common_params()
-            ),
+            crate::protocol::registry::social::MSG_REACTION,
             crate::protocol::wire::obj(&[
                 ("react_list", react_list),
                 ("toid", serde_json::json!(to_id)),
@@ -1069,9 +1061,7 @@ pub async fn send_reaction(
         )
     };
 
-    let params = s.encoded_params(&body)?;
-    let resp = s.post_form(&url, format!("params={params}")).await?;
-    let dec = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    let dec = s.api_post(spec, Some(&body)).await?;
     let ack = crate::protocol::wire::ActionAck::from_wire(&dec);
     if !ack.is_ok() {
         anyhow::bail!(
@@ -1081,4 +1071,98 @@ pub async fn send_reaction(
         );
     }
     Ok(ack)
+}
+
+#[cfg(test)]
+mod failover_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn send_reaction_fails_over_on_404_and_decrypts() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let spawn = |responses: Vec<(u16, String)>| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let host = format!("http://{}", listener.local_addr().unwrap());
+            let h = std::thread::spawn(move || {
+                let mut paths = Vec::new();
+                for (status, body) in responses {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(3)))
+                        .unwrap();
+                    let mut raw = Vec::new();
+                    while !raw.ends_with(b"\r\n\r\n") {
+                        let mut b = [0u8];
+                        stream.read_exact(&mut b).unwrap();
+                        raw.push(b[0]);
+                    }
+                    let head = String::from_utf8(raw).unwrap();
+                    let target = head
+                        .lines()
+                        .next()
+                        .unwrap()
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap()
+                        .to_string();
+                    let clen: usize = head
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse().unwrap())
+                        })
+                        .unwrap_or(0);
+                    if clen > 0 {
+                        let mut buf = vec![0u8; clen];
+                        stream.read_exact(&mut buf).unwrap();
+                    }
+                    paths.push(target);
+                    let reason = if status == 404 { "Not Found" } else { "OK" };
+                    write!(
+                        stream,
+                        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                    .unwrap();
+                }
+                paths
+            });
+            (host, h)
+        };
+
+        let key = b"1234567890123456".to_vec();
+        let ack_enc = serde_json::json!({
+            "error_code": 0,
+            "data": crate::crypto::encode_aes(&key, r#"{"error_code":0,"data":{}}"#).unwrap()
+        })
+        .to_string();
+
+        let (bad_host, bad_h) = spawn(vec![(404, "missing".into())]);
+        let (good_host, good_h) = spawn(vec![(200, ack_enc)]);
+
+        let mut s = crate::session::Session::new(false, false, false).unwrap();
+        s.login = Some(crate::session::LoginInfo::default());
+        s.secret_key = Some(key);
+        s.domains.skip_builtin_candidates = true;
+        s.domains
+            .service_map_candidates
+            .insert("reaction".into(), vec![bad_host, good_host]);
+
+        let msg = super::super::threads::ChatMessage {
+            id: "500".into(),
+            client_message_id: "100".into(),
+            ..Default::default()
+        };
+        let ack = send_reaction(&s, "u-1", false, &msg, "👍").await.unwrap();
+        assert!(ack.is_ok());
+
+        let _ = bad_h.join().unwrap();
+        let paths = good_h.join().unwrap();
+        assert!(paths[0].starts_with("/api/message/reaction?"));
+    }
 }
