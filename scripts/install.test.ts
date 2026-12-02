@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -146,5 +154,41 @@ describe("scripts/install.sh", () => {
     expect(uninstallRes.exitCode).toBe(0);
     expect(existsSync(installedBin)).toBe(false);
     expect(existsSync(installedDesktop)).toBe(false);
+  });
+
+  test("reports alolite-desktop and alolite-mcp (never deleted alolite CLI) after deb and rpm installs", () => {
+    const fakeBin = makeTempDir("alolite-bin-");
+    mkdirSync(fakeBin, { recursive: true });
+    for (const cmd of ["sudo", "apt-get", "dnf"]) {
+      const toolPath = join(fakeBin, cmd);
+      writeFileSync(toolPath, cmd === "sudo" ? '#!/bin/sh\nexec "$@"\n' : "#!/bin/sh\nexit 0\n");
+      chmodSync(toolPath, 0o755);
+    }
+
+    const pathWithMock = `${fakeBin}:${process.env.PATH ?? "/usr/bin:/bin"}`;
+
+    const debRepo = makeRepoFixture("alolite_0.2.1_amd64.deb", "fake-deb-payload");
+    const debRes = runScript([], {
+      PATH: pathWithMock,
+      ALOLITE_INSTALL_METHOD: "deb",
+      ALOLITE_BASE_URL: `file://${debRepo}`,
+    });
+    expect(debRes.exitCode).toBe(0);
+    const debOut = debRes.stdout.toString();
+    expect(debOut).toContain("alolite-desktop");
+    expect(debOut).toContain("alolite-mcp");
+    expect(debOut).not.toContain("hoặc alolite)");
+
+    const rpmRepo = makeRepoFixture("alolite-0.2.1-1.x86_64.rpm", "fake-rpm-payload");
+    const rpmRes = runScript([], {
+      PATH: pathWithMock,
+      ALOLITE_INSTALL_METHOD: "rpm",
+      ALOLITE_BASE_URL: `file://${rpmRepo}`,
+    });
+    expect(rpmRes.exitCode).toBe(0);
+    const rpmOut = rpmRes.stdout.toString();
+    expect(rpmOut).toContain("alolite-desktop");
+    expect(rpmOut).toContain("alolite-mcp");
+    expect(rpmOut).not.toContain("hoặc alolite)");
   });
 });

@@ -9,7 +9,7 @@ help:
 	@echo "  make build         - Build headless MCP server binary (alolite-mcp)"
 	@echo "  make build-desktop - Build frontend & Tauri desktop binary (alolite-desktop)"
 	@echo "  make test          - Run Rust workspace tests + desktop TypeScript tests"
-	@echo "  make lint          - Check Rust workspace with clippy & TypeScript typecheck"
+	@echo "  make lint          - Check Rust clippy, architecture/scripts, formatting & desktop UI"
 	@echo "  make fmt           - Format Rust workspace, Desktop UI, scripts & Markdown docs"
 	@echo "  make docs          - Build and open alolite-core private Rustdoc in browser"
 	@echo "  make package       - Build all Linux packages (.deb, .rpm, .AppImage, .tar.gz)"
@@ -37,8 +37,12 @@ test:
 
 lint:
 	cargo clippy --workspace --all-targets -- -D warnings
-	cd apps/desktop && bun run check
+	bun run version:check
+	bun run check:arch
+	bun run lint:scripts
+	bun run test:scripts
 	bun run format:check
+	cd apps/desktop && bun run check
 
 fmt:
 	cargo fmt --all

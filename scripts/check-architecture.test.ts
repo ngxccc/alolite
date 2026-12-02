@@ -1,6 +1,9 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import {
+  checkStoreHandleBoundary,
   evaluateAgentsDocPointers,
   evaluateCrossFeatureImports,
   evaluateCrossPlatformPackageScripts,
@@ -14,8 +17,53 @@ import {
 } from "./check-architecture.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..");
+const tempRepos: string[] = [];
+
+afterEach(() => {
+  while (tempRepos.length > 0) {
+    const dir = tempRepos.pop();
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 describe("check-architecture guardrails", () => {
+  it("checks StoreHandle boundaries in core/engine and bin/alolite-mcp.rs while exempting store_handle.rs, tests.rs, and desktop", () => {
+    const fakeRepo = mkdtempSync(path.join(tmpdir(), "alolite-arch-"));
+    tempRepos.push(fakeRepo);
+    mkdirSync(path.join(fakeRepo, "crates/alolite-core/src/core/engine"), { recursive: true });
+    mkdirSync(path.join(fakeRepo, "crates/alolite-core/src/bin"), { recursive: true });
+    mkdirSync(path.join(fakeRepo, "crates/alolite-desktop/src"), { recursive: true });
+
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-core/src/core/engine/threads.rs"),
+      "let _ = MessageStore::open(&db);\n",
+    );
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-core/src/core/engine/store_handle.rs"),
+      "let _ = MessageStore::open(&db);\n",
+    );
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-core/src/core/engine/tests.rs"),
+      "let _ = MessageStore::open(&db);\n",
+    );
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-core/src/bin/alolite-mcp.rs"),
+      "let _ = alolite_core::storage::db_path_for_account(&uin);\n",
+    );
+    // Desktop StoreHandle decoupling is tracked separately in #120.
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-desktop/src/commands.rs"),
+      "let _ = MessageStore::open(&db);\n",
+    );
+
+    const hits = checkStoreHandleBoundary(fakeRepo);
+    expect(hits.map((h) => h.location)).toEqual([
+      "crates/alolite-core/src/core/engine/threads.rs:1",
+      "crates/alolite-core/src/bin/alolite-mcp.rs:1",
+      "crates/alolite-core/src/bin/alolite-mcp.rs:1",
+    ]);
+  });
+
   it("catches historical StoreHandle bypasses while ignoring comments and #[cfg(test)]", () => {
     const sample = [
       "// db_path_for_account in comment is fine",

@@ -37,8 +37,8 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  core-cli:
-    name: Rust Core & CLI
+  core-mcp:
+    name: Rust Core & MCP
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout
@@ -49,7 +49,7 @@ jobs:
         with:
           components: "rustfmt, clippy"
           cache-targets: "true"
-          cache-key: "ci-core-cli"
+          cache-key: "ci-core-mcp"
           sccache: "true"
           gui-dependencies: "false"
 

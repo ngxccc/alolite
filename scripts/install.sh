@@ -194,12 +194,12 @@ case "$TARGET_METHOD" in
         echo "Đang cài đặt ${ASSET_NAME} qua apt-get..."
         run_as_root apt-get update -qq
         run_as_root apt-get install -y "$TMP_DIR/$ASSET_NAME"
-        echo "Đã cài đặt xong AloLite. Mở bằng lệnh: alolite-desktop (hoặc alolite)"
+        echo "Đã cài đặt xong AloLite. Mở bằng lệnh: alolite-desktop (MCP stdio: alolite-mcp)"
         ;;
     rpm)
         echo "Đang cài đặt ${ASSET_NAME} qua dnf..."
         run_as_root dnf install -y "$TMP_DIR/$ASSET_NAME"
-        echo "Đã cài đặt xong AloLite. Mở bằng lệnh: alolite-desktop (hoặc alolite)"
+        echo "Đã cài đặt xong AloLite. Mở bằng lệnh: alolite-desktop (MCP stdio: alolite-mcp)"
         ;;
     appimage)
         BIN_DIR="$(dirname "$APPIMAGE_BIN")"

@@ -6,7 +6,7 @@ Each workflow under `.github/workflows/` owns one responsibility. A check runs i
 
 | File            | Owns                                                                                                                                         |
 | :-------------- | :------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ci.yml`        | Rust core/CLI format, clippy, and unit/integration tests; Desktop UI checks/build; Linux and Windows (`windows-check`) Tauri release checks. |
+| `ci.yml`        | Rust core/MCP format, clippy, and unit/integration tests; Desktop UI checks/build; Linux and Windows (`windows-check`) Tauri release checks. |
 | `build.yml`     | Linux `.deb`, `.rpm`, `.AppImage`, `.tar.gz` and Windows NSIS installer package builds (`packaging/`).                                       |
 | `docker-ci.yml` | GHCR CI container image build (`packaging/docker/**`) for `desktop-check` and `build`.                                                       |
 | `docs.yml`      | `mdbook` build and GitHub Pages deployment for `docs/`.                                                                                      |
@@ -28,7 +28,7 @@ Each workflow under `.github/workflows/` owns one responsibility. A check runs i
 
 | Job             | Commands                                                                                                                                                      |
 | :-------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `core-cli`      | `cargo fmt --all -- --check`, `cargo clippy -p alolite-core --all-targets -- -D warnings`, `cargo test -p alolite-core --locked`                              |
+| `core-mcp`      | `cargo fmt --all -- --check`, `cargo clippy -p alolite-core --all-targets -- -D warnings`, `cargo test -p alolite-core --locked`                              |
 | `frontend`      | `bun scripts/version.ts check`, `bun install --frozen-lockfile`, `bun run check`, `bun test`, `bun run build` (uploads `apps/desktop/dist`)                   |
 | `desktop-check` | Downloads `desktop-dist` and runs `cargo check --release --all-targets` inside the GHCR CI container                                                          |
 | `windows-check` | Runs on `windows-latest`, downloads `desktop-dist`, and runs `cargo test -p alolite-core --locked` + `cargo check --release -p alolite-desktop --all-targets` |
@@ -40,7 +40,7 @@ Each workflow under `.github/workflows/` owns one responsibility. A check runs i
 
 Branch protection for `main` is repository configuration, not YAML. Require a pull request, require branches to be up to date, require conversation resolution, and leave force pushes and deletions disabled.
 
-- `CI / Rust Core & CLI`, `CI / Frontend Desktop UI`, `CI / Desktop Tauri Check`, and `Security Scan / Trivy` are the core required checks.
+- `CI / Rust Core & MCP`, `CI / Frontend Desktop UI`, `CI / Desktop Tauri Check`, and `Security Scan / Trivy` are the core required checks.
 - A workflow or job rename invalidates its required check; update branch protection in the same change window.
 
 ## 5. Release

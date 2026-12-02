@@ -104,7 +104,7 @@ When multiple resources must be locked:
 
 | Rule                                                                | Enforcer                                                                                             |
 | :------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------- |
-| `StoreHandle` sole `Store` seam (`INV-3`, `INV-6`)                  | `bun run check:arch` + `cargo test -p alolite-core --test architecture_boundaries`                   |
+| `StoreHandle` sole `Store` seam (`INV-3`, `INV-6`)                  | `bun run check:arch` (`checkStoreHandleBoundary`)                                                    |
 | `protocol/` vs `storage/` purity (`INV-5`, `ADR-0002`)              | `bun run check:arch` (`checkProtocolStoragePurity`)                                                  |
 | Tauri commands must not block on `fs::read` (`INV-3`)               | `bun run check:arch` (`checkTauriCommandBlockingReads`)                                              |
 | `CallManager` isolated from `CoreEngine::session` (`INV-9`)         | `CallManager` + `CallSignalingTransport` (`call_verification`)                                       |
