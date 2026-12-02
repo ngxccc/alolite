@@ -101,6 +101,10 @@ export function advanceUnreadSeenFromMessages(thread: Thread): void {
   thread.unread.marked_unread = false;
 }
 
+function safeStringList(list: readonly string[] | undefined): readonly string[] {
+  return list ?? [];
+}
+
 export function mergeUnreadState(
   existing: Thread["unread"],
   incoming: Thread["unread"],
@@ -116,20 +120,24 @@ export function mergeUnreadState(
       }
     }
   }
-  const combinedUnread = new Set([...existing.unread_ids, ...incoming.unread_ids]);
+  const existingUnread = safeStringList(existing.unread_ids);
+  const incomingUnread = safeStringList(incoming.unread_ids);
+  const existingMentions = safeStringList(existing.mention_ids);
+  const incomingMentions = safeStringList(incoming.mention_ids);
+  const combinedUnread = new Set([...existingUnread, ...incomingUnread]);
   const unreadIds = Array.from(combinedUnread).filter((id) => {
     if (lastSeen == null) return true;
     const cmp = compareNumericIds(id, lastSeen);
     return cmp == null || cmp > 0;
   });
   const unreadSet = new Set(unreadIds);
-  const mentionIds = Array.from(new Set([...existing.mention_ids, ...incoming.mention_ids])).filter(
-    (id) => unreadSet.has(id),
+  const mentionIds = Array.from(new Set([...existingMentions, ...incomingMentions])).filter((id) =>
+    unreadSet.has(id),
   );
 
   const incomingHasState =
     incoming.last_seen_id != null ||
-    incoming.unread_ids.length > 0 ||
+    incomingUnread.length > 0 ||
     incoming.marked_unread ||
     incoming.muted;
 
@@ -138,7 +146,7 @@ export function mergeUnreadState(
     unread_ids: unreadIds,
     mention_ids: mentionIds,
     muted: incomingHasState ? incoming.muted : existing.muted,
-    muted_until: incomingHasState ? incoming.muted_until : existing.muted_until,
+    muted_until: incomingHasState ? (incoming.muted_until ?? null) : (existing.muted_until ?? null),
     marked_unread:
       existing.marked_unread || incoming.marked_unread
         ? incoming.marked_unread ||

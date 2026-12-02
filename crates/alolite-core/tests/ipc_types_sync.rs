@@ -235,3 +235,28 @@ fn test_ipc_types_sync_with_frontend() {
         let _ = fs::write(dest_path, &output);
     }
 }
+
+#[test]
+fn default_thread_and_unread_state_serialize_every_required_ts_field() {
+    let dto = CoreEventDto::from(alolite_core::CoreEvent::ThreadsUpdated(vec![
+        Thread::default(),
+    ]));
+    let value = serde_json::to_value(&dto).expect("serialize CoreEventDto");
+    let thread = &value["payload"]["threads"][0];
+    let unread = thread["unread"]
+        .as_object()
+        .expect("Thread.unread must serialize as an object");
+
+    assert_eq!(unread.get("unread_ids"), Some(&serde_json::json!([])));
+    assert_eq!(
+        unread.get("mention_ids"),
+        Some(&serde_json::json!([])),
+        "UnreadState.mention_ids is non-optional in TypeScript and must not be skipped when empty"
+    );
+    assert!(
+        unread.contains_key("muted_until") && unread["muted_until"].is_null(),
+        "UnreadState.muted_until must serialize explicitly as null instead of being omitted"
+    );
+    assert!(thread["pinned_messages"].is_array());
+    assert!(thread["presentation"]["members"].is_array());
+}

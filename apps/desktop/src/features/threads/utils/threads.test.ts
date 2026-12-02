@@ -140,4 +140,51 @@ describe("threads domain utils", () => {
     });
     expect(merged.messages.map((m) => m.id)).toEqual(["srv_1", "srv_2"]);
   });
+
+  it("merges realtime thread updates when mention_ids is omitted in serialized UnreadState", () => {
+    const existing = {
+      ...thread("a", 1000),
+      unread: {
+        last_seen_id: "srv_1",
+        unread_ids: [],
+        muted: false,
+        marked_unread: false,
+      },
+      messages: [
+        {
+          id: "srv_1",
+          sender: "Alice",
+          text: "First",
+          time: "10:00",
+          is_outgoing: false,
+          ts: 1000,
+        },
+      ],
+    } as unknown as Thread;
+
+    const incoming = {
+      ...thread("a", 2000),
+      unread: {
+        last_seen_id: null,
+        unread_ids: [],
+        muted: false,
+        marked_unread: false,
+      },
+      messages: [
+        {
+          id: "srv_2",
+          sender: "Alice",
+          text: "Realtime!",
+          time: "10:01",
+          is_outgoing: false,
+          ts: 2000,
+        },
+      ],
+    } as unknown as Thread;
+
+    const merged = mergeThreadInto(existing, incoming);
+    expect(merged.messages.map((m) => m.id)).toEqual(["srv_1", "srv_2"]);
+    expect(merged.unread.mention_ids).toEqual([]);
+    expect(merged.unread.muted_until).toBeNull();
+  });
 });

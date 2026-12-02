@@ -76,7 +76,11 @@ export function App() {
         if (active) dispatchCoreEvent(event);
       })
       .then((fn) => {
-        unlisten = fn;
+        if (active) {
+          unlisten = fn;
+        } else {
+          fn();
+        }
       })
       .catch((err) => setBootError(String(err)));
 

@@ -14,11 +14,11 @@ pub struct UnreadState {
     pub last_seen_id: Option<String>,
     #[serde(default)]
     pub unread_ids: BTreeSet<String>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    #[serde(default)]
     pub mention_ids: BTreeSet<String>,
     #[serde(default)]
     pub muted: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub muted_until: Option<i64>,
     #[serde(default)]
     pub marked_unread: bool,
