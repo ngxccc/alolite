@@ -4,24 +4,23 @@
 
 Each workflow under `.github/workflows/` owns one responsibility. A check runs in one workflow and nowhere else; other workflows reuse it via `workflow_call` or consume its artifact.
 
-| File                | Owns                                                                                                                                         |
-| :------------------ | :------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ci.yml`            | Rust core/CLI format, clippy, and unit/integration tests; Desktop UI checks/build; Linux and Windows (`windows-check`) Tauri release checks. |
-| `build.yml`         | Linux `.deb`, `.rpm`, `.AppImage`, `.tar.gz` and Windows NSIS installer package builds (`packaging/`).                                       |
-| `docker-ci.yml`     | GHCR CI container image build (`packaging/docker/**`) for `desktop-check` and `build`.                                                       |
-| `docs.yml`          | `mdbook` build and GitHub Pages deployment for `docs/`.                                                                                      |
-| `security.yml`      | Trivy filesystem scan and scheduled/PR security auditing.                                                                                    |
-| `release.yml`       | Tag detection (`v*`), binary/package verification, and GitHub Release publishing.                                                            |
-| `labeler.yml`       | `area:*` PR labels from `.github/labeler.yml`.                                                                                               |
-| `pr-type-label.yml` | `type:*` PR labels from Conventional Commit PR titles.                                                                                       |
+| File            | Owns                                                                                                                                         |
+| :-------------- | :------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ci.yml`        | Rust core/CLI format, clippy, and unit/integration tests; Desktop UI checks/build; Linux and Windows (`windows-check`) Tauri release checks. |
+| `build.yml`     | Linux `.deb`, `.rpm`, `.AppImage`, `.tar.gz` and Windows NSIS installer package builds (`packaging/`).                                       |
+| `docker-ci.yml` | GHCR CI container image build (`packaging/docker/**`) for `desktop-check` and `build`.                                                       |
+| `docs.yml`      | `mdbook` build and GitHub Pages deployment for `docs/`.                                                                                      |
+| `security.yml`  | Trivy filesystem scan and scheduled/PR security auditing.                                                                                    |
+| `release.yml`   | Tag detection (`v*`), binary/package verification, and GitHub Release publishing.                                                            |
+| `labels.yml`    | PR `area:*` labels (`.github/labeler.yml`), `type:*` labels from Conventional Commit titles, and `breaking-change` on `!:`.                  |
 
 - Do not duplicate quality commands across workflows; `release.yml` and `build.yml` reuse `ci.yml` or focus on packaging and publishing.
 - Keep `name:` short and stable. Renaming a workflow or job renames its status check and breaks branch protection.
 
 ## 2. Area and type labels
 
-- `area:*` describes which workspace or crate a pull request modifies and is applied by `labeler.yml` from `.github/labeler.yml` (`area:protocol`, `area:store`, `area:mcp`, `area:core`, `area:ui`).
-- `type:*` (`type:feat`, `type:fix`, `type:perf`, `type:refactor`, `type:docs`, `type:test`, `type:chore`, `type:ci`, `type:style`) is synced from the PR title prefix by `pr-type-label.yml`.
+- `area:*` PR auto-labeling uses only the 4 top-level workspace labels (`area:core`, `area:ui`, `area:ci`, `area:docs`) via the `area` job in `labels.yml` and `.github/labeler.yml` (finer domain labels such as `area:protocol`, `area:store`, `area:mcp`, `area:auth`, `area:chat` remain available for manual issue triage).
+- `type:*` (`type:feat`, `type:fix`, `type:perf`, `type:refactor`, `type:docs`, `type:test`, `type:task`, `type:chore`, `type:ci`, `type:style`) and `breaking-change` (`!:`) are synced from the PR title prefix by the `type` job in `labels.yml`.
 
 ## 3. Pipeline (`ci.yml`)
 

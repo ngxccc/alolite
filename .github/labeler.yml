@@ -1,54 +1,52 @@
-# .github/labeler.yml - `area:*` labels from modified file paths (v5 schema).
+# .github/labeler.yml - coarse workspace `area:*` labels for PRs (v5 schema).
 #
-# Only "where" lives here. "What" — `type:*` — comes from the pull request's
-# conventional-commit prefix, set by pr-type-label.yml. Both workflows write a
-# different label set, so they never fight over the same label.
-
-"area:protocol":
-  - changed-files:
-      - any-glob-to-any-file:
-          - "crates/alolite-core/src/protocol/**/*"
-
-"area:store":
-  - changed-files:
-      - any-glob-to-any-file:
-          - "crates/alolite-core/src/storage/**/*"
-
-"area:mcp":
-  - changed-files:
-      - any-glob-to-any-file:
-          - "crates/alolite-core/src/mcp/**/*"
-          - "crates/alolite-core/src/bin/alolite-mcp.rs"
+# Only top-level "where" lives here so PRs are not spammed with submodule sub-labels
+# (fine-grained labels like `area:protocol`, `area:store`, `area:mcp`, `area:auth`,
+# `area:chat` remain available for manual issue triage). "What" — `type:*` — comes
+# from the pull request's conventional-commit prefix in `.github/workflows/labels.yml`.
 
 "area:core":
   - changed-files:
       - any-glob-to-any-file:
           - "crates/alolite-core/**/*"
-          - "!crates/alolite-core/src/protocol/**/*"
-          - "!crates/alolite-core/src/storage/**/*"
-          - "!crates/alolite-core/src/mcp/**/*"
-          - "!crates/alolite-core/src/bin/alolite-mcp.rs"
           - "Cargo.toml"
           - "Cargo.lock"
 
+# Exclude Specta-generated IPC bindings and the desktop Cargo manifest so core-only
+# IPC updates or workspace dependency bumps do not falsely trigger `area:ui`.
 "area:ui":
-  - changed-files:
-      - any-glob-to-any-file:
-          - "apps/desktop/**/*"
-          - "crates/alolite-desktop/**/*"
-          - "package.json"
-          - "bun.lock"
-
-"area:packaging":
-  - changed-files:
-      - any-glob-to-any-file:
-          - "packaging/**/*"
-
-"area:assets":
+  - all:
+      - changed-files:
+          - all-globs-to-any-file:
+              - "apps/desktop/**/*"
+              - "!apps/desktop/src/shared/types/ipc.generated.ts"
+  - all:
+      - changed-files:
+          - all-globs-to-any-file:
+              - "crates/alolite-desktop/**/*"
+              - "!crates/alolite-desktop/Cargo.toml"
   - changed-files:
       - any-glob-to-any-file:
           - "assets/**/*"
-          - ".github/assets/**/*"
+
+# `all-globs-to-any-file` keeps `.github/assets/` exclusion per-file so files outside
+# `.github/` never trigger `area:ci` (resolves #43).
+"area:ci":
+  - all:
+      - changed-files:
+          - all-globs-to-any-file:
+              - ".github/**/*"
+              - "!.github/assets/**/*"
+  - changed-files:
+      - any-glob-to-any-file:
+          - ".cargo/**/*"
+          - "packaging/**/*"
+          - "scripts/**/*"
+          - "Makefile"
+          - "package.json"
+          - "bun.lock"
+          - ".oxfmtrc.json"
+          - "bunfig.toml"
 
 "area:docs":
   - changed-files:
@@ -57,21 +55,5 @@
           - "README.md"
           - "CONTRIBUTING.md"
           - "LICENSE"
-
-"area:ci":
-  - changed-files:
-      - any-glob-to-any-file:
-          - ".github/**/*"
-          - "!.github/assets/**/*"
-          - ".cargo/**/*"
-
-"area:harness":
-  - changed-files:
-      - any-glob-to-any-file:
+          - "GLOSSARY.md"
           - "AGENTS.md"
-          - ".omp/**/*"
-          - ".claude/**/*"
-          - ".vscode/**/*"
-          - ".gitignore"
-          - "scripts/**/*"
-          - "Makefile"
