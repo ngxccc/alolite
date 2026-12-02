@@ -116,7 +116,7 @@ runs:
         else
           echo "SCCACHE_GHA_ENABLED=false" >> "$GITHUB_ENV"
         fi
-        if command -v sccache >/dev/null 2>&1; then
+        if [ -z "${SCCACHE_PATH:-}" ] && [ "${RUNNER_OS:-}" != "Windows" ] && command -v sccache >/dev/null 2>&1; then
           echo "SCCACHE_PATH=$(command -v sccache)" >> "$GITHUB_ENV"
         fi
 

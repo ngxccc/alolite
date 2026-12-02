@@ -18,7 +18,7 @@ try {
     }
 
     Write-Host "=== [1/3] Building frontend for AloLite v$Version ==="
-    bun install --frozen-lockfile
+    bun install --frozen-lockfile --ignore-scripts
     if ($LASTEXITCODE -ne 0) { throw "bun install failed with exit code $LASTEXITCODE" }
 
     Push-Location (Join-Path $RootDir "apps\desktop")

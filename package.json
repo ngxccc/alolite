@@ -19,7 +19,7 @@
     "format:md:check": "./node_modules/.bin/oxfmt --config .oxfmtrc.json --check '**/*.md'",
     "format:scripts": "./node_modules/.bin/oxfmt --config .oxfmtrc.json scripts/",
     "format:scripts:check": "./node_modules/.bin/oxfmt --config .oxfmtrc.json --check scripts/",
-    "prepare": "./scripts/setup-git-hooks.sh"
+    "prepare": "bun scripts/setup-git-hooks.ts"
   },
   "devDependencies": {
     "@types/bun": "^1.4.4",
