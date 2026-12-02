@@ -48,6 +48,7 @@ fmt:
 	cargo fmt --all
 	cd apps/desktop && bun run format
 	bun run format
+
 docs:
 	cargo doc -p alolite-core --no-deps --document-private-items --open
 
@@ -56,7 +57,7 @@ package:
 
 clean:
 	cargo clean
-	rm -rf dist/ apps/desktop/dist/
+	rm -rf dist/ target/ apps/desktop/dist/
 
 version-check:
 	bun scripts/version.ts check
