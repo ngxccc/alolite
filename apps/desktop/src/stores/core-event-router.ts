@@ -412,9 +412,16 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
 
     case "FriendStatusChecked":
       contacts.setFriendStatus(event.payload.user_id, event.payload.status);
+      if (event.payload.status !== "IncomingPending") {
+        contacts.removeFriendRequest(event.payload.user_id);
+      }
       if (event.payload.online) {
         contacts.setUserOnline(event.payload.user_id, event.payload.online);
       }
+      return;
+
+    case "FriendRequestsLoaded":
+      contacts.setFriendRequests(event.payload);
       return;
 
     case "CallStateChanged":

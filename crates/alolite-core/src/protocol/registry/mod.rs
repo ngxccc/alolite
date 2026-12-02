@@ -525,6 +525,8 @@ pub mod social {
         CommandSpec::new(11430, ApiDomain::Friend, "/api/friend/reqstatus");
     pub const FRIEND_UNDO: CommandSpec =
         CommandSpec::new(11441, ApiDomain::Friend, "/api/friend/undo");
+    pub const FRIEND_REQUESTED_LIST: CommandSpec =
+        CommandSpec::new(12203, ApiDomain::Friend, "/api/friend/requested/list");
     pub const GROUP_MEMBERS: CommandSpec =
         CommandSpec::new(12030, ApiDomain::Profile, "/api/social/group/members");
     pub const PROFILE_LAST_ONLINE: CommandSpec =

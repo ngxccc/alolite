@@ -239,6 +239,10 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.undo_friend(user_id, user_name).await;
             }
+            CoreCommand::GetFriendRequests => {
+                self.require_authenticated().await?;
+                self.get_friend_requests().await;
+            }
             CoreCommand::DownloadFile {
                 url,
                 file_name,

@@ -279,7 +279,7 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 } } | { type: "UndoFriend"; payload: {
 	user_id: string,
 	user_name: string,
-} } | { type: "DownloadFile"; payload: {
+} } | { type: "GetFriendRequests" } | { type: "DownloadFile"; payload: {
 	url: string,
 	file_name: string,
 	download_dir: string,
@@ -393,7 +393,7 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	user_id: string,
 	status: FriendshipStatus,
 	online: [boolean, string] | null,
-} } | { type: "QuoteSent"; payload: {
+} } | { type: "FriendRequestsLoaded"; payload: IncomingFriendRequest[] } | { type: "QuoteSent"; payload: {
 	client_message_id: string,
 	thread_id: string,
 	text: string,
@@ -520,6 +520,16 @@ export type ImportSummaryDto = {
 	threads_imported: number,
 	messages_imported: number,
 	source_path: string,
+};
+
+/**  One incoming friend request from `/api/friend/requested/list` (cmd `12203`). */
+export type IncomingFriendRequest = {
+	user_id: string,
+	display_name: string,
+	zalo_name: string,
+	avatar: string,
+	message: string,
+	created_at: number,
 };
 
 export type LinkMetadata = {

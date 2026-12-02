@@ -257,6 +257,7 @@ export const ipc = {
       type: "UndoFriend",
       payload: { user_id: userId, user_name: userName },
     }),
+  getFriendRequests: () => dispatch({ type: "GetFriendRequests" }),
   saveSettings: (settings: AppSettings) => call<AppSettings>("save_settings", { settings }),
   downloadFile: (url: string, fileName: string, downloadDir: string) =>
     dispatch({

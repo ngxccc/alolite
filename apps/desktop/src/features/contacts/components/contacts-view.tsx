@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Search, UserPlus, Users, UserCheck, ArrowUpDown } from "lucide-react";
 import { acceptFriend, rejectFriend } from "@/shared/commands";
 import { Button } from "@/shared/ui/button";
@@ -11,7 +11,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { cn } from "cn";
 import { foldVnSearch, matchesVnQuery } from "@/shared/utils/text";
-import type { Thread } from "@/shared/types/ipc.generated";
+import { ipc } from "@/shared/api/ipc";
+import type { IncomingFriendRequest, Thread } from "@/shared/types/ipc.generated";
 import {
   useChatStore,
   useContactsStore,
@@ -55,6 +56,13 @@ export function ContactsView() {
   const sub = useContactsStore((s) => s.contactsSubTab);
   const contactsSearchQuery = useContactsStore((s) => s.contactsSearchQuery);
   const friendStatusMap = useContactsStore((s) => s.friendStatusByUid);
+  const friendRequests = useContactsStore((s) => s.friendRequests);
+
+  useEffect(() => {
+    if (sub === "friend_requests") {
+      void ipc.getFriendRequests();
+    }
+  }, [sub]);
   const setContactsSubTab = useContactsStore((s) => s.setContactsSubTab);
   const setContactsSearchQuery = useContactsStore((s) => s.setContactsSearchQuery);
   const threads = useChatStore((s) => s.threads);
@@ -98,6 +106,10 @@ export function ContactsView() {
     if (sortKey === "name_desc") return foldVnSearch(b.name).localeCompare(foldVnSearch(a.name));
     return b.presentation.last_message_ts - a.presentation.last_message_ts;
   });
+
+  const filteredRequests = searchQuery
+    ? friendRequests.filter((r) => matchesVnQuery(r.display_name || r.zalo_name, searchQuery))
+    : friendRequests;
 
   const headerIcon = (() => {
     const tab = CONTACT_TABS.find((t) => t.id === sub);
@@ -184,7 +196,7 @@ export function ContactsView() {
         <ScrollArea className="min-h-0 flex-1">
           <div className="px-4 py-3">
             {sub === "friend_requests" ? (
-              <FriendRequestsPanel items={sorted} mediaCache={mediaCache} />
+              <FriendRequestsPanel items={filteredRequests} mediaCache={mediaCache} />
             ) : (
               <ContactListPanel
                 sub={sub}
@@ -393,7 +405,7 @@ function GroupRow({ thread, mediaCache, onSelectThread }: RowProps) {
 }
 
 interface FriendRequestsPanelProps {
-  items: Thread[];
+  items: IncomingFriendRequest[];
   mediaCache: Record<string, string | undefined>;
 }
 
@@ -409,8 +421,8 @@ function FriendRequestsPanel({ items, mediaCache }: FriendRequestsPanelProps) {
         </div>
       ) : (
         <div className="flex flex-col gap-3">
-          {items.map((t) => (
-            <FriendRequestCard key={t.id} thread={t} mediaCache={mediaCache} />
+          {items.map((r) => (
+            <FriendRequestCard key={r.user_id} request={r} mediaCache={mediaCache} />
           ))}
         </div>
       )}
@@ -419,44 +431,55 @@ function FriendRequestsPanel({ items, mediaCache }: FriendRequestsPanelProps) {
 }
 
 interface FriendRequestCardProps {
-  thread: Thread;
+  request: IncomingFriendRequest;
   mediaCache: Record<string, string | undefined>;
 }
 
-function FriendRequestCard({ thread, mediaCache }: FriendRequestCardProps) {
+function formatRequestTime(createdAt: number): string {
+  if (!createdAt) return "Gần đây";
+  const ms = createdAt < 1_000_000_000_000 ? createdAt * 1000 : createdAt;
+  return new Date(ms).toLocaleDateString("vi-VN");
+}
+
+function FriendRequestCard({ request, mediaCache }: FriendRequestCardProps) {
+  const displayName = request.display_name || request.zalo_name || request.user_id;
+  const timeLabel = formatRequestTime(request.created_at);
+  const message =
+    request.message.trim() || `Xin chào, mình là ${displayName}. Kết bạn với mình nhé!`;
+
   return (
     <Card className="w-99.25 gap-0 p-3">
       <div className="mb-2 flex items-start gap-3">
         <UserAvatar
-          id={thread.id}
-          name={thread.name}
-          avatarUrl={thread.avatar}
+          id={request.user_id}
+          name={displayName}
+          avatarUrl={request.avatar}
           isGroup={false}
           size={40}
           mediaCache={mediaCache}
         />
         <div className="min-w-0 flex-1">
-          <div className="text-base font-medium text-foreground">{thread.name}</div>
-          <div className="text-sm text-muted-foreground">{thread.time} - Từ số điện thoại</div>
+          <div className="text-base font-medium text-foreground">{displayName}</div>
+          <div className="text-sm text-muted-foreground">{timeLabel}</div>
         </div>
       </div>
 
       <div className="mb-3 min-h-15 rounded-md border border-border bg-canvas px-3 py-2 text-sm text-muted-foreground">
-        Xin chào, mình là {thread.name}. Mình biết bạn qua số điện thoại.
+        {message}
       </div>
 
       <div className="flex gap-2">
         <Button
           variant="secondary"
           className="h-8 flex-1"
-          onClick={() => void rejectFriend(thread.id, thread.name)}
+          onClick={() => void rejectFriend(request.user_id, displayName)}
         >
           Từ chối
         </Button>
         <Button
           variant="default"
           className="h-8 flex-1"
-          onClick={() => void acceptFriend(thread.id, thread.name)}
+          onClick={() => void acceptFriend(request.user_id, displayName)}
         >
           Đồng ý
         </Button>

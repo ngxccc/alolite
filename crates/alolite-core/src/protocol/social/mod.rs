@@ -1,4 +1,4 @@
 pub mod friends;
 pub mod groups;
 
-pub use friends::{FriendshipStatus, PhoneLookupResult};
+pub use friends::{FriendshipStatus, IncomingFriendRequest, PhoneLookupResult};

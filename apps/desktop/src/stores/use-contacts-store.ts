@@ -1,6 +1,10 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import type { FriendshipStatus, PhoneLookupResult } from "@/shared/types/ipc.generated";
+import type {
+  FriendshipStatus,
+  IncomingFriendRequest,
+  PhoneLookupResult,
+} from "@/shared/types/ipc.generated";
 import type { ContactsSubTab } from "./types";
 
 export interface ContactsStoreState {
@@ -12,6 +16,7 @@ export interface ContactsStoreState {
   phoneLookupError: string | null;
   friendStatusByUid: Record<string, FriendshipStatus | undefined>;
   userOnlineMap: Record<string, [boolean, string] | undefined>;
+  friendRequests: IncomingFriendRequest[];
 
   setContactsSubTab: (tab: ContactsSubTab) => void;
   setContactsSearchQuery: (query: string) => void;
@@ -21,6 +26,8 @@ export interface ContactsStoreState {
   setPhoneLookupError: (error: string | null) => void;
   setFriendStatus: (uid: string, status: FriendshipStatus) => void;
   setUserOnline: (uid: string, online: [boolean, string]) => void;
+  setFriendRequests: (requests: IncomingFriendRequest[]) => void;
+  removeFriendRequest: (uid: string) => void;
   resetPhoneLookup: () => void;
   resetContacts: () => void;
 }
@@ -33,6 +40,7 @@ export const useContactsStore = create<ContactsStoreState>()(
     phoneLookupLoading: false,
     phoneLookupResult: null,
     phoneLookupError: null,
+    friendRequests: [],
     friendStatusByUid: {},
     userOnlineMap: {},
 
@@ -77,6 +85,16 @@ export const useContactsStore = create<ContactsStoreState>()(
     setUserOnline: (uid, online) =>
       set((state) => {
         state.userOnlineMap[uid] = online;
+      }),
+
+    setFriendRequests: (requests) =>
+      set((state) => {
+        state.friendRequests = requests;
+      }),
+
+    removeFriendRequest: (uid) =>
+      set((state) => {
+        state.friendRequests = state.friendRequests.filter((r) => r.user_id !== uid);
       }),
 
     resetPhoneLookup: () =>

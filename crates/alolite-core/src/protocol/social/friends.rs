@@ -33,6 +33,18 @@ pub struct PhoneLookupResult {
     pub friendship: FriendshipStatus,
 }
 
+/// One incoming friend request from `/api/friend/requested/list` (cmd `12203`).
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+pub struct IncomingFriendRequest {
+    pub user_id: String,
+    pub display_name: String,
+    pub zalo_name: String,
+    pub avatar: String,
+    pub message: String,
+    pub created_at: i64,
+}
+
+/// Ordered alias lookup over optional wire fields, mirroring [`crate::protocol::wire::pick_str`] semantics.
 fn pick_alias(fields: &[&Option<Value>]) -> Option<String> {
     fields
         .iter()
@@ -422,6 +434,80 @@ pub async fn reject_friend_request(s: &Session, fid: &str) -> Result<ActionAck> 
     Ok(ActionAck::from_wire(&dec))
 }
 
+fn parse_incoming_friend_request(v: &Value) -> Option<IncomingFriendRequest> {
+    let user_id = crate::protocol::wire::pick_str(v, &["userId", "uid", "fromUid", "id"])?;
+    if user_id.is_empty() {
+        return None;
+    }
+    let zalo_name =
+        crate::protocol::wire::pick_str(v, &["zaloName", "displayName", "dName", "name"])
+            .unwrap_or_default();
+    let display_name =
+        crate::protocol::wire::pick_str(v, &["displayName", "dName", "zaloName", "name"])
+            .unwrap_or_else(|| {
+                if zalo_name.is_empty() {
+                    user_id.clone()
+                } else {
+                    zalo_name.clone()
+                }
+            });
+    let avatar = crate::protocol::wire::pick_str(v, &["avatar", "avt"]).unwrap_or_default();
+    let freq_info = v.get("fReqInfo");
+    let message = freq_info
+        .and_then(|info| crate::protocol::wire::pick_str(info, &["message", "msg"]))
+        .or_else(|| crate::protocol::wire::pick_str(v, &["message", "msg"]))
+        .unwrap_or_default();
+    let created_at = freq_info
+        .and_then(|info| info.get("time").and_then(Value::as_i64))
+        .or_else(|| {
+            ["time", "createdTime", "recommTime", "ts"]
+                .iter()
+                .find_map(|k| v.get(*k).and_then(Value::as_i64))
+        })
+        .unwrap_or(0);
+
+    Some(IncomingFriendRequest {
+        user_id,
+        display_name,
+        zalo_name,
+        avatar,
+        message,
+        created_at,
+    })
+}
+
+/// Fetch pending incoming friend requests (`/api/friend/requested/list`, cmd `12203`).
+///
+/// # Errors
+/// Returns an error if unauthenticated or the endpoint fails.
+pub async fn get_incoming_friend_requests(s: &Session) -> Result<Vec<IncomingFriendRequest>> {
+    require_login(s)?;
+    let body = obj(&[("imei", json!(s.imei))]);
+    let resp = s
+        .api_get_with_plain_fallback(
+            registry::social::FRIEND_REQUESTED_LIST,
+            Some(&body),
+            "friends::get_incoming_friend_requests::encoded_params",
+        )
+        .await
+        .map_err(|e| e.context("không tải được danh sách lời mời kết bạn"))?;
+    let data_root = resp.get("data").unwrap_or(&resp);
+    let items = match data_root {
+        Value::Array(arr) => arr.as_slice(),
+        Value::Object(o) => ["data", "requests", "items", "recommItems"]
+            .iter()
+            .find_map(|k| o.get(*k).and_then(Value::as_array))
+            .map(Vec::as_slice)
+            .unwrap_or(&[]),
+        _ => &[],
+    };
+    Ok(items
+        .iter()
+        .filter_map(parse_incoming_friend_request)
+        .collect())
+}
+
+/// Normalize a Vietnamese or international phone string for `/api/friend/profile/get`.
 pub fn normalize_phone_for_lookup(raw: &str) -> String {
     let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
     if let Some(rest) = digits.strip_prefix('0') {
