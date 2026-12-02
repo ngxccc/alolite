@@ -4,6 +4,7 @@
 
 use std::sync::Mutex;
 
+use crate::common::data_dir::AppPaths;
 use crate::protocol::messaging::threads::{deduplicate_threads, Thread};
 use crate::storage::models::MessageStore;
 
@@ -11,31 +12,15 @@ use crate::storage::models::MessageStore;
 // across concurrent `spawn_blocking` tasks without holding locks across `.await`.
 static CACHE_LOCK: Mutex<()> = Mutex::new(());
 
-fn active_uin_from_session() -> Option<String> {
-    if let Ok(text) = std::fs::read_to_string("session.json") {
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
-            if let Some(uin) = val
-                .pointer("/login/uin")
-                .and_then(serde_json::Value::as_str)
-            {
-                if !uin.is_empty() {
-                    return Some(uin.to_string());
-                }
-            }
-        }
-    }
-    None
-}
-
-/// Load locally cached conversations and message history scoped to the active account.
-pub fn load_threads_cache() -> Vec<Thread> {
+/// Load locally cached conversations and message history scoped to `active_uin` under `paths`.
+pub fn load_threads_cache(paths: &AppPaths, active_uin: &str) -> Vec<Thread> {
     let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    load_threads_cache_unlocked()
+    load_threads_cache_unlocked(paths, active_uin)
 }
 
-fn load_threads_cache_unlocked() -> Vec<Thread> {
-    if let Some(uin) = active_uin_from_session() {
-        let acc_path = format!("accounts/{uin}_threads.json");
+fn load_threads_cache_unlocked(paths: &AppPaths, active_uin: &str) -> Vec<Thread> {
+    if !active_uin.is_empty() {
+        let acc_path = paths.account_threads_cache_file(active_uin);
         if let Ok(text) = std::fs::read_to_string(&acc_path) {
             if let Ok(mut threads) = serde_json::from_str::<Vec<Thread>>(&text) {
                 deduplicate_threads(&mut threads, None);
@@ -46,8 +31,8 @@ fn load_threads_cache_unlocked() -> Vec<Thread> {
         // to prevent cross-account unread badge or thread leakage.
         return Vec::new();
     }
-    if std::path::Path::new("session.json").exists() {
-        if let Ok(text) = std::fs::read_to_string("threads_cache.json") {
+    if paths.session_file().exists() {
+        if let Ok(text) = std::fs::read_to_string(paths.threads_cache_file()) {
             if let Ok(mut threads) = serde_json::from_str::<Vec<Thread>>(&text) {
                 deduplicate_threads(&mut threads, None);
                 return threads;
@@ -59,6 +44,8 @@ fn load_threads_cache_unlocked() -> Vec<Thread> {
 
 /// Update `unread` state for `thread_id` in the active account's fast-paint cache.
 pub fn update_cached_thread_unread(
+    paths: &AppPaths,
+    active_uin: &str,
     thread_id: &str,
     last_msg_id: Option<&str>,
     marked_unread: Option<bool>,
@@ -67,7 +54,7 @@ pub fn update_cached_thread_unread(
         return;
     }
     let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut threads = load_threads_cache_unlocked();
+    let mut threads = load_threads_cache_unlocked(paths, active_uin);
     if let Some(t) = threads.iter_mut().find(|t| t.id == thread_id) {
         if let Some(msg_id) = last_msg_id {
             if !msg_id.is_empty() {
@@ -79,13 +66,15 @@ pub fn update_cached_thread_unread(
         if let Some(mu) = marked_unread {
             t.unread.marked_unread = mu;
         }
-        save_threads_cache_unlocked(&threads);
+        save_threads_cache_unlocked(paths, active_uin, &threads);
     }
 }
 
 /// Update `presentation` (`pinned`, `muted`, `hidden`) and `unread` mute fields for `thread_id`
 /// in the active account's fast-paint cache (`threads_cache.json`).
 pub fn update_cached_thread_presentation(
+    paths: &AppPaths,
+    active_uin: &str,
     thread_id: &str,
     is_group: bool,
     pinned: Option<bool>,
@@ -97,7 +86,7 @@ pub fn update_cached_thread_presentation(
     }
     let clean = crate::protocol::wire::strip_group_prefix(thread_id).trim();
     let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut threads = load_threads_cache_unlocked();
+    let mut threads = load_threads_cache_unlocked(paths, active_uin);
     let mut changed = false;
     for t in threads.iter_mut() {
         let matches = t.id == thread_id
@@ -121,7 +110,7 @@ pub fn update_cached_thread_presentation(
         changed = true;
     }
     if changed {
-        save_threads_cache_unlocked(&threads);
+        save_threads_cache_unlocked(paths, active_uin, &threads);
     }
 }
 
@@ -208,23 +197,23 @@ pub(crate) fn merge_thread_updates_in_memory(threads: &mut Vec<Thread>, updates:
 }
 
 /// Merge delta `updates` into the active account's fast-paint cache without wiping other threads.
-pub fn merge_threads_into_cache(updates: &[Thread]) {
+pub fn merge_threads_into_cache(paths: &AppPaths, active_uin: &str, updates: &[Thread]) {
     if updates.is_empty() {
         return;
     }
     let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut threads = load_threads_cache_unlocked();
+    let mut threads = load_threads_cache_unlocked(paths, active_uin);
     merge_thread_updates_in_memory(&mut threads, updates);
-    save_threads_cache_unlocked(&threads);
+    save_threads_cache_unlocked(paths, active_uin, &threads);
 }
 
 /// Persist a slim snapshot (`PRELOAD_MSGS` newest messages per thread) for instant UI startup.
-pub fn save_threads_cache(threads: &[Thread]) {
+pub fn save_threads_cache(paths: &AppPaths, active_uin: &str, threads: &[Thread]) {
     let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    save_threads_cache_unlocked(threads);
+    save_threads_cache_unlocked(paths, active_uin, threads);
 }
 
-fn save_threads_cache_unlocked(threads: &[Thread]) {
+fn save_threads_cache_unlocked(paths: &AppPaths, active_uin: &str, threads: &[Thread]) {
     let keep = MessageStore::PRELOAD_MSGS;
     let slim: Vec<Thread> = threads
         .iter()
@@ -242,10 +231,10 @@ fn save_threads_cache_unlocked(threads: &[Thread]) {
         })
         .collect();
     if let Ok(text) = serde_json::to_string(&slim) {
-        let _ = std::fs::write("threads_cache.json", &text);
-        if let Some(uin) = active_uin_from_session() {
-            let _ = std::fs::create_dir_all("accounts");
-            let _ = std::fs::write(format!("accounts/{uin}_threads.json"), text);
+        let _ = std::fs::write(paths.threads_cache_file(), &text);
+        if !active_uin.is_empty() {
+            let _ = std::fs::create_dir_all(paths.accounts_dir());
+            let _ = std::fs::write(paths.account_threads_cache_file(active_uin), text);
         }
     }
 }
@@ -305,5 +294,54 @@ mod tests {
             threads[0].messages.last().map(|m| m.id.as_str()),
             Some("8551018856434")
         );
+    }
+
+    #[test]
+    fn thread_cache_isolates_by_explicit_active_uin_without_session_file() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "alolite-thread-cache-test-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let paths = AppPaths::new(&root);
+
+        save_threads_cache(
+            &paths,
+            "111",
+            &[Thread {
+                id: "t-111".into(),
+                name: "Account 111".into(),
+                ..Default::default()
+            }],
+        );
+        save_threads_cache(
+            &paths,
+            "222",
+            &[Thread {
+                id: "t-222".into(),
+                name: "Account 222".into(),
+                ..Default::default()
+            }],
+        );
+
+        let loaded_111 = load_threads_cache(&paths, "111");
+        let loaded_222 = load_threads_cache(&paths, "222");
+        assert_eq!(loaded_111.len(), 1);
+        assert_eq!(loaded_111[0].id, "t-111");
+        assert_eq!(loaded_222.len(), 1);
+        assert_eq!(loaded_222[0].id, "t-222");
+        // Without a live `session.json`, empty active_uin must not leak global cache.
+        assert!(load_threads_cache(&paths, "").is_empty());
+
+        update_cached_thread_unread(&paths, "111", "t-111", Some("500"), Some(true));
+        let updated_111 = load_threads_cache(&paths, "111");
+        assert!(updated_111[0].unread.marked_unread);
+        assert_eq!(updated_111[0].unread.last_seen_id.as_deref(), Some("500"));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

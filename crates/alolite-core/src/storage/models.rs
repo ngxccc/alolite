@@ -1,6 +1,9 @@
+use std::path::PathBuf;
+
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
+use crate::common::data_dir::AppPaths;
 use crate::protocol::messaging::{ChatMessage, MessageKind};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -34,15 +37,15 @@ impl MessageStore {
     pub const PRELOAD_MSGS: usize = 20;
 }
 
-/// Returns the database path scoped to the active account UIN.
-/// If `uin` is provided: `accounts/<uin>_history.db`.
-/// If `uin` is empty: falls back to `zalo_history.db`.
-pub fn db_path_for_account(uin: &str) -> String {
+/// Returns the database path scoped to the active account UIN inside `paths`.
+/// If `uin` is provided: `<data_dir>/accounts/<uin>_history.db`.
+/// If `uin` is empty: falls back to `<data_dir>/zalo_history.db`.
+pub fn db_path_for_account(paths: &AppPaths, uin: &str) -> PathBuf {
     if uin.is_empty() {
-        "zalo_history.db".to_string()
+        paths.legacy_history_db()
     } else {
-        let _ = std::fs::create_dir_all("accounts");
-        format!("accounts/{uin}_history.db")
+        let _ = std::fs::create_dir_all(paths.accounts_dir());
+        paths.account_history_db(uin)
     }
 }
 

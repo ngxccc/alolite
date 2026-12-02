@@ -11,6 +11,7 @@
  *   6. Strict `IpcClient` dispatch contract (`ADR-0010`, `UI-4`)
  *   7. `.github` YAML hygiene, cross-platform scripts, `AGENTS.md` doc links
  *   8. Clean-room `re-notes/` compliance & index coverage
+ *   9. `AppPaths` injection & zero `set_current_dir` / raw relative storage literals
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -750,11 +751,69 @@ export function checkReNotesCleanRoom(repoRoot: string): ArchitectureViolation[]
   return violations;
 }
 
+const RAW_RELATIVE_STORAGE_LITERAL_RE =
+  /(?:^|[^\w/])(?:r#*)?"(?:session\.json|device\.json|threads_cache\.json|zalo_history\.db|app_settings\.json|autoreply_rules\.json|custom_stickers\.json|qr\.png|crash\.log|call-debug\.log|sync_v2_message\.bin|sync_v2_session\.bin|sync_v2_keys\.json|(?:stickers_cache|accounts|dump)(?:\/[^"]*)?)"#?/;
+
+export function evaluateAppPathsRules(
+  relPath: string,
+  source: string,
+  allowRelativeStorageLiterals: boolean,
+): ArchitectureViolation[] {
+  const violations: ArchitectureViolation[] = [];
+  const lines = source.split("\n");
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = (lines[i] ?? "").trim();
+    if (trimmed.startsWith("//")) {
+      continue;
+    }
+    if (trimmed.startsWith("#[cfg(test)]")) {
+      break;
+    }
+    if (trimmed.includes("set_current_dir")) {
+      violations.push({
+        rule: "app-paths-boundary",
+        location: `${relPath}:${i + 1}`,
+        message:
+          "`set_current_dir` is banned; inject `AppPaths` instead of mutating process-global `cwd`",
+      });
+    }
+    if (!allowRelativeStorageLiterals && RAW_RELATIVE_STORAGE_LITERAL_RE.test(trimmed)) {
+      violations.push({
+        rule: "app-paths-boundary",
+        location: `${relPath}:${i + 1}`,
+        message:
+          "raw relative storage literal is banned outside `common/data_dir.rs`; resolve via `AppPaths`",
+      });
+    }
+  }
+  return violations;
+}
+
+export function checkAppPathsBoundary(repoRoot: string): ArchitectureViolation[] {
+  const violations: ArchitectureViolation[] = [];
+  const srcRoots = [
+    path.join(repoRoot, "crates/alolite-core/src"),
+    path.join(repoRoot, "crates/alolite-desktop/src"),
+  ];
+  for (const srcRoot of srcRoots) {
+    for (const filePath of walkFiles(srcRoot, (p) => p.endsWith(".rs"))) {
+      if (path.basename(filePath) === "tests.rs") {
+        continue;
+      }
+      const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
+      const isDataDir = rel === "crates/alolite-core/src/common/data_dir.rs";
+      violations.push(...evaluateAppPathsRules(rel, readFileSync(filePath, "utf8"), isDataDir));
+    }
+  }
+  return violations;
+}
+
 export function runAllArchitectureChecks(repoRoot: string): ArchitectureViolation[] {
   return [
     ...checkStoreHandleBoundary(repoRoot),
     ...checkProtocolStoragePurity(repoRoot),
     ...checkTauriCommandBlockingReads(repoRoot),
+    ...checkAppPathsBoundary(repoRoot),
     ...checkCrossFeatureComponentImports(repoRoot),
     ...checkBunWorkspaceHygiene(repoRoot),
     ...checkIpcStrictDispatchContract(repoRoot),
@@ -774,5 +833,5 @@ if (import.meta.main) {
     }
     process.exit(1);
   }
-  console.log("✓ Architecture guardrails passed (10 rules verified).");
+  console.log("✓ Architecture guardrails passed (11 rules verified).");
 }

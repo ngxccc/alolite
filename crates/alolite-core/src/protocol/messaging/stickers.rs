@@ -3,7 +3,6 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
-use std::path::Path;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -334,8 +333,8 @@ impl StickerSuggestWireData {
 /// # Errors
 /// Returns an error if unauthenticated, session key is missing, or network/JSON decoding fails.
 pub async fn fetch_sticker_store_packs(s: &Session) -> Result<Vec<StickerPackInfo>> {
-    let cache_dir = Path::new("stickers_cache");
-    let _ = std::fs::create_dir_all(cache_dir);
+    let cache_dir = s.paths.stickers_cache_dir();
+    let _ = std::fs::create_dir_all(&cache_dir);
     let cache_path = cache_dir.join("store_packs.json");
     if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
         if let Ok(cached) = serde_json::from_str::<Vec<StickerPackInfo>>(&raw_cache) {
@@ -428,8 +427,8 @@ pub async fn fetch_sticker_pack_items(
             .collect());
     }
 
-    let cache_dir = Path::new("stickers_cache");
-    let _ = std::fs::create_dir_all(cache_dir);
+    let cache_dir = s.paths.stickers_cache_dir();
+    let _ = std::fs::create_dir_all(&cache_dir);
     let cache_path = cache_dir.join(format!("pack_{cate_id}.json"));
     if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
         if let Ok(cached) = serde_json::from_str::<Vec<StickerItem>>(&raw_cache) {
@@ -567,8 +566,8 @@ pub fn canonical_vn_sticker_queries(keyword: &str) -> Vec<String> {
 /// # Errors
 /// Returns an error if unauthenticated or both primary and fallback sticker hosts fail.
 pub async fn fetch_sticker_suggest_keywords(s: &Session) -> Result<Vec<String>> {
-    let cache_dir = Path::new("stickers_cache");
-    let _ = std::fs::create_dir_all(cache_dir);
+    let cache_dir = s.paths.stickers_cache_dir();
+    let _ = std::fs::create_dir_all(&cache_dir);
     let cache_path = cache_dir.join("suggest_keywords_v2.json");
     if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
         if let Ok(cached) = serde_json::from_str::<Vec<String>>(&raw_cache) {
@@ -709,8 +708,8 @@ pub async fn search_stickers_by_keyword(s: &Session, keyword: &str) -> Result<Ve
     if kw.is_empty() {
         return Ok(Vec::new());
     }
-    let cache_dir = Path::new("stickers_cache");
-    let _ = std::fs::create_dir_all(cache_dir);
+    let cache_dir = s.paths.stickers_cache_dir();
+    let _ = std::fs::create_dir_all(&cache_dir);
     let cache_path = cache_dir.join(format!("suggest_v2_{}.json", md5_hex(&kw)));
     if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
         if let Ok(cached) = serde_json::from_str::<Vec<StickerItem>>(&raw_cache) {
@@ -893,7 +892,13 @@ mod tests {
         let (bad_host, bad_h) = spawn(vec![(404, "missing".into())]);
         let (good_host, good_h) = spawn(vec![(200, ok_enc)]);
 
-        let mut s = Session::new(false, false, false).unwrap();
+        let mut s = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         s.login = Some(crate::session::LoginInfo::default());
         s.secret_key = Some(key);
         s.domains.skip_builtin_candidates = true;

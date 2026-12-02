@@ -770,7 +770,13 @@ mod tests {
         let (bad_friend, bad_fh) = spawn(vec![(404, "missing".into())]);
         let (good_friend, good_fh) = spawn(vec![(200, status_enc), (200, ack_enc)]);
 
-        let mut s = Session::new(false, false, false).unwrap();
+        let mut s = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         s.login = Some(crate::session::LoginInfo::default());
         s.secret_key = Some(key);
         s.domains.skip_builtin_candidates = true;

@@ -943,23 +943,33 @@ fn persist_threads_inner(store: &mut MessageStore, threads: &[Thread]) -> Result
 }
 
 /// Convenience helper: open `zalo_history.db` (or `path`) and hydrate `threads` with saved history.
-pub fn load_history_into_threads(path: &str, threads: &mut Vec<Thread>, limit_per_thread: usize) {
+pub fn load_history_into_threads(
+    path: impl AsRef<std::path::Path>,
+    threads: &mut Vec<Thread>,
+    limit_per_thread: usize,
+) {
     if let Ok(store) = MessageStore::open(path) {
         let _ = store.hydrate_threads(threads, limit_per_thread);
     }
 }
 
 /// Load persisted [`PollState`] for account `uin`, returning `None` if not yet saved.
-pub fn load_poll_state_for_account(uin: &str) -> Option<PollState> {
-    let db_path = super::models::db_path_for_account(uin);
+pub fn load_poll_state_for_account(
+    paths: &crate::common::data_dir::AppPaths,
+    uin: &str,
+) -> Option<PollState> {
+    let db_path = super::models::db_path_for_account(paths, uin);
     MessageStore::open(&db_path)
         .ok()
         .and_then(|store| store.load_poll_state().ok().flatten())
 }
 
 /// Load persisted [`WsQueueState`] for account `uin`, returning `None` if not yet saved.
-pub fn load_ws_queue_state_for_account(uin: &str) -> Option<WsQueueState> {
-    let db_path = super::models::db_path_for_account(uin);
+pub fn load_ws_queue_state_for_account(
+    paths: &crate::common::data_dir::AppPaths,
+    uin: &str,
+) -> Option<WsQueueState> {
+    let db_path = super::models::db_path_for_account(paths, uin);
     MessageStore::open(&db_path)
         .ok()
         .and_then(|store| store.load_ws_queue_state().ok().flatten())
@@ -968,8 +978,12 @@ pub fn load_ws_queue_state_for_account(uin: &str) -> Option<WsQueueState> {
 /// Hydrate `threads` from the SQLite history of account `uin` (`PRELOAD_MSGS` messages per thread).
 ///
 /// Owns the account-to-database-path mapping so `protocol/` never needs to know about the store.
-pub fn preload_account_history(uin: &str, threads: &mut Vec<Thread>) {
-    let db_path = super::models::db_path_for_account(uin);
+pub fn preload_account_history(
+    paths: &crate::common::data_dir::AppPaths,
+    uin: &str,
+    threads: &mut Vec<Thread>,
+) {
+    let db_path = super::models::db_path_for_account(paths, uin);
     load_history_into_threads(&db_path, threads, MessageStore::PRELOAD_MSGS);
 }
 
@@ -977,19 +991,24 @@ pub fn preload_account_history(uin: &str, threads: &mut Vec<Thread>) {
 ///
 /// Persistence is best-effort: an unopenable store or a failed transaction is skipped silently and
 /// the cache file is still written, matching the former in-protocol behaviour of `poll_new_messages`.
-pub fn persist_account_threads(uin: &str, threads: &[Thread]) {
-    persist_account_threads_with_poll_state(uin, threads, None);
+pub fn persist_account_threads(
+    paths: &crate::common::data_dir::AppPaths,
+    uin: &str,
+    threads: &[Thread],
+) {
+    persist_account_threads_with_poll_state(paths, uin, threads, None);
 }
 
 /// Persist `threads` and optional [`PollState`] atomically into SQLite for `uin`, then refresh cache.
 pub fn persist_account_threads_with_poll_state(
+    paths: &crate::common::data_dir::AppPaths,
     uin: &str,
     threads: &[Thread],
     poll_state: Option<&PollState>,
 ) {
-    let db_path = super::models::db_path_for_account(uin);
+    let db_path = super::models::db_path_for_account(paths, uin);
     if let Ok(mut store) = MessageStore::open(&db_path) {
         let _ = persist_threads_with_poll_state(&mut store, threads, poll_state);
     }
-    super::thread_cache::save_threads_cache(threads);
+    super::thread_cache::save_threads_cache(paths, uin, threads);
 }

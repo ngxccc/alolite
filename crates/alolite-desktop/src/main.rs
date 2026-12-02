@@ -15,8 +15,8 @@ use tokio::sync::Mutex;
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let data_path = data_dir::initialize(&args)?;
-    let call_log_path = data_path.join("call-debug.log");
+    let paths = data_dir::initialize(&args)?;
+    let call_log_path = paths.call_debug_log_file();
     if logger::enable_call_log_from_env(&call_log_path) {
         eprintln!("[alolite] call debug log: {}", call_log_path.display());
     }
@@ -39,21 +39,21 @@ async fn main() -> anyhow::Result<()> {
                 .and_then(|v| v.parse::<u16>().ok())
         });
 
-    let mut session = Session::new(dev_mode, dump, dump_raw)?;
-    session.load_or_init_device_identity("device.json");
-    if let Err(e) = session.load_from_file("session.json") {
-        if std::path::Path::new("session.json").exists() {
+    let mut session = Session::new(paths.clone(), dev_mode, dump, dump_raw)?;
+    session.load_or_init_device_identity(paths.device_file());
+    if let Err(e) = session.load_from_file(paths.session_file()) {
+        if paths.session_file().exists() {
             eprintln!("! nạp session.json thất bại: {e}");
         }
     }
 
-    let mut initial_threads = storage::load_threads_cache();
     let uin = session
         .login
         .as_ref()
         .map(|l| l.uin.as_str())
         .unwrap_or_default();
-    let db_path = storage::db_path_for_account(uin);
+    let mut initial_threads = storage::load_threads_cache(&paths, uin);
+    let db_path = storage::db_path_for_account(&paths, uin);
     storage::load_history_into_threads(
         &db_path,
         &mut initial_threads,

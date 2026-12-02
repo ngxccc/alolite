@@ -65,12 +65,12 @@ fn render_terminal_png(q: &QrLogin, cols: u32) -> Result<String> {
 }
 
 /// Write the server-rendered PNG to disk, when there is one.
-pub fn save_png(q: &QrLogin, path: &str) -> Result<()> {
+pub fn save_png(q: &QrLogin, path: impl AsRef<std::path::Path>) -> Result<()> {
     use base64::{engine::general_purpose::STANDARD as B64, Engine};
     let Some(b64) = q.base64_png.as_deref() else {
         bail!("không có ảnh PNG để lưu");
     };
     let raw = B64.decode(b64.trim())?;
-    std::fs::write(path, raw)?;
+    std::fs::write(path.as_ref(), raw)?;
     Ok(())
 }

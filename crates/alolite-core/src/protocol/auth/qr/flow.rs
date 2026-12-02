@@ -19,9 +19,9 @@ pub async fn login_via_qr(
         Ok(art) => println!("{art}"),
         Err(e) => {
             eprintln!("! không vẽ được QR trong terminal: {e}");
-            let path = "qr.png";
-            save_png(&q, path)?;
-            println!("  ảnh QR đã lưu: {path}");
+            let path = s.paths.qr_image_file();
+            save_png(&q, &path)?;
+            println!("  ảnh QR đã lưu: {}", path.display());
         }
     }
     if q.companion_state.is_some() {
@@ -50,10 +50,13 @@ pub async fn login_via_qr(
     println!("✓ Đăng nhập thành công trên điện thoại! Đang đồng bộ khoá phiên…");
     login::fetch_and_apply_login_info(s).await?;
     println!("✓ Đã nạp khoá phiên zpw_enk và cập nhật endpoints!");
-    if let Err(e) = s.save_to_file("session.json") {
+    if let Err(e) = s.save_to_file(s.paths.session_file()) {
         eprintln!("! Lỗi lưu session.json: {e}");
     } else {
-        println!("✓ Đã lưu phiên vào session.json (tự động khôi phục cho các lần chạy sau)");
+        println!(
+            "✓ Đã lưu phiên vào {} (tự động khôi phục cho các lần chạy sau)",
+            s.paths.session_file().display()
+        );
     }
 
     Ok(crate::protocol::wire::ActionAck::ok())

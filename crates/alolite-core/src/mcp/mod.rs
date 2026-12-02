@@ -960,7 +960,13 @@ mod tests {
                 .unwrap();
         }
 
-        let session = Session::new(false, false, false).unwrap();
+        let session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         let engine = CoreEngine::headless(session, db_path);
 
         let init_resp = handle_mcp_request(

@@ -12,6 +12,7 @@ use tokio::sync::Mutex;
 
 use super::autoreply::{load_autoreply_rules, save_autoreply_rules, AutoReplyRule};
 use super::events::{CoreEvent, CoreEventSink, NoopEventSink};
+use crate::common::data_dir::AppPaths;
 use crate::core::settings::AppSettings;
 use crate::protocol::messaging::polling::PollState;
 use crate::protocol::messaging::Thread;
@@ -51,6 +52,7 @@ pub struct CoreStatus {
 
 /// UI-independent runtime owning the active Zalo session, polling/WebSocket sync, and SQLite access.
 pub struct CoreEngine {
+    pub(super) paths: AppPaths,
     pub(super) session: Arc<Mutex<Session>>,
     pub(super) poll_state: Arc<Mutex<PollState>>,
     pub(super) known_threads: Arc<StdMutex<Vec<(String, String, bool)>>>,
@@ -82,24 +84,31 @@ pub struct CoreEngine {
 impl CoreEngine {
     /// Create a UI-agnostic engine resolving per-account SQLite paths dynamically (`accounts/<uin>_history.db`).
     pub fn new(session: Session, sink: Arc<dyn CoreEventSink>) -> Arc<Self> {
+        let paths = session.paths().clone();
         let uin = session
             .login
             .as_ref()
             .map(|l| l.uin.clone())
             .unwrap_or_default();
         let session_arc = Arc::new(Mutex::new(session));
-        let store = StoreHandle::new(None, uin);
+        let store = StoreHandle::new(paths.clone(), None, uin);
         let signaling = Arc::new(SessionCallSignalingTransport::new(Arc::clone(&session_arc)));
-        let call_manager = Arc::new(CallManager::with_wiring(
-            call::DEFAULT_RING_TIMEOUT,
-            call::DEFAULT_MEDIA_WATCHDOG_TIMEOUT,
-            call::DEFAULT_ECHO_PROBE_TIMEOUT,
-            CallAudioMode::System,
-            signaling,
-            Some(store.clone()),
-            Arc::clone(&sink),
-        ));
+        let call_manager = Arc::new(
+            CallManager::with_wiring(
+                call::DEFAULT_RING_TIMEOUT,
+                call::DEFAULT_MEDIA_WATCHDOG_TIMEOUT,
+                call::DEFAULT_ECHO_PROBE_TIMEOUT,
+                CallAudioMode::System,
+                signaling,
+                Some(store.clone()),
+                Arc::clone(&sink),
+            )
+            .with_dump_dir(paths.data_dir()),
+        );
+        let autoreply_rules = load_autoreply_rules(paths.autoreply_file());
+        let settings = AppSettings::load(paths.settings_file());
         Arc::new(Self {
+            paths,
             session: session_arc,
             poll_state: Arc::new(Mutex::new(PollState::default())),
             known_threads: Arc::new(StdMutex::new(Vec::new())),
@@ -113,8 +122,8 @@ impl CoreEngine {
             current_qr_task: Mutex::new(None),
             call_manager,
             sync_state: Arc::new(SyncState::default()),
-            autoreply_rules: Arc::new(StdMutex::new(load_autoreply_rules())),
-            settings: StdMutex::new(AppSettings::load()),
+            autoreply_rules: Arc::new(StdMutex::new(autoreply_rules)),
+            settings: StdMutex::new(settings),
             persist_settings_to_disk: true,
         })
     }
@@ -144,24 +153,30 @@ impl CoreEngine {
         media_watchdog_timeout: Duration,
         echo_probe_timeout: Duration,
     ) -> Arc<Self> {
+        let paths = session.paths().clone();
         let uin = session
             .login
             .as_ref()
             .map(|l| l.uin.clone())
             .unwrap_or_default();
         let session_arc = Arc::new(Mutex::new(session));
-        let store = StoreHandle::new(Some(db_path.into()), uin);
+        let store = StoreHandle::new(paths.clone(), Some(db_path.into()), uin);
         let signaling = Arc::new(SessionCallSignalingTransport::new(Arc::clone(&session_arc)));
-        let call_manager = Arc::new(CallManager::with_wiring(
-            ring_timeout,
-            media_watchdog_timeout,
-            echo_probe_timeout,
-            CallAudioMode::Null,
-            signaling,
-            Some(store.clone()),
-            Arc::clone(&sink),
-        ));
+        let call_manager = Arc::new(
+            CallManager::with_wiring(
+                ring_timeout,
+                media_watchdog_timeout,
+                echo_probe_timeout,
+                CallAudioMode::Null,
+                signaling,
+                Some(store.clone()),
+                Arc::clone(&sink),
+            )
+            .with_dump_dir(paths.data_dir()),
+        );
+        let autoreply_rules = load_autoreply_rules(paths.autoreply_file());
         Arc::new(Self {
+            paths,
             session: session_arc,
             poll_state: Arc::new(Mutex::new(PollState::default())),
             known_threads: Arc::new(StdMutex::new(Vec::new())),
@@ -175,7 +190,7 @@ impl CoreEngine {
             current_qr_task: Mutex::new(None),
             call_manager,
             sync_state: Arc::new(SyncState::default()),
-            autoreply_rules: Arc::new(StdMutex::new(load_autoreply_rules())),
+            autoreply_rules: Arc::new(StdMutex::new(autoreply_rules)),
             settings: StdMutex::new(AppSettings::default()),
             persist_settings_to_disk: false,
         })
@@ -189,6 +204,12 @@ impl CoreEngine {
     /// Create an engine for headless CLI/MCP usage backed by the default per-account `Store` path.
     pub fn headless_default(session: Session) -> Arc<Self> {
         Self::new(session, Arc::new(NoopEventSink))
+    }
+
+    /// Return the immutable [`AppPaths`] bound to this engine.
+    #[must_use]
+    pub fn paths(&self) -> &AppPaths {
+        &self.paths
     }
 
     /// Return a snapshot of the current [`AppSettings`].
@@ -205,7 +226,7 @@ impl CoreEngine {
         let snapshot = guard.clone();
         drop(guard);
         if self.persist_settings_to_disk {
-            snapshot.save();
+            snapshot.save(self.paths.settings_file());
         }
         snapshot
     }
@@ -221,7 +242,8 @@ impl CoreEngine {
     /// Persist and update the cached auto-reply rule list without blocking the Tokio worker (`INV-3`).
     pub async fn save_autoreply_rules(&self, rules: Vec<AutoReplyRule>) -> anyhow::Result<()> {
         let to_save = rules.clone();
-        tokio::task::spawn_blocking(move || save_autoreply_rules(&to_save)).await??;
+        let path = self.paths.autoreply_file();
+        tokio::task::spawn_blocking(move || save_autoreply_rules(&path, &to_save)).await??;
         *self
             .autoreply_rules
             .lock()

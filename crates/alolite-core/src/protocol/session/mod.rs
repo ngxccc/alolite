@@ -9,6 +9,7 @@
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
 
+use crate::common::data_dir::AppPaths;
 use crate::protocol::messaging::attachments::FileDoneRegistry;
 use anyhow::Result;
 use reqwest::cookie::Jar;
@@ -45,6 +46,7 @@ pub const CONFIG_DOMAIN: &str = "zaloapp.com";
 
 #[derive(Clone)]
 pub struct Session {
+    pub paths: AppPaths,
     pub http: Client,
     pub jar: Arc<Jar>,
     pub domains: Domains,
@@ -83,14 +85,15 @@ pub struct Session {
 }
 
 impl Session {
-    /// Construct a fresh unauthenticated [`Session`] with verified domain defaults.
+    /// Construct a fresh unauthenticated [`Session`] bound to explicit [`AppPaths`].
     ///
     /// # Errors
     /// Returns an error if the underlying `reqwest::Client` fails to build.
-    pub fn new(verbose: bool, dump: bool, dump_raw: bool) -> Result<Self> {
+    pub fn new(paths: AppPaths, verbose: bool, dump: bool, dump_raw: bool) -> Result<Self> {
         let jar = Arc::new(Jar::default());
         let http = build_http_client(&jar)?;
         Ok(Self {
+            paths,
             http,
             jar,
             domains: Domains::default(),
@@ -114,5 +117,11 @@ impl Session {
             file_done: FileDoneRegistry::default(),
             ws_outbound: Arc::new(StdMutex::new(None)),
         })
+    }
+
+    /// Return the immutable [`AppPaths`] bound to this session.
+    #[must_use]
+    pub fn paths(&self) -> &AppPaths {
+        &self.paths
     }
 }

@@ -442,10 +442,11 @@ impl CoreEngine {
                 let mut sl = self.session.lock().await;
                 let resolved_ava =
                     apply_synced_profile(&mut sl, &uid, &name, synced_avatar.as_deref());
-                let _ = sl.save_to_file("session.json");
+                let _ = sl.save_to_file(self.paths.session_file());
                 resolved_ava
             };
-            let _ = crate::services::account_manager::save_current_account_snapshot(&uid);
+            let _ =
+                crate::services::account_manager::save_current_account_snapshot(&self.paths, &uid);
             self.emit(CoreEvent::LoginSuccess {
                 name,
                 uin: uid,
@@ -831,7 +832,13 @@ mod tests {
 
     #[test]
     fn apply_synced_profile_updates_and_preserves_login_avatar() {
-        let mut s = Session::new(false, false, false).unwrap();
+        let mut s = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         s.login = Some(LoginInfo {
             uin: "100".into(),
             display_name: "Old Name".into(),
@@ -944,7 +951,13 @@ mod tests {
 
         let events = Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
-        let mut session = Session::new(false, false, false).unwrap();
+        let mut session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         session.login = Some(LoginInfo {
             uin: "100".into(),
             display_name: "Tester".into(),
@@ -1024,7 +1037,13 @@ mod tests {
     async fn pin_mute_hide_failure_leaves_settings_and_store_unchanged() {
         let events = Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
-        let session = Session::new(false, false, false).unwrap();
+        let session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         let engine = CoreEngine::with_db_path(session, ":memory:", sink);
 
         let failing_transport = StubThreadTransport {

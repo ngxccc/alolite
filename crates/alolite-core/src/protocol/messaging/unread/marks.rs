@@ -448,7 +448,13 @@ mod tests {
         let (bad_host, bad_h) = spawn(vec![(404, "missing".into())]);
         let (good_host, good_h) = spawn(vec![(200, marks_enc), (200, ack_enc)]);
 
-        let mut s = crate::session::Session::new(false, false, false).unwrap();
+        let mut s = crate::session::Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         s.login = Some(crate::session::LoginInfo::default());
         s.secret_key = Some(key);
         s.domains.skip_builtin_candidates = true;

@@ -18,7 +18,13 @@ fn sample_thread(id: &str) -> Thread {
 
 #[tokio::test]
 async fn unauthenticated_calls_fail_cleanly() {
-    let s = Session::new(false, false, false).unwrap();
+    let s = Session::new(
+        alolite_core::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     for res in [
         get_friends(&s).await.map(|_| ()),
         get_last_msgs(&s, &["test_tid".into()]).await.map(|_| ()),

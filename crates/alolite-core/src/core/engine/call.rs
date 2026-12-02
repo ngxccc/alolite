@@ -382,6 +382,7 @@ pub struct CallManager {
     signaling: Arc<dyn CallSignalingTransport>,
     store: Option<StoreHandle>,
     sink: Arc<dyn CoreEventSink>,
+    dump_dir: std::path::PathBuf,
 }
 
 /// Domain alias for [`CallManager`] coordinating the single active [`CallSession`] (`INV-7`).
@@ -407,6 +408,7 @@ impl CallManager {
             signaling: Arc::new(NoopCallSignalingTransport),
             store: None,
             sink: Arc::new(NoopEventSink),
+            dump_dir: std::env::temp_dir(),
         }
     }
 
@@ -427,6 +429,7 @@ impl CallManager {
             signaling: Arc::new(NoopCallSignalingTransport),
             store: None,
             sink: Arc::new(NoopEventSink),
+            dump_dir: std::env::temp_dir(),
         }
     }
 
@@ -451,7 +454,15 @@ impl CallManager {
             signaling,
             store,
             sink,
+            dump_dir: std::env::temp_dir(),
         }
+    }
+
+    /// Override the directory used for `ALOLITE_CALL_DUMP_WAV=1` debug captures.
+    #[must_use]
+    pub fn with_dump_dir(mut self, dump_dir: impl Into<std::path::PathBuf>) -> Self {
+        self.dump_dir = dump_dir.into();
+        self
     }
 
     /// Number of SRTP packets dropped due to authentication failure (`ADV-3`).
@@ -1437,6 +1448,7 @@ impl CallManager {
             audio_mode,
             levels: self.levels.clone(),
             srtp_drop_count: Arc::clone(&self.srtp_drop_count),
+            dump_dir: self.dump_dir.clone(),
         };
 
         let (event_tx, mut event_rx) = mpsc::unbounded_channel::<MediaLoopEvent>();
@@ -1718,7 +1730,13 @@ mod tests {
 
     #[tokio::test]
     async fn headless_engine_ignores_401_and_never_opens_audio_device() {
-        let session = Session::new(false, false, false).unwrap();
+        let session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         let engine = CoreEngine::headless(session, ":memory:");
         let s_snap = engine.session_arc().lock().await.clone();
 
@@ -1734,7 +1752,13 @@ mod tests {
     async fn incoming_401_emits_call_state_changed_and_enforces_single_call_invariant() {
         let events = Arc::new(StdMutex::new(Vec::new()));
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
-        let session = Session::new(false, false, false).unwrap();
+        let session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         let engine = CoreEngine::with_db_path(session, ":memory:", sink);
         let s_snap = engine.session_arc().lock().await.clone();
 
@@ -1771,7 +1795,13 @@ mod tests {
     async fn ring_timeout_transitions_to_idle_and_emits_call_state_changed() {
         let events = Arc::new(StdMutex::new(Vec::new()));
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
-        let session = Session::new(false, false, false).unwrap();
+        let session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         let engine = CoreEngine::with_call_timeouts(
             session,
             ":memory:",
@@ -1805,7 +1835,13 @@ mod tests {
     async fn media_watchdog_timeout_tears_down_active_call_to_idle() {
         let events = Arc::new(StdMutex::new(Vec::new()));
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
-        let session = Session::new(false, false, false).unwrap();
+        let session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         let engine = CoreEngine::with_call_timeouts(
             session,
             ":memory:",
@@ -1839,7 +1875,13 @@ mod tests {
     async fn call_manager_is_isolated_from_session_mutex_and_end_is_idempotent() {
         let events = Arc::new(StdMutex::new(Vec::new()));
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
-        let session = Session::new(false, false, false).unwrap();
+        let session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         let engine = CoreEngine::with_db_path(session, ":memory:", sink);
         let s_snap = engine.session_arc().lock().await.clone();
 
@@ -1866,7 +1908,13 @@ mod tests {
 
         let events = Arc::new(StdMutex::new(Vec::new()));
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
-        let session = Session::new(false, false, false).unwrap();
+        let session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         let engine = CoreEngine::with_call_timeouts(
             session,
             ":memory:",
@@ -1958,7 +2006,13 @@ mod tests {
 
         let events = Arc::new(StdMutex::new(Vec::new()));
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
-        let session = Session::new(false, false, false).unwrap();
+        let session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         let engine = CoreEngine::with_call_timeouts(
             session,
             &db_str,
@@ -2018,7 +2072,13 @@ mod tests {
     async fn set_call_muted_and_held_update_snapshot_and_emit_events() {
         let events = Arc::new(StdMutex::new(Vec::new()));
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
-        let session = Session::new(false, false, false).unwrap();
+        let session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         let engine = CoreEngine::with_db_path(session, ":memory:", sink);
 
         {
@@ -2074,7 +2134,13 @@ mod tests {
     async fn set_call_devices_stores_normalized_selection() {
         let events = Arc::new(StdMutex::new(Vec::new()));
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
-        let session = Session::new(false, false, false).unwrap();
+        let session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         let engine = CoreEngine::with_db_path(session, ":memory:", sink);
 
         engine
@@ -2140,7 +2206,13 @@ mod tests {
 
         let events = Arc::new(StdMutex::new(Vec::new()));
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
-        let session = Session::new(false, false, false).unwrap();
+        let session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         let engine = CoreEngine::with_call_timeouts(
             session,
             ":memory:",
@@ -2257,7 +2329,13 @@ mod tests {
 
         let events = Arc::new(StdMutex::new(Vec::new()));
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
-        let session = Session::new(false, false, false).unwrap();
+        let session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         let engine = CoreEngine::with_call_timeouts(
             session,
             ":memory:",
@@ -2334,7 +2412,13 @@ mod tests {
 
         let events = Arc::new(StdMutex::new(Vec::new()));
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
-        let session = Session::new(false, false, false).unwrap();
+        let session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         let engine = CoreEngine::with_call_timeouts(
             session,
             ":memory:",
@@ -2465,7 +2549,13 @@ mod tests {
 
         let events = Arc::new(StdMutex::new(Vec::new()));
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
-        let session = Session::new(false, false, false).unwrap();
+        let session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         let engine = CoreEngine::with_call_timeouts(
             session,
             ":memory:",
@@ -2522,7 +2612,13 @@ mod tests {
     async fn incoming_401_then_402_answer_closes_silently_and_suppresses_late_401_replay() {
         let events = Arc::new(StdMutex::new(Vec::new()));
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
-        let session = Session::new(false, false, false).unwrap();
+        let session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         let engine = CoreEngine::with_call_timeouts(
             session,
             ":memory:",
@@ -2568,7 +2664,13 @@ mod tests {
     async fn conf_mute_audio_updates_peer_muted_and_settings_sync_devices() {
         let events = Arc::new(StdMutex::new(Vec::new()));
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
-        let session = Session::new(false, false, false).unwrap();
+        let session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         let engine = CoreEngine::with_call_timeouts(
             session,
             ":memory:",

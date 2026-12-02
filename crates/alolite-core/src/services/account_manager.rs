@@ -2,9 +2,12 @@
 //!
 //! Stores isolated account sessions, thread caches, and history databases in `accounts/<uin>.*`.
 
+use std::path::PathBuf;
+
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+
+use crate::common::data_dir::AppPaths;
 
 /// `login` object of a persisted `session.json` (one per Zalo account).
 ///
@@ -81,13 +84,14 @@ pub struct AccountProfile {
     pub is_current: bool,
 }
 
-pub fn accounts_dir() -> PathBuf {
-    PathBuf::from("accounts")
+/// Return the per-account isolation directory (`<data_dir>/accounts/`).
+pub fn accounts_dir(paths: &AppPaths) -> PathBuf {
+    paths.accounts_dir()
 }
 
-/// List all saved accounts in the `accounts/` directory.
-pub fn list_saved_accounts(current_uin: &str) -> Vec<AccountProfile> {
-    let dir = accounts_dir();
+/// List all saved accounts in the `accounts/` directory under `paths`.
+pub fn list_saved_accounts(paths: &AppPaths, current_uin: &str) -> Vec<AccountProfile> {
+    let dir = accounts_dir(paths);
     let mut out = Vec::new();
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return out;
@@ -136,71 +140,72 @@ pub fn list_saved_accounts(current_uin: &str) -> Vec<AccountProfile> {
     out
 }
 
-/// Save the current session and caches into `accounts/<uin>.*`
-pub fn save_current_account_snapshot(uin: &str) -> Result<()> {
+/// Save the current session and caches into `<data_dir>/accounts/<uin>.*`.
+pub fn save_current_account_snapshot(paths: &AppPaths, uin: &str) -> Result<()> {
     if uin.is_empty() {
         return Ok(());
     }
-    let dir = accounts_dir();
+    let dir = accounts_dir(paths);
     std::fs::create_dir_all(&dir)?;
-    if Path::new("session.json").exists() {
-        let _ = std::fs::copy("session.json", dir.join(format!("{uin}.json")));
+    let session_file = paths.session_file();
+    if session_file.exists() {
+        let _ = std::fs::copy(&session_file, paths.account_session_file(uin));
     }
-    if Path::new("threads_cache.json").exists() {
-        let _ = std::fs::copy(
-            "threads_cache.json",
-            dir.join(format!("{uin}_threads.json")),
-        );
+    let threads_cache = paths.threads_cache_file();
+    if threads_cache.exists() {
+        let _ = std::fs::copy(&threads_cache, paths.account_threads_cache_file(uin));
     }
-    if Path::new("zalo_history.db").exists() {
-        let _ = std::fs::copy("zalo_history.db", dir.join(format!("{uin}_history.db")));
+    let legacy_db = paths.legacy_history_db();
+    if legacy_db.exists() {
+        let _ = std::fs::copy(&legacy_db, paths.account_history_db(uin));
     }
     Ok(())
 }
 
 /// Switch to a target account:
-/// 1. Saves current account snapshot to accounts/<current_uin>.*
-/// 2. Restores accounts/<target_uin>.* into session.json, threads_cache.json, zalo_history.db
-pub fn switch_to_account(current_uin: &str, target_uin: &str) -> Result<()> {
+/// 1. Saves current account snapshot to `<data_dir>/accounts/<current_uin>.*`
+/// 2. Restores `<data_dir>/accounts/<target_uin>.*` into active session, thread cache, and DB paths
+pub fn switch_to_account(paths: &AppPaths, current_uin: &str, target_uin: &str) -> Result<()> {
     if target_uin.is_empty() {
         anyhow::bail!("Target UIN is empty");
     }
-    let dir = accounts_dir();
-    let target_session = dir.join(format!("{target_uin}.json"));
+    let target_session = paths.account_session_file(target_uin);
     // Validate the target before touching the live session files: a bad UIN must not
     // leave the app without `session.json`.
     if !target_session.exists() {
         anyhow::bail!("Không tìm thấy dữ liệu phiên của tài khoản {target_uin}");
     }
     if !current_uin.is_empty() {
-        let _ = save_current_account_snapshot(current_uin);
+        let _ = save_current_account_snapshot(paths, current_uin);
     }
-    let _ = std::fs::remove_file("session.json");
-    let _ = std::fs::remove_file("threads_cache.json");
-    let _ = std::fs::remove_file("zalo_history.db");
+    let session_file = paths.session_file();
+    let threads_cache = paths.threads_cache_file();
+    let legacy_db = paths.legacy_history_db();
+    let _ = std::fs::remove_file(&session_file);
+    let _ = std::fs::remove_file(&threads_cache);
+    let _ = std::fs::remove_file(&legacy_db);
 
-    std::fs::copy(&target_session, "session.json")?;
+    std::fs::copy(&target_session, &session_file)?;
 
-    let target_threads = dir.join(format!("{target_uin}_threads.json"));
+    let target_threads = paths.account_threads_cache_file(target_uin);
     if target_threads.exists() {
-        let _ = std::fs::copy(&target_threads, "threads_cache.json");
+        let _ = std::fs::copy(&target_threads, &threads_cache);
     }
 
-    let target_db = dir.join(format!("{target_uin}_history.db"));
+    let target_db = paths.account_history_db(target_uin);
     if target_db.exists() {
-        let _ = std::fs::copy(&target_db, "zalo_history.db");
+        let _ = std::fs::copy(&target_db, &legacy_db);
     }
     Ok(())
 }
 
-/// Delete a saved account from `accounts/`
-pub fn delete_saved_account(uin: &str) -> Result<()> {
+/// Delete a saved account from `<data_dir>/accounts/`.
+pub fn delete_saved_account(paths: &AppPaths, uin: &str) -> Result<()> {
     if uin.is_empty() {
         return Ok(());
     }
-    let dir = accounts_dir();
-    let _ = std::fs::remove_file(dir.join(format!("{uin}.json")));
-    let _ = std::fs::remove_file(dir.join(format!("{uin}_threads.json")));
-    let _ = std::fs::remove_file(dir.join(format!("{uin}_history.db")));
+    let _ = std::fs::remove_file(paths.account_session_file(uin));
+    let _ = std::fs::remove_file(paths.account_threads_cache_file(uin));
+    let _ = std::fs::remove_file(paths.account_history_db(uin));
     Ok(())
 }

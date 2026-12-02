@@ -32,12 +32,12 @@ pub(crate) fn build_http_client(jar: &Arc<Jar>) -> Result<Client> {
 
 impl Session {
     pub(crate) fn dump_exchange(&self, method: &str, url: &str, status: u16, body: &str) {
-        let dir = std::path::Path::new("dump");
-        if let Err(e) = std::fs::create_dir_all(dir) {
+        let dir = self.paths.dump_dir();
+        if let Err(e) = std::fs::create_dir_all(&dir) {
             eprintln!("! dump dir: {e}");
             return;
         }
-        let n = std::fs::read_dir(dir).map(|d| d.count()).unwrap_or(0) + 1;
+        let n = std::fs::read_dir(&dir).map(|d| d.count()).unwrap_or(0) + 1;
         let path_part = url.split('?').next().unwrap_or(url);
         let slug: String = path_part
             .split("/api/")

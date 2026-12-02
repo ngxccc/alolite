@@ -683,7 +683,13 @@ mod tests {
 
     #[tokio::test]
     async fn bootstrap_snapshot_hydrates_assets_stickers_and_redacted_diagnostics() {
-        let session = crate::protocol::Session::new(false, false, false).unwrap();
+        let session = crate::protocol::Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         let engine = crate::core::CoreEngine::headless(session, ":memory:");
         let snap = engine.bootstrap_snapshot(Vec::new()).await;
         assert!(!snap.logged_in);

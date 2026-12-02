@@ -1,5 +1,7 @@
 //! Built-in sticker presets and user-defined custom sticker pack loaders (`custom_stickers.json`).
 
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 
 use crate::protocol::messaging::StickerItem;
@@ -52,14 +54,19 @@ fn default_sticker_type_7() -> u32 {
     7
 }
 
-pub fn load_custom_sticker_packs() -> Vec<CustomStickerPack> {
-    std::fs::read_to_string("custom_stickers.json")
+/// Load user-defined custom sticker packs from `path`.
+pub fn load_custom_sticker_packs(path: impl AsRef<Path>) -> Vec<CustomStickerPack> {
+    std::fs::read_to_string(path.as_ref())
         .ok()
         .and_then(|s| serde_json::from_str::<Vec<CustomStickerPack>>(&s).ok())
         .unwrap_or_default()
 }
 
-pub fn export_custom_stickers_template(path: &str) -> std::io::Result<()> {
+/// Write a sample custom sticker pack template to `path`.
+///
+/// # Errors
+/// Returns an error if writing `path` fails.
+pub fn export_custom_stickers_template(path: impl AsRef<Path>) -> std::io::Result<()> {
     let sample = vec![CustomStickerPack {
         cate_id: 99001,
         name: "Custom Pack Mẫu".into(),
@@ -67,21 +74,25 @@ pub fn export_custom_stickers_template(path: &str) -> std::io::Result<()> {
         sticker_type: 7,
     }];
     let text = serde_json::to_string_pretty(&sample).unwrap_or_default();
-    std::fs::write(path, text)
+    std::fs::write(path.as_ref(), text)
 }
 
-pub fn builtin_pack_stickers(cate_id: u64) -> Option<Vec<StickerItem>> {
+/// Resolve built-in or custom sticker items for `cate_id`.
+pub fn builtin_pack_stickers(
+    cate_id: u64,
+    custom_packs: &[CustomStickerPack],
+) -> Option<Vec<StickerItem>> {
     if cate_id == AMI_FAT_CAT_CATE_ID {
         return None;
     }
-    for custom in load_custom_sticker_packs() {
+    for custom in custom_packs {
         if custom.cate_id == cate_id {
             return Some(
                 custom
                     .sticker_ids
-                    .into_iter()
+                    .iter()
                     .enumerate()
-                    .map(|(i, sid)| StickerItem {
+                    .map(|(i, &sid)| StickerItem {
                         sticker_id: sid,
                         cate_id: custom.cate_id,
                         sticker_type: custom.sticker_type,

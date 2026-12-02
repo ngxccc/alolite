@@ -5,6 +5,7 @@
 //! or performing any HTTP requests.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use anyhow::Result;
 use rusqlite::Connection;
@@ -12,6 +13,7 @@ use rusqlite::Connection;
 use super::models::{MessageStore, StoredMessage, StoredThread};
 use super::thread_cache::{load_threads_cache, save_threads_cache};
 use super::threads::{persist_threads, upsert_thread_on_conn};
+use crate::common::data_dir::AppPaths;
 use crate::protocol::messaging::threads::{is_generic_thread_name, Thread};
 use crate::protocol::sync::{
     build_synced_message_content, is_excluded_archive_msg_type, parse_bin_net_tlv,
@@ -342,7 +344,8 @@ pub fn commit_conv_archives_to_store(
 /// Returns an error if opening the store, committing archives, or hydrating threads fails.
 #[allow(clippy::too_many_arguments)]
 pub fn commit_mobile_backup_to_store(
-    db_path: &str,
+    paths: &AppPaths,
+    db_path: impl AsRef<Path>,
     my_uid: &str,
     my_name: &str,
     conv_archives: Vec<ConvArchive>,
@@ -351,7 +354,7 @@ pub fn commit_mobile_backup_to_store(
     raw_uid: Option<i64>,
 ) -> Result<(usize, Vec<Thread>)> {
     let mut store = MessageStore::open(db_path)?;
-    let mut cached_threads = load_threads_cache();
+    let mut cached_threads = load_threads_cache(paths, my_uid);
     let imported = commit_conv_archives_to_store(
         &mut store,
         &mut cached_threads,
@@ -362,7 +365,7 @@ pub fn commit_mobile_backup_to_store(
         my_name,
         raw_uid,
     )?;
-    save_threads_cache(&cached_threads);
+    save_threads_cache(paths, my_uid, &cached_threads);
     Ok((imported, cached_threads))
 }
 
@@ -397,10 +400,15 @@ pub fn persist_resolved_thread_names_in_store(
 ///
 /// # Errors
 /// Returns an error if opening the store or committing the transaction fails.
-pub fn persist_resolved_thread_names(db_path: &str, threads: &[Thread]) -> Result<()> {
+pub fn persist_resolved_thread_names(
+    paths: &AppPaths,
+    uin: &str,
+    db_path: impl AsRef<Path>,
+    threads: &[Thread],
+) -> Result<()> {
     let mut store = MessageStore::open(db_path)?;
     persist_resolved_thread_names_in_store(&mut store, threads)?;
-    save_threads_cache(threads);
+    save_threads_cache(paths, uin, threads);
     Ok(())
 }
 
@@ -409,7 +417,8 @@ pub fn persist_resolved_thread_names(db_path: &str, threads: &[Thread]) -> Resul
 /// # Errors
 /// Returns an error if opening SQLite or upserting fails.
 pub fn commit_sync_v2_messages_to_store(
-    db_path: &str,
+    paths: &AppPaths,
+    db_path: impl AsRef<Path>,
     uin: &str,
     my_name: &str,
     partitions: Vec<ParsedProtoPartition>,
@@ -453,19 +462,19 @@ pub fn commit_sync_v2_messages_to_store(
         }
     }
 
-    let mut cached_threads = load_threads_cache();
+    let mut cached_threads = load_threads_cache(paths, uin);
     let _ = store.hydrate_threads(&mut cached_threads, 50);
-    save_threads_cache(&cached_threads);
+    save_threads_cache(paths, uin, &cached_threads);
 
-    let _ = std::fs::remove_file("sync_v2_message.bin");
-    let _ = std::fs::remove_file("sync_v2_session.bin");
-    let _ = std::fs::remove_file("sync_v2_keys.json");
+    for temp_file in paths.sync_v2_temp_files() {
+        let _ = std::fs::remove_file(temp_file);
+    }
 
     Ok(imported)
 }
 
 /// Query the oldest message ID for a thread from the store if it exists.
-pub fn oldest_message_id(db_path: &str, thread_id: &str) -> Option<String> {
+pub fn oldest_message_id(db_path: impl AsRef<Path>, thread_id: &str) -> Option<String> {
     MessageStore::open(db_path).ok()?.oldest_msg_id(thread_id)
 }
 
@@ -473,7 +482,7 @@ pub fn oldest_message_id(db_path: &str, thread_id: &str) -> Option<String> {
 ///
 /// # Errors
 /// Returns an error if opening store or writing fails.
-pub fn persist_thread_snapshot(db_path: &str, thread: &Thread) -> Result<usize> {
+pub fn persist_thread_snapshot(db_path: impl AsRef<Path>, thread: &Thread) -> Result<usize> {
     let mut store = MessageStore::open(db_path)?;
     persist_threads(&mut store, std::slice::from_ref(thread))
 }
@@ -482,9 +491,14 @@ pub fn persist_thread_snapshot(db_path: &str, thread: &Thread) -> Result<usize> 
 ///
 /// # Errors
 /// Returns an error if SQLite writes fail.
-pub fn commit_phone_sync_to_store(db_path: &str, threads: &[Thread]) -> Result<usize> {
+pub fn commit_phone_sync_to_store(
+    paths: &AppPaths,
+    uin: &str,
+    db_path: impl AsRef<Path>,
+    threads: &[Thread],
+) -> Result<usize> {
     let mut st = MessageStore::open(db_path)?;
     let n = persist_threads(&mut st, threads)?;
-    save_threads_cache(threads);
+    save_threads_cache(paths, uin, threads);
     Ok(n)
 }

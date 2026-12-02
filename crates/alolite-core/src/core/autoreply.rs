@@ -1,10 +1,9 @@
 //! Auto-reply rule domain model, persistence, and incoming-message matching.
 
+use std::path::Path;
+
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-
-/// Default relative filename for persisted auto-reply rules.
-pub const AUTOREPLY_FILE: &str = "autoreply_rules.json";
 
 /// User-configured auto-reply rule evaluated against incoming messages.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
@@ -34,21 +33,21 @@ fn default_scope() -> String {
     "all".into()
 }
 
-/// Load persisted auto-reply rules from [`AUTOREPLY_FILE`], returning an empty list if absent.
-pub fn load_autoreply_rules() -> Vec<AutoReplyRule> {
-    std::fs::read_to_string(AUTOREPLY_FILE)
+/// Load persisted auto-reply rules from `path`, returning an empty list if absent.
+pub fn load_autoreply_rules(path: impl AsRef<Path>) -> Vec<AutoReplyRule> {
+    std::fs::read_to_string(path.as_ref())
         .ok()
         .and_then(|s| serde_json::from_str::<Vec<AutoReplyRule>>(&s).ok())
         .unwrap_or_default()
 }
 
-/// Atomically persist `rules` to [`AUTOREPLY_FILE`] with private permissions.
+/// Atomically persist `rules` to `path` with private permissions.
 ///
 /// # Errors
 /// Returns an error if JSON serialization or atomic file write fails.
-pub fn save_autoreply_rules(rules: &[AutoReplyRule]) -> Result<()> {
+pub fn save_autoreply_rules(path: impl AsRef<Path>, rules: &[AutoReplyRule]) -> Result<()> {
     let text = serde_json::to_string_pretty(rules)?;
-    crate::data_dir::write_private_atomic(std::path::Path::new(AUTOREPLY_FILE), text.as_bytes())?;
+    crate::data_dir::write_private_atomic(path.as_ref(), text.as_bytes())?;
     Ok(())
 }
 

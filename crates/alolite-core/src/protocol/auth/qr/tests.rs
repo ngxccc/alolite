@@ -107,7 +107,13 @@ fn png_only_ticket_renders_without_a_payload() {
 
 #[test]
 fn params_carry_the_documented_fields() {
-    let s = Session::new(false, false, false).unwrap();
+    let s = Session::new(
+        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     let p = req_qr_params(&s, "vi", 1);
     for k in [
         "language",

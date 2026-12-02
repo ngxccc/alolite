@@ -2,14 +2,26 @@ use super::*;
 
 #[test]
 fn session_new_initializes_zpw_sek_and_headers() {
-    let s = Session::new(false, false, false).unwrap();
+    let s = Session::new(
+        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     assert!(s.zpw_sek.is_none());
     assert!(s.login.is_none());
 }
 
 #[test]
 fn apply_server_info_reads_trusted_device_qr_flag() {
-    let mut s = Session::new(false, false, false).unwrap();
+    let mut s = Session::new(
+        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     assert!(!s.qr_format_trust_device);
 
     s.apply_server_info(&serde_json::json!({
@@ -29,7 +41,13 @@ fn apply_server_info_reads_trusted_device_qr_flag() {
 
 #[test]
 fn session_set_zpw_sek_updates_fields() {
-    let mut s = Session::new(false, false, false).unwrap();
+    let mut s = Session::new(
+        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     s.login = Some(LoginInfo::default());
     s.set_zpw_sek("test_sek_value".into());
     assert_eq!(s.zpw_sek.as_deref(), Some("test_sek_value"));
@@ -38,7 +56,13 @@ fn session_set_zpw_sek_updates_fields() {
 
 #[test]
 fn has_live_credentials_requires_login_cookie_and_secret_key() {
-    let mut s = Session::new(false, false, false).unwrap();
+    let mut s = Session::new(
+        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     assert!(!s.has_live_credentials());
 
     s.login = Some(LoginInfo::default());
@@ -56,7 +80,13 @@ fn has_live_credentials_requires_login_cookie_and_secret_key() {
 
 #[test]
 fn apply_server_info_takes_long_polling_hosts_from_the_server() {
-    let mut s = Session::new(false, false, false).unwrap();
+    let mut s = Session::new(
+        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     s.apply_server_info(&serde_json::json!({
         "zpw_chts_new": ["https://p7-msg-chat.zaloapp.com"],
         "zpw_ctrs_new": ["https://p7-ctl-chat.zaloapp.com"],
@@ -76,7 +106,13 @@ fn apply_server_info_takes_long_polling_hosts_from_the_server() {
 
 #[tokio::test]
 async fn request_with_candidates_fails_over_on_404_and_remembers_winner() {
-    let mut s = Session::new(false, false, false).unwrap();
+    let mut s = Session::new(
+        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     s.domains.apply_service_map(&serde_json::json!({
         "chat": [
             "https://tt-chat4-wpa.api.zaloapp.com",
@@ -126,7 +162,13 @@ async fn request_with_candidates_fails_over_on_404_and_remembers_winner() {
 
 #[tokio::test]
 async fn request_with_candidates_does_not_failover_on_auth_errors() {
-    let mut s = Session::new(false, false, false).unwrap();
+    let mut s = Session::new(
+        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     s.domains.apply_service_map(&serde_json::json!({
         "friend": ["https://tt-friend2-wpa.chat.zalo.me"]
     }));
@@ -150,7 +192,13 @@ async fn request_with_candidates_does_not_failover_on_auth_errors() {
 }
 #[tokio::test]
 async fn maybe_decrypt_unwraps_inner_decrypted_envelope() {
-    let s = Session::new(false, false, false).unwrap();
+    let s = Session::new(
+        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     let key = b"1234567890123456";
     let inner_json = serde_json::json!({
         "error_code": 0,
@@ -182,7 +230,13 @@ async fn maybe_decrypt_unwraps_inner_decrypted_envelope() {
 #[test]
 fn set_zpw_sek_reaches_every_chat_subdomain() {
     use reqwest::cookie::CookieStore;
-    let mut s = Session::new(false, false, false).unwrap();
+    let mut s = Session::new(
+        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     s.set_zpw_sek("sek123".into());
     for host in [
         "https://tt-profile-wpa.chat.zalo.me",
@@ -213,7 +267,13 @@ fn set_zpw_sek_reaches_every_chat_subdomain() {
 #[test]
 fn rotated_cookie_replaces_the_seeded_wildcard() {
     use reqwest::cookie::CookieStore;
-    let mut s = Session::new(false, false, false).unwrap();
+    let mut s = Session::new(
+        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     s.set_zpw_sek("old".into());
     s.seed_wildcard_cookie("zpw_sek", "new");
     let url = reqwest::Url::parse("https://tt-group-cm.chat.zalo.me").unwrap();
@@ -336,7 +396,13 @@ async fn api_get_with_query_fails_over_on_404_appends_query_and_decrypts() {
     let (bad_host, bad_h) = spawn_loopback_http_sequence(vec![(404, "missing".into())]);
     let (good_host, good_h) = spawn_loopback_http_sequence(vec![(200, enc_resp.to_string())]);
 
-    let mut s = Session::new(false, false, false).unwrap();
+    let mut s = Session::new(
+        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     s.secret_key = Some(key.clone());
     s.domains.skip_builtin_candidates = true;
     s.domains.profile = bad_host;
@@ -388,7 +454,13 @@ async fn api_get_with_plain_fallback_uses_plain_when_key_missing_and_encrypts_wh
         ),
     ]);
 
-    let mut s = Session::new(false, false, false).unwrap();
+    let mut s = Session::new(
+        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     s.domains.skip_builtin_candidates = true;
     s.domains.group = bad_host;
     s.domains
@@ -446,7 +518,13 @@ async fn api_post_fails_over_on_404_and_decrypts_form_response() {
     let (bad_host, bad_h) = spawn_loopback_http_sequence(vec![(404, "missing".into())]);
     let (good_host, good_h) = spawn_loopback_http_sequence(vec![(200, enc_resp.to_string())]);
 
-    let mut s = Session::new(false, false, false).unwrap();
+    let mut s = Session::new(
+        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     s.secret_key = Some(key.clone());
     s.domains.skip_builtin_candidates = true;
     s.domains.chat = bad_host;
@@ -475,4 +553,27 @@ async fn api_post_fails_over_on_404_and_decrypts_form_response() {
     let dec_body: serde_json::Value =
         serde_json::from_str(&crate::crypto::decode_aes(&key, &enc_param).unwrap()).unwrap(); // (INV-1)
     assert_eq!(dec_body["toid"], "u-1");
+}
+
+#[test]
+fn dump_exchange_writes_into_injected_app_paths_dump_dir() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root =
+        std::env::temp_dir().join(format!("alolite-dump-test-{}-{nonce}", std::process::id()));
+    let paths = crate::common::data_dir::AppPaths::new(&root);
+    let s = Session::new(paths.clone(), false, true, false).unwrap();
+
+    s.dump_exchange(
+        "GET",
+        "https://example.invalid/api/social/profile/me",
+        200,
+        r#"{"error_code":0}"#,
+    );
+
+    let dump_file = paths.dump_dir().join("01-social-profile-me.json");
+    assert!(dump_file.exists());
+    let _ = std::fs::remove_dir_all(&root);
 }

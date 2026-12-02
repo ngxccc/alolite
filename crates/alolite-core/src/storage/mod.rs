@@ -4,6 +4,7 @@
 
 use anyhow::Result;
 use rusqlite::Connection;
+use std::path::Path;
 
 pub mod importer;
 pub mod messages;
@@ -36,8 +37,9 @@ impl MessageStore {
     /// # Errors
     /// Returns an error if SQLite fails to open, a migration fails, or `PRAGMA user_version`
     /// exceeds [`CURRENT_SCHEMA_VERSION`].
-    pub fn open(path: &str) -> Result<Self> {
-        let conn = if path == ":memory:" {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
+        let conn = if path == Path::new(":memory:") {
             Connection::open_in_memory()?
         } else {
             Connection::open(path)?

@@ -778,9 +778,10 @@ pub async fn send_attachment(
         } else {
             file_path.display().to_string()
         };
-        let _ = std::fs::create_dir_all("stickers_cache");
+        let cache_dir = s.paths.stickers_cache_dir();
+        let _ = std::fs::create_dir_all(&cache_dir);
         let cache_key = format!("thumb_{}", md5_hex(&final_thumb));
-        let _ = std::fs::write(format!("stickers_cache/{cache_key}.png"), &file_bytes);
+        let _ = std::fs::write(cache_dir.join(format!("{cache_key}.png")), &file_bytes);
 
         let msg_id = send_resp
             .get("data")

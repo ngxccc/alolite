@@ -344,7 +344,13 @@ mod tests {
 
     #[tokio::test]
     async fn dispatch_command_rejects_unauthenticated_send_message() {
-        let session = Session::new(false, false, false).unwrap();
+        let session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         let engine = CoreEngine::with_db_path(session, ":memory:", Arc::new(NoopEventSink));
 
         let err = engine
@@ -372,7 +378,13 @@ mod tests {
             }
         }
 
-        let mut session = Session::new(false, false, false).unwrap();
+        let mut session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         session.login = Some(LoginInfo {
             uin: "100".into(),
             display_name: "Tester".into(),

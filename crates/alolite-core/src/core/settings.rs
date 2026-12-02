@@ -1,6 +1,7 @@
 //! UI-agnostic persistent application settings (`app_settings.json`).
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(default)]
@@ -124,16 +125,18 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
-    pub fn load() -> Self {
-        std::fs::read_to_string("app_settings.json")
+    /// Load persisted [`AppSettings`] from `path`, falling back to defaults when absent or invalid.
+    pub fn load(path: impl AsRef<Path>) -> Self {
+        std::fs::read_to_string(path.as_ref())
             .ok()
             .and_then(|s| serde_json::from_str::<Self>(&s).ok())
             .unwrap_or_default()
     }
 
-    pub fn save(&self) {
+    /// Persist [`AppSettings`] to `path` as pretty-printed JSON.
+    pub fn save(&self, path: impl AsRef<Path>) {
         if let Ok(json) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write("app_settings.json", json);
+            let _ = std::fs::write(path.as_ref(), json);
         }
     }
 

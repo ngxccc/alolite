@@ -124,10 +124,13 @@ impl CoreEngine {
                         let mut sl = self.session.lock().await;
                         let out =
                             super::threads::apply_synced_profile(&mut sl, &uid, &name, Some(ava));
-                        let _ = sl.save_to_file("session.json");
+                        let _ = sl.save_to_file(self.paths.session_file());
                         out
                     };
-                    let _ = crate::services::account_manager::save_current_account_snapshot(&uid);
+                    let _ = crate::services::account_manager::save_current_account_snapshot(
+                        &self.paths,
+                        &uid,
+                    );
                     if updated_ava.is_some() {
                         avatar = updated_ava;
                     }
@@ -187,16 +190,22 @@ impl CoreEngine {
                 .collect(),
         );
 
-        let saved_accounts = crate::services::account_manager::list_saved_accounts(&uin);
-        let db_path = self.store.db_path_for_uin(&uin);
+        let saved_accounts =
+            crate::services::account_manager::list_saved_accounts(&self.paths, &uin);
+        let db_path = self
+            .store
+            .db_path_for_uin(&uin)
+            .to_string_lossy()
+            .into_owned();
         let popular_stickers = POPULAR_STICKERS.iter().map(|p| p.to_item()).collect();
         let onion_stickers = ONION_STICKERS.iter().map(|p| p.to_item()).collect();
+        let custom_packs = load_custom_sticker_packs(self.paths.custom_stickers_file());
         let mut pinned_packs = Vec::new();
-        for custom in load_custom_sticker_packs() {
-            if let Some(items) = builtin_pack_stickers(custom.cate_id) {
+        for custom in &custom_packs {
+            if let Some(items) = builtin_pack_stickers(custom.cate_id, &custom_packs) {
                 pinned_packs.push(PinnedPackMeta {
                     cate_id: custom.cate_id,
-                    name: custom.name,
+                    name: custom.name.clone(),
                     items,
                 });
             }
@@ -205,7 +214,7 @@ impl CoreEngine {
             if pinned_packs.iter().any(|p| p.cate_id == cid) {
                 continue;
             }
-            if let Some(items) = builtin_pack_stickers(cid) {
+            if let Some(items) = builtin_pack_stickers(cid, &custom_packs) {
                 pinned_packs.push(PinnedPackMeta {
                     cate_id: cid,
                     name: title.to_string(),
@@ -324,8 +333,8 @@ fn zalo_history_candidates() -> Vec<PathBuf> {
         }
         if let Some(profile) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
             let p = PathBuf::from(profile);
-            out.push(p.join("zalo_history.db"));
-            out.push(p.join("threads_cache.json"));
+            out.push(p.join(crate::data_dir::LEGACY_HISTORY_DB_FILENAME));
+            out.push(p.join(crate::data_dir::THREADS_CACHE_FILENAME));
         }
         out
     }
@@ -344,8 +353,8 @@ fn zalo_history_candidates() -> Vec<PathBuf> {
                 .join(".wine/drive_c/users")
                 .join(std::env::var("USER").unwrap_or_default())
                 .join("AppData/Roaming/Zalo"),
-            home_p.join("zalo_history.db"),
-            home_p.join("threads_cache.json"),
+            home_p.join(crate::data_dir::LEGACY_HISTORY_DB_FILENAME),
+            home_p.join(crate::data_dir::THREADS_CACHE_FILENAME),
         ]
     }
 }

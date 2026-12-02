@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
+  checkAppPathsBoundary,
   checkStoreHandleBoundary,
   evaluateAgentsDocPointers,
   evaluateCrossFeatureImports,
@@ -306,6 +307,68 @@ runs:
     );
     expect(missingHits.length).toBe(1);
     expect(missingHits[0]?.message).toContain("specs/orphan.md");
+  });
+
+  it("bans set_current_dir everywhere and raw relative storage literals outside data_dir.rs and test modules", () => {
+    const fakeRepo = mkdtempSync(path.join(tmpdir(), "alolite-app-paths-"));
+    tempRepos.push(fakeRepo);
+    mkdirSync(path.join(fakeRepo, "crates/alolite-core/src/common"), { recursive: true });
+    mkdirSync(path.join(fakeRepo, "crates/alolite-core/src/core/engine"), { recursive: true });
+    mkdirSync(path.join(fakeRepo, "crates/alolite-core/src/storage"), { recursive: true });
+    mkdirSync(path.join(fakeRepo, "crates/alolite-core/src/protocol/session"), { recursive: true });
+    mkdirSync(path.join(fakeRepo, "crates/alolite-desktop/src"), { recursive: true });
+
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-core/src/common/data_dir.rs"),
+      [
+        'pub const SESSION_FILE: &str = "session.json";',
+        'pub fn bad() { let _ = std::env::set_current_dir("/tmp"); }',
+        "#[cfg(test)]",
+        "mod tests {",
+        '  fn ok_test() { let _ = std::env::set_current_dir("/tmp"); }',
+        "}",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-core/src/storage/thread_cache.rs"),
+      [
+        '// "session.json" in comment is ignored',
+        'let _ = std::fs::read_to_string("session.json");',
+        'let _ = std::fs::read_to_string("threads_cache.json");',
+        'let _ = std::fs::create_dir_all("accounts");',
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-core/src/protocol/session/transport.rs"),
+      [
+        'let _ = std::path::Path::new("dump");',
+        'let _ = std::fs::create_dir_all("stickers_cache");',
+        'let _ = std::fs::write("stickers_cache/k.png", b"");',
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-desktop/src/commands.rs"),
+      [
+        'let _ = std::fs::write("custom_stickers.json", "{}");',
+        'eprintln!("! nạp session.json thất bại");',
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-core/src/core/engine/tests.rs"),
+      'let _ = std::fs::read_to_string("zalo_history.db");\n',
+    );
+
+    const hits = checkAppPathsBoundary(fakeRepo);
+    expect(hits.map((h) => h.location)).toEqual([
+      "crates/alolite-core/src/common/data_dir.rs:2",
+      "crates/alolite-core/src/protocol/session/transport.rs:1",
+      "crates/alolite-core/src/protocol/session/transport.rs:2",
+      "crates/alolite-core/src/protocol/session/transport.rs:3",
+      "crates/alolite-core/src/storage/thread_cache.rs:2",
+      "crates/alolite-core/src/storage/thread_cache.rs:3",
+      "crates/alolite-core/src/storage/thread_cache.rs:4",
+      "crates/alolite-desktop/src/commands.rs:1",
+    ]);
   });
 
   it("passes cleanly on the live repository", () => {

@@ -858,7 +858,13 @@ mod tests {
 
     #[test]
     fn apply_login_config_captures_zpw_sek() {
-        let mut s = Session::new(false, false, false).unwrap();
+        let mut s = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         let cfg = LoginConfigWireData::from_value(&serde_json::json!({
             "dkey": "12345",
             "zpw_enk": "dGVzdF9lbmtfMzJfYnl0ZXNfbG9uZ19hZXNfa2V5IQ==",
@@ -874,7 +880,13 @@ mod tests {
 
     #[test]
     fn apply_login_config_clears_the_expired_marker() {
-        let mut s = Session::new(false, false, false).unwrap();
+        let mut s = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         s.mark_expired();
         assert!(s.is_expired_marked());
 
@@ -892,7 +904,13 @@ mod tests {
 
     #[test]
     fn apply_login_config_captures_nested_account_zpw_sek() {
-        let mut s = Session::new(false, false, false).unwrap();
+        let mut s = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         let cfg = LoginConfigWireData::from_value(&serde_json::json!({
             "dkey": "12345",
             "zpw_enk": "dGVzdF9lbmtfMzJfYnl0ZXNfbG9uZ19hZXNfa2V5IQ==",
@@ -1001,7 +1019,13 @@ mod tests {
             r#"{"error_code":0,"data":{"zpw_ws":["wss://ws9.example.test"]}}"#.into(),
         );
 
-        let mut s = Session::new(false, false, false).unwrap();
+        let mut s = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         s.domains.skip_builtin_candidates = true;
         s.domains.auth = bad_host;
         s.domains

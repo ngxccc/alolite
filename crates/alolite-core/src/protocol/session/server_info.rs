@@ -415,7 +415,13 @@ mod tests {
         let (bad_host, bad_h) = spawn_seq(vec![(404, "missing".into())]);
         let (good_host, good_h) = spawn_seq(vec![(200, enc_resp.clone()), (200, enc_resp)]);
 
-        let mut s = Session::new(false, false, false).unwrap();
+        let mut s = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         s.login = Some(super::super::LoginInfo::default());
         s.set_zpw_sek("sek-test".into());
         s.secret_key = Some(key);

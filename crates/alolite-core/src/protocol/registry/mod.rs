@@ -705,7 +705,13 @@ mod tests {
         assert_eq!(ws::cmd_name(540), Some("E2EE_SUBMIT_BUNDLE"));
         assert_eq!(ws::cmd_name(590), Some("SYNC_MESSAGE_REQUEST"));
 
-        let mut s = Session::new(false, false, false).unwrap();
+        let mut s = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         s.secret_key = Some(vec![0x42; 32]);
         let payload = serde_json::json!({"pc_name": "arch-t14s"});
         let q = sync::PULL_MOBILE_MSG
@@ -717,7 +723,13 @@ mod tests {
 
     #[test]
     fn session_candidates_resolve_for_every_registered_command_and_dynamic_service_map() {
-        let mut s = Session::new(false, false, false).unwrap();
+        let mut s = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         for &spec in COMMAND_REGISTRY {
             let cands = s.domains.candidates(spec.domain.service_key());
             assert!(

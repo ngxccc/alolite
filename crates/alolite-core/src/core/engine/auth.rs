@@ -70,7 +70,7 @@ impl CoreEngine {
         {
             let mut sl = self.session.lock().await;
             sl.mark_expired();
-            let _ = sl.save_to_file("session.json");
+            let _ = sl.save_to_file(self.paths.session_file());
             sl.logout();
         }
         // Do not mint a new QR automatically: login is a user action, and the desktop
@@ -147,7 +147,7 @@ impl CoreEngine {
                         Ok(confirmed) => {
                             let mut s = engine.session.lock().await;
                             confirmed.apply_to_session(&mut s, &q);
-                            let _ = s.save_to_file("session.json");
+                            let _ = s.save_to_file(engine.paths.session_file());
                             let _ = login::fetch_and_apply_login_info(&mut s).await;
                             let _ = s.sync_profile_me().await;
                             if let (Some(li), Some(url)) =
@@ -157,8 +157,8 @@ impl CoreEngine {
                                     li.avatar = url.to_string();
                                 }
                             }
-                            let _ = s.save_to_file("session.json");
-                            let _ = s.save_device_identity("device.json");
+                            let _ = s.save_to_file(engine.paths.session_file());
+                            let _ = s.save_device_identity(engine.paths.device_file());
                             let s_clone = s.clone();
                             drop(s);
 
@@ -227,8 +227,8 @@ impl CoreEngine {
             Ok(login::LoginPasswordOutcome::Success(_)) => {
                 let _ = login::fetch_and_apply_login_info(&mut s).await;
                 let _ = s.sync_profile_me().await;
-                let _ = s.save_to_file("session.json");
-                let _ = s.save_device_identity("device.json");
+                let _ = s.save_to_file(self.paths.session_file());
+                let _ = s.save_device_identity(self.paths.device_file());
                 let s_clone = s.clone();
                 drop(s);
                 self.finish_authenticated_bootstrap(s_clone).await;
@@ -291,7 +291,7 @@ impl CoreEngine {
             *ps = persisted_ps.unwrap_or_default();
         }
         self.set_session_verified(true);
-        let _ = save_current_account_snapshot(&uin);
+        let _ = save_current_account_snapshot(&self.paths, &uin);
         let name = s
             .login
             .as_ref()
@@ -354,7 +354,7 @@ impl CoreEngine {
             s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default()
         };
         if !cur_uin.is_empty() {
-            let _ = save_current_account_snapshot(&cur_uin);
+            let _ = save_current_account_snapshot(&self.paths, &cur_uin);
         }
         {
             let mut guard = self.current_qr_task.lock().await;
@@ -362,13 +362,13 @@ impl CoreEngine {
                 task.abort();
             }
         }
-        let _ = std::fs::remove_file("session.json");
-        let _ = std::fs::remove_file("threads_cache.json");
-        let _ = std::fs::remove_file("zalo_history.db");
+        let _ = std::fs::remove_file(self.paths.session_file());
+        let _ = std::fs::remove_file(self.paths.threads_cache_file());
+        let _ = std::fs::remove_file(self.paths.legacy_history_db());
         {
             let mut s = self.session.lock().await;
             s.logout();
-            let _ = s.save_device_identity("device.json");
+            let _ = s.save_device_identity(self.paths.device_file());
         }
         {
             let mut ps = self.poll_state.lock().await;
@@ -382,7 +382,7 @@ impl CoreEngine {
             let s = self.session.lock().await;
             s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default()
         };
-        if let Err(e) = switch_to_account(&cur_uin, target_uin) {
+        if let Err(e) = switch_to_account(&self.paths, &cur_uin, target_uin) {
             self.emit(CoreEvent::StatusUpdate(format!(
                 "Lỗi chuyển tài khoản: {e}"
             )));
@@ -390,7 +390,7 @@ impl CoreEngine {
         }
         let (loaded, uin, name, avatar) = {
             let mut s = self.session.lock().await;
-            if s.load_from_file("session.json").is_ok() {
+            if s.load_from_file(self.paths.session_file()).is_ok() {
                 let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
                 let name = s
                     .login
@@ -431,8 +431,8 @@ impl CoreEngine {
     pub async fn wipe_local_data(&self) {
         self.store.wipe_local_data().await;
         self.set_known_threads(Vec::new());
-        let _ = std::fs::remove_file("zalo_history.db");
-        let _ = std::fs::remove_file("threads_cache.json");
+        let _ = std::fs::remove_file(self.paths.legacy_history_db());
+        let _ = std::fs::remove_file(self.paths.threads_cache_file());
         self.emit(CoreEvent::LocalDataWiped);
     }
 
@@ -443,7 +443,7 @@ impl CoreEngine {
             s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default()
         };
         if !cur_uin.is_empty() {
-            let _ = save_current_account_snapshot(&cur_uin);
+            let _ = save_current_account_snapshot(&self.paths, &cur_uin);
         }
         self.logout().await;
         self.request_qr().await;
@@ -455,11 +455,11 @@ impl CoreEngine {
             let s = self.session.lock().await;
             s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default()
         };
-        svc_list_saved_accounts(&cur_uin)
+        svc_list_saved_accounts(&self.paths, &cur_uin)
     }
 
     /// Remove a saved non-active account snapshot from `accounts/`.
     pub fn delete_saved_account(&self, uin: &str) -> Result<(), String> {
-        svc_delete_saved_account(uin).map_err(|e| e.to_string())
+        svc_delete_saved_account(&self.paths, uin).map_err(|e| e.to_string())
     }
 }

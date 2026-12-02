@@ -678,7 +678,13 @@ mod tests {
             }
             requests
         });
-        let mut session = Session::new(false, false, false).unwrap();
+        let mut session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         session.login = Some(crate::session::LoginInfo::default());
         session.secret_key = Some(vec![7; 32]);
         session.domains.chat = host.clone();
@@ -827,7 +833,13 @@ mod tests {
         let (bad_group, bad_gh) = spawn(vec![(404, "missing".into())]);
         let (good_group, good_gh) = spawn(vec![(200, ok_enc.clone()), (200, ok_enc)]);
 
-        let mut s = Session::new(false, false, false).unwrap();
+        let mut s = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         s.login = Some(crate::session::LoginInfo::default());
         s.secret_key = Some(key);
         s.domains.skip_builtin_candidates = true;

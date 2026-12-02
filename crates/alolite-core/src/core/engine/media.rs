@@ -13,8 +13,8 @@ use crate::storage::jxl_to_jpg_url;
 
 impl CoreEngine {
     pub async fn fetch_sticker_image(&self, key: String, url: String) {
-        let cache_dir = Path::new("stickers_cache");
-        let _ = std::fs::create_dir_all(cache_dir);
+        let cache_dir = self.paths.stickers_cache_dir();
+        let _ = std::fs::create_dir_all(&cache_dir);
         let cache_path = cache_dir.join(format!("{key}.png"));
 
         let (bytes_opt, from_network) = if let Ok(disk_bytes) = std::fs::read(&cache_path) {

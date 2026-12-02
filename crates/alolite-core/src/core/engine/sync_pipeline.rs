@@ -776,7 +776,11 @@ mod tests {
     #[tokio::test]
     async fn poll_tick_persists_messages_unread_and_poll_cursor_when_batch_arrives_inv6() {
         let (db_str, db_path) = temp_db("inv6");
-        let store = StoreHandle::new(Some(db_str.clone()), "uin_test");
+        let store = StoreHandle::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            Some(db_str.clone()),
+            "uin_test",
+        );
         store
             .persist_threads(vec![Thread {
                 id: "peer_1".into(),
@@ -844,7 +848,11 @@ mod tests {
     #[tokio::test]
     async fn poll_tick_recovers_via_get_last_msgs_when_has_reset_is_true() {
         let (db_str, db_path) = temp_db("reset");
-        let store = StoreHandle::new(Some(db_str), "uin_reset");
+        let store = StoreHandle::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            Some(db_str),
+            "uin_reset",
+        );
         let poll_state = Mutex::new(PollState::default());
         let failures = AtomicU32::new(0);
         let paused = AtomicU64::new(0);
@@ -890,7 +898,11 @@ mod tests {
     #[tokio::test]
     async fn poll_tick_backs_off_when_transient_errors_repeat() {
         let (db_str, db_path) = temp_db("backoff");
-        let store = StoreHandle::new(Some(db_str), "uin_err");
+        let store = StoreHandle::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            Some(db_str),
+            "uin_err",
+        );
         let poll_state = Mutex::new(PollState::default());
         let failures = AtomicU32::new(0);
         let paused = AtomicU64::new(0);
@@ -981,7 +993,11 @@ mod tests {
     #[tokio::test]
     async fn poll_tick_resets_backoff_when_session_expires() {
         let (db_str, db_path) = temp_db("expired");
-        let store = StoreHandle::new(Some(db_str), "uin_exp");
+        let store = StoreHandle::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            Some(db_str),
+            "uin_exp",
+        );
         let poll_state = Mutex::new(PollState::default());
         let failures = AtomicU32::new(3);
         let paused = AtomicU64::new(50);
@@ -1013,7 +1029,11 @@ mod tests {
         use crate::protocol::socket::{WsEvent, WsQueueState};
 
         let (db_str, db_path) = temp_db("ws_inv6");
-        let store = StoreHandle::new(Some(db_str), "uin_ws");
+        let store = StoreHandle::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            Some(db_str),
+            "uin_ws",
+        );
         store
             .persist_threads(vec![Thread {
                 id: "peer_1".into(),
@@ -1091,7 +1111,11 @@ mod tests {
         use crate::protocol::messaging::unread::MuteSnapshot;
 
         let (db_str, db_path) = temp_db("refresh");
-        let store = StoreHandle::new(Some(db_str), "uin_refresh");
+        let store = StoreHandle::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            Some(db_str),
+            "uin_refresh",
+        );
         store
             .persist_threads(vec![Thread {
                 id: "peer_1".into(),
@@ -1218,7 +1242,11 @@ mod tests {
     #[tokio::test]
     async fn poll_batch_and_ws_ingest_reject_stale_epoch_via_run_epoch_guarded() {
         let (db_str, db_path) = temp_db("epoch_guard");
-        let store = StoreHandle::new(Some(db_str), "uin_a");
+        let store = StoreHandle::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            Some(db_str),
+            "uin_a",
+        );
         let stale_epoch = store.current_epoch();
         store.switch_account("uin_b");
 

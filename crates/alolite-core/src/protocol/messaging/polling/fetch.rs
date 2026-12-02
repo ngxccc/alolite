@@ -304,7 +304,13 @@ mod tests {
 
     #[tokio::test]
     async fn long_poll_skips_when_session_credentials_are_missing() {
-        let mut s = Session::new(false, false, false).unwrap();
+        let mut s = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         s.login = Some(LoginInfo::default());
         let mut state = PollState::default();
 
@@ -374,7 +380,13 @@ mod tests {
         let (bad_cloud, bad_clh) = spawn(vec![(404, "missing".into())]);
         let (good_cloud, good_clh) = spawn(vec![(200, cloud_enc)]);
 
-        let mut s = Session::new(false, false, false).unwrap();
+        let mut s = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         s.login = Some(LoginInfo::default());
         s.domains.skip_builtin_candidates = true;
         s.domains.convers_api = bad_conv;

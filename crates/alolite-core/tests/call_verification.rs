@@ -45,7 +45,13 @@ fn make_signal(cmd: u16, call_id: u32, caller_id: &str) -> CallSignalWireData {
 async fn concurrent_incoming_401_invites_enforce_single_call_invariant() {
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
-    let session = Session::new(false, false, false).unwrap();
+    let session = Session::new(
+        alolite_core::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     let engine = CoreEngine::with_call_timeouts(
         session,
         ":memory:",
@@ -98,7 +104,13 @@ async fn concurrent_incoming_401_invites_enforce_single_call_invariant() {
 async fn duplicate_401_delivery_deduplicates_without_resetting_ring_state() {
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
-    let session = Session::new(false, false, false).unwrap();
+    let session = Session::new(
+        alolite_core::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     let engine = CoreEngine::with_db_path(session, ":memory:", sink);
     let s_snap = engine.session_arc().lock().await.clone();
 
@@ -137,7 +149,13 @@ async fn duplicate_401_delivery_deduplicates_without_resetting_ring_state() {
 async fn start_call_while_call_active_is_rejected_by_inv7() {
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
-    let session = Session::new(false, false, false).unwrap();
+    let session = Session::new(
+        alolite_core::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     let engine = CoreEngine::with_db_path(session, ":memory:", sink);
     let s_snap = engine.session_arc().lock().await.clone();
 
@@ -165,7 +183,13 @@ async fn simultaneous_local_end_and_peer_409_teardown_is_idempotent() {
 
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
-    let session = Session::new(false, false, false).unwrap();
+    let session = Session::new(
+        alolite_core::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     let engine = CoreEngine::with_call_timeouts(
         session,
         &db_str,
@@ -225,7 +249,13 @@ async fn active_call_media_loop_never_blocks_session_mutex() {
 
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
-    let session = Session::new(false, false, false).unwrap();
+    let session = Session::new(
+        alolite_core::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     let engine = CoreEngine::with_call_timeouts(
         session,
         ":memory:",
@@ -315,7 +345,13 @@ async fn active_call_media_loop_never_blocks_session_mutex() {
 
 #[tokio::test]
 async fn headless_mode_ignores_incoming_401_and_rejects_answer() {
-    let session = Session::new(false, false, false).unwrap();
+    let session = Session::new(
+        alolite_core::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     let engine = CoreEngine::headless(session, ":memory:");
     let s_snap = engine.session_arc().lock().await.clone();
 
@@ -499,7 +535,13 @@ async fn media_loop_drops_malformed_udp_and_invalid_srtp_without_mutating_call_s
 
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
-    let session = Session::new(false, false, false).unwrap();
+    let session = Session::new(
+        alolite_core::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     let engine = CoreEngine::with_call_timeouts(
         session,
         ":memory:",
@@ -614,7 +656,13 @@ async fn malformed_json_signaling_and_extend_data_fail_safely_without_panic() {
     assert_eq!(bad_types.call_id_u32(), None);
     assert_eq!(bad_types.parsed_extend_data().srtp_mode, 1);
 
-    let session = Session::new(false, false, false).unwrap();
+    let session = Session::new(
+        alolite_core::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     let engine = CoreEngine::headless(session, ":memory:");
     let s_snap = engine.session_arc().lock().await.clone();
 
@@ -704,7 +752,13 @@ async fn call_lifecycle_logs_contain_zero_raw_srtp_keys_or_unredacted_ips() {
 
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
-    let session = Session::new(false, false, false).unwrap();
+    let session = Session::new(
+        alolite_core::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     let engine = CoreEngine::with_call_timeouts(
         session,
         ":memory:",

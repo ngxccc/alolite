@@ -144,6 +144,7 @@ pub struct CallMediaConfig {
     pub audio_mode: CallAudioMode,
     pub levels: CallAudioLevelState,
     pub srtp_drop_count: Arc<AtomicU64>,
+    pub dump_dir: std::path::PathBuf,
 }
 
 /// Handle to an active pre-call microphone test worker thread.
@@ -329,6 +330,7 @@ impl CallMediaEngine {
             audio_mode,
             levels,
             srtp_drop_count,
+            dump_dir,
         } = config;
 
         let relay_addr: Option<SocketAddr> = if relays.is_empty() {
@@ -466,13 +468,16 @@ impl CallMediaEngine {
                 live_spk_gain_pct: Arc::clone(&levels.live_spk_gain_pct),
                 tx_up: tx_pcm_up,
                 neteq: Arc::clone(&neteq),
+                dump_dir: dump_dir.clone(),
             })
         } else {
+            let _ = &dump_dir;
             drop(tx_pcm_up);
             Vec::new()
         };
         #[cfg(not(alolite_call_native))]
         let spawned_threads: Vec<std::thread::JoinHandle<()>> = {
+            let _ = &dump_dir;
             let _ = audio_mode;
             drop(tx_pcm_up);
             Vec::new()
@@ -1030,6 +1035,7 @@ struct AudioThreadsConfig {
     live_spk_gain_pct: Arc<AtomicU8>,
     tx_up: mpsc::Sender<[i16; FRAME_SAMPLES]>,
     neteq: Arc<StdMutex<NetEq<Box<dyn OpusDecoderBackend>>>>,
+    dump_dir: std::path::PathBuf,
 }
 
 #[cfg(alolite_call_native)]
@@ -1061,9 +1067,9 @@ fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread::JoinHandl
         live_spk_gain_pct,
         tx_up,
         neteq,
+        dump_dir,
     } = config;
 
-    let dump_dir = std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir());
     let (cap_wav_tx, pb_wav_tx, wav_handle) = match wav_dump::start_from_env(call_id, &dump_dir) {
         Some((c, p, h)) => (Some(c), Some(p), Some(h)),
         None => (None, None, None),
@@ -1489,6 +1495,7 @@ mod tests {
             audio_mode: CallAudioMode::Null,
             levels: CallAudioLevelState::default(),
             srtp_drop_count: Arc::new(AtomicU64::new(0)),
+            dump_dir: std::env::temp_dir(),
         };
 
         CallMediaEngine::run(config, transport, cmd_rx, ev_tx, stop).await;
@@ -1557,6 +1564,7 @@ mod tests {
             audio_mode: CallAudioMode::Null,
             levels: CallAudioLevelState::default(),
             srtp_drop_count: Arc::new(AtomicU64::new(0)),
+            dump_dir: std::env::temp_dir(),
         };
 
         let run_task = tokio::spawn(async move {

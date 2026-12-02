@@ -36,7 +36,13 @@ async fn core_engine_runs_ui_free_and_queries_sqlite_store() {
             .unwrap();
     }
 
-    let session = Session::new(false, false, false).unwrap();
+    let session = Session::new(
+        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     let engine = CoreEngine::headless(session, &db_path);
 
     let st = engine.status().await;
@@ -67,7 +73,13 @@ async fn sync_phone_messages_emits_finished_error_when_already_running() {
 
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
-    let session = Session::new(false, false, false).unwrap();
+    let session = Session::new(
+        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     let engine = CoreEngine::with_db_path(session, ":memory:", sink);
 
     engine
@@ -122,7 +134,13 @@ async fn handle_ws_event_routes_through_pipeline_for_inv6_unreads_and_known_thre
 
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
-    let mut session = Session::new(false, false, false).unwrap();
+    let mut session = Session::new(
+        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     session.login = Some(LoginInfo {
         uin: "uin_ws_engine".into(),
         display_name: "Tester".into(),
@@ -190,7 +208,13 @@ async fn handle_ws_event_routes_through_pipeline_for_inv6_unreads_and_known_thre
 async fn bootstrap_snapshot_syncs_pin_mute_hide_from_engine_settings() {
     use crate::protocol::messaging::Thread;
 
-    let session = Session::new(false, false, false).unwrap();
+    let session = Session::new(
+        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
     let engine = CoreEngine::headless(session, ":memory:");
 
     let mut settings = engine.settings();

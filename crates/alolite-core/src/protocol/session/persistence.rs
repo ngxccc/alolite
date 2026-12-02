@@ -3,6 +3,7 @@
 //! Uses `write_private_atomic` (`0600`) so secrets never touch world-readable files and
 //! preserves `imei` + `known_uids` across logouts to avoid "unknown device" warnings.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -130,7 +131,7 @@ impl Session {
     ///
     /// # Errors
     /// Returns an error if serialization or atomic file writing fails.
-    pub fn save_device_identity(&self, path: &str) -> Result<()> {
+    pub fn save_device_identity(&self, path: impl AsRef<Path>) -> Result<()> {
         let mut known = self.known_uids.clone();
         if let Some(cur) = self
             .login
@@ -148,13 +149,14 @@ impl Session {
             known_uids: known,
         };
         let text = serde_json::to_string_pretty(&ident)?;
-        crate::data_dir::write_private_atomic(std::path::Path::new(path), text.as_bytes())?;
+        crate::data_dir::write_private_atomic(path.as_ref(), text.as_bytes())?;
         Ok(())
     }
 
     /// Load stable `imei` and `known_uids` from `path` if present, or initialize `path` with the
     /// current device identity so restarts and logouts do not mint a new "unknown device" IMEI.
-    pub fn load_or_init_device_identity(&mut self, path: &str) {
+    pub fn load_or_init_device_identity(&mut self, path: impl AsRef<Path>) {
+        let path = path.as_ref();
         if let Ok(text) = std::fs::read_to_string(path) {
             if let Ok(ident) = serde_json::from_str::<DeviceIdentity>(&text) {
                 if ident.imei.len() == 69 {
@@ -190,7 +192,7 @@ impl Session {
     ///
     /// # Errors
     /// Returns an error if serialization or atomic disk persistence fails.
-    pub fn save_to_file(&self, path: &str) -> Result<()> {
+    pub fn save_to_file(&self, path: impl AsRef<Path>) -> Result<()> {
         use base64::Engine;
         let saved = SavedSession {
             imei: self.imei.clone(),
@@ -230,7 +232,7 @@ impl Session {
             },
         };
         let text = serde_json::to_string_pretty(&saved)?;
-        crate::data_dir::write_private_atomic(std::path::Path::new(path), text.as_bytes())?;
+        crate::data_dir::write_private_atomic(path.as_ref(), text.as_bytes())?;
         Ok(())
     }
 
@@ -238,9 +240,9 @@ impl Session {
     ///
     /// # Errors
     /// Returns an error if the file is unreadable, malformed JSON, or lacks `zpw_sek`.
-    pub fn load_from_file(&mut self, path: &str) -> Result<()> {
+    pub fn load_from_file(&mut self, path: impl AsRef<Path>) -> Result<()> {
         use base64::Engine;
-        let text = std::fs::read_to_string(path)?;
+        let text = std::fs::read_to_string(path.as_ref())?;
         let saved: SavedSession = serde_json::from_str(&text)?;
 
         self.imei = if saved.imei.len() == 69 {
@@ -330,7 +332,13 @@ mod tests {
         ));
         std::fs::create_dir(&root).unwrap();
         let path = root.join("session.json");
-        let mut source = Session::new(false, false, false).unwrap();
+        let mut source = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         source.computer_name = "fixture-device".into();
         source.secret_key = Some(vec![7; 32]);
         source.session_key = Some("fixture-session-key".into());
@@ -340,7 +348,13 @@ mod tests {
         let saved: SavedSession = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(saved.computer_name, "fixture-device");
         assert_eq!(saved.session_key.as_deref(), Some("fixture-session-key"));
-        let mut restored = Session::new(false, false, false).unwrap();
+        let mut restored = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         restored.load_from_file(path.to_str().unwrap()).unwrap();
         assert_eq!(restored.computer_name, source.computer_name);
         assert_eq!(restored.secret_key, source.secret_key);
@@ -378,7 +392,13 @@ mod tests {
         let path = std::env::temp_dir().join(format!("alolite-legacy-{}.json", std::process::id()));
         std::fs::write(&path, fixture.to_string()).unwrap();
 
-        let mut s = Session::new(false, false, false).unwrap();
+        let mut s = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         let loaded = s.load_from_file(path.to_str().unwrap());
         let _ = std::fs::remove_file(&path);
         loaded.unwrap();
@@ -417,7 +437,13 @@ mod tests {
         let dev_file = root.join("device.json");
         let dev_str = dev_file.to_str().unwrap();
 
-        let mut s1 = Session::new(false, false, false).unwrap();
+        let mut s1 = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         s1.load_or_init_device_identity(dev_str);
         let stable_imei = s1.imei.clone();
         s1.login = Some(LoginInfo {
@@ -429,7 +455,13 @@ mod tests {
         assert_eq!(s1.logged_uids_csv(), "46784157848677799");
         s1.save_device_identity(dev_str).unwrap();
 
-        let mut s2 = Session::new(false, false, false).unwrap();
+        let mut s2 = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         assert_ne!(s2.imei, stable_imei);
         s2.load_or_init_device_identity(dev_str);
         assert_eq!(s2.imei, stable_imei);

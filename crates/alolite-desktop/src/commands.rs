@@ -69,9 +69,10 @@ pub async fn auto_detect_import_history(
 }
 
 #[tauri::command]
-pub fn export_custom_stickers_tpl() -> Result<String, String> {
-    alolite_core::core::stickers::export_custom_stickers_template("custom_stickers.json")
-        .map(|_| "custom_stickers.json".to_string())
+pub fn export_custom_stickers_tpl(state: State<'_, AppCoreState>) -> Result<String, String> {
+    let dest = state.engine.paths().custom_stickers_file();
+    alolite_core::core::stickers::export_custom_stickers_template(&dest)
+        .map(|_| dest.display().to_string())
         .map_err(|e| e.to_string())
 }
 

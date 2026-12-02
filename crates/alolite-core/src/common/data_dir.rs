@@ -6,6 +6,146 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 
+/// Canonical filename for the legacy unscoped SQLite history database.
+pub const LEGACY_HISTORY_DB_FILENAME: &str = "zalo_history.db";
+/// Canonical filename for the fast-first-paint JSON thread snapshot cache.
+pub const THREADS_CACHE_FILENAME: &str = "threads_cache.json";
+
+/// Immutable application storage paths resolved once per engine/session instance.
+///
+/// Eliminates process-global `cwd` coupling so concurrent engines, tests, and CLI/desktop
+/// hosts never interfere with one another.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppPaths {
+    data_dir: PathBuf,
+}
+
+impl AppPaths {
+    /// Construct an immutable [`AppPaths`] rooted at `data_dir`.
+    #[must_use]
+    pub fn new(data_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            data_dir: data_dir.into(),
+        }
+    }
+
+    /// Root writable storage directory.
+    #[must_use]
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
+    /// Active persisted credentials file (`session.json`).
+    #[must_use]
+    pub fn session_file(&self) -> PathBuf {
+        self.data_dir.join("session.json")
+    }
+
+    /// Persistent device identity file (`device.json`).
+    #[must_use]
+    pub fn device_file(&self) -> PathBuf {
+        self.data_dir.join("device.json")
+    }
+
+    /// Persistent application settings file (`app_settings.json`).
+    #[must_use]
+    pub fn settings_file(&self) -> PathBuf {
+        self.data_dir.join("app_settings.json")
+    }
+
+    /// Persistent auto-reply rules file (`autoreply_rules.json`).
+    #[must_use]
+    pub fn autoreply_file(&self) -> PathBuf {
+        self.data_dir.join("autoreply_rules.json")
+    }
+
+    /// User-defined custom sticker packs file (`custom_stickers.json`).
+    #[must_use]
+    pub fn custom_stickers_file(&self) -> PathBuf {
+        self.data_dir.join("custom_stickers.json")
+    }
+
+    /// Fast-first-paint JSON thread cache file (`threads_cache.json`).
+    #[must_use]
+    pub fn threads_cache_file(&self) -> PathBuf {
+        self.data_dir.join(THREADS_CACHE_FILENAME)
+    }
+
+    /// Legacy unscoped SQLite history database (`zalo_history.db`).
+    #[must_use]
+    pub fn legacy_history_db(&self) -> PathBuf {
+        self.data_dir.join(LEGACY_HISTORY_DB_FILENAME)
+    }
+
+    /// Per-account isolation directory (`accounts/`).
+    #[must_use]
+    pub fn accounts_dir(&self) -> PathBuf {
+        self.data_dir.join("accounts")
+    }
+
+    /// Saved account session snapshot (`accounts/<uin>.json`).
+    #[must_use]
+    pub fn account_session_file(&self, uin: &str) -> PathBuf {
+        self.accounts_dir().join(format!("{uin}.json"))
+    }
+
+    /// Scoped fast-first-paint JSON thread cache (`accounts/<uin>_threads.json`).
+    #[must_use]
+    pub fn account_threads_cache_file(&self, uin: &str) -> PathBuf {
+        self.accounts_dir().join(format!("{uin}_threads.json"))
+    }
+
+    /// Scoped SQLite history database (`accounts/<uin>_history.db`), or legacy DB when `uin` is empty.
+    #[must_use]
+    pub fn account_history_db(&self, uin: &str) -> PathBuf {
+        if uin.is_empty() {
+            self.legacy_history_db()
+        } else {
+            self.accounts_dir().join(format!("{uin}_history.db"))
+        }
+    }
+
+    /// Sticker and attachment thumbnail cache directory (`stickers_cache/`).
+    #[must_use]
+    pub fn stickers_cache_dir(&self) -> PathBuf {
+        self.data_dir.join("stickers_cache")
+    }
+
+    /// HTTP exchange dump directory (`dump/`).
+    #[must_use]
+    pub fn dump_dir(&self) -> PathBuf {
+        self.data_dir.join("dump")
+    }
+
+    /// Fallback QR login PNG output (`qr.png`).
+    #[must_use]
+    pub fn qr_image_file(&self) -> PathBuf {
+        self.data_dir.join("qr.png")
+    }
+
+    /// Panic crash log file (`crash.log`).
+    #[must_use]
+    pub fn crash_log_file(&self) -> PathBuf {
+        self.data_dir.join("crash.log")
+    }
+
+    /// Persistent call debug log file (`call-debug.log`).
+    #[must_use]
+    pub fn call_debug_log_file(&self) -> PathBuf {
+        self.data_dir.join("call-debug.log")
+    }
+
+    /// Transient Sync V2 scratch files cleaned up after SQLite ingestion.
+    #[must_use]
+    pub fn sync_v2_temp_files(&self) -> [PathBuf; 3] {
+        [
+            self.data_dir.join("sync_v2_message.bin"),
+            self.data_dir.join("sync_v2_session.bin"),
+            self.data_dir.join("sync_v2_keys.json"),
+        ]
+    }
+}
+
 /// Target operating system used for deterministic storage path resolution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetPlatform {
@@ -200,9 +340,11 @@ pub fn prepare(path: &Path, private: bool) -> Result<()> {
 
 /// Select storage once before workers or persistent state are opened.
 ///
+/// Never mutates process-global `cwd`; callers pass the returned [`AppPaths`] explicitly.
+///
 /// # Errors
 /// Returns an error when process paths or writable storage cannot be selected.
-pub fn initialize(args: &[String]) -> Result<PathBuf> {
+pub fn initialize(args: &[String]) -> Result<AppPaths> {
     let cwd = std::env::current_dir().context("Không xác định được thư mục làm việc")?;
     let executable =
         std::env::current_exe().context("Không xác định được đường dẫn chương trình")?;
@@ -228,10 +370,7 @@ pub fn initialize(args: &[String]) -> Result<PathBuf> {
     };
     let (path, private) = resolve(args, &env)?;
     prepare(&path, private)?;
-    // Legacy storage callers use relative paths; switch once before creating workers.
-    std::env::set_current_dir(&path)
-        .with_context(|| format!("Không chọn được thư mục dữ liệu {}", path.display()))?;
-    Ok(path)
+    Ok(AppPaths::new(path))
 }
 
 fn create_private_file(parent: &Path, prefix: &str) -> std::io::Result<(PathBuf, std::fs::File)> {

@@ -22,7 +22,11 @@ pub struct ImportReport {
 
 /// Import / migrate message history from an existing SQLite database (`.db`/`.sqlite`),
 /// a JSON backup (`threads_cache.json` or export JSON), or a directory containing them (#9).
-pub fn import_history_from_path(src: &std::path::Path, dst_db_path: &str) -> Result<ImportReport> {
+pub fn import_history_from_path(
+    src: &std::path::Path,
+    dst_db_path: impl AsRef<std::path::Path>,
+) -> Result<ImportReport> {
+    let dst_db_path = dst_db_path.as_ref();
     if !src.exists() {
         anyhow::bail!("Đường dẫn nguồn không tồn tại: {}", src.display());
     }
@@ -32,9 +36,9 @@ pub fn import_history_from_path(src: &std::path::Path, dst_db_path: &str) -> Res
     let mut files_to_import = Vec::new();
     if src.is_dir() {
         for candidate in [
-            "zalo_history.db",
+            crate::data_dir::LEGACY_HISTORY_DB_FILENAME,
             "ctdozlite_history.db",
-            "threads_cache.json",
+            crate::data_dir::THREADS_CACHE_FILENAME,
             "export.json",
         ] {
             let p = src.join(candidate);

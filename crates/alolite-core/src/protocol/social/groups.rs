@@ -943,7 +943,13 @@ mod tests {
         let (bad_prof, bad_ph) = spawn(vec![(404, "missing".into())]);
         let (good_prof, good_ph) = spawn(vec![(200, members_enc)]);
 
-        let mut s = Session::new(false, false, false).unwrap();
+        let mut s = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+            false,
+        )
+        .unwrap();
         s.login = Some(crate::session::LoginInfo::default());
         s.secret_key = Some(key);
         s.domains.skip_builtin_candidates = true;
