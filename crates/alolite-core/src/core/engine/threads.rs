@@ -107,7 +107,15 @@ impl CoreEngine {
             return;
         }
         match s.session_status().await {
-            SessionStatus::Valid => self.set_session_verified(true),
+            SessionStatus::Valid => {
+                let uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or_default();
+                if self.poll_state.lock().await.last_action_id == "1" {
+                    if let Some(saved_ps) = self.store.load_poll_state_for(uin).await {
+                        *self.poll_state.lock().await = saved_ps;
+                    }
+                }
+                self.set_session_verified(true);
+            }
             SessionStatus::Expired => {
                 self.set_session_verified(false);
                 self.handle_expired_session(
@@ -325,7 +333,13 @@ impl CoreEngine {
         self.sync_state.cloud_running.store(false, Ordering::SeqCst);
     }
 
-    pub async fn load_group_history(&self, group_id: String, is_group: bool, have: usize) {
+    pub async fn load_group_history(
+        &self,
+        group_id: String,
+        is_group: bool,
+        have: usize,
+        fetch_older_cloud: bool,
+    ) {
         let s = self.session.lock().await.clone();
         if s.login.is_none() {
             return;
@@ -349,7 +363,7 @@ impl CoreEngine {
             return;
         };
 
-        if !is_group && !is_send2me {
+        if !is_group && !is_send2me && (fetch_older_cloud || t.messages.is_empty()) {
             let mut one_list = vec![t.clone()];
             if let Ok(batch) = get_last_msgs(&s, std::slice::from_ref(&group_id)).await {
                 batch.merge_into(&mut one_list);
@@ -369,41 +383,45 @@ impl CoreEngine {
             }
         }
         if is_group || is_send2me {
-            if let Ok(cm_page) = get_cloud_messages(&s, &group_id, "0", false, 50).await {
-                cm_page.merge_into_thread(&mut t);
+            if fetch_older_cloud || t.messages.is_empty() {
+                if let Ok(cm_page) = get_cloud_messages(&s, &group_id, "0", false, 50).await {
+                    cm_page.merge_into_thread(&mut t);
+                }
             }
-            let mut cursor_id = t
-                .messages
-                .first()
-                .map(|m| m.id.as_str())
-                .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()))
-                .unwrap_or_default()
-                .to_string();
-            if !cursor_id.is_empty() && cursor_id != "0" {
-                for page in 1..=5 {
-                    let prev_len = t.messages.len();
-                    let Ok(cm_old) = get_cloud_messages(&s, &group_id, &cursor_id, true, 50).await
-                    else {
-                        break;
-                    };
-                    cm_old.merge_into_thread(&mut t);
-                    let new_len = t.messages.len();
-                    self.emit(CoreEvent::StatusUpdate(format!(
-                        "⏳ Đang đồng bộ lịch sử cũ (trang {page}/5 — {new_len} tin nhắn)…"
-                    )));
-                    let next_cursor = cm_old.last_msg_id.or_else(|| {
-                        t.messages
-                            .first()
-                            .map(|m| m.id.clone())
-                            .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()))
-                    });
-                    let Some(nc) = next_cursor else {
-                        break;
-                    };
-                    if !cm_old.has_more || nc == cursor_id || new_len == prev_len {
-                        break;
+            if fetch_older_cloud {
+                let mut cursor_id = t
+                    .messages
+                    .first()
+                    .map(|m| m.id.as_str())
+                    .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()))
+                    .unwrap_or_default()
+                    .to_string();
+                if !cursor_id.is_empty() && cursor_id != "0" {
+                    for page in 1..=5 {
+                        let prev_len = t.messages.len();
+                        let Ok(cm_old) =
+                            get_cloud_messages(&s, &group_id, &cursor_id, true, 50).await
+                        else {
+                            break;
+                        };
+                        cm_old.merge_into_thread(&mut t);
+                        let new_len = t.messages.len();
+                        self.emit(CoreEvent::StatusUpdate(format!(
+                            "⏳ Đang đồng bộ lịch sử cũ (trang {page}/5 — {new_len} tin nhắn)…"
+                        )));
+                        let next_cursor = cm_old.last_msg_id.or_else(|| {
+                            t.messages.first().map(|m| m.id.clone()).filter(|id| {
+                                !id.is_empty() && id.chars().all(|c| c.is_ascii_digit())
+                            })
+                        });
+                        let Some(nc) = next_cursor else {
+                            break;
+                        };
+                        if !cm_old.has_more || nc == cursor_id || new_len == prev_len {
+                            break;
+                        }
+                        cursor_id = nc;
                     }
-                    cursor_id = nc;
                 }
             }
         }
@@ -440,13 +458,15 @@ impl CoreEngine {
             self.store.persist_single_thread_for(uin, t.clone()).await;
             self.emit(CoreEvent::ThreadsUpdated(vec![t]));
         }
-        if cnt <= have {
-            self.emit(CoreEvent::HistoryReachedStart(group_id));
-        } else {
-            self.emit(CoreEvent::StatusUpdate(format!(
-                "Đã tải thêm {} tin nhắn cũ ({cnt} tin trong hội thoại)",
-                cnt.saturating_sub(have)
-            )));
+        if fetch_older_cloud {
+            if cnt <= have {
+                self.emit(CoreEvent::HistoryReachedStart(group_id));
+            } else {
+                self.emit(CoreEvent::StatusUpdate(format!(
+                    "Đã tải thêm {} tin nhắn cũ ({cnt} tin trong hội thoại)",
+                    cnt.saturating_sub(have)
+                )));
+            }
         }
     }
 

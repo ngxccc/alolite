@@ -60,6 +60,10 @@ impl QueueStatusEntryWireData {
 }
 
 /// State machine for Zalo's native HTTP long-polling message receiver (`getChatFromPolling`).
+///
+/// `[O]` 2026-12-02 live `lp_chat` `queueStatus` keys observed: `1`, `2`, `3`, `7`, `8`, `15`, `16`
+/// (where `16` carries `groupMsgs` with 13-digit `msgId` cursors). All numeric queues are tracked
+/// so group queues advance monotonically instead of replaying from `"1"` on every tick.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PollState {
     pub last_action_id: String,
@@ -108,11 +112,22 @@ impl PollState {
             if reset_id != "0" && reset_id.parse::<u128>().unwrap_or(0) > 0 {
                 self.last_action_id = reset_id.clone();
                 self.last_action_id_other = "1".into();
-                for q in self.queues.values_mut() {
-                    q.last_id = reset_id.clone();
-                    q.ids.clear();
+                for (qid, q) in self.queues.iter_mut() {
+                    if matches!(qid.as_str(), "1" | "2" | "3" | "7" | "8")
+                        || q.last_id == "1"
+                        || q.last_id.len() == reset_id.len()
+                    {
+                        q.last_id = reset_id.clone();
+                        q.ids.clear();
+                    }
                 }
-                return;
+                if data_node
+                    .get("queueStatus")
+                    .and_then(Value::as_object)
+                    .is_none()
+                {
+                    return;
+                }
             }
         }
         if let Some(lai) = pick_str(data_node, &["lastActionId"]) {
@@ -127,9 +142,16 @@ impl PollState {
         }
         if let Some(qs) = data_node.get("queueStatus").and_then(Value::as_object) {
             for (qid, qval) in qs {
-                let Some(entry) = self.queues.get_mut(qid) else {
+                if qid.is_empty() || !qid.bytes().all(|b| b.is_ascii_digit()) {
                     continue;
-                };
+                }
+                let entry = self
+                    .queues
+                    .entry(qid.clone())
+                    .or_insert_with(|| QueueCursor {
+                        last_id: "1".into(),
+                        ids: Vec::new(),
+                    });
                 let wire = QueueStatusEntryWireData::from_value(qval);
                 if let Some(lid) = wire.last_id() {
                     if lid != "0" {
@@ -164,27 +186,88 @@ impl PollState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine;
     use serde_json::json;
 
     #[test]
-    fn poll_state_encode_and_update_ignores_socket_only_queues() {
+    fn poll_state_tracks_all_numeric_queue_status_keys_including_group_queue_16() {
         let mut ps = PollState::default();
-        let encoded = ps.encode_params();
-        assert!(encoded.starts_with("1,1,"));
-        assert!(encoded.ends_with("%2C1"));
+        let encoded_initial = ps.encode_params();
+        assert!(encoded_initial.starts_with("1,1,"));
+        assert!(encoded_initial.ends_with("%2C1"));
 
+        let ids_16: Vec<String> = (8_506_866_295_160_u64..=8_506_866_295_171_u64)
+            .map(|n| n.to_string())
+            .collect();
         let resp = json!({
             "data": {
-                "lastActionId": "8399086511016",
-                "lastActionIdOther": "8399036593265",
+                "lastActionId": "14762162497970",
+                "lastActionIdOther": "14762162497970",
                 "queueStatus": {
-                    "1": { "lastId": "8399086511016", "ids": ["8399086511016"] },
-                    "15": { "lastId": "8399036593265", "ids": ["8399036593265"] }
+                    "1": { "lastId": "14762161929277", "ids": ["14762161929277"] },
+                    "2": { "lastId": "1", "ids": [] },
+                    "3": { "lastId": "1", "ids": [] },
+                    "7": { "lastId": "14762162497970", "ids": [] },
+                    "8": { "lastId": "14762162497970", "ids": [] },
+                    "15": { "lastId": "1", "ids": [] },
+                    "16": { "lastId": "8506866295171", "ids": ids_16 },
+                    "ignored_non_numeric": { "lastId": "999", "ids": ["999"] }
                 }
             }
         });
         ps.update_from_response(&resp);
-        assert_eq!(ps.last_action_id, "8399086511016");
-        assert!(!ps.queues.contains_key("15"));
+
+        assert_eq!(ps.last_action_id, "14762162497970");
+        assert_eq!(ps.queues.get("7").unwrap().last_id, "14762162497970");
+        assert_eq!(ps.queues.get("8").unwrap().last_id, "14762162497970");
+        assert!(ps.queues.contains_key("15"));
+        let q16 = ps.queues.get("16").unwrap();
+        assert_eq!(q16.last_id, "8506866295171");
+        assert_eq!(q16.ids.len(), 10);
+        assert_eq!(q16.ids.first().map(String::as_str), Some("8506866295162"));
+        assert_eq!(q16.ids.last().map(String::as_str), Some("8506866295171"));
+        assert!(!ps.queues.contains_key("ignored_non_numeric"));
+
+        let encoded = ps.encode_params();
+        let b64_enc = encoded
+            .split(',')
+            .nth(2)
+            .unwrap()
+            .strip_suffix("%2C1")
+            .unwrap();
+        let b64 = b64_enc
+            .replace("%2B", "+")
+            .replace("%2F", "/")
+            .replace("%3D", "=");
+        let decoded = String::from_utf8(
+            base64::engine::general_purpose::STANDARD
+                .decode(b64)
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(decoded.contains("\"16\""));
+        assert!(decoded.contains("8506866295171"));
+    }
+
+    #[test]
+    fn poll_state_reset_preserves_msg_id_queue_cursor() {
+        let mut ps = PollState::default();
+        ps.queues.insert(
+            "16".to_string(),
+            QueueCursor {
+                last_id: "8506866295171".into(),
+                ids: vec!["8506866295171".into()],
+            },
+        );
+        let resp = json!({
+            "data": {
+                "resetLastActionId": "14762162497970"
+            }
+        });
+        ps.update_from_response(&resp);
+
+        assert_eq!(ps.last_action_id, "14762162497970");
+        assert_eq!(ps.queues.get("1").unwrap().last_id, "14762162497970");
+        assert_eq!(ps.queues.get("16").unwrap().last_id, "8506866295171");
     }
 }

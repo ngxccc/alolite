@@ -769,6 +769,7 @@ pub enum CoreCommand {
         group_id: String,
         is_group: bool,
         have: usize,
+        fetch_older_cloud: bool,
     },
     SyncHistory {
         threads: Vec<(String, String, bool)>,

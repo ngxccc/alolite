@@ -187,4 +187,103 @@ describe("threads domain utils", () => {
     expect(merged.unread.mention_ids).toEqual([]);
     expect(merged.unread.muted_until).toBeNull();
   });
+
+  it("keeps newest photo preview, time, and outgoing presentation when an older batch arrives", () => {
+    const existing: Thread = {
+      ...thread("grp-1", 1796139231165),
+      is_group: true,
+      preview: "[Hình ảnh]",
+      time: "22:33",
+      messages: [
+        {
+          id: "8551018856434",
+          sender: "Tôi",
+          text: "[Hình ảnh]",
+          time: "22:33",
+          is_outgoing: true,
+          ts: 1796139231165,
+          link_src: "Hình ảnh Zalo",
+        },
+      ],
+      presentation: {
+        ...thread("grp-1", 1796139231165).presentation,
+        last_message_id: "8551018856434",
+        last_sender: "Tôi",
+        last_outgoing: true,
+      },
+    };
+
+    const olderBatch: Thread = {
+      ...thread("grp-1", 0),
+      is_group: true,
+      preview: "@User tin cu",
+      time: "23:24",
+      messages: [
+        {
+          id: "8504410877945",
+          sender: "User",
+          text: "@User tin cu",
+          time: "23:24",
+          is_outgoing: false,
+          ts: 1795019063228,
+        },
+      ],
+    };
+
+    const merged = mergeThreadInto(existing, olderBatch);
+    expect(merged.preview).toBe("[Hình ảnh]");
+    expect(merged.time).toBe("22:33");
+    expect(merged.presentation.last_outgoing).toBe(true);
+    expect(merged.presentation.last_message_ts).toBe(1796139231165);
+    expect(merged.messages.at(-1)?.id).toBe("8551018856434");
+  });
+
+  it("updates preview, time, and presentation when a newer message arrives", () => {
+    const existing: Thread = {
+      ...thread("grp-1", 1796139231165),
+      is_group: true,
+      preview: "[Hình ảnh]",
+      time: "22:33",
+      messages: [
+        {
+          id: "8551018856434",
+          sender: "Tôi",
+          text: "[Hình ảnh]",
+          time: "22:33",
+          is_outgoing: true,
+          ts: 1796139231165,
+        },
+      ],
+      presentation: {
+        ...thread("grp-1", 1796139231165).presentation,
+        last_message_id: "8551018856434",
+        last_sender: "Tôi",
+        last_outgoing: true,
+      },
+    };
+
+    const newerBatch: Thread = {
+      ...thread("grp-1", 0),
+      is_group: true,
+      preview: "Tin moi nhat",
+      time: "22:35",
+      messages: [
+        {
+          id: "8551029999999",
+          sender: "Alice",
+          text: "Tin moi nhat",
+          time: "22:35",
+          is_outgoing: false,
+          ts: 1796139351000,
+        },
+      ],
+    };
+
+    const merged = mergeThreadInto(existing, newerBatch);
+    expect(merged.preview).toBe("Tin moi nhat");
+    expect(merged.time).toBe("22:35");
+    expect(merged.presentation.last_message_ts).toBe(1796139351000);
+    expect(merged.presentation.last_sender).toBe("Alice");
+    expect(merged.presentation.last_outgoing).toBe(false);
+  });
 });

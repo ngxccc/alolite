@@ -217,6 +217,7 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	group_id: string,
 	is_group: boolean,
 	have: number,
+	fetch_older_cloud: boolean,
 } } | { type: "SyncHistory"; payload: {
 	threads: ([string, string, boolean])[],
 } } | { type: "CancelCloudSync" } | { type: "SyncPhoneMessages"; payload: {

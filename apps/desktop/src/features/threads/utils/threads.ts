@@ -187,20 +187,59 @@ export function mergeThreadInto(existing: Thread, incoming: Thread): Thread {
   const merged = Array.from(seen.values()).sort(
     (a, b) => normalizeTsMs(a.ts) - normalizeTsMs(b.ts),
   );
+  const newest = merged.at(-1);
+  const newestTs = newest ? normalizeTsMs(newest.ts) : 0;
+  const existingPresTs = normalizeTsMs(existing.presentation.last_message_ts);
+  const incomingPresTs = normalizeTsMs(incoming.presentation.last_message_ts);
+  const useNewestMsg = Boolean(newest && newestTs >= Math.max(existingPresTs, incomingPresTs));
+  const incomingPresNewer = incomingPresTs > existingPresTs;
+
+  const nextPreview = newest?.text
+    ? newest.text.replace(/\n/g, " ")
+    : incomingPresNewer && incoming.preview
+      ? incoming.preview
+      : existing.preview || incoming.preview;
+  const nextTime =
+    newest?.time ||
+    (incomingPresNewer && incoming.time ? incoming.time : existing.time || incoming.time);
+
   return {
     ...existing,
     name: incoming.name || existing.name,
     avatar: incoming.avatar ?? existing.avatar,
     is_group: existing.is_group || incoming.is_group,
-    preview: incoming.preview || existing.preview,
-    time: incoming.time || existing.time,
+    preview: nextPreview,
+    time: nextTime,
     messages: merged,
     pinned_messages:
       incoming.pinned_messages.length > 0 ? incoming.pinned_messages : existing.pinned_messages,
     unread: mergeUnreadState(existing.unread, incoming.unread),
     presentation: {
       ...existing.presentation,
-      ...incoming.presentation,
+      last_message_ts:
+        useNewestMsg && newest
+          ? newest.ts
+          : incomingPresNewer
+            ? incoming.presentation.last_message_ts
+            : existing.presentation.last_message_ts,
+      last_message_id:
+        useNewestMsg && newest?.id
+          ? newest.id
+          : incomingPresNewer
+            ? incoming.presentation.last_message_id || existing.presentation.last_message_id
+            : existing.presentation.last_message_id || incoming.presentation.last_message_id,
+      last_sender:
+        useNewestMsg && newest?.sender
+          ? newest.sender
+          : incomingPresNewer
+            ? incoming.presentation.last_sender || existing.presentation.last_sender
+            : existing.presentation.last_sender || incoming.presentation.last_sender,
+      last_outgoing:
+        useNewestMsg && newest
+          ? newest.is_outgoing
+          : incomingPresNewer
+            ? incoming.presentation.last_outgoing
+            : existing.presentation.last_outgoing,
       members:
         incoming.presentation.members.length > 0
           ? incoming.presentation.members

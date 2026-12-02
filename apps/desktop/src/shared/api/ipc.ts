@@ -95,10 +95,15 @@ export const ipc = {
   deleteSavedAccount: (uin: string) => dispatch({ type: "DeleteSavedAccount", payload: { uin } }),
   wipeLocalData: () => dispatch({ type: "WipeLocalData" }),
   refreshThreads: (manual = false) => dispatch({ type: "RefreshThreads", payload: { manual } }),
-  loadGroupHistory: (groupId: string, isGroup: boolean, have: number) =>
+  loadGroupHistory: (groupId: string, isGroup: boolean, have: number, fetchOlderCloud = false) =>
     dispatch({
       type: "LoadGroupHistory",
-      payload: { group_id: groupId, is_group: isGroup, have },
+      payload: {
+        group_id: groupId,
+        is_group: isGroup,
+        have,
+        fetch_older_cloud: fetchOlderCloud,
+      },
     }),
   syncHistory: (threads: [string, string, boolean][]) =>
     dispatch({ type: "SyncHistory", payload: { threads } }),

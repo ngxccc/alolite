@@ -122,7 +122,12 @@ export interface ChatStoreState {
   recallMessage: (toId: string, isGroup: boolean, msg: ChatMessage) => Promise<void>;
   deleteForMe: (toId: string, isGroup: boolean, msg: ChatMessage) => Promise<void>;
   forwardMessage: (targetId: string, isGroup: boolean, msg: ChatMessage) => Promise<void>;
-  loadGroupHistory: (threadId: string, isGroup: boolean, loadedCount: number) => Promise<void>;
+  loadGroupHistory: (
+    threadId: string,
+    isGroup: boolean,
+    loadedCount: number,
+    fetchOlderCloud?: boolean,
+  ) => Promise<void>;
   sendSeen: (threadId: string, isGroup: boolean, newestNumericId: string) => Promise<void>;
   markThreadUnread: (threadId: string, isGroup: boolean, markUnread: boolean) => Promise<void>;
   deleteThread: (threadId: string, isGroup: boolean, lastCliMsgId: string) => Promise<void>;
@@ -493,10 +498,10 @@ export const useChatStore = create<ChatStoreState>()(
     forwardMessage: (targetId, isGroup, msg) =>
       getIpcClient().forwardMessage(targetId, isGroup, msg),
 
-    loadGroupHistory: (threadId, isGroup, loadedCount) => {
+    loadGroupHistory: (threadId, isGroup, loadedCount, fetchOlderCloud = false) => {
       const client = getIpcClient();
       if (!client.isTauriRuntime()) return Promise.resolve();
-      return client.loadGroupHistory(threadId, isGroup, loadedCount);
+      return client.loadGroupHistory(threadId, isGroup, loadedCount, fetchOlderCloud);
     },
 
     sendSeen: (threadId, isGroup, newestNumericId) =>

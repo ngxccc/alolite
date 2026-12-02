@@ -38,7 +38,7 @@ export function ChatHistoryBanners({
           onClick={() =>
             void useChatStore
               .getState()
-              .loadGroupHistory(thread.id, thread.is_group, thread.messages.length)
+              .loadGroupHistory(thread.id, thread.is_group, thread.messages.length, true)
           }
         >
           <ChevronUp className="h-3 w-3" />

@@ -83,13 +83,38 @@ pub fn update_cached_thread_unread(
     }
 }
 
-/// Merge delta `updates` into the active account's fast-paint cache without wiping other threads.
-pub fn merge_threads_into_cache(updates: &[Thread]) {
-    if updates.is_empty() {
-        return;
+fn normalize_ts_ms(ts: i64) -> i64 {
+    if ts > 0 && ts < 10_000_000_000 {
+        ts.saturating_mul(1000)
+    } else {
+        ts
     }
-    let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut threads = load_threads_cache_unlocked();
+}
+
+fn sync_thread_summary_from_newest(thread: &mut Thread) {
+    let Some(newest) = thread.messages.last() else {
+        return;
+    };
+    if !newest.text.is_empty() {
+        thread.preview = newest.text.replace('\n', " ");
+    }
+    if !newest.time.is_empty() {
+        thread.time = newest.time.clone();
+    }
+    if normalize_ts_ms(newest.ts) >= normalize_ts_ms(thread.presentation.last_message_ts) {
+        thread.presentation.last_message_ts = newest.ts;
+        if !newest.id.is_empty() {
+            thread.presentation.last_message_id = newest.id.clone();
+        }
+        if !newest.sender.is_empty() {
+            thread.presentation.last_sender = newest.sender.clone();
+        }
+        thread.presentation.last_outgoing = newest.is_outgoing;
+    }
+}
+
+/// Merge delta `updates` into an in-memory thread list without clobbering newer previews or times.
+pub(crate) fn merge_thread_updates_in_memory(threads: &mut Vec<Thread>, updates: &[Thread]) {
     for inc in updates {
         if inc.id.is_empty() || inc.id == "0" {
             continue;
@@ -97,12 +122,6 @@ pub fn merge_threads_into_cache(updates: &[Thread]) {
         if let Some(existing) = threads.iter_mut().find(|t| t.id == inc.id) {
             if !inc.name.is_empty() {
                 existing.name = inc.name.clone();
-            }
-            if !inc.preview.is_empty() {
-                existing.preview = inc.preview.clone();
-            }
-            if !inc.time.is_empty() {
-                existing.time = inc.time.clone();
             }
             if inc.avatar.is_some() {
                 existing.avatar = inc.avatar.clone();
@@ -124,11 +143,36 @@ pub fn merge_threads_into_cache(updates: &[Thread]) {
                     existing.messages.push(m.clone());
                 }
             }
-            existing.messages.sort_by_key(|m| m.ts);
+            if existing.messages.is_empty() {
+                if !inc.preview.is_empty() {
+                    existing.preview = inc.preview.clone();
+                }
+                if !inc.time.is_empty() {
+                    existing.time = inc.time.clone();
+                }
+            } else {
+                existing.messages.sort_by_key(|m| normalize_ts_ms(m.ts));
+                sync_thread_summary_from_newest(existing);
+            }
         } else {
-            threads.push(inc.clone());
+            let mut cloned = inc.clone();
+            if !cloned.messages.is_empty() {
+                cloned.messages.sort_by_key(|m| normalize_ts_ms(m.ts));
+                sync_thread_summary_from_newest(&mut cloned);
+            }
+            threads.push(cloned);
         }
     }
+}
+
+/// Merge delta `updates` into the active account's fast-paint cache without wiping other threads.
+pub fn merge_threads_into_cache(updates: &[Thread]) {
+    if updates.is_empty() {
+        return;
+    }
+    let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut threads = load_threads_cache_unlocked();
+    merge_thread_updates_in_memory(&mut threads, updates);
     save_threads_cache_unlocked(&threads);
 }
 
@@ -161,5 +205,63 @@ fn save_threads_cache_unlocked(threads: &[Thread]) {
             let _ = std::fs::create_dir_all("accounts");
             let _ = std::fs::write(format!("accounts/{uin}_threads.json"), text);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::messaging::threads::ChatMessage;
+
+    #[test]
+    fn merge_thread_updates_preserves_newest_preview_and_time_when_older_batch_arrives() {
+        let mut threads = vec![Thread {
+            id: "grp-1".into(),
+            name: "Group 1".into(),
+            preview: "[Hình ảnh]".into(),
+            time: "22:33".into(),
+            is_group: true,
+            messages: vec![ChatMessage {
+                id: "8551018856434".into(),
+                sender: "Tôi".into(),
+                text: "[Hình ảnh]".into(),
+                time: "22:33".into(),
+                is_outgoing: true,
+                ts: 1_796_139_231_165,
+                link_src: Some("Hình ảnh Zalo".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }];
+        threads[0].presentation.last_message_ts = 1_796_139_231_165;
+        threads[0].presentation.last_outgoing = true;
+
+        let older_batch = vec![Thread {
+            id: "grp-1".into(),
+            name: "Group 1".into(),
+            preview: "@User old msg".into(),
+            time: "23:24".into(),
+            is_group: true,
+            messages: vec![ChatMessage {
+                id: "8504410877945".into(),
+                sender: "User".into(),
+                text: "@User old msg".into(),
+                time: "23:24".into(),
+                is_outgoing: false,
+                ts: 1_795_019_063_228,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }];
+
+        merge_thread_updates_in_memory(&mut threads, &older_batch);
+
+        assert_eq!(threads[0].preview, "[Hình ảnh]");
+        assert_eq!(threads[0].time, "22:33");
+        assert!(threads[0].presentation.last_outgoing);
+        assert_eq!(
+            threads[0].messages.last().map(|m| m.id.as_str()),
+            Some("8551018856434")
+        );
     }
 }

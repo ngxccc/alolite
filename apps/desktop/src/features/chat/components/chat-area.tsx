@@ -51,7 +51,7 @@ export function ChatArea() {
       hydratedThreadIdsRef.current.add(thread.id);
       void useChatStore
         .getState()
-        .loadGroupHistory(thread.id, thread.is_group, thread.messages.length);
+        .loadGroupHistory(thread.id, thread.is_group, thread.messages.length, false);
     }
     if (
       !thread.is_group &&

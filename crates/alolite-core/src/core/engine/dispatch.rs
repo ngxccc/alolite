@@ -51,9 +51,11 @@ impl CoreEngine {
                 group_id,
                 is_group,
                 have,
+                fetch_older_cloud,
             } => {
                 self.require_authenticated().await?;
-                self.load_group_history(group_id, is_group, have).await;
+                self.load_group_history(group_id, is_group, have, fetch_older_cloud)
+                    .await;
             }
             CoreCommand::SyncHistory { threads } => {
                 self.require_authenticated().await?;

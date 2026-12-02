@@ -674,12 +674,28 @@ impl MessageStore {
                 }
             }
             if !t.messages.is_empty() {
-                t.messages.sort_by_key(|m| m.ts);
+                t.messages.sort_by_key(|m| {
+                    if m.ts > 0 && m.ts < 10_000_000_000 {
+                        m.ts.saturating_mul(1000)
+                    } else {
+                        m.ts
+                    }
+                });
                 if let Some(newest) = t.messages.last() {
                     if !newest.text.is_empty() {
                         t.preview = newest.text.replace('\n', " ");
+                    }
+                    if !newest.time.is_empty() {
                         t.time = newest.time.clone();
                     }
+                    t.presentation.last_message_ts = newest.ts;
+                    if !newest.id.is_empty() {
+                        t.presentation.last_message_id = newest.id.clone();
+                    }
+                    if !newest.sender.is_empty() {
+                        t.presentation.last_sender = newest.sender.clone();
+                    }
+                    t.presentation.last_outgoing = newest.is_outgoing;
                 }
             }
         }
