@@ -3,6 +3,45 @@
 Generated at release time from merged pull requests, by `bun run release`.
 Do not edit by hand; the sections come from the same generator as the GitHub release.
 
+## 0.3.0 - 2026-12-02
+
+<!-- Release notes generated using configuration in .github/release.yml at 2ee62118395dfb347a32a508c129af0f5a39a395 -->
+
+## What's Changed
+
+### Features
+
+- feat(call): add pure-Rust 1-1 ZRTC audio call engine and desktop UI by @ngxccc in https://github.com/ngxccc/alolite/pull/93
+- feat(ci): add online Linux installer and clean up README by @ngxccc in https://github.com/ngxccc/alolite/pull/95
+- feat(ui): migrate desktop controls to shadcn Base UI primitives by @ngxccc in https://github.com/ngxccc/alolite/pull/101
+- feat(core): add Windows Desktop MVP support and consolidate alolite-mcp by @ngxccc in https://github.com/ngxccc/alolite/pull/111
+
+### Refactors
+
+- refactor(core): add StoreHandle and instance-owned sync state by @ngxccc in https://github.com/ngxccc/alolite/pull/104
+- refactor(core): extract MessageSyncPipeline behind SyncTransport by @ngxccc in https://github.com/ngxccc/alolite/pull/105
+- refactor(media): extract CallMediaEngine behind MediaTransport by @ngxccc in https://github.com/ngxccc/alolite/pull/106
+- refactor(ipc): replace 53 Tauri wrappers with CoreCommand by @ngxccc in https://github.com/ngxccc/alolite/pull/107
+- refactor(ui): route store actions via IpcClient and useSettingsStore by @ngxccc in https://github.com/ngxccc/alolite/pull/108
+- refactor(core): deepen CallManager, StoreHandle, and IpcClient seams with guardrails by @ngxccc in https://github.com/ngxccc/alolite/pull/109
+- refactor(core,ui): architecture deepening wave 2 (sync, paths, adapters, topology) by @ngxccc in https://github.com/ngxccc/alolite/pull/121
+
+### CI
+
+- chore(core): remove noise comments and resolve clippy suppressions by @ngxccc in https://github.com/ngxccc/alolite/pull/100
+- chore(ci): unify root and desktop under one Bun workspace lockfile by @ngxccc in https://github.com/ngxccc/alolite/pull/103
+
+### Documentation
+
+- docs(docs): document installer version and uninstall flags by @ngxccc in https://github.com/ngxccc/alolite/pull/96
+- docs(docs): unslop documentation prose and headings by @ngxccc in https://github.com/ngxccc/alolite/pull/99
+
+### Other Changes
+
+- refactor: migrate legacy aliases and remove dead helpers by @ngxccc in https://github.com/ngxccc/alolite/pull/102
+
+**Full Changelog**: https://github.com/ngxccc/alolite/compare/v0.2.1...v0.3.0
+
 ## 0.2.1 - 2026-11-26
 
 <!-- Release notes generated using configuration in .github/release.yml at 41c5940f23235a311b9d3c1ff0e98dddf24d0828 -->
