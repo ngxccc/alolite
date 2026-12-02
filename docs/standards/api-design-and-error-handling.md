@@ -118,7 +118,7 @@ AloLite separates upstream server wire responses from in-process frontend IPC:
 
 - **Audience.** Core protocol engineers working in `crates/alolite-core/src/protocol/`.
 - **SSOT.** Rust `serde::Deserialize` structs (`ZaloWireEnvelope`, `SendMessageReceipt`, `ActionAck`, `PhoneLookupResult`, `ChatMessage`).
-- **Documentation.** Living documentation via `cargo doc --document-private-items` with docstrings (`///`) and sanitized JSON payload fixtures. The HTTP and WebSocket wire reference lives in `re-notes/14-http-rest-endpoint-catalog.md` (index: `re-notes/README.md`). Upstream schemas are not exposed as public AloLite web documentation to maintain clean-room compliance (`docs/standards/compliance-and-ip.md`).
+- **Documentation.** Living documentation via `cargo doc --document-private-items` with docstrings (`///`) and sanitized JSON payload fixtures. The HTTP and WebSocket wire reference lives in `re-notes/specs/command-registry.md` (index: `re-notes/README.md`). Upstream schemas are not exposed as public AloLite web documentation to maintain clean-room compliance (`docs/standards/compliance-and-ip.md`).
 - **Isolation.** The UI thread and frontend React code never see or parse raw Zalo wire payloads.
 
 ### Tier 2: frontend IPC and state contracts (`core/ipc.rs` and `apps/desktop`)

@@ -6,13 +6,13 @@ Threat model: local desktop client holding a live Zalo session. The main risks a
 
 ## 1. Secret inventory
 
-| Secret                     | Location             | Rule                                                            |
-| :------------------------- | :------------------- | :-------------------------------------------------------------- |
-| `zpw_sek` (session cookie) | `session.json`       | Never log, never commit, never send anywhere except Zalo hosts. |
-| `zpw_enk` (encryption key) | `session.json`       | Same; derive AES key in memory only.                            |
-| Cookies / IMEI             | `session.json`       | Same; IMEI is a hardware identifier.                            |
-| Password                   | memory only          | Never persist, never log.                                       |
-| Raw captures               | `re-notes/`, `dump/` | Must be sanitized before commit; `dump/` is gitignored.         |
+| Secret                     | Location                   | Rule                                                                             |
+| :------------------------- | :------------------------- | :------------------------------------------------------------------------------- |
+| `zpw_sek` (session cookie) | `session.json`             | Never log, never commit, never send anywhere except Zalo hosts.                  |
+| `zpw_enk` (encryption key) | `session.json`             | Same; derive AES key in memory only.                                             |
+| Cookies / IMEI             | `session.json`             | Same; IMEI is a hardware identifier.                                             |
+| Password                   | memory only                | Never persist, never log.                                                        |
+| Raw captures               | `re-notes/local/`, `dump/` | Keep raw captures gitignored; public specs live clean-room in `re-notes/specs/`. |
 
 `session.json` and `*.db` are gitignored and documented in `SESSION_SECURITY.md`. Both rules are non-negotiable.
 

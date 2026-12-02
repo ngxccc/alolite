@@ -60,6 +60,6 @@ Thumbs.db
 # graphify knowledge-graph output
 graphify-out/
 
-# Local reverse-engineering notes (not versioned)
-re-notes/
+# Local raw reverse-engineering notes & captures (not versioned; clean-room specs live in re-notes/specs/)
+re-notes/local/
 temp/

@@ -1,6 +1,6 @@
 //! ZRTC UDP packet wire codec (`0x01` Control, `0x02` ServerReply, `0x03..0x0f` Relay Media, `0x7f` P2P).
 //!
-//! Byte layouts and command tables documented in `re-notes/16-zrtc-network-handover-p2p-and-audio-engine.md`.
+//! Byte layouts and command tables documented in `re-notes/specs/calls-and-zrtc.md`.
 
 use anyhow::{bail, Result};
 

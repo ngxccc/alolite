@@ -53,7 +53,7 @@ fn renders_scannable_looking_art() {
 
 /// The `reqqr` wire shape captured from the official Linux client (2026-11-07): the
 /// encrypted envelope plus `type`, `client_version` and the `reqqr` signature
-/// (`re-notes/10` §1.2.3). Without the signature the server answers `18022`.
+/// (`re-notes/specs/auth-and-session.md` §3). Without the signature the server answers `18022`.
 #[test]
 fn reqqr_url_carries_the_signed_encrypted_envelope() {
     let cipher = crate::param_cipher::ParamCipher::new("23", "imei-1", 1_700_000_000_000).unwrap();

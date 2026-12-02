@@ -37,7 +37,7 @@ pub use status::{SessionError, SessionStatus, AUTH_ERROR_CODES};
 pub(crate) use transport::build_http_client;
 
 pub const ZPW_VER: &str = "695";
-/// `zpw_type` / `type` of the official Linux desktop client (`re-notes/10` §1.2.3).
+/// `zpw_type` / `type` of the official Linux desktop client (`re-notes/specs/auth-and-session.md` §2).
 pub const ZPW_TYPE: &str = "23";
 /// User-Agent the official Linux client sends with API calls (`ZaloPC-<os>-<type>v<ver>`).
 pub const ZALO_UA: &str = "ZaloPC-linux-23v695";

@@ -26,7 +26,7 @@ pub struct LoginInfo {
 }
 
 /// Persistent non-secret device identity (`z_uuid` + previously logged-in UIDs) retained across
-/// logouts so Zalo recognizes subsequent logins on the same computer (`re-notes/10` §1.2.3).
+/// logouts so Zalo recognizes subsequent logins on the same computer (`re-notes/specs/auth-and-session.md` §2).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DeviceIdentity {
     pub imei: String,

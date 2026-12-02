@@ -1,6 +1,6 @@
 //! WebSocket frame `cmd` identifiers (`u16` LE header bytes `1..3`), `subCmd`s, and close codes.
 //!
-//! Ground-truth catalog extracted from `Zalo 26.11.10-universal/app.asar` (`re-notes/12` & `13`).
+//! Ground-truth catalog documented in `re-notes/specs/realtime-and-polling.md` & `re-notes/specs/sync-and-e2ee.md`.
 
 pub const AUTHEN: u16 = 1;
 pub const PING: u16 = 2;

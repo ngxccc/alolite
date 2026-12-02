@@ -2,7 +2,7 @@
 //!
 //! Implements the complete Zalo PC 26.10.11 login protocol as observed in bundle module `"5NUA"`
 //! and `pc-dist/lazy/default-login-main-startup-shared-worker-znotification.*.js` (reverse-engineering
-//! documentation: `re-notes/01-login.md` §5):
+//! documentation: `re-notes/specs/auth-and-session.md` §3):
 //!
 //! 1. **Server Discovery (`getServerInfo`)**: Unauthenticated pre-login probe that gates parameter
 //!    encryption (`enable_encrypt_param`) and delivers the dynamic REST endpoint service map (`zpw_service_map_v3`).
@@ -23,7 +23,7 @@ use crate::protocol::session::server_info::{ServerInfoResponseWireData, ServerIn
 use crate::protocol::wire::{field_str, obj, opt_text, WireData};
 use crate::session::{urlencode, Session, ZPW_TYPE, ZPW_VER};
 
-/// PasswordCipher (class `N`) — `re-notes/01-login.md` §2.2.
+/// PasswordCipher — `re-notes/specs/auth-and-session.md` §1.4.
 ///
 /// Encrypts user credentials for `POST /api/login/loginByPasswv2` using Zalo PC's custom
 /// double-hash key derivation and reversed password padding.

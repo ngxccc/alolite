@@ -50,7 +50,7 @@ fn now_ms() -> i64 {
 /// Field order matches the official client byte for byte. `signkey` is
 /// `md5("zsecure" + "reqqr" + values sorted by key)` over the *encrypted* envelope —
 /// verified against the live capture's `16cc9dfd…`; without it the server answers
-/// `18022 Invalid Signature` (`re-notes/10` §1.2.3).
+/// `18022 Invalid Signature` (`re-notes/specs/auth-and-session.md` §3).
 pub(crate) fn reqqr_url(
     auth: &str,
     cipher: &crate::param_cipher::ParamCipher,
@@ -85,7 +85,7 @@ pub(crate) fn reqqr_url(
 /// `GET {auth}/api/login/reqqr` with the official client's encrypted envelope.
 ///
 /// The response `data` comes back AES-encrypted with the same per-request key and is
-/// decrypted here (captured live 2026-11-07, `re-notes/10` §1.2.3).
+/// decrypted here (captured live 2026-11-07, `re-notes/specs/auth-and-session.md` §3).
 async fn reqqr(s: &Session, params: Map<String, Value>, tag: &str) -> Result<QrLogin> {
     let cipher =
         crate::param_cipher::ParamCipher::new(crate::session::ZPW_TYPE, &s.imei, now_ms())?;
@@ -126,7 +126,7 @@ async fn reqqr(s: &Session, params: Map<String, Value>, tag: &str) -> Result<QrL
 ///
 /// `self_g = 0` / `qr_form = 0`, exactly like the official desktop client: the server renders
 /// the QR PNG itself (`base64_qr`) and Zalo Mobile only asks for "Đăng nhập" — the
-/// biometric step belongs to the message-key transfer, not to the QR (see `re-notes/10`).
+/// biometric step belongs to the message-key transfer, not to the QR (see `re-notes/specs/auth-and-session.md`).
 pub async fn request_qr_plain(s: &Session, language: &str) -> Result<QrLogin> {
     reqqr(s, req_qr_params_form(s, language, 0, 0), "reqqr").await
 }
@@ -136,7 +136,7 @@ pub async fn request_qr_plain(s: &Session, language: &str) -> Result<QrLogin> {
 /// Generates a Curve25519 identity keypair and 32-byte linking secret, requests
 /// a ticket with `qr_form: 1`, and encodes them into a `"Z1@"` QR code.
 /// Dormant in production: the server keeps `qr_format_trust_device` at `0`, so the reference
-/// client never takes this path either (`re-notes/10` §1.2.1).
+/// client never takes this path either (`re-notes/specs/auth-and-session.md` §3.1).
 pub async fn request_qr_trusted(s: &Session, language: &str) -> Result<QrLogin> {
     let identity_key = super::trust::generate_identity_key_pair()
         .map_err(|e| anyhow::anyhow!("Không sinh được cặp khoá Curve25519: {e}"))?;

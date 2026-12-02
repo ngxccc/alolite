@@ -1,0 +1,143 @@
+# Messaging, Social Graph, Reactions & Feed Boundaries
+
+Domain: `messaging-social`
+Last verified: 2026-12-02
+Status: Ground-Truth Verified
+Evidence tags: **[O]** Observed directly from official protocol behavior and live traffic, **[V]** Cross-verified against `alolite-core` messaging modules and integration tests.
+
+> **Clean-Room Compliance Notice (`docs/standards/compliance-and-ip.md`):** This document specifies only wire schemas, endpoint domain routing, reaction code tables, message reconciliation invariants, and transport boundaries. No proprietary code or private user data is included.
+
+---
+
+## 1. Conversation Bootstrap & 1:1 vs. Group Cloud Boundary [O, V]
+
+Startup conversation population uses two distinct HTTP paths rather than a single history endpoint:
+
+| Command ID | Method & Path                           | Domain Key                  | Role                                                                           |
+| ---------: | :-------------------------------------- | :-------------------------- | :----------------------------------------------------------------------------- |
+|    `10053` | `GET /api/preloadconvers/get-last-msgs` | `conversation`              | Preload recent preview messages (`{ threadIdLocalMsgId, imei }` AES-encrypted) |
+|    `12009` | `GET /api/preloadconvers/get-last-seen` | `chat`                      | Last-seen cursors across threads                                               |
+|    `12120` | `GET /api/pinconvers/list`              | `conversation`              | Pinned threads                                                                 |
+|    `10048` | `GET /api/hiddenconvers/get-all`        | `conversation`              | Hidden threads                                                                 |
+|    `12076` | `GET /api/archivedchat/list`            | `conversation`              | Archived threads                                                               |
+|    `11137` | `GET /api/social/friend/getfriends`     | `profile` / `friend`        | Friend roster                                                                  |
+|    `11440` | `GET /api/friend/profile/multiget`      | `friend`                    | Batch friend profiles                                                          |
+|    `12506` | `GET /api/cm/getrecentv2`               | `group_cloud` (`cloud_msg`) | Recent cloud history (`Groups` & `My Cloud` only)                              |
+|    `12507` | `GET /api/cm/getoldv2`                  | `group_cloud` (`cloud_msg`) | Paginated older cloud history (`Groups` & `My Cloud` only)                     |
+
+### Critical Boundary Invariant (`error_code: 10002`)
+
+- `/api/cm/getrecentv2` and `/api/cm/getoldv2` **only** serve Groups and My Cloud (`send2me_id`).
+- Calling `getrecentv2` with a 1:1 friend user ID returns `{"data":"","error_code":10002,"error_message":"Successful."}` (`10002` = Group not found). It is not an encryption or auth error.
+- 1:1 direct message history comes exclusively from `get-last-msgs` previews (`10053`), real-time WebSocket/long-poll delivery, and Phone Message Sync (`re-notes/specs/sync-and-e2ee.md`).
+
+---
+
+## 2. Core HTTP Endpoint Wire Shapes [O, V]
+
+Standard response envelope: `{"error_code": 0, "error_message": "...", "data": ...}`. Double-encoded string payloads inside `data` are normalized via `crates/alolite-core/src/protocol/wire.rs` (`unwrap_data`).
+
+- **Last Online (`GET /api/social/profile/lastOnline`, `commandId: 12090`, `profile`)**:
+  - Request: `{ "uid": "<uid>", "conv_type": 1, "imei": "<imei>" }`
+  - Response `data`: `{ "lastOnline": 1731215400000, "settings": { "show_online_status": true } }` (ms converted to seconds; `< 5 min` maps to online).
+- **Friend Request Status (`GET /api/friend/reqstatus`, `commandId: 11430`, `friend`)**:
+  - Request: `{ "fid": "<uid>", "imei": "<imei>" }`
+  - Response `data`: `{ "isFriend": 0|1, "isRequesting": 0|1, "isRequested": 0|1 }`.
+- **Phone Profile Lookup (`GET /api/friend/profile/get`, `commandId: 11420`, `friend`)**:
+  - Request: `{ "phone": "+84901234567", "imei": "<imei>" }`
+  - Response `data`: `{ "userId": "...", "displayName": "...", "zaloName": "...", "phoneNumber": "+84901234567", "avatar": "https://...", "status": "...", "isFriend": 0|1 }`.
+- **1:1 Text Message (`POST /api/message/sms`, `commandId: 11151`, `chat`)**:
+  - Request: `{ "toid": "<uid>", "message": "...", "clientId": 1731215400123, "imei": "<imei>" }`
+  - Response `data`: `{ "msgId": "<server_id>" }` (numeric or string coerced to string).
+- **Pinned Message Boards (`12001` Group / `12065` 1:1)**:
+  - Group (`GET /api/board/pin/list`, `12001`, `group_board`): `{ "groupId": "<clean_gid>", "boardVersion": 0, "imei": "<imei>" }` (`g` prefix stripped) -> `{ "items": [...], "boardVersion": N, "pinLimit": M }` (also accepts `topics`).
+  - 1:1 (`GET /api/friendboard/list`, `12065`, `friend_board`): `{ "conversationId": "<uid>", "version": 0 }` -> `{ "data": [...], "version": N }`.
+  - Topic entry shape: `id`, `type`, `createTime` / `ts`, and `params` (JSON object or JSON string) containing `globalMsgId` / `msgId` / `cliMsgId`, `title` / `content` / `msg`, `senderName` / `dName`, `senderId` / `fromUid`, `ts` / `time`, `thumb`, `href`.
+
+---
+
+## 3. Message Reaction Protocol (1:1 & Group) [O, V]
+
+Implemented in `crates/alolite-core/src/protocol/messaging/reactions.rs`.
+
+| Channel         | Identifier                         | Path                                          | Purpose                                                                            |
+| :-------------- | :--------------------------------- | :-------------------------------------------- | :--------------------------------------------------------------------------------- |
+| REST (1:1)      | `commandId: 12410`                 | `/api/message/reaction` (`reaction`)          | Add/change/clear reaction in 1:1 chat (`toid`, omits `imei`)                       |
+| REST (Group)    | `commandId: 12411`                 | `/api/group/reaction` (`reaction`)            | Add/change/clear reaction in group (`grid` stripped of `"g"`, **`imei` required**) |
+| Delivery / Seen | `12423`, `12424`, `12448`, `12449` | `/api/{message,group}/react_{delivered,seen}` | Reaction delivery and seen receipts                                                |
+| WS Control      | `610..614`                         | `CTRL_*REACT*`                                | Offline pull (`610`, `611`), live push (`612`, `613`), cursor (`614`)              |
+
+### 3.1 Outbound `react_list` Payload [O]
+
+Encrypted with `session_key` (`zpw_enk`) in `POST` body `params=<base64>`:
+
+```json
+{
+  "react_list": [
+    {
+      "message": "{\"rMsg\":[{\"gMsgID\":\"1731215399000_9\",\"cMsgID\":1731215399123,\"msgType\":1}],\"rIcon\":\"/-heart\",\"rType\":5,\"source\":6}",
+      "clientId": 1731234567890
+    }
+  ],
+  "toid": "1234567890"
+}
+```
+
+- `rMsg[].gMsgID`: Global server `msgId` (or `""` if local/unconfirmed).
+- `rMsg[].cMsgID`: Integer (`u64`/`i64`) parsed from target message `cliMsgId` — **must not** fall back to `msg.ts` or mobile clients fail to match and drop the reaction sync.
+- `rMsg[].msgType`: Wire message type (`1` text, `2` photo, `3` voice, `4` sticker, `5` doodle, `6` contact, `7` GIF, `11` photo2, `13` animated sticker, `17` location, `18` video, `19` file, `20` recall, `25` ecard, `26` poll, `1805` link preview, `2502` sticker group, `2503` photo group).
+- `source`: `6` (PC/Desktop).
+- Both outer HTTP envelope AND decrypted inner application envelope return `error_code` (`0` = ok, `-69` = test flag ignored, `112` = rate-limit retry after `1000 ms`).
+
+### 3.2 Canonical Quick & Extended Reaction Codes [O]
+
+| Reaction                   | `rIcon`                                                                                                                                                                                                                                                                                       |                                                                                                                                                                                `rType` |
+| :------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: |
+| Heart                      | `"/-heart"`                                                                                                                                                                                                                                                                                   |                                                                                                                                                                                    `5` |
+| Like                       | `"/-strong"`                                                                                                                                                                                                                                                                                  |                                                                                                                                                                                    `3` |
+| Laugh                      | `":>"`                                                                                                                                                                                                                                                                                        |                                                                                                                                                                                    `0` |
+| Surprise                   | `":o"`                                                                                                                                                                                                                                                                                        |                                                                                                                                                                                   `32` |
+| Sad                        | `":-(("`                                                                                                                                                                                                                                                                                      |                                                                                                                                                                                    `2` |
+| Angry                      | `":-h"`                                                                                                                                                                                                                                                                                       |                                                                                                                                                                                   `20` |
+| Clear / Remove             | `""`                                                                                                                                                                                                                                                                                          |                                                                                                                                                                                   `-1` |
+| Pinned / Extended examples | `"👏"`, `"🎉"`, `"⛄️"`, `"🎁"`, `"🎄"`, `"/-rose"`, `"/-break"`, `"/-shit"`, `"/-weak"`, `"/-ok"`, `"/-v"`, `"/-thanks"`, `"/-punch"`, `":handclap"`, `"/-fade"`, `"/-bd"`, `"/-bome"`, `"/-no"`, `"/-bad"`, `"/-loveu"`, `":-*", ":')", ":b", ":d", ":3", ":p", ";xx", ";-)", ";-/", "_()_"` | `100`, `101`, `86`, `95`, `84`, `120`, `65`, `66`, `4`, `68`, `69`, `70`, `71`, `46`, `121`, `126`, `127`, `131`, `132`, `133`, `8`, `7`, `10`, `6`, `9`, `18`, `29`, `45`, `51`, `73` |
+
+For arbitrary Unicode emojis outside the fixed registry, `rIcon` is the raw UTF-8 emoji string (max 30 chars) and `rType` is the positive 32-bit hash:
+
+```text
+simpleHash(str):
+  h = 0 (wrapping 32-bit signed int)
+  for each UTF-16 code unit c in str:
+    h = to_i32((h << 5) - h + c)
+  return abs(h)
+```
+
+---
+
+## 4. Exact Message Identity Reconciliation Contract [O, V]
+
+Implemented in `crates/alolite-core/src/protocol/messaging/` and tested in `crates/alolite-core/tests/message_identity_integration.rs`:
+
+- **Allocation**: Process-local monotonic millisecond-shaped `clientId` generator shared across outbound text, group, attachment, link, sticker, reply, and forward calls so retries/fallbacks carry one caller-owned ID.
+- **Matching Rules**:
+  - Nonempty server IDs match strictly (`globalMsgId` / `msgId`; zero, empty, negative, or fractional IDs establish no identity).
+  - Persisted canonical `id` serves as an exact compatibility alias unless both rows carry explicit differing server wire IDs (which rejects aliasing).
+  - Nonempty `cliMsgId` (`client_message_id`) bridges local `out_*` echo rows and server pushes regardless of arrival order, but differing known directions, differing known wire senders, or ambiguous multi-row index matches never merge.
+  - Message body text and clock timestamps **never** establish identity equality.
+  - Delay-ordered send acknowledgements preserve the existing server row timestamp rather than jumping the message to the later ACK time.
+
+---
+
+## 5. Mobile Social Feed & Zalo Video Platform Split [O]
+
+- **Web/PC `zpw_sek` Restriction**: Desktop/Web sessions expose only basic profile, friend roster, and own avatar APIs; there is no REST feed wall endpoint for friend timelines (`zpw_sek` calls to short-video APIs return `err: -106`).
+- **Mobile Feed Transport**: Native mobile clients query/post timelines over binary TCP socket `CMD 50001` (`0xC351`) with big-endian 4-byte subcommands:
+  - `GET_FEED` (`0x00150102`), `POST_FEED` (`0x00220411`), `EDIT_FEED` (`0x26580022`), HTTP fallbacks `GET/POST /api/feed` (`1057`, `1058` on `api-talk.api.zaloapp.com`), and photo upload `POST /api/photo` on `photo.talk.zing.vn` (returning `.jxl` CDN URLs).
+  - Binary `GET_FEED` frame layout (`[u32 totalLen][u16 cmd=50001][u32 subCmd=0x00150102][payload]`): `u8 magic=0x01`, `i32 feed_version=2`, `i32 tab (0|1)`, `i32 page`, `i32 count (20)`, `i64 last_feed_id_server`, `i64 last_feed_id_local`, `i64 owner_id`, `i64 viewer_id`, `i16 filter_flags`.
+- **Zalo Video Service**: Separate hosts (`api.zalo.video`, `uploadapi.zalo.video` with temporary S3 credentials, `wss://wss-core.zalo.video`) authenticated via dedicated `OauthToken.access_token` (`oauth.zaloapp.com`) passed as an `Authorization: Bearer` header rather than `zpw_sek`.
+
+---
+
+## 6. Open Questions [U]
+
+- Complete per-field schemas for infrequently called `Group` (`57` endpoints) and `File` (`43` endpoints) families remain partially mapped and should be documented on demand as each command is exercised.

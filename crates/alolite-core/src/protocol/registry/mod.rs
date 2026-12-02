@@ -1,6 +1,6 @@
 //! Centralized Zalo protocol command registry (`commandId` → `(ApiDomain, path)` and WebSocket `cmd` catalog).
 //!
-//! Ground-truth specification derived from `Zalo 26.11.10-universal/app.asar` (`re-notes/12` & `re-notes/13`).
+//! Ground-truth wire specification documented in `re-notes/specs/command-registry.md` and `re-notes/specs/sync-and-e2ee.md`.
 //! All outbound HTTP calls should reference [`CommandSpec`] constants or [`lookup_command`] via
 //! [`crate::session::Session::api_get`] / [`crate::session::Session::api_post`] rather than hardcoding paths.
 
@@ -246,7 +246,7 @@ pub mod auth {
         CommandSpec::new(12066, ApiDomain::Auth, "/api/update/setting/2FA");
 }
 
-/// Mobile-to-PC Message Sync (V1 & V2) and PC-to-Mobile Backup commands (`re-notes/12` §3).
+/// Mobile-to-PC Message Sync (V1 & V2) and PC-to-Mobile Backup commands (`re-notes/specs/sync-and-e2ee.md` §2–§3).
 pub mod sync {
     use super::{ApiDomain, CommandSpec};
 
@@ -412,7 +412,7 @@ pub mod conv {
         CommandSpec::new(12161, ApiDomain::Label, "/api/convlabel/get");
 }
 
-/// Outbound End-to-End Encryption (E2EE) HTTP commands (`16000..16204`, `re-notes/12` §4.4).
+/// Outbound End-to-End Encryption (E2EE) HTTP commands (`16000..16204`, `re-notes/specs/sync-and-e2ee.md` §4.3).
 pub mod e2ee {
     use super::{ApiDomain, CommandSpec};
 

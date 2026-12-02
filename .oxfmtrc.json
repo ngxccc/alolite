@@ -12,7 +12,7 @@
     "**/dist/**",
     "**/build/**",
     "**/target/**",
-    "re-notes/**",
+    "re-notes/local/**",
     "graphify-out/**",
     "temp/**",
     "accounts/**",

@@ -1,7 +1,7 @@
 //! Audio I/O backend abstraction for ZRTC call media.
 //!
 //! Linux uses `libpulse-simple` with `tlength = 1920` (60 ms) so `pa_simple_write`
-//! blocks on the soundcard's hardware sample clock (`re-notes/16` Section 6.4).
+//! blocks on the soundcard's hardware sample clock (`re-notes/specs/calls-and-zrtc.md` §4.1).
 //! Headless and default builds use [`NullAudioBackend`].
 
 use anyhow::Result;

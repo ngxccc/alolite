@@ -22,7 +22,7 @@ Formal specification for implementing 1-1 voice calls in `alolite` (`alolite-cor
 
 ### Non-goals (deferred)
 
-- **Video call.** Requires H.264 encoder/decoder, TWCC 8-byte RTP header extension reverse engineering, and resolving `supportHevcDecode` and packet loss issues documented in `re-notes/08-video-call.md`.
+- **Video call.** Requires H.264 encoder/decoder, TWCC 8-byte RTP header extension reverse engineering, and resolving `supportHevcDecode` and packet loss issues documented in `re-notes/specs/calls-and-zrtc.md`.
 - **Group call SFU.** Commands `12433..12447`, `subCmd 12/13` spatial video layers.
 - **Windows and macOS audio backends.** Deferred behind the `AudioBackend` trait in Phase 1; Linux `libpulse-simple` ships first.
 

@@ -1,7 +1,7 @@
 //! ZRTC 1-1 VoIP HTTP signaling payloads (`11300..11311`, `12006`) and `extendData` negotiation.
 //!
-//! Wire contracts documented in `re-notes/06-call-media.md`, `re-notes/07-voip-log.md`,
-//! `re-notes/08-video-call.md`, and `re-notes/14-http-rest-endpoint-catalog.md`.
+//! Wire contracts documented in `re-notes/specs/calls-and-zrtc.md`
+//! and `re-notes/specs/command-registry.md`.
 
 use std::fmt;
 

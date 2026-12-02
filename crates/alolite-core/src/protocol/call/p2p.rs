@@ -2,7 +2,7 @@
 //!
 //! Enforces `INV-5` (zero `rusqlite`, audio devices, or network sockets), `INV-8` (redacted IPs in `Debug`),
 //! and `ADV-3` (rejects `0x7f` packets with mismatched `callId` or `senderRole == ownRole`).
-//! Protocol details documented in `re-notes/16-zrtc-network-handover-p2p-and-audio-engine.md`.
+//! Protocol details documented in `re-notes/specs/calls-and-zrtc.md`.
 
 use std::fmt;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -27,7 +27,7 @@ pub const MAX_CHANGE_ADDRESS_ATTEMPTS: u32 = 5;
 /// Redundant `P2P.SIGNAL` / `REQ_FORWARD` stop packets sent on handover (`seq = 0..3`).
 pub const HANDOVER_STOP_REDUNDANCY: u32 = 3;
 
-/// Direct P2P path state (`re-notes/16` §5.2).
+/// Direct P2P path state (`re-notes/specs/calls-and-zrtc.md` §3).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum P2pState {
     /// No P2P binding attempted yet.

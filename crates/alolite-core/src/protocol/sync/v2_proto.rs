@@ -1,4 +1,4 @@
-//! Sync V2 Ed25519/Curve25519 keys and `proto.Sync2` Protobuf chunk wire parser (`re-notes/12` §3.3).
+//! Sync V2 Ed25519/Curve25519 keys and `proto.Sync2` Protobuf chunk wire parser (`re-notes/specs/sync-and-e2ee.md` §3).
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};

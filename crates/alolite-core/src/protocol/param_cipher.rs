@@ -1,6 +1,6 @@
 //! ParamCipher v2 — per-request parameter encryption.
 //!
-//! Ported from `compact-app-pc-*.js` class `C`. Evidence: `re-notes/01-login.md` §2.1.
+//! Protocol evidence: `re-notes/specs/auth-and-session.md` §1.3.
 //!
 //! The server rejects plain `params=` with `18060 Invalid encryption protocol`,
 //! so every authenticated and login call must use this path.
