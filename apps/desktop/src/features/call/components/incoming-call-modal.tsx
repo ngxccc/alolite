@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Phone, PhoneOff } from "lucide-react";
+import { answerCall } from "@/shared/commands";
 import { startIncomingRingtone } from "@/shared/lib/ringtone";
 import { Button } from "@/shared/ui/button";
 import {
@@ -21,7 +22,6 @@ export function IncomingCallModal() {
   const voiceCallReason = useCallStore((s) => s.voiceCallReason);
   const ringtoneEnabled = useSettingsStore((s) => s.settings?.call_ringtone_enabled ?? true);
   const ringtoneVolumePct = useSettingsStore((s) => s.settings?.call_ringtone_volume_percent ?? 80);
-  const answerCall = useCallStore((s) => s.answerCall);
   const mediaCache = useMediaCacheStore((s) => s.mediaCache);
   const showToast = useUIStore((s) => s.showToast);
   const stopRingtoneRef = useRef<(() => void) | null>(null);

@@ -1,23 +1,11 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
-import type { AudioDeviceList, CallPhase } from "@/shared/types/ipc.generated";
+import type { CallPhase, CoreEventDto } from "@/shared/types/ipc.generated";
 import { useSettingsStore } from "./use-settings-store";
 import { useUIStore } from "./use-ui-store";
 
-export interface CallStateSnapshot {
-  phase: CallPhase;
-  call_id: number | null;
-  peer_id: string | null;
-  peer_name: string | null;
-  peer_avatar: string | null;
-  is_incoming: boolean;
-  is_muted: boolean;
-  is_held: boolean;
-  peer_muted?: boolean;
-  started_at_ms: number | null;
-  end_reason: string | null;
-}
+export type CallStateSnapshot = Extract<CoreEventDto, { type: "CallStateChanged" }>["payload"];
 
 interface CallStoreState {
   phase: CallPhase;
@@ -61,10 +49,6 @@ interface CallStoreState {
   resetCall: () => void;
 
   startCall: (peerId: string, peerName: string | null, peerAvatar: string | null) => Promise<void>;
-  answerCall: (accept: boolean) => Promise<void>;
-  endCall: () => Promise<void>;
-  setCallMuted: (muted: boolean) => Promise<void>;
-  listAudioDevices: () => Promise<AudioDeviceList>;
   setCallDevices: (micId: string | null, speakerId: string | null) => Promise<void>;
   setCallAudioConfig: (
     autoMic: boolean,
@@ -72,8 +56,6 @@ interface CallStoreState {
     micPct: number,
     speakerPct: number,
   ) => Promise<void>;
-  startCallMicTest: (micId: string | null, autoMic: boolean, micPct: number) => Promise<void>;
-  stopCallMicTest: () => Promise<void>;
 }
 
 export const useCallStore = create<CallStoreState>()(
@@ -112,7 +94,7 @@ export const useCallStore = create<CallStoreState>()(
         state.isIncoming = snap.is_incoming;
         state.isMuted = snap.is_muted;
         state.isHeld = snap.is_held;
-        state.peerMuted = snap.peer_muted ?? false;
+        state.peerMuted = snap.peer_muted;
         state.startedAtMs = snap.started_at_ms;
         state.endReason = snap.end_reason;
       }),
@@ -170,14 +152,6 @@ export const useCallStore = create<CallStoreState>()(
       }
     },
 
-    answerCall: (accept) => getIpcClient().answerCall(accept),
-
-    endCall: () => getIpcClient().endCall(),
-
-    setCallMuted: (muted) => getIpcClient().setCallMuted(muted),
-
-    listAudioDevices: () => getIpcClient().listAudioDevices(),
-
     setCallDevices: (micId, speakerId) => {
       set((state) => {
         state.selectedMicId = micId;
@@ -213,10 +187,5 @@ export const useCallStore = create<CallStoreState>()(
       }
       return getIpcClient().setCallAudioConfig(autoMic, autoSpeaker, micPct, speakerPct);
     },
-
-    startCallMicTest: (micId, autoMic, micPct) =>
-      getIpcClient().startCallMicTest(micId, autoMic, micPct),
-
-    stopCallMicTest: () => getIpcClient().stopCallMicTest(),
   })),
 );

@@ -10,7 +10,8 @@ import {
   AlertDialogMedia,
   AlertDialogTitle,
 } from "@/shared/ui/alert-dialog";
-import { useAuthStore, useUIStore } from "@/stores";
+import { wipeLocalData } from "@/shared/commands";
+import { useUIStore } from "@/stores";
 
 export function WipeConfirmModal() {
   const wipeConfirmOpen = useUIStore((s) => s.wipeConfirmOpen);
@@ -48,7 +49,7 @@ export function WipeConfirmModal() {
             variant="destructive"
             onClick={() => {
               setWipeConfirmOpen(false);
-              void useAuthStore.getState().wipeLocalData();
+              void wipeLocalData();
             }}
           >
             Xóa dữ liệu

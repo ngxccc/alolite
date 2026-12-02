@@ -323,7 +323,8 @@ impl CoreEngine {
         .await;
         if !outcome.stale_epoch {
             if let Some(mutes) = outcome.mutes {
-                self.emit(CoreEvent::MuteSnapshotSynced(mutes));
+                let normalized = self.sync_mute_snapshot_into_settings(mutes);
+                self.emit(CoreEvent::MuteSnapshotSynced(normalized));
             }
             if !outcome.mute_events.is_empty() {
                 self.emit(CoreEvent::MuteEventsReceived(outcome.mute_events));

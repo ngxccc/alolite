@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { toast as sonnerToast } from "sonner";
 import { getIpcClient, setIpcErrorHandler } from "@/shared/api/ipc";
+import { checkForUpdates, downloadFile } from "@/shared/commands";
 import { Card } from "@/shared/ui/card";
 import { ImageViewerModal } from "@/shared/ui/image-viewer-modal";
 import { Toaster } from "@/shared/ui/sonner";
@@ -23,7 +24,6 @@ import {
   bootstrapStores,
   dispatchCoreEvent,
   useAuthStore,
-  useChatStore,
   useMediaCacheStore,
   useSettingsStore,
   useUIStore,
@@ -33,8 +33,6 @@ export function App() {
   const themeMode = useSettingsStore((s) => s.settings?.theme_mode ?? "dark");
   const fontSize = useSettingsStore((s) => s.settings?.font_size ?? "medium");
   const downloadDir = useSettingsStore((s) => s.settings?.download_dir ?? "");
-  const downloadFile = useChatStore((s) => s.downloadFile);
-  const checkForUpdates = useUIStore((s) => s.checkForUpdates);
   const toast = useUIStore((s) => s.toast);
   const clearToast = useUIStore((s) => s.clearToast);
   const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);

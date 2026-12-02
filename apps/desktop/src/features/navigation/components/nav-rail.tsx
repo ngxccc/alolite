@@ -25,6 +25,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/shared/ui/dropdown-menu";
+import { logout } from "@/shared/commands";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { cn } from "cn";
@@ -172,10 +173,7 @@ function SettingsMenu({ isDark }: { isDark: boolean }) {
 
         <DropdownMenuSeparator />
 
-        <DropdownMenuItem
-          variant="destructive"
-          onClick={() => void useAuthStore.getState().logout()}
-        >
+        <DropdownMenuItem variant="destructive" onClick={() => void logout()}>
           <LogOut className="h-4 w-4 shrink-0 opacity-80" />
           Đăng xuất
         </DropdownMenuItem>
@@ -195,12 +193,11 @@ export function NavRail() {
   const setInChatSearchOpen = useUIStore((s) => s.setInChatSearchOpen);
   const showToast = useUIStore((s) => s.showToast);
   const threads = useChatStore((s) => s.threads);
-  const unreadCounts = useChatStore((s) => s.unreadCounts);
   const settings = useSettingsStore((s) => s.settings);
   const selectThread = useChatStore((s) => s.selectThread);
   const setIsSyncing = useChatStore((s) => s.setIsSyncing);
 
-  const totalUnread = threads.reduce((sum, t) => sum + threadUnreadCount(t, unreadCounts), 0);
+  const totalUnread = threads.reduce((sum, t) => sum + threadUnreadCount(t), 0);
   const isDark = (settings?.theme_mode ?? "dark") !== "light";
 
   const openCloudThread = () => {

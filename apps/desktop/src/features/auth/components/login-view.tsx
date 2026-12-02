@@ -8,6 +8,7 @@ import { Card } from "@/shared/ui/card";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
+import { loginPassword, refreshCaptcha, requestQr, switchAccount } from "@/shared/commands";
 import { TooltipProvider } from "@/shared/ui/tooltip";
 import { useAuthStore, useUIStore } from "@/stores";
 
@@ -64,10 +65,6 @@ export function LoginView() {
   const qrScannedAvatar = useAuthStore((s) => s.qrScannedAvatar);
   const savedAccounts = useAuthStore((s) => s.savedAccounts);
   const setLoginProgress = useAuthStore((s) => s.setLoginProgress);
-  const requestQr = useAuthStore((s) => s.requestQr);
-  const loginPassword = useAuthStore((s) => s.loginPassword);
-  const refreshCaptcha = useAuthStore((s) => s.refreshCaptcha);
-  const switchAccount = useAuthStore((s) => s.switchAccount);
   const appLogoDataUrl = useUIStore((s) => s.appLogoDataUrl);
   const setStatusMessage = useUIStore((s) => s.setStatusMessage);
 

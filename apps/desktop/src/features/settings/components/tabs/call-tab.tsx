@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Info, Mic, Volume2 } from "lucide-react";
+import { listAudioDevices, startCallMicTest, stopCallMicTest } from "@/shared/commands";
 import { startIncomingRingtone } from "@/shared/lib/ringtone";
 import type { AudioDeviceList } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
@@ -20,9 +21,6 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
   const speakerGainPct = useCallStore((s) => s.speakerGainPct);
   const setCallDevices = useCallStore((s) => s.setCallDevices);
   const setCallAudioConfig = useCallStore((s) => s.setCallAudioConfig);
-  const listAudioDevices = useCallStore((s) => s.listAudioDevices);
-  const startCallMicTest = useCallStore((s) => s.startCallMicTest);
-  const stopCallMicTest = useCallStore((s) => s.stopCallMicTest);
 
   const [devices, setDevices] = useState<AudioDeviceList>({ inputs: [], outputs: [] });
   const [testingMic, setTestingMic] = useState(false);
@@ -34,7 +32,7 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
     return () => {
       void stopCallMicTest().catch(() => undefined);
     };
-  }, [listAudioDevices, stopCallMicTest]);
+  }, []);
 
   const handleMicSelect = (val: string) => {
     const nextMic = val || null;

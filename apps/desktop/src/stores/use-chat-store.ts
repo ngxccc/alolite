@@ -1,6 +1,5 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import { getIpcClient } from "@/shared/api/ipc";
 import {
   advanceUnreadSeenFromMessages,
   mergeThreadInto,
@@ -8,9 +7,9 @@ import {
   sortThreads,
 } from "@/features/threads/utils/threads";
 import type {
+  AppSettings,
   ChatMessage,
   CoreEventDto,
-  DeliveryState,
   PinnedPackMeta,
   Thread,
 } from "@/shared/types/ipc.generated";
@@ -26,7 +25,6 @@ export interface ChatStoreState {
   selectedThreadId: string | null;
   threadFilter: "all" | "direct" | "groups";
   searchQuery: string;
-  unreadCounts: Record<string, number | undefined>;
   historyReachedStart: Record<string, boolean | undefined>;
   renderLimitByThread: Record<string, number | undefined>;
 
@@ -36,12 +34,9 @@ export interface ChatStoreState {
   quoteHighlightId: string | null;
   infoDrawerOpen: boolean;
 
-  sendingMsgIds: Record<string, boolean | undefined>;
   pinnedPacks: PinnedPackMeta[];
 
   isSyncing: boolean;
-  syncProgress: { current: number; total: number } | null;
-  lastSyncStats: string | null;
   phoneSyncRunning: boolean;
   phoneSyncProgress: { current: number; total: number; stage?: string } | null;
 
@@ -57,9 +52,6 @@ export interface ChatStoreState {
   setInfoDrawerOpen: (open: boolean) => void;
   toggleInfoDrawer: () => void;
 
-  appendMessage: (threadId: string, msg: ChatMessage) => void;
-  updateMessageDelivery: (cliMsgId: string, delivery: DeliveryState, serverMsgId?: string) => void;
-  setSending: (cliMsgId: string, sending: boolean) => void;
   markThreadRead: (threadId: string) => void;
   setRenderLimit: (threadId: string, limit: number) => void;
   expandRenderLimit: (threadId: string, step?: number) => void;
@@ -79,72 +71,16 @@ export interface ChatStoreState {
   recallMessageLocal: (threadId: string, msgId: string | null | undefined, ts: number) => void;
   clearAllMessagesLocal: () => void;
   applyMuteEvents: (events: MuteEventItem[]) => void;
+  applySettingsSync: (settings: AppSettings) => void;
   resetChatSession: () => void;
 
   setPinnedPacks: (packs: PinnedPackMeta[]) => void;
 
   setIsSyncing: (isSyncing: boolean) => void;
-  setSyncProgress: (progress: { current: number; total: number } | null) => void;
-  setLastSyncStats: (stats: string | null) => void;
   setPhoneSyncRunning: (running: boolean) => void;
   setPhoneSyncProgress: (
     progress: { current: number; total: number; stage?: string } | null,
   ) => void;
-
-  sendMessage: (toId: string, text: string, isGroup: boolean) => Promise<void>;
-  sendQuote: (toId: string, text: string, quoted: ChatMessage, isGroup: boolean) => Promise<void>;
-  sendAttachmentFile: (
-    toId: string,
-    isGroup: boolean,
-    path: string,
-    caption: string,
-  ) => Promise<void>;
-  sendAttachmentBytes: (
-    toId: string,
-    isGroup: boolean,
-    fileName: string,
-    bytes: number[],
-    caption: string,
-  ) => Promise<void>;
-  pickAndSendAttachment: (
-    toId: string,
-    isGroup: boolean,
-    imagesOnly: boolean,
-    caption: string,
-  ) => Promise<boolean>;
-  sendTyping: (threadId: string, isGroup: boolean) => Promise<void>;
-  reactMessage: (
-    toId: string,
-    isGroup: boolean,
-    msg: ChatMessage,
-    reaction: string,
-  ) => Promise<void>;
-  recallMessage: (toId: string, isGroup: boolean, msg: ChatMessage) => Promise<void>;
-  deleteForMe: (toId: string, isGroup: boolean, msg: ChatMessage) => Promise<void>;
-  forwardMessage: (targetId: string, isGroup: boolean, msg: ChatMessage) => Promise<void>;
-  loadGroupHistory: (
-    threadId: string,
-    isGroup: boolean,
-    loadedCount: number,
-    fetchOlderCloud?: boolean,
-  ) => Promise<void>;
-  sendSeen: (threadId: string, isGroup: boolean, newestNumericId: string) => Promise<void>;
-  markThreadUnread: (threadId: string, isGroup: boolean, markUnread: boolean) => Promise<void>;
-  deleteThread: (threadId: string, isGroup: boolean, lastCliMsgId: string) => Promise<void>;
-  refreshThreads: (manual: boolean) => Promise<void>;
-  syncPhoneMessages: (full: boolean) => Promise<void>;
-  cancelPhoneSync: () => Promise<void>;
-  syncHistory: (targets: [string, string, boolean][]) => Promise<void>;
-  cancelCloudSync: () => Promise<void>;
-  sendSticker: (
-    toId: string,
-    stickerId: number,
-    cateId: number,
-    stickerType: number,
-    isGroup: boolean,
-  ) => Promise<void>;
-  downloadFile: (url: string, fileName: string, downloadDir: string) => Promise<void>;
-  openExternalUrl: (url: string) => Promise<void>;
 }
 
 export const useChatStore = create<ChatStoreState>()(
@@ -153,7 +89,6 @@ export const useChatStore = create<ChatStoreState>()(
     selectedThreadId: null,
     threadFilter: "all",
     searchQuery: "",
-    unreadCounts: {},
     historyReachedStart: {},
     renderLimitByThread: {},
 
@@ -163,12 +98,9 @@ export const useChatStore = create<ChatStoreState>()(
     quoteHighlightId: null,
     infoDrawerOpen: false,
 
-    sendingMsgIds: {},
     pinnedPacks: [],
 
     isSyncing: false,
-    syncProgress: null,
-    lastSyncStats: null,
     phoneSyncRunning: false,
     phoneSyncProgress: null,
 
@@ -183,7 +115,6 @@ export const useChatStore = create<ChatStoreState>()(
         state.replyingTo = null;
         state.quoteHighlightId = null;
         if (threadId) {
-          state.unreadCounts[threadId] = 0;
           const target = state.threads.find((t) => t.id === threadId);
           if (target) {
             advanceUnreadSeenFromMessages(target);
@@ -231,60 +162,8 @@ export const useChatStore = create<ChatStoreState>()(
         state.infoDrawerOpen = !state.infoDrawerOpen;
       }),
 
-    appendMessage: (threadId, msg) =>
-      set((state) => {
-        const thread = state.threads.find((t) => t.id === threadId);
-        if (thread) {
-          const existingIdx = thread.messages.findIndex(
-            (m) =>
-              (m.id && m.id === msg.id) ||
-              (m.client_message_id &&
-                msg.client_message_id &&
-                m.client_message_id === msg.client_message_id),
-          );
-          if (existingIdx !== -1) {
-            const existing = thread.messages[existingIdx];
-            if (existing) {
-              Object.assign(existing, msg);
-            }
-          } else {
-            thread.messages.push(msg);
-          }
-          thread.preview = msg.text || thread.preview;
-          thread.time = msg.time || thread.time;
-        }
-        if (state.selectedThreadId !== threadId) {
-          state.unreadCounts[threadId] = (state.unreadCounts[threadId] ?? 0) + 1;
-        }
-      }),
-
-    updateMessageDelivery: (cliMsgId, delivery, serverMsgId) =>
-      set((state) => {
-        for (const thread of state.threads) {
-          const msg = thread.messages.find(
-            (m) => m.client_message_id === cliMsgId || (serverMsgId && m.id === serverMsgId),
-          );
-          if (msg) {
-            msg.delivery = delivery;
-            if (serverMsgId) msg.id = serverMsgId;
-            break;
-          }
-        }
-        delete state.sendingMsgIds[cliMsgId];
-      }),
-
-    setSending: (cliMsgId, sending) =>
-      set((state) => {
-        if (sending) {
-          state.sendingMsgIds[cliMsgId] = true;
-        } else {
-          delete state.sendingMsgIds[cliMsgId];
-        }
-      }),
-
     markThreadRead: (threadId) =>
       set((state) => {
-        state.unreadCounts[threadId] = 0;
         const target = state.threads.find((t) => t.id === threadId);
         if (target) {
           advanceUnreadSeenFromMessages(target);
@@ -326,10 +205,8 @@ export const useChatStore = create<ChatStoreState>()(
             const merged = mergeThreadInto(existing, incoming);
             if (incoming.id === state.selectedThreadId) {
               merged.unread.unread_ids = [];
+              merged.unread.mention_ids = [];
               merged.unread.marked_unread = false;
-              state.unreadCounts[incoming.id] = 0;
-            } else {
-              state.unreadCounts[incoming.id] = merged.unread.unread_ids.length;
             }
             byId.set(incoming.id, merged);
           } else {
@@ -337,9 +214,6 @@ export const useChatStore = create<ChatStoreState>()(
               incoming.unread.unread_ids = [];
               incoming.unread.mention_ids = [];
               incoming.unread.marked_unread = false;
-              state.unreadCounts[incoming.id] = 0;
-            } else {
-              state.unreadCounts[incoming.id] = incoming.unread.unread_ids.length;
             }
             byId.set(incoming.id, incoming);
           }
@@ -422,11 +296,31 @@ export const useChatStore = create<ChatStoreState>()(
         }
       }),
 
+    applySettingsSync: (settings) =>
+      set((state) => {
+        const pinnedSet = new Set(settings.pinned_threads);
+        const hiddenSet = new Set(settings.hidden_threads);
+        for (const t of state.threads) {
+          t.presentation.pinned = pinnedSet.has(t.id);
+          t.presentation.hidden = hiddenSet.has(t.id);
+          const until = settings.muted_threads[t.id];
+          if (until !== undefined) {
+            t.presentation.muted = true;
+            t.unread.muted = true;
+            t.unread.muted_until = until > 0 ? until : null;
+          } else {
+            t.presentation.muted = false;
+            t.unread.muted = false;
+            t.unread.muted_until = null;
+          }
+        }
+        state.threads = sortThreads(state.threads, settings);
+      }),
+
     resetChatSession: () =>
       set((state) => {
         state.threads = [];
         state.selectedThreadId = null;
-        state.unreadCounts = {};
         state.historyReachedStart = {};
         state.renderLimitByThread = {};
         state.replyingTo = null;
@@ -444,16 +338,6 @@ export const useChatStore = create<ChatStoreState>()(
         state.isSyncing = isSyncing;
       }),
 
-    setSyncProgress: (progress) =>
-      set((state) => {
-        state.syncProgress = progress;
-      }),
-
-    setLastSyncStats: (stats) =>
-      set((state) => {
-        state.lastSyncStats = stats;
-      }),
-
     setPhoneSyncRunning: (running) =>
       set((state) => {
         state.phoneSyncRunning = running;
@@ -463,72 +347,5 @@ export const useChatStore = create<ChatStoreState>()(
       set((state) => {
         state.phoneSyncProgress = progress;
       }),
-
-    sendMessage: (toId, text, isGroup) => getIpcClient().sendMessage(toId, text, isGroup),
-
-    sendQuote: (toId, text, quoted, isGroup) =>
-      getIpcClient().sendQuote(toId, text, quoted, isGroup),
-
-    sendAttachmentFile: (toId, isGroup, path, caption) =>
-      getIpcClient().sendAttachmentFile(toId, isGroup, path, caption),
-
-    sendAttachmentBytes: (toId, isGroup, fileName, bytes, caption) =>
-      getIpcClient().sendAttachmentBytes(toId, isGroup, fileName, bytes, caption),
-
-    pickAndSendAttachment: async (toId, isGroup, imagesOnly, caption) => {
-      const client = getIpcClient();
-      const picked = await client.pickFile({
-        imagesOnly,
-        title: imagesOnly ? "Chọn hình ảnh để gửi" : "Chọn tập tin để gửi",
-      });
-      if (!picked) return false;
-      await client.sendAttachmentFile(toId, isGroup, picked, caption);
-      return true;
-    },
-
-    sendTyping: (threadId, isGroup) => getIpcClient().sendTyping(threadId, isGroup),
-
-    reactMessage: (toId, isGroup, msg, reaction) =>
-      getIpcClient().reactMessage(toId, isGroup, msg, reaction),
-
-    recallMessage: (toId, isGroup, msg) => getIpcClient().recallMessage(toId, isGroup, msg),
-
-    deleteForMe: (toId, isGroup, msg) => getIpcClient().deleteForMe(toId, isGroup, msg),
-
-    forwardMessage: (targetId, isGroup, msg) =>
-      getIpcClient().forwardMessage(targetId, isGroup, msg),
-
-    loadGroupHistory: (threadId, isGroup, loadedCount, fetchOlderCloud = false) => {
-      const client = getIpcClient();
-      if (!client.isTauriRuntime()) return Promise.resolve();
-      return client.loadGroupHistory(threadId, isGroup, loadedCount, fetchOlderCloud);
-    },
-
-    sendSeen: (threadId, isGroup, newestNumericId) =>
-      getIpcClient().sendSeen(threadId, isGroup, newestNumericId),
-
-    markThreadUnread: (threadId, isGroup, markUnread) =>
-      getIpcClient().markThreadUnread(threadId, isGroup, markUnread),
-
-    deleteThread: (threadId, isGroup, lastCliMsgId) =>
-      getIpcClient().deleteThread(threadId, isGroup, lastCliMsgId),
-
-    refreshThreads: (manual) => getIpcClient().refreshThreads(manual),
-
-    syncPhoneMessages: (full) => getIpcClient().syncPhoneMessages(full),
-
-    cancelPhoneSync: () => getIpcClient().cancelPhoneSync(),
-
-    syncHistory: (targets) => getIpcClient().syncHistory(targets),
-
-    cancelCloudSync: () => getIpcClient().cancelCloudSync(),
-
-    sendSticker: (toId, stickerId, cateId, stickerType, isGroup) =>
-      getIpcClient().sendSticker(toId, stickerId, cateId, stickerType, isGroup),
-
-    downloadFile: (url, fileName, downloadDir) =>
-      getIpcClient().downloadFile(url, fileName, downloadDir),
-
-    openExternalUrl: (url) => getIpcClient().openExternalUrl(url),
   })),
 );

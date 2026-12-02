@@ -1,0 +1,152 @@
+import { getIpcClient } from "@/shared/api/ipc";
+import type { ChatMessage } from "@/shared/types/ipc.generated";
+
+export function sendMessage(toId: string, text: string, isGroup: boolean): Promise<void> {
+  return getIpcClient().sendMessage(toId, text, isGroup);
+}
+
+export function sendQuote(
+  toId: string,
+  text: string,
+  quoted: ChatMessage,
+  isGroup: boolean,
+): Promise<void> {
+  return getIpcClient().sendQuote(toId, text, quoted, isGroup);
+}
+
+export function sendAttachmentFile(
+  toId: string,
+  isGroup: boolean,
+  path: string,
+  caption: string,
+): Promise<void> {
+  return getIpcClient().sendAttachmentFile(toId, isGroup, path, caption);
+}
+
+export function sendAttachmentBytes(
+  toId: string,
+  isGroup: boolean,
+  fileName: string,
+  bytes: number[],
+  caption: string,
+): Promise<void> {
+  return getIpcClient().sendAttachmentBytes(toId, isGroup, fileName, bytes, caption);
+}
+
+export async function pickAndSendAttachment(
+  toId: string,
+  isGroup: boolean,
+  imagesOnly: boolean,
+  caption: string,
+): Promise<boolean> {
+  const client = getIpcClient();
+  const picked = await client.pickFile({
+    imagesOnly,
+    title: imagesOnly ? "Chọn hình ảnh để gửi" : "Chọn tập tin để gửi",
+  });
+  if (!picked) return false;
+  await client.sendAttachmentFile(toId, isGroup, picked, caption);
+  return true;
+}
+
+export function sendTyping(threadId: string, isGroup: boolean): Promise<void> {
+  return getIpcClient().sendTyping(threadId, isGroup);
+}
+
+export function reactMessage(
+  toId: string,
+  isGroup: boolean,
+  msg: ChatMessage,
+  reaction: string,
+): Promise<void> {
+  return getIpcClient().reactMessage(toId, isGroup, msg, reaction);
+}
+
+export function recallMessage(toId: string, isGroup: boolean, msg: ChatMessage): Promise<void> {
+  return getIpcClient().recallMessage(toId, isGroup, msg);
+}
+
+export function deleteForMe(toId: string, isGroup: boolean, msg: ChatMessage): Promise<void> {
+  return getIpcClient().deleteForMe(toId, isGroup, msg);
+}
+
+export function forwardMessage(
+  targetId: string,
+  isGroup: boolean,
+  msg: ChatMessage,
+): Promise<void> {
+  return getIpcClient().forwardMessage(targetId, isGroup, msg);
+}
+
+export function loadGroupHistory(
+  threadId: string,
+  isGroup: boolean,
+  loadedCount: number,
+  fetchOlderCloud = false,
+): Promise<void> {
+  const client = getIpcClient();
+  if (!client.isTauriRuntime()) return Promise.resolve();
+  return client.loadGroupHistory(threadId, isGroup, loadedCount, fetchOlderCloud);
+}
+
+export function sendSeen(
+  threadId: string,
+  isGroup: boolean,
+  newestNumericId: string,
+): Promise<void> {
+  return getIpcClient().sendSeen(threadId, isGroup, newestNumericId);
+}
+
+export function markThreadUnread(
+  threadId: string,
+  isGroup: boolean,
+  markUnread: boolean,
+): Promise<void> {
+  return getIpcClient().markThreadUnread(threadId, isGroup, markUnread);
+}
+
+export function deleteThread(
+  threadId: string,
+  isGroup: boolean,
+  lastCliMsgId: string,
+): Promise<void> {
+  return getIpcClient().deleteThread(threadId, isGroup, lastCliMsgId);
+}
+
+export function refreshThreads(manual: boolean): Promise<void> {
+  return getIpcClient().refreshThreads(manual);
+}
+
+export function syncPhoneMessages(full: boolean): Promise<void> {
+  return getIpcClient().syncPhoneMessages(full);
+}
+
+export function cancelPhoneSync(): Promise<void> {
+  return getIpcClient().cancelPhoneSync();
+}
+
+export function syncHistory(targets: [string, string, boolean][]): Promise<void> {
+  return getIpcClient().syncHistory(targets);
+}
+
+export function cancelCloudSync(): Promise<void> {
+  return getIpcClient().cancelCloudSync();
+}
+
+export function sendSticker(
+  toId: string,
+  stickerId: number,
+  cateId: number,
+  stickerType: number,
+  isGroup: boolean,
+): Promise<void> {
+  return getIpcClient().sendSticker(toId, stickerId, cateId, stickerType, isGroup);
+}
+
+export function downloadFile(url: string, fileName: string, downloadDir: string): Promise<void> {
+  return getIpcClient().downloadFile(url, fileName, downloadDir);
+}
+
+export function openExternalUrl(url: string): Promise<void> {
+  return getIpcClient().openExternalUrl(url);
+}

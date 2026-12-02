@@ -1,4 +1,5 @@
 import { Star } from "lucide-react";
+import { reactMessage } from "@/shared/commands";
 import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
 import {
@@ -79,7 +80,7 @@ export function MessageBubble({
   const handleReaction = (reaction: string) => {
     reactToMessage(thread.id, msg.id, msg.ts, reaction, false);
     setStatusMessage("Đã thả cảm xúc");
-    void useChatStore.getState().reactMessage(thread.id, thread.is_group, msg, reaction);
+    void reactMessage(thread.id, thread.is_group, msg, reaction);
   };
 
   const bubbleContent = (

@@ -14,13 +14,8 @@ export function isThreadMuted(
   return thread.presentation.muted;
 }
 
-export function threadUnreadCount(
-  thread: Thread,
-  localUnread: Record<string, number | undefined>,
-): number {
-  const serverCount = thread.unread.unread_ids.length;
-  const local = localUnread[thread.id] ?? 0;
-  return Math.max(serverCount, local);
+export function threadUnreadCount(thread: Thread): number {
+  return thread.unread.unread_ids.length;
 }
 
 export function threadMemberCount(thread: Thread): number {

@@ -1597,32 +1597,36 @@ impl CoreEngine {
             return;
         }
         let (mic_id, spk_id) = self.call_manager.selected_devices();
-        let mut settings = crate::core::settings::AppSettings::load();
-        settings.selected_mic_device = mic_id.unwrap_or_default();
-        settings.selected_speaker_device = spk_id.unwrap_or_default();
-        settings.auto_mic_agc = self
+        let auto_mic = self
             .call_manager
             .levels
             .auto_mic_agc
             .load(Ordering::Relaxed);
-        settings.auto_speaker_agc = self
+        let auto_speaker = self
             .call_manager
             .levels
             .auto_speaker_agc
             .load(Ordering::Relaxed);
-        settings.mic_gain_percent = u32::from(
+        let mic_gain_percent = u32::from(
             self.call_manager
                 .levels
                 .mic_volume_pct
                 .load(Ordering::Relaxed),
         );
-        settings.speaker_gain_percent = u32::from(
+        let speaker_gain_percent = u32::from(
             self.call_manager
                 .levels
                 .speaker_volume_pct
                 .load(Ordering::Relaxed),
         );
-        settings.save();
+        self.update_settings_with(|settings| {
+            settings.selected_mic_device = mic_id.unwrap_or_default();
+            settings.selected_speaker_device = spk_id.unwrap_or_default();
+            settings.auto_mic_agc = auto_mic;
+            settings.auto_speaker_agc = auto_speaker;
+            settings.mic_gain_percent = mic_gain_percent;
+            settings.speaker_gain_percent = speaker_gain_percent;
+        });
     }
 
     /// Start a pre-call local microphone test that emits [`CoreEvent::CallAudioLevels`]

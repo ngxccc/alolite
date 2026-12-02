@@ -83,6 +83,48 @@ pub fn update_cached_thread_unread(
     }
 }
 
+/// Update `presentation` (`pinned`, `muted`, `hidden`) and `unread` mute fields for `thread_id`
+/// in the active account's fast-paint cache (`threads_cache.json`).
+pub fn update_cached_thread_presentation(
+    thread_id: &str,
+    is_group: bool,
+    pinned: Option<bool>,
+    muted: Option<(bool, Option<i64>)>,
+    hidden: Option<bool>,
+) {
+    if thread_id.is_empty() {
+        return;
+    }
+    let clean = crate::protocol::wire::strip_group_prefix(thread_id).trim();
+    let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut threads = load_threads_cache_unlocked();
+    let mut changed = false;
+    for t in threads.iter_mut() {
+        let matches = t.id == thread_id
+            || (is_group
+                && t.is_group
+                && crate::protocol::wire::strip_group_prefix(&t.id).trim() == clean);
+        if !matches {
+            continue;
+        }
+        if let Some(p) = pinned {
+            t.presentation.pinned = p;
+        }
+        if let Some((m, until)) = muted {
+            t.presentation.muted = m;
+            t.unread.muted = m;
+            t.unread.muted_until = until;
+        }
+        if let Some(h) = hidden {
+            t.presentation.hidden = h;
+        }
+        changed = true;
+    }
+    if changed {
+        save_threads_cache_unlocked(&threads);
+    }
+}
+
 fn normalize_ts_ms(ts: i64) -> i64 {
     if ts > 0 && ts < 10_000_000_000 {
         ts.saturating_mul(1000)

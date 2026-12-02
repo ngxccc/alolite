@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
+use crate::core::settings::AppSettings;
 use crate::protocol::auth::login::CaptchaChallenge;
 use crate::protocol::auth::QrLogin;
 use crate::protocol::messaging::unread::MuteControlEvent;
@@ -214,6 +215,7 @@ pub enum CoreEvent {
     UpdateAppliedAndRestarting(String),
     MuteSnapshotSynced(HashMap<String, i64>),
     MuteEventsReceived(Vec<MuteControlEvent>),
+    SettingsUpdated(AppSettings),
     PhoneSyncProgress {
         progress: f32,
         status: String,

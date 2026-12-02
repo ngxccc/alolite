@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import type { Thread } from "@/shared/types/ipc.generated";
 import { cn } from "cn";
 import { dayKey, matchesVnQuery } from "@/shared/utils/text";
+import { checkFriendStatus, loadGroupHistory } from "@/shared/commands";
 import { ChatMessageList } from "@/shared/ui/chat";
 import { useChatStore, useContactsStore, useUIStore } from "@/stores";
 import { Composer } from "./composer";
@@ -49,16 +50,14 @@ export function ChatArea() {
     if (!thread) return;
     if (!hydratedThreadIdsRef.current.has(thread.id)) {
       hydratedThreadIdsRef.current.add(thread.id);
-      void useChatStore
-        .getState()
-        .loadGroupHistory(thread.id, thread.is_group, thread.messages.length, false);
+      void loadGroupHistory(thread.id, thread.is_group, thread.messages.length, false);
     }
     if (
       !thread.is_group &&
       !thread.name.includes("Cloud của tôi") &&
       !friendStatusByUid[thread.id]
     ) {
-      void useContactsStore.getState().checkFriendStatus(thread.id);
+      void checkFriendStatus(thread.id);
     }
   }, [thread, friendStatusByUid]);
 

@@ -180,7 +180,9 @@ impl CoreEngine {
                 pin,
             } => {
                 self.require_authenticated().await?;
-                self.pin_thread(&thread_id, is_group, pin).await;
+                self.pin_thread(&thread_id, is_group, pin)
+                    .await
+                    .map_err(|e| CoreErrorDto::internal(e.to_string()))?;
             }
             CoreCommand::MarkThreadUnread {
                 thread_id,
@@ -198,7 +200,8 @@ impl CoreEngine {
             } => {
                 self.require_authenticated().await?;
                 self.mute_thread(&thread_id, is_group, duration_sec, mute)
-                    .await;
+                    .await
+                    .map_err(|e| CoreErrorDto::internal(e.to_string()))?;
             }
             CoreCommand::HideThread {
                 thread_id,
@@ -206,7 +209,9 @@ impl CoreEngine {
                 hide,
             } => {
                 self.require_authenticated().await?;
-                self.hide_thread(&thread_id, is_group, hide).await;
+                self.hide_thread(&thread_id, is_group, hide)
+                    .await
+                    .map_err(|e| CoreErrorDto::internal(e.to_string()))?;
             }
             CoreCommand::DeleteThread {
                 thread_id,

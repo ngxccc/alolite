@@ -1,12 +1,7 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
-import type {
-  AppSettings,
-  AutoReplyRule,
-  CoreEventDto,
-  ImportSummaryDto,
-} from "@/shared/types/ipc.generated";
+import type { AppSettings, AutoReplyRule, CoreEventDto } from "@/shared/types/ipc.generated";
 import { useUIStore } from "./use-ui-store";
 
 type MuteEventItem = Extract<
@@ -34,13 +29,6 @@ export interface SettingsStoreState {
 
   loadAutoreplyRules: () => Promise<AutoReplyRule[]>;
   saveAutoreplyRules: (rules: AutoReplyRule[]) => Promise<void>;
-  exportCustomStickersTemplate: () => Promise<string>;
-  spawnMultiProfile: (profileName: string) => Promise<void>;
-  pickDirectory: (title: string) => Promise<string | null>;
-  pickFilePath: (title: string) => Promise<string | null>;
-  openPathInOs: (path: string) => Promise<void>;
-  importLocalHistory: (path: string) => Promise<ImportSummaryDto>;
-  autoDetectImportHistory: () => Promise<ImportSummaryDto>;
 }
 
 export const useSettingsStore = create<SettingsStoreState>()(
@@ -82,16 +70,17 @@ export const useSettingsStore = create<SettingsStoreState>()(
       const pinned_threads = isPinned
         ? prev.pinned_threads.filter((id) => id !== threadId)
         : [...prev.pinned_threads, threadId];
-      if (!(await get().updateSettings({ pinned_threads }))) return;
+      set((state) => {
+        if (state.settings) {
+          state.settings.pinned_threads = pinned_threads;
+        }
+      });
       try {
         await getIpcClient().pinThread(threadId, isGroup, !isPinned);
       } catch (err) {
         set((state) => {
           state.settings = prev;
         });
-        void getIpcClient()
-          .saveSettings(prev)
-          .catch(() => undefined);
         useUIStore.getState().showToast(formatIpcError(err), "error");
       }
     },
@@ -105,16 +94,17 @@ export const useSettingsStore = create<SettingsStoreState>()(
       } else {
         muted_threads[threadId] = untilMs;
       }
-      if (!(await get().updateSettings({ muted_threads }))) return;
+      set((state) => {
+        if (state.settings) {
+          state.settings.muted_threads = muted_threads;
+        }
+      });
       try {
         await getIpcClient().muteThread(threadId, isGroup, durationSec, mute);
       } catch (err) {
         set((state) => {
           state.settings = prev;
         });
-        void getIpcClient()
-          .saveSettings(prev)
-          .catch(() => undefined);
         useUIStore.getState().showToast(formatIpcError(err), "error");
       }
     },
@@ -125,16 +115,17 @@ export const useSettingsStore = create<SettingsStoreState>()(
       const hidden_threads = prev.hidden_threads.includes(threadId)
         ? prev.hidden_threads
         : [...prev.hidden_threads, threadId];
-      if (!(await get().updateSettings({ hidden_threads }))) return;
+      set((state) => {
+        if (state.settings) {
+          state.settings.hidden_threads = hidden_threads;
+        }
+      });
       try {
         await getIpcClient().hideThread(threadId, isGroup, true);
       } catch (err) {
         set((state) => {
           state.settings = prev;
         });
-        void getIpcClient()
-          .saveSettings(prev)
-          .catch(() => undefined);
         useUIStore.getState().showToast(formatIpcError(err), "error");
       }
     },
@@ -187,19 +178,5 @@ export const useSettingsStore = create<SettingsStoreState>()(
         useUIStore.getState().showToast(formatIpcError(err), "error");
       }
     },
-
-    exportCustomStickersTemplate: () => getIpcClient().exportCustomStickersTemplate(),
-
-    spawnMultiProfile: (profileName) => getIpcClient().spawnMultiProfile(profileName),
-
-    pickDirectory: (title) => getIpcClient().pickFile({ directory: true, title }),
-
-    pickFilePath: (title) => getIpcClient().pickFile({ title }),
-
-    openPathInOs: (path) => getIpcClient().openPathInOs(path),
-
-    importLocalHistory: (path) => getIpcClient().importLocalHistory(path),
-
-    autoDetectImportHistory: () => getIpcClient().autoDetectImportHistory(),
   })),
 );

@@ -1,5 +1,6 @@
 import { useEffect, useState, type SyntheticEvent } from "react";
 import { MessageSquare, Search, UserCheck, UserPlus } from "lucide-react";
+import { acceptFriend, addFriend, checkFriendStatus, lookupPhone } from "@/shared/commands";
 import { Alert, AlertDescription } from "@/shared/ui/alert";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
@@ -27,10 +28,6 @@ export function PhoneLookupModal() {
   const currentUin = useAuthStore((s) => s.uin);
   const setPhoneLookupLoading = useContactsStore((s) => s.setPhoneLookupLoading);
   const setPhoneLookupError = useContactsStore((s) => s.setPhoneLookupError);
-  const checkFriendStatus = useContactsStore((s) => s.checkFriendStatus);
-  const lookupPhone = useContactsStore((s) => s.lookupPhone);
-  const acceptFriend = useContactsStore((s) => s.acceptFriend);
-  const addFriend = useContactsStore((s) => s.addFriend);
   const mediaCache = useMediaCacheStore((s) => s.mediaCache);
   const [phone, setPhone] = useState("");
 
@@ -41,7 +38,7 @@ export function PhoneLookupModal() {
   useEffect(() => {
     if (!phoneLookupOpen || !p || isSelf || friendStatus) return;
     void checkFriendStatus(p.user_id);
-  }, [phoneLookupOpen, p, isSelf, friendStatus, checkFriendStatus]);
+  }, [phoneLookupOpen, p, isSelf, friendStatus]);
 
   if (!phoneLookupOpen) return null;
 

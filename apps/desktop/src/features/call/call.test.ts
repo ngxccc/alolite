@@ -16,6 +16,7 @@ describe("call store and active call bar helpers", () => {
       is_incoming: false,
       is_muted: true,
       is_held: true,
+      peer_muted: false,
       started_at_ms: 1000,
       end_reason: null,
     });

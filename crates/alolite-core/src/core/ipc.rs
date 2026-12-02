@@ -292,6 +292,9 @@ pub enum CoreEventDto {
     MuteEventsReceived {
         events: Vec<MuteControlEvent>,
     },
+    SettingsUpdated {
+        settings: AppSettings,
+    },
     PhoneSyncProgress {
         progress: f32,
         status: String,
@@ -552,6 +555,7 @@ impl From<CoreEvent> for CoreEventDto {
                 Self::MuteSnapshotSynced { muted_threads }
             }
             CoreEvent::MuteEventsReceived { 0: events } => Self::MuteEventsReceived { events },
+            CoreEvent::SettingsUpdated(settings) => Self::SettingsUpdated { settings },
             CoreEvent::PhoneSyncProgress { progress, status } => {
                 Self::PhoneSyncProgress { progress, status }
             }

@@ -21,6 +21,7 @@ import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
+import { deleteThread, lookupPhone, markThreadUnread, sendSeen } from "@/shared/commands";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import {
   ContextMenu,
@@ -55,7 +56,6 @@ export function ThreadsSidebar() {
   const selectedThreadId = useChatStore((s) => s.selectedThreadId);
   const threadFilter = useChatStore((s) => s.threadFilter);
   const searchQuery = useChatStore((s) => s.searchQuery);
-  const unreadCounts = useChatStore((s) => s.unreadCounts);
   const settings = useSettingsStore((s) => s.settings);
   const selectThread = useChatStore((s) => s.selectThread);
   const setThreadFilter = useChatStore((s) => s.setThreadFilter);
@@ -63,10 +63,6 @@ export function ThreadsSidebar() {
   const togglePinThread = useSettingsStore((s) => s.togglePinThread);
   const muteThread = useSettingsStore((s) => s.muteThread);
   const hideThread = useSettingsStore((s) => s.hideThread);
-  const lookupPhone = useContactsStore((s) => s.lookupPhone);
-  const sendSeen = useChatStore((s) => s.sendSeen);
-  const markThreadUnread = useChatStore((s) => s.markThreadUnread);
-  const deleteThread = useChatStore((s) => s.deleteThread);
   const mediaCache = useMediaCacheStore((s) => s.mediaCache);
   const setPhoneLookupOpen = useUIStore((s) => s.setPhoneLookupOpen);
   const setActiveSection = useUIStore((s) => s.setActiveSection);
@@ -95,7 +91,7 @@ export function ThreadsSidebar() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const totalUnread = threads.reduce((sum, t) => sum + threadUnreadCount(t, unreadCounts), 0);
+  const totalUnread = threads.reduce((sum, t) => sum + threadUnreadCount(t), 0);
 
   const hiddenSet = new Set(settings?.hidden_threads ?? []);
   const pinnedSet = new Set(settings?.pinned_threads ?? []);
@@ -105,7 +101,7 @@ export function ThreadsSidebar() {
     if (threadFilter === "direct" && t.is_group) return false;
     if (threadFilter === "groups" && !t.is_group) return false;
     if (unreadOnly) {
-      const unread = threadUnreadCount(t, unreadCounts);
+      const unread = threadUnreadCount(t);
       if (unread === 0 && !t.unread.marked_unread) return false;
     }
     if (!searchQuery.trim()) return true;
@@ -223,7 +219,7 @@ export function ThreadsSidebar() {
                 <DropdownMenuItem
                   onClick={() => {
                     for (const t of threads) {
-                      const unread = threadUnreadCount(t, unreadCounts);
+                      const unread = threadUnreadCount(t);
                       if (unread > 0 || t.unread.marked_unread) {
                         useChatStore.getState().markThreadRead(t.id);
                         const newestNumeric =
@@ -329,7 +325,7 @@ export function ThreadsSidebar() {
               const selected = t.id === selectedThreadId;
               const muted = settings ? isThreadMuted(t, settings) : false;
               const pinned = t.presentation.pinned || pinnedSet.has(t.id);
-              const unread = threadUnreadCount(t, unreadCounts);
+              const unread = threadUnreadCount(t);
               const hasDot = unread > 0 || t.unread.marked_unread;
               const isOnline = !t.is_group && Boolean(userOnlineMap[t.id]?.[0]);
 
@@ -345,8 +341,7 @@ export function ThreadsSidebar() {
                         onClick={() => {
                           setActiveSection("chat");
                           setInChatSearchOpen(false);
-                          const hadUnread =
-                            threadUnreadCount(t, unreadCounts) > 0 || t.unread.marked_unread;
+                          const hadUnread = threadUnreadCount(t) > 0 || t.unread.marked_unread;
                           selectThread(t.id);
                           const last = t.messages.at(-1);
                           const newestNumeric =

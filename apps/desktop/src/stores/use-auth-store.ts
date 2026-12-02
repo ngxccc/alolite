@@ -31,20 +31,8 @@ export interface AuthState {
   setSavedAccounts: (accounts: AccountProfile[]) => void;
   deleteSavedAccount: (uin: string) => void;
 
-  requestQr: () => Promise<void>;
-  loginPassword: (
-    phone: string,
-    pass: string,
-    captchaToken?: string,
-    captchaAnswer?: string,
-  ) => Promise<void>;
-  refreshCaptcha: () => Promise<void>;
-  logout: () => Promise<void>;
-  switchAccount: (uin: string) => Promise<void>;
-  addNewAccount: () => Promise<void>;
   refreshSavedAccounts: () => Promise<void>;
   removeSavedAccount: (uin: string) => Promise<void>;
-  wipeLocalData: () => Promise<void>;
 }
 
 export const useAuthStore = create<AuthState>()(
@@ -153,19 +141,6 @@ export const useAuthStore = create<AuthState>()(
         state.savedAccounts = state.savedAccounts.filter((a) => a.uin !== uin);
       }),
 
-    requestQr: () => getIpcClient().requestQr(),
-
-    loginPassword: (phone, pass, captchaToken, captchaAnswer) =>
-      getIpcClient().loginPassword(phone, pass, captchaToken, captchaAnswer),
-
-    refreshCaptcha: () => getIpcClient().refreshCaptcha(),
-
-    logout: () => getIpcClient().logout(),
-
-    switchAccount: (uin) => getIpcClient().switchAccount(uin),
-
-    addNewAccount: () => getIpcClient().addNewAccount(),
-
     refreshSavedAccounts: async () => {
       const client = getIpcClient();
       if (!client.isTauriRuntime()) return;
@@ -183,7 +158,5 @@ export const useAuthStore = create<AuthState>()(
         state.savedAccounts = next;
       });
     },
-
-    wipeLocalData: () => getIpcClient().wipeLocalData(),
   })),
 );

@@ -76,13 +76,6 @@ export interface UIState {
   clearToast: () => void;
 
   fetchDevDiagnostics: () => Promise<DevDiagnosticsSnapshot | null>;
-  checkForUpdates: (silent: boolean) => Promise<void>;
-  downloadAndApplyUpdate: (
-    downloadUrl: string,
-    assetName: string,
-    targetVersion: string,
-    expectedSha256: string | null,
-  ) => Promise<void>;
 }
 
 export const useUIStore = create<UIState>()(
@@ -262,10 +255,5 @@ export const useUIStore = create<UIState>()(
       });
       return snap;
     },
-
-    checkForUpdates: (silent) => getIpcClient().checkForUpdates(silent),
-
-    downloadAndApplyUpdate: (downloadUrl, assetName, targetVersion, expectedSha256) =>
-      getIpcClient().downloadAndApplyUpdate(downloadUrl, assetName, targetVersion, expectedSha256),
   })),
 );

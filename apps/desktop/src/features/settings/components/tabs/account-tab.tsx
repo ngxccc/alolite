@@ -1,4 +1,5 @@
 import { Trash2 } from "lucide-react";
+import { addNewAccount, logout, switchAccount } from "@/shared/commands";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
@@ -10,9 +11,6 @@ export function AccountTab() {
   const displayName = useAuthStore((s) => s.displayName);
   const avatar = useAuthStore((s) => s.avatar);
   const savedAccounts = useAuthStore((s) => s.savedAccounts);
-  const logout = useAuthStore((s) => s.logout);
-  const addNewAccount = useAuthStore((s) => s.addNewAccount);
-  const switchAccount = useAuthStore((s) => s.switchAccount);
   const removeSavedAccount = useAuthStore((s) => s.removeSavedAccount);
   const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);
   const mediaCache = useMediaCacheStore((s) => s.mediaCache);

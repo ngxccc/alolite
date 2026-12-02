@@ -17,8 +17,8 @@ use crate::storage::{
     persist_resolved_thread_names, persist_thread_snapshot,
     persist_threads as storage_persist_threads, persist_threads_with_poll_state,
     persist_threads_with_ws_state, save_threads_cache, thread_cache::merge_threads_into_cache,
-    thread_cache::update_cached_thread_unread, ConvArchive, ImportReport, MessageStore,
-    StoredMessage,
+    thread_cache::update_cached_thread_presentation, thread_cache::update_cached_thread_unread,
+    ConvArchive, ImportReport, MessageStore, StoredMessage,
 };
 
 #[derive(Debug)]
@@ -116,6 +116,15 @@ impl StoreHandle {
         self.inner.lock().expect("store location lock").epoch
     }
 
+    fn is_in_memory(&self) -> bool {
+        self.inner
+            .lock()
+            .expect("store location lock")
+            .explicit_path
+            .as_deref()
+            == Some(":memory:")
+    }
+
     /// Update the active account UIN and increment `epoch`, invalidating in-flight writes.
     pub fn switch_account(&self, new_uin: impl Into<String>) -> u64 {
         let mut g = self.inner.lock().expect("store location lock");
@@ -196,6 +205,7 @@ impl StoreHandle {
 
     pub async fn mark_thread_unread(&self, thread_id: &str, unread: bool) {
         let (db_path, epoch) = self.snapshot_epoch();
+        let in_memory = self.is_in_memory();
         let tid = thread_id.to_string();
         let handle = self.clone();
         let _ = tokio::task::spawn_blocking(move || {
@@ -205,7 +215,72 @@ impl StoreHandle {
             if let Ok(mut store) = MessageStore::open(&db_path) {
                 let _ = store.set_thread_marked_unread(&tid, unread);
             }
-            update_cached_thread_unread(&tid, None, Some(unread));
+            if !in_memory {
+                update_cached_thread_unread(&tid, None, Some(unread));
+            }
+        })
+        .await;
+    }
+
+    pub async fn set_thread_pinned(&self, thread_id: &str, is_group: bool, pinned: bool) {
+        if self.is_in_memory() {
+            return;
+        }
+        let (_, epoch) = self.snapshot_epoch();
+        let tid = thread_id.to_string();
+        let handle = self.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if handle.current_epoch() != epoch {
+                return;
+            }
+            update_cached_thread_presentation(&tid, is_group, Some(pinned), None, None);
+        })
+        .await;
+    }
+
+    pub async fn set_thread_muted(
+        &self,
+        thread_id: &str,
+        is_group: bool,
+        muted: bool,
+        muted_until: Option<i64>,
+    ) {
+        let (db_path, epoch) = self.snapshot_epoch();
+        let in_memory = self.is_in_memory();
+        let tid = thread_id.to_string();
+        let handle = self.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if handle.current_epoch() != epoch {
+                return;
+            }
+            if let Ok(mut store) = MessageStore::open(&db_path) {
+                let _ = store.set_thread_muted(&tid, is_group, muted, muted_until);
+            }
+            if !in_memory {
+                update_cached_thread_presentation(
+                    &tid,
+                    is_group,
+                    None,
+                    Some((muted, muted_until)),
+                    None,
+                );
+            }
+        })
+        .await;
+    }
+
+    pub async fn set_thread_hidden(&self, thread_id: &str, is_group: bool, hidden: bool) {
+        if self.is_in_memory() {
+            return;
+        }
+        let (_, epoch) = self.snapshot_epoch();
+        let tid = thread_id.to_string();
+        let handle = self.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if handle.current_epoch() != epoch {
+                return;
+            }
+            update_cached_thread_presentation(&tid, is_group, None, None, Some(hidden));
         })
         .await;
     }

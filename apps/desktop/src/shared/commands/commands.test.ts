@@ -1,0 +1,92 @@
+import { afterEach, describe, expect, it } from "bun:test";
+import { getIpcClient, resetIpcClient, setIpcClient } from "@/shared/api/ipc";
+import {
+  answerCall,
+  cancelCloudSync,
+  lookupPhone,
+  openExternalUrl,
+  pickAndSendAttachment,
+  requestQr,
+  searchStickers,
+  sendMessage,
+} from "./index";
+
+describe("shared/commands stateless IPC dispatchers", () => {
+  afterEach(() => {
+    resetIpcClient();
+  });
+
+  it("forwards stateless fire-and-forget commands directly to IpcClient without store state", async () => {
+    const calls: string[] = [];
+    setIpcClient({
+      ...getIpcClient(),
+      requestQr: () => {
+        calls.push("requestQr");
+        return Promise.resolve();
+      },
+      sendMessage: (toId, text, isGroup) => {
+        calls.push(`sendMessage:${toId}:${text}:${isGroup}`);
+        return Promise.resolve();
+      },
+      cancelCloudSync: () => {
+        calls.push("cancelCloudSync");
+        return Promise.resolve();
+      },
+      lookupPhone: (phone) => {
+        calls.push(`lookupPhone:${phone}`);
+        return Promise.resolve();
+      },
+      searchStickers: (q) => {
+        calls.push(`searchStickers:${q}`);
+        return Promise.resolve();
+      },
+      answerCall: (accept) => {
+        calls.push(`answerCall:${accept}`);
+        return Promise.resolve();
+      },
+      openExternalUrl: (url) => {
+        calls.push(`openExternalUrl:${url}`);
+        return Promise.resolve();
+      },
+    });
+
+    await requestQr();
+    await sendMessage("u1", "hi", false);
+    await cancelCloudSync();
+    await lookupPhone("0901234567");
+    await searchStickers("cat");
+    await answerCall(true);
+    await openExternalUrl("https://example.com");
+
+    expect(calls).toEqual([
+      "requestQr",
+      "sendMessage:u1:hi:false",
+      "cancelCloudSync",
+      "lookupPhone:0901234567",
+      "searchStickers:cat",
+      "answerCall:true",
+      "openExternalUrl:https://example.com",
+    ]);
+  });
+
+  it("pickAndSendAttachment returns false when dialog is cancelled and sends file when selected", async () => {
+    const sent: string[] = [];
+    let pickedValue: string | null = null;
+
+    setIpcClient({
+      ...getIpcClient(),
+      pickFile: () => Promise.resolve(pickedValue),
+      sendAttachmentFile: (toId, isGroup, filePath, caption) => {
+        sent.push(`${toId}:${isGroup}:${filePath}:${caption}`);
+        return Promise.resolve();
+      },
+    });
+
+    expect(await pickAndSendAttachment("u1", false, true, "cap")).toBe(false);
+    expect(sent).toEqual([]);
+
+    pickedValue = "/tmp/photo.png";
+    expect(await pickAndSendAttachment("u1", false, true, "cap")).toBe(true);
+    expect(sent).toEqual(["u1:false:/tmp/photo.png:cap"]);
+  });
+});

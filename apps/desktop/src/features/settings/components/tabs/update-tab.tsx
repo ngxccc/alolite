@@ -1,4 +1,5 @@
 import { Download, RefreshCw } from "lucide-react";
+import { checkForUpdates, downloadAndApplyUpdate } from "@/shared/commands";
 import { Button } from "@/shared/ui/button";
 import { useAuthStore, useUIStore } from "@/stores";
 import { RowDivider, SectionHeading, SettingCard, SwitchRow } from "../primitives";
@@ -11,8 +12,6 @@ export function UpdateTab({ settings, updateSettings }: SettingsTabProps) {
   const updateDownloading = useUIStore((s) => s.updateDownloading);
   const updateDownloadMessage = useUIStore((s) => s.updateDownloadMessage);
   const setUpdateChecking = useUIStore((s) => s.setUpdateChecking);
-  const checkForUpdates = useUIStore((s) => s.checkForUpdates);
-  const downloadAndApplyUpdate = useUIStore((s) => s.downloadAndApplyUpdate);
 
   return (
     <>

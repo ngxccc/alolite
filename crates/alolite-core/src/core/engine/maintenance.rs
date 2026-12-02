@@ -88,7 +88,7 @@ impl CoreEngine {
         &self,
         preloaded_threads: Vec<Thread>,
     ) -> CoreBootstrapSnapshot {
-        let settings = AppSettings::load();
+        let settings = self.settings();
         settings.apply_privacy_blockers();
         self.apply_call_audio_settings(&settings);
 
@@ -156,7 +156,20 @@ impl CoreEngine {
         }
         let now_ts = unix_now();
         for t in threads.iter_mut() {
-            if let Some(&until) = settings.muted_threads.get(&t.id) {
+            let aliases = super::threads::thread_id_aliases(&t.id, t.is_group);
+            if aliases
+                .iter()
+                .any(|id| settings.pinned_threads.iter().any(|p| p == id))
+            {
+                t.presentation.pinned = true;
+            }
+            if aliases
+                .iter()
+                .any(|id| settings.hidden_threads.contains(id))
+            {
+                t.presentation.hidden = true;
+            }
+            if let Some(&until) = aliases.iter().find_map(|id| settings.muted_threads.get(id)) {
                 if until == -1 || until > now_ts {
                     t.presentation.muted = true;
                     t.unread.muted = true;
@@ -236,8 +249,7 @@ impl CoreEngine {
     pub fn save_settings(&self, settings: AppSettings) -> AppSettings {
         settings.apply_privacy_blockers();
         self.apply_call_audio_settings(&settings);
-        settings.save();
-        settings
+        self.update_settings_with(|current| *current = settings)
     }
 
     /// Import local SQLite/JSON Zalo history backup into the active account's SQLite DB.

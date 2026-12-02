@@ -1,6 +1,5 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import { getIpcClient } from "@/shared/api/ipc";
 import type { FriendshipStatus, PhoneLookupResult } from "@/shared/types/ipc.generated";
 import type { ContactsSubTab } from "./types";
 
@@ -24,13 +23,6 @@ export interface ContactsStoreState {
   setUserOnline: (uid: string, online: [boolean, string]) => void;
   resetPhoneLookup: () => void;
   resetContacts: () => void;
-
-  lookupPhone: (phone: string) => Promise<void>;
-  checkFriendStatus: (userId: string) => Promise<void>;
-  addFriend: (userId: string, userName: string) => Promise<void>;
-  acceptFriend: (userId: string, userName: string) => Promise<void>;
-  rejectFriend: (userId: string, userName: string) => Promise<void>;
-  undoFriend: (userId: string, userName: string) => Promise<void>;
 }
 
 export const useContactsStore = create<ContactsStoreState>()(
@@ -105,21 +97,5 @@ export const useContactsStore = create<ContactsStoreState>()(
         state.friendStatusByUid = {};
         state.userOnlineMap = {};
       }),
-
-    lookupPhone: (phone) => getIpcClient().lookupPhone(phone),
-
-    checkFriendStatus: (userId) => {
-      const client = getIpcClient();
-      if (!client.isTauriRuntime()) return Promise.resolve();
-      return client.checkFriendStatus(userId);
-    },
-
-    addFriend: (userId, userName) => getIpcClient().addFriend(userId, userName),
-
-    acceptFriend: (userId, userName) => getIpcClient().acceptFriend(userId, userName),
-
-    rejectFriend: (userId, userName) => getIpcClient().rejectFriend(userId, userName),
-
-    undoFriend: (userId, userName) => getIpcClient().undoFriend(userId, userName),
   })),
 );

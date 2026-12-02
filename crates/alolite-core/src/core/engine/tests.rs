@@ -185,3 +185,43 @@ async fn handle_ws_event_routes_through_pipeline_for_inv6_unreads_and_known_thre
     let _ = std::fs::remove_file(format!("{db_path}-wal"));
     let _ = std::fs::remove_file(format!("{db_path}-shm"));
 }
+
+#[tokio::test]
+async fn bootstrap_snapshot_syncs_pin_mute_hide_from_engine_settings() {
+    use crate::protocol::messaging::Thread;
+
+    let session = Session::new(false, false, false).unwrap();
+    let engine = CoreEngine::headless(session, ":memory:");
+
+    let mut settings = engine.settings();
+    settings.pinned_threads.push("g12345".into());
+    settings.muted_threads.insert("g12345".into(), -1);
+    settings.hidden_threads.insert("u_hidden".into());
+    engine.save_settings(settings);
+
+    let preloaded = vec![
+        Thread {
+            id: "12345".into(),
+            name: "Group A".into(),
+            is_group: true,
+            ..Default::default()
+        },
+        Thread {
+            id: "u_hidden".into(),
+            name: "Hidden User".into(),
+            is_group: false,
+            ..Default::default()
+        },
+    ];
+
+    let snap = engine.bootstrap_snapshot(preloaded).await;
+    let grp = snap.threads.iter().find(|t| t.id == "12345").unwrap();
+    assert!(grp.presentation.pinned);
+    assert!(grp.presentation.muted);
+    assert!(grp.unread.muted);
+    assert!(!grp.presentation.hidden);
+
+    let hidden = snap.threads.iter().find(|t| t.id == "u_hidden").unwrap();
+    assert!(hidden.presentation.hidden);
+    assert!(!hidden.presentation.pinned);
+}

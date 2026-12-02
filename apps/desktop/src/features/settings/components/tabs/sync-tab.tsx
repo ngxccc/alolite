@@ -1,9 +1,16 @@
 import { useState } from "react";
 import { RefreshCw, Trash2 } from "lucide-react";
+import {
+  autoDetectImportHistory,
+  cancelCloudSync,
+  importLocalHistory,
+  pickFilePath,
+  syncHistory,
+} from "@/shared/commands";
 import { Button } from "@/shared/ui/button";
 import { Card } from "@/shared/ui/card";
 import { Input } from "@/shared/ui/input";
-import { useChatStore, useSettingsStore, useUIStore } from "@/stores";
+import { useChatStore, useUIStore } from "@/stores";
 import { SectionHeading, SettingCard } from "../primitives";
 
 export function SyncTab() {
@@ -72,11 +79,7 @@ export function SyncTab() {
               Đồng bộ từ điện thoại
             </Button>
             {isSyncing ? (
-              <Button
-                variant="destructive"
-                size="sm"
-                onClick={() => void useChatStore.getState().cancelCloudSync()}
-              >
+              <Button variant="destructive" size="sm" onClick={() => void cancelCloudSync()}>
                 Dừng đồng bộ Nhóm/Cloud
               </Button>
             ) : (
@@ -88,7 +91,7 @@ export function SyncTab() {
                     .filter((t) => t.is_group || t.name.includes("Cloud của tôi"))
                     .map<[string, string, boolean]>((t) => [t.id, t.name, t.is_group]);
                   setIsSyncing(true);
-                  void useChatStore.getState().syncHistory(targets);
+                  void syncHistory(targets);
                 }}
               >
                 <RefreshCw className="h-3.5 w-3.5" /> Đồng bộ Nhóm &amp; Cloud
@@ -110,9 +113,7 @@ export function SyncTab() {
             <Button
               variant="outline"
               onClick={async () => {
-                const p = await useSettingsStore
-                  .getState()
-                  .pickFilePath("Chọn file hoặc thư mục dữ liệu Zalo");
+                const p = await pickFilePath("Chọn file hoặc thư mục dữ liệu Zalo");
                 if (p) setMigratePath(p);
               }}
             >
@@ -123,7 +124,7 @@ export function SyncTab() {
               onClick={async () => {
                 if (!migratePath.trim()) return;
                 try {
-                  await useSettingsStore.getState().importLocalHistory(migratePath.trim());
+                  await importLocalHistory(migratePath.trim());
                 } catch (e) {
                   showToast(String(e), "error");
                 }
@@ -138,7 +139,7 @@ export function SyncTab() {
             className="w-fit"
             onClick={async () => {
               try {
-                await useSettingsStore.getState().autoDetectImportHistory();
+                await autoDetectImportHistory();
               } catch (e) {
                 showToast(String(e), "error");
               }

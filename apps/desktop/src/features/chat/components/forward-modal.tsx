@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Forward, Search } from "lucide-react";
+import { forwardMessage } from "@/shared/commands";
 import { Button } from "@/shared/ui/button";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/shared/ui/dialog";
@@ -54,7 +55,7 @@ export function ForwardModal() {
                   type="button"
                   variant="ghost"
                   onClick={() => {
-                    void useChatStore.getState().forwardMessage(t.id, t.is_group, forwardMsg);
+                    void forwardMessage(t.id, t.is_group, forwardMsg);
                     setForwardMsg(null);
                     showToast(`Đang chuyển tiếp tới ${t.name}`);
                   }}

@@ -495,6 +495,8 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	muted_threads: { [key in string]: number },
 } } | { type: "MuteEventsReceived"; payload: {
 	events: MuteControlEvent[],
+} } | { type: "SettingsUpdated"; payload: {
+	settings: AppSettings,
 } } | { type: "PhoneSyncProgress"; payload: {
 	progress: number,
 	status: string,

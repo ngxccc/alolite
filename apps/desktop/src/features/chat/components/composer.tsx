@@ -7,6 +7,19 @@ import {
   type KeyboardEvent,
 } from "react";
 import { CornerUpLeft, Image, Info, Paperclip, Send, Smile, ThumbsUp, X } from "lucide-react";
+import {
+  fetchStickerPack,
+  fetchStickerStore,
+  parseLinkPreview,
+  pickAndSendAttachment,
+  searchStickers,
+  sendAttachmentBytes,
+  sendMessage,
+  sendQuote,
+  sendSticker,
+  sendTyping,
+  suggestComposerStickers,
+} from "@/shared/commands";
 import { Textarea } from "@/shared/ui/textarea";
 import type { StickerItem, Thread } from "@/shared/types/ipc.generated";
 import { Alert, AlertDescription } from "@/shared/ui/alert";
@@ -88,7 +101,7 @@ export function Composer({ thread }: ComposerProps) {
   useEffect(() => {
     if (!firstUrl || linkMetadataCache[firstUrl]) return;
     const t = window.setTimeout(() => {
-      void useMediaCacheStore.getState().parseLinkPreview(firstUrl);
+      void parseLinkPreview(firstUrl);
     }, 220);
     return () => window.clearTimeout(t);
   }, [firstUrl, linkMetadataCache]);
@@ -98,7 +111,7 @@ export function Composer({ thread }: ComposerProps) {
     const trimmed = text.trim();
     if (trimmed.length < 2 || trimmed.length > 24 || trimmed.includes("http")) return;
     const t = window.setTimeout(() => {
-      void useMediaCacheStore.getState().suggestComposerStickers(trimmed);
+      void suggestComposerStickers(trimmed);
     }, 260);
     return () => window.clearTimeout(t);
   }, [text, settings?.suggest_stickers_while_typing]);
@@ -106,7 +119,7 @@ export function Composer({ thread }: ComposerProps) {
   useEffect(() => {
     if (stickerTab === "store" && stickerStorePacks.length === 0) {
       setStickerStoreLoading(true);
-      void useMediaCacheStore.getState().fetchStickerStore();
+      void fetchStickerStore();
     }
   }, [stickerTab, stickerStorePacks.length, setStickerStoreLoading]);
 
@@ -114,9 +127,13 @@ export function Composer({ thread }: ComposerProps) {
     if (pendingUpload) {
       const { fileName, bytes } = pendingUpload;
       setPendingUpload(null);
-      await useChatStore
-        .getState()
-        .sendAttachmentBytes(thread.id, thread.is_group, fileName, Array.from(bytes), text.trim());
+      await sendAttachmentBytes(
+        thread.id,
+        thread.is_group,
+        fileName,
+        Array.from(bytes),
+        text.trim(),
+      );
       setText("");
       return;
     }
@@ -126,9 +143,9 @@ export function Composer({ thread }: ComposerProps) {
     if (replyingTo) {
       const quoted = replyingTo;
       setReplyingTo(null);
-      await useChatStore.getState().sendQuote(thread.id, clean, quoted, thread.is_group);
+      await sendQuote(thread.id, clean, quoted, thread.is_group);
     } else {
-      await useChatStore.getState().sendMessage(thread.id, clean, thread.is_group);
+      await sendMessage(thread.id, clean, thread.is_group);
     }
   };
 
@@ -151,7 +168,7 @@ export function Composer({ thread }: ComposerProps) {
       const now = Date.now();
       if (now - lastTypingAt.current > 3500 && val.trim().length > 0) {
         lastTypingAt.current = now;
-        void useChatStore.getState().sendTyping(thread.id, thread.is_group);
+        void sendTyping(thread.id, thread.is_group);
       }
     }
   };
@@ -188,9 +205,7 @@ export function Composer({ thread }: ComposerProps) {
   };
 
   const pickAndUpload = async (imagesOnly: boolean) => {
-    const sent = await useChatStore
-      .getState()
-      .pickAndSendAttachment(thread.id, thread.is_group, imagesOnly, text.trim());
+    const sent = await pickAndSendAttachment(thread.id, thread.is_group, imagesOnly, text.trim());
     if (sent) {
       setText("");
     }
@@ -232,15 +247,13 @@ export function Composer({ thread }: ComposerProps) {
               <StickerThumb
                 item={item}
                 onPick={() => {
-                  void useChatStore
-                    .getState()
-                    .sendSticker(
-                      thread.id,
-                      item.sticker_id,
-                      item.cate_id,
-                      item.sticker_type,
-                      thread.is_group,
-                    );
+                  void sendSticker(
+                    thread.id,
+                    item.sticker_id,
+                    item.cate_id,
+                    item.sticker_type,
+                    thread.is_group,
+                  );
                   setText("");
                 }}
               />
@@ -368,7 +381,7 @@ export function Composer({ thread }: ComposerProps) {
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && stickerQuery.trim()) {
                       setStickerSearchLoading(true);
-                      void useMediaCacheStore.getState().searchStickers(stickerQuery.trim());
+                      void searchStickers(stickerQuery.trim());
                     }
                   }}
                   placeholder="Tìm nhãn dán theo từ khóa…"
@@ -378,7 +391,7 @@ export function Composer({ thread }: ComposerProps) {
                   onClick={() => {
                     if (!stickerQuery.trim()) return;
                     setStickerSearchLoading(true);
-                    void useMediaCacheStore.getState().searchStickers(stickerQuery.trim());
+                    void searchStickers(stickerQuery.trim());
                   }}
                 >
                   Tìm
@@ -402,7 +415,7 @@ export function Composer({ thread }: ComposerProps) {
                         onClick={() => {
                           setStickerTab(pack.id);
                           if (!stickerPackItems[pack.id]) {
-                            void useMediaCacheStore.getState().fetchStickerPack(pack.id, pack.name);
+                            void fetchStickerPack(pack.id, pack.name);
                           }
                         }}
                       >
@@ -423,15 +436,13 @@ export function Composer({ thread }: ComposerProps) {
                       key={`${item.cate_id}_${item.sticker_id}`}
                       item={item}
                       onPick={() => {
-                        void useChatStore
-                          .getState()
-                          .sendSticker(
-                            thread.id,
-                            item.sticker_id,
-                            item.cate_id,
-                            item.sticker_type,
-                            thread.is_group,
-                          );
+                        void sendSticker(
+                          thread.id,
+                          item.sticker_id,
+                          item.cate_id,
+                          item.sticker_type,
+                          thread.is_group,
+                        );
                         setStickerOpen(false);
                       }}
                     />
@@ -516,9 +527,7 @@ export function Composer({ thread }: ComposerProps) {
                     variant="ghost"
                     size="icon-lg"
                     aria-label="Gửi Like nhanh"
-                    onClick={() =>
-                      void useChatStore.getState().sendMessage(thread.id, "👍", thread.is_group)
-                    }
+                    onClick={() => void sendMessage(thread.id, "👍", thread.is_group)}
                     className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-yellow-500 transition hover:scale-110 hover:bg-transparent active:scale-95"
                   >
                     <ThumbsUp className="size-5.5 fill-yellow-500" aria-hidden="true" />

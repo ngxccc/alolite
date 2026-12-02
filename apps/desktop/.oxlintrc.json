@@ -87,7 +87,13 @@
             "paths": [
               {
                 "name": "@/shared/api/ipc",
-                "message": "Features must call domain store actions instead of importing shared/api/ipc directly."
+                "message": "Features must call domain store actions or @/shared/commands instead of importing shared/api/ipc directly."
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["**/shared/api/ipc", "**/shared/api/ipc.*"],
+                "message": "Features must call domain store actions or @/shared/commands instead of importing shared/api/ipc directly."
               }
             ]
           }

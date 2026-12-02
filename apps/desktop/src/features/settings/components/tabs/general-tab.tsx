@@ -1,12 +1,10 @@
 import { FolderOpen } from "lucide-react";
+import { openPathInOs, pickDirectory } from "@/shared/commands";
 import { Button } from "@/shared/ui/button";
-import { useSettingsStore } from "@/stores";
 import { SectionHeading, SettingCard } from "../primitives";
 import type { SettingsTabProps } from "../types";
 
 export function GeneralTab({ settings, updateSettings }: SettingsTabProps) {
-  const pickDirectory = useSettingsStore((s) => s.pickDirectory);
-  const openPathInOs = useSettingsStore((s) => s.openPathInOs);
   return (
     <>
       <SectionHeading>Thư mục tải xuống</SectionHeading>

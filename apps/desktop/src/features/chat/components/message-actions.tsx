@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { CornerUpLeft, Forward, RotateCcw, SmilePlus, Star, Trash2, Undo2 } from "lucide-react";
+import { deleteForMe, recallMessage } from "@/shared/commands";
 import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
 import {
@@ -151,11 +152,7 @@ export function MessageContextMenu({ msg, thread, onSelectReaction }: MessageCon
         {msg.is_starred ? "Bỏ gắn sao" : "Gắn sao"}
       </ContextMenuItem>
       {msg.is_outgoing ? (
-        <ContextMenuItem
-          onClick={() =>
-            void useChatStore.getState().recallMessage(thread.id, thread.is_group, msg)
-          }
-        >
+        <ContextMenuItem onClick={() => void recallMessage(thread.id, thread.is_group, msg)}>
           <RotateCcw className="h-4 w-4" /> Thu hồi tin nhắn
         </ContextMenuItem>
       ) : null}
@@ -165,7 +162,7 @@ export function MessageContextMenu({ msg, thread, onSelectReaction }: MessageCon
         onClick={() => {
           deleteMessageLocal(thread.id, msg.id, msg.ts);
           setStatusMessage("Đã xóa tin nhắn khỏi lịch sử máy này");
-          void useChatStore.getState().deleteForMe(thread.id, thread.is_group, msg);
+          void deleteForMe(thread.id, thread.is_group, msg);
         }}
       >
         <Trash2 className="h-4 w-4" /> Xóa chỉ ở phía tôi

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Mic, MicOff, PhoneCall, PhoneOff, SlidersHorizontal } from "lucide-react";
+import { endCall, listAudioDevices, setCallMuted } from "@/shared/commands";
 import type { AudioDeviceList, CallPhase } from "@/shared/types/ipc.generated";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
@@ -85,7 +86,7 @@ export function ActiveCallBar() {
 
   const handleToggleMute = async () => {
     try {
-      await useCallStore.getState().setCallMuted(!isMuted);
+      await setCallMuted(!isMuted);
     } catch (err) {
       console.error("Failed to toggle call mute:", err);
       showToast("Không thể đổi trạng thái mic", "error");
@@ -99,7 +100,7 @@ export function ActiveCallBar() {
     }
     setLoadingDevices(true);
     try {
-      const list = await useCallStore.getState().listAudioDevices();
+      const list = await listAudioDevices();
       setDevices(list);
     } catch (err) {
       console.error("Failed to list audio devices:", err);
@@ -149,7 +150,7 @@ export function ActiveCallBar() {
 
   const handleEndCall = async () => {
     try {
-      await useCallStore.getState().endCall();
+      await endCall();
     } catch (err) {
       console.error("Failed to end call:", err);
       showToast("Không thể kết thúc cuộc gọi", "error");

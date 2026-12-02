@@ -1,0 +1,21 @@
+import { getIpcClient } from "@/shared/api/ipc";
+
+export function suggestComposerStickers(text: string): Promise<void> {
+  return getIpcClient().suggestComposerStickers(text);
+}
+
+export function searchStickers(query: string): Promise<void> {
+  return getIpcClient().searchStickers(query);
+}
+
+export function fetchStickerStore(): Promise<void> {
+  return getIpcClient().fetchStickerStore();
+}
+
+export function fetchStickerPack(packId: number, packName: string): Promise<void> {
+  return getIpcClient().fetchStickerPack(packId, packName);
+}
+
+export function parseLinkPreview(url: string): Promise<void> {
+  return getIpcClient().parseLinkPreview(url);
+}

@@ -17,7 +17,7 @@ use crate::protocol::messaging::threads::{
     update_pinned_conversation,
 };
 use crate::protocol::messaging::unread::{
-    get_mute_snapshot, set_mute_conversation, set_unread_mark,
+    get_mute_snapshot, set_mute_conversation, set_unread_mark, MuteSnapshot,
 };
 use crate::protocol::messaging::Thread;
 use crate::protocol::session::{Session, SessionStatus};
@@ -25,6 +25,7 @@ use crate::protocol::social::groups::resolve_thread_names;
 use crate::protocol::sync::{
     fetch_phone_messages, fetch_thread_history, format_phone_sync_final_message, SyncState,
 };
+use crate::protocol::wire::{strip_group_prefix, ActionAck};
 
 pub(super) fn apply_synced_profile(
     session: &mut Session,
@@ -68,7 +69,137 @@ async fn compose_sync_thread(
     .await
 }
 
+pub(super) fn thread_id_aliases(thread_id: &str, is_group: bool) -> Vec<String> {
+    let mut aliases = Vec::with_capacity(4);
+    if !thread_id.is_empty() {
+        aliases.push(thread_id.to_string());
+    }
+    if is_group {
+        let clean = strip_group_prefix(thread_id).trim();
+        if !clean.is_empty() {
+            for cand in [
+                clean.to_string(),
+                format!("g{clean}"),
+                format!("group_{clean}"),
+            ] {
+                if !aliases.contains(&cand) {
+                    aliases.push(cand);
+                }
+            }
+        }
+    }
+    aliases
+}
+
+pub(super) trait ThreadMutationTransport: Send + Sync {
+    fn update_pinned(
+        &self,
+        thread_id: &str,
+        is_group: bool,
+        pin: bool,
+    ) -> impl std::future::Future<Output = Result<ActionAck>> + Send;
+    fn set_muted(
+        &self,
+        thread_id: &str,
+        is_group: bool,
+        duration_sec: i64,
+        mute: bool,
+    ) -> impl std::future::Future<Output = Result<ActionAck>> + Send;
+    fn get_mute_snapshot(
+        &self,
+        now_unix: i64,
+    ) -> impl std::future::Future<Output = Result<MuteSnapshot>> + Send;
+    fn set_hidden(
+        &self,
+        thread_id: &str,
+        is_group: bool,
+        hide: bool,
+    ) -> impl std::future::Future<Output = Result<ActionAck>> + Send;
+}
+
+struct SessionThreadMutationTransport<'a>(&'a Session);
+
+impl ThreadMutationTransport for SessionThreadMutationTransport<'_> {
+    async fn update_pinned(&self, thread_id: &str, is_group: bool, pin: bool) -> Result<ActionAck> {
+        update_pinned_conversation(self.0, thread_id, is_group, pin).await
+    }
+
+    async fn set_muted(
+        &self,
+        thread_id: &str,
+        is_group: bool,
+        duration_sec: i64,
+        mute: bool,
+    ) -> Result<ActionAck> {
+        set_mute_conversation(self.0, thread_id, is_group, duration_sec, mute).await
+    }
+
+    async fn get_mute_snapshot(&self, now_unix: i64) -> Result<MuteSnapshot> {
+        get_mute_snapshot(self.0, now_unix).await
+    }
+
+    async fn set_hidden(&self, thread_id: &str, is_group: bool, hide: bool) -> Result<ActionAck> {
+        set_hidden_conversation(self.0, thread_id, is_group, hide).await
+    }
+}
+
+fn ensure_ack_ok(ack: ActionAck, action: &str) -> Result<()> {
+    if ack.is_ok() {
+        return Ok(());
+    }
+    let code = ack.err_code().unwrap_or(-1);
+    let msg = ack
+        .error_message
+        .unwrap_or_else(|| format!("{action} thất bại (mã {code})"));
+    anyhow::bail!("{msg}");
+}
+
 impl CoreEngine {
+    pub(super) fn canonical_thread_id(&self, thread_id: &str, is_group: bool) -> String {
+        let clean = strip_group_prefix(thread_id).trim();
+        if let Ok(known) = self.known_threads.lock() {
+            if let Some((id, _, _)) = known.iter().find(|(id, _, grp)| {
+                id == thread_id || (is_group && *grp && strip_group_prefix(id).trim() == clean)
+            }) {
+                return id.clone();
+            }
+        }
+        thread_id.to_string()
+    }
+
+    pub(super) fn normalize_mute_map(
+        &self,
+        mutes: std::collections::HashMap<String, i64>,
+    ) -> std::collections::HashMap<String, i64> {
+        mutes
+            .into_iter()
+            .map(|(k, until)| {
+                let is_group = k.starts_with('g') || k.starts_with("group_");
+                (self.canonical_thread_id(&k, is_group), until)
+            })
+            .collect()
+    }
+
+    pub(super) fn sync_mute_snapshot_into_settings(
+        &self,
+        mutes: std::collections::HashMap<String, i64>,
+    ) -> std::collections::HashMap<String, i64> {
+        let normalized = self.normalize_mute_map(mutes);
+        let updated = self.update_settings_with(|settings| {
+            for (k, &until) in &normalized {
+                let is_group = k.starts_with('g') || k.starts_with("group_");
+                for alias in thread_id_aliases(k, is_group) {
+                    if alias != *k {
+                        settings.muted_threads.remove(&alias);
+                    }
+                }
+                settings.muted_threads.insert(k.clone(), until);
+            }
+        });
+        let _ = updated;
+        normalized
+    }
+
     /// Load cached threads hydrated with up to `preview_msgs_per_thread` recent messages from SQLite.
     pub async fn list_threads(&self, preview_msgs_per_thread: usize) -> Vec<Thread> {
         self.store.list_threads(preview_msgs_per_thread).await
@@ -78,9 +209,45 @@ impl CoreEngine {
         self.store.persist_threads(threads_snapshot).await;
     }
 
-    pub async fn pin_thread(&self, thread_id: &str, is_group: bool, pin: bool) {
+    /// Pin or unpin a conversation on Zalo, keeping `AppSettings` and thread persistence in sync.
+    ///
+    /// # Errors
+    /// Returns an error if the remote pin mutation fails or returns a non-zero error code.
+    pub async fn pin_thread(&self, thread_id: &str, is_group: bool, pin: bool) -> Result<()> {
         let s = self.session.lock().await.clone();
-        let _ = update_pinned_conversation(&s, thread_id, is_group, pin).await;
+        self.pin_thread_with(
+            &SessionThreadMutationTransport(&s),
+            thread_id,
+            is_group,
+            pin,
+        )
+        .await
+    }
+
+    pub(super) async fn pin_thread_with<T: ThreadMutationTransport>(
+        &self,
+        transport: &T,
+        thread_id: &str,
+        is_group: bool,
+        pin: bool,
+    ) -> Result<()> {
+        let ack = transport.update_pinned(thread_id, is_group, pin).await?;
+        ensure_ack_ok(ack, "Ghim hội thoại")?;
+
+        let canonical_id = self.canonical_thread_id(thread_id, is_group);
+        let aliases = thread_id_aliases(thread_id, is_group);
+        self.store
+            .set_thread_pinned(&canonical_id, is_group, pin)
+            .await;
+
+        let updated = self.update_settings_with(|settings| {
+            settings.pinned_threads.retain(|id| !aliases.contains(id));
+            if pin {
+                settings.pinned_threads.push(canonical_id);
+            }
+        });
+        self.emit(CoreEvent::SettingsUpdated(updated));
+        Ok(())
     }
 
     pub async fn mark_thread_unread(&self, thread_id: &str, is_group: bool, unread: bool) {
@@ -89,23 +256,138 @@ impl CoreEngine {
         let _ = set_unread_mark(&s, thread_id, is_group, unread).await;
     }
 
+    /// Mute or unmute a conversation on Zalo, keeping `AppSettings` and SQLite/cache in sync.
+    ///
+    /// # Errors
+    /// Returns an error if the remote mute mutation fails or returns a non-zero error code.
     pub async fn mute_thread(
         &self,
         thread_id: &str,
         is_group: bool,
         duration_sec: i64,
         mute: bool,
-    ) {
+    ) -> Result<()> {
         let s = self.session.lock().await.clone();
-        let _ = set_mute_conversation(&s, thread_id, is_group, duration_sec, mute).await;
-        if let Ok(snap) = get_mute_snapshot(&s, unix_now()).await {
-            self.emit(CoreEvent::MuteSnapshotSynced(snap.mutes));
-        }
+        self.mute_thread_with(
+            &SessionThreadMutationTransport(&s),
+            thread_id,
+            is_group,
+            duration_sec,
+            mute,
+        )
+        .await
     }
 
-    pub async fn hide_thread(&self, thread_id: &str, is_group: bool, hide: bool) {
+    pub(super) async fn mute_thread_with<T: ThreadMutationTransport>(
+        &self,
+        transport: &T,
+        thread_id: &str,
+        is_group: bool,
+        duration_sec: i64,
+        mute: bool,
+    ) -> Result<()> {
+        let ack = transport
+            .set_muted(thread_id, is_group, duration_sec, mute)
+            .await?;
+        ensure_ack_ok(ack, "Tắt thông báo hội thoại")?;
+
+        let now = unix_now();
+        let (muted, muted_until, settings_until) = if mute && duration_sec != 0 {
+            if duration_sec < 0 {
+                (true, None, Some(-1))
+            } else {
+                let until = now.saturating_add(duration_sec);
+                (true, Some(until), Some(until))
+            }
+        } else {
+            (false, None, None)
+        };
+
+        let canonical_id = self.canonical_thread_id(thread_id, is_group);
+        let aliases = thread_id_aliases(thread_id, is_group);
+        self.store
+            .set_thread_muted(&canonical_id, is_group, muted, muted_until)
+            .await;
+
+        let mut updated = self.update_settings_with(|settings| {
+            for alias in &aliases {
+                settings.muted_threads.remove(alias);
+            }
+            if let Some(until) = settings_until {
+                settings.muted_threads.insert(canonical_id.clone(), until);
+            }
+        });
+
+        if let Ok(snap) = transport.get_mute_snapshot(now).await {
+            let mut normalized = self.normalize_mute_map(snap.mutes);
+            for alias in &aliases {
+                normalized.remove(alias);
+            }
+            if let Some(until) = settings_until {
+                normalized.entry(canonical_id.clone()).or_insert(until);
+            }
+            updated = self.update_settings_with(|settings| {
+                for alias in &aliases {
+                    settings.muted_threads.remove(alias);
+                }
+                for (k, &until) in &normalized {
+                    let grp = k.starts_with('g') || k.starts_with("group_");
+                    for alias in thread_id_aliases(k, grp) {
+                        if alias != *k {
+                            settings.muted_threads.remove(&alias);
+                        }
+                    }
+                    settings.muted_threads.insert(k.clone(), until);
+                }
+            });
+            self.emit(CoreEvent::MuteSnapshotSynced(normalized));
+        }
+
+        self.emit(CoreEvent::SettingsUpdated(updated));
+        Ok(())
+    }
+
+    /// Hide or unhide a conversation on Zalo, keeping `AppSettings` and thread persistence in sync.
+    ///
+    /// # Errors
+    /// Returns an error if the remote hide mutation fails or returns a non-zero error code.
+    pub async fn hide_thread(&self, thread_id: &str, is_group: bool, hide: bool) -> Result<()> {
         let s = self.session.lock().await.clone();
-        let _ = set_hidden_conversation(&s, thread_id, is_group, hide).await;
+        self.hide_thread_with(
+            &SessionThreadMutationTransport(&s),
+            thread_id,
+            is_group,
+            hide,
+        )
+        .await
+    }
+
+    pub(super) async fn hide_thread_with<T: ThreadMutationTransport>(
+        &self,
+        transport: &T,
+        thread_id: &str,
+        is_group: bool,
+        hide: bool,
+    ) -> Result<()> {
+        let ack = transport.set_hidden(thread_id, is_group, hide).await?;
+        ensure_ack_ok(ack, "Ẩn hội thoại")?;
+
+        let canonical_id = self.canonical_thread_id(thread_id, is_group);
+        let aliases = thread_id_aliases(thread_id, is_group);
+        self.store
+            .set_thread_hidden(&canonical_id, is_group, hide)
+            .await;
+
+        let updated = self.update_settings_with(|settings| {
+            for alias in &aliases {
+                settings.hidden_threads.remove(alias);
+            }
+            if hide {
+                settings.hidden_threads.insert(canonical_id);
+            }
+        });
+        self.emit(CoreEvent::SettingsUpdated(updated));
+        Ok(())
     }
 
     pub async fn delete_thread(&self, thread_id: &str, is_group: bool, last_cli_msg_id: &str) {
@@ -194,7 +476,8 @@ impl CoreEngine {
             return;
         }
         if let Some(mutes) = outcome.mutes {
-            self.emit(CoreEvent::MuteSnapshotSynced(mutes));
+            let normalized = self.sync_mute_snapshot_into_settings(mutes);
+            self.emit(CoreEvent::MuteSnapshotSynced(normalized));
         }
         if !outcome.mute_events.is_empty() {
             self.emit(CoreEvent::MuteEventsReceived(outcome.mute_events));
@@ -584,5 +867,196 @@ mod tests {
             s.login.as_ref().map(|l| l.avatar.as_str()),
             Some("https://s160-26-ava-talk.zadn.vn/sample.jpg")
         );
+    }
+
+    struct StubThreadTransport {
+        pin_err: Option<&'static str>,
+        mute_ack: ActionAck,
+        hide_ack: ActionAck,
+        mute_snapshot: std::collections::HashMap<String, i64>,
+    }
+
+    impl Default for StubThreadTransport {
+        fn default() -> Self {
+            Self {
+                pin_err: None,
+                mute_ack: ActionAck::ok(),
+                hide_ack: ActionAck::ok(),
+                mute_snapshot: std::collections::HashMap::new(),
+            }
+        }
+    }
+
+    impl ThreadMutationTransport for StubThreadTransport {
+        async fn update_pinned(
+            &self,
+            _thread_id: &str,
+            _is_group: bool,
+            _pin: bool,
+        ) -> Result<ActionAck> {
+            if let Some(msg) = self.pin_err {
+                anyhow::bail!("{msg}");
+            }
+            Ok(ActionAck::ok())
+        }
+
+        async fn set_muted(
+            &self,
+            _thread_id: &str,
+            _is_group: bool,
+            _duration_sec: i64,
+            _mute: bool,
+        ) -> Result<ActionAck> {
+            Ok(self.mute_ack.clone())
+        }
+
+        async fn get_mute_snapshot(&self, _now_unix: i64) -> Result<MuteSnapshot> {
+            let mut snap = MuteSnapshot::default();
+            snap.mutes = self.mute_snapshot.clone();
+            Ok(snap)
+        }
+
+        async fn set_hidden(
+            &self,
+            _thread_id: &str,
+            _is_group: bool,
+            _hide: bool,
+        ) -> Result<ActionAck> {
+            Ok(self.hide_ack.clone())
+        }
+    }
+
+    struct CollectSink(Arc<std::sync::Mutex<Vec<CoreEvent>>>);
+    impl crate::core::events::CoreEventSink for CollectSink {
+        fn emit(&self, event: CoreEvent) {
+            self.0.lock().unwrap().push(event);
+        }
+    }
+
+    #[tokio::test]
+    async fn pin_mute_hide_sync_app_settings_store_and_canonical_group_ids() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let db_file = std::env::temp_dir().join(format!("alolite-pin-mute-hide-{nonce}.db"));
+        let db_path = db_file.to_string_lossy().into_owned();
+
+        let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = Arc::new(CollectSink(Arc::clone(&events)));
+        let mut session = Session::new(false, false, false).unwrap();
+        session.login = Some(LoginInfo {
+            uin: "100".into(),
+            display_name: "Tester".into(),
+            ..Default::default()
+        });
+        let engine = CoreEngine::with_db_path(session, &db_path, sink);
+        engine
+            .store
+            .persist_threads(vec![Thread {
+                id: "12345".into(),
+                name: "Group A".into(),
+                is_group: true,
+                ..Default::default()
+            }])
+            .await;
+        engine.set_known_threads(vec![("12345".into(), "Group A".into(), true)]);
+
+        // Seed stale g-prefixed alias in AppSettings to verify canonical cleanup.
+        let mut initial = engine.settings();
+        initial.muted_threads.insert("g12345".into(), -1);
+        engine.save_settings(initial);
+
+        let transport = StubThreadTransport {
+            mute_snapshot: [("g12345".to_string(), -1)].into_iter().collect(),
+            ..Default::default()
+        };
+
+        engine
+            .pin_thread_with(&transport, "g12345", true, true)
+            .await
+            .unwrap();
+        assert_eq!(engine.settings().pinned_threads, vec!["12345".to_string()]);
+
+        engine
+            .mute_thread_with(&transport, "g12345", true, -1, true)
+            .await
+            .unwrap();
+        assert_eq!(engine.settings().muted_threads.get("12345"), Some(&-1));
+        assert!(!engine.settings().muted_threads.contains_key("g12345"));
+
+        // Verify SQLite persisted mute state onto the matching "12345" thread row.
+        let unreads = engine.store.load_thread_unreads_for("100").await;
+        assert!(unreads.get("12345").is_some_and(|u| u.muted));
+
+        // Unmute cleans up both canonical and alias keys and clears SQLite mute.
+        let unmute_transport = StubThreadTransport::default();
+        engine
+            .mute_thread_with(&unmute_transport, "12345", true, 0, false)
+            .await
+            .unwrap();
+        assert!(!engine.settings().muted_threads.contains_key("12345"));
+        assert!(!engine.settings().muted_threads.contains_key("g12345"));
+        let unreads_after = engine.store.load_thread_unreads_for("100").await;
+        assert!(unreads_after.get("12345").is_some_and(|u| !u.muted));
+
+        engine
+            .hide_thread_with(&transport, "g12345", true, true)
+            .await
+            .unwrap();
+        assert!(engine.settings().hidden_threads.contains("12345"));
+        assert!(!engine.settings().hidden_threads.contains("g12345"));
+
+        let captured = events.lock().unwrap();
+        assert!(
+            captured.iter().any(
+                |e| matches!(e, CoreEvent::SettingsUpdated(s) if s.hidden_threads.contains("12345"))
+            ),
+            "expected CoreEvent::SettingsUpdated to be emitted"
+        );
+
+        let _ = std::fs::remove_file(&db_file);
+        let _ = std::fs::remove_file(format!("{db_path}-wal"));
+        let _ = std::fs::remove_file(format!("{db_path}-shm"));
+    }
+
+    #[tokio::test]
+    async fn pin_mute_hide_failure_leaves_settings_and_store_unchanged() {
+        let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = Arc::new(CollectSink(Arc::clone(&events)));
+        let session = Session::new(false, false, false).unwrap();
+        let engine = CoreEngine::with_db_path(session, ":memory:", sink);
+
+        let failing_transport = StubThreadTransport {
+            pin_err: Some("network error"),
+            mute_ack: ActionAck {
+                error_code: Some(600),
+                error_message: Some("Session expired".into()),
+            },
+            hide_ack: ActionAck {
+                error_code: Some(500),
+                error_message: Some("Server error".into()),
+            },
+            ..Default::default()
+        };
+
+        assert!(engine
+            .pin_thread_with(&failing_transport, "t1", false, true)
+            .await
+            .is_err());
+        assert!(engine
+            .mute_thread_with(&failing_transport, "t1", false, -1, true)
+            .await
+            .is_err());
+        assert!(engine
+            .hide_thread_with(&failing_transport, "t1", false, true)
+            .await
+            .is_err());
+
+        let settings = engine.settings();
+        assert!(settings.pinned_threads.is_empty());
+        assert!(settings.muted_threads.is_empty());
+        assert!(settings.hidden_threads.is_empty());
+        assert!(events.lock().unwrap().is_empty());
     }
 }

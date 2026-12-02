@@ -70,6 +70,14 @@ describe("Domain Stores Architecture", () => {
 
   it("useChatStore updates threads and messages with Immer", () => {
     const chat = useChatStore.getState();
+    expect("unreadCounts" in chat).toBe(false);
+    expect("appendMessage" in chat).toBe(false);
+    expect("updateMessageDelivery" in chat).toBe(false);
+    expect("setSending" in chat).toBe(false);
+    expect("syncProgress" in chat).toBe(false);
+    expect("lastSyncStats" in chat).toBe(false);
+    expect("sendingMsgIds" in chat).toBe(false);
+
     const mockThread: Thread = {
       id: "thread-1",
       name: "Team DevOps",
@@ -114,14 +122,14 @@ describe("Domain Stores Architecture", () => {
       ts: Date.now(),
     };
 
-    chat.appendMessage("thread-1", msg);
+    chat.reconcileSentMessageInThread("thread-1", msg);
     const updated = useChatStore.getState().threads[0];
     expect(updated?.messages.length).toBe(1);
     expect(updated?.preview).toBe("Đã triển khai kiến trúc mới!");
 
     chat.selectThread("thread-1");
     expect(useChatStore.getState().selectedThreadId).toBe("thread-1");
-    expect(useChatStore.getState().unreadCounts["thread-1"]).toBe(0);
+    expect(useChatStore.getState().threads[0]?.unread.unread_ids).toEqual([]);
   });
 
   it("useContactsStore updates subtabs and phone lookup", () => {
@@ -262,20 +270,91 @@ describe("useSettingsStore & IpcClient port", () => {
     expect(useUIStore.getState().toast?.message).toBe("Không thể lưu cấu hình");
   });
 
-  it("rolls back optimistic togglePinThread when pinThread rejects", async () => {
+  it("rolls back optimistic togglePinThread in memory without calling saveSettings when pinThread rejects", async () => {
     const base = sampleSettings({ pinned_threads: [] });
     useSettingsStore.getState().setSettings(base);
+    let saveCalls = 0;
 
     setIpcClient({
       ...getIpcClient(),
       pinThread: () => Promise.reject(new Error("Chưa đăng nhập")),
-      saveSettings: (next) => Promise.resolve(next),
+      saveSettings: (next) => {
+        saveCalls += 1;
+        return Promise.resolve(next);
+      },
     });
 
     await useSettingsStore.getState().togglePinThread("thread-1", false);
 
+    expect(saveCalls).toBe(0);
     expect(useSettingsStore.getState().settings?.pinned_threads).toEqual([]);
     expect(useUIStore.getState().toast?.kind).toBe("error");
     expect(useUIStore.getState().toast?.message).toBe("Chưa đăng nhập");
+  });
+
+  it("mutates pinned_threads, muted_threads, and hidden_threads via single IPC without saveSettings", async () => {
+    const base = sampleSettings({ pinned_threads: [], muted_threads: {}, hidden_threads: [] });
+    useSettingsStore.getState().setSettings(base);
+    let saveCalls = 0;
+    const dispatched: string[] = [];
+
+    setIpcClient({
+      ...getIpcClient(),
+      saveSettings: (next) => {
+        saveCalls += 1;
+        return Promise.resolve(next);
+      },
+      pinThread: (threadId, _isGroup, pin) => {
+        dispatched.push(`pin:${threadId}:${pin}`);
+        return Promise.resolve();
+      },
+      muteThread: (threadId, _isGroup, durationSec, mute) => {
+        dispatched.push(`mute:${threadId}:${durationSec}:${mute}`);
+        return Promise.resolve();
+      },
+      hideThread: (threadId, _isGroup, hide) => {
+        dispatched.push(`hide:${threadId}:${hide}`);
+        return Promise.resolve();
+      },
+    });
+
+    await useSettingsStore.getState().togglePinThread("thread-1", false);
+    await useSettingsStore.getState().muteThread("thread-2", true, -1, true, -1);
+    await useSettingsStore.getState().hideThread("thread-3", false);
+
+    expect(saveCalls).toBe(0);
+    expect(dispatched).toEqual([
+      "pin:thread-1:true",
+      "mute:thread-2:-1:true",
+      "hide:thread-3:true",
+    ]);
+    expect(useSettingsStore.getState().settings?.pinned_threads).toEqual(["thread-1"]);
+    expect(useSettingsStore.getState().settings?.muted_threads).toEqual({ "thread-2": -1 });
+    expect(useSettingsStore.getState().settings?.hidden_threads).toEqual(["thread-3"]);
+  });
+
+  it("rolls back muteThread and hideThread in memory without calling saveSettings on rejection", async () => {
+    const base = sampleSettings({ muted_threads: { "t-1": -1 }, hidden_threads: [] });
+    useSettingsStore.getState().setSettings(base);
+    let saveCalls = 0;
+
+    setIpcClient({
+      ...getIpcClient(),
+      saveSettings: (next) => {
+        saveCalls += 1;
+        return Promise.resolve(next);
+      },
+      muteThread: () => Promise.reject(new Error("Lỗi tắt thông báo")),
+      hideThread: () => Promise.reject(new Error("Lỗi ẩn hội thoại")),
+    });
+
+    await useSettingsStore.getState().muteThread("t-1", false, 0, false, null);
+    expect(useSettingsStore.getState().settings?.muted_threads).toEqual({ "t-1": -1 });
+    expect(useUIStore.getState().toast?.message).toBe("Lỗi tắt thông báo");
+
+    await useSettingsStore.getState().hideThread("t-2", false);
+    expect(useSettingsStore.getState().settings?.hidden_threads).toEqual([]);
+    expect(useUIStore.getState().toast?.message).toBe("Lỗi ẩn hội thoại");
+    expect(saveCalls).toBe(0);
   });
 });

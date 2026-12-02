@@ -183,11 +183,11 @@ describe("coreEventRouter + feature domain invariants", () => {
 
     const chat = useChatStore.getState();
     expect(chat.selectedThreadId).toBe("u_200");
-    expect(chat.unreadCounts.u_100).toBe(1);
+    expect(chat.threads.find((t) => t.id === "u_100")?.unread.unread_ids.length).toBe(1);
     expect(chat.threads[0]?.id).toBe("u_100");
   });
 
-  it("does not fabricate unreadCounts from message array growth when UnreadState is empty (#74)", () => {
+  it("does not fabricate unread_ids from message array growth when UnreadState is empty (#74)", () => {
     const settings = makeSettings();
     const t1 = makeThread("u_100", "Minh Anh", 1000, [
       {
@@ -249,8 +249,50 @@ describe("coreEventRouter + feature domain invariants", () => {
     });
 
     const chat = useChatStore.getState();
-    expect(chat.unreadCounts.u_100).toBe(0);
+    expect(chat.threads.find((t) => t.id === "u_100")?.unread.unread_ids.length).toBe(0);
     expect(chat.threads.find((t) => t.id === "u_100")?.unread.last_seen_id).toBe("100");
+  });
+
+  it("syncs SettingsUpdated into useSettingsStore and re-sorts pinned threads", () => {
+    const settings = makeSettings();
+    const older = makeThread("u_old", "Older", 100);
+    const newer = makeThread("u_new", "Newer", 200);
+    bootstrapStores({
+      app_version: "0.0.1",
+      dev_mode: false,
+      logged_in: true,
+      uin: "999",
+      display_name: "Me",
+      avatar: null,
+      threads: [newer, older],
+      settings,
+      saved_accounts: [],
+      popular_stickers: [],
+      onion_stickers: [],
+      pinned_packs: [],
+      app_logo_data_url: "",
+      active_db_path: "test.db",
+      sync_running: false,
+      phone_sync_running: false,
+      inline_video_supported: true,
+      inline_video_reason: null,
+      voice_call_supported: true,
+      voice_call_reason: null,
+    });
+    expect(useChatStore.getState().threads.map((t) => t.id)).toEqual(["u_new", "u_old"]);
+
+    dispatchCoreEvent({
+      type: "SettingsUpdated",
+      payload: {
+        settings: {
+          ...settings,
+          pinned_threads: ["u_old"],
+        },
+      },
+    });
+
+    expect(useChatStore.getState().threads.map((t) => t.id)).toEqual(["u_old", "u_new"]);
+    expect(useChatStore.getState().threads[0]?.presentation.pinned).toBe(true);
   });
 
   it("reconciles MessageSent, Reacted, MessageRecalled, and MessageDeleted cleanly (INV-4)", () => {

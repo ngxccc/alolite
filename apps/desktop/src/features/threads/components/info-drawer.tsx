@@ -13,6 +13,7 @@ import {
   UserX,
   X,
 } from "lucide-react";
+import { acceptFriend, addFriend, deleteThread, rejectFriend, undoFriend } from "@/shared/commands";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { Button } from "@/shared/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
@@ -63,11 +64,6 @@ export function InfoDrawer() {
   const togglePinThread = useSettingsStore((s) => s.togglePinThread);
   const muteThread = useSettingsStore((s) => s.muteThread);
   const toggleInfoDrawer = useChatStore((s) => s.toggleInfoDrawer);
-  const deleteThread = useChatStore((s) => s.deleteThread);
-  const addFriend = useContactsStore((s) => s.addFriend);
-  const acceptFriend = useContactsStore((s) => s.acceptFriend);
-  const rejectFriend = useContactsStore((s) => s.rejectFriend);
-  const undoFriend = useContactsStore((s) => s.undoFriend);
   const friendStatusMap = useContactsStore((s) => s.friendStatusByUid);
   const userOnlineMap = useContactsStore((s) => s.userOnlineMap);
   const mediaCache = useMediaCacheStore((s) => s.mediaCache);

@@ -12,6 +12,7 @@ use tokio::sync::Mutex;
 
 use super::autoreply::{load_autoreply_rules, save_autoreply_rules, AutoReplyRule};
 use super::events::{CoreEvent, CoreEventSink, NoopEventSink};
+use crate::core::settings::AppSettings;
 use crate::protocol::messaging::polling::PollState;
 use crate::protocol::messaging::Thread;
 use crate::protocol::session::Session;
@@ -72,6 +73,10 @@ pub struct CoreEngine {
     pub(super) sync_state: Arc<SyncState>,
     /// Cached auto-reply rules loaded at engine startup and updated on save.
     pub(super) autoreply_rules: Arc<StdMutex<Vec<AutoReplyRule>>>,
+    /// Cached application settings owned by [`CoreEngine`] and synced with thread persistence.
+    pub(super) settings: StdMutex<AppSettings>,
+    /// Writes `app_settings.json` on mutation when `true` (disabled in isolated test engines).
+    pub(super) persist_settings_to_disk: bool,
 }
 
 impl CoreEngine {
@@ -109,6 +114,8 @@ impl CoreEngine {
             call_manager,
             sync_state: Arc::new(SyncState::default()),
             autoreply_rules: Arc::new(StdMutex::new(load_autoreply_rules())),
+            settings: StdMutex::new(AppSettings::load()),
+            persist_settings_to_disk: true,
         })
     }
 
@@ -169,6 +176,8 @@ impl CoreEngine {
             call_manager,
             sync_state: Arc::new(SyncState::default()),
             autoreply_rules: Arc::new(StdMutex::new(load_autoreply_rules())),
+            settings: StdMutex::new(AppSettings::default()),
+            persist_settings_to_disk: false,
         })
     }
 
@@ -180,6 +189,25 @@ impl CoreEngine {
     /// Create an engine for headless CLI/MCP usage backed by the default per-account `Store` path.
     pub fn headless_default(session: Session) -> Arc<Self> {
         Self::new(session, Arc::new(NoopEventSink))
+    }
+
+    /// Return a snapshot of the current [`AppSettings`].
+    pub fn settings(&self) -> AppSettings {
+        self.settings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub(super) fn update_settings_with(&self, f: impl FnOnce(&mut AppSettings)) -> AppSettings {
+        let mut guard = self.settings.lock().unwrap_or_else(|e| e.into_inner());
+        f(&mut guard);
+        let snapshot = guard.clone();
+        drop(guard);
+        if self.persist_settings_to_disk {
+            snapshot.save();
+        }
+        snapshot
     }
 
     /// Return the cached auto-reply rule list.

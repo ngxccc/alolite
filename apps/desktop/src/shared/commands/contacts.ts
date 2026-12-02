@@ -1,0 +1,27 @@
+import { getIpcClient } from "@/shared/api/ipc";
+
+export function lookupPhone(phone: string): Promise<void> {
+  return getIpcClient().lookupPhone(phone);
+}
+
+export function checkFriendStatus(userId: string): Promise<void> {
+  const client = getIpcClient();
+  if (!client.isTauriRuntime()) return Promise.resolve();
+  return client.checkFriendStatus(userId);
+}
+
+export function addFriend(userId: string, userName: string): Promise<void> {
+  return getIpcClient().addFriend(userId, userName);
+}
+
+export function acceptFriend(userId: string, userName: string): Promise<void> {
+  return getIpcClient().acceptFriend(userId, userName);
+}
+
+export function rejectFriend(userId: string, userName: string): Promise<void> {
+  return getIpcClient().rejectFriend(userId, userName);
+}
+
+export function undoFriend(userId: string, userName: string): Promise<void> {
+  return getIpcClient().undoFriend(userId, userName);
+}

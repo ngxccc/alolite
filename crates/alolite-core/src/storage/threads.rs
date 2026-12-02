@@ -329,6 +329,63 @@ impl MessageStore {
         self.write_thread_unread(thread_id, &state)
     }
 
+    fn resolve_existing_thread_id(&self, thread_id: &str, is_group: bool) -> Result<String> {
+        let exact: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT thread_id FROM threads WHERE thread_id = ?1",
+                params![thread_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(found) = exact {
+            return Ok(found);
+        }
+        if is_group {
+            let clean = strip_group_prefix(thread_id).trim();
+            for candidate in [clean.to_string(), format!("g{clean}")] {
+                if candidate == thread_id {
+                    continue;
+                }
+                let hit: Option<String> = self
+                    .conn
+                    .query_row(
+                        "SELECT thread_id FROM threads WHERE thread_id = ?1",
+                        params![candidate],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                if let Some(found) = hit {
+                    return Ok(found);
+                }
+            }
+        }
+        Ok(thread_id.to_string())
+    }
+
+    /// Persist mute state (`is_muted`, `muted_until`) for `thread_id` in SQLite.
+    ///
+    /// # Errors
+    /// Returns an error if the SQLite read or update fails.
+    pub fn set_thread_muted(
+        &mut self,
+        thread_id: &str,
+        is_group: bool,
+        muted: bool,
+        muted_until: Option<i64>,
+    ) -> Result<()> {
+        if thread_id.is_empty() {
+            return Ok(());
+        }
+        let target_id = self.resolve_existing_thread_id(thread_id, is_group)?;
+        let mut state = self
+            .load_thread_unread_single(&target_id)?
+            .unwrap_or_default();
+        state.muted = muted;
+        state.muted_until = muted_until;
+        self.write_thread_unread(&target_id, &state)
+    }
+
     fn load_thread_unread_single(&self, thread_id: &str) -> Result<Option<UnreadState>> {
         let mut stmt = self.conn.prepare(
             "SELECT last_seen_id, unread_ids_json, mention_ids_json, is_marked_unread, is_muted, muted_until

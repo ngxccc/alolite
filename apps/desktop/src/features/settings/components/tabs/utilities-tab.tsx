@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { exportCustomStickersTemplate, spawnMultiProfile } from "@/shared/commands";
 import { useSettingsStore, useUIStore } from "@/stores";
 import type { AutoReplyRule } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
@@ -11,8 +12,6 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
   const autoReplyRules = useSettingsStore((s) => s.autoreplyRules);
   const loadAutoreplyRules = useSettingsStore((s) => s.loadAutoreplyRules);
   const saveAutoreplyRules = useSettingsStore((s) => s.saveAutoreplyRules);
-  const spawnMultiProfile = useSettingsStore((s) => s.spawnMultiProfile);
-  const exportCustomStickersTemplate = useSettingsStore((s) => s.exportCustomStickersTemplate);
   const [newRuleKw, setNewRuleKw] = useState("");
   const [newRuleReply, setNewRuleReply] = useState("");
 

@@ -364,6 +364,11 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       chat.applyMuteEvents(event.payload.events);
       return;
 
+    case "SettingsUpdated":
+      useSettingsStore.getState().setSettings(event.payload.settings);
+      chat.applySettingsSync(event.payload.settings);
+      return;
+
     case "NotificationAuthorization":
       if (event.payload.status_label ?? event.payload.error) {
         ui.setStatusMessage(event.payload.status_label ?? event.payload.error ?? "");
