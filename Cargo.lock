@@ -74,15 +74,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "alolite-cli"
-version = "0.2.1"
-dependencies = [
- "alolite-core",
- "anyhow",
- "tokio",
-]
-
-[[package]]
 name = "alolite-core"
 version = "0.2.1"
 dependencies = [

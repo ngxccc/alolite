@@ -13,7 +13,7 @@ pub mod protocol;
 pub mod services;
 pub mod storage;
 
-pub use common::{clock, data_dir, logger, ui};
+pub use common::{clock, data_dir, logger};
 pub use core::{
     AppSettings, CoreBootstrapSnapshot, CoreEngine, CoreEvent, CoreEventDto, CoreEventSink,
     CoreImageData, CoreStatus, DevDiagnosticsSnapshot, ImportSummaryDto, NoopEventSink,

@@ -59,9 +59,9 @@ fn core_engine_and_cli_must_not_bypass_store_handle() {
         violations.extend(check_no_direct_storage_bypass(&path, &src));
     }
 
-    let cli_main = manifest_dir.join("../alolite-cli/src/main.rs");
-    let cli_src = fs::read_to_string(&cli_main).expect("read alolite-cli/src/main.rs");
-    violations.extend(check_no_direct_storage_bypass(&cli_main, &cli_src));
+    let mcp_bin = manifest_dir.join("src/bin/alolite-mcp.rs");
+    let mcp_src = fs::read_to_string(&mcp_bin).expect("read src/bin/alolite-mcp.rs");
+    violations.extend(check_no_direct_storage_bypass(&mcp_bin, &mcp_src));
 
     assert!(
         violations.is_empty(),

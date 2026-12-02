@@ -797,7 +797,7 @@ pub async fn send_attachment(
             client_message_id: client_id.to_string(),
             sender: "Tôi".into(),
             text: display_text,
-            time: crate::ui::clock(),
+            time: crate::clock::now_clock(),
             is_outgoing: true,
             ts: client_id as i64,
             link_url: Some(final_url),
@@ -985,7 +985,7 @@ pub async fn send_attachment(
         client_message_id: client_id.to_string(),
         sender: "Tôi".into(),
         text: display_text,
-        time: crate::ui::clock(),
+        time: crate::clock::now_clock(),
         is_outgoing: true,
         ts: client_id as i64,
         link_url: if final_url.is_empty() {

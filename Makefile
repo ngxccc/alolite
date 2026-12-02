@@ -1,4 +1,4 @@
-.PHONY: all dev dev-desktop run qr build build-desktop mcp test lint fmt docs package install uninstall clean version-check version-bump release help
+.PHONY: all dev dev-desktop build build-desktop mcp test lint fmt docs package clean version-check version-bump release help
 
 all: dev-desktop
 
@@ -6,16 +6,13 @@ help:
 	@echo "AloLite development commands:"
 	@echo "  make dev-desktop   - Build frontend & run AloLite Tauri desktop app"
 	@echo "  make mcp           - Run AloLite MCP stdio server"
-	@echo "  make qr            - Run AloLite in terminal QR login mode"
-	@echo "  make build         - Build headless CLI/MCP binary (alolite)"
+	@echo "  make build         - Build headless MCP server binary (alolite-mcp)"
 	@echo "  make build-desktop - Build frontend & Tauri desktop binary (alolite-desktop)"
-	@echo "  make test          - Run Rust core/cli tests + desktop TypeScript tests"
+	@echo "  make test          - Run Rust workspace tests + desktop TypeScript tests"
 	@echo "  make lint          - Check Rust workspace with clippy & TypeScript typecheck"
 	@echo "  make fmt           - Format Rust workspace, Desktop UI, scripts & Markdown docs"
 	@echo "  make docs          - Build and open alolite-core private Rustdoc in browser"
 	@echo "  make package       - Build all Linux packages (.deb, .rpm, .AppImage, .tar.gz)"
-	@echo "  make install       - Install desktop entry and icon into ~/.local"
-	@echo "  make uninstall     - Uninstall desktop entry from ~/.local"
 	@echo "  make version-check - Verify all workspace manifests agree on version"
 	@echo "  make version-bump  - Bump version across manifests (e.g. make version-bump VERSION=0.1.1)"
 	@echo "  make release       - Cut release: bump, changelog, tag (e.g. make release VERSION=minor)"
@@ -26,13 +23,10 @@ dev-desktop:
 	cargo run -p alolite-desktop --bin alolite-desktop
 
 mcp:
-	cargo run -p alolite-cli --bin alolite -- --mcp
-
-qr:
-	cargo run -p alolite-cli --bin alolite -- --qr
+	cargo run -p alolite-core --bin alolite-mcp
 
 build:
-	cargo build --release -p alolite-cli --bin alolite
+	cargo build --release -p alolite-core --bin alolite-mcp
 
 build-desktop:
 	cd apps/desktop && bun run build
@@ -55,12 +49,6 @@ docs:
 
 package:
 	./packaging/linux/package-all.sh
-
-install:
-	cargo run --bin alolite -- --install-desktop
-
-uninstall:
-	cargo run --bin alolite -- --uninstall-desktop
 
 clean:
 	cargo clean

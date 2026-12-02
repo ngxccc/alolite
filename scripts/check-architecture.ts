@@ -226,13 +226,13 @@ export function checkStoreHandleBoundary(repoRoot: string): ArchitectureViolatio
       ...evaluateRustLineRules("store-handle-boundary", rel, src, STORE_HANDLE_BYPASS_RULES),
     );
   }
-  const cliMain = path.join(repoRoot, "crates/alolite-cli/src/main.rs");
-  if (existsSync(cliMain)) {
+  const mcpBin = path.join(repoRoot, "crates/alolite-core/src/bin/alolite-mcp.rs");
+  if (existsSync(mcpBin)) {
     violations.push(
       ...evaluateRustLineRules(
         "store-handle-boundary",
-        "crates/alolite-cli/src/main.rs",
-        readFileSync(cliMain, "utf8"),
+        "crates/alolite-core/src/bin/alolite-mcp.rs",
+        readFileSync(mcpBin, "utf8"),
         STORE_HANDLE_BYPASS_RULES,
       ),
     );

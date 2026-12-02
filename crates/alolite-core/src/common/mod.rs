@@ -1,9 +1,8 @@
-//! Common utilities: timestamps, storage paths, logging, and terminal input.
+//! Common utilities: timestamps, storage paths, and logging.
 
 pub mod clock;
 pub mod data_dir;
 pub mod logger;
-pub mod ui;
 
 /// Encode a byte slice as lowercase hexadecimal.
 pub fn hex_lower(bytes: &[u8]) -> String {

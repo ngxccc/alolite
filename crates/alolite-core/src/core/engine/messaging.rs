@@ -88,7 +88,7 @@ impl CoreEngine {
                         client_message_id: client_id.to_string(),
                         sender: "Tôi".into(),
                         text,
-                        time: crate::ui::clock(),
+                        time: crate::clock::now_clock(),
                         is_outgoing: true,
                         ts: unix_now() * 1000,
                         link_url: Some(meta.url),

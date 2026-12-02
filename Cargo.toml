@@ -2,7 +2,6 @@
 resolver = "2"
 members = [
     "crates/alolite-core",
-    "crates/alolite-cli",
     "crates/alolite-desktop",
 ]
 

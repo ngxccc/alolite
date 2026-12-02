@@ -12,6 +12,10 @@ description = "UI-independent Zalo protocol, CoreEngine, SQLite store, and MCP r
 default = []
 call = ["dep:pkg-config", "dep:cc"]
 
+[[bin]]
+name = "alolite-mcp"
+path = "src/bin/alolite-mcp.rs"
+
 [build-dependencies]
 cc = { version = "1.11", optional = true }
 pkg-config = { version = "0.3", optional = true }

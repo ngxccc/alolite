@@ -3,11 +3,10 @@ linker = "clang"
 rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 
 [alias]
-dev = "run --bin alolite"
-dev-qr = "run --bin alolite -- --qr"
-dev-tui = "run --bin alolite -- --tui"
-build-release = "build --release --bin alolite"
-release = "build --release --bin alolite"
+dev = "run -p alolite-desktop --bin alolite-desktop"
+mcp = "run -p alolite-core --bin alolite-mcp"
+build-release = "build --release --bin alolite-mcp"
+release = "build --release --bin alolite-mcp"
 lint = "clippy --all-targets"
 fmt-check = "fmt --all -- --check"
 pkg = "!./packaging/linux/package-all.sh"

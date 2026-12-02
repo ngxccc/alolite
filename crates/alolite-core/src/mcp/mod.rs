@@ -517,7 +517,7 @@ async fn execute_tool_call(engine: &CoreEngine, name: &str, args: &Value) -> (bo
     }
 }
 
-/// Run the MCP JSON-RPC 2.0 server over `stdin`/`stdout` (`alolite --mcp`).
+/// Run the MCP JSON-RPC 2.0 server over `stdin`/`stdout` (`alolite-mcp`).
 pub async fn run_mcp_stdio_server(engine: Arc<CoreEngine>) -> Result<()> {
     use std::io::{BufRead, Write};
     let stdin = std::io::stdin();
