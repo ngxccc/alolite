@@ -28,10 +28,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": [
-      "../../assets/app_icon.png",
-      "../../assets/app_icon.ico"
-    ],
+    "icon": ["../../assets/app_icon.png", "../../assets/app_icon.ico"],
     "windows": {
       "nsis": {
         "installMode": "currentUser"

@@ -55,8 +55,20 @@ lzma-rs = "0.3.0"
 zstd = "0.14.5"
 
 # Networking & Async Runtime
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "io-util", "sync", "process"] }
-tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
+tokio = { version = "1", features = [
+  "rt-multi-thread",
+  "macros",
+  "time",
+  "net",
+  "io-util",
+  "sync",
+  "process",
+] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = [
+  "connect",
+  "handshake",
+  "rustls-tls-webpki-roots",
+] }
 reqwest = { version = "0.13", default-features = false, features = ["cookies", "json", "rustls"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 

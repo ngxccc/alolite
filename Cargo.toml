@@ -1,9 +1,6 @@
 [workspace]
 resolver = "2"
-members = [
-    "crates/alolite-core",
-    "crates/alolite-desktop",
-]
+members = ["crates/alolite-core", "crates/alolite-desktop"]
 
 [workspace.package]
 version = "0.3.0"
