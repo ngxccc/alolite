@@ -155,7 +155,7 @@ async fn concurrent_engines_isolate_sessions_settings_caches_and_stores_without_
         assert_eq!(accounts[0].uin, uin);
         assert!(accounts[0].is_current);
 
-        let snap = engine.bootstrap_snapshot(Vec::new()).await;
+        let snap = engine.bootstrap_snapshot().await;
         assert_eq!(snap.uin, uin);
         assert_eq!(snap.settings.multi_profile_name, format!("profile-{uin}"));
         assert!(snap

@@ -84,10 +84,17 @@ impl CoreEngine {
     }
 
     /// Build the full initial snapshot required by desktop UI hosts (Tauri WebView, etc.).
-    pub async fn bootstrap_snapshot(
+    pub async fn bootstrap_snapshot(&self) -> CoreBootstrapSnapshot {
+        self.bootstrap_snapshot_with_threads(Vec::new()).await
+    }
+
+    pub(super) async fn bootstrap_snapshot_with_threads(
         &self,
         preloaded_threads: Vec<Thread>,
     ) -> CoreBootstrapSnapshot {
+        if self.settings.persists_to_disk() {
+            self.load_startup_session().await;
+        }
         let settings = self.settings();
         settings.apply_privacy_blockers();
         self.apply_call_audio_settings(&settings);
@@ -259,6 +266,52 @@ impl CoreEngine {
         settings.apply_privacy_blockers();
         self.apply_call_audio_settings(&settings);
         self.update_settings_with(|current| *current = settings)
+    }
+
+    /// Export a sample `custom_stickers.json` template inside `spawn_blocking` (`INV-3`).
+    ///
+    /// # Errors
+    /// Returns a formatted error message when the blocking export fails.
+    pub async fn export_custom_stickers_template(&self) -> std::result::Result<String, String> {
+        let dest = self.paths.custom_stickers_file();
+        tokio::task::spawn_blocking(move || {
+            crate::core::stickers::export_custom_stickers_template(&dest)
+                .map(|_| dest.display().to_string())
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    /// Create `path` if missing and open it in the host OS file manager via `spawn_blocking` (`INV-3`).
+    ///
+    /// # Errors
+    /// Returns a formatted error message if spawning the OS file opener fails.
+    pub async fn open_path_in_os(&self, path: PathBuf) -> std::result::Result<(), String> {
+        tokio::task::spawn_blocking(move || {
+            let _ = std::fs::create_dir_all(&path);
+            #[cfg(target_os = "windows")]
+            let mut cmd = {
+                let mut c = std::process::Command::new("explorer");
+                c.arg(&path);
+                c
+            };
+            #[cfg(target_os = "macos")]
+            let mut cmd = {
+                let mut c = std::process::Command::new("open");
+                c.arg(&path);
+                c
+            };
+            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+            let mut cmd = {
+                let mut c = std::process::Command::new("xdg-open");
+                c.arg(&path);
+                c
+            };
+            cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
 
     /// Import local SQLite/JSON Zalo history backup into the active account's SQLite DB.

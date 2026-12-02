@@ -1,6 +1,7 @@
 //! Core application engine owning the single live [`Session`], WebSocket/poll loops,
 //! SQLite persistence, and image/sticker decoding independent of any GUI framework.
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::sync::atomic::{AtomicU32, AtomicU64};
@@ -50,10 +51,163 @@ pub struct CoreStatus {
     pub threads_in_db: usize,
 }
 
+type SettingsWriterFn = Arc<dyn Fn(&AppSettings, &Path) + Send + Sync>;
+
+struct SettingsState {
+    current: AppSettings,
+    pending_disk_write: Option<AppSettings>,
+    writer_active: bool,
+}
+
+/// Single serialized owner for [`AppSettings`] mutations and non-blocking `app_settings.json` persistence.
+pub(super) struct SettingsOwner {
+    state: Arc<StdMutex<SettingsState>>,
+    flushed: Arc<tokio::sync::Notify>,
+    settings_path: PathBuf,
+    persist_to_disk: bool,
+    writer: SettingsWriterFn,
+}
+
+impl SettingsOwner {
+    pub(super) fn new(initial: AppSettings, settings_path: PathBuf, persist_to_disk: bool) -> Self {
+        Self::with_writer(
+            initial,
+            settings_path,
+            persist_to_disk,
+            Arc::new(|snapshot, path| snapshot.save(path)),
+        )
+    }
+
+    pub(super) fn with_writer(
+        initial: AppSettings,
+        settings_path: PathBuf,
+        persist_to_disk: bool,
+        writer: SettingsWriterFn,
+    ) -> Self {
+        Self {
+            state: Arc::new(StdMutex::new(SettingsState {
+                current: initial,
+                pending_disk_write: None,
+                writer_active: false,
+            })),
+            flushed: Arc::new(tokio::sync::Notify::new()),
+            settings_path,
+            persist_to_disk,
+            writer,
+        }
+    }
+
+    pub(super) fn persists_to_disk(&self) -> bool {
+        self.persist_to_disk
+    }
+
+    pub(super) fn snapshot(&self) -> AppSettings {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .current
+            .clone()
+    }
+
+    pub(super) fn update_with(&self, f: impl FnOnce(&mut AppSettings)) -> AppSettings {
+        let mut should_spawn = false;
+        let snapshot = {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            f(&mut guard.current);
+            let snap = guard.current.clone();
+            if self.persist_to_disk {
+                guard.pending_disk_write = Some(snap.clone());
+                if !guard.writer_active {
+                    guard.writer_active = true;
+                    should_spawn = true;
+                }
+            }
+            snap
+        };
+        if should_spawn {
+            let state = Arc::clone(&self.state);
+            let flushed = Arc::clone(&self.flushed);
+            let path = self.settings_path.clone();
+            let writer = Arc::clone(&self.writer);
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(Self::drain_disk_writes(state, flushed, path, writer));
+            } else {
+                std::thread::spawn(move || {
+                    Self::drain_disk_writes_blocking(state, flushed, path, writer);
+                });
+            }
+        }
+        snapshot
+    }
+
+    async fn drain_disk_writes(
+        state: Arc<StdMutex<SettingsState>>,
+        flushed: Arc<tokio::sync::Notify>,
+        path: PathBuf,
+        writer: SettingsWriterFn,
+    ) {
+        loop {
+            let next = {
+                let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                match guard.pending_disk_write.take() {
+                    Some(s) => s,
+                    None => {
+                        guard.writer_active = false;
+                        flushed.notify_waiters();
+                        return;
+                    }
+                }
+            };
+            let path_clone = path.clone();
+            let writer_clone = Arc::clone(&writer);
+            let _ = tokio::task::spawn_blocking(move || {
+                writer_clone(&next, &path_clone);
+            })
+            .await;
+        }
+    }
+
+    fn drain_disk_writes_blocking(
+        state: Arc<StdMutex<SettingsState>>,
+        flushed: Arc<tokio::sync::Notify>,
+        path: PathBuf,
+        writer: SettingsWriterFn,
+    ) {
+        loop {
+            let next = {
+                let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                match guard.pending_disk_write.take() {
+                    Some(s) => s,
+                    None => {
+                        guard.writer_active = false;
+                        flushed.notify_waiters();
+                        return;
+                    }
+                }
+            };
+            writer(&next, &path);
+        }
+    }
+
+    pub(super) async fn flush(&self) {
+        loop {
+            let notified = self.flushed.notified();
+            {
+                let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.pending_disk_write.is_none() && !guard.writer_active {
+                    return;
+                }
+            }
+            notified.await;
+        }
+    }
+}
+
 /// UI-independent runtime owning the active Zalo session, polling/WebSocket sync, and SQLite access.
 pub struct CoreEngine {
     pub(super) paths: AppPaths,
     pub(super) session: Arc<Mutex<Session>>,
+    pub(super) startup_session_loaded: tokio::sync::OnceCell<()>,
     pub(super) poll_state: Arc<Mutex<PollState>>,
     pub(super) known_threads: Arc<StdMutex<Vec<(String, String, bool)>>>,
     pub(super) store: StoreHandle,
@@ -75,10 +229,8 @@ pub struct CoreEngine {
     pub(super) sync_state: Arc<SyncState>,
     /// Cached auto-reply rules loaded at engine startup and updated on save.
     pub(super) autoreply_rules: Arc<StdMutex<Vec<AutoReplyRule>>>,
-    /// Cached application settings owned by [`CoreEngine`] and synced with thread persistence.
-    pub(super) settings: StdMutex<AppSettings>,
-    /// Writes `app_settings.json` on mutation when `true` (disabled in isolated test engines).
-    pub(super) persist_settings_to_disk: bool,
+    /// Serialized owner for application settings and `app_settings.json` persistence (`INV-3`).
+    pub(super) settings: SettingsOwner,
 }
 
 impl CoreEngine {
@@ -107,9 +259,11 @@ impl CoreEngine {
         );
         let autoreply_rules = load_autoreply_rules(paths.autoreply_file());
         let settings = AppSettings::load(paths.settings_file());
+        let settings_path = paths.settings_file();
         Arc::new(Self {
             paths,
             session: session_arc,
+            startup_session_loaded: tokio::sync::OnceCell::new(),
             poll_state: Arc::new(Mutex::new(PollState::default())),
             known_threads: Arc::new(StdMutex::new(Vec::new())),
             store,
@@ -123,8 +277,7 @@ impl CoreEngine {
             call_manager,
             sync_state: Arc::new(SyncState::default()),
             autoreply_rules: Arc::new(StdMutex::new(autoreply_rules)),
-            settings: StdMutex::new(settings),
-            persist_settings_to_disk: true,
+            settings: SettingsOwner::new(settings, settings_path, true),
         })
     }
 
@@ -175,9 +328,11 @@ impl CoreEngine {
             .with_dump_dir(paths.data_dir()),
         );
         let autoreply_rules = load_autoreply_rules(paths.autoreply_file());
+        let settings_path = paths.settings_file();
         Arc::new(Self {
             paths,
             session: session_arc,
+            startup_session_loaded: tokio::sync::OnceCell::new(),
             poll_state: Arc::new(Mutex::new(PollState::default())),
             known_threads: Arc::new(StdMutex::new(Vec::new())),
             store,
@@ -191,8 +346,7 @@ impl CoreEngine {
             call_manager,
             sync_state: Arc::new(SyncState::default()),
             autoreply_rules: Arc::new(StdMutex::new(autoreply_rules)),
-            settings: StdMutex::new(AppSettings::default()),
-            persist_settings_to_disk: false,
+            settings: SettingsOwner::new(AppSettings::default(), settings_path, false),
         })
     }
 
@@ -214,21 +368,16 @@ impl CoreEngine {
 
     /// Return a snapshot of the current [`AppSettings`].
     pub fn settings(&self) -> AppSettings {
-        self.settings
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        self.settings.snapshot()
     }
 
     pub(super) fn update_settings_with(&self, f: impl FnOnce(&mut AppSettings)) -> AppSettings {
-        let mut guard = self.settings.lock().unwrap_or_else(|e| e.into_inner());
-        f(&mut guard);
-        let snapshot = guard.clone();
-        drop(guard);
-        if self.persist_settings_to_disk {
-            snapshot.save(self.paths.settings_file());
-        }
-        snapshot
+        self.settings.update_with(f)
+    }
+
+    /// Wait until all queued background `app_settings.json` writes have flushed to disk.
+    pub async fn flush_settings(&self) {
+        self.settings.flush().await;
     }
 
     /// Return the cached auto-reply rule list.

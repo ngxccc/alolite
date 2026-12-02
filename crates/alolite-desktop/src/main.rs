@@ -6,11 +6,10 @@ mod events;
 use std::sync::Arc;
 
 use alolite_core::session::Session;
-use alolite_core::{data_dir, logger, storage, CoreEngine};
+use alolite_core::{data_dir, logger, CoreEngine};
 use commands::AppCoreState;
 use events::TauriEventSink;
 use tauri::Manager;
-use tokio::sync::Mutex;
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> anyhow::Result<()> {
@@ -39,26 +38,7 @@ async fn main() -> anyhow::Result<()> {
                 .and_then(|v| v.parse::<u16>().ok())
         });
 
-    let mut session = Session::new(paths.clone(), dev_mode, dump, dump_raw)?;
-    session.load_or_init_device_identity(paths.device_file());
-    if let Err(e) = session.load_from_file(paths.session_file()) {
-        if paths.session_file().exists() {
-            eprintln!("! nạp session.json thất bại: {e}");
-        }
-    }
-
-    let uin = session
-        .login
-        .as_ref()
-        .map(|l| l.uin.as_str())
-        .unwrap_or_default();
-    let mut initial_threads = storage::load_threads_cache(&paths, uin);
-    let db_path = storage::db_path_for_account(&paths, uin);
-    storage::load_history_into_threads(
-        &db_path,
-        &mut initial_threads,
-        storage::MessageStore::PRELOAD_MSGS,
-    );
+    let session = Session::new(paths, dev_mode, dump, dump_raw)?;
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -69,10 +49,7 @@ async fn main() -> anyhow::Result<()> {
             });
             let engine = CoreEngine::new(session, sink);
             engine.start_background_loops(api_port);
-            app.manage(AppCoreState {
-                engine,
-                preloaded_threads: Mutex::new(initial_threads),
-            });
+            app.manage(AppCoreState { engine });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

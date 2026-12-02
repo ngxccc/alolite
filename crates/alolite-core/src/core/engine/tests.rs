@@ -238,7 +238,7 @@ async fn bootstrap_snapshot_syncs_pin_mute_hide_from_engine_settings() {
         },
     ];
 
-    let snap = engine.bootstrap_snapshot(preloaded).await;
+    let snap = engine.bootstrap_snapshot_with_threads(preloaded).await;
     let grp = snap.threads.iter().find(|t| t.id == "12345").unwrap();
     assert!(grp.presentation.pinned);
     assert!(grp.presentation.muted);
@@ -248,4 +248,233 @@ async fn bootstrap_snapshot_syncs_pin_mute_hide_from_engine_settings() {
     let hidden = snap.threads.iter().find(|t| t.id == "u_hidden").unwrap();
     assert!(hidden.presentation.hidden);
     assert!(!hidden.presentation.pinned);
+}
+
+#[tokio::test]
+async fn load_startup_session_and_bootstrap_snapshot_hydrate_session_and_threads_via_core_engine() {
+    use crate::common::data_dir::AppPaths;
+    use crate::core::events::{CoreEvent, CoreEventSink};
+    use crate::protocol::messaging::Thread;
+    use crate::protocol::session::LoginInfo;
+    use crate::storage::{save_threads_cache, MessageStore, StoredMessage, StoredThread};
+
+    struct DesktopTestSink;
+    impl CoreEventSink for DesktopTestSink {
+        fn emit(&self, _event: CoreEvent) {}
+        fn is_headless(&self) -> bool {
+            false
+        }
+    }
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("alolite-startup-session-{nonce}"));
+    std::fs::create_dir_all(&root).unwrap();
+    let paths = AppPaths::new(&root);
+
+    {
+        let mut seed = Session::new(paths.clone(), false, false, false).unwrap();
+        seed.imei = "a".repeat(69);
+        seed.zpw_sek = Some("sek_startup_test".into());
+        seed.session_key = Some("skey_startup_test".into());
+        seed.secret_key = Some(vec![7u8; 32]);
+        seed.login = Some(LoginInfo {
+            uin: "420042".into(),
+            display_name: "Startup User".into(),
+            avatar: String::new(),
+            send2me_id: String::new(),
+            zpw_enk: String::new(),
+            zpw_sek: "sek_startup_test".into(),
+        });
+        seed.save_device_identity(paths.device_file()).unwrap();
+        seed.save_to_file(paths.session_file()).unwrap();
+
+        let thread = Thread {
+            id: "peer_start".into(),
+            name: "Peer Start".into(),
+            is_group: false,
+            ..Default::default()
+        };
+        save_threads_cache(&paths, "420042", &[thread]);
+        let db_path = crate::storage::db_path_for_account(&paths, "420042");
+        let mut store = MessageStore::open(&db_path).unwrap();
+        store
+            .upsert_thread(&StoredThread {
+                thread_id: "peer_start".into(),
+                name: "Peer Start".into(),
+                is_group: false,
+                last_ts: 1_700_000_000_000,
+            })
+            .unwrap();
+        store
+            .upsert_message(&StoredMessage {
+                msg_id: "m_start_1".into(),
+                thread_id: "peer_start".into(),
+                sender_id: "peer_start".into(),
+                sender_name: "Peer Start".into(),
+                text: "Loaded inside CoreEngine".into(),
+                msg_type: "chat.text".into(),
+                ts: 1_700_000_000_000,
+                is_outgoing: false,
+                raw_json: String::new(),
+            })
+            .unwrap();
+    }
+
+    let fresh_session = Session::new(paths.clone(), false, false, false).unwrap();
+    let engine = CoreEngine::new(fresh_session, Arc::new(DesktopTestSink));
+
+    tokio::join!(engine.load_startup_session(), engine.load_startup_session(),);
+
+    let snap = engine.bootstrap_snapshot().await;
+    assert!(snap.logged_in); // (INV-3)
+    assert_eq!(snap.uin, "420042");
+    assert_eq!(snap.display_name, "Startup User");
+    assert_eq!(snap.threads.len(), 1);
+    assert_eq!(snap.threads[0].id, "peer_start");
+    assert_eq!(snap.threads[0].messages.len(), 1);
+    assert_eq!(snap.threads[0].messages[0].text, "Loaded inside CoreEngine");
+    assert_eq!(engine.session_arc().lock().await.imei, "a".repeat(69));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn export_custom_stickers_template_runs_inside_core_engine() {
+    use crate::common::data_dir::AppPaths;
+    use crate::core::stickers::load_custom_sticker_packs;
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("alolite-stickers-tpl-{nonce}"));
+    std::fs::create_dir_all(&root).unwrap();
+    let paths = AppPaths::new(&root);
+
+    let session = Session::new(paths.clone(), false, false, false).unwrap();
+    let engine = CoreEngine::headless(session, ":memory:");
+
+    let exported_path = engine.export_custom_stickers_template().await.unwrap();
+    assert_eq!(
+        exported_path,
+        paths.custom_stickers_file().display().to_string()
+    );
+    let packs = load_custom_sticker_packs(paths.custom_stickers_file());
+    assert_eq!(packs.len(), 1);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn persist_call_audio_settings_serializes_without_blocking_or_session_lock_inv3_inv9() {
+    use crate::common::data_dir::AppPaths;
+    use crate::core::events::{CoreEvent, CoreEventSink};
+    use crate::core::settings::AppSettings;
+
+    struct DesktopTestSink;
+    impl CoreEventSink for DesktopTestSink {
+        fn emit(&self, _event: CoreEvent) {}
+        fn is_headless(&self) -> bool {
+            false
+        }
+    }
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("alolite-call-settings-{nonce}"));
+    std::fs::create_dir_all(&root).unwrap();
+    let paths = AppPaths::new(&root);
+
+    let session = Session::new(paths.clone(), false, false, false).unwrap();
+    let engine = CoreEngine::new(session, Arc::new(DesktopTestSink));
+
+    // Hold CoreEngine::session mutex across call audio updates to prove INV-9 isolation.
+    let _session_guard = engine.session_arc().lock().await;
+
+    tokio::time::timeout(
+        Duration::from_millis(50),
+        engine.set_call_devices(Some("mic-studio".into()), Some("spk-desk".into())),
+    )
+    .await
+    .expect("set_call_devices must not block on CoreEngine::session or disk I/O (INV-3, INV-9)")
+    .unwrap();
+
+    engine.set_call_audio_config(false, true, 125, 90);
+    engine.set_call_audio_config(true, false, 88, 112);
+
+    engine.flush_settings().await;
+    let persisted = AppSettings::load(paths.settings_file());
+    assert_eq!(persisted.selected_mic_device, "mic-studio");
+    assert_eq!(persisted.selected_speaker_device, "spk-desk");
+    assert!(persisted.auto_mic_agc);
+    assert!(!persisted.auto_speaker_agc);
+    assert_eq!(persisted.mic_gain_percent, 88);
+    assert_eq!(persisted.speaker_gain_percent, 112);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn settings_owner_does_not_block_caller_and_serializes_out_of_order_writes_inv3() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("alolite-settings-owner-{nonce}"));
+    std::fs::create_dir_all(&root).unwrap();
+    let settings_file = root.join("app_settings.json");
+
+    let first_write_started = Arc::new(tokio::sync::Notify::new());
+    let release_first_write = Arc::new(tokio::sync::Notify::new());
+    let write_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen_mic_values = Arc::new(StdMutex::new(Vec::<u32>::new()));
+
+    let started_c = Arc::clone(&first_write_started);
+    let release_c = Arc::clone(&release_first_write);
+    let count_c = Arc::clone(&write_count);
+    let seen_c = Arc::clone(&seen_mic_values);
+    let path_c = settings_file.clone();
+
+    let owner = SettingsOwner::with_writer(
+        crate::core::settings::AppSettings::default(),
+        settings_file.clone(),
+        true,
+        Arc::new(move |snapshot, path| {
+            let idx = count_c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            seen_c.lock().unwrap().push(snapshot.mic_gain_percent);
+            if idx == 0 {
+                started_c.notify_one();
+                let rt = tokio::runtime::Handle::current();
+                rt.block_on(release_c.notified());
+            }
+            snapshot.save(path);
+            let _ = &path_c;
+        }),
+    );
+
+    let _ = owner.update_with(|s| s.mic_gain_percent = 41);
+    first_write_started.notified().await;
+
+    // While the first disk write is blocked, caller updates must return immediately without blocking (INV-3).
+    let start = std::time::Instant::now();
+    let _ = owner.update_with(|s| s.mic_gain_percent = 77);
+    let _ = owner.update_with(|s| s.mic_gain_percent = 99);
+    assert!(
+        start.elapsed() < Duration::from_millis(50),
+        "update_with blocked caller while disk writer was busy"
+    );
+
+    release_first_write.notify_one();
+    owner.flush().await;
+
+    let final_disk = crate::core::settings::AppSettings::load(&settings_file);
+    assert_eq!(final_disk.mic_gain_percent, 99);
+    assert_eq!(seen_mic_values.lock().unwrap().last().copied(), Some(99));
+
+    let _ = std::fs::remove_dir_all(&root);
 }

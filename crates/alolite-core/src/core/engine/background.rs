@@ -101,6 +101,7 @@ impl CoreEngine {
         {
             let engine = Arc::clone(self);
             tokio::spawn(async move {
+                engine.load_startup_session().await;
                 let has_credentials = {
                     let s = engine.session.lock().await;
                     s.has_live_credentials()
@@ -140,6 +141,7 @@ impl CoreEngine {
         if let Some(port) = api_port.filter(|&p| p > 0) {
             let engine = Arc::clone(self);
             tokio::spawn(async move {
+                engine.load_startup_session().await;
                 let _ = crate::mcp::run_local_http_server(engine, port).await;
             });
         }

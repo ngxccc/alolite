@@ -63,6 +63,48 @@ async fn fetch_avatar_data_url(s: &Session, url: &str) -> Option<String> {
 }
 
 impl CoreEngine {
+    /// Load persisted `device.json` and `session.json` once via `spawn_blocking` (`INV-3`).
+    pub async fn load_startup_session(&self) {
+        self.startup_session_loaded
+            .get_or_init(|| async {
+                let s_snap = {
+                    let s = self.session.lock().await;
+                    if s.has_live_credentials() || s.login.is_some() {
+                        return;
+                    }
+                    s.clone()
+                };
+                let paths = self.paths.clone();
+                let loaded = tokio::task::spawn_blocking(move || {
+                    let mut s = s_snap;
+                    s.load_or_init_device_identity(paths.device_file());
+                    if let Err(e) = s.load_from_file(paths.session_file()) {
+                        if paths.session_file().exists() {
+                            eprintln!("! nạp session.json thất bại: {e}");
+                        }
+                    }
+                    s
+                })
+                .await;
+                if let Ok(s_loaded) = loaded {
+                    let loaded_uin = s_loaded
+                        .login
+                        .as_ref()
+                        .map(|l| l.uin.clone())
+                        .unwrap_or_default();
+                    let mut s = self.session.lock().await;
+                    if !s.has_live_credentials() && s.login.is_none() {
+                        *s = s_loaded;
+                        drop(s);
+                        if !loaded_uin.is_empty() {
+                            self.store.switch_account(&loaded_uin);
+                        }
+                    }
+                }
+            })
+            .await;
+    }
+
     pub(super) async fn handle_expired_session(self: &Arc<Self>, message: &str) {
         self.set_session_verified(false);
         self.store.switch_account("");

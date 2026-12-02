@@ -691,7 +691,7 @@ mod tests {
         )
         .unwrap();
         let engine = crate::core::CoreEngine::headless(session, ":memory:");
-        let snap = engine.bootstrap_snapshot(Vec::new()).await;
+        let snap = engine.bootstrap_snapshot().await;
         assert!(!snap.logged_in);
         assert!(!snap.popular_stickers.is_empty());
         assert!(!snap.onion_stickers.is_empty());

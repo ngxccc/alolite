@@ -24,6 +24,7 @@ export interface ArchitectureViolation {
 
 export interface RustLineRule {
   readonly pattern: string;
+  readonly regex?: RegExp;
   readonly message: string;
 }
 
@@ -34,6 +35,7 @@ const STORE_HANDLE_BYPASS_RULES: readonly RustLineRule[] = [
   "db_path_for_account",
   "load_threads_cache",
   "save_threads_cache",
+  "load_history_into_threads",
   "persist_thread_snapshot(",
   "persist_account_threads_with_poll_state",
   "persist_resolved_thread_names",
@@ -47,6 +49,20 @@ const STORE_HANDLE_BYPASS_RULES: readonly RustLineRule[] = [
   pattern,
   message: `direct \`${pattern}\` bypasses \`StoreHandle\` (use \`self.store\` / \`StoreHandle\` instead)`,
 }));
+
+const DESKTOP_STORAGE_IMPORT_RULES: readonly RustLineRule[] = [
+  {
+    pattern: "alolite_core::storage",
+    regex: /\balolite_core::(?:\{[^;]*\bstorage\b|storage\b)/,
+    message:
+      "`alolite-desktop` must not import `alolite_core::storage`; route through `CoreEngine`",
+  },
+  {
+    pattern: "storage::",
+    regex: /(?<!alolite_core::)\bstorage::/,
+    message: "`alolite-desktop` must not call `storage::*` directly; route through `CoreEngine`",
+  },
+];
 
 const PROTOCOL_PURITY_RULES: readonly RustLineRule[] = [
   {
@@ -73,13 +89,26 @@ const STORAGE_PURITY_RULES: readonly RustLineRule[] = [
 
 const TAURI_COMMAND_BLOCKING_RULES: readonly RustLineRule[] = [
   "load_autoreply_rules",
+  "save_autoreply_rules",
   "MessageStore::open",
-  "std::fs::read_to_string",
-  "std::fs::read(",
-].map((pattern) => ({
-  pattern,
-  message: `blocking read \`${pattern}\` on Tauri command thread (\`INV-3\`); read cached state on \`CoreEngine\` or offload to \`spawn_blocking\``,
-}));
+  "std::fs::",
+  "load_or_init_device_identity",
+  "load_from_file",
+  "AppSettings::load",
+  "AppSettings::save",
+]
+  .map((pattern): RustLineRule => ({
+    pattern,
+    message: `blocking disk I/O \`${pattern}\` in \`alolite-desktop\` (\`INV-3\`); move into \`CoreEngine\` / \`spawn_blocking\``,
+  }))
+  .concat([
+    {
+      pattern: "export_custom_stickers_template",
+      regex: /(?<!engine\.)\bexport_custom_stickers_template\b/,
+      message:
+        "blocking disk I/O `export_custom_stickers_template` in `alolite-desktop` (`INV-3`); move into `CoreEngine` / `spawn_blocking`",
+    },
+  ]);
 
 const STRICT_DISPATCH_METHODS = [
   "pinThread",
@@ -157,7 +186,8 @@ export function evaluateRustLineRules(
       break;
     }
     for (const r of rules) {
-      if (trimmed.includes(r.pattern)) {
+      const matched = r.regex ? r.regex.test(trimmed) : trimmed.includes(r.pattern);
+      if (matched) {
         violations.push({
           rule,
           location: `${filePath}:${i + 1}`,
@@ -274,6 +304,33 @@ export function checkStoreHandleBoundary(repoRoot: string): ArchitectureViolatio
       ),
     );
   }
+  const desktopDir = path.join(repoRoot, "crates/alolite-desktop/src");
+  for (const filePath of walkFiles(desktopDir, (p) => p.endsWith(".rs"))) {
+    if (path.basename(filePath) === "tests.rs") {
+      continue;
+    }
+    const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
+    const src = readFileSync(filePath, "utf8");
+    const bypassHits = evaluateRustLineRules(
+      "store-handle-boundary",
+      rel,
+      src,
+      STORE_HANDLE_BYPASS_RULES,
+    );
+    const bypassLocations = new Set(bypassHits.map((h) => h.location));
+    const importHits = evaluateRustLineRules(
+      "store-handle-boundary",
+      rel,
+      src,
+      DESKTOP_STORAGE_IMPORT_RULES,
+    ).filter((h) => !bypassLocations.has(h.location));
+    const combined = [...bypassHits, ...importHits].toSorted((a, b) => {
+      const lineA = Number(a.location.split(":").at(-1) ?? 0);
+      const lineB = Number(b.location.split(":").at(-1) ?? 0);
+      return lineA - lineB;
+    });
+    violations.push(...combined);
+  }
   return violations;
 }
 
@@ -307,16 +364,23 @@ export function checkProtocolStoragePurity(repoRoot: string): ArchitectureViolat
 }
 
 export function checkTauriCommandBlockingReads(repoRoot: string): ArchitectureViolation[] {
-  const commandsPath = path.join(repoRoot, "crates/alolite-desktop/src/commands.rs");
-  if (!existsSync(commandsPath)) {
-    return [];
+  const desktopDir = path.join(repoRoot, "crates/alolite-desktop/src");
+  const violations: ArchitectureViolation[] = [];
+  for (const filePath of walkFiles(desktopDir, (p) => p.endsWith(".rs"))) {
+    if (path.basename(filePath) === "tests.rs") {
+      continue;
+    }
+    const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
+    violations.push(
+      ...evaluateRustLineRules(
+        "tauri-command-blocking-read",
+        rel,
+        readFileSync(filePath, "utf8"),
+        TAURI_COMMAND_BLOCKING_RULES,
+      ),
+    );
   }
-  return evaluateRustLineRules(
-    "tauri-command-blocking-read",
-    "crates/alolite-desktop/src/commands.rs",
-    readFileSync(commandsPath, "utf8"),
-    TAURI_COMMAND_BLOCKING_RULES,
-  );
+  return violations;
 }
 
 export function checkCrossFeatureComponentImports(repoRoot: string): ArchitectureViolation[] {

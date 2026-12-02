@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   checkAppPathsBoundary,
   checkStoreHandleBoundary,
+  checkTauriCommandBlockingReads,
   evaluateAgentsDocPointers,
   evaluateCrossFeatureImports,
   evaluateCrossPlatformPackageScripts,
@@ -28,7 +29,7 @@ afterEach(() => {
 });
 
 describe("check-architecture guardrails", () => {
-  it("checks StoreHandle boundaries in core/engine and bin/alolite-mcp.rs while exempting store_handle.rs, tests.rs, and desktop", () => {
+  it("checks StoreHandle boundaries in core/engine, bin/alolite-mcp.rs, and alolite-desktop/src while exempting store_handle.rs and tests.rs", () => {
     const fakeRepo = mkdtempSync(path.join(tmpdir(), "alolite-arch-"));
     tempRepos.push(fakeRepo);
     mkdirSync(path.join(fakeRepo, "crates/alolite-core/src/core/engine"), { recursive: true });
@@ -51,10 +52,17 @@ describe("check-architecture guardrails", () => {
       path.join(fakeRepo, "crates/alolite-core/src/bin/alolite-mcp.rs"),
       "let _ = alolite_core::storage::db_path_for_account(&uin);\n",
     );
-    // Desktop StoreHandle decoupling is tracked separately in #120.
     writeFileSync(
       path.join(fakeRepo, "crates/alolite-desktop/src/commands.rs"),
       "let _ = MessageStore::open(&db);\n",
+    );
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-desktop/src/main.rs"),
+      [
+        "use alolite_core::{data_dir, logger, storage, CoreEngine};",
+        "let _ = storage::load_threads_cache(&paths, uin);",
+        "storage::load_history_into_threads(&db, &mut threads, 50);",
+      ].join("\n"),
     );
 
     const hits = checkStoreHandleBoundary(fakeRepo);
@@ -62,6 +70,10 @@ describe("check-architecture guardrails", () => {
       "crates/alolite-core/src/core/engine/threads.rs:1",
       "crates/alolite-core/src/bin/alolite-mcp.rs:1",
       "crates/alolite-core/src/bin/alolite-mcp.rs:1",
+      "crates/alolite-desktop/src/commands.rs:1",
+      "crates/alolite-desktop/src/main.rs:1",
+      "crates/alolite-desktop/src/main.rs:2",
+      "crates/alolite-desktop/src/main.rs:3",
     ]);
   });
 
@@ -113,7 +125,7 @@ describe("check-architecture guardrails", () => {
     expect(storageHits.length).toBe(1);
   });
 
-  it("catches blocking autoreply/file reads on Tauri command thread", () => {
+  it("catches blocking autoreply/file reads and writes across all alolite-desktop/src files", () => {
     const hits = evaluateRustLineRules(
       "tauri-command-blocking-read",
       "commands.rs",
@@ -121,6 +133,37 @@ describe("check-architecture guardrails", () => {
       [{ pattern: "load_autoreply_rules", message: "use CoreEngine cache" }],
     );
     expect(hits.length).toBe(1);
+
+    const fakeRepo = mkdtempSync(path.join(tmpdir(), "alolite-desktop-io-"));
+    tempRepos.push(fakeRepo);
+    mkdirSync(path.join(fakeRepo, "crates/alolite-desktop/src"), { recursive: true });
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-desktop/src/main.rs"),
+      [
+        "session.load_or_init_device_identity(paths.device_file());",
+        "let _ = session.load_from_file(paths.session_file());",
+        "let _ = AppSettings::load(paths.settings_file());",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-desktop/src/commands.rs"),
+      [
+        "let _ = alolite_core::core::stickers::export_custom_stickers_template(&dest);",
+        "let _ = std::fs::create_dir_all(&p);",
+        'let _ = std::fs::write(&p, b"x");',
+        "let _ = state.engine.export_custom_stickers_template().await;",
+      ].join("\n"),
+    );
+
+    const desktopHits = checkTauriCommandBlockingReads(fakeRepo);
+    expect(desktopHits.map((h) => h.location)).toEqual([
+      "crates/alolite-desktop/src/commands.rs:1",
+      "crates/alolite-desktop/src/commands.rs:2",
+      "crates/alolite-desktop/src/commands.rs:3",
+      "crates/alolite-desktop/src/main.rs:1",
+      "crates/alolite-desktop/src/main.rs:2",
+      "crates/alolite-desktop/src/main.rs:3",
+    ]);
   });
 
   it("catches cross-feature component imports while allowing same-feature imports", () => {

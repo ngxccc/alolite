@@ -2,17 +2,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use alolite_core::core::ipc::{CoreCommand, CoreErrorDto};
-use alolite_core::messaging::Thread;
 use alolite_core::services::account_manager::AccountProfile;
 use alolite_core::{
     AppSettings, CoreBootstrapSnapshot, CoreEngine, DevDiagnosticsSnapshot, ImportSummaryDto,
 };
 use tauri::State;
-use tokio::sync::Mutex;
 
 pub struct AppCoreState {
     pub engine: Arc<CoreEngine>,
-    pub preloaded_threads: Mutex<Vec<Thread>>,
 }
 
 /// Dispatch a consolidated [`CoreCommand`] to [`CoreEngine`].
@@ -28,11 +25,7 @@ pub async fn dispatch_command(
 pub async fn bootstrap_state(
     state: State<'_, AppCoreState>,
 ) -> Result<CoreBootstrapSnapshot, String> {
-    let preloaded = {
-        let mut guard = state.preloaded_threads.lock().await;
-        std::mem::take(&mut *guard)
-    };
-    Ok(state.engine.bootstrap_snapshot(preloaded).await)
+    Ok(state.engine.bootstrap_snapshot().await)
 }
 
 #[tauri::command]
@@ -69,11 +62,8 @@ pub async fn auto_detect_import_history(
 }
 
 #[tauri::command]
-pub fn export_custom_stickers_tpl(state: State<'_, AppCoreState>) -> Result<String, String> {
-    let dest = state.engine.paths().custom_stickers_file();
-    alolite_core::core::stickers::export_custom_stickers_template(&dest)
-        .map(|_| dest.display().to_string())
-        .map_err(|e| e.to_string())
+pub async fn export_custom_stickers_tpl(state: State<'_, AppCoreState>) -> Result<String, String> {
+    state.engine.export_custom_stickers_template().await
 }
 
 #[tauri::command]
@@ -99,28 +89,8 @@ pub async fn list_audio_devices(
 }
 
 #[tauri::command]
-pub fn open_path_in_os(path: String) -> Result<(), String> {
-    let p = PathBuf::from(&path);
-    let _ = std::fs::create_dir_all(&p);
-    #[cfg(target_os = "windows")]
-    let mut cmd = {
-        let mut c = std::process::Command::new("explorer");
-        c.arg(&p);
-        c
-    };
-    #[cfg(target_os = "macos")]
-    let mut cmd = {
-        let mut c = std::process::Command::new("open");
-        c.arg(&p);
-        c
-    };
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    let mut cmd = {
-        let mut c = std::process::Command::new("xdg-open");
-        c.arg(&p);
-        c
-    };
-    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+pub async fn open_path_in_os(state: State<'_, AppCoreState>, path: String) -> Result<(), String> {
+    state.engine.open_path_in_os(PathBuf::from(path)).await
 }
 
 #[tauri::command]
