@@ -16,8 +16,9 @@ pub mod storage;
 pub use common::data_dir::AppPaths;
 pub use common::{clock, data_dir, logger};
 pub use core::{
-    AppSettings, CoreBootstrapSnapshot, CoreEngine, CoreEvent, CoreEventDto, CoreEventSink,
-    CoreImageData, CoreStatus, DevDiagnosticsSnapshot, ImportSummaryDto, NoopEventSink,
+    AppSettings, CallAudioMode, CoreBootstrapSnapshot, CoreEngine, CoreEngineBuilder, CoreEvent,
+    CoreEventDto, CoreEventSink, CoreImageData, CoreStatus, DevDiagnosticsSnapshot,
+    ImportSummaryDto, NoopEventSink,
 };
 pub use protocol::{
     auth, crypto, endpoints, messaging, param_cipher, registry, session, social, socket, sync,

@@ -351,7 +351,12 @@ mod tests {
             false,
         )
         .unwrap();
-        let engine = CoreEngine::with_db_path(session, ":memory:", Arc::new(NoopEventSink));
+        let engine = CoreEngine::builder(session)
+            .db_path(":memory:")
+            .sink(Arc::new(NoopEventSink))
+            .call_audio_mode(crate::core::CallAudioMode::Null)
+            .persist_settings(false)
+            .build();
 
         let err = engine
             .dispatch_command(CoreCommand::SendMessage {
@@ -395,7 +400,12 @@ mod tests {
         });
         session.zpw_sek = Some("sek_test".into());
         session.secret_key = Some(vec![0u8; 32]);
-        let engine = CoreEngine::with_db_path(session, ":memory:", Arc::new(DesktopTestSink));
+        let engine = CoreEngine::builder(session)
+            .db_path(":memory:")
+            .sink(Arc::new(DesktopTestSink))
+            .call_audio_mode(crate::core::CallAudioMode::Null)
+            .persist_settings(false)
+            .build();
         let s_snap = engine.session_arc().lock().await.clone();
 
         engine

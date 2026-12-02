@@ -465,6 +465,12 @@ impl CallManager {
         self
     }
 
+    /// Return the configured [`CallAudioMode`].
+    #[must_use]
+    pub fn audio_mode(&self) -> CallAudioMode {
+        self.audio_mode
+    }
+
     /// Number of SRTP packets dropped due to authentication failure (`ADV-3`).
     pub fn srtp_drop_count(&self) -> u64 {
         self.srtp_drop_count.load(Ordering::Relaxed)
@@ -1737,7 +1743,11 @@ mod tests {
             false,
         )
         .unwrap();
-        let engine = CoreEngine::headless(session, ":memory:");
+        let engine = CoreEngine::builder(session)
+            .db_path(":memory:")
+            .call_audio_mode(CallAudioMode::Null)
+            .persist_settings(false)
+            .build();
         let s_snap = engine.session_arc().lock().await.clone();
 
         engine
@@ -1759,7 +1769,12 @@ mod tests {
             false,
         )
         .unwrap();
-        let engine = CoreEngine::with_db_path(session, ":memory:", sink);
+        let engine = CoreEngine::builder(session)
+            .db_path(":memory:")
+            .sink(sink)
+            .call_audio_mode(CallAudioMode::Null)
+            .persist_settings(false)
+            .build();
         let s_snap = engine.session_arc().lock().await.clone();
 
         engine
@@ -1802,14 +1817,15 @@ mod tests {
             false,
         )
         .unwrap();
-        let engine = CoreEngine::with_call_timeouts(
-            session,
-            ":memory:",
-            sink,
-            Duration::from_millis(30),
-            Duration::from_secs(15),
-            Duration::from_millis(50),
-        );
+        let engine = CoreEngine::builder(session)
+            .db_path(":memory:")
+            .sink(sink)
+            .call_audio_mode(CallAudioMode::Null)
+            .ring_timeout(Duration::from_millis(30))
+            .media_watchdog_timeout(Duration::from_secs(15))
+            .echo_probe_timeout(Duration::from_millis(50))
+            .persist_settings(false)
+            .build();
         let s_snap = engine.session_arc().lock().await.clone();
 
         engine
@@ -1842,14 +1858,15 @@ mod tests {
             false,
         )
         .unwrap();
-        let engine = CoreEngine::with_call_timeouts(
-            session,
-            ":memory:",
-            sink,
-            Duration::from_secs(60),
-            Duration::from_millis(60),
-            Duration::from_millis(20),
-        );
+        let engine = CoreEngine::builder(session)
+            .db_path(":memory:")
+            .sink(sink)
+            .call_audio_mode(CallAudioMode::Null)
+            .ring_timeout(Duration::from_secs(60))
+            .media_watchdog_timeout(Duration::from_millis(60))
+            .echo_probe_timeout(Duration::from_millis(20))
+            .persist_settings(false)
+            .build();
         let s_snap = engine.session_arc().lock().await.clone();
 
         engine
@@ -1882,7 +1899,12 @@ mod tests {
             false,
         )
         .unwrap();
-        let engine = CoreEngine::with_db_path(session, ":memory:", sink);
+        let engine = CoreEngine::builder(session)
+            .db_path(":memory:")
+            .sink(sink)
+            .call_audio_mode(CallAudioMode::Null)
+            .persist_settings(false)
+            .build();
         let s_snap = engine.session_arc().lock().await.clone();
 
         engine
@@ -1915,14 +1937,15 @@ mod tests {
             false,
         )
         .unwrap();
-        let engine = CoreEngine::with_call_timeouts(
-            session,
-            ":memory:",
-            sink,
-            Duration::from_secs(60),
-            Duration::from_millis(500),
-            Duration::from_millis(20),
-        );
+        let engine = CoreEngine::builder(session)
+            .db_path(":memory:")
+            .sink(sink)
+            .call_audio_mode(CallAudioMode::Null)
+            .ring_timeout(Duration::from_secs(60))
+            .media_watchdog_timeout(Duration::from_millis(500))
+            .echo_probe_timeout(Duration::from_millis(20))
+            .persist_settings(false)
+            .build();
         let s_snap = engine.session_arc().lock().await.clone();
 
         let sig = CallSignalWireData::from_value(&json!({
@@ -2013,14 +2036,15 @@ mod tests {
             false,
         )
         .unwrap();
-        let engine = CoreEngine::with_call_timeouts(
-            session,
-            &db_str,
-            sink,
-            Duration::from_millis(60),
-            Duration::from_millis(60),
-            Duration::from_millis(20),
-        );
+        let engine = CoreEngine::builder(session)
+            .db_path(&db_str)
+            .sink(sink)
+            .call_audio_mode(CallAudioMode::Null)
+            .ring_timeout(Duration::from_millis(60))
+            .media_watchdog_timeout(Duration::from_millis(60))
+            .echo_probe_timeout(Duration::from_millis(20))
+            .persist_settings(false)
+            .build();
         let s_snap = engine.session_arc().lock().await.clone();
 
         engine
@@ -2079,7 +2103,12 @@ mod tests {
             false,
         )
         .unwrap();
-        let engine = CoreEngine::with_db_path(session, ":memory:", sink);
+        let engine = CoreEngine::builder(session)
+            .db_path(":memory:")
+            .sink(sink)
+            .call_audio_mode(CallAudioMode::Null)
+            .persist_settings(false)
+            .build();
 
         {
             let mut g = engine.call_manager.state.lock().unwrap();
@@ -2141,7 +2170,12 @@ mod tests {
             false,
         )
         .unwrap();
-        let engine = CoreEngine::with_db_path(session, ":memory:", sink);
+        let engine = CoreEngine::builder(session)
+            .db_path(":memory:")
+            .sink(sink)
+            .call_audio_mode(CallAudioMode::Null)
+            .persist_settings(false)
+            .build();
 
         engine
             .set_call_devices(
@@ -2213,14 +2247,15 @@ mod tests {
             false,
         )
         .unwrap();
-        let engine = CoreEngine::with_call_timeouts(
-            session,
-            ":memory:",
-            sink,
-            Duration::from_secs(60),
-            Duration::from_secs(5),
-            Duration::from_millis(500),
-        );
+        let engine = CoreEngine::builder(session)
+            .db_path(":memory:")
+            .sink(sink)
+            .call_audio_mode(CallAudioMode::Null)
+            .ring_timeout(Duration::from_secs(60))
+            .media_watchdog_timeout(Duration::from_secs(5))
+            .echo_probe_timeout(Duration::from_millis(500))
+            .persist_settings(false)
+            .build();
         let s_snap = engine.session_arc().lock().await.clone();
 
         let start_effects = {
@@ -2336,14 +2371,15 @@ mod tests {
             false,
         )
         .unwrap();
-        let engine = CoreEngine::with_call_timeouts(
-            session,
-            ":memory:",
-            sink,
-            Duration::from_secs(60),
-            Duration::from_secs(5),
-            Duration::from_millis(200),
-        );
+        let engine = CoreEngine::builder(session)
+            .db_path(":memory:")
+            .sink(sink)
+            .call_audio_mode(CallAudioMode::Null)
+            .ring_timeout(Duration::from_secs(60))
+            .media_watchdog_timeout(Duration::from_secs(5))
+            .echo_probe_timeout(Duration::from_millis(200))
+            .persist_settings(false)
+            .build();
         let s_snap = engine.session_arc().lock().await.clone();
 
         let start_effects = {
@@ -2419,14 +2455,15 @@ mod tests {
             false,
         )
         .unwrap();
-        let engine = CoreEngine::with_call_timeouts(
-            session,
-            ":memory:",
-            sink,
-            Duration::from_secs(60),
-            Duration::from_millis(120),
-            Duration::from_millis(50),
-        );
+        let engine = CoreEngine::builder(session)
+            .db_path(":memory:")
+            .sink(sink)
+            .call_audio_mode(CallAudioMode::Null)
+            .ring_timeout(Duration::from_secs(60))
+            .media_watchdog_timeout(Duration::from_millis(120))
+            .echo_probe_timeout(Duration::from_millis(50))
+            .persist_settings(false)
+            .build();
         let s_snap = engine.session_arc().lock().await.clone();
 
         let sig = CallSignalWireData::from_value(&json!({
@@ -2556,14 +2593,15 @@ mod tests {
             false,
         )
         .unwrap();
-        let engine = CoreEngine::with_call_timeouts(
-            session,
-            ":memory:",
-            sink,
-            Duration::from_secs(60),
-            Duration::from_secs(5),
-            Duration::from_millis(500),
-        );
+        let engine = CoreEngine::builder(session)
+            .db_path(":memory:")
+            .sink(sink)
+            .call_audio_mode(CallAudioMode::Null)
+            .ring_timeout(Duration::from_secs(60))
+            .media_watchdog_timeout(Duration::from_secs(5))
+            .echo_probe_timeout(Duration::from_millis(500))
+            .persist_settings(false)
+            .build();
         let _s_snap = engine.session_arc().lock().await.clone();
 
         let start_effects = {
@@ -2619,14 +2657,15 @@ mod tests {
             false,
         )
         .unwrap();
-        let engine = CoreEngine::with_call_timeouts(
-            session,
-            ":memory:",
-            sink,
-            Duration::from_secs(60),
-            Duration::from_secs(5),
-            Duration::from_millis(500),
-        );
+        let engine = CoreEngine::builder(session)
+            .db_path(":memory:")
+            .sink(sink)
+            .call_audio_mode(CallAudioMode::Null)
+            .ring_timeout(Duration::from_secs(60))
+            .media_watchdog_timeout(Duration::from_secs(5))
+            .echo_probe_timeout(Duration::from_millis(500))
+            .persist_settings(false)
+            .build();
         let s_snap = engine.session_arc().lock().await.clone();
 
         engine
@@ -2671,14 +2710,15 @@ mod tests {
             false,
         )
         .unwrap();
-        let engine = CoreEngine::with_call_timeouts(
-            session,
-            ":memory:",
-            sink,
-            Duration::from_secs(60),
-            Duration::from_secs(5),
-            Duration::from_millis(500),
-        );
+        let engine = CoreEngine::builder(session)
+            .db_path(":memory:")
+            .sink(sink)
+            .call_audio_mode(CallAudioMode::Null)
+            .ring_timeout(Duration::from_secs(60))
+            .media_watchdog_timeout(Duration::from_secs(5))
+            .echo_probe_timeout(Duration::from_millis(500))
+            .persist_settings(false)
+            .build();
         let mut settings = crate::core::settings::AppSettings::default();
         settings.selected_mic_device = "mic-1".to_string();
         settings.selected_speaker_device = "spk-2".to_string();

@@ -11,7 +11,9 @@ use std::time::Duration;
 use serde::Serialize;
 use tokio::sync::Mutex;
 
-use super::autoreply::{load_autoreply_rules, save_autoreply_rules, AutoReplyRule};
+use super::autoreply::{
+    load_autoreply_rules, save_autoreply_rules, AutoReplyRule, AutoReplyRuleSet,
+};
 use super::events::{CoreEvent, CoreEventSink, NoopEventSink};
 use crate::common::data_dir::AppPaths;
 use crate::core::settings::AppSettings;
@@ -227,137 +229,161 @@ pub struct CoreEngine {
     pub(super) call_manager: Arc<CallManager>,
     /// Per-engine synchronization flags, temp key, status note, and ephemeral RSA keys.
     pub(super) sync_state: Arc<SyncState>,
-    /// Cached auto-reply rules loaded at engine startup and updated on save.
-    pub(super) autoreply_rules: Arc<StdMutex<Vec<AutoReplyRule>>>,
+    /// Cached auto-reply rules and monotonic ID allocator loaded at startup and updated on save.
+    pub(super) autoreply_rules: Arc<StdMutex<AutoReplyRuleSet>>,
+    /// Serializes disk writes to `autoreply_rules.json` so concurrent mutations never race.
+    pub(super) autoreply_io_lock: Mutex<()>,
     /// Serialized owner for application settings and `app_settings.json` persistence (`INV-3`).
     pub(super) settings: SettingsOwner,
 }
 
+/// Fluent builder for constructing a [`CoreEngine`] with explicit [`AppPaths`],
+/// [`CallAudioMode`], SQLite override, event sink, and call timeouts.
+pub struct CoreEngineBuilder {
+    session: Session,
+    paths: AppPaths,
+    sink: Arc<dyn CoreEventSink>,
+    db_path: Option<String>,
+    call_audio_mode: CallAudioMode,
+    ring_timeout: Duration,
+    media_watchdog_timeout: Duration,
+    echo_probe_timeout: Duration,
+    persist_settings: bool,
+}
+
+impl CoreEngineBuilder {
+    /// Override the [`AppPaths`] used for SQLite, settings, auto-reply rules, and call dumps.
+    #[must_use]
+    pub fn paths(mut self, paths: AppPaths) -> Self {
+        self.paths = paths;
+        self
+    }
+
+    /// Attach an event sink receiving [`CoreEvent`] notifications (default: [`NoopEventSink`]).
+    #[must_use]
+    pub fn sink(mut self, sink: Arc<dyn CoreEventSink>) -> Self {
+        self.sink = sink;
+        self
+    }
+
+    /// Pin the engine to an explicit SQLite path or `:memory:` instead of `accounts/<uin>_history.db`.
+    #[must_use]
+    pub fn db_path(mut self, db_path: impl Into<String>) -> Self {
+        self.db_path = Some(db_path.into());
+        self
+    }
+
+    /// Select the audio device backend mode (`System` for desktop, `Null` for headless/tests).
+    #[must_use]
+    pub fn call_audio_mode(mut self, mode: CallAudioMode) -> Self {
+        self.call_audio_mode = mode;
+        self
+    }
+
+    /// Override the incoming/outgoing call ring timeout.
+    #[must_use]
+    pub fn ring_timeout(mut self, timeout: Duration) -> Self {
+        self.ring_timeout = timeout;
+        self
+    }
+
+    /// Override the active-call media watchdog timeout.
+    #[must_use]
+    pub fn media_watchdog_timeout(mut self, timeout: Duration) -> Self {
+        self.media_watchdog_timeout = timeout;
+        self
+    }
+
+    /// Override the ZRTP echo probe timeout.
+    #[must_use]
+    pub fn echo_probe_timeout(mut self, timeout: Duration) -> Self {
+        self.echo_probe_timeout = timeout;
+        self
+    }
+
+    /// Control whether `AppSettings` are loaded from and saved to disk (default: `true`).
+    #[must_use]
+    pub fn persist_settings(mut self, persist: bool) -> Self {
+        self.persist_settings = persist;
+        self
+    }
+
+    /// Construct the configured [`CoreEngine`].
+    pub fn build(self) -> Arc<CoreEngine> {
+        let paths = self.paths;
+        let uin = self
+            .session
+            .login
+            .as_ref()
+            .map(|l| l.uin.clone())
+            .unwrap_or_default();
+        let session_arc = Arc::new(Mutex::new(self.session));
+        let store = StoreHandle::new(paths.clone(), self.db_path, uin);
+        let signaling = Arc::new(SessionCallSignalingTransport::new(Arc::clone(&session_arc)));
+        let call_manager = Arc::new(
+            CallManager::with_wiring(
+                self.ring_timeout,
+                self.media_watchdog_timeout,
+                self.echo_probe_timeout,
+                self.call_audio_mode,
+                signaling,
+                Some(store.clone()),
+                Arc::clone(&self.sink),
+            )
+            .with_dump_dir(paths.data_dir()),
+        );
+        let autoreply_rules =
+            AutoReplyRuleSet::from_rules(load_autoreply_rules(paths.autoreply_file()));
+        let settings_path = paths.settings_file();
+        let settings = if self.persist_settings {
+            AppSettings::load(&settings_path)
+        } else {
+            AppSettings::default()
+        };
+        Arc::new(CoreEngine {
+            paths,
+            session: session_arc,
+            startup_session_loaded: tokio::sync::OnceCell::new(),
+            poll_state: Arc::new(Mutex::new(PollState::default())),
+            known_threads: Arc::new(StdMutex::new(Vec::new())),
+            store,
+            sink: self.sink,
+            is_polling: Arc::new(AtomicBool::new(false)),
+            poll_failures: Arc::new(AtomicU32::new(0)),
+            poll_paused_until: Arc::new(AtomicU64::new(0)),
+            session_verified: Arc::new(AtomicBool::new(false)),
+            login_in_flight: Arc::new(AtomicBool::new(false)),
+            current_qr_task: Mutex::new(None),
+            call_manager,
+            sync_state: Arc::new(SyncState::default()),
+            autoreply_rules: Arc::new(StdMutex::new(autoreply_rules)),
+            autoreply_io_lock: Mutex::new(()),
+            settings: SettingsOwner::new(settings, settings_path, self.persist_settings),
+        })
+    }
+}
+
 impl CoreEngine {
-    /// Create a UI-agnostic engine resolving per-account SQLite paths dynamically (`accounts/<uin>_history.db`).
-    pub fn new(session: Session, sink: Arc<dyn CoreEventSink>) -> Arc<Self> {
+    /// Start building a [`CoreEngine`] bound to `session`.
+    pub fn builder(session: Session) -> CoreEngineBuilder {
         let paths = session.paths().clone();
-        let uin = session
-            .login
-            .as_ref()
-            .map(|l| l.uin.clone())
-            .unwrap_or_default();
-        let session_arc = Arc::new(Mutex::new(session));
-        let store = StoreHandle::new(paths.clone(), None, uin);
-        let signaling = Arc::new(SessionCallSignalingTransport::new(Arc::clone(&session_arc)));
-        let call_manager = Arc::new(
-            CallManager::with_wiring(
-                call::DEFAULT_RING_TIMEOUT,
-                call::DEFAULT_MEDIA_WATCHDOG_TIMEOUT,
-                call::DEFAULT_ECHO_PROBE_TIMEOUT,
-                CallAudioMode::System,
-                signaling,
-                Some(store.clone()),
-                Arc::clone(&sink),
-            )
-            .with_dump_dir(paths.data_dir()),
-        );
-        let autoreply_rules = load_autoreply_rules(paths.autoreply_file());
-        let settings = AppSettings::load(paths.settings_file());
-        let settings_path = paths.settings_file();
-        Arc::new(Self {
-            paths,
-            session: session_arc,
-            startup_session_loaded: tokio::sync::OnceCell::new(),
-            poll_state: Arc::new(Mutex::new(PollState::default())),
-            known_threads: Arc::new(StdMutex::new(Vec::new())),
-            store,
-            sink,
-            is_polling: Arc::new(AtomicBool::new(false)),
-            poll_failures: Arc::new(AtomicU32::new(0)),
-            poll_paused_until: Arc::new(AtomicU64::new(0)),
-            session_verified: Arc::new(AtomicBool::new(false)),
-            login_in_flight: Arc::new(AtomicBool::new(false)),
-            current_qr_task: Mutex::new(None),
-            call_manager,
-            sync_state: Arc::new(SyncState::default()),
-            autoreply_rules: Arc::new(StdMutex::new(autoreply_rules)),
-            settings: SettingsOwner::new(settings, settings_path, true),
-        })
-    }
-
-    /// Create an engine pinned to an explicit SQLite file path (used by `--mcp` and tests).
-    pub fn with_db_path(
-        session: Session,
-        db_path: impl Into<String>,
-        sink: Arc<dyn CoreEventSink>,
-    ) -> Arc<Self> {
-        Self::with_call_timeouts(
+        CoreEngineBuilder {
             session,
-            db_path,
-            sink,
-            call::DEFAULT_RING_TIMEOUT,
-            call::DEFAULT_MEDIA_WATCHDOG_TIMEOUT,
-            call::DEFAULT_ECHO_PROBE_TIMEOUT,
-        )
-    }
-
-    /// Create an engine pinned to an explicit SQLite file path and custom call timeouts (for tests).
-    pub fn with_call_timeouts(
-        session: Session,
-        db_path: impl Into<String>,
-        sink: Arc<dyn CoreEventSink>,
-        ring_timeout: Duration,
-        media_watchdog_timeout: Duration,
-        echo_probe_timeout: Duration,
-    ) -> Arc<Self> {
-        let paths = session.paths().clone();
-        let uin = session
-            .login
-            .as_ref()
-            .map(|l| l.uin.clone())
-            .unwrap_or_default();
-        let session_arc = Arc::new(Mutex::new(session));
-        let store = StoreHandle::new(paths.clone(), Some(db_path.into()), uin);
-        let signaling = Arc::new(SessionCallSignalingTransport::new(Arc::clone(&session_arc)));
-        let call_manager = Arc::new(
-            CallManager::with_wiring(
-                ring_timeout,
-                media_watchdog_timeout,
-                echo_probe_timeout,
-                CallAudioMode::Null,
-                signaling,
-                Some(store.clone()),
-                Arc::clone(&sink),
-            )
-            .with_dump_dir(paths.data_dir()),
-        );
-        let autoreply_rules = load_autoreply_rules(paths.autoreply_file());
-        let settings_path = paths.settings_file();
-        Arc::new(Self {
             paths,
-            session: session_arc,
-            startup_session_loaded: tokio::sync::OnceCell::new(),
-            poll_state: Arc::new(Mutex::new(PollState::default())),
-            known_threads: Arc::new(StdMutex::new(Vec::new())),
-            store,
-            sink,
-            is_polling: Arc::new(AtomicBool::new(false)),
-            poll_failures: Arc::new(AtomicU32::new(0)),
-            poll_paused_until: Arc::new(AtomicU64::new(0)),
-            session_verified: Arc::new(AtomicBool::new(false)),
-            login_in_flight: Arc::new(AtomicBool::new(false)),
-            current_qr_task: Mutex::new(None),
-            call_manager,
-            sync_state: Arc::new(SyncState::default()),
-            autoreply_rules: Arc::new(StdMutex::new(autoreply_rules)),
-            settings: SettingsOwner::new(AppSettings::default(), settings_path, false),
-        })
+            sink: Arc::new(NoopEventSink),
+            db_path: None,
+            call_audio_mode: CallAudioMode::System,
+            ring_timeout: call::DEFAULT_RING_TIMEOUT,
+            media_watchdog_timeout: call::DEFAULT_MEDIA_WATCHDOG_TIMEOUT,
+            echo_probe_timeout: call::DEFAULT_ECHO_PROBE_TIMEOUT,
+            persist_settings: true,
+        }
     }
 
-    /// Create an engine for headless CLI/MCP usage with a no-op UI sink.
-    pub fn headless(session: Session, db_path: impl Into<String>) -> Arc<Self> {
-        Self::with_db_path(session, db_path, Arc::new(NoopEventSink))
-    }
-
-    /// Create an engine for headless CLI/MCP usage backed by the default per-account `Store` path.
-    pub fn headless_default(session: Session) -> Arc<Self> {
-        Self::new(session, Arc::new(NoopEventSink))
+    /// Return the configured [`CallAudioMode`] for 1-1 ZRTC calls.
+    #[must_use]
+    pub fn call_audio_mode(&self) -> CallAudioMode {
+        self.call_manager.audio_mode()
     }
 
     /// Return the immutable [`AppPaths`] bound to this engine.
@@ -385,19 +411,74 @@ impl CoreEngine {
         self.autoreply_rules
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .clone()
+            .rules()
+            .to_vec()
     }
 
-    /// Persist and update the cached auto-reply rule list without blocking the Tokio worker (`INV-3`).
-    pub async fn save_autoreply_rules(&self, rules: Vec<AutoReplyRule>) -> anyhow::Result<()> {
-        let to_save = rules.clone();
+    async fn mutate_autoreply_rules<F>(&self, mutate: F) -> anyhow::Result<Vec<AutoReplyRule>>
+    where
+        F: FnOnce(&mut AutoReplyRuleSet) -> anyhow::Result<()>,
+    {
+        // Serialize disk writes so concurrent add/clear/save calls never drop updates or reuse IDs,
+        // while keeping the sync `StdMutex` lock free of I/O and `.await`.
+        let _io_guard = self.autoreply_io_lock.lock().await;
+        let mut draft = self
+            .autoreply_rules
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        mutate(&mut draft)?;
+        let snapshot = draft.rules().to_vec();
+        let to_save = snapshot.clone();
         let path = self.paths.autoreply_file();
         tokio::task::spawn_blocking(move || save_autoreply_rules(&path, &to_save)).await??;
         *self
             .autoreply_rules
             .lock()
-            .unwrap_or_else(|e| e.into_inner()) = rules;
+            .unwrap_or_else(|e| e.into_inner()) = draft;
+        Ok(snapshot)
+    }
+
+    /// Persist and replace the cached auto-reply rule list without blocking the Tokio worker (`INV-3`).
+    ///
+    /// # Errors
+    /// Returns an error if writing `autoreply_rules.json` fails.
+    pub async fn save_autoreply_rules(&self, rules: Vec<AutoReplyRule>) -> anyhow::Result<()> {
+        self.mutate_autoreply_rules(|set| {
+            set.replace(rules);
+            Ok(())
+        })
+        .await?;
         Ok(())
+    }
+
+    /// Append a new auto-reply rule with a monotonic `rule_<n>` ID and persist to disk (`INV-3`).
+    ///
+    /// # Errors
+    /// Returns an error when `keyword`/`reply_text` is empty or persisting to disk fails.
+    pub async fn add_autoreply_rule(
+        &self,
+        keyword: &str,
+        reply_text: &str,
+        match_mode: &str,
+    ) -> anyhow::Result<Vec<AutoReplyRule>> {
+        self.mutate_autoreply_rules(|set| {
+            set.add(keyword, reply_text, match_mode)?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Remove all auto-reply rules while keeping the monotonic ID sequence advancing (`INV-3`).
+    ///
+    /// # Errors
+    /// Returns an error if persisting the cleared list to disk fails.
+    pub async fn clear_autoreply_rules(&self) -> anyhow::Result<Vec<AutoReplyRule>> {
+        self.mutate_autoreply_rules(|set| {
+            set.clear();
+            Ok(())
+        })
+        .await
     }
 
     /// Access the shared [`Session`] mutex.

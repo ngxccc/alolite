@@ -43,7 +43,11 @@ async fn core_engine_runs_ui_free_and_queries_sqlite_store() {
         false,
     )
     .unwrap();
-    let engine = CoreEngine::headless(session, &db_path);
+    let engine = CoreEngine::builder(session)
+        .db_path(&db_path)
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
 
     let st = engine.status().await;
     assert!(!st.logged_in);
@@ -80,7 +84,12 @@ async fn sync_phone_messages_emits_finished_error_when_already_running() {
         false,
     )
     .unwrap();
-    let engine = CoreEngine::with_db_path(session, ":memory:", sink);
+    let engine = CoreEngine::builder(session)
+        .db_path(":memory:")
+        .sink(sink)
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
 
     engine
         .sync_state
@@ -146,7 +155,12 @@ async fn handle_ws_event_routes_through_pipeline_for_inv6_unreads_and_known_thre
         display_name: "Tester".into(),
         ..Default::default()
     });
-    let engine = CoreEngine::with_db_path(session, &db_path, sink);
+    let engine = CoreEngine::builder(session)
+        .db_path(&db_path)
+        .sink(sink)
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
     engine
         .store
         .persist_threads(vec![Thread {
@@ -215,7 +229,11 @@ async fn bootstrap_snapshot_syncs_pin_mute_hide_from_engine_settings() {
         false,
     )
     .unwrap();
-    let engine = CoreEngine::headless(session, ":memory:");
+    let engine = CoreEngine::builder(session)
+        .db_path(":memory:")
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
 
     let mut settings = engine.settings();
     settings.pinned_threads.push("g12345".into());
@@ -324,7 +342,9 @@ async fn load_startup_session_and_bootstrap_snapshot_hydrate_session_and_threads
     }
 
     let fresh_session = Session::new(paths.clone(), false, false, false).unwrap();
-    let engine = CoreEngine::new(fresh_session, Arc::new(DesktopTestSink));
+    let engine = CoreEngine::builder(fresh_session)
+        .sink(Arc::new(DesktopTestSink))
+        .build();
 
     tokio::join!(engine.load_startup_session(), engine.load_startup_session(),);
 
@@ -355,7 +375,11 @@ async fn export_custom_stickers_template_runs_inside_core_engine() {
     let paths = AppPaths::new(&root);
 
     let session = Session::new(paths.clone(), false, false, false).unwrap();
-    let engine = CoreEngine::headless(session, ":memory:");
+    let engine = CoreEngine::builder(session)
+        .db_path(":memory:")
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
 
     let exported_path = engine.export_custom_stickers_template().await.unwrap();
     assert_eq!(
@@ -391,7 +415,9 @@ async fn persist_call_audio_settings_serializes_without_blocking_or_session_lock
     let paths = AppPaths::new(&root);
 
     let session = Session::new(paths.clone(), false, false, false).unwrap();
-    let engine = CoreEngine::new(session, Arc::new(DesktopTestSink));
+    let engine = CoreEngine::builder(session)
+        .sink(Arc::new(DesktopTestSink))
+        .build();
 
     // Hold CoreEngine::session mutex across call audio updates to prove INV-9 isolation.
     let _session_guard = engine.session_arc().lock().await;
@@ -477,4 +503,92 @@ async fn settings_owner_does_not_block_caller_and_serializes_out_of_order_writes
     assert_eq!(seen_mic_values.lock().unwrap().last().copied(), Some(99));
 
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn builder_respects_explicit_app_paths_and_call_audio_mode() {
+    use crate::common::data_dir::AppPaths;
+    use crate::services::call_media::engine::CallAudioMode;
+
+    let session_paths = AppPaths::new(std::env::temp_dir().join("alolite-builder-session"));
+    let explicit_paths = AppPaths::new(std::env::temp_dir().join("alolite-builder-explicit"));
+    let session = Session::new(session_paths, false, false, false).unwrap();
+
+    let null_engine = CoreEngine::builder(session.clone())
+        .paths(explicit_paths.clone())
+        .db_path(":memory:")
+        .call_audio_mode(CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
+    assert_eq!(null_engine.paths(), &explicit_paths);
+    assert_eq!(null_engine.call_audio_mode(), CallAudioMode::Null);
+
+    let system_engine = CoreEngine::builder(session)
+        .paths(explicit_paths.clone())
+        .db_path(":memory:")
+        .call_audio_mode(CallAudioMode::System)
+        .persist_settings(false)
+        .build();
+    assert_eq!(system_engine.paths(), &explicit_paths);
+    assert_eq!(system_engine.call_audio_mode(), CallAudioMode::System);
+}
+
+#[tokio::test]
+async fn engine_autoreply_add_and_clear_allocate_monotonic_ids_and_persist() {
+    use crate::common::data_dir::AppPaths;
+    use crate::core::autoreply::load_autoreply_rules;
+    use crate::services::call_media::engine::CallAudioMode;
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("alolite-autoreply-engine-{nonce}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let paths = AppPaths::new(&dir);
+    let session = Session::new(paths.clone(), false, false, false).unwrap();
+    let engine = CoreEngine::builder(session)
+        .paths(paths.clone())
+        .db_path(":memory:")
+        .call_audio_mode(CallAudioMode::Null)
+        .build();
+
+    let rules = engine
+        .add_autoreply_rule("giá", "100k", "contains")
+        .await
+        .unwrap();
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0].id, "rule_1");
+
+    let rules = engine
+        .add_autoreply_rule("ship", "free", "exact")
+        .await
+        .unwrap();
+    assert_eq!(rules.len(), 2);
+    assert_eq!(rules[1].id, "rule_2");
+
+    // Simulate deleting rule_2, then adding a new rule: ID must advance to rule_3.
+    engine
+        .save_autoreply_rules(vec![rules[0].clone()])
+        .await
+        .unwrap();
+    let rules = engine
+        .add_autoreply_rule("hello", "world", "prefix")
+        .await
+        .unwrap();
+    assert_eq!(
+        rules.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        vec!["rule_1", "rule_3"]
+    );
+
+    let cleared = engine.clear_autoreply_rules().await.unwrap();
+    assert!(cleared.is_empty());
+    let rules = engine
+        .add_autoreply_rule("ping", "pong", "exact")
+        .await
+        .unwrap();
+    assert_eq!(rules[0].id, "rule_4");
+    assert_eq!(load_autoreply_rules(paths.autoreply_file()), rules);
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -963,7 +963,12 @@ mod tests {
             display_name: "Tester".into(),
             ..Default::default()
         });
-        let engine = CoreEngine::with_db_path(session, &db_path, sink);
+        let engine = CoreEngine::builder(session)
+            .db_path(&db_path)
+            .sink(sink)
+            .call_audio_mode(crate::core::CallAudioMode::Null)
+            .persist_settings(false)
+            .build();
         engine
             .store
             .persist_threads(vec![Thread {
@@ -1044,7 +1049,12 @@ mod tests {
             false,
         )
         .unwrap();
-        let engine = CoreEngine::with_db_path(session, ":memory:", sink);
+        let engine = CoreEngine::builder(session)
+            .db_path(":memory:")
+            .sink(sink)
+            .call_audio_mode(crate::core::CallAudioMode::Null)
+            .persist_settings(false)
+            .build();
 
         let failing_transport = StubThreadTransport {
             pin_err: Some("network error"),

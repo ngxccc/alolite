@@ -123,7 +123,11 @@ async fn concurrent_engines_isolate_sessions_settings_caches_and_stores_without_
         assert_eq!(custom_packs.len(), 1);
         assert!(builtin_pack_stickers(custom_packs[0].cate_id, &custom_packs).is_some());
 
-        let engine = CoreEngine::new(session, Arc::new(NoopSink));
+        let engine = CoreEngine::builder(session)
+            .paths(paths.clone())
+            .sink(Arc::new(NoopSink))
+            .call_audio_mode(alolite_core::CallAudioMode::Null)
+            .build();
         assert_eq!(engine.paths(), &paths);
         assert_eq!(engine.autoreply_rules().len(), 1);
         assert_eq!(engine.autoreply_rules()[0].keyword, keyword);

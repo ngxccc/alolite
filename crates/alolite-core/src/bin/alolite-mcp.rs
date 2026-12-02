@@ -49,7 +49,9 @@ async fn main() -> Result<()> {
         );
     }
 
-    let engine = core::CoreEngine::headless_default(s);
+    let engine = core::CoreEngine::builder(s)
+        .call_audio_mode(core::CallAudioMode::Null)
+        .build();
     mcp::run_mcp_stdio_server(engine).await
 }
 

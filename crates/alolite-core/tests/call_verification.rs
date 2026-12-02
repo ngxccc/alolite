@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use alolite_core::common::clock::now_ms;
 use alolite_core::core::events::{CallPhase, CoreEvent, CoreEventSink};
-use alolite_core::core::CoreEngine;
+use alolite_core::core::{CallAudioMode, CoreEngine};
 use alolite_core::protocol::call::CallSignalWireData;
 use alolite_core::protocol::messaging::{CallOutcome, MessageKind};
 use alolite_core::protocol::session::Session;
@@ -52,14 +52,15 @@ async fn concurrent_incoming_401_invites_enforce_single_call_invariant() {
         false,
     )
     .unwrap();
-    let engine = CoreEngine::with_call_timeouts(
-        session,
-        ":memory:",
-        sink,
-        Duration::from_secs(60),
-        Duration::from_secs(15),
-        Duration::from_millis(50),
-    );
+    let engine = CoreEngine::builder(session)
+        .db_path(":memory:")
+        .sink(sink)
+        .call_audio_mode(CallAudioMode::Null)
+        .ring_timeout(Duration::from_secs(60))
+        .media_watchdog_timeout(Duration::from_secs(15))
+        .echo_probe_timeout(Duration::from_millis(50))
+        .persist_settings(false)
+        .build();
     let s_snap = engine.session_arc().lock().await.clone();
 
     let mut handles = Vec::new();
@@ -111,7 +112,12 @@ async fn duplicate_401_delivery_deduplicates_without_resetting_ring_state() {
         false,
     )
     .unwrap();
-    let engine = CoreEngine::with_db_path(session, ":memory:", sink);
+    let engine = CoreEngine::builder(session)
+        .db_path(":memory:")
+        .sink(sink)
+        .call_audio_mode(CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
     let s_snap = engine.session_arc().lock().await.clone();
 
     engine
@@ -156,7 +162,12 @@ async fn start_call_while_call_active_is_rejected_by_inv7() {
         false,
     )
     .unwrap();
-    let engine = CoreEngine::with_db_path(session, ":memory:", sink);
+    let engine = CoreEngine::builder(session)
+        .db_path(":memory:")
+        .sink(sink)
+        .call_audio_mode(CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
     let s_snap = engine.session_arc().lock().await.clone();
 
     engine
@@ -190,14 +201,15 @@ async fn simultaneous_local_end_and_peer_409_teardown_is_idempotent() {
         false,
     )
     .unwrap();
-    let engine = CoreEngine::with_call_timeouts(
-        session,
-        &db_str,
-        sink,
-        Duration::from_secs(60),
-        Duration::from_secs(15),
-        Duration::from_millis(50),
-    );
+    let engine = CoreEngine::builder(session)
+        .db_path(&db_str)
+        .sink(sink)
+        .call_audio_mode(CallAudioMode::Null)
+        .ring_timeout(Duration::from_secs(60))
+        .media_watchdog_timeout(Duration::from_secs(15))
+        .echo_probe_timeout(Duration::from_millis(50))
+        .persist_settings(false)
+        .build();
     let s_snap = engine.session_arc().lock().await.clone();
 
     engine
@@ -256,14 +268,15 @@ async fn active_call_media_loop_never_blocks_session_mutex() {
         false,
     )
     .unwrap();
-    let engine = CoreEngine::with_call_timeouts(
-        session,
-        ":memory:",
-        sink,
-        Duration::from_secs(60),
-        Duration::from_secs(15),
-        Duration::from_millis(20),
-    );
+    let engine = CoreEngine::builder(session)
+        .db_path(":memory:")
+        .sink(sink)
+        .call_audio_mode(CallAudioMode::Null)
+        .ring_timeout(Duration::from_secs(60))
+        .media_watchdog_timeout(Duration::from_secs(15))
+        .echo_probe_timeout(Duration::from_millis(20))
+        .persist_settings(false)
+        .build();
     let s_snap = engine.session_arc().lock().await.clone();
 
     let sig = CallSignalWireData::from_value(&json!({
@@ -352,7 +365,11 @@ async fn headless_mode_ignores_incoming_401_and_rejects_answer() {
         false,
     )
     .unwrap();
-    let engine = CoreEngine::headless(session, ":memory:");
+    let engine = CoreEngine::builder(session)
+        .db_path(":memory:")
+        .call_audio_mode(CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
     let s_snap = engine.session_arc().lock().await.clone();
 
     engine
@@ -542,14 +559,15 @@ async fn media_loop_drops_malformed_udp_and_invalid_srtp_without_mutating_call_s
         false,
     )
     .unwrap();
-    let engine = CoreEngine::with_call_timeouts(
-        session,
-        ":memory:",
-        sink,
-        Duration::from_secs(60),
-        Duration::from_millis(800),
-        Duration::from_millis(20),
-    );
+    let engine = CoreEngine::builder(session)
+        .db_path(":memory:")
+        .sink(sink)
+        .call_audio_mode(CallAudioMode::Null)
+        .ring_timeout(Duration::from_secs(60))
+        .media_watchdog_timeout(Duration::from_millis(800))
+        .echo_probe_timeout(Duration::from_millis(20))
+        .persist_settings(false)
+        .build();
     let s_snap = engine.session_arc().lock().await.clone();
 
     let sig = CallSignalWireData::from_value(&json!({
@@ -663,7 +681,11 @@ async fn malformed_json_signaling_and_extend_data_fail_safely_without_panic() {
         false,
     )
     .unwrap();
-    let engine = CoreEngine::headless(session, ":memory:");
+    let engine = CoreEngine::builder(session)
+        .db_path(":memory:")
+        .call_audio_mode(CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
     let s_snap = engine.session_arc().lock().await.clone();
 
     let malformed_401 = CallSignalWireData::from_value(&json!({
@@ -759,14 +781,15 @@ async fn call_lifecycle_logs_contain_zero_raw_srtp_keys_or_unredacted_ips() {
         false,
     )
     .unwrap();
-    let engine = CoreEngine::with_call_timeouts(
-        session,
-        ":memory:",
-        sink,
-        Duration::from_secs(60),
-        Duration::from_secs(15),
-        Duration::from_millis(20),
-    );
+    let engine = CoreEngine::builder(session)
+        .db_path(":memory:")
+        .sink(sink)
+        .call_audio_mode(CallAudioMode::Null)
+        .ring_timeout(Duration::from_secs(60))
+        .media_watchdog_timeout(Duration::from_secs(15))
+        .echo_probe_timeout(Duration::from_millis(20))
+        .persist_settings(false)
+        .build();
     let s_snap = engine.session_arc().lock().await.clone();
 
     let sig = CallSignalWireData::from_value(&json!({

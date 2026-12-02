@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 
 /// User-configured auto-reply rule evaluated against incoming messages.
@@ -31,6 +31,95 @@ fn default_true() -> bool {
 
 fn default_scope() -> String {
     "all".into()
+}
+
+fn next_rule_seq(rules: &[AutoReplyRule]) -> u64 {
+    let max_suffix = rules
+        .iter()
+        .filter_map(|r| r.id.strip_prefix("rule_")?.parse::<u64>().ok())
+        .max()
+        .unwrap_or(0);
+    max_suffix.max(rules.len() as u64).saturating_add(1)
+}
+
+/// Collection of [`AutoReplyRule`] values with monotonic `rule_<n>` ID allocation.
+#[derive(Debug, Clone)]
+pub struct AutoReplyRuleSet {
+    rules: Vec<AutoReplyRule>,
+    next_id: u64,
+}
+
+impl Default for AutoReplyRuleSet {
+    fn default() -> Self {
+        Self {
+            rules: Vec::new(),
+            next_id: 1,
+        }
+    }
+}
+
+impl AutoReplyRuleSet {
+    /// Construct a rule set from persisted rules, starting ID allocation past any existing `rule_<n>` ID.
+    pub fn from_rules(rules: Vec<AutoReplyRule>) -> Self {
+        let next_id = next_rule_seq(&rules);
+        Self { rules, next_id }
+    }
+
+    /// Borrow the active rules in order.
+    pub fn rules(&self) -> &[AutoReplyRule] {
+        &self.rules
+    }
+
+    /// Validate and append a new rule with a monotonic `rule_<n>` ID.
+    ///
+    /// # Errors
+    /// Returns an error when `keyword` or `reply_text` is empty after trimming.
+    pub fn add(
+        &mut self,
+        keyword: &str,
+        reply_text: &str,
+        match_mode: &str,
+    ) -> Result<AutoReplyRule> {
+        let kw = keyword.trim();
+        let reply = reply_text.trim();
+        if kw.is_empty() || reply.is_empty() {
+            bail!("Cần cung cấp cả keyword và reply_text");
+        }
+        let mode = match match_mode.trim() {
+            "" => "contains",
+            m => m,
+        };
+        let id = format!("rule_{}", self.next_id);
+        self.next_id = self.next_id.saturating_add(1);
+        let rule = AutoReplyRule {
+            id,
+            keyword: kw.to_string(),
+            match_mode: mode.to_string(),
+            reply_text: reply.to_string(),
+            enabled: true,
+            scope: "all".into(),
+        };
+        self.rules.push(rule.clone());
+        Ok(rule)
+    }
+
+    /// Remove the rule matching `id`, returning `true` if a rule was removed.
+    pub fn remove(&mut self, id: &str) -> bool {
+        let before = self.rules.len();
+        self.rules.retain(|r| r.id != id);
+        self.rules.len() < before
+    }
+
+    /// Remove all rules while keeping the monotonic ID sequence advancing.
+    pub fn clear(&mut self) {
+        self.rules.clear();
+    }
+
+    /// Replace all rules while ensuring future IDs remain strictly greater than any existing rule.
+    pub fn replace(&mut self, rules: Vec<AutoReplyRule>) {
+        self.next_id = self.next_id.max(next_rule_seq(&rules));
+        self.rules = rules;
+    }
 }
 
 /// Load persisted auto-reply rules from `path`, returning an empty list if absent.
@@ -115,5 +204,68 @@ mod tests {
         assert!(match_autoreply_rule(&rules, "Cho mình xin báo giá nhé", true).is_none());
         let hit = match_autoreply_rule(&rules, "/ping server", true).unwrap();
         assert_eq!(hit.reply_text, "pong!");
+    }
+
+    #[test]
+    fn autoreply_rule_set_allocates_monotonic_ids_after_deletions_and_clear() {
+        let mut set = AutoReplyRuleSet::default();
+        let r1 = set.add("giá", "100k", "contains").unwrap();
+        let r2 = set.add("ship", "free", "contains").unwrap();
+        let r3 = set.add("hi", "hello", "exact").unwrap();
+        assert_eq!(r1.id, "rule_1");
+        assert_eq!(r2.id, "rule_2");
+        assert_eq!(r3.id, "rule_3");
+
+        // Deleting a middle rule and a tail rule must never allow ID reuse.
+        assert!(set.remove("rule_2"));
+        assert!(set.remove("rule_3"));
+        let r4 = set.add("addr", "hcm", "prefix").unwrap();
+        assert_eq!(r4.id, "rule_4");
+        assert_eq!(
+            set.rules()
+                .iter()
+                .map(|r| r.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["rule_1", "rule_4"]
+        );
+
+        // Clearing all rules also keeps the sequence monotonic.
+        set.clear();
+        assert!(set.rules().is_empty());
+        let r5 = set.add("help", "ok", "contains").unwrap();
+        assert_eq!(r5.id, "rule_5");
+    }
+
+    #[test]
+    fn autoreply_rule_set_from_rules_starts_past_highest_existing_id() {
+        let existing = vec![
+            AutoReplyRule {
+                id: "rule_1".into(),
+                keyword: "a".into(),
+                match_mode: "contains".into(),
+                reply_text: "1".into(),
+                enabled: true,
+                scope: "all".into(),
+            },
+            AutoReplyRule {
+                id: "rule_4".into(),
+                keyword: "b".into(),
+                match_mode: "exact".into(),
+                reply_text: "2".into(),
+                enabled: true,
+                scope: "all".into(),
+            },
+        ];
+        let mut set = AutoReplyRuleSet::from_rules(existing);
+        let added = set.add("c", "3", "prefix").unwrap();
+        assert_eq!(added.id, "rule_5");
+    }
+
+    #[test]
+    fn autoreply_rule_set_rejects_empty_keyword_or_reply() {
+        let mut set = AutoReplyRuleSet::default();
+        assert!(set.add("   ", "reply", "contains").is_err());
+        assert!(set.add("kw", "  ", "contains").is_err());
+        assert!(set.rules().is_empty());
     }
 }

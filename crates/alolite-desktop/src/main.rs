@@ -47,7 +47,7 @@ async fn main() -> anyhow::Result<()> {
             let sink = Arc::new(TauriEventSink {
                 app: app.handle().clone(),
             });
-            let engine = CoreEngine::new(session, sink);
+            let engine = CoreEngine::builder(session).sink(sink).build();
             engine.start_background_loops(api_port);
             app.manage(AppCoreState { engine });
             Ok(())

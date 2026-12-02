@@ -690,7 +690,11 @@ mod tests {
             false,
         )
         .unwrap();
-        let engine = crate::core::CoreEngine::headless(session, ":memory:");
+        let engine = crate::core::CoreEngine::builder(session)
+            .db_path(":memory:")
+            .call_audio_mode(crate::core::CallAudioMode::Null)
+            .persist_settings(false)
+            .build();
         let snap = engine.bootstrap_snapshot().await;
         assert!(!snap.logged_in);
         assert!(!snap.popular_stickers.is_empty());
