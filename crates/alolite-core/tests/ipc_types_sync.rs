@@ -217,11 +217,13 @@ pub fn generate_ipc_typescript() -> String {
 
 #[test]
 fn test_ipc_types_sync_with_frontend() {
-    let output = generate_ipc_typescript();
+    let output = generate_ipc_typescript().replace("\r\n", "\n");
     let dest_path = Path::new("../../apps/desktop/src/shared/types/ipc.generated.ts");
 
     if dest_path.exists() {
-        let current_content = fs::read_to_string(dest_path).unwrap_or_default();
+        let current_content = fs::read_to_string(dest_path)
+            .unwrap_or_default()
+            .replace("\r\n", "\n");
         if current_content != output {
             let _ = fs::write(dest_path, &output);
             assert_eq!(
