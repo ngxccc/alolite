@@ -363,16 +363,14 @@ impl fmt::Display for RedactedUrl {
 fn is_key_boundary(byte: u8) -> bool {
     matches!(
         byte,
-        b'?' | b'&' | b';' | b' ' | b'	' | b'(' | b'[' | b'"' | b''' | b',' | b'
-'
+        b'?' | b'&' | b';' | b' ' | b'\t' | b'(' | b'[' | b'"' | b'\'' | b',' | b'\n'
     )
 }
 
 fn is_value_terminator(byte: u8) -> bool {
     matches!(
         byte,
-        b'&' | b';' | b' ' | b'	' | b')' | b']' | b'"' | b''' | b',' | b'
-' | b''
+        b'&' | b';' | b' ' | b'\t' | b')' | b']' | b'"' | b'\'' | b',' | b'\n' | b'\r'
     )
 }
 
