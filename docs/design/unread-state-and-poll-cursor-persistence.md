@@ -36,7 +36,7 @@ After syncing and reading all messages in a session, restarting `AloLite` resets
 
 ## Architecture
 
-Persistence remains strictly inside `crates/alolite-core/src/storage/` (`INV-5`), while `crates/alolite-core/src/protocol/` remains pure protocol and wire parsing. Blocking SQLite I/O runs exclusively on `tokio::task::spawn_blocking` (`INV-3`).
+Persistence stays inside `crates/alolite-core/src/storage/` (`INV-5`), while `crates/alolite-core/src/protocol/` keeps pure protocol and wire parsing. Blocking SQLite I/O runs on `tokio::task::spawn_blocking` (`INV-3`).
 
 ```mermaid
 flowchart LR
@@ -111,12 +111,12 @@ sequenceDiagram
 | **INV-5** | `protocol/` never imports `rusqlite` or `thread_cache`                                                                          | `crates/alolite-core/src/protocol/`                            | `cargo clippy --workspace --all-targets -- -D warnings`                                                                   |
 | **INV-6** | `last_seen_id` is monotonic (never regresses); `PollState` advances atomically with ingested messages in one SQLite transaction | `UnreadState::advance_seen`, `persist_threads_with_poll_state` | `unread_cursor_and_poll_state_commit_atomically_inv6`, `unread_last_seen_id_is_monotonic_across_hydrate_and_persist_inv6` |
 
-### Edge Cases & Adversarial Matrix
+### Edge cases and adversarial matrix
 
-| Case ID    | Class         | Scenario                                                                               | Expected Behavior                                                                                                                                                   |
+| Case ID    | Class         | Scenario                                                                               | Expected behavior                                                                                                                                                   |
 | :--------- | :------------ | :------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **EDGE-1** | Boundary      | Thread has `last_seen_id = None` and server omits `read_point` on first bootstrap      | Anchor `last_seen_id` to newest numeric `msg_id`; `unread_ids` stays empty (`0`), future messages > anchor count normally                                           |
-| **EDGE-2** | Boundary      | Migration v1 → v2 on existing DB with thousands of threads/messages                    | Idempotent `ALTER TABLE` + `CREATE TABLE IF NOT EXISTS sync_state` bumps `user_version = 2`; existing threads default to `last_seen_id = NULL`, `marked_unread = 0` |
+| **EDGE-2** | Boundary      | Migration v1 to v2 on existing DB with thousands of threads/messages                   | Idempotent `ALTER TABLE` + `CREATE TABLE IF NOT EXISTS sync_state` bumps `user_version = 2`; existing threads default to `last_seen_id = NULL`, `marked_unread = 0` |
 | **ADV-1**  | Concurrency   | `ThreadsUpdated` arrives while user has a thread open or immediately after `send_seen` | `mergeThreadInto` and `persist_threads` apply monotonic `advance_seen`; older server/poll snapshot cannot resurrect cleared `unread_ids`                            |
 | **ADV-2**  | Failure       | Process crashes mid-`poll_new_messages` before transaction commit                      | SQLite rolls back both `messages`/`threads` and `sync_state.poll_state`; next restart replays safely from previous `PollState`                                      |
 | **ADV-3**  | Failure       | `send_seen_v2` fails due to offline/timeout, then user restarts app                    | Local `last_seen_id` was already persisted optimistically; restart keeps `unread_count = 0`                                                                         |

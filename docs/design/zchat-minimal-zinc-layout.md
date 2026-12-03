@@ -10,12 +10,12 @@ adr: docs/adr/0007-shadcn-base-ui-and-zinc-design-system.md
 
 ## Goal
 
-Apply the visual hierarchy, 1px border discipline, compact density, and 4-column proportions (`64px / 300px / 1fr / 300px`) from the ZChat minimalist Zinc mockup to `apps/desktop/`. Keep all existing `CoreEngine` features, `@base-ui/react` primitives (`ADR-0007`), offline assets (`@fontsource-variable/inter`, `lucide-react`, PNG reaction assets), and Light/Dark theme support.
+Apply the visual hierarchy, 1px border discipline, compact density, and 4-column proportions (`64px / 300px / 1fr / 300px`) from the ZChat minimalist Zinc mockup to `apps/desktop/`. Keep all existing `CoreEngine` features, `@base-ui/react` components (`ADR-0007`), offline assets (`@fontsource-variable/inter`, `lucide-react`, PNG reaction assets), and Light/Dark theme support.
 
 ## Scope and decisions
 
 1. **Token adjustments (`apps/desktop/src/app/styles/globals.css`).**
-   - Light mode uses the Zinc surface hierarchy: `--rail: #fafafa` with `border-r`, `--rail-foreground: #09090b`, `--canvas: #ffffff`, `--bubble-in: #f4f4f5`, and `--bubble-in-border: #e4e4e7`.
+   - Light mode uses the Zinc background and panel hierarchy: `--rail: #fafafa` with `border-r`, `--rail-foreground: #09090b`, `--canvas: #ffffff`, `--bubble-in: #f4f4f5`, and `--bubble-in-border: #e4e4e7`.
    - Dark mode (`[data-theme="dark"]`) retains the Zinc Dark palette (`#09090b`, `#18181b`, `#27272a`).
 2. **4-column shell and responsive `InfoDrawer`.**
    - Desktop layout: `64px` (`NavRail`), `300px` (`ThreadsSidebar`), `1fr` (`ChatArea`), and `300px` (`InfoDrawer`).

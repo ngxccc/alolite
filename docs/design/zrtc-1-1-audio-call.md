@@ -40,13 +40,13 @@ flowchart LR
     Core -->|spawn_blocking| Store["storage/MessageStore (MessageKind::Call)"]
 ```
 
-- **`crates/alolite-core/src/protocol/call/`** (`INV-5`): Pure signaling (`11300..11311`, `12006`), `extendData` builder/parser, `ZRTPPacket` (`0x01`/`0x02`/`0x7f` wire serialization), and RFC 3711 **SRTP** (`AES-128-CM + HMAC-SHA1-80` + `RocTracker`). Zero `rusqlite`, zero audio device imports.
-- **`crates/alolite-core/src/services/call_media/`**:
-  - Dedicated UDP socket loop (relay + P2P `0x7f` + 1 Hz local IPv4 route probe).
-  - `NetEq` jitter buffer: decodes 20/40/60 ms Opus packets into a `1920`-sample scratch buffer, drains `320`-sample (20 ms) ticks via `carry_pcm` FIFO, advances `next_idx` on overflow prune, and runs in-band FEC (`decode_fec = 1`) on single-packet holes.
-  - `AudioBackend` trait with Linux `libpulse-simple` implementation (`tlength = 1920` = 60 ms, `pa_simple_write` blocking on hardware clock).
-  - System `libopus` linked via `pkg-config`, gated behind an optional Cargo feature (e.g., `call`) so environments without `libopus-dev`/`libpulse-dev` still pass `cargo test`.
-- **`crates/alolite-core/src/core/engine/`**: `CallManager` owns the single `CallSession` outside `CoreEngine::session` mutex (`INV-9`), borrowing `Session` only for transient HTTP calls.
+- **Pure signaling and framing (`crates/alolite-core/src/protocol/call/`, `INV-5`).** Owns HTTP signaling (`11300..11311`, `12006`), `extendData` builder and parser, `ZRTPPacket` (`0x01`, `0x02`, `0x7f` wire serialization), and RFC 3711 SRTP (`AES-128-CM + HMAC-SHA1-80` with `RocTracker`), with zero `rusqlite` or audio device imports.
+- **Media service (`crates/alolite-core/src/services/call_media/`).**
+  - Dedicated UDP socket loop with relay, P2P `0x7f`, and 1 Hz local IPv4 route probe.
+  - `NetEq` jitter buffer that decodes 20/40/60 ms Opus packets into a `1920`-sample scratch buffer, drains `320`-sample (20 ms) ticks via `carry_pcm` FIFO, advances `next_idx` on overflow prune, and runs in-band FEC (`decode_fec = 1`) on single-packet holes.
+  - `AudioBackend` trait with Linux `libpulse-simple` implementation (`tlength = 1920`, blocking on hardware clock).
+  - System `libopus` linked via `pkg-config`, gated behind an optional Cargo feature (`call`) so environments without `libopus-dev` and `libpulse-dev` still pass `cargo test`.
+- **Call coordinator (`crates/alolite-core/src/core/engine/`).** `CallManager` owns the single `CallSession` outside the `CoreEngine::session` mutex (`INV-9`), borrowing `Session` only for transient HTTP calls.
 
 ---
 
@@ -174,5 +174,5 @@ stateDiagram-v2
 - **3-channel WAV dump (`ALOLITE_CALL_DUMP_WAV`).** Disabled by default (`crates/alolite-core/src/services/call_media/wav_dump.rs`). Enable only for local AEC/NS/AGC DSP inspection:
   - Set `ALOLITE_CALL_DUMP_WAV=1` (writes `<data_dir>/call-dump-<call_id>.wav`, such as `~/.local/share/alolite/call-dump-<call_id>.wav`) or `ALOLITE_CALL_DUMP_WAV=/custom/dir`.
   - Format: `16000 Hz`, `16-bit` signed PCM, `3` interleaved channels (`ch0 = mic_raw` pre-APM, `ch1 = mic_proc` post-APM/AGC, `ch2 = speaker_render` playout and AEC reference).
-  - Non-blocking: capture and playout threads push frames via bounded `SyncSender::try_send` (`256` frames) to the dedicated `alolite-wav-dump` writer thread so the 20 ms PulseAudio clock never stalls on disk I/O (`INV-9`).
+  - Audio capture and playout threads push frames via bounded `SyncSender::try_send` (`256` frames) to the `alolite-wav-dump` writer thread so the 20 ms PulseAudio clock never stalls on disk I/O (`INV-9`).
   - **Privacy.** Delete `call-dump-*.wav` immediately after analysis; never commit `.wav` dumps.
