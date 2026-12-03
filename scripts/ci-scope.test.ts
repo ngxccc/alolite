@@ -9,7 +9,8 @@ import {
 
 describe("parseNullDelimitedDiffPaths", () => {
   test("splits null-delimited paths and normalizes separators", () => {
-    expect(parseNullDelimitedDiffPaths("crates\\alolite-core\\src\\lib.rs\0README.md\0")).toEqual([
+    const raw = "crates\\alolite-core\\src\\lib.rs\0README.md\0";
+    expect(parseNullDelimitedDiffPaths(raw)).toEqual([
       "crates/alolite-core/src/lib.rs",
       "README.md",
     ]);
@@ -25,7 +26,7 @@ describe("classifyChangedPaths", () => {
     expect(classifyChangedPaths([])).toEqual(ALL_TRUE_CI_SCOPE);
   });
 
-  test("triggers full CI on root manifests, lockfiles, CI workflow, or ci-scope self-change", () => {
+  test("triggers full CI on root manifests, lockfiles, CI, or ci-scope changes", () => {
     for (const file of [
       "Cargo.toml",
       "Cargo.lock",
@@ -43,10 +44,9 @@ describe("classifyChangedPaths", () => {
     }
   });
 
-  test("core-only change skips frontend and runs core_mcp + desktop/windows + arch_check", () => {
-    expect(
-      classifyChangedPaths(["crates/alolite-core/src/protocol/social/friends.rs"]),
-    ).toEqual({
+  test("core-only change skips frontend and runs Rust + arch checks", () => {
+    const scope = classifyChangedPaths(["crates/alolite-core/src/protocol/social/friends.rs"]);
+    expect(scope).toEqual({
       run_all: false,
       repo_checks: true,
       version_check: false,
@@ -61,9 +61,8 @@ describe("classifyChangedPaths", () => {
   });
 
   test("frontend-only change skips all Rust jobs", () => {
-    expect(
-      classifyChangedPaths(["apps/desktop/src/features/contacts/ContactsView.svelte"]),
-    ).toEqual({
+    const scope = classifyChangedPaths(["apps/desktop/src/features/contacts/ContactsView.svelte"]);
+    expect(scope).toEqual({
       run_all: false,
       repo_checks: true,
       version_check: false,
@@ -77,8 +76,9 @@ describe("classifyChangedPaths", () => {
     });
   });
 
-  test("desktop manifest change runs version_check, arch_check, desktop_check, and windows_check", () => {
-    expect(classifyChangedPaths(["crates/alolite-desktop/tauri.conf.json"])).toEqual({
+  test("desktop manifest change runs version, arch, desktop, and windows checks", () => {
+    const scope = classifyChangedPaths(["crates/alolite-desktop/tauri.conf.json"]);
+    expect(scope).toEqual({
       run_all: false,
       repo_checks: true,
       version_check: true,
@@ -92,8 +92,9 @@ describe("classifyChangedPaths", () => {
     });
   });
 
-  test("docs-only change runs format_check and arch_check, skipping all build jobs", () => {
-    expect(classifyChangedPaths(["docs/architecture.md"])).toEqual({
+  test("docs-only change runs format and arch checks, skipping build jobs", () => {
+    const scope = classifyChangedPaths(["docs/architecture.md"]);
+    expect(scope).toEqual({
       run_all: false,
       repo_checks: true,
       version_check: false,
@@ -108,7 +109,8 @@ describe("classifyChangedPaths", () => {
   });
 
   test("assets-only change skips every job except changes and quality-gate", () => {
-    expect(classifyChangedPaths(["assets/icon.png"])).toEqual({
+    const scope = classifyChangedPaths(["assets/icon.png"]);
+    expect(scope).toEqual({
       run_all: false,
       repo_checks: false,
       version_check: false,
@@ -122,8 +124,9 @@ describe("classifyChangedPaths", () => {
     });
   });
 
-  test("scripts change runs scripts_check, arch_check, and format_check", () => {
-    expect(classifyChangedPaths(["scripts/clear-data.ts"])).toEqual({
+  test("scripts change runs scripts, arch, and format checks", () => {
+    const scope = classifyChangedPaths(["scripts/clear-data.ts"]);
+    expect(scope).toEqual({
       run_all: false,
       repo_checks: true,
       version_check: false,
@@ -141,9 +144,7 @@ describe("classifyChangedPaths", () => {
 describe("detectScopeFromGit", () => {
   test("fails closed when baseRef is empty or invalid", () => {
     expect(detectScopeFromGit("")).toEqual(ALL_TRUE_CI_SCOPE);
-    expect(detectScopeFromGit("0000000000000000000000000000000000000000")).toEqual(
-      ALL_TRUE_CI_SCOPE,
-    );
+    expect(detectScopeFromGit("0".repeat(40))).toEqual(ALL_TRUE_CI_SCOPE);
   });
 });
 
