@@ -520,6 +520,7 @@ describe("coreEventRouter + feature domain invariants", () => {
         active_threads: 33,
         cancelled: false,
         error: null,
+        code: null,
       },
     });
     expect(useUIStore.getState().toast?.message).toBe("Đồng bộ hoàn tất (33 hội thoại)");
@@ -532,6 +533,7 @@ describe("coreEventRouter + feature domain invariants", () => {
         active_threads: 33,
         cancelled: false,
         error: null,
+        code: null,
       },
     });
     expect(useUIStore.getState().toast?.message).toBe("Đã đồng bộ 120 tin nhắn (33 hội thoại)");

@@ -1,5 +1,5 @@
 import { sortThreads } from "@/features/threads/utils/threads";
-import { VI_AUTH_ERRORS } from "@/shared/i18n/vi";
+import { VI_AUTH_ERRORS, VI_CORE_ERRORS, VI_PHONE_SYNC_STAGES } from "@/shared/i18n/vi";
 import type {
   ChatMessage,
   CoreBootstrapSnapshot,
@@ -120,7 +120,11 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       media.resetMediaCache();
       useCallStore.getState().resetCall();
       ui.setSettingsOpen(false);
-      ui.setStatusMessage(event.type === "SessionExpired" ? event.payload.message : "Đã đăng xuất");
+      ui.setStatusMessage(
+        event.type === "SessionExpired"
+          ? event.payload.message || VI_CORE_ERRORS[event.payload.code]
+          : "Đã đăng xuất",
+      );
       return;
 
     case "AccountSwitched": {
@@ -146,7 +150,9 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
     }
 
     case "SessionUnreachable":
-      ui.setStatusMessage(`Mất kết nối tạm thời: ${event.payload.message}`);
+      ui.setStatusMessage(
+        `Mất kết nối tạm thời: ${event.payload.message || VI_CORE_ERRORS[event.payload.code]}`,
+      );
       return;
 
     case "ThreadsUpdated":
@@ -253,10 +259,12 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       ui.setStatusMessage("Đã thu hồi tin nhắn");
       return;
 
-    case "SendFailed":
-      ui.setStatusMessage(event.payload.error);
-      ui.showToast(event.payload.error, "error");
+    case "SendFailed": {
+      const msg = event.payload.error || VI_CORE_ERRORS[event.payload.code];
+      ui.setStatusMessage(msg);
+      ui.showToast(msg, "error");
       return;
+    }
 
     case "HistoryReachedStart":
       chat.setHistoryReachedStart(event.payload.thread_id, true);
@@ -336,13 +344,13 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       chat.setPhoneSyncProgress({
         current: event.payload.progress,
         total: 100,
-        stage: event.payload.status,
+        stage: VI_PHONE_SYNC_STAGES[event.payload.stage],
       });
       return;
 
     case "PhoneSyncFinished": {
       const msg = event.payload.error
-        ? `Đồng bộ điện thoại lỗi: ${event.payload.error}`
+        ? `Đồng bộ điện thoại lỗi: ${event.payload.code ? VI_CORE_ERRORS[event.payload.code] : event.payload.error}`
         : event.payload.cancelled
           ? event.payload.added > 0
             ? `Đã dừng đồng bộ (${event.payload.added} tin nhắn)`
@@ -395,7 +403,7 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
 
     case "UpdateDownloadStatus":
-      ui.setUpdateDownloadStatus(event.payload.downloading, event.payload.message);
+      ui.setUpdateDownloadStatus(event.payload.phase === "Downloading", event.payload.message);
       return;
 
     case "UpdateDownloadProgress":

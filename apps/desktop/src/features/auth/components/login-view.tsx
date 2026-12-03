@@ -15,45 +15,6 @@ import { useAuthStore, useUIStore } from "@/stores";
 function formatAuthErrorMessage(error: string): { title: string; detail: string } {
   const raw = error.trim();
   if (!raw) return { title: "Đã xảy ra lỗi", detail: "Vui lòng thử lại sau." };
-
-  if (raw.includes("chk_wait_scan") || raw.includes("reqqr")) {
-    return {
-      title: "Không thể lấy mã QR",
-      detail:
-        "Máy chủ Zalo chưa phản hồi mã quét hợp lệ. Vui lòng bấm thử lại hoặc kiểm tra kết nối mạng.",
-    };
-  }
-  if (raw.includes("từ chối") || raw.includes("18010")) {
-    return {
-      title: "Đăng nhập đã bị từ chối",
-      detail: "Bạn đã hủy xác nhận trên điện thoại. Bấm thử lại để tạo mã QR mới.",
-    };
-  }
-  if (raw.includes("hết hạn") || raw.includes("expired") || raw.includes("QrExpired")) {
-    return {
-      title: "Mã QR đã hết hạn",
-      detail: "Phiên chờ quét đã kết thúc. Vui lòng bấm tạo mã mới để tiếp tục.",
-    };
-  }
-  if (raw.includes("mạng") || raw.includes("timeout") || raw.includes("connect")) {
-    return {
-      title: "Lỗi kết nối mạng",
-      detail: "Không thể kết nối đến máy chủ Zalo. Vui lòng kiểm tra đường truyền Internet.",
-    };
-  }
-  if (raw.includes("sai") || raw.includes("mật khẩu") || raw.includes("tài khoản")) {
-    return {
-      title: "Thông tin không chính xác",
-      detail: raw,
-    };
-  }
-  if (raw.includes("18029") || raw.includes("Captcha") || raw.includes("mã xác thực")) {
-    return {
-      title: "Yêu cầu mã xác thực",
-      detail: "Vui lòng nhập các ký tự từ hình ảnh bên dưới để tiếp tục.",
-    };
-  }
-
   return {
     title: "Đăng nhập không thành công",
     detail: raw,

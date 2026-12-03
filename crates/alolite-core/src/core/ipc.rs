@@ -241,16 +241,20 @@ pub enum CoreEventDto {
         thread_id: String,
         text: String,
         error: String,
+        code: CoreErrorCode,
     },
     SessionExpired {
         message: String,
+        code: CoreErrorCode,
     },
     SessionUnreachable {
         message: String,
+        code: CoreErrorCode,
     },
     LocalDataWiped,
     StatusUpdate {
         message: String,
+        code: Option<CoreErrorCode>,
     },
     RefreshFinished {
         threads: usize,
@@ -272,6 +276,7 @@ pub enum CoreEventDto {
     UpdateDownloadStatus {
         downloading: bool,
         message: String,
+        phase: UpdateDownloadPhase,
     },
     UpdateDownloadProgress {
         downloaded: u64,
@@ -292,6 +297,7 @@ pub enum CoreEventDto {
     PhoneSyncProgress {
         progress: f32,
         status: String,
+        stage: crate::protocol::sync::PhoneSyncStage,
     },
     PhoneSyncFinished {
         threads: Vec<Thread>,
@@ -299,6 +305,7 @@ pub enum CoreEventDto {
         active_threads: usize,
         cancelled: bool,
         error: Option<String>,
+        code: Option<CoreErrorCode>,
     },
     FileDownloaded {
         ok: bool,
@@ -496,15 +503,28 @@ impl From<CoreEvent> for CoreEventDto {
                 thread_id,
                 text,
                 error,
-            } => Self::SendFailed {
-                thread_id,
-                text,
-                error,
+            } => {
+                let code = CoreErrorCode::classify(&error);
+                Self::SendFailed {
+                    thread_id,
+                    text,
+                    error,
+                    code,
+                }
+            }
+            CoreEvent::SessionExpired(message) => Self::SessionExpired {
+                message,
+                code: CoreErrorCode::NotLoggedIn,
             },
-            CoreEvent::SessionExpired(message) => Self::SessionExpired { message },
-            CoreEvent::SessionUnreachable(message) => Self::SessionUnreachable { message },
+            CoreEvent::SessionUnreachable(message) => {
+                let code = CoreErrorCode::classify(&message);
+                Self::SessionUnreachable { message, code }
+            }
             CoreEvent::LocalDataWiped => Self::LocalDataWiped,
-            CoreEvent::StatusUpdate(message) => Self::StatusUpdate { message },
+            CoreEvent::StatusUpdate(message) => {
+                let code = CoreErrorCode::classify_optional(&message);
+                Self::StatusUpdate { message, code }
+            }
             CoreEvent::RefreshFinished {
                 threads,
                 messages,
@@ -542,10 +562,14 @@ impl From<CoreEvent> for CoreEventDto {
             CoreEvent::UpdateDownloadStatus {
                 downloading,
                 message,
-            } => Self::UpdateDownloadStatus {
-                downloading,
-                message,
-            },
+            } => {
+                let phase = UpdateDownloadPhase::classify(downloading, &message);
+                Self::UpdateDownloadStatus {
+                    downloading,
+                    message,
+                    phase,
+                }
+            }
             CoreEvent::UpdateDownloadProgress { downloaded, total } => {
                 Self::UpdateDownloadProgress { downloaded, total }
             }
@@ -558,7 +582,12 @@ impl From<CoreEvent> for CoreEventDto {
             CoreEvent::MuteEventsReceived { 0: events } => Self::MuteEventsReceived { events },
             CoreEvent::SettingsUpdated(settings) => Self::SettingsUpdated { settings },
             CoreEvent::PhoneSyncProgress { progress, status } => {
-                Self::PhoneSyncProgress { progress, status }
+                let stage = crate::protocol::sync::PhoneSyncStage::classify(&status);
+                Self::PhoneSyncProgress {
+                    progress,
+                    status,
+                    stage,
+                }
             }
             CoreEvent::PhoneSyncFinished {
                 threads,
@@ -566,13 +595,17 @@ impl From<CoreEvent> for CoreEventDto {
                 active_threads,
                 cancelled,
                 error,
-            } => Self::PhoneSyncFinished {
-                threads,
-                added,
-                active_threads,
-                cancelled,
-                error,
-            },
+            } => {
+                let code = error.as_deref().map(CoreErrorCode::classify);
+                Self::PhoneSyncFinished {
+                    threads,
+                    added,
+                    active_threads,
+                    cancelled,
+                    error,
+                    code,
+                }
+            }
             CoreEvent::FileDownloaded(res) => match res {
                 Ok((file_name, path)) => Self::FileDownloaded {
                     ok: true,
@@ -710,6 +743,34 @@ mod tests {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub enum UpdateDownloadPhase {
+    Idle,
+    Downloading,
+    Completed,
+    Failed,
+}
+
+impl UpdateDownloadPhase {
+    pub fn classify(downloading: bool, message: &str) -> Self {
+        if downloading {
+            return Self::Downloading;
+        }
+        let lower = message.to_lowercase();
+        if lower.contains("lỗi")
+            || lower.contains("thất bại")
+            || lower.contains("error")
+            || lower.contains("fail")
+        {
+            Self::Failed
+        } else if !message.trim().is_empty() {
+            Self::Completed
+        } else {
+            Self::Idle
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub enum CoreErrorCode {
     NotLoggedIn,
     CallAlreadyActive,
@@ -720,6 +781,45 @@ pub enum CoreErrorCode {
     Protocol,
     Storage,
     Internal,
+}
+
+impl CoreErrorCode {
+    pub fn classify(message: &str) -> Self {
+        Self::classify_optional(message).unwrap_or(Self::Internal)
+    }
+
+    pub fn classify_optional(message: &str) -> Option<Self> {
+        let lower = message.to_lowercase();
+        if lower.contains("chưa đăng nhập")
+            || lower.contains("not logged in")
+            || lower.contains("session expired")
+        {
+            Some(Self::NotLoggedIn)
+        } else if lower.contains("rate limit")
+            || lower.contains("too many")
+            || lower.contains("quá nhiều")
+        {
+            Some(Self::RateLimited)
+        } else if lower.contains("network")
+            || lower.contains("mạng")
+            || lower.contains("timeout")
+            || lower.contains("connect")
+            || lower.contains("kết nối")
+        {
+            Some(Self::Network)
+        } else if lower.contains("not found") || lower.contains("không tìm thấy") {
+            Some(Self::NotFound)
+        } else if lower.contains("invalid") || lower.contains("không hợp lệ") {
+            Some(Self::InvalidInput)
+        } else if lower.contains("storage") || lower.contains("db") || lower.contains("sqlite") {
+            Some(Self::Storage)
+        } else if lower.contains("protocol") || lower.contains("parse") || lower.contains("decode")
+        {
+            Some(Self::Protocol)
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]

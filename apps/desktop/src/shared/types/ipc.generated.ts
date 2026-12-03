@@ -427,12 +427,16 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	thread_id: string,
 	text: string,
 	error: string,
+	code: CoreErrorCode,
 } } | { type: "SessionExpired"; payload: {
 	message: string,
+	code: CoreErrorCode,
 } } | { type: "SessionUnreachable"; payload: {
 	message: string,
+	code: CoreErrorCode,
 } } | { type: "LocalDataWiped" } | { type: "StatusUpdate"; payload: {
 	message: string,
+	code: CoreErrorCode | null,
 } } | { type: "RefreshFinished"; payload: {
 	threads: number,
 	messages: number,
@@ -450,6 +454,7 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 } } | { type: "UpdateDownloadStatus"; payload: {
 	downloading: boolean,
 	message: string,
+	phase: UpdateDownloadPhase,
 } } | { type: "UpdateDownloadProgress"; payload: {
 	downloaded: number,
 	total: number,
@@ -464,12 +469,14 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 } } | { type: "PhoneSyncProgress"; payload: {
 	progress: number,
 	status: string,
+	stage: PhoneSyncStage,
 } } | { type: "PhoneSyncFinished"; payload: {
 	threads: Thread[],
 	added: number,
 	active_threads: number,
 	cancelled: boolean,
 	error: string | null,
+	code: CoreErrorCode | null,
 } } | { type: "FileDownloaded"; payload: {
 	ok: boolean,
 	file_name: string | null,
@@ -579,6 +586,8 @@ export type PhoneLookupResult = {
 	status: string,
 	friendship?: FriendshipStatus,
 };
+
+export type PhoneSyncStage = "waiting_confirmation" | "confirmed" | "compressing" | "uploading" | "downloading" | "decrypting" | "completed" | "rejected" | "failed";
 
 export type PinnedPackMeta = {
 	cate_id: number,
@@ -710,6 +719,8 @@ export type UpdateCheckResult = {
 	expected_sha256: string | null,
 	published_at: string,
 };
+
+export type UpdateDownloadPhase = "Idle" | "Downloading" | "Completed" | "Failed";
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };
 

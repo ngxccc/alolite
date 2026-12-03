@@ -50,6 +50,33 @@ pub enum PhoneSyncStage {
     Failed,
 }
 
+impl PhoneSyncStage {
+    pub fn classify(status: &str) -> Self {
+        let lower = status.to_lowercase();
+        if lower.contains("từ chối") || lower.contains("reject") {
+            Self::Rejected
+        } else if lower.contains("lỗi") || lower.contains("thất bại") || lower.contains("fail")
+        {
+            Self::Failed
+        } else if lower.contains("hoàn tất") || lower.contains("xong") || lower.contains("complete")
+        {
+            Self::Completed
+        } else if lower.contains("giải mã") || lower.contains("decrypt") {
+            Self::Decrypting
+        } else if lower.contains("tải") || lower.contains("download") {
+            Self::Downloading
+        } else if lower.contains("nén") || lower.contains("compress") {
+            Self::Compressing
+        } else if lower.contains("gửi") || lower.contains("upload") {
+            Self::Uploading
+        } else if lower.contains("đã xác nhận") || lower.contains("confirmed") {
+            Self::Confirmed
+        } else {
+            Self::WaitingConfirmation
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct SyncState {
     pub cloud_cancel: AtomicBool,
