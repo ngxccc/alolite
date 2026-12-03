@@ -17,7 +17,7 @@ Persistence is local SQLite via `rusqlite` (bundled), owned by `crates/alolite-c
 | Raw payloads | Keep `raw_json TEXT` for forward-compatible replay; never parse it on the hot path.                                       |
 | Foreign keys | `PRAGMA foreign_keys = ON` per connection when relations are added.                                                       |
 
-Current tables: `messages (msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json)`, `threads (thread_id, name, is_group, last_ts)`. Extend with new tables, do not overload existing columns.
+The current tables are `messages (msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json)` and `threads (thread_id, name, is_group, last_ts)`. Extend the schema with new tables instead of overloading existing columns.
 
 ---
 
@@ -110,7 +110,7 @@ If `user_version > CURRENT_SCHEMA_VERSION`, refuse to open the store and tell th
 
 ## 7. Data retention and privacy
 
-- Local history is user data: deletion must be real (`DELETE`), not soft-deleted unless the UI exposes restore.
+- Local history is user data, so deletion must execute a real `DELETE` rather than a soft delete unless the UI exposes a restore flow.
 - `session.json` is never stored in SQLite.
 - No raw credentials, cookies, or tokens in any column.
 - Tests use `:memory:` or temp files; never the user's real database.

@@ -1,8 +1,6 @@
 # Testing and fixture standards
 
-Runner: `cargo test --locked` (CI runs it on Linux, Windows, and macOS). Tests live in the crate they cover.
-
----
+Tests run with `cargo test --locked` across Linux, Windows, and macOS in CI, and live in the crate they cover.
 
 ## 1. Test hierarchy
 
@@ -12,7 +10,7 @@ Runner: `cargo test --locked` (CI runs it on Linux, Windows, and macOS). Tests l
 | **Module integration** | `tests/` directory when multiple modules must cooperate | `tests/<area>_integration.rs`        |
 | **Protocol fixture**   | `tests/` + `re-notes/` fixtures                         | `tests/protocol_<topic>.rs`          |
 
-Naming pattern: `fn <behaviour>_when_<condition>()`.
+Use the naming pattern `fn <behaviour>_when_<condition>()`.
 
 ```rust
 #[cfg(test)]
@@ -26,16 +24,14 @@ mod tests {
 
 Rules:
 
-- One behaviour per test; a failure must name the broken behaviour.
-- Tests must not touch the network. Zalo responses are fixtures, never live calls.
+- Test one behaviour per test so a failure names the broken behaviour.
+- Tests must not touch the network. Use fixtures for Zalo responses, never live calls.
 - Tests must not read or write the user's real `session.json` or database.
 - Tag assertions that verify a domain invariant with `// (INV-N)`.
 
----
-
 ## 2. Fixtures and builders
 
-There is no DB-backed factory system; use small builders and static fixtures.
+There is no DB-backed factory system. Use small builders and static fixtures.
 
 | Pattern                 | Location                                              | Rule                                                                                    |
 | :---------------------- | :---------------------------------------------------- | :-------------------------------------------------------------------------------------- |
@@ -46,45 +42,38 @@ There is no DB-backed factory system; use small builders and static fixtures.
 
 Rules:
 
-- Fixture files are committed only after redaction; state the source date and `error_code` in a companion comment or filename (`get_last_msgs_2026-10-21.json`).
+- Commit fixture files only after redaction, and state the source date and `error_code` in a companion comment or filename such as `get_last_msgs_2026-10-21.json`.
 - No fixture may contain real user data.
-- Builders return plain structs; no hidden global state.
-
----
+- Builders return plain structs without hidden global state.
 
 ## 3. SUT isolation
 
-- Test the module under test directly; do not route through GUI or worker unless the boundary is the SUT.
+- Test the module under test directly. Do not route through the GUI or worker unless the boundary is the SUT.
 - GUI and worker tests assert on emitted `WorkerEvent`s, not rendered pixels.
-- Crypto tests are known-answer tests: fixed key and fixed plaintext produce fixed ciphertext.
+- Crypto tests are known-answer tests where fixed key and fixed plaintext produce fixed ciphertext.
 - Network-dependent behaviour is tested by parsing recorded frames, not by calling Zalo.
-
----
 
 ## 4. What must be tested
 
-| Area                                                                                                                                                                                  | Minimum coverage                                                                                                         |
-| :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------- |
-| `protocol/crypto.rs`                                                                                                                                                                  | AES roundtrip, known-answer vectors, `md5_hex_bytes` vector, `sign_key` parameter set.                                   |
-| `protocol/param_cipher.rs`                                                                                                                                                            | Encode/decode roundtrip + known-answer vector.                                                                           |
-| `protocol/registry/`                                                                                                                                                                  | Strict ID sorting/uniqueness (437 entries), domain fallback coverage, `Session` candidate resolution, `ws::cmd_name`.    |
-| `storage/`                                                                                                                                                                            | Upsert idempotency, delete-for-me, thread ordering, `ZDB4.0`/`BinNet` archive ingest (`INV-4`).                          |
-| `protocol/socket.rs`                                                                                                                                                                  | Frame encode/decode, unknown-frame survival, inflate path.                                                               |
-| `protocol/session/`                                                                                                                                                                   | `session.json` / `device.json` roundtrip, cookie attachment, `Domains` healing/failover, Privacy Guard, expiry handling. |
-| `protocol/messaging/{threads,polling}.rs`                                                                                                                                             | `ChatMessage` wire parsing, `PollState`, `merge_previews`/`merge_group_history`, `MessageIdentityIndex` (`INV-4`).       |
-| `protocol/endpoints.rs`                                                                                                                                                               | Service lookup for every key in `SERVICE_MAP_V3` and `EXTENDED_FALLBACK_MAP`.                                            |
-| Protocol parsing changes require a fixture-backed test. If a case cannot be tested automatically, document manual verification steps in the PR (device, flow, observed `error_code`). |
+| Area                                      | Minimum coverage                                                                                                         |
+| :---------------------------------------- | :----------------------------------------------------------------------------------------------------------------------- |
+| `protocol/crypto.rs`                      | AES roundtrip, known-answer test cases, `md5_hex_bytes` test case, `sign_key` parameter set.                             |
+| `protocol/param_cipher.rs`                | Encode/decode roundtrip + known-answer test case.                                                                        |
+| `protocol/registry/`                      | Strict ID sorting/uniqueness (437 entries), domain fallback coverage, `Session` candidate resolution, `ws::cmd_name`.    |
+| `storage/`                                | Upsert idempotency, delete-for-me, thread ordering, `ZDB4.0`/`BinNet` archive ingest (`INV-4`).                          |
+| `protocol/socket.rs`                      | Frame encode/decode, unknown-frame survival, inflate path.                                                               |
+| `protocol/session/`                       | `session.json` / `device.json` roundtrip, cookie attachment, `Domains` healing/failover, Privacy Guard, expiry handling. |
+| `protocol/messaging/{threads,polling}.rs` | `ChatMessage` wire parsing, `PollState`, `merge_previews`/`merge_group_history`, `MessageIdentityIndex` (`INV-4`).       |
+| `protocol/endpoints.rs`                   | Service lookup for every key in `SERVICE_MAP_V3` and `EXTENDED_FALLBACK_MAP`.                                            |
 
----
+Protocol parsing changes require a fixture-backed test. If a case cannot be tested automatically, document manual verification steps in the PR, including the device, flow, and observed `error_code`.
 
 ## 5. Test data and secrets
 
 - Never use a live session in tests.
 - Never commit captured traffic that still contains credentials.
-- Use obviously fake identifiers (`user-1`, `thread-1`, `msg-0001`).
+- Use fake identifiers such as `user-1`, `thread-1`, and `msg-0001`.
 - If real data is needed for reproduction, keep it out of Git and describe how to obtain it in `re-notes/`.
-
----
 
 ## 6. Running tests
 
@@ -95,18 +84,14 @@ cargo test -- --nocapture      # show logs for a failing test
 ```
 
 - A PR must not reduce coverage of the module it touches.
-- Flaky tests are bugs: fix or quarantine with a tracked `// TODO(#id)` and an issue.
-
----
+- Flaky tests are bugs. Fix them or quarantine them with a tracked `// TODO(#id)` and an issue.
 
 ## 7. Benchmarks and performance checks
 
-- Any change to the polling loop, media cache, or history pagination must include a measurement (before and after) in the PR.
-- Benchmark output is a deterministic table or JSON: `task`, `iterations`, `min_ms`, `avg_ms`, `p50_ms`, `p95_ms`, `p99_ms`.
-- No emojis or decorative banners in benchmark output.
-- Report the hardware/OS and the dataset size alongside the numbers.
-
----
+- Any change to the polling loop, media cache, or history pagination must include before and after measurements in the PR.
+- Output benchmarks as a deterministic table or JSON with `task`, `iterations`, `min_ms`, `avg_ms`, `p50_ms`, `p95_ms`, and `p99_ms`.
+- Do not include emojis or decorative banners in benchmark output.
+- Report the hardware, OS, and dataset size alongside the numbers.
 
 ## 8. Review checklist
 
@@ -114,4 +99,4 @@ cargo test -- --nocapture      # show logs for a failing test
 - [ ] Fixtures are sanitized and dated.
 - [ ] Store tests use `:memory:`.
 - [ ] Invariant assertions are tagged `(INV-N)`.
-- [ ] No network, no real `session.json`, no real user database in tests.
+- [ ] Tests use no network, no real `session.json`, and no real user database.

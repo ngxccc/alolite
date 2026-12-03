@@ -1,34 +1,34 @@
 # UI and frontend standards
 
-Governs `apps/desktop` (Tauri v2, React 19, TypeScript, Tailwind CSS v4, and `@base-ui/react`). Apply layers bottom-up (`UI-1` to `UI-5`).
+These standards govern `apps/desktop`, which runs Tauri v2, React 19, TypeScript, Tailwind CSS v4, and `@base-ui/react`. Apply layers bottom-up from `UI-1` to `UI-5`.
 
 ## UI-1: design tokens, typography, and assets
 
 - **3-layer Zinc tokens.** Define and consume CSS custom properties in `apps/desktop/src/app/styles/globals.css` (`--rail`, `--sidebar`, `--canvas`, shadcn core tokens, `--bubble-in`, `--bubble-out`, `--online`, `--warning`) mapped to the Zinc palette (`ADR-0007`). Never scatter hardcoded Zalo hex colors (`#005ae0`, `#e5f1ff`, `#1f344d`) across feature components.
 - **Restrained semantic styles.** Use neutral backgrounds at rest for destructive triggers (`Button variant="destructive"`) and status notices, reserving solid `bg-destructive` fills for hover and active destructive states. Keep UI transition durations `<= 220ms` with `prefers-reduced-motion` support.
-- **Icons (no raw emojis).** Import vector icons from `lucide-react` and use embedded PNG reaction and logo assets from `assets/`. Never use raw keyboard emojis in UI code (`AGENTS.md`). Use icons only where they add functional clarity; do not decorate repetitive static rows with redundant icons.
-- **Offline `Inter` typography and numbers.** Bundle `@fontsource-variable/inter` locally for deterministic Linux `webkit2gtk-4.1` rendering (`ADR-0007`). Apply `tabular-nums` to counts, unread badges, file sizes, and timestamps; never make external Google Fonts or CDN font requests.
+- **Icons without raw emojis.** Import SVG icons from `lucide-react` and use embedded PNG reaction and logo assets from `assets/`. Never use raw keyboard emojis in UI code (`AGENTS.md`). Use icons only where they add functional clarity, and do not decorate repetitive static rows with redundant icons.
+- **Offline `Inter` typography and numbers.** Bundle `@fontsource-variable/inter` locally for deterministic Linux `webkit2gtk-4.1` rendering (`ADR-0007`). Apply `tabular-nums` to counts, unread badges, file sizes, and timestamps. Never make external Google Fonts or CDN font requests.
 
-## UI-2: primitives and feature architecture
+## UI-2: components and feature architecture
 
-- **Shadcn Base UI primitives SSOT.** Compose controls, inputs, labels, alerts, cards, badges, dialogs, dropdowns, context menus, switches, tabs, and tooltips from `apps/desktop/src/shared/ui/` (`@base-ui/react`, `ADR-0007`) instead of hand-rolling raw `<button>`, `<input>`, `<select>`, `<textarea>`, or modal markup in `features/`. Keep domain chat widgets in `apps/desktop/src/shared/ui/chat/` and `image-viewer-modal.tsx`.
-- **Shadcn CLI-first primitives.** Whenever a standard Shadcn Base UI primitive is missing from `apps/desktop/src/shared/ui/`, add it via `cd apps/desktop && bunx shadcn@latest add <component>` configured by `apps/desktop/components.json`. Never import `@radix-ui/*` or use `asChild`; compose triggers using Base UI's `render` prop and `data-checked`/`data-unchecked` selectors (`ADR-0007`).
-- **Flat container hierarchy (no box-in-box nesting).** Keep at most one container (`Card` or `border`) per visual region. Do not nest decorative inner bordered or tinted sub-boxes around static metadata or descriptions; reserve inner borders for interactive controls, discrete list rows with per-item actions, alert banners, and dialogs.
-- **Feedback channels.** Use inline status or alert banners for persistent connection, login, or validation errors that require user action; use ephemeral notifications only for standalone background confirmations whose result is not already visible in place.
+- **Shadcn Base UI components SSOT.** Compose controls, inputs, labels, alerts, cards, badges, dialogs, dropdowns, context menus, switches, tabs, and tooltips from `apps/desktop/src/shared/ui/` (`@base-ui/react`, `ADR-0007`) instead of hand-rolling raw `<button>`, `<input>`, `<select>`, `<textarea>`, or modal markup in `features/`. Keep domain chat widgets in `apps/desktop/src/shared/ui/chat/` and `image-viewer-modal.tsx`.
+- **Shadcn CLI-first components.** Whenever a standard Shadcn Base UI component is missing from `apps/desktop/src/shared/ui/`, add it via `cd apps/desktop && bunx shadcn@latest add <component>` configured by `apps/desktop/components.json`. Never import `@radix-ui/*` or use `asChild`. Compose triggers using Base UI's `render` prop and `data-checked` or `data-unchecked` selectors (`ADR-0007`).
+- **Flat container hierarchy.** Keep at most one `Card` or `border` container per visual region. Do not nest decorative inner bordered or tinted sub-boxes around static metadata or descriptions. Reserve inner borders for interactive controls, discrete list rows with per-item actions, alert banners, and dialogs.
+- **Feedback channels.** Use inline status or alert banners for persistent connection, login, or validation errors that require user action. Use ephemeral notifications only for standalone background confirmations whose result is not already visible in place.
 
 ## UI-3: Tauri IPC, stores, and trust boundaries
 
-- **Feature-based layout.** Organize `apps/desktop/src/` by `app/`, `features/<domain>/`, `shared/`, and `stores/` (`ADR-0003`). Cross-feature dependencies must remain acyclic; shared utilities live in `shared/`.
-- **Strict IPC boundary (INV-3).** `apps/desktop` never performs direct HTTP requests, SQLite queries, file decryption, or blocking I/O. Invoke Tauri commands and consume typed `CoreEventDto` payloads (`apps/desktop/src/shared/types/ipc.generated.ts`).
-- **Zustand domain stores and selectors (`ADR-0006`).** Keep domain state in dedicated Zustand stores (`apps/desktop/src/stores/`) with Immer updates where appropriate. Components must subscribe via fine-grained atomic selectors (`useThreadsStore((s) => s.activeThreadId)`), never destructuring whole stores at high-frequency render boundaries (chat list, message stream).
+- **Feature-based layout.** Organize `apps/desktop/src/` by `app/`, `features/<domain>/`, `shared/`, and `stores/` (`ADR-0003`). Cross-feature dependencies must remain acyclic, and shared utilities live in `shared/`.
+- **Strict IPC boundary under INV-3.** `apps/desktop` never performs direct HTTP requests, SQLite queries, file decryption, or blocking I/O. Invoke Tauri commands and consume typed `CoreEventDto` payloads from `apps/desktop/src/shared/types/ipc.generated.ts`.
+- **Zustand domain stores and selectors.** Keep domain state in dedicated Zustand stores under `apps/desktop/src/stores/` with Immer updates where appropriate (`ADR-0006`). Components must subscribe via fine-grained atomic selectors (`useThreadsStore((s) => s.activeThreadId)`) and never destructure whole stores at high-frequency render boundaries such as the chat list or message stream.
 - **Virtualization.** Long message histories and thread lists use `@tanstack/react-virtual` so scrolling stays constant-time.
 
 ## UI-4: error recovery and accessibility
 
-- **Sanitized error messages.** Show safe Vietnamese user-facing error messages; never dump raw cookies, `zpw_sek`, tokens, stack traces, or internal session fragments into the DOM.
-- **Language and accessibility.** All user-facing copy is Vietnamese; code, symbols, and comments are English (`docs/standards/code-comment-taxonomy.md`). Mark decorative icons `aria-hidden="true"`, provide `aria-label` on icon-only controls, and preserve keyboard navigation and `focus-visible` rings (verified in live `webkit2gtk-4.1` for Base UI portals and dialogs).
+- **Sanitized error messages.** Show safe Vietnamese user-facing error messages. Never dump raw cookies, `zpw_sek`, tokens, stack traces, or internal session fragments into the DOM.
+- **Language and accessibility.** All user-facing copy is Vietnamese, while code, symbols, and comments are English (`docs/standards/code-comment-taxonomy.md`). Mark decorative icons `aria-hidden="true"`, provide `aria-label` on icon-only controls, preserve keyboard navigation and `focus-visible` rings, and verify Base UI portals and dialogs in live `webkit2gtk-4.1`.
 
 ## UI-5: verification and tests
 
 - **Unit and store specs.** Write `*.test.ts` and `*.spec.ts` tests under `apps/desktop/` for pure state transitions, store selectors, and formatting helpers using `bun test`.
-- **Required gates.** Run `(cd apps/desktop && bun run check && bun test && bun run build)` cleanly before review (`oxfmt --check .`, `oxlint --type-aware`, `lint:tailwind`, `tsc --noEmit`, `bun test`, `vite build`).
+- **Required gates.** Run `(cd apps/desktop && bun run check && bun test && bun run build)` before review (`oxfmt --check .`, `oxlint --type-aware`, `lint:tailwind`, `tsc --noEmit`, `bun test`, `vite build`).

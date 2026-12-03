@@ -17,7 +17,7 @@
 
 ## 2. Conventional commits
 
-**Format.** `<type>(<scope>): <summary>`. Header is 72 characters or fewer, imperative mood, no trailing period.
+**Format.** Use `<type>(<scope>): <summary>`. Keep headers to 72 characters or fewer in imperative mood without a trailing period.
 
 | Type       | Use                               |
 | :--------- | :-------------------------------- |
@@ -31,7 +31,7 @@
 | `ci`       | Workflows, packaging.             |
 | `style`    | Formatting only.                  |
 
-**Scopes** (lowercase, module-aligned): `auth`, `core`, `net`, `chat`, `media`, `mcp`, `ui`, `store`, `crypto`, `session`, `ci`, `docs`, `harness`.
+Use lowercase, module-aligned scopes: `auth`, `core`, `net`, `chat`, `media`, `mcp`, `ui`, `store`, `crypto`, `session`, `ci`, `docs`, `harness`.
 
 ```
 feat(chat): add quote-reply rendering
@@ -42,7 +42,7 @@ refactor(store): move schema bootstrap into versioned migrations
 Rules:
 
 - Body explains **why**, not a file list; use concise `-` bullets.
-- One commit = one atomic, buildable change.
+- Each commit is one atomic, buildable change.
 - Breaking protocol/schema changes use `!` and an ADR link in the body: `feat(store)!: ...`.
 
 ## 3. Adaptive 3-tier PR matrix

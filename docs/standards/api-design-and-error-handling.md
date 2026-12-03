@@ -35,7 +35,7 @@ Zalo responses use `{ error_code, error_message, data }`. Parse once, then branc
 | `114`          | Invalid parameter type        | Bug: malformed nested JSON. Do not retry.                      |
 | `429`          | Rate limited                  | Back off exponentially; show a retry hint.                     |
 
-Canonical table lives in `docs/KHAC_PHUC_SU_CO.md`; keep both in sync when a new code is observed.
+The canonical `error_code` table lives in `re-notes/specs/command-registry.md`. Keep both tables in sync when a new code is observed.
 
 ---
 
@@ -118,7 +118,7 @@ AloLite separates upstream server wire responses from in-process frontend IPC:
 
 - **Audience.** Core protocol engineers working in `crates/alolite-core/src/protocol/`.
 - **SSOT.** Rust `serde::Deserialize` structs (`ZaloWireEnvelope`, `SendMessageReceipt`, `ActionAck`, `PhoneLookupResult`, `ChatMessage`).
-- **Documentation.** Living documentation via `cargo doc --document-private-items` with docstrings (`///`) and sanitized JSON payload fixtures. The HTTP and WebSocket wire reference lives in `re-notes/specs/command-registry.md` (index: `re-notes/README.md`). Upstream schemas are not exposed as public AloLite web documentation to maintain clean-room compliance (`docs/standards/compliance-and-ip.md`).
+- **Documentation.** HTTP and WebSocket wire schemas and sanitized JSON references live in `re-notes/specs/*.md`, with the command catalog in `re-notes/specs/command-registry.md` and index in `re-notes/README.md`. Source comments follow `docs/standards/code-comment-taxonomy.md`. Upstream schemas stay excluded from public AloLite web documentation per `docs/standards/compliance-and-ip.md`.
 - **Isolation.** The UI thread and frontend React code never see or parse raw Zalo wire payloads.
 
 ### Tier 2: frontend IPC and state contracts (`core/ipc.rs` and `apps/desktop`)
@@ -128,23 +128,23 @@ AloLite separates upstream server wire responses from in-process frontend IPC:
 - **Automated codegen.** Generated via `specta` from Rust structs to `apps/desktop/src/shared/types/ipc.generated.ts`. JSDoc comments on Rust structs propagate to IDE tooltips.
 - **Drift prevention.** Verified in CI by `cargo test -p alolite-core --test ipc_types_sync`. Modifying Rust IPC structs without regenerating TypeScript types fails the test.
 
-### Wire struct convention (Tier 1)
+### Wire struct convention for Tier 1
 
 Every protocol function that reads an upstream JSON response names its payload with a typed
 `*WireData` struct instead of walking `serde_json::Value` inline.
 
-| Rule                         | Detail                                                                                                                                                                                                   |
-| :--------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Location**                 | Same module as the endpoint function (e.g. `social/friends.rs`).                                                                                                                                         |
-| **Name**                     | `<Thing>WireData` (e.g. `LastOnlineWireData`, `GroupProfileWireData`).                                                                                                                                   |
-| **Derives**                  | `#[derive(Debug, Clone, Default, Serialize, Deserialize)]` + `#[serde(default)]`.                                                                                                                        |
-| **Field mapping**            | Mirror the raw Zalo keys with `#[serde(rename = "...")]` / `#[serde(alias = "...")]`.                                                                                                                    |
-| **Type-inconsistent fields** | Keep the field as `Option<serde_json::Value>` and expose a typed accessor using the existing `protocol::wire` helpers (`val_i64`, `val_u64`, `pick_str`, `unwrap_data`). Never add new ad-hoc coercion.  |
-| **Docstring**                | Four blocks: summary line, `# Wire Response Example` (sanitized JSON), `# Core Transformation`, and `# Errors` on the consuming function.                                                                |
-| **Constructor**              | `pub fn from_value(v: &Value) -> Self { serde_json::from_value(v.clone()).unwrap_or_default() }`; the parse must never fail, so an unexpected scalar cannot silently turn a payload into `Default`.      |
-| **Envelope head**            | Use `wire::ErrorEnvelopeWireData` instead of reading `error_code` / `error_message` inline. `code()` treats a missing code as success (`0`); use `code_opt()` when "absent" must stay distinct from `0`. |
-| **Shared coercion**          | Multi-alias lookups keep `wire::pick_str`; an already-selected field uses `wire::field_str` so alias order lives in the accessor.                                                                        |
-| **Behaviour**                | Behaviour-preserving: no public signature change, no change to emitted values.                                                                                                                           |
+| Rule                         | Detail                                                                                                                                                                                                                                                                                                |
+| :--------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Location**                 | Same module as the endpoint function (e.g. `social/friends.rs`).                                                                                                                                                                                                                                      |
+| **Name**                     | `<Thing>WireData` (e.g. `LastOnlineWireData`, `GroupProfileWireData`).                                                                                                                                                                                                                                |
+| **Derives**                  | `#[derive(Debug, Clone, Default, Serialize, Deserialize)]` + `#[serde(default)]`.                                                                                                                                                                                                                     |
+| **Field mapping**            | Mirror the raw Zalo keys with `#[serde(rename = "...")]` / `#[serde(alias = "...")]`.                                                                                                                                                                                                                 |
+| **Type-inconsistent fields** | Keep the field as `Option<serde_json::Value>` and expose a typed accessor using the existing `protocol::wire` helpers (`val_i64`, `val_u64`, `pick_str`, `unwrap_data`). Never add new ad-hoc coercion.                                                                                               |
+| **Comments**                 | Follow `docs/standards/code-comment-taxonomy.md`: zero `///` on private `*WireData` structs, opt-in 1 to 3 line `///` contract (max 6) on `pub` items only when types or names cannot express an invariant or wire quirk, and keep wire schemas and sanitized JSON examples in `re-notes/specs/*.md`. |
+| **Constructor**              | `pub fn from_value(v: &Value) -> Self { serde_json::from_value(v.clone()).unwrap_or_default() }`; the parse must never fail, so an unexpected scalar cannot silently turn a payload into `Default`.                                                                                                   |
+| **Envelope head**            | Use `wire::ErrorEnvelopeWireData` instead of reading `error_code` / `error_message` inline. `code()` treats a missing code as success (`0`); use `code_opt()` when "absent" must stay distinct from `0`.                                                                                              |
+| **Shared coercion**          | Multi-alias lookups keep `wire::pick_str`; an already-selected field uses `wire::field_str` so alias order lives in the accessor.                                                                                                                                                                     |
+| **Behaviour**                | Behaviour-preserving: no public signature change, no change to emitted values.                                                                                                                                                                                                                        |
 
 Reference implementations: `protocol/social/friends.rs` (`FriendWireData`,
 `PhoneProfileWireData`), `protocol/messaging/polling/parse.rs` (`ChatMessageWireData`,
@@ -152,7 +152,7 @@ Reference implementations: `protocol/social/friends.rs` (`FriendWireData`,
 
 ---
 
-## 9. Review Checklist
+## 9. Review checklist
 
 - [ ] No hardcoded host outside `endpoints.rs`.
 - [ ] New request uses the standard cipher/sign path.

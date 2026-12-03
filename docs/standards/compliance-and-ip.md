@@ -22,7 +22,7 @@ This document sets the intellectual property and legal compliance rules for all 
 
 ### 1.3 Trademark and naming discipline
 
-- **Public naming.** Use the brand display name AloLite for user-facing text (UI window titles, notifications, desktop entry names, documentation). Technical identifiers (binary names, packages, data directories) use lowercase `alolite` or `alolite-desktop`. Do not use trademarked third-party names.
+- **Public naming.** Use the brand display name AloLite for user-facing text, including UI window titles, notifications, desktop entry names, and documentation. Technical identifiers such as binary names, packages, and data directories use lowercase `alolite` or `alolite-desktop`. Do not use trademarked third-party names.
 - **Internal structure.** Keep protocol logic under neutral technical namespaces (`crates/alolite-core/src/protocol/`).
 - **Nominative fair use.** References to the target service are permitted only in technical comments and interoperability notes where needed to describe protocol compatibility.
 

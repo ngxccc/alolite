@@ -1,8 +1,6 @@
 # Issue tracking and triage standards
 
-Issues, specs, and tickets live in GitHub Issues for `ngxccc/alolite`. Use the `gh` CLI for every operation.
-
-> Source of truth for ticket state. Local markdown notes under `re-notes/` are evidence, never tickets.
+Issues, specs, and tickets live in GitHub Issues for `ngxccc/alolite`. Use the `gh` CLI for every operation. Local markdown notes under `re-notes/` are evidence, never tickets.
 
 ## 1. CLI command conventions
 
@@ -17,7 +15,7 @@ Issues, specs, and tickets live in GitHub Issues for `ngxccc/alolite`. Use the `
 
 ## 2. Label taxonomy
 
-### A. Lifecycle (exceptions only)
+### Lifecycle exceptions
 
 State lives in the issue itself (`open`/`closed`), PR links (`Fixes #<id>`) and GitHub Projects. Do not maintain `in-progress` / `needs-review` labels.
 
@@ -26,11 +24,11 @@ State lives in the issue itself (`open`/`closed`), PR links (`Fixes #<id>`) and 
 | `status:blocked` | Waiting on an external dependency, credentials, upstream protocol evidence or another issue. |
 | `wontfix`        | Closed as out of scope, superseded or rejected.                                              |
 
-### B. Type (Conventional Commits alignment)
+### Type labels for Conventional Commits
 
 `type:feat`, `type:fix`, `type:refactor`, `type:perf`, `type:test`, `type:docs`, `type:chore`, `type:ci`, `type:style`, `type:task`.
 
-### C. Area (domain scopes)
+### Area scopes
 
 | Label            | Scope                                                                                                                                    |
 | :--------------- | :--------------------------------------------------------------------------------------------------------------------------------------- |
@@ -48,7 +46,7 @@ State lives in the issue itself (`open`/`closed`), PR links (`Fixes #<id>`) and 
 | `area:ci`        | GitHub Actions workflows and CI/CD automation (`.github/workflows/`).                                                                    |
 | `area:harness`   | `AGENTS.md`, AI agent tooling, `.omp/`, helper scripts, and Makefile.                                                                    |
 
-### D. Priority
+### Priority
 
 | Label         | Meaning                                                    |
 | :------------ | :--------------------------------------------------------- |
@@ -111,9 +109,9 @@ Canonical vocabulary consumed by `/triage`. Do not introduce synonyms.
 
 ## 6. Ticket quality bar
 
-A ticket is actionable only when it follows the matching template under `.github/ISSUE_TEMPLATE/` (the single source of truth for issue body structure):
+A ticket is actionable only when it follows the matching template under `.github/ISSUE_TEMPLATE/`, which is the single source of truth for issue body structure:
 
-### A. Canonical template mapping
+### Canonical template mapping
 
 | Issue kind                     | Template SSOT                                | Acceptance Criteria format |
 | :----------------------------- | :------------------------------------------- | :------------------------- |
@@ -123,7 +121,7 @@ A ticket is actionable only when it follows the matching template under `.github
 
 When creating issues via `gh issue create`, mirror the exact headings and list syntax defined in the matching `.github/ISSUE_TEMPLATE/*.yml` file (do not invent `- [ ]` checkboxes where the template uses plain `- ` bullets).
 
-### B. Checklist requirements
+### Checklist requirements
 
 - [ ] One-sentence outcome (observable behaviour, not file inventory).
 - [ ] Measurable acceptance criteria matching the selected template in `.github/ISSUE_TEMPLATE/`.
@@ -131,7 +129,7 @@ When creating issues via `gh issue create`, mirror the exact headings and list s
 - [ ] Evidence for protocol changes (capture path, `re-notes/` reference, server `error_code`).
 - [ ] Explicit non-goals when scope is easy to over-read.
 
-### C. CLI heredoc creation template
+### CLI heredoc creation template
 
 Mirror the fields of `.github/ISSUE_TEMPLATE/feature_request.yml` or `.github/ISSUE_TEMPLATE/task.yml` (or `.github/ISSUE_TEMPLATE/bug_report.yml` for bugs):
 

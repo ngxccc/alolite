@@ -1,6 +1,6 @@
 # Domain documentation standards
 
-Single-context repository: one glossary, one ADR log.
+This repository uses a single domain context with one glossary and one ADR log.
 
 ## 1. Files
 
@@ -66,7 +66,7 @@ Rules:
 
 ## 6. Project and package naming conventions
 
-See `GLOSSARY.md` (Product & Workspace Naming) for canonical terms and avoided synonyms:
+See the Product and workspace naming section in `GLOSSARY.md` for canonical terms and avoided synonyms:
 
 - **Product display name.** `AloLite` (UI headers, window title, desktop entry name, notifications, documentation headers).
 - **Binaries.** `alolite-mcp` (headless MCP stdio server) and `alolite-desktop` (GUI desktop host).
