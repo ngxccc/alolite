@@ -1,6 +1,0 @@
-[advisories]
-ignore = [
-    # glib 0.18.5 transitive via tauri 2 / gtk-rs on Linux; alolite does not use VariantStrIter.
-    # Remove once tauri / gtk-rs upgrades to glib >= 0.20.0.
-    "RUSTSEC-2024-0429",
-]

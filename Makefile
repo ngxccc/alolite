@@ -1,4 +1,4 @@
-.PHONY: all dev dev-desktop build build-desktop mcp test lint fmt docs package clean version-check version-bump release help
+.PHONY: all dev dev-desktop build build-desktop mcp test lint check deny fmt docs package clean version-check version-bump release help
 
 all: dev-desktop
 
@@ -17,6 +17,8 @@ help:
 	@echo "  make version-bump  - Bump version across manifests (e.g. make version-bump VERSION=0.1.1)"
 	@echo "  make release       - Cut release: bump, changelog, tag (e.g. make release VERSION=minor)"
 	@echo "  make clean         - Clean build artifacts and dist/"
+	@echo "  make deny          - Run cargo-deny supply-chain checks (advisories, licenses, bans, sources)"
+	@echo "  make check         - Build desktop and cargo check release all target"
 
 dev-desktop:
 	cd apps/desktop && bun run build
@@ -67,3 +69,10 @@ version-bump:
 
 release:
 	bun scripts/release.ts $(VERSION)
+
+deny:
+	cargo deny check
+
+check:
+	cd apps/desktop && bun run build
+	cargo check --release --all-targets
