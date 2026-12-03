@@ -249,6 +249,39 @@ pub async fn reset_hidden_pin(s: &Session) -> Result<ActionAck> {
     Ok(ActionAck::from_wire(&dec))
 }
 
+pub async fn get_hidden_conversations(s: &Session) -> Result<(Option<String>, Vec<String>)> {
+    require_login(s)?;
+    let params = json!({
+        "imei": s.imei,
+    });
+    let dec = s
+        .api_get(registry::conv::HIDDEN_GET_ALL, Some(&params))
+        .await?;
+    let data = dec.get("data").unwrap_or(&dec);
+    let pin = data
+        .get("pin")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let threads = data
+        .get("threads")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    item.get("thread_id")
+                        .or_else(|| item.get("id"))
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string)
+                        .or_else(|| item.as_str().map(str::to_string))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok((pin, threads))
+}
+
 pub async fn delete_conversation(
     s: &Session,
     thread_id: &str,
