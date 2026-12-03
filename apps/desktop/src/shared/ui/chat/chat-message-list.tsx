@@ -62,11 +62,14 @@ export const ChatMessageList = forwardRef<HTMLDivElement, ChatMessageListProps>(
     };
 
     return (
-      <div className="relative flex min-h-0 w-full flex-1 flex-col">
+      <div className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col">
         <div
           ref={setMergedRef}
           onScroll={handleScroll}
-          className={cn("flex flex-1 flex-col overflow-y-auto px-4 py-3", className)}
+          className={cn(
+            "flex flex-1 flex-col overflow-x-hidden overflow-y-auto px-4 py-3",
+            className,
+          )}
           {...props}
         >
           <div ref={contentRef} className="mt-auto flex flex-col gap-0.5">

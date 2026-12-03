@@ -110,7 +110,7 @@ export function MessageBubble({
 
       <div
         className={cn(
-          "relative flex min-w-0 flex-col",
+          "relative flex max-w-full min-w-0 flex-col",
           msg.is_outgoing ? "items-end" : "items-start",
         )}
       >
@@ -186,8 +186,8 @@ export function MessageBubble({
           ) : isFileBubble ? (
             <FileMessageMedia msg={msg} downloadDir={downloadDir} flush={isFlushMedia} />
           ) : (
-            <div>
-              <div className="select-text">{msg.text}</div>
+            <div className="min-w-0">
+              <div className="wrap-anywhere select-text">{msg.text}</div>
               <LinkPreviewCard msg={msg} />
             </div>
           )}

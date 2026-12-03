@@ -5,7 +5,7 @@ import { cn } from "cn";
 import { Children, cloneElement, forwardRef, isValidElement } from "react";
 
 const chatBubbleVariant = cva(
-  "group relative flex max-w-[76%] items-start gap-2.5 transition-colors",
+  "group relative flex max-w-[min(76%,40rem)] min-w-0 items-start gap-2.5 transition-colors",
   {
     variants: {
       variant: {
@@ -71,7 +71,7 @@ export const ChatBubbleAvatar: React.FC<ChatBubbleAvatarProps> = ({
 );
 
 const chatBubbleMessageVariants = cva(
-  "relative max-w-160 text-sm leading-relaxed wrap-break-word whitespace-pre-wrap transition-colors",
+  "relative max-w-full min-w-0 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap transition-colors",
   {
     variants: {
       variant: {

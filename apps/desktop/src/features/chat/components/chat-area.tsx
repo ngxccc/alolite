@@ -120,7 +120,7 @@ export function ChatArea() {
           return (
             <div
               key={msgKey}
-              className={cn("flex flex-col", isGroupedWithPrev ? "mt-0.5" : "mt-2")}
+              className={cn("flex min-w-0 flex-col", isGroupedWithPrev ? "mt-0.5" : "mt-2")}
             >
               {showDivider ? <DateDivider ts={msg.ts} /> : null}
 
