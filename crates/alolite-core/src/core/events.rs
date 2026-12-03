@@ -158,6 +158,7 @@ pub enum CoreEvent {
         image: CoreImageData,
     },
     StickerStoreLoaded(Vec<StickerPackInfo>),
+    OwnedStickerPacksLoaded(Vec<StickerPackInfo>),
     StickerPackItemsLoaded {
         cate_id: u64,
         name: String,
@@ -167,7 +168,10 @@ pub enum CoreEvent {
         keyword: String,
         items: Vec<StickerItem>,
     },
-    StickerSuggestKeywordsLoaded(Vec<String>),
+    StickerSuggestKeywordsLoaded {
+        keywords: Vec<String>,
+        max_words: u32,
+    },
     ComposerStickerSuggestions {
         keyword: String,
         items: Vec<StickerItem>,

@@ -1,6 +1,7 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -13,6 +14,11 @@ use crate::protocol::wire::{
     error_text, next_client_message_id, obj, require_login, strip_group_prefix,
     strip_vn_diacritics, SendMessageReceipt, WireData,
 };
+
+pub const DEFAULT_SUGGEST_MAX_WORDS: u32 = 4;
+
+const STICKER_CATE_HIDDEN_OFF: u64 = 1;
+const STICKER_CATE_HIDDEN_STORE: u64 = 5;
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct StickerPackInfo {
@@ -28,6 +34,12 @@ pub struct StickerItem {
     pub cate_id: u64,
     pub sticker_type: u32,
     pub label: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StickerSuggestKeywordSet {
+    pub keywords: Vec<String>,
+    pub max_words: u32,
 }
 
 pub async fn send_sticker(
@@ -107,7 +119,14 @@ fn data_array(dec: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-/// Sticker catalog bootstrap payload (`getStickerCatsV2`); upgrades `dataUrl` to HTTPS.
+fn unix_now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Sticker catalog bootstrap payload (`category/list/v2`); upgrades `dataUrl` to HTTPS.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StickerCatalogWireData {
@@ -115,6 +134,8 @@ pub struct StickerCatalogWireData {
     pub ex_cate_ids: Option<Value>,
     #[serde(rename = "dataUrl")]
     pub data_url: Option<Value>,
+    #[serde(rename = "data")]
+    pub inline_data: Option<Vec<Value>>,
 }
 
 impl StickerCatalogWireData {
@@ -126,12 +147,12 @@ impl StickerCatalogWireData {
             .unwrap_or_default()
     }
 
-    pub fn data_url(&self) -> String {
+    pub fn data_url(&self) -> Option<String> {
         self.data_url
             .as_ref()
             .and_then(Value::as_str)
-            .unwrap_or(crate::endpoints::STICKER_CDN_ALL_CATE)
-            .replace("http://", "https://")
+            .filter(|s| !s.is_empty())
+            .map(|s| s.replace("http://", "https://"))
     }
 }
 
@@ -148,11 +169,16 @@ pub struct StickerPackWireData {
     pub icon_url: Option<Value>,
     #[serde(rename = "thumbImg")]
     pub thumb_img: Option<Value>,
+    #[serde(rename = "is_hidden", alias = "isHidden")]
+    pub is_hidden: Option<Value>,
 }
 
 impl StickerPackWireData {
     pub fn id(&self) -> Option<u64> {
-        self.id.as_ref().and_then(Value::as_u64)
+        self.id.as_ref().and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+        })
     }
 
     pub fn name(&self) -> String {
@@ -178,6 +204,85 @@ impl StickerPackWireData {
             .and_then(Value::as_str)
             .unwrap_or("")
             .replace("http://", "https://")
+    }
+
+    pub fn is_store_hidden(&self) -> bool {
+        matches!(
+            self.is_hidden.as_ref().and_then(Value::as_u64),
+            Some(STICKER_CATE_HIDDEN_OFF | STICKER_CATE_HIDDEN_STORE)
+        )
+    }
+
+    fn into_pack_info(self) -> Option<StickerPackInfo> {
+        let id = self.id()?;
+        let name = self.name();
+        if name.is_empty() {
+            return None;
+        }
+        Some(StickerPackInfo {
+            id,
+            name,
+            total_image: self.total_image(),
+            icon_url: self.icon_url(),
+        })
+    }
+}
+
+/// Owned sticker packs payload (`personalized/list`), preserving display order.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PersonalizedStickerListWireData {
+    #[serde(rename = "sticker_cates", alias = "stickerCates")]
+    pub sticker_cates: Option<Vec<Value>>,
+    #[serde(rename = "version")]
+    pub version: Option<Value>,
+    #[serde(rename = "removeSticker")]
+    pub remove_sticker: Option<Vec<Value>>,
+    #[serde(rename = "expired_time")]
+    pub expired_time: Option<Value>,
+}
+
+impl PersonalizedStickerListWireData {
+    pub fn cate_ids(&self) -> Vec<u64> {
+        let ids: Vec<u64> = self
+            .sticker_cates
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|v| {
+                v.as_u64()
+                    .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+            })
+            .collect();
+        if ids.is_empty() {
+            vec![0]
+        } else {
+            ids
+        }
+    }
+
+    pub fn version(&self) -> u64 {
+        self.version.as_ref().and_then(Value::as_u64).unwrap_or(0)
+    }
+
+    pub fn removed_sticker_ids(&self) -> HashSet<u64> {
+        self.remove_sticker
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|v| {
+                v.get("sticker_id")
+                    .or_else(|| v.get("id"))
+                    .and_then(Value::as_u64)
+            })
+            .collect()
+    }
+
+    pub fn expired_time_secs(&self) -> u64 {
+        self.expired_time
+            .as_ref()
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
     }
 }
 
@@ -242,6 +347,8 @@ impl StickerItemWireData {
 pub struct StickerKeywordsWireData {
     #[serde(rename = "keywords")]
     pub keywords: Option<Vec<Value>>,
+    #[serde(rename = "word_search")]
+    pub word_search: Option<Value>,
 }
 
 impl StickerKeywordsWireData {
@@ -252,6 +359,18 @@ impl StickerKeywordsWireData {
             .iter()
             .filter_map(Value::as_str)
             .collect()
+    }
+
+    pub fn max_words(&self) -> u32 {
+        self.word_search
+            .as_ref()
+            .and_then(|v| {
+                v.as_u64()
+                    .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+            })
+            .filter(|&n| n > 0)
+            .map(|n| n.min(u32::MAX as u64) as u32)
+            .unwrap_or(DEFAULT_SUGGEST_MAX_WORDS)
     }
 }
 
@@ -268,18 +387,24 @@ impl StickerSuggestWireData {
     }
 }
 
-pub async fn fetch_sticker_store_packs(s: &Session) -> Result<Vec<StickerPackInfo>> {
-    let cache_dir = s.paths.stickers_cache_dir();
-    let _ = std::fs::create_dir_all(&cache_dir);
-    let cache_path = cache_dir.join("store_packs.json");
-    if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
-        if let Ok(cached) = serde_json::from_str::<Vec<StickerPackInfo>>(&raw_cache) {
-            if cached.len() >= 20 {
-                return Ok(cached);
-            }
-        }
-    }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct OwnedPacksCache {
+    fetched_at_secs: u64,
+    expired_time_secs: u64,
+    version: u64,
+    packs: Vec<StickerPackInfo>,
+}
 
+fn builtin_onion_pack() -> StickerPackInfo {
+    StickerPackInfo {
+        id: 0,
+        name: "Củ hành".to_string(),
+        total_image: 30,
+        icon_url: String::new(),
+    }
+}
+
+async fn fetch_sticker_catalog_raw(s: &Session) -> Result<Vec<(StickerPackInfo, bool)>> {
     require_login(s)?;
     let key = s.session_key_bytes();
     if key.is_empty() {
@@ -301,20 +426,37 @@ pub async fn fetch_sticker_store_packs(s: &Session) -> Result<Vec<StickerPackInf
     let catalog = StickerCatalogWireData::from_value(dec.get("data").unwrap_or(&dec));
 
     let ex_ids: HashSet<u64> = catalog.excluded_ids();
-    let data_url = catalog.data_url();
+    let data_url = catalog.data_url().or_else(|| {
+        catalog
+            .inline_data
+            .is_none()
+            .then(|| crate::endpoints::STICKER_CDN_ALL_CATE.to_string())
+    });
 
-    let cdn_resp = s.http.get(&data_url).send().await?;
-    let raw_bytes = cdn_resp.bytes().await?;
-    let json_text = if raw_bytes.len() >= 2 && raw_bytes[0] == 0x1f && raw_bytes[1] == 0x8b {
-        let mut gz = flate2::read::GzDecoder::new(&raw_bytes[..]);
-        let mut out = String::new();
-        gz.read_to_string(&mut out)?;
-        out
+    let arr: Vec<Value> = if let Some(url) = data_url {
+        match s.http.get(&url).send().await {
+            Ok(cdn_resp) if cdn_resp.status().is_success() => {
+                let raw_bytes = cdn_resp.bytes().await?;
+                let json_text =
+                    if raw_bytes.len() >= 2 && raw_bytes[0] == 0x1f && raw_bytes[1] == 0x8b {
+                        let mut gz = flate2::read::GzDecoder::new(&raw_bytes[..]);
+                        let mut out = String::new();
+                        gz.read_to_string(&mut out)?;
+                        out
+                    } else {
+                        String::from_utf8_lossy(&raw_bytes).into_owned()
+                    };
+                serde_json::from_str(&json_text)
+                    .ok()
+                    .or(catalog.inline_data)
+                    .unwrap_or_default()
+            }
+            _ => catalog.inline_data.unwrap_or_default(),
+        }
     } else {
-        String::from_utf8_lossy(&raw_bytes).into_owned()
+        catalog.inline_data.unwrap_or_default()
     };
 
-    let arr: Vec<Value> = serde_json::from_str(&json_text)?;
     let mut packs = Vec::with_capacity(arr.len());
     for item in arr {
         let pack = StickerPackWireData::from_value(&item);
@@ -328,19 +470,144 @@ pub async fn fetch_sticker_store_packs(s: &Session) -> Result<Vec<StickerPackInf
         if name.is_empty() || name.to_lowercase().contains("test") {
             continue;
         }
-        packs.push(StickerPackInfo {
-            id,
-            name,
-            total_image: pack.total_image(),
-            icon_url: pack.icon_url(),
-        });
+        let store_hidden = pack.is_store_hidden();
+        packs.push((
+            StickerPackInfo {
+                id,
+                name,
+                total_image: pack.total_image(),
+                icon_url: pack.icon_url(),
+            },
+            store_hidden,
+        ));
     }
+    Ok(packs)
+}
+
+pub async fn fetch_sticker_store_packs(s: &Session) -> Result<Vec<StickerPackInfo>> {
+    let cache_dir = s.paths.stickers_cache_dir();
+    let _ = std::fs::create_dir_all(&cache_dir);
+    let cache_path = cache_dir.join("store_packs.json");
+    if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
+        if let Ok(cached) = serde_json::from_str::<Vec<StickerPackInfo>>(&raw_cache) {
+            if cached.len() >= 20 {
+                return Ok(cached);
+            }
+        }
+    }
+
+    let raw = fetch_sticker_catalog_raw(s).await?;
+    let mut packs: Vec<StickerPackInfo> = raw
+        .into_iter()
+        .filter(|(_, hidden)| !hidden)
+        .map(|(pack, _)| pack)
+        .collect();
 
     packs.sort_by_key(|p| Reverse(p.id));
     if let Ok(txt) = serde_json::to_string(&packs) {
         let _ = std::fs::write(&cache_path, txt);
     }
     Ok(packs)
+}
+
+pub async fn fetch_sticker_category_info(
+    s: &Session,
+    cate_id: u64,
+) -> Result<Option<StickerPackInfo>> {
+    if cate_id == 0 {
+        return Ok(Some(builtin_onion_pack()));
+    }
+    require_login(s)?;
+    let dec = s
+        .api_get(
+            registry::sticker::CATEGORY_INFO,
+            Some(&json!({ "cid": cate_id })),
+        )
+        .await?;
+    let wire = StickerPackWireData::from_value(dec.get("data").unwrap_or(&dec));
+    Ok(wire.into_pack_info())
+}
+
+pub async fn fetch_owned_sticker_packs(s: &Session) -> Result<Vec<StickerPackInfo>> {
+    let cache_dir = s.paths.stickers_cache_dir();
+    let _ = std::fs::create_dir_all(&cache_dir);
+    let cache_path = cache_dir.join("owned_packs.json");
+    let now = unix_now_secs();
+    let cached_fallback = std::fs::read_to_string(&cache_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<OwnedPacksCache>(&raw).ok());
+
+    if let Some(ref cached) = cached_fallback {
+        let ttl = cached.expired_time_secs.max(300);
+        if !cached.packs.is_empty() && now.saturating_sub(cached.fetched_at_secs) < ttl {
+            return Ok(cached.packs.clone());
+        }
+    }
+
+    require_login(s)?;
+    let dec = match s
+        .api_get(
+            registry::sticker::PERSONALIZED_LIST,
+            Some(&json!({ "imei": s.imei })),
+        )
+        .await
+    {
+        Ok(dec) => dec,
+        Err(err) => {
+            if let Some(cached) = cached_fallback {
+                if !cached.packs.is_empty() {
+                    return Ok(cached.packs);
+                }
+            }
+            return Err(err);
+        }
+    };
+
+    let personal = PersonalizedStickerListWireData::from_value(dec.get("data").unwrap_or(&dec));
+    let cate_ids = personal.cate_ids();
+
+    let mut catalog_by_id: HashMap<u64, StickerPackInfo> = HashMap::new();
+    if let Ok(raw_catalog) = fetch_sticker_catalog_raw(s).await {
+        for (pack, _) in raw_catalog {
+            catalog_by_id.insert(pack.id, pack);
+        }
+    } else if let Ok(store_packs) = fetch_sticker_store_packs(s).await {
+        for pack in store_packs {
+            catalog_by_id.insert(pack.id, pack);
+        }
+    }
+
+    let mut resolved = Vec::with_capacity(cate_ids.len());
+    let mut seen = HashSet::with_capacity(cate_ids.len());
+    for cid in cate_ids {
+        if !seen.insert(cid) {
+            continue;
+        }
+        if cid == 0 {
+            resolved.push(builtin_onion_pack());
+            continue;
+        }
+        if let Some(pack) = catalog_by_id.get(&cid) {
+            resolved.push(pack.clone());
+            continue;
+        }
+        if let Ok(Some(pack)) = fetch_sticker_category_info(s, cid).await {
+            resolved.push(pack);
+        }
+    }
+
+    if !resolved.is_empty() {
+        let entry = OwnedPacksCache {
+            fetched_at_secs: now,
+            expired_time_secs: personal.expired_time_secs(),
+            version: personal.version(),
+            packs: resolved.clone(),
+        };
+        if let Ok(txt) = serde_json::to_string(&entry) {
+            let _ = std::fs::write(&cache_path, txt);
+        }
+    }
+    Ok(resolved)
 }
 
 pub async fn fetch_sticker_pack_items(
@@ -411,6 +678,32 @@ pub fn normalize_sticker_keyword(s: &str) -> String {
 
 pub fn strip_vn_for_sticker_kw(s: &str) -> String {
     strip_vn_diacritics(s)
+}
+
+pub fn match_sticker_suggest_keyword(
+    input: &str,
+    keywords: &HashSet<String>,
+    max_words: usize,
+) -> Option<String> {
+    if keywords.is_empty() || input.is_empty() || input.starts_with('#') || input.contains('\n') {
+        return None;
+    }
+    let trimmed = normalize_sticker_keyword(input);
+    if trimmed.is_empty() || trimmed.contains("http") {
+        return None;
+    }
+    let word_count = trimmed.split(' ').count();
+    if max_words > 0 && word_count > max_words {
+        return None;
+    }
+    if keywords.contains(&trimmed) {
+        return Some(trimmed);
+    }
+    let stripped = strip_vn_for_sticker_kw(&trimmed);
+    if !stripped.is_empty() && keywords.contains(&stripped) {
+        return Some(stripped);
+    }
+    None
 }
 
 pub fn canonical_accented_vn_for_sticker(stripped: &str) -> Option<&'static str> {
@@ -489,13 +782,13 @@ pub fn canonical_vn_sticker_queries(keyword: &str) -> Vec<String> {
     queries
 }
 
-pub async fn fetch_sticker_suggest_keywords(s: &Session) -> Result<Vec<String>> {
+pub async fn fetch_sticker_suggest_keyword_set(s: &Session) -> Result<StickerSuggestKeywordSet> {
     let cache_dir = s.paths.stickers_cache_dir();
     let _ = std::fs::create_dir_all(&cache_dir);
-    let cache_path = cache_dir.join("suggest_keywords_v2.json");
+    let cache_path = cache_dir.join("suggest_keywords_v3.json");
     if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
-        if let Ok(cached) = serde_json::from_str::<Vec<String>>(&raw_cache) {
-            if cached.len() >= 100 {
+        if let Ok(cached) = serde_json::from_str::<StickerSuggestKeywordSet>(&raw_cache) {
+            if cached.keywords.len() >= 100 && cached.max_words > 0 {
                 return Ok(cached);
             }
         }
@@ -509,8 +802,9 @@ pub async fn fetch_sticker_suggest_keywords(s: &Session) -> Result<Vec<String>> 
         .await?;
     let mut seen = HashSet::new();
     let mut kws: Vec<String> = Vec::new();
-    let keywords = StickerKeywordsWireData::from_value(dec.get("data").unwrap_or(&dec));
-    for raw_str in keywords.keyword_strings() {
+    let wire = StickerKeywordsWireData::from_value(dec.get("data").unwrap_or(&dec));
+    let max_words = wire.max_words();
+    for raw_str in wire.keyword_strings() {
         let norm = normalize_sticker_keyword(raw_str);
         if norm.is_empty() || norm.starts_with("zkwd_") {
             continue;
@@ -523,12 +817,20 @@ pub async fn fetch_sticker_suggest_keywords(s: &Session) -> Result<Vec<String>> 
             kws.push(stripped);
         }
     }
-    if !kws.is_empty() {
-        if let Ok(txt) = serde_json::to_string(&kws) {
+    let result = StickerSuggestKeywordSet {
+        keywords: kws,
+        max_words,
+    };
+    if !result.keywords.is_empty() {
+        if let Ok(txt) = serde_json::to_string(&result) {
             let _ = std::fs::write(&cache_path, txt);
         }
     }
-    Ok(kws)
+    Ok(result)
+}
+
+pub async fn fetch_sticker_suggest_keywords(s: &Session) -> Result<Vec<String>> {
+    Ok(fetch_sticker_suggest_keyword_set(s).await?.keywords)
 }
 
 async fn query_sticker_endpoints_once(s: &Session, queries: &[String]) -> Vec<(u64, u64, u32, u8)> {
@@ -725,6 +1027,64 @@ pub async fn search_stickers_by_keyword(s: &Session, keyword: &str) -> Result<Ve
 mod tests {
     use super::*;
 
+    fn spawn_mock_http(
+        responses: Vec<(u16, String)>,
+    ) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        let handle = std::thread::spawn(move || {
+            let mut paths = Vec::new();
+            for (status, body) in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut raw = Vec::new();
+                while !raw.ends_with(b"\r\n\r\n") {
+                    let mut b = [0u8];
+                    stream.read_exact(&mut b).unwrap();
+                    raw.push(b[0]);
+                }
+                let head = String::from_utf8(raw).unwrap();
+                let target = head
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap()
+                    .to_string();
+                let clen: usize = head
+                    .lines()
+                    .find_map(|l| {
+                        let (k, v) = l.split_once(':')?;
+                        k.eq_ignore_ascii_case("content-length")
+                            .then(|| v.trim().parse().unwrap())
+                    })
+                    .unwrap_or(0);
+                if clen > 0 {
+                    let mut buf = vec![0u8; clen];
+                    stream.read_exact(&mut buf).unwrap();
+                }
+                paths.push(target);
+                let reason = if status == 404 { "Not Found" } else { "OK" };
+                write!(
+                    stream,
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                    body.len(),
+                    body
+                )
+                .unwrap();
+            }
+            paths
+        });
+        (host, handle)
+    }
+
     #[test]
     fn strip_vn_and_canonical_queries_cover_diacritics_and_slang() {
         assert_eq!(strip_vn_for_sticker_kw("Xin chào"), "xin chao");
@@ -744,64 +1104,129 @@ mod tests {
         assert!(q2.contains(&"khóc".to_string()));
     }
 
-    #[tokio::test]
-    async fn send_sticker_fails_over_on_404_and_decrypts() {
-        use std::io::{Read, Write};
-        use std::net::TcpListener;
-        use std::time::Duration;
+    #[test]
+    fn personalized_wire_data_parses_order_version_removed_and_fallback() {
+        let parsed = PersonalizedStickerListWireData::from_value(&json!({
+            "sticker_cates": [61900, 12815, 0],
+            "version": 42,
+            "expired_time": 3600,
+            "removeSticker": [{"sticker_id": 1001}, {"sticker_id": 1002}]
+        }));
+        assert_eq!(parsed.cate_ids(), vec![61900, 12815, 0]);
+        assert_eq!(parsed.version(), 42);
+        assert_eq!(parsed.expired_time_secs(), 3600);
+        assert!(parsed.removed_sticker_ids().contains(&1001));
+        assert!(parsed.removed_sticker_ids().contains(&1002));
 
-        let spawn = |responses: Vec<(u16, String)>| {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let host = format!("http://{}", listener.local_addr().unwrap());
-            let h = std::thread::spawn(move || {
-                let mut paths = Vec::new();
-                for (status, body) in responses {
-                    let (mut stream, _) = listener.accept().unwrap();
-                    stream
-                        .set_read_timeout(Some(Duration::from_secs(3)))
-                        .unwrap();
-                    let mut raw = Vec::new();
-                    while !raw.ends_with(b"\r\n\r\n") {
-                        let mut b = [0u8];
-                        stream.read_exact(&mut b).unwrap();
-                        raw.push(b[0]);
-                    }
-                    let head = String::from_utf8(raw).unwrap();
-                    let target = head
-                        .lines()
-                        .next()
-                        .unwrap()
-                        .split_whitespace()
-                        .nth(1)
-                        .unwrap()
-                        .to_string();
-                    let clen: usize = head
-                        .lines()
-                        .find_map(|l| {
-                            let (k, v) = l.split_once(':')?;
-                            k.eq_ignore_ascii_case("content-length")
-                                .then(|| v.trim().parse().unwrap())
-                        })
-                        .unwrap_or(0);
-                    if clen > 0 {
-                        let mut buf = vec![0u8; clen];
-                        stream.read_exact(&mut buf).unwrap();
-                    }
-                    paths.push(target);
-                    let reason = if status == 404 { "Not Found" } else { "OK" };
-                    write!(
-                        stream,
-                        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
-                        body.len(),
-                        body
-                    )
-                    .unwrap();
-                }
-                paths
-            });
-            (host, h)
+        let empty = PersonalizedStickerListWireData::from_value(&json!({}));
+        assert_eq!(empty.cate_ids(), vec![0]);
+    }
+
+    #[test]
+    fn keywords_wire_data_parses_word_search_and_defaults() {
+        let with_ws = StickerKeywordsWireData::from_value(&json!({
+            "keywords": ["chào", "cảm ơn"],
+            "word_search": 5
+        }));
+        assert_eq!(with_ws.max_words(), 5);
+        assert_eq!(with_ws.keyword_strings(), vec!["chào", "cảm ơn"]);
+
+        let missing = StickerKeywordsWireData::from_value(&json!({
+            "keywords": ["ok"]
+        }));
+        assert_eq!(missing.max_words(), DEFAULT_SUGGEST_MAX_WORDS);
+    }
+
+    #[test]
+    fn match_sticker_suggest_keyword_follows_v2_rules() {
+        let kws: HashSet<String> = ["xin chào", "xin chao", "cảm ơn", "cam on", "haha"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+
+        assert_eq!(
+            match_sticker_suggest_keyword("  Xin Chào  ", &kws, 4).as_deref(),
+            Some("xin chào")
+        );
+        assert_eq!(
+            match_sticker_suggest_keyword("Cảm Ơn", &kws, 4).as_deref(),
+            Some("cảm ơn")
+        );
+        assert_eq!(
+            match_sticker_suggest_keyword("cam on", &kws, 4).as_deref(),
+            Some("cam on")
+        );
+        assert_eq!(match_sticker_suggest_keyword("#haha", &kws, 4), None);
+        assert_eq!(match_sticker_suggest_keyword("haha\nline2", &kws, 4), None);
+        assert_eq!(
+            match_sticker_suggest_keyword("https://example.com", &kws, 4),
+            None
+        );
+        assert_eq!(
+            match_sticker_suggest_keyword("xin chào bạn rất nhiều", &kws, 4),
+            None
+        );
+        assert_eq!(match_sticker_suggest_keyword("không khớp", &kws, 4), None);
+    }
+
+    #[tokio::test]
+    async fn fetch_owned_sticker_packs_preserves_order_and_resolves_private_pack() {
+        let key = b"1234567890123456".to_vec();
+        let enc = |inner: &str| {
+            json!({
+                "error_code": 0,
+                "data": encode_aes(&key, inner).unwrap()
+            })
+            .to_string()
         };
 
+        let personalized_resp = enc(
+            r#"{"error_code":0,"data":{"sticker_cates":[99999,61900,0],"version":7,"expired_time":1800}}"#,
+        );
+        let catalog_v2_resp = enc(
+            r#"{"error_code":0,"data":{"exCateIds":[],"data":[{"id":61900,"name":"Zapy","totalImage":12,"iconUrl":"http://cdn.test/61900.png"}]}}"#,
+        );
+        let private_detail_resp = enc(
+            r#"{"error_code":0,"data":{"id":99999,"name":"Private Pack","totalImage":8,"iconUrl":"http://cdn.test/99999.png","is_hidden":6}}"#,
+        );
+
+        let (host, h) = spawn_mock_http(vec![
+            (200, personalized_resp),
+            (200, catalog_v2_resp),
+            (200, private_detail_resp),
+        ]);
+
+        let tmp =
+            std::env::temp_dir().join(format!("alolite_owned_packs_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let mut s = Session::new(
+            crate::common::data_dir::AppPaths::new(tmp.clone()),
+            false,
+            false,
+        )
+        .unwrap();
+        s.login = Some(crate::session::LoginInfo::default());
+        s.secret_key = Some(key);
+        s.domains.skip_builtin_candidates = true;
+        s.domains.sticker = host;
+
+        let packs = fetch_owned_sticker_packs(&s).await.unwrap();
+        let ids: Vec<u64> = packs.iter().map(|p| p.id).collect();
+        assert_eq!(ids, vec![99999, 61900, 0]);
+        assert_eq!(packs[0].name, "Private Pack");
+        assert_eq!(packs[0].icon_url, "https://cdn.test/99999.png");
+        assert_eq!(packs[1].name, "Zapy");
+        assert_eq!(packs[2].name, "Củ hành");
+
+        let paths = h.join().unwrap();
+        assert!(paths[0].starts_with("/api/message/sticker/personalized/list"));
+        assert!(paths[1].starts_with("/api/message/sticker/category/list/v2"));
+        assert!(paths[2].starts_with("/api/message/sticker/category/detail"));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn send_sticker_fails_over_on_404_and_decrypts() {
         let key = b"1234567890123456".to_vec();
         let ok_enc = serde_json::json!({
             "error_code": 0,
@@ -809,8 +1234,8 @@ mod tests {
         })
         .to_string();
 
-        let (bad_host, bad_h) = spawn(vec![(404, "missing".into())]);
-        let (good_host, good_h) = spawn(vec![(200, ok_enc)]);
+        let (bad_host, bad_h) = spawn_mock_http(vec![(404, "missing".into())]);
+        let (good_host, good_h) = spawn_mock_http(vec![(200, ok_enc)]);
 
         let mut s = Session::new(
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),

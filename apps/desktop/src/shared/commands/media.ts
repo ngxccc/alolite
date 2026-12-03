@@ -12,6 +12,10 @@ export function fetchStickerStore(): Promise<void> {
   return getIpcClient().fetchStickerStore();
 }
 
+export function fetchOwnedStickerPacks(): Promise<void> {
+  return getIpcClient().fetchOwnedStickerPacks();
+}
+
 export function fetchStickerPack(packId: number, packName: string): Promise<void> {
   return getIpcClient().fetchStickerPack(packId, packName);
 }

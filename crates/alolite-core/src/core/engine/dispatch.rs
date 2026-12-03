@@ -148,6 +148,7 @@ impl CoreEngine {
                     .await;
             }
             CoreCommand::FetchStickerStore => self.fetch_sticker_store().await,
+            CoreCommand::FetchOwnedStickerPacks => self.fetch_owned_sticker_packs().await,
             CoreCommand::FetchStickerPack { cate_id, name } => {
                 self.fetch_sticker_pack(cate_id, name).await;
             }

@@ -1,13 +1,12 @@
-import {
-  useEffect,
+import { useEffect,
   useRef,
   useState,
   type ClipboardEvent,
   type DragEvent,
-  type KeyboardEvent,
-} from "react";
+  type KeyboardEvent, useMemo } from "react";
 import { CornerUpLeft, Image, Info, Paperclip, Send, Smile, ThumbsUp, X } from "lucide-react";
 import {
+  fetchOwnedStickerPacks,
   fetchStickerPack,
   fetchStickerStore,
   loadGroupHistory,
@@ -33,6 +32,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { cn } from "cn";
 import { extractFirstUrl } from "@/shared/utils/text";
 import { stickerThumbnailUrl } from "@/features/chat/utils/messages";
+import { matchStickerSuggestKeyword } from "@/features/chat/utils/sticker-suggest";
 import { useAuthStore, useChatStore, useMediaCacheStore, useSettingsStore } from "@/stores";
 import {
   applyMentionSelection,
@@ -87,10 +87,14 @@ export function Composer({ thread }: ComposerProps) {
   const stickerSearchResults = useMediaCacheStore((s) => s.stickerSearchResults);
   const stickerPackItems = useMediaCacheStore((s) => s.stickerPackItems);
   const composerStickerSuggestions = useMediaCacheStore((s) => s.composerStickerSuggestions);
+  const stickerSuggestKeywords = useMediaCacheStore((s) => s.stickerSuggestKeywords);
+  const stickerSuggestMaxWords = useMediaCacheStore((s) => s.stickerSuggestMaxWords);
+  const ownedStickerPacks = useMediaCacheStore((s) => s.ownedStickerPacks);
   const stickerStoreLoading = useMediaCacheStore((s) => s.stickerStoreLoading);
   const stickerStorePacks = useMediaCacheStore((s) => s.stickerStorePacks);
   const setStickerStoreLoading = useMediaCacheStore((s) => s.setStickerStoreLoading);
   const setStickerSearchLoading = useMediaCacheStore((s) => s.setStickerSearchLoading);
+  const setComposerStickerSuggestions = useMediaCacheStore((s) => s.setComposerStickerSuggestions);
   const [text, setText] = useState("");
   const [pendingMentions, setPendingMentions] = useState<readonly PendingComposerMention[]>([]);
   const [mentionTrigger, setMentionTrigger] = useState<ActiveMentionTrigger | null>(null);
@@ -108,6 +112,7 @@ export function Composer({ thread }: ComposerProps) {
     previewUrl: string;
   } | null>(null);
   const lastTypingAt = useRef(0);
+  const lastSuggestedKeyword = useRef("");
 
   const isSendLocked =
     thread.is_group &&
@@ -160,15 +165,56 @@ export function Composer({ thread }: ComposerProps) {
     return () => window.clearTimeout(t);
   }, [firstUrl, linkMetadataCache]);
 
+  const stickerKeywordSet = useMemo(
+    () => new Set(stickerSuggestKeywords),
+    [stickerSuggestKeywords],
+  );
+
+  const ownedPackTabs = useMemo(() => {
+    const pinnedIds = new Set(pinnedPacks.map((p) => p.cate_id));
+    return ownedStickerPacks.filter((p) => p.id !== 0 && !pinnedIds.has(p.id));
+  }, [ownedStickerPacks, pinnedPacks]);
+
   useEffect(() => {
-    if (!settings?.suggest_stickers_while_typing) return;
-    const trimmed = text.trim();
-    if (trimmed.length < 2 || trimmed.length > 24 || trimmed.includes("http")) return;
+    lastSuggestedKeyword.current = "";
+    setComposerStickerSuggestions([]);
+  }, [thread.id, setComposerStickerSuggestions]);
+
+  useEffect(() => {
+    if (!settings?.suggest_stickers_while_typing) {
+      if (lastSuggestedKeyword.current) {
+        lastSuggestedKeyword.current = "";
+        setComposerStickerSuggestions([]);
+      }
+      return;
+    }
+    const matched = matchStickerSuggestKeyword(text, stickerKeywordSet, stickerSuggestMaxWords);
+    if (!matched) {
+      if (lastSuggestedKeyword.current) {
+        lastSuggestedKeyword.current = "";
+        setComposerStickerSuggestions([]);
+      }
+      return;
+    }
+    if (matched === lastSuggestedKeyword.current) return;
     const t = window.setTimeout(() => {
-      void suggestComposerStickers(trimmed);
+      lastSuggestedKeyword.current = matched;
+      void suggestComposerStickers(matched);
     }, 260);
     return () => window.clearTimeout(t);
-  }, [text, settings?.suggest_stickers_while_typing]);
+  }, [
+    text,
+    settings?.suggest_stickers_while_typing,
+    stickerKeywordSet,
+    stickerSuggestMaxWords,
+    setComposerStickerSuggestions,
+  ]);
+
+  useEffect(() => {
+    if (stickerOpen && ownedStickerPacks.length === 0) {
+      void fetchOwnedStickerPacks();
+    }
+  }, [stickerOpen, ownedStickerPacks.length]);
 
   useEffect(() => {
     if (stickerTab === "store" && stickerStorePacks.length === 0) {
@@ -472,7 +518,15 @@ export function Composer({ thread }: ComposerProps) {
                   setStickerTab(val);
                 } else {
                   const num = Number(val);
-                  if (!Number.isNaN(num)) setStickerTab(num);
+                  if (!Number.isNaN(num)) {
+                    setStickerTab(num);
+                    if (!stickerPackItems[num]) {
+                      const owned = ownedPackTabs.find((p) => p.id === num);
+                      if (owned) {
+                        void fetchStickerPack(owned.id, owned.name);
+                      }
+                    }
+                  }
                 }
               }}
               className="gap-0"
@@ -484,6 +538,10 @@ export function Composer({ thread }: ComposerProps) {
                 {[
                   { id: "popular" as const, label: "Phổ biến" },
                   { id: "onion" as const, label: "Củ hành" },
+                  ...ownedPackTabs.map((p) => ({
+                    id: p.id,
+                    label: p.name,
+                  })),
                   ...pinnedPacks.map((p) => ({
                     id: p.cate_id,
                     label: p.name,

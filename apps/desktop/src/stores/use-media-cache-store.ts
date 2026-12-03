@@ -11,11 +11,13 @@ export interface MediaCacheState {
   popularStickers: StickerItem[];
   onionStickers: StickerItem[];
   stickerStorePacks: StickerPackInfo[];
+  ownedStickerPacks: StickerPackInfo[];
   stickerStoreLoading: boolean;
   stickerPackItems: Record<number, StickerItem[] | undefined>;
   stickerSearchResults: StickerItem[];
   stickerSearchLoading: boolean;
   stickerSuggestKeywords: string[];
+  stickerSuggestMaxWords: number;
   composerStickerSuggestions: StickerItem[];
   linkMetadataCache: Record<string, LinkMetadata | undefined>;
 
@@ -24,11 +26,12 @@ export interface MediaCacheState {
   setPopularStickers: (items: StickerItem[]) => void;
   setOnionStickers: (items: StickerItem[]) => void;
   setStickerStorePacks: (packs: StickerPackInfo[]) => void;
+  setOwnedStickerPacks: (packs: StickerPackInfo[]) => void;
   setStickerStoreLoading: (loading: boolean) => void;
   setStickerPackItems: (cateId: number, items: StickerItem[]) => void;
   setStickerSearchResults: (items: StickerItem[]) => void;
   setStickerSearchLoading: (loading: boolean) => void;
-  setStickerSuggestKeywords: (keywords: string[]) => void;
+  setStickerSuggestKeywords: (keywords: string[], maxWords?: number) => void;
   setComposerStickerSuggestions: (items: StickerItem[]) => void;
   setLinkMetadata: (url: string, meta: LinkMetadata) => void;
   resetMediaCache: () => void;
@@ -42,11 +45,13 @@ export const useMediaCacheStore = create<MediaCacheState>()(
     popularStickers: [],
     onionStickers: [],
     stickerStorePacks: [],
+    ownedStickerPacks: [],
     stickerStoreLoading: false,
     stickerPackItems: {},
     stickerSearchResults: [],
     stickerSearchLoading: false,
     stickerSuggestKeywords: [],
+    stickerSuggestMaxWords: 4,
     composerStickerSuggestions: [],
     linkMetadataCache: {},
 
@@ -96,6 +101,11 @@ export const useMediaCacheStore = create<MediaCacheState>()(
         state.stickerStoreLoading = false;
       }),
 
+    setOwnedStickerPacks: (packs) =>
+      set((state) => {
+        state.ownedStickerPacks = packs;
+      }),
+
     setStickerStoreLoading: (loading) =>
       set((state) => {
         state.stickerStoreLoading = loading;
@@ -117,9 +127,12 @@ export const useMediaCacheStore = create<MediaCacheState>()(
         state.stickerSearchLoading = loading;
       }),
 
-    setStickerSuggestKeywords: (keywords) =>
+    setStickerSuggestKeywords: (keywords, maxWords) =>
       set((state) => {
         state.stickerSuggestKeywords = keywords;
+        if (typeof maxWords === "number" && maxWords > 0) {
+          state.stickerSuggestMaxWords = maxWords;
+        }
       }),
 
     setComposerStickerSuggestions: (items) =>
@@ -137,6 +150,9 @@ export const useMediaCacheStore = create<MediaCacheState>()(
         state.mediaCache = {};
         state.mediaOrder = [];
         state.stickerStorePacks = [];
+        state.ownedStickerPacks = [];
+        state.stickerSuggestKeywords = [];
+        state.stickerSuggestMaxWords = 4;
         state.stickerStoreLoading = false;
         state.stickerPackItems = {};
         state.stickerSearchResults = [];

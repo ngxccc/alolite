@@ -7,7 +7,9 @@ use crate::clock::unix_now;
 use crate::core::events::{CoreEvent, CoreImageData};
 use crate::protocol::auth::{login, qr};
 use crate::protocol::messaging::polling::PollState;
-use crate::protocol::messaging::stickers::fetch_sticker_suggest_keywords;
+use crate::protocol::messaging::stickers::{
+    fetch_owned_sticker_packs, fetch_sticker_suggest_keyword_set,
+};
 use crate::protocol::session::{Session, SessionStatus};
 use crate::services::account_manager::{
     delete_saved_account as svc_delete_saved_account,
@@ -451,9 +453,21 @@ impl CoreEngine {
 
         let engine_kw = Arc::clone(self);
         tokio::spawn(async move {
-            if let Ok(kws) = fetch_sticker_suggest_keywords(&s).await {
-                if !kws.is_empty() {
-                    engine_kw.emit(CoreEvent::StickerSuggestKeywordsLoaded(kws));
+            let (kw_res, owned_res) = tokio::join!(
+                fetch_sticker_suggest_keyword_set(&s),
+                fetch_owned_sticker_packs(&s),
+            );
+            if let Ok(kw_set) = kw_res {
+                if !kw_set.keywords.is_empty() {
+                    engine_kw.emit(CoreEvent::StickerSuggestKeywordsLoaded {
+                        keywords: kw_set.keywords,
+                        max_words: kw_set.max_words,
+                    });
+                }
+            }
+            if let Ok(packs) = owned_res {
+                if !packs.is_empty() {
+                    engine_kw.emit(CoreEvent::OwnedStickerPacksLoaded(packs));
                 }
             }
         });

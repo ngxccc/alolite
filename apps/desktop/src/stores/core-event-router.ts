@@ -306,6 +306,10 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       media.setStickerStorePacks(event.payload.packs);
       return;
 
+    case "OwnedStickerPacksLoaded":
+      media.setOwnedStickerPacks(event.payload.packs);
+      return;
+
     case "StickerPackItemsLoaded":
       media.setStickerPackItems(event.payload.cate_id, event.payload.items);
       return;
@@ -315,7 +319,7 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
 
     case "StickerSuggestKeywordsLoaded":
-      media.setStickerSuggestKeywords(event.payload.keywords);
+      media.setStickerSuggestKeywords(event.payload.keywords, event.payload.max_words);
       return;
 
     case "ComposerStickerSuggestions":

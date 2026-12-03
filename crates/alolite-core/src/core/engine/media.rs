@@ -5,7 +5,8 @@ use super::CoreEngine;
 use crate::core::events::{CoreEvent, CoreImageData};
 use crate::protocol::messaging::links::parse_link_metadata;
 use crate::protocol::messaging::stickers::{
-    fetch_sticker_pack_items, fetch_sticker_store_packs, search_stickers_by_keyword,
+    fetch_owned_sticker_packs, fetch_sticker_pack_items, fetch_sticker_store_packs,
+    search_stickers_by_keyword,
 };
 use crate::storage::jxl_to_jpg_url;
 
@@ -103,6 +104,17 @@ impl CoreEngine {
                 self.emit(CoreEvent::StatusUpdate(format!(
                     "Không tải được kho nhãn dán: {e}"
                 )));
+            }
+        }
+    }
+
+    pub async fn fetch_owned_sticker_packs(&self) {
+        let s = self.session.lock().await.clone();
+        match fetch_owned_sticker_packs(&s).await {
+            Ok(packs) => self.emit(CoreEvent::OwnedStickerPacksLoaded(packs)),
+            Err(e) => {
+                crate::logger::log_error("core::fetch_owned_sticker_packs", &e.to_string());
+                self.emit(CoreEvent::OwnedStickerPacksLoaded(Vec::new()));
             }
         }
     }

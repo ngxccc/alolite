@@ -548,10 +548,20 @@ pub mod social {
 pub mod sticker {
     use super::{ApiDomain, CommandSpec};
 
+    pub const CATEGORY_INFO: CommandSpec = CommandSpec::new(
+        11156,
+        ApiDomain::Sticker,
+        "/api/message/sticker/category/detail",
+    );
     pub const CATEGORY_DETAIL: CommandSpec = CommandSpec::new(
         11284,
         ApiDomain::Sticker,
         "/api/message/sticker/category/sticker_detail",
+    );
+    pub const PERSONALIZED_LIST: CommandSpec = CommandSpec::new(
+        11745,
+        ApiDomain::Sticker,
+        "/api/message/sticker/personalized/list",
     );
     pub const SUGGEST_KEYWORDS: CommandSpec = CommandSpec::new(
         11740,

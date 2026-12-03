@@ -14,7 +14,9 @@ use crate::protocol::messaging::attachments::dispatch_file_done_controls;
 use crate::protocol::messaging::send::{
     send_group_message_with_client_id, send_message_with_client_id,
 };
-use crate::protocol::messaging::stickers::fetch_sticker_suggest_keywords;
+use crate::protocol::messaging::stickers::{
+    fetch_owned_sticker_packs, fetch_sticker_suggest_keyword_set,
+};
 use crate::protocol::messaging::Thread;
 use crate::protocol::session::Session;
 use crate::protocol::social::groups::resolve_thread_names;
@@ -119,9 +121,21 @@ impl CoreEngine {
                     let _ = login::fetch_and_apply_server_info(&mut s).await;
                 }
                 let s = engine.session.lock().await.clone();
-                if let Ok(kws) = fetch_sticker_suggest_keywords(&s).await {
-                    if !kws.is_empty() {
-                        engine.emit(CoreEvent::StickerSuggestKeywordsLoaded(kws));
+                let (kw_res, owned_res) = tokio::join!(
+                    fetch_sticker_suggest_keyword_set(&s),
+                    fetch_owned_sticker_packs(&s),
+                );
+                if let Ok(kw_set) = kw_res {
+                    if !kw_set.keywords.is_empty() {
+                        engine.emit(CoreEvent::StickerSuggestKeywordsLoaded {
+                            keywords: kw_set.keywords,
+                            max_words: kw_set.max_words,
+                        });
+                    }
+                }
+                if let Ok(packs) = owned_res {
+                    if !packs.is_empty() {
+                        engine.emit(CoreEvent::OwnedStickerPacksLoaded(packs));
                     }
                 }
             });

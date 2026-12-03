@@ -179,6 +179,9 @@ pub enum CoreEventDto {
     StickerStoreLoaded {
         packs: Vec<StickerPackInfo>,
     },
+    OwnedStickerPacksLoaded {
+        packs: Vec<StickerPackInfo>,
+    },
     StickerPackItemsLoaded {
         cate_id: u64,
         name: String,
@@ -190,6 +193,7 @@ pub enum CoreEventDto {
     },
     StickerSuggestKeywordsLoaded {
         keywords: Vec<String>,
+        max_words: u32,
     },
     ComposerStickerSuggestions {
         keyword: String,
@@ -421,6 +425,7 @@ impl From<CoreEvent> for CoreEventDto {
                 data_url: image.to_png_data_url().unwrap_or_default(),
             },
             CoreEvent::StickerStoreLoaded(packs) => Self::StickerStoreLoaded { packs },
+            CoreEvent::OwnedStickerPacksLoaded(packs) => Self::OwnedStickerPacksLoaded { packs },
             CoreEvent::StickerPackItemsLoaded {
                 cate_id,
                 name,
@@ -433,9 +438,13 @@ impl From<CoreEvent> for CoreEventDto {
             CoreEvent::StickerSearchResults { keyword, items } => {
                 Self::StickerSearchResults { keyword, items }
             }
-            CoreEvent::StickerSuggestKeywordsLoaded(keywords) => {
-                Self::StickerSuggestKeywordsLoaded { keywords }
-            }
+            CoreEvent::StickerSuggestKeywordsLoaded {
+                keywords,
+                max_words,
+            } => Self::StickerSuggestKeywordsLoaded {
+                keywords,
+                max_words,
+            },
             CoreEvent::ComposerStickerSuggestions { keyword, items } => {
                 Self::ComposerStickerSuggestions { keyword, items }
             }
@@ -960,6 +969,7 @@ pub enum CoreCommand {
         caption: String,
     },
     FetchStickerStore,
+    FetchOwnedStickerPacks,
     FetchStickerPack {
         cate_id: u64,
         name: String,

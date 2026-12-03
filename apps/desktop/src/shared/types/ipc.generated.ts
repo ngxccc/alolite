@@ -230,7 +230,7 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	file_name: string,
 	bytes: number[],
 	caption: string,
-} } | { type: "FetchStickerStore" } | { type: "FetchStickerPack"; payload: {
+} } | { type: "FetchStickerStore" } | { type: "FetchOwnedStickerPacks" } | { type: "FetchStickerPack"; payload: {
 	cate_id: number,
 	name: string,
 } } | { type: "SearchStickers"; payload: {
@@ -379,6 +379,8 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	data_url: string,
 } } | { type: "StickerStoreLoaded"; payload: {
 	packs: StickerPackInfo[],
+} } | { type: "OwnedStickerPacksLoaded"; payload: {
+	packs: StickerPackInfo[],
 } } | { type: "StickerPackItemsLoaded"; payload: {
 	cate_id: number,
 	name: string,
@@ -388,6 +390,7 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	items: StickerItem[],
 } } | { type: "StickerSuggestKeywordsLoaded"; payload: {
 	keywords: string[],
+	max_words: number,
 } } | { type: "ComposerStickerSuggestions"; payload: {
 	keyword: string,
 	items: StickerItem[],
