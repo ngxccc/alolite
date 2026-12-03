@@ -227,6 +227,10 @@ pub enum CoreEventDto {
         ts: i64,
         reaction: String,
     },
+    ThreadDeleted {
+        thread_id: String,
+        aliases: Vec<String>,
+    },
     MessageDeleted {
         thread_id: String,
         msg_id: String,
@@ -481,6 +485,9 @@ impl From<CoreEvent> for CoreEventDto {
                 ts,
                 reaction,
             },
+            CoreEvent::ThreadDeleted { thread_id, aliases } => {
+                Self::ThreadDeleted { thread_id, aliases }
+            }
             CoreEvent::MessageDeleted {
                 thread_id,
                 msg_id,

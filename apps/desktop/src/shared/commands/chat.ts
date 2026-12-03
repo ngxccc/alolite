@@ -1,4 +1,5 @@
 import { getIpcClient } from "@/shared/api/ipc";
+import { useUIStore } from "@/stores";
 import type { ChatMessage } from "@/shared/types/ipc.generated";
 
 export function sendMessage(toId: string, text: string, isGroup: boolean): Promise<void> {
@@ -111,6 +112,19 @@ export function deleteThread(
   lastCliMsgId: string,
 ): Promise<void> {
   return getIpcClient().deleteThread(threadId, isGroup, lastCliMsgId);
+}
+
+export function deleteThreadWithFeedback(
+  threadId: string,
+  isGroup: boolean,
+  lastCliMsgId: string,
+): Promise<void> {
+  return deleteThread(threadId, isGroup, lastCliMsgId).catch((err) => {
+    const msg = err instanceof Error ? err.message : "Xóa hội thoại thất bại";
+    const ui = useUIStore.getState();
+    ui.setStatusMessage(msg);
+    ui.showToast(msg, "error");
+  });
 }
 
 export function refreshThreads(manual: boolean): Promise<void> {

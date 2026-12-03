@@ -175,14 +175,24 @@ impl MessageStore {
         if thread_id.is_empty() {
             return Ok(());
         }
-        self.conn.execute(
-            "DELETE FROM messages WHERE thread_id = ?1",
-            params![thread_id],
-        )?;
-        self.conn.execute(
-            "DELETE FROM threads WHERE thread_id = ?1",
-            params![thread_id],
-        )?;
+        self.delete_thread_aliases(&[thread_id.to_string()])
+    }
+
+    pub fn delete_thread_aliases(&mut self, aliases: &[String]) -> Result<()> {
+        let non_empty: Vec<&str> = aliases
+            .iter()
+            .map(String::as_str)
+            .filter(|id| !id.is_empty())
+            .collect();
+        if non_empty.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        for id in non_empty {
+            tx.execute("DELETE FROM messages WHERE thread_id = ?1", params![id])?;
+            tx.execute("DELETE FROM threads WHERE thread_id = ?1", params![id])?;
+        }
+        tx.commit()?;
         Ok(())
     }
 

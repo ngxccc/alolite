@@ -67,6 +67,7 @@ export interface ChatStoreState {
     reaction: string,
     revert?: boolean,
   ) => void;
+  removeThreadLocal: (threadId: string, aliases?: string[]) => void;
   deleteMessageLocal: (threadId: string, msgId: string | null | undefined, ts: number) => void;
   recallMessageLocal: (threadId: string, msgId: string | null | undefined, ts: number) => void;
   clearAllMessagesLocal: () => void;
@@ -251,6 +252,18 @@ export const useChatStore = create<ChatStoreState>()(
           } else if (!current.includes(reaction)) {
             m.reactions = [...current, reaction];
           }
+        }
+      }),
+
+    removeThreadLocal: (threadId, aliases = []) =>
+      set((state) => {
+        const targets = new Set([threadId, ...aliases]);
+        state.threads = state.threads.filter((t) => !targets.has(t.id));
+        if (state.selectedThreadId && targets.has(state.selectedThreadId)) {
+          state.selectedThreadId = null;
+          state.infoDrawerOpen = false;
+          state.replyingTo = null;
+          state.forwardMsg = null;
         }
       }),
 

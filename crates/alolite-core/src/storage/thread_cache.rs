@@ -200,6 +200,19 @@ pub fn merge_threads_into_cache(paths: &AppPaths, active_uin: &str, updates: &[T
     save_threads_cache_unlocked(paths, active_uin, &threads);
 }
 
+pub fn remove_cached_thread(paths: &AppPaths, active_uin: &str, aliases: &[String]) {
+    if aliases.is_empty() {
+        return;
+    }
+    let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut threads = load_threads_cache_unlocked(paths, active_uin);
+    let before = threads.len();
+    threads.retain(|t| !aliases.iter().any(|alias| alias == &t.id));
+    if threads.len() != before {
+        save_threads_cache_unlocked(paths, active_uin, &threads);
+    }
+}
+
 pub fn save_threads_cache(paths: &AppPaths, active_uin: &str, threads: &[Thread]) {
     let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     save_threads_cache_unlocked(paths, active_uin, threads);
@@ -376,5 +389,38 @@ mod tests {
         );
         assert!(paths.account_threads_cache_file("111").exists());
         assert!(!paths.threads_cache_file().exists());
+    }
+
+    #[test]
+    fn remove_cached_thread_drops_matching_aliases_and_preserves_siblings() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path());
+        save_threads_cache(
+            &paths,
+            "111",
+            &[
+                Thread {
+                    id: "g42".into(),
+                    name: "Group 42".into(),
+                    is_group: true,
+                    ..Default::default()
+                },
+                Thread {
+                    id: "u99".into(),
+                    name: "Keep".into(),
+                    ..Default::default()
+                },
+            ],
+        );
+
+        remove_cached_thread(
+            &paths,
+            "111",
+            &["42".into(), "g42".into(), "group_42".into()],
+        );
+
+        let remaining = load_threads_cache(&paths, "111");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, "u99");
     }
 }

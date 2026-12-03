@@ -415,6 +415,9 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	msg_id: string,
 	ts: number,
 	reaction: string,
+} } | { type: "ThreadDeleted"; payload: {
+	thread_id: string,
+	aliases: string[],
 } } | { type: "MessageDeleted"; payload: {
 	thread_id: string,
 	msg_id: string,

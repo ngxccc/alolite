@@ -271,6 +271,11 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       ui.setStatusMessage("Thả cảm xúc thất bại");
       return;
 
+    case "ThreadDeleted":
+      chat.removeThreadLocal(event.payload.thread_id, event.payload.aliases);
+      ui.setStatusMessage("Đã xóa hội thoại");
+      return;
+
     case "MessageDeleted":
       chat.deleteMessageLocal(event.payload.thread_id, event.payload.msg_id, event.payload.ts);
       ui.setStatusMessage("Đã xóa tin nhắn khỏi lịch sử máy này");

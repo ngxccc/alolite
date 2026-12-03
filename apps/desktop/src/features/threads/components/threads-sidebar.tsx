@@ -21,7 +21,12 @@ import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
-import { deleteThread, lookupPhone, markThreadUnread, sendSeen } from "@/shared/commands";
+import {
+  deleteThreadWithFeedback,
+  lookupPhone,
+  markThreadUnread,
+  sendSeen,
+} from "@/shared/commands";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import {
   ContextMenu,
@@ -469,7 +474,7 @@ export function ThreadsSidebar() {
                       variant="destructive"
                       onClick={() => {
                         const last = t.messages.at(-1);
-                        void deleteThread(
+                        void deleteThreadWithFeedback(
                           t.id,
                           t.is_group,
                           last?.client_message_id ?? last?.id ?? "",

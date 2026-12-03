@@ -200,6 +200,10 @@ pub enum CoreEvent {
         ts: i64,
         reaction: String,
     },
+    ThreadDeleted {
+        thread_id: String,
+        aliases: Vec<String>,
+    },
     MessageDeleted {
         thread_id: String,
         msg_id: String,

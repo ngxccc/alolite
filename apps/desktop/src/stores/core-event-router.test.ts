@@ -590,4 +590,20 @@ describe("coreEventRouter + feature domain invariants", () => {
     expect(useChatStore.getState().threads).toHaveLength(1);
     expect(useChatStore.getState().selectedThreadId).toBe("t_a");
   });
+
+  it("removes deleted thread and clears selectedThreadId on ThreadDeleted", () => {
+    const groupThread: Thread = { ...makeThread("g77", "Group 77", 1000), is_group: true };
+    const keepThread = makeThread("u88", "Keep", 1001);
+    useChatStore.getState().setThreads([groupThread, keepThread]);
+    useChatStore.getState().selectThread("g77");
+
+    dispatchCoreEvent({
+      type: "ThreadDeleted",
+      payload: { thread_id: "g77", aliases: ["77", "g77", "group_77"] },
+    });
+
+    expect(useChatStore.getState().threads.map((t) => t.id)).toEqual(["u88"]);
+    expect(useChatStore.getState().selectedThreadId).toBeNull();
+    expect(useUIStore.getState().statusMessage).toBe("Đã xóa hội thoại");
+  });
 });

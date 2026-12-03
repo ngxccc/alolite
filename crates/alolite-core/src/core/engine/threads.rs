@@ -119,6 +119,12 @@ pub(super) trait ThreadMutationTransport: Send + Sync {
         is_group: bool,
         hide: bool,
     ) -> impl std::future::Future<Output = Result<ActionAck>> + Send;
+    fn delete_conversation(
+        &self,
+        thread_id: &str,
+        is_group: bool,
+        last_cli_msg_id: &str,
+    ) -> impl std::future::Future<Output = Result<ActionAck>> + Send;
 }
 
 struct SessionThreadMutationTransport<'a>(&'a Session);
@@ -144,6 +150,15 @@ impl ThreadMutationTransport for SessionThreadMutationTransport<'_> {
 
     async fn set_hidden(&self, thread_id: &str, is_group: bool, hide: bool) -> Result<ActionAck> {
         set_hidden_conversation(self.0, thread_id, is_group, hide).await
+    }
+
+    async fn delete_conversation(
+        &self,
+        thread_id: &str,
+        is_group: bool,
+        last_cli_msg_id: &str,
+    ) -> Result<ActionAck> {
+        delete_conversation(self.0, thread_id, is_group, last_cli_msg_id).await
     }
 }
 
@@ -378,9 +393,75 @@ impl CoreEngine {
         Ok(())
     }
 
-    pub async fn delete_thread(&self, thread_id: &str, is_group: bool, last_cli_msg_id: &str) {
+    pub async fn delete_thread(
+        &self,
+        thread_id: &str,
+        is_group: bool,
+        last_cli_msg_id: &str,
+    ) -> Result<()> {
         let s = self.session.lock().await.clone();
-        let _ = delete_conversation(&s, thread_id, is_group, last_cli_msg_id).await;
+        self.delete_thread_with(
+            &SessionThreadMutationTransport(&s),
+            thread_id,
+            is_group,
+            last_cli_msg_id,
+        )
+        .await
+    }
+
+    pub(super) async fn delete_thread_with<T: ThreadMutationTransport>(
+        &self,
+        transport: &T,
+        thread_id: &str,
+        is_group: bool,
+        last_cli_msg_id: &str,
+    ) -> Result<()> {
+        let (_, uin, _, expected_epoch) = self.store.snapshot_location();
+        let ack = transport
+            .delete_conversation(thread_id, is_group, last_cli_msg_id)
+            .await?;
+        ensure_ack_ok(ack, "Xóa hội thoại")?;
+
+        let canonical_id = self.canonical_thread_id(thread_id, is_group);
+        let aliases = thread_id_aliases(thread_id, is_group);
+        match self
+            .store
+            .delete_thread_for(&uin, expected_epoch, aliases.clone())
+            .await
+        {
+            Ok(()) => {}
+            Err(crate::core::engine::store_handle::StoreError::StaleEpoch) => return Ok(()),
+            Err(e) => return Err(e.into()),
+        }
+
+        if self.store.current_epoch() != expected_epoch {
+            return Ok(());
+        }
+
+        if let Ok(mut known) = self.known_threads.lock() {
+            known.retain(|(id, _, _)| !aliases.iter().any(|alias| alias == id));
+        }
+
+        let mut settings_changed = false;
+        let updated = self.update_settings_with(|settings| {
+            let before_pinned = settings.pinned_threads.len();
+            settings
+                .pinned_threads
+                .retain(|id| !aliases.iter().any(|alias| alias == id));
+            settings_changed |= settings.pinned_threads.len() != before_pinned;
+            for alias in &aliases {
+                settings_changed |= settings.muted_threads.remove(alias).is_some();
+                settings_changed |= settings.hidden_threads.remove(alias);
+            }
+        });
+        if settings_changed {
+            self.emit(CoreEvent::SettingsUpdated(updated));
+        }
+        self.emit(CoreEvent::ThreadDeleted {
+            thread_id: canonical_id,
+            aliases,
+        });
+        Ok(())
     }
 
     pub async fn refresh_threads(self: &Arc<Self>, manual: bool) {
@@ -972,6 +1053,8 @@ mod tests {
         pin_err: Option<&'static str>,
         mute_ack: ActionAck,
         hide_ack: ActionAck,
+        delete_ack: ActionAck,
+        delete_err: Option<&'static str>,
         mute_snapshot: std::collections::HashMap<String, i64>,
     }
 
@@ -981,6 +1064,8 @@ mod tests {
                 pin_err: None,
                 mute_ack: ActionAck::ok(),
                 hide_ack: ActionAck::ok(),
+                delete_ack: ActionAck::ok(),
+                delete_err: None,
                 mute_snapshot: std::collections::HashMap::new(),
             }
         }
@@ -1022,6 +1107,18 @@ mod tests {
             _hide: bool,
         ) -> Result<ActionAck> {
             Ok(self.hide_ack.clone())
+        }
+
+        async fn delete_conversation(
+            &self,
+            _thread_id: &str,
+            _is_group: bool,
+            _last_cli_msg_id: &str,
+        ) -> Result<ActionAck> {
+            if let Some(msg) = self.delete_err {
+                anyhow::bail!("{msg}");
+            }
+            Ok(self.delete_ack.clone())
         }
     }
 
@@ -1227,5 +1324,115 @@ mod tests {
             events.lock().unwrap().is_empty(),
             "unchanged mute snapshot should not re-emit SettingsUpdated"
         );
+    }
+
+    #[tokio::test]
+    async fn delete_thread_with_removes_store_cache_settings_and_emits_event() {
+        use std::sync::{Arc, Mutex as StdMutex};
+
+        struct CollectSink(Arc<StdMutex<Vec<CoreEvent>>>);
+        impl crate::core::events::CoreEventSink for CollectSink {
+            fn emit(&self, event: CoreEvent) {
+                self.0.lock().unwrap().push(event);
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::common::data_dir::AppPaths::new(dir.path());
+        let session = Session::new(paths.clone(), false, false).unwrap();
+        let events = Arc::new(StdMutex::new(Vec::new()));
+        let engine = CoreEngine::builder(session)
+            .call_audio_mode(crate::core::CallAudioMode::Null)
+            .persist_settings(false)
+            .sink(Arc::new(CollectSink(Arc::clone(&events))))
+            .build();
+        engine.store.switch_account("uin_del");
+
+        let seed = vec![
+            Thread {
+                id: "g77".into(),
+                name: "Group 77".into(),
+                is_group: true,
+                messages: vec![crate::protocol::messaging::ChatMessage {
+                    id: "m1".into(),
+                    text: "hello".into(),
+                    ts: 1000,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            Thread {
+                id: "u88".into(),
+                name: "Keep User".into(),
+                ..Default::default()
+            },
+        ];
+        engine
+            .store
+            .persist_refresh_for("uin_del", engine.store.current_epoch(), seed, None)
+            .await
+            .unwrap();
+        engine.update_settings_with(|s| {
+            s.pinned_threads.push("g77".into());
+            s.hidden_threads.insert("g77".into());
+        });
+
+        let transport = StubThreadTransport::default();
+        engine
+            .delete_thread_with(&transport, "g77", true, "m1")
+            .await
+            .unwrap();
+
+        assert!(engine.get_messages("g77", 10).await.unwrap().is_empty());
+        let cached = engine.store.load_cached_threads().await;
+        assert_eq!(cached.len(), 1);
+        assert_eq!(cached[0].id, "u88");
+        let settings = engine.settings();
+        assert!(!settings.pinned_threads.iter().any(|id| id == "g77"));
+        assert!(!settings.hidden_threads.contains("g77"));
+
+        let emitted = events.lock().unwrap();
+        assert!(emitted.iter().any(|ev| matches!(
+            ev,
+            CoreEvent::ThreadDeleted { thread_id, aliases }
+                if thread_id == "g77" && aliases.contains(&"g77".to_string())
+        )));
+    }
+
+    #[tokio::test]
+    async fn delete_thread_with_propagates_error_and_preserves_local_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::common::data_dir::AppPaths::new(dir.path());
+        let session = Session::new(paths, false, false).unwrap();
+        let engine = CoreEngine::builder(session)
+            .call_audio_mode(crate::core::CallAudioMode::Null)
+            .persist_settings(false)
+            .build();
+        engine.store.switch_account("uin_err");
+
+        let seed = vec![Thread {
+            id: "u55".into(),
+            name: "Keep On Failure".into(),
+            ..Default::default()
+        }];
+        engine
+            .store
+            .persist_refresh_for("uin_err", engine.store.current_epoch(), seed, None)
+            .await
+            .unwrap();
+
+        let transport = StubThreadTransport {
+            delete_err: Some("server rejected delete"),
+            ..Default::default()
+        };
+        let err = engine
+            .delete_thread_with(&transport, "u55", false, "c1")
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("server rejected delete"));
+
+        let cached = engine.store.load_cached_threads().await;
+        assert_eq!(cached.len(), 1);
+        assert_eq!(cached[0].id, "u55");
     }
 }

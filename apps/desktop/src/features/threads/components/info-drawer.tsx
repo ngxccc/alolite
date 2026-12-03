@@ -13,7 +13,13 @@ import {
   UserX,
   X,
 } from "lucide-react";
-import { acceptFriend, addFriend, deleteThread, rejectFriend, undoFriend } from "@/shared/commands";
+import {
+  acceptFriend,
+  addFriend,
+  deleteThreadWithFeedback,
+  rejectFriend,
+  undoFriend,
+} from "@/shared/commands";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { Button } from "@/shared/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
@@ -410,7 +416,7 @@ export function InfoDrawer() {
           className="flex h-auto w-full cursor-pointer items-center justify-center gap-2 rounded-none py-3 text-xs font-medium text-destructive hover:bg-destructive/5 hover:text-destructive"
           onClick={() => {
             const last = thread.messages.at(-1);
-            void deleteThread(
+            void deleteThreadWithFeedback(
               thread.id,
               thread.is_group,
               last?.client_message_id ?? last?.id ?? "",

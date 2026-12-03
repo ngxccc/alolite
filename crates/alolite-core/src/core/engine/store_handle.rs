@@ -15,8 +15,9 @@ use crate::storage::{
     persist_resolved_thread_names, persist_resolved_thread_names_in_store, persist_thread_snapshot,
     persist_threads as storage_persist_threads, persist_threads_with_poll_state,
     persist_threads_with_ws_state, save_threads_cache, thread_cache::merge_threads_into_cache,
-    thread_cache::update_cached_thread_presentation, thread_cache::update_cached_thread_unread,
-    ConvArchive, ImportReport, MessageStore, StoredMessage,
+    thread_cache::remove_cached_thread, thread_cache::update_cached_thread_presentation,
+    thread_cache::update_cached_thread_unread, ConvArchive, ImportReport, MessageStore,
+    StoredMessage,
 };
 
 #[derive(Debug)]
@@ -99,7 +100,7 @@ impl StoreHandle {
         }
     }
 
-    fn snapshot_location(&self) -> (AppPaths, String, PathBuf, u64) {
+    pub(super) fn snapshot_location(&self) -> (AppPaths, String, PathBuf, u64) {
         let g = self.inner.lock().expect("store location lock");
         let path = if let Some(p) = &g.explicit_path {
             PathBuf::from(p)
@@ -693,6 +694,30 @@ impl StoreHandle {
             }
         })
         .await;
+    }
+
+    pub async fn delete_thread_for(
+        &self,
+        uin: &str,
+        expected_epoch: u64,
+        aliases: Vec<String>,
+    ) -> Result<(), StoreError> {
+        if aliases.is_empty() {
+            return Ok(());
+        }
+        let uin_owned = uin.to_string();
+        let in_memory = self.is_in_memory();
+        self.run_epoch_guarded(uin, expected_epoch, move |paths, db_path| {
+            let mut store = MessageStore::open(&db_path).map_err(StoreError::Storage)?;
+            store
+                .delete_thread_aliases(&aliases)
+                .map_err(StoreError::Storage)?;
+            if !in_memory {
+                remove_cached_thread(&paths, &uin_owned, &aliases);
+            }
+            Ok(())
+        })
+        .await
     }
 
     pub async fn delete_message(&self, thread_id: &str, msg_id: &str, ts: i64) {
