@@ -683,34 +683,7 @@ impl CoreEngine {
         if outcome.stale_epoch || !self.store.matches_account_epoch(&start_uin, start_epoch) {
             return;
         }
-        if let Ok((server_pin, server_hidden_threads)) =
-            crate::messaging::threads::mutations::get_hidden_conversations(&s).await
-        {
-            let pin_path = self.paths.data_dir().join("hidden_pin.sha256");
-            let mut next = self.settings();
-            let mut changed = false;
-            if let Some(pin_hash) = server_pin {
-                let _ = std::fs::write(&pin_path, &pin_hash);
-                if !next.hidden_chat_pin_configured {
-                    next.hidden_chat_pin_configured = true;
-                    changed = true;
-                }
-            } else {
-                let _ = std::fs::remove_file(&pin_path);
-                if next.hidden_chat_pin_configured {
-                    next.hidden_chat_pin_configured = false;
-                    changed = true;
-                }
-            }
-            for tid in server_hidden_threads {
-                if next.hidden_threads.insert(tid) {
-                    changed = true;
-                }
-            }
-            if changed {
-                self.save_settings(next);
-            }
-        }
+        self.sync_hidden_conversations(&s).await;
         if let Some(mutes) = outcome.mutes {
             let normalized = self.sync_mute_snapshot_into_settings(mutes);
             self.emit(CoreEvent::MuteSnapshotSynced(normalized));
@@ -737,6 +710,39 @@ impl CoreEngine {
             errors: outcome.errors,
             manual,
         });
+    }
+
+    pub(super) async fn sync_hidden_conversations(&self, s: &Session) {
+        let Ok((server_pin, server_hidden_threads)) =
+            crate::messaging::threads::mutations::get_hidden_conversations(s).await
+        else {
+            return;
+        };
+        let pin_path = self.paths.data_dir().join("hidden_pin.sha256");
+        let mut next = self.settings();
+        let mut changed = false;
+        if let Some(pin_hash) = server_pin {
+            let _ = std::fs::write(&pin_path, &pin_hash);
+            if !next.hidden_chat_pin_configured {
+                next.hidden_chat_pin_configured = true;
+                changed = true;
+            }
+        } else {
+            let _ = std::fs::remove_file(&pin_path);
+            if next.hidden_chat_pin_configured {
+                next.hidden_chat_pin_configured = false;
+                changed = true;
+            }
+        }
+        let server_set: std::collections::HashSet<String> =
+            server_hidden_threads.into_iter().collect();
+        if next.hidden_threads != server_set {
+            next.hidden_threads = server_set;
+            changed = true;
+        }
+        if changed {
+            self.save_settings(next);
+        }
     }
 
     pub async fn poll_once(self: &Arc<Self>) {

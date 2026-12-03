@@ -299,6 +299,19 @@ impl CoreEngine {
             }
         }
 
+        if matches!(
+            ev.cmd,
+            crate::protocol::registry::ws::CTRL_PUSH_CTRL
+                | crate::protocol::registry::ws::CLOUD_NEED_VERIFY
+        ) {
+            self.sync_hidden_conversations(s_snap).await;
+        }
+
+        let uin = s_snap
+            .login
+            .as_ref()
+            .map(|l| l.uin.clone())
+            .unwrap_or_default();
         let send2me_id = s_snap
             .login
             .as_ref()
