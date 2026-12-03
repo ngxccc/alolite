@@ -61,8 +61,6 @@ describe("rust boundary guardrails", () => {
       "crates/alolite-core/src/bin/alolite-mcp.rs:1",
       "crates/alolite-core/src/bin/alolite-mcp.rs:1",
       "crates/alolite-desktop/src/commands.rs:1",
-      "crates/alolite-desktop/src/commands.rs:2",
-      "crates/alolite-desktop/src/commands.rs:3",
       "crates/alolite-desktop/src/main.rs:1",
       "crates/alolite-desktop/src/main.rs:2",
       "crates/alolite-desktop/src/main.rs:3",
@@ -219,6 +217,8 @@ describe("rust boundary guardrails", () => {
       "crates/alolite-core/src/storage/thread_cache.rs:3",
       "crates/alolite-core/src/storage/thread_cache.rs:4",
       "crates/alolite-desktop/src/commands.rs:1",
+      "crates/alolite-desktop/src/commands.rs:2",
+      "crates/alolite-desktop/src/commands.rs:3",
     ]);
   });
 });

@@ -232,10 +232,7 @@ fn write_and_rotate(
     flush: bool,
 ) {
     let line_bytes = (line.len() as u64).saturating_add(1);
-    if max_bytes > 0
-        && *written_bytes > 0
-        && written_bytes.saturating_add(line_bytes) > max_bytes
-    {
+    if max_bytes > 0 && *written_bytes > 0 && written_bytes.saturating_add(line_bytes) > max_bytes {
         if let Some(mut current) = file.take() {
             let _ = current.flush();
         }
@@ -287,7 +284,14 @@ fn run_log_writer(
                         true,
                     );
                 }
-                write_and_rotate(&path, &mut file, &mut written_bytes, max_bytes, &text, flush);
+                write_and_rotate(
+                    &path,
+                    &mut file,
+                    &mut written_bytes,
+                    max_bytes,
+                    &text,
+                    flush,
+                );
             }
             SinkCommand::Flush(ack) => {
                 if let Some(current) = file.as_mut() {
