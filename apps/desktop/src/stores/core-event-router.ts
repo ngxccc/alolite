@@ -90,15 +90,30 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
     }
 
-    case "LoginSuccess":
+    case "LoginSuccess": {
+      const switchingAccount = Boolean(auth.uin && auth.uin !== event.payload.uin);
+      if (switchingAccount) {
+        chat.resetChatSession();
+        contacts.resetContacts();
+        media.resetMediaCache();
+        useCallStore.getState().resetCall();
+      }
       auth.setLoggedIn({
         uin: event.payload.uin,
         displayName: event.payload.name,
         avatar: event.payload.avatar,
       });
+      auth.setSavedAccounts(
+        auth.savedAccounts.map((a) => ({
+          ...a,
+          is_current: a.uin === event.payload.uin,
+        })),
+      );
+      void auth.refreshSavedAccounts();
       ui.setStatusMessage("Đã đăng nhập");
       ui.showToast(`Chào mừng ${event.payload.name}`, "success");
       return;
+    }
 
     case "LoginFailed": {
       const copy = VI_AUTH_ERRORS[event.payload.reason];
@@ -137,6 +152,13 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
         displayName: event.payload.name,
         avatar: event.payload.avatar,
       });
+      auth.setSavedAccounts(
+        auth.savedAccounts.map((a) => ({
+          ...a,
+          is_current: a.uin === event.payload.uin,
+        })),
+      );
+      void auth.refreshSavedAccounts();
       chat.resetChatSession();
       contacts.resetContacts();
       media.resetMediaCache();

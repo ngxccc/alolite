@@ -538,4 +538,56 @@ describe("coreEventRouter + feature domain invariants", () => {
     });
     expect(useUIStore.getState().toast?.message).toBe("Đã đồng bộ 120 tin nhắn (33 hội thoại)");
   });
+
+  it("resets chat, contacts, media, and call stores when LoginSuccess switches to a different uin", () => {
+    useAuthStore.getState().setLoggedIn({
+      uin: "111",
+      displayName: "Acc A",
+      avatar: null,
+    });
+    useAuthStore.getState().setSavedAccounts([
+      { uin: "111", display_name: "Acc A", avatar: null, last_active_ts: 1, is_current: true },
+      { uin: "222", display_name: "Acc B", avatar: null, last_active_ts: 2, is_current: false },
+    ]);
+    useChatStore.getState().setThreads([makeThread("t_a", "Thread A", 1000)]);
+    useChatStore.getState().selectThread("t_a");
+    useContactsStore.getState().setFriendStatus("u_a", "Friend");
+    useMediaCacheStore.getState().putMedia("k_a", "data:image/png;base64,aaa");
+
+    dispatchCoreEvent({
+      type: "LoginSuccess",
+      payload: { name: "Acc B", uin: "222", avatar: null },
+    });
+
+    expect(useAuthStore.getState().uin).toBe("222");
+    expect(useChatStore.getState().threads).toHaveLength(0);
+    expect(useChatStore.getState().selectedThreadId).toBeNull();
+    expect(useContactsStore.getState().friendStatusByUid).toEqual({});
+    expect(useMediaCacheStore.getState().mediaCache).toEqual({});
+    expect(useCallStore.getState().phase).toBe("idle");
+    expect(useAuthStore.getState().savedAccounts.find((a) => a.uin === "222")?.is_current).toBe(
+      true,
+    );
+    expect(useAuthStore.getState().savedAccounts.find((a) => a.uin === "111")?.is_current).toBe(
+      false,
+    );
+  });
+
+  it("preserves chat threads and selection when LoginSuccess repeats the same uin", () => {
+    useAuthStore.getState().setLoggedIn({
+      uin: "111",
+      displayName: "Acc A",
+      avatar: null,
+    });
+    useChatStore.getState().setThreads([makeThread("t_a", "Thread A", 1000)]);
+    useChatStore.getState().selectThread("t_a");
+
+    dispatchCoreEvent({
+      type: "LoginSuccess",
+      payload: { name: "Acc A Updated", uin: "111", avatar: null },
+    });
+
+    expect(useChatStore.getState().threads).toHaveLength(1);
+    expect(useChatStore.getState().selectedThreadId).toBe("t_a");
+  });
 });
