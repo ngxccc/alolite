@@ -279,7 +279,9 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 } } | { type: "UndoFriend"; payload: {
 	user_id: string,
 	user_name: string,
-} } | { type: "GetFriendRequests" } | { type: "DownloadFile"; payload: {
+} } | { type: "GetFriendRequests" } | { type: "DismissRecommendation"; payload: {
+	user_id: string,
+} } | { type: "DownloadFile"; payload: {
 	url: string,
 	file_name: string,
 	download_dir: string,

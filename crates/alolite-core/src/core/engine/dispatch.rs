@@ -243,6 +243,10 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.get_friend_requests().await;
             }
+            CoreCommand::DismissRecommendation { user_id } => {
+                self.require_authenticated().await?;
+                self.dismiss_recommendation(user_id).await;
+            }
             CoreCommand::DownloadFile {
                 url,
                 file_name,

@@ -1,9 +1,9 @@
 use super::CoreEngine;
 use crate::core::events::CoreEvent;
 use crate::protocol::social::friends::{
-    accept_friend_request, check_friendship_status, find_user_by_phone,
-    get_incoming_friend_requests, get_user_online_status, reject_friend_request,
-    send_friend_request, undo_friend_request, FriendshipStatus,
+    accept_friend_request, check_friendship_status, dismiss_friend_recommendation,
+    find_user_by_phone, get_incoming_friend_requests, get_user_online_status,
+    reject_friend_request, send_friend_request, undo_friend_request, FriendshipStatus,
 };
 
 impl CoreEngine {
@@ -109,6 +109,17 @@ impl CoreEngine {
                 crate::logger::log_error("core::lookup_phone", &e.to_string());
                 self.emit(CoreEvent::PhoneLookupFailed(e.to_string()));
             }
+        }
+    }
+
+    pub async fn dismiss_recommendation(&self, user_id: String) {
+        let s = self.session.lock().await.clone();
+        if dismiss_friend_recommendation(&s, &user_id).await.is_ok() {
+            self.emit(CoreEvent::FriendStatusChecked {
+                user_id,
+                status: FriendshipStatus::Stranger,
+                online: None,
+            });
         }
     }
 

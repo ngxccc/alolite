@@ -486,7 +486,56 @@ fn parse_incoming_friend_request(v: &Value) -> Option<IncomingFriendRequest> {
     })
 }
 
-/// Fetch pending incoming friend requests (`/api/friend/requested/list`, cmd `12203`).
+/// Dismiss a friend recommendation (`/api/friend/recommendsv2/remove`, cmd `11438`).
+///
+/// # Errors
+/// Returns an error if unauthenticated or the HTTP request fails.
+pub async fn dismiss_friend_recommendation(s: &Session, fid: &str) -> Result<ActionAck> {
+    require_login(s)?;
+    let body = obj(&[("fid", json!(fid)), ("imei", json!(s.imei))]);
+    let dec = post_friend_api(s, registry::social::FRIEND_RECOMMENDS_V2_REMOVE, &body).await?;
+    Ok(ActionAck::from_wire(&dec))
+}
+
+fn parse_outgoing_friend_request(v: &Value) -> Option<IncomingFriendRequest> {
+    let user_id = crate::protocol::wire::pick_str(v, &["userId", "uid", "id"])?;
+    if user_id.is_empty() {
+        return None;
+    }
+    let zalo_name =
+        crate::protocol::wire::pick_str(v, &["zaloName", "displayName", "dName", "name"])
+            .unwrap_or_default();
+    let display_name =
+        crate::protocol::wire::pick_str(v, &["displayName", "dName", "zaloName", "name"])
+            .unwrap_or_else(|| {
+                if zalo_name.is_empty() {
+                    user_id.clone()
+                } else {
+                    zalo_name.clone()
+                }
+            });
+    let avatar = crate::protocol::wire::pick_str(v, &["avatar", "avt"]).unwrap_or_default();
+    let freq_info = v.get("fReqInfo");
+    let message = freq_info
+        .and_then(|sub| crate::protocol::wire::pick_str(sub, &["message", "msg"]))
+        .unwrap_or_default();
+    let created_at = freq_info
+        .and_then(|sub| sub.get("time").and_then(Value::as_i64))
+        .unwrap_or(0);
+
+    Some(IncomingFriendRequest {
+        user_id,
+        display_name,
+        zalo_name,
+        avatar,
+        message,
+        created_at,
+        recomm_type: 3,
+    })
+}
+
+/// Fetch pending incoming friend requests & recommendations (`/api/friend/recommendsv2/list`, cmd `11437`),
+/// plus outgoing friend requests (`/api/friend/requested/list`, cmd `12203`).
 ///
 /// # Errors
 /// Returns an error if unauthenticated or the endpoint fails.
@@ -507,7 +556,7 @@ pub async fn get_incoming_friend_requests(s: &Session) -> Result<Vec<IncomingFri
         .await
         .map_err(|e| e.context("không tải được danh sách lời mời kết bạn"))?;
     let data_root = resp.get("data").unwrap_or(&resp);
-    let requests = match data_root {
+    let mut requests: Vec<IncomingFriendRequest> = match data_root {
         Value::Array(arr) => arr
             .iter()
             .filter_map(parse_incoming_friend_request)
@@ -528,6 +577,21 @@ pub async fn get_incoming_friend_requests(s: &Session) -> Result<Vec<IncomingFri
         }
         _ => Vec::new(),
     };
+
+    if let Ok(out_resp) = s
+        .api_get_with_plain_fallback(
+            registry::social::FRIEND_REQUESTED_LIST,
+            Some(&body),
+            "friends::get_outgoing_friend_requests::encoded_params",
+        )
+        .await
+    {
+        let out_root = out_resp.get("data").unwrap_or(&out_resp);
+        if let Value::Object(o) = out_root {
+            requests.extend(o.values().filter_map(parse_outgoing_friend_request));
+        }
+    }
+
     Ok(requests)
 }
 

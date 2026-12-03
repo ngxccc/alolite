@@ -410,7 +410,8 @@ interface FriendRequestsPanelProps {
 }
 
 function FriendRequestsPanel({ items, mediaCache }: FriendRequestsPanelProps) {
-  const incoming = items.filter((r) => r.recomm_type !== 1);
+  const incoming = items.filter((r) => r.recomm_type === 2);
+  const outgoing = items.filter((r) => r.recomm_type === 3);
   const recommendations = items.filter((r) => r.recomm_type === 1);
 
   return (
@@ -425,9 +426,32 @@ function FriendRequestsPanel({ items, mediaCache }: FriendRequestsPanelProps) {
       ) : (
         <div className="flex flex-col gap-3">
           {incoming.map((r) => (
-            <FriendRequestCard key={r.user_id} request={r} mediaCache={mediaCache} />
+            <FriendRequestCard
+              key={r.user_id}
+              request={r}
+              mediaCache={mediaCache}
+              kind="incoming"
+            />
           ))}
         </div>
+      )}
+
+      {outgoing.length > 0 && (
+        <>
+          <div className="mt-6 mb-3 text-sm font-medium text-foreground">
+            Lời mời đã gửi ({outgoing.length})
+          </div>
+          <div className="flex flex-col gap-3">
+            {outgoing.map((r) => (
+              <FriendRequestCard
+                key={r.user_id}
+                request={r}
+                mediaCache={mediaCache}
+                kind="outgoing"
+              />
+            ))}
+          </div>
+        </>
       )}
 
       {recommendations.length > 0 && (
@@ -441,7 +465,7 @@ function FriendRequestsPanel({ items, mediaCache }: FriendRequestsPanelProps) {
                 key={r.user_id}
                 request={r}
                 mediaCache={mediaCache}
-                isRecommendation
+                kind="recommendation"
               />
             ))}
           </div>
@@ -454,7 +478,7 @@ function FriendRequestsPanel({ items, mediaCache }: FriendRequestsPanelProps) {
 interface FriendRequestCardProps {
   request: IncomingFriendRequest;
   mediaCache: Record<string, string | undefined>;
-  isRecommendation?: boolean;
+  kind: "incoming" | "outgoing" | "recommendation";
 }
 
 function formatRequestTime(createdAt: number): string {
@@ -463,14 +487,16 @@ function formatRequestTime(createdAt: number): string {
   return new Date(ms).toLocaleDateString("vi-VN");
 }
 
-function FriendRequestCard({ request, mediaCache, isRecommendation }: FriendRequestCardProps) {
+function FriendRequestCard({ request, mediaCache, kind }: FriendRequestCardProps) {
   const displayName = request.display_name || request.zalo_name || request.user_id;
   const timeLabel = formatRequestTime(request.created_at);
   const message =
     request.message.trim() ||
-    (isRecommendation
+    (kind === "recommendation"
       ? "Có thể bạn quen"
-      : `Xin chào, mình là ${displayName}. Kết bạn với mình nhé!`);
+      : kind === "outgoing"
+        ? "Đã gửi lời mời kết bạn"
+        : `Xin chào, mình là ${displayName}. Kết bạn với mình nhé!`);
 
   return (
     <Card className="w-99.25 gap-0 p-3">
@@ -494,13 +520,30 @@ function FriendRequestCard({ request, mediaCache, isRecommendation }: FriendRequ
       </div>
 
       <div className="flex gap-2">
-        {isRecommendation ? (
+        {kind === "recommendation" ? (
+          <>
+            <Button
+              variant="secondary"
+              className="h-8 flex-1"
+              onClick={() => void ipc.dismissRecommendation(request.user_id)}
+            >
+              Bỏ qua
+            </Button>
+            <Button
+              variant="default"
+              className="h-8 flex-1"
+              onClick={() => void ipc.addFriend(request.user_id, displayName)}
+            >
+              Kết bạn
+            </Button>
+          </>
+        ) : kind === "outgoing" ? (
           <Button
-            variant="default"
+            variant="secondary"
             className="h-8 flex-1"
-            onClick={() => void ipc.addFriend(request.user_id, displayName)}
+            onClick={() => void ipc.undoFriend(request.user_id, displayName)}
           >
-            Kết bạn
+            Thu hồi
           </Button>
         ) : (
           <>

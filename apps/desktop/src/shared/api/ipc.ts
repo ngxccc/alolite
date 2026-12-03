@@ -258,6 +258,8 @@ export const ipc = {
       payload: { user_id: userId, user_name: userName },
     }),
   getFriendRequests: () => dispatch({ type: "GetFriendRequests" }),
+  dismissRecommendation: (userId: string) =>
+    dispatch({ type: "DismissRecommendation", payload: { user_id: userId } }),
   saveSettings: (settings: AppSettings) => call<AppSettings>("save_settings", { settings }),
   downloadFile: (url: string, fileName: string, downloadDir: string) =>
     dispatch({

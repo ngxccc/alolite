@@ -905,6 +905,9 @@ pub enum CoreCommand {
         user_name: String,
     },
     GetFriendRequests,
+    DismissRecommendation {
+        user_id: String,
+    },
     DownloadFile {
         url: String,
         file_name: String,
