@@ -239,6 +239,8 @@ where
                             env.message()
                         );
                     }
+                } else if env.code() == 18012 {
+                    // 18012 ("Invalid status"): QR is still pending scan; keep waiting until deadline.
                 } else {
                     attempts += 1;
                     if attempts > q.qr_retry.max(1) {
