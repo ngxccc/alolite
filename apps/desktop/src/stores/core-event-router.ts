@@ -1,4 +1,5 @@
 import { sortThreads } from "@/features/threads/utils/threads";
+import { VI_AUTH_ERRORS } from "@/shared/i18n/vi";
 import type {
   ChatMessage,
   CoreBootstrapSnapshot,
@@ -83,9 +84,11 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       auth.setQrScanned(event.payload.name, event.payload.avatar);
       return;
 
-    case "QrExpired":
-      auth.setQrExpired(event.payload.message);
+    case "QrExpired": {
+      const copy = VI_AUTH_ERRORS[event.payload.reason];
+      auth.setQrExpired(`${copy.title}: ${copy.detail}`);
       return;
+    }
 
     case "LoginSuccess":
       auth.setLoggedIn({
@@ -97,10 +100,13 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       ui.showToast(`Chào mừng ${event.payload.name}`, "success");
       return;
 
-    case "LoginFailed":
-      auth.setLoginProgress(false, event.payload.message);
-      ui.setStatusMessage(event.payload.message);
+    case "LoginFailed": {
+      const copy = VI_AUTH_ERRORS[event.payload.reason];
+      const msg = `${copy.title}: ${copy.detail}`;
+      auth.setLoginProgress(false, msg);
+      ui.setStatusMessage(msg);
       return;
+    }
 
     case "CaptchaRequired":
       auth.setCaptcha(event.payload.token, event.payload.captcha_img);
