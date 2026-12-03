@@ -1,15 +1,8 @@
 #!/usr/bin/env bun
-/**
- * scripts/detect-and-tag-release.ts
- *
- * Detects release commits merged into main and creates/pushes git tags.
- * Outputs `should_release` and `tag_name` to $GITHUB_OUTPUT.
- */
 
 import { spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 
-/** Extract a release tag from a commit subject, including squash-merge PR suffixes. */
 export function parseReleaseTag(subject: string): string | null {
   const match = subject
     .trim()

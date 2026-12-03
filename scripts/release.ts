@@ -1,23 +1,4 @@
 #!/usr/bin/env bun
-/**
- * Cut a release in one command: bump -> changelog -> PR.
- *
- * `main` is protected, so the bump cannot be pushed directly; it travels as a PR that
- * contains only the version numbers and the new CHANGELOG.md section. Once that PR is
- * squash-merged, the push to `main` triggers `.github/workflows/release.yml`, which
- * detects the `chore(release): vX.Y.Z` commit and creates the tag and GitHub release.
- *
- * Notes come from GitHub's own release-notes generator (`generate-notes`, the same one behind
- * `gh release create --generate-notes`), so `.github/release.yml` stays the only place that
- * decides categories. We call it once and write the result into both CHANGELOG.md and the
- * release page, which is why the two can never disagree.
- *
- * Usage:
- *   bun run release                  # infer the level from merged pull requests
- *   bun run release 1.2.3            # explicit version
- *   bun run release minor            # patch | minor | major, from the latest tag
- *   bun run release --dry-run        # validate and print the plan, change nothing
- */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -95,7 +76,7 @@ export function isMajorZero(baseVersion?: string): boolean {
   return clean.split(".")[0] === "0";
 }
 
-/** The level a set of merged pull requests justifies, capping pre-1.0 breaking bumps at minor. */
+/** Pre-1.0 breaking bumps are capped at minor per SemVer convention. */
 export function suggestBump(prs: MergedPullRequest[], baseVersion?: string): Suggestion | null {
   if (prs.length === 0) return null;
 
@@ -127,14 +108,12 @@ export type OpenReleasePr = {
   headRefName: string;
 };
 
-/** Find an existing open release PR targeting main to avoid duplicate release branches. */
 export function findBlockingReleasePr(prs: OpenReleasePr[]): OpenReleasePr | undefined {
   return prs.find(
     (pr) => pr.headRefName.startsWith("chore/release-v") || /^chore\(release\):/i.test(pr.title),
   );
 }
 
-/** Parse interactive confirmation (`y/N`) or quick version override (`p`/`m`/`M`/`<semver>`). */
 export function parseInteractiveChoice(
   answer: string | null | undefined,
   suggested: string,
@@ -159,7 +138,6 @@ export function parseInteractiveChoice(
   return resolveTarget(choice, baseVersion);
 }
 
-/** Pull requests merged into `main` after the previous tag was cut. */
 export function mergedSince(tag: string | null): MergedPullRequest[] {
   const since = tag
     ? new Date(run(["git", "log", "-1", "--format=%cI", tag], { capture: true })).getTime()
@@ -301,7 +279,6 @@ function repoSlug(): string {
   });
 }
 
-/** Notes for the release we are about to cut, from GitHub's generator. */
 export function generateNotes(target: string, head: string): string {
   console.log("  Connecting to GitHub API to compute release notes...");
   const previous = latestTag();
@@ -327,7 +304,6 @@ export function generateNotes(target: string, head: string): string {
   );
 }
 
-/** Build oxfmt CLI flags allowing ignored targets such as CHANGELOG.md to pass cleanly. */
 export function buildOxfmtArgs(
   path: string,
   hasConfig: boolean = existsSync(OXFMT_CONFIG),
@@ -375,7 +351,6 @@ export function seedChangelog(path: string = CHANGELOG): void {
   formatMarkdown(path);
 }
 
-/** Create the file only if it does not exist, without a check-then-write race. */
 function createOnly(path: string, content: string): void {
   try {
     writeFileSync(path, content, { flag: "wx" });
@@ -384,7 +359,6 @@ function createOnly(path: string, content: string): void {
   }
 }
 
-/** Put the newest version directly under the preamble. */
 export function prependChangelog(target: string, body: string, path: string = CHANGELOG): void {
   console.log(`  Writing entry for v${target} to ${path}...`);
   seedChangelog(path);

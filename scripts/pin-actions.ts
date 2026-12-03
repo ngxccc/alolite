@@ -1,15 +1,4 @@
 #!/usr/bin/env bun
-/**
- * scripts/pin-actions.ts
- *
- * Scans all GitHub Actions workflow and action YAML files,
- * resolves exact commit SHAs via git ls-remote,
- * and updates them to immutable commit hashes with version comments.
- *
- * Usage:
- *   bun scripts/pin-actions.ts           # In-place update
- *   bun scripts/pin-actions.ts --dry-run # Preview only
- */
 
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -32,19 +21,16 @@ function resolveActionSha(ownerRepo: string, ref: string): ResolvedAction | null
     return shaCache.get(cacheKey)!;
   }
 
-  // Already a 40-character hex commit SHA
   if (/^[0-9a-f]{40}$/i.test(ref)) {
     const res = { sha: ref, tag: ref };
     shaCache.set(cacheKey, res);
     return res;
   }
 
-  // Split owner/repo from subpaths (e.g. github/codeql-action/init -> github/codeql-action)
   const parts = ownerRepo.split("/");
   const gitRepo = `${parts[0]}/${parts[1]}`;
   const repoUrl = `https://github.com/${gitRepo}.git`;
 
-  // 1. Try direct tag, peeled tag (^{}), or branch head
   const lsRemote = spawnSync(
     "git",
     ["ls-remote", repoUrl, `refs/tags/${ref}^{}`, `refs/tags/${ref}`, `refs/heads/${ref}`],
@@ -53,7 +39,7 @@ function resolveActionSha(ownerRepo: string, ref: string): ResolvedAction | null
 
   if (lsRemote.status === 0 && lsRemote.stdout.trim()) {
     const lines = lsRemote.stdout.trim().split("\n");
-    // Pick the last line (peeled tag ^{} comes last)
+    // Peeled tag `^{}` sorts after the annotated tag line in `git ls-remote` output.
     const lastLine = lines[lines.length - 1];
     const sha = lastLine.split(/\s+/)[0];
     if (sha && sha.length === 40) {
@@ -63,7 +49,6 @@ function resolveActionSha(ownerRepo: string, ref: string): ResolvedAction | null
     }
   }
 
-  // 2. Fallback: if tag does not exist (e.g. actions/cache@v7), query available semver tags
   const tagsQuery = spawnSync("git", ["ls-remote", "--tags", repoUrl, "refs/tags/v*"], {
     encoding: "utf-8",
   });
@@ -74,7 +59,6 @@ function resolveActionSha(ownerRepo: string, ref: string): ResolvedAction | null
       .split("\n")
       .filter((l) => !l.includes("^{}"));
     if (tagLines.length > 0) {
-      // Sort semver tags
       tagLines.sort((a, b) => {
         const tagA = a.split(/\s+/)[1].replace("refs/tags/", "");
         const tagB = b.split(/\s+/)[1].replace("refs/tags/", "");
@@ -115,7 +99,7 @@ async function getYamlFiles(dir: string): Promise<string[]> {
       }
     }
   } catch {
-    // Ignore missing directories
+    return files;
   }
   return files;
 }
@@ -137,8 +121,6 @@ async function main() {
     let fileModified = false;
 
     const newLines = lines.map((line) => {
-      // Match `uses: owner/repo[/subpath]@ref`
-      // Skip local actions starting with `./`
       const match = line.match(
         /^(\s*uses:\s*)([a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*)@([^\s#]+)(.*)$/,
       );
@@ -147,7 +129,6 @@ async function main() {
       const [, prefix, actionPath, ref] = match;
       if (actionPath.startsWith("./")) return line;
 
-      // Skip if already a 40-char SHA
       if (/^[0-9a-f]{40}$/i.test(ref)) {
         return line;
       }

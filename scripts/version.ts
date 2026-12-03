@@ -1,18 +1,4 @@
 #!/usr/bin/env bun
-/**
- * Single source of truth product version, mirrored across Cargo and desktop manifests.
- *
- * Manifests synchronized:
- *   - Cargo.toml ([workspace.package] version)
- *   - apps/desktop/package.json
- *   - crates/alolite-desktop/tauri.conf.json
- *   - Cargo.lock (via cargo check sync)
- *
- * Usage:
- *   bun scripts/version.ts check                    # exit 1 if manifests disagree
- *   bun scripts/version.ts current                  # print current root version
- *   bun scripts/version.ts bump <1.2.3|patch|minor|major>  # write version to manifests & sync Cargo.lock
- */
 import { readFileSync, writeFileSync } from "node:fs";
 
 export const MANIFESTS = [
@@ -24,7 +10,6 @@ export const MANIFESTS = [
 
 export const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
-/** Read declared version from a manifest path. */
 export function readVersion(path: string): string | undefined {
   const content = readFileSync(path, "utf8");
   if (path.endsWith(".toml")) {
@@ -39,18 +24,15 @@ export function readVersion(path: string): string | undefined {
   }
 }
 
-/** Version declared by the root workspace Cargo.toml. */
 export function currentVersion(): string | undefined {
   return readVersion(MANIFESTS[0]);
 }
 
-/** Manifest paths whose version disagrees with the root Cargo.toml. */
 export function mismatchedManifests(): (typeof MANIFESTS)[number][] {
   const root = currentVersion();
   return MANIFESTS.filter((path) => readVersion(path) !== root);
 }
 
-/** Write version into a single manifest, preserving whitespace/formatting. */
 export function writeManifest(path: string, version: string): void {
   const content = readFileSync(path, "utf8");
   if (path.endsWith(".toml")) {
@@ -65,7 +47,6 @@ export function writeManifest(path: string, version: string): void {
   }
 }
 
-/** Write version to all manifests and update Cargo.lock. */
 export function setVersion(version: string, syncCargoLock = true): void {
   for (const path of MANIFESTS) {
     console.log(`  Writing v${version} -> ${path}`);
@@ -84,7 +65,6 @@ export function setVersion(version: string, syncCargoLock = true): void {
   }
 }
 
-/** -1 / 0 / 1 comparison across major, minor, patch. */
 export function compareVersions(a: string, b: string): number {
   const clean = (v: string) => v.replace(/^v/, "").split("-")[0] ?? "";
   const left = clean(a).split(".").map(Number);
@@ -96,7 +76,6 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-/** Resolve target version from string (either explicit X.Y.Z or patch|minor|major). */
 export function resolveTarget(
   input: string,
   baseVersion: string = currentVersion() ?? "0.1.0",

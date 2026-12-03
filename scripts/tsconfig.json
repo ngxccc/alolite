@@ -4,10 +4,11 @@
     "lib": ["ESNext"],
     "module": "preserve",
     "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
     "types": ["bun", "node"]
   },
-  "include": ["*.ts"]
+  "include": ["**/*.ts"]
 }
