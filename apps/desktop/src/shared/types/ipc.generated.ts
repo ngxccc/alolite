@@ -321,7 +321,7 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	mic_pct: number,
 } } | { type: "StopCallMicTest" };
 
-export type CoreErrorCode = "NotLoggedIn" | "CallAlreadyActive" | "Internal";
+export type CoreErrorCode = "NotLoggedIn" | "CallAlreadyActive" | "InvalidInput" | "NotFound" | "RateLimited" | "Network" | "Protocol" | "Storage" | "Internal";
 
 export type CoreErrorDto = {
 	code: CoreErrorCode,

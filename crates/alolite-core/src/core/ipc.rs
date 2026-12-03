@@ -705,6 +705,12 @@ mod tests {
 pub enum CoreErrorCode {
     NotLoggedIn,
     CallAlreadyActive,
+    InvalidInput,
+    NotFound,
+    RateLimited,
+    Network,
+    Protocol,
+    Storage,
     Internal,
 }
 

@@ -33,7 +33,24 @@ pub use v2_proto::{
 };
 pub use zdb4::decrypt_and_unpack_zdb4_container;
 
-#[derive(Default)]
+#[derive(
+    Default, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PhoneSyncStage {
+    #[default]
+    WaitingConfirmation,
+    Confirmed,
+    Compressing,
+    Uploading,
+    Downloading,
+    Decrypting,
+    Completed,
+    Rejected,
+    Failed,
+}
+
+#[derive(Debug, Default)]
 pub struct SyncState {
     pub cloud_cancel: AtomicBool,
     pub cloud_running: AtomicBool,
@@ -43,6 +60,7 @@ pub struct SyncState {
     mobile_imported_count: AtomicUsize,
     mobile_temp_key: Mutex<String>,
     mobile_sync_status: Mutex<Option<String>>,
+    mobile_sync_stage: Mutex<Option<PhoneSyncStage>>,
     pub(crate) rsa_keys: Mutex<Option<(rsa::PrivateKey, String)>>,
 }
 
@@ -64,6 +82,16 @@ impl SyncState {
         if let Ok(mut g) = self.mobile_sync_status.lock() {
             *g = status;
         }
+    }
+
+    pub fn set_last_mobile_sync_stage(&self, stage: Option<PhoneSyncStage>) {
+        if let Ok(mut g) = self.mobile_sync_stage.lock() {
+            *g = stage;
+        }
+    }
+
+    pub fn last_mobile_sync_stage(&self) -> Option<PhoneSyncStage> {
+        self.mobile_sync_stage.lock().ok().and_then(|g| *g)
     }
 
     pub fn last_mobile_sync_status(&self) -> Option<String> {
