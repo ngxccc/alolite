@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::Path;
@@ -31,6 +32,139 @@ pub enum FindingLevel {
     Info,
     Warning,
     Critical,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LogLevel {
+    Off = 0,
+    Error = 1,
+    Warn = 2,
+    Info = 3,
+    Debug = 4,
+    Trace = 5,
+}
+
+impl LogLevel {
+    fn from_str(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "off" | "s" | "silent" => Some(Self::Off),
+            "e" | "err" | "error" => Some(Self::Error),
+            "w" | "warn" | "warning" => Some(Self::Warn),
+            "i" | "info" => Some(Self::Info),
+            "d" | "dbg" | "debug" => Some(Self::Debug),
+            "t" | "v" | "trace" | "verbose" => Some(Self::Trace),
+            _ => None,
+        }
+    }
+
+    fn short_code(self) -> char {
+        match self {
+            Self::Off => '-',
+            Self::Error => 'E',
+            Self::Warn => 'W',
+            Self::Info => 'I',
+            Self::Debug => 'D',
+            Self::Trace => 'V',
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct LogFilter {
+    default_level: LogLevel,
+    tags: HashMap<String, LogLevel>,
+}
+
+impl LogFilter {
+    pub fn parse(spec: &str, default_level: LogLevel) -> Self {
+        let mut filter = Self {
+            default_level,
+            tags: HashMap::new(),
+        };
+        for part in spec
+            .split([',', ' '])
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+        {
+            if let Some((tag, lvl_str)) = part.split_once(':') {
+                if let Some(lvl) = LogLevel::from_str(lvl_str) {
+                    let key = tag.trim().to_ascii_lowercase();
+                    if key == "*" {
+                        filter.default_level = lvl;
+                    } else {
+                        filter.tags.insert(key, lvl);
+                    }
+                }
+            } else if let Some(lvl) = LogLevel::from_str(part) {
+                filter.default_level = lvl;
+            } else {
+                filter
+                    .tags
+                    .insert(part.to_ascii_lowercase(), LogLevel::Debug);
+            }
+        }
+        filter
+    }
+
+    pub fn allows(&self, tag: &str, level: LogLevel) -> bool {
+        if level == LogLevel::Off {
+            return false;
+        }
+        let max_level = self
+            .tags
+            .get(&tag.to_ascii_lowercase())
+            .copied()
+            .unwrap_or(self.default_level);
+        level <= max_level
+    }
+}
+
+static LOG_FILTER: LazyLock<Mutex<LogFilter>> = LazyLock::new(|| {
+    Mutex::new(LogFilter {
+        default_level: LogLevel::Warn,
+        tags: HashMap::new(),
+    })
+});
+
+pub fn init_from_cli(dev_mode: bool, verbose: bool, log_flag: Option<&str>) {
+    let env_spec = std::env::var("ALOLITE_LOG").ok();
+    let effective =
+        log_flag
+            .or(env_spec.as_deref())
+            .or(if verbose { Some("*:debug") } else { None });
+    init_with_spec(dev_mode, effective);
+}
+
+pub fn init_with_spec(dev_mode: bool, spec: Option<&str>) {
+    init(dev_mode);
+    let default_level = if dev_mode {
+        LogLevel::Info
+    } else {
+        LogLevel::Warn
+    };
+    let env_spec = std::env::var("ALOLITE_LOG").ok();
+    let effective = spec.or(env_spec.as_deref()).unwrap_or("");
+    if let Ok(mut guard) = LOG_FILTER.lock() {
+        *guard = LogFilter::parse(effective, default_level);
+    }
+}
+
+pub fn log_enabled(tag: &str, level: LogLevel) -> bool {
+    LOG_FILTER
+        .lock()
+        .map(|f| f.allows(tag, level))
+        .unwrap_or(false)
+}
+
+#[allow(clippy::print_stderr, reason = "central tagged logger sink")]
+pub fn emit_tag(tag: &str, level: LogLevel, msg: &str) {
+    eprintln!("[{}/{}] {}", level.short_code(), tag, msg);
+}
+
+pub fn log_tag(tag: &str, level: LogLevel, msg: &str) {
+    if log_enabled(tag, level) {
+        emit_tag(tag, level, msg);
+    }
 }
 
 pub struct LoggerState {
@@ -89,6 +223,7 @@ pub fn enable_call_log(path: &Path) {
     }
 }
 
+#[allow(clippy::print_stderr, reason = "central call-debug logger sink")]
 pub fn call_debug(msg: &str) {
     if !CALL_DEBUG_ENABLED.load(Ordering::Relaxed) {
         return;
@@ -131,9 +266,14 @@ pub fn log_request(
     decrypted_preview: Option<&str>,
     error_msg: Option<&str>,
 ) {
-    if !is_dev_mode() {
+    if !is_dev_mode() && !log_enabled("http", LogLevel::Debug) {
         return;
     }
+    log_tag(
+        "http",
+        LogLevel::Debug,
+        &format!("{method} {url} -> {:?} ({latency_ms}ms)", status),
+    );
     let now = crate::clock::unix_now();
     let time_str = format!(
         "{:02}:{:02}:{:02}",
@@ -167,10 +307,10 @@ pub fn log_request(
 }
 
 pub fn log_error(context: &str, err: &str) {
+    log_tag("err", LogLevel::Error, &format!("{context}: {err}"));
     if !is_dev_mode() {
         return;
     }
-    eprintln!("[alolite::err] {context}: {err}");
     let now = crate::clock::unix_now();
     let time_str = format!(
         "{:02}:{:02}:{:02}",
@@ -309,5 +449,31 @@ mod tests {
         assert_eq!(last.url, "test_context");
         assert_eq!(last.error_msg.as_deref(), Some("test_error_message"));
         assert!(last.is_error);
+    }
+
+    #[test]
+    fn test_log_filter_parse_and_allows() {
+        let filter = LogFilter::parse("http:debug,ws:trace,sync:info,*:warn", LogLevel::Error);
+        assert!(filter.allows("http", LogLevel::Debug));
+        assert!(!filter.allows("http", LogLevel::Trace));
+        assert!(filter.allows("ws", LogLevel::Trace));
+        assert!(filter.allows("sync", LogLevel::Info));
+        assert!(!filter.allows("sync", LogLevel::Debug));
+        // Wildcard fallback
+        assert!(filter.allows("other", LogLevel::Warn));
+        assert!(!filter.allows("other", LogLevel::Info));
+        // Off never allows
+        assert!(!filter.allows("ws", LogLevel::Off));
+    }
+
+    #[test]
+    fn test_log_filter_default_and_off() {
+        let filter = LogFilter::parse("*:off", LogLevel::Info);
+        assert!(!filter.allows("http", LogLevel::Error));
+        assert!(!filter.allows("core", LogLevel::Warn));
+
+        let bare = LogFilter::parse("http", LogLevel::Warn);
+        assert!(bare.allows("http", LogLevel::Debug));
+        assert!(!bare.allows("other", LogLevel::Info));
     }
 }
