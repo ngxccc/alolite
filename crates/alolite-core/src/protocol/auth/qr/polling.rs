@@ -166,6 +166,29 @@ pub(crate) fn process_companion_link_data(cs: &mut CompanionState, data: &Value)
 }
 
 /// Long-polls `chk_wait_scan` until scanned; HTTP 408 means "still waiting", not a failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QrWaitError {
+    TokenRotated,
+    Expired(u64),
+    ServerError { code: i64, message: String },
+    HttpStatus { status: u16, body: String },
+}
+
+impl std::fmt::Display for QrWaitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TokenRotated => write!(f, "QR token rotated without a new chk_wait_scan URL"),
+            Self::Expired(secs) => write!(f, "hết thời gian chờ quét QR ({secs}s)"),
+            Self::ServerError { code, message } => {
+                write!(f, "waiting scan: server error {code}: {message}")
+            }
+            Self::HttpStatus { status, body } => write!(f, "waiting scan: HTTP {status}: {body}"),
+        }
+    }
+}
+
+impl std::error::Error for QrWaitError {}
+
 pub async fn wait_for_scan(s: &Session, q: &mut QrLogin) -> Result<QrScannedProfile> {
     wait_for_scan_with(s, q, |_| {}).await
 }
@@ -183,7 +206,7 @@ where
     let mut attempts: u32 = 0;
     loop {
         if std::time::Instant::now() >= deadline {
-            bail!("hết thời gian chờ quét QR ({}s)", q.qr_timeout);
+            return Err(QrWaitError::Expired(q.qr_timeout).into());
         }
 
         let (status, text, _) = get_raw(s, &url).await?;
@@ -221,7 +244,7 @@ where
                         if let Ok(mut next_q) = QrLogin::from_data(data) {
                             next_q.companion_state = q.companion_state.take();
                             if next_q.chk_wait_scan.is_empty() {
-                                bail!("QR token rotated without a new chk_wait_scan URL");
+                                return Err(QrWaitError::TokenRotated.into());
                             }
                             *q = next_q;
                             url = format!("{}&lang=vi", q.chk_wait_scan);
@@ -233,30 +256,33 @@ where
                     }
                     attempts += 1;
                     if attempts > q.qr_retry.max(1) {
-                        bail!(
-                            "waiting scan: server error {}: {}",
-                            env.code(),
-                            env.message()
-                        );
+                        return Err(QrWaitError::ServerError {
+                            code: env.code(),
+                            message: env.message().to_string(),
+                        }
+                        .into());
                     }
                 } else if env.code() == 18012 {
                     // 18012 ("Invalid status"): QR is still pending scan; keep waiting until deadline.
                 } else {
                     attempts += 1;
                     if attempts > q.qr_retry.max(1) {
-                        bail!(
-                            "waiting scan: server error {}: {}",
-                            env.code(),
-                            env.message()
-                        );
+                        return Err(QrWaitError::ServerError {
+                            code: env.code(),
+                            message: env.message().to_string(),
+                        }
+                        .into());
                     }
                 }
                 tokio::time::sleep(Duration::from_millis(800)).await;
             }
-            other => bail!(
-                "waiting scan: HTTP {other}: {}",
-                crate::session::truncate(&text, 200)
-            ),
+            other => {
+                return Err(QrWaitError::HttpStatus {
+                    status: other,
+                    body: crate::session::truncate(&text, 200),
+                }
+                .into());
+            }
         }
     }
 }
