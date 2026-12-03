@@ -42,11 +42,24 @@ impl Session {
         match crate::crypto::decode_aes(key, b64) {
             Ok(pt) => match serde_json::from_str::<Value>(&pt) {
                 Ok(inner) => {
-                    crate::logger::log_tag(
-                        "crypto",
-                        crate::logger::LogLevel::Debug,
-                        &format!("data decrypted ({} bytes)", pt.len()),
-                    );
+                    let err_code = inner.get("error_code").and_then(Value::as_i64).unwrap_or(0);
+                    if err_code != 0 {
+                        crate::logger::log_tag(
+                            "crypto",
+                            crate::logger::LogLevel::Debug,
+                            &format!(
+                                "data decrypted ({} bytes): {}",
+                                pt.len(),
+                                truncate(&pt, 240)
+                            ),
+                        );
+                    } else {
+                        crate::logger::log_tag(
+                            "crypto",
+                            crate::logger::LogLevel::Debug,
+                            &format!("data decrypted ({} bytes)", pt.len()),
+                        );
+                    }
                     inner
                 }
                 Err(e) => {

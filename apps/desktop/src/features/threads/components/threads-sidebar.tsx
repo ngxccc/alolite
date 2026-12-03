@@ -477,7 +477,7 @@ export function ThreadsSidebar() {
                         void deleteThreadWithFeedback(
                           t.id,
                           t.is_group,
-                          last?.client_message_id ?? last?.id ?? "",
+                          last?.client_message_id ?? "",
                         );
                       }}
                     >

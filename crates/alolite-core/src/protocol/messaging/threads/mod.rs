@@ -14,5 +14,5 @@ pub use merge::{deduplicate_threads, merge_sent_message, merge_thread_into};
 pub use message::ChatMessage;
 pub use mutations::{
     delete_conversation, fetch_pinned_topics, get_pinned, set_hidden_conversation,
-    update_pinned_conversation,
+    update_pinned_conversation, DeleteConversationAnchor,
 };

@@ -419,7 +419,7 @@ export function InfoDrawer() {
             void deleteThreadWithFeedback(
               thread.id,
               thread.is_group,
-              last?.client_message_id ?? last?.id ?? "",
+              last?.client_message_id ?? "",
             );
           }}
         >

@@ -26,6 +26,8 @@ struct StoreLocation {
     explicit_path: Option<String>,
     active_uin: String,
     epoch: u64,
+    delete_seq: u64,
+    deleted_aliases: Vec<(u64, String)>,
 }
 
 #[derive(Debug)]
@@ -78,6 +80,8 @@ impl StoreHandle {
                 explicit_path,
                 active_uin: active_uin.into(),
                 epoch: 0,
+                delete_seq: 0,
+                deleted_aliases: Vec::new(),
             })),
         }
     }
@@ -146,16 +150,31 @@ impl StoreHandle {
             == Some(":memory:")
     }
 
+    pub fn delete_seq(&self) -> u64 {
+        self.inner.lock().expect("store location lock").delete_seq
+    }
+
+    pub fn deleted_aliases_since(&self, since_seq: u64) -> Vec<String> {
+        let g = self.inner.lock().expect("store location lock");
+        g.deleted_aliases
+            .iter()
+            .filter(|(seq, _)| *seq > since_seq)
+            .map(|(_, alias)| alias.clone())
+            .collect()
+    }
+
     pub fn switch_account(&self, new_uin: impl Into<String>) -> u64 {
         let mut g = self.inner.lock().expect("store location lock");
         g.active_uin = new_uin.into();
         g.epoch = g.epoch.wrapping_add(1);
+        g.deleted_aliases.clear();
         g.epoch
     }
 
     pub fn bump_epoch(&self) -> u64 {
         let mut g = self.inner.lock().expect("store location lock");
         g.epoch = g.epoch.wrapping_add(1);
+        g.deleted_aliases.clear();
         g.epoch
     }
 
@@ -707,17 +726,34 @@ impl StoreHandle {
         }
         let uin_owned = uin.to_string();
         let in_memory = self.is_in_memory();
-        self.run_epoch_guarded(uin, expected_epoch, move |paths, db_path| {
-            let mut store = MessageStore::open(&db_path).map_err(StoreError::Storage)?;
-            store
-                .delete_thread_aliases(&aliases)
-                .map_err(StoreError::Storage)?;
-            if !in_memory {
-                remove_cached_thread(&paths, &uin_owned, &aliases);
+        let aliases_for_seq = aliases.clone();
+        let res = self
+            .run_epoch_guarded(uin, expected_epoch, move |paths, db_path| {
+                let mut store = MessageStore::open(&db_path).map_err(StoreError::Storage)?;
+                store
+                    .delete_thread_aliases(&aliases)
+                    .map_err(StoreError::Storage)?;
+                if !in_memory {
+                    remove_cached_thread(&paths, &uin_owned, &aliases);
+                }
+                Ok(())
+            })
+            .await;
+        if res.is_ok() {
+            let mut g = self.inner.lock().expect("store location lock");
+            if g.epoch == expected_epoch && g.active_uin == uin {
+                g.delete_seq = g.delete_seq.wrapping_add(1);
+                let seq = g.delete_seq;
+                for alias in aliases_for_seq {
+                    g.deleted_aliases.push((seq, alias));
+                }
+                if g.deleted_aliases.len() > 256 {
+                    let drop_n = g.deleted_aliases.len() - 256;
+                    g.deleted_aliases.drain(..drop_n);
+                }
             }
-            Ok(())
-        })
-        .await
+        }
+        res
     }
 
     pub async fn delete_message(&self, thread_id: &str, msg_id: &str, ts: i64) {

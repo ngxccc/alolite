@@ -493,6 +493,7 @@ impl MessageSyncPipeline {
             };
         }
         on_progress("⏳ Đang làm mới danh bạ & nhóm từ máy chủ Zalo (1/3)…");
+        let start_delete_seq = store.delete_seq();
         let mut list = store.load_cached_threads_for(uin).await;
         let mut errors = Vec::new();
 
@@ -619,6 +620,11 @@ impl MessageSyncPipeline {
             }
             Err(_) => None,
         };
+
+        let deleted_in_flight = store.deleted_aliases_since(start_delete_seq);
+        if !deleted_in_flight.is_empty() {
+            list.retain(|t| !deleted_in_flight.iter().any(|alias| alias == &t.id));
+        }
 
         let ps_to_persist = poll_err.is_none().then(|| fresh_ps.clone());
         if matches!(

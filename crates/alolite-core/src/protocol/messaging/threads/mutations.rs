@@ -2,12 +2,13 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::clock::{message_time, now_ms};
+use crate::clock::message_time;
 use crate::protocol::messaging::threads::ChatMessage;
 use crate::protocol::registry;
 use crate::protocol::session::Session;
 use crate::protocol::wire::{
-    field_str, obj, require_login, strip_group_prefix, unwrap_data, ActionAck, WireData,
+    field_str, next_client_message_id, obj, require_login, strip_group_prefix, unwrap_data,
+    ActionAck, WireData,
 };
 
 /// Accepts either a wrapped `conversations` array or a bare array root.
@@ -210,24 +211,50 @@ pub async fn set_hidden_conversation(
     Ok(ActionAck::from_wire(&dec))
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DeleteConversationAnchor {
+    pub owner_id: String,
+    pub cli_msg_id: String,
+    pub global_msg_id: String,
+}
+
+impl DeleteConversationAnchor {
+    pub fn is_valid(&self) -> bool {
+        !self.owner_id.trim().is_empty()
+            && !self.cli_msg_id.trim().is_empty()
+            && !self.global_msg_id.trim().is_empty()
+    }
+}
+
 pub async fn delete_conversation(
     s: &Session,
     thread_id: &str,
     is_group: bool,
-    last_cli_msg_id: &str,
+    anchor: &DeleteConversationAnchor,
 ) -> Result<ActionAck> {
     require_login(s)?;
+    if !anchor.is_valid() {
+        anyhow::bail!("Xóa hội thoại yêu cầu ownerId, cliMsgId và globalMsgId hợp lệ");
+    }
     let clean = strip_group_prefix(thread_id).trim();
-    let cli_id = if last_cli_msg_id.is_empty() {
-        now_ms().to_string()
-    } else {
-        last_cli_msg_id.to_string()
-    };
+    let req_cli_msg_id = next_client_message_id().to_string();
+    let conver = json!({
+        "ownerId": anchor.owner_id.trim(),
+        "cliMsgId": anchor.cli_msg_id.trim(),
+        "globalMsgId": anchor.global_msg_id.trim()
+    });
+    crate::logger::log_tag(
+        "threads",
+        crate::logger::LogLevel::Debug,
+        &format!(
+            "delete_conversation target={clean} is_group={is_group} req_cli={req_cli_msg_id} conver={conver}"
+        ),
+    );
     if is_group {
         let body = json!({
             "grid": clean,
-            "cliMsgId": cli_id,
-            "conver": {},
+            "cliMsgId": req_cli_msg_id,
+            "conver": conver,
             "onlyMe": 1,
             "imei": s.imei
         });
@@ -238,8 +265,8 @@ pub async fn delete_conversation(
     } else {
         let body = json!({
             "toid": clean,
-            "cliMsgId": cli_id,
-            "conver": {},
+            "cliMsgId": req_cli_msg_id,
+            "conver": conver,
             "onlyMe": 1,
             "imei": s.imei
         });
@@ -364,7 +391,12 @@ mod tests {
             .await
             .unwrap()
             .is_ok());
-        assert!(delete_conversation(&s, "u1", false, "1")
+        let anchor = DeleteConversationAnchor {
+            owner_id: "u1".into(),
+            cli_msg_id: "1".into(),
+            global_msg_id: "9001".into(),
+        };
+        assert!(delete_conversation(&s, "u1", false, &anchor)
             .await
             .unwrap()
             .is_ok());
@@ -373,5 +405,22 @@ mod tests {
         let _ = bad_chat_h.join().unwrap();
         assert_eq!(good_ch.join().unwrap().len(), 3);
         assert_eq!(good_chat_h.join().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn delete_conversation_rejects_empty_anchor() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Session::new(
+            crate::common::data_dir::AppPaths::new(dir.path()),
+            false,
+            false,
+        )
+        .unwrap();
+        s.login = Some(crate::session::LoginInfo::default());
+        let empty = DeleteConversationAnchor::default();
+        let err = delete_conversation(&s, "u1", false, &empty)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("ownerId"));
     }
 }

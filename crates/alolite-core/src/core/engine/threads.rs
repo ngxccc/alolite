@@ -13,7 +13,7 @@ use crate::core::events::CoreEvent;
 use crate::protocol::messaging::polling::{get_cloud_messages, get_last_msgs};
 use crate::protocol::messaging::threads::{
     delete_conversation, fetch_pinned_topics, is_generic_thread_name, set_hidden_conversation,
-    update_pinned_conversation,
+    update_pinned_conversation, DeleteConversationAnchor,
 };
 use crate::protocol::messaging::unread::{
     get_mute_snapshot, set_mute_conversation, set_unread_mark, MuteSnapshot,
@@ -123,7 +123,7 @@ pub(super) trait ThreadMutationTransport: Send + Sync {
         &self,
         thread_id: &str,
         is_group: bool,
-        last_cli_msg_id: &str,
+        anchor: &DeleteConversationAnchor,
     ) -> impl std::future::Future<Output = Result<ActionAck>> + Send;
 }
 
@@ -156,9 +156,9 @@ impl ThreadMutationTransport for SessionThreadMutationTransport<'_> {
         &self,
         thread_id: &str,
         is_group: bool,
-        last_cli_msg_id: &str,
+        anchor: &DeleteConversationAnchor,
     ) -> Result<ActionAck> {
-        delete_conversation(self.0, thread_id, is_group, last_cli_msg_id).await
+        delete_conversation(self.0, thread_id, is_group, anchor).await
     }
 }
 
@@ -409,6 +409,83 @@ impl CoreEngine {
         .await
     }
 
+    async fn resolve_delete_conversation_anchor(
+        &self,
+        thread_id: &str,
+        is_group: bool,
+        own_uin: &str,
+        fallback_cli_msg_id: &str,
+    ) -> Option<DeleteConversationAnchor> {
+        let aliases = thread_id_aliases(thread_id, is_group);
+        let fallback_cli = fallback_cli_msg_id.trim();
+        let fallback_cli = (!fallback_cli.is_empty()
+            && !fallback_cli.starts_with("local_")
+            && !fallback_cli.starts_with("out_"))
+        .then_some(fallback_cli);
+
+        let clean_peer = strip_group_prefix(thread_id).trim();
+        let mut best: Option<(i64, DeleteConversationAnchor)> = None;
+
+        for alias in aliases {
+            let Ok(msgs) = self.store.messages_for(&alias, 20).await else {
+                continue;
+            };
+            let Some(msg) = msgs.iter().rev().find(|m| {
+                !m.msg_id.is_empty()
+                    && !m.msg_id.starts_with("local_")
+                    && !m.msg_id.starts_with("out_")
+            }) else {
+                continue;
+            };
+
+            let meta = serde_json::from_str::<crate::storage::threads::CachedMessageWireData>(
+                &msg.raw_json,
+            )
+            .unwrap_or_default();
+
+            let cli_msg_id = meta
+                .client_message_id()
+                .filter(|id| !id.starts_with("local_") && !id.starts_with("out_"))
+                .or_else(|| fallback_cli.map(str::to_string))
+                .or_else(|| (msg.ts > 0).then(|| msg.ts.to_string()))
+                .unwrap_or_default();
+
+            let sender_id = msg.sender_id.trim();
+            let is_numeric_uid = !sender_id.is_empty()
+                && sender_id != "0"
+                && sender_id.chars().all(|c| c.is_ascii_digit());
+
+            let owner_id = if msg.is_outgoing {
+                own_uin.trim().to_string()
+            } else if is_numeric_uid {
+                sender_id.to_string()
+            } else if !is_group && clean_peer.chars().all(|c| c.is_ascii_digit()) {
+                clean_peer.to_string()
+            } else {
+                String::new()
+            };
+
+            let global_msg_id = msg
+                .msg_id
+                .split('_')
+                .next()
+                .unwrap_or(msg.msg_id.as_str())
+                .trim()
+                .to_string();
+
+            let anchor = DeleteConversationAnchor {
+                owner_id,
+                cli_msg_id,
+                global_msg_id,
+            };
+            if anchor.is_valid() && best.as_ref().is_none_or(|(best_ts, _)| msg.ts >= *best_ts) {
+                best = Some((msg.ts, anchor));
+            }
+        }
+
+        best.map(|(_, anchor)| anchor)
+    }
+
     pub(super) async fn delete_thread_with<T: ThreadMutationTransport>(
         &self,
         transport: &T,
@@ -417,10 +494,23 @@ impl CoreEngine {
         last_cli_msg_id: &str,
     ) -> Result<()> {
         let (_, uin, _, expected_epoch) = self.store.snapshot_location();
-        let ack = transport
-            .delete_conversation(thread_id, is_group, last_cli_msg_id)
-            .await?;
-        ensure_ack_ok(ack, "Xóa hội thoại")?;
+        if let Some(anchor) = self
+            .resolve_delete_conversation_anchor(thread_id, is_group, &uin, last_cli_msg_id)
+            .await
+        {
+            let ack = transport
+                .delete_conversation(thread_id, is_group, &anchor)
+                .await?;
+            ensure_ack_ok(ack, "Xóa hội thoại")?;
+        } else {
+            crate::logger::log_tag(
+                "threads",
+                crate::logger::LogLevel::Info,
+                &format!(
+                    "delete_thread: no valid server message anchor for {thread_id}; deleting local data only"
+                ),
+            );
+        }
 
         let canonical_id = self.canonical_thread_id(thread_id, is_group);
         let aliases = thread_id_aliases(thread_id, is_group);
@@ -1113,7 +1203,7 @@ mod tests {
             &self,
             _thread_id: &str,
             _is_group: bool,
-            _last_cli_msg_id: &str,
+            _anchor: &DeleteConversationAnchor,
         ) -> Result<ActionAck> {
             if let Some(msg) = self.delete_err {
                 anyhow::bail!("{msg}");
@@ -1411,8 +1501,15 @@ mod tests {
         engine.store.switch_account("uin_err");
 
         let seed = vec![Thread {
-            id: "u55".into(),
+            id: "55001".into(),
             name: "Keep On Failure".into(),
+            messages: vec![crate::protocol::messaging::ChatMessage {
+                id: "m1".into(),
+                sender: "55001".into(),
+                text: "hello".into(),
+                ts: 1000,
+                ..Default::default()
+            }],
             ..Default::default()
         }];
         engine
@@ -1426,13 +1523,95 @@ mod tests {
             ..Default::default()
         };
         let err = engine
-            .delete_thread_with(&transport, "u55", false, "c1")
+            .delete_thread_with(&transport, "55001", false, "c1")
             .await
             .unwrap_err();
         assert!(err.to_string().contains("server rejected delete"));
 
         let cached = engine.store.load_cached_threads().await;
         assert_eq!(cached.len(), 1);
-        assert_eq!(cached[0].id, "u55");
+        assert_eq!(cached[0].id, "55001");
+    }
+
+    #[tokio::test]
+    async fn delete_thread_with_skips_remote_when_no_valid_server_anchor_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::common::data_dir::AppPaths::new(dir.path());
+        let session = Session::new(paths, false, false).unwrap();
+        let engine = CoreEngine::builder(session)
+            .call_audio_mode(crate::core::CallAudioMode::Null)
+            .persist_settings(false)
+            .build();
+        engine.store.switch_account("uin_local_only");
+
+        let seed = vec![Thread {
+            id: "u66".into(),
+            name: "Local Only".into(),
+            messages: vec![crate::protocol::messaging::ChatMessage {
+                id: "local_123".into(),
+                sender: "uin_local_only".into(),
+                text: "unsent".into(),
+                ts: 1000,
+                is_outgoing: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }];
+        engine
+            .store
+            .persist_refresh_for("uin_local_only", engine.store.current_epoch(), seed, None)
+            .await
+            .unwrap();
+
+        let transport = StubThreadTransport {
+            delete_err: Some("remote should not be called"),
+            ..Default::default()
+        };
+        engine
+            .delete_thread_with(&transport, "u66", false, "")
+            .await
+            .unwrap();
+
+        assert!(engine.store.load_cached_threads().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn resolve_delete_anchor_ignores_non_numeric_sender_name_in_1on1() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::common::data_dir::AppPaths::new(dir.path());
+        let session = Session::new(paths, false, false).unwrap();
+        let engine = CoreEngine::builder(session)
+            .call_audio_mode(crate::core::CallAudioMode::Null)
+            .persist_settings(false)
+            .build();
+        engine.store.switch_account("100001");
+
+        let seed = vec![Thread {
+            id: "7849722722307246318".into(),
+            name: "Peer".into(),
+            messages: vec![crate::protocol::messaging::ChatMessage {
+                id: "8558233949971".into(),
+                client_message_id: "1796304718676".into(),
+                sender: "Display Name".into(),
+                text: "hi".into(),
+                ts: 1_796_304_718_676,
+                is_outgoing: false,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }];
+        engine
+            .store
+            .persist_refresh_for("100001", engine.store.current_epoch(), seed, None)
+            .await
+            .unwrap();
+
+        let anchor = engine
+            .resolve_delete_conversation_anchor("7849722722307246318", false, "100001", "")
+            .await
+            .expect("should resolve numeric peer UID");
+        assert_eq!(anchor.owner_id, "7849722722307246318");
+        assert_eq!(anchor.cli_msg_id, "1796304718676");
+        assert_eq!(anchor.global_msg_id, "8558233949971");
     }
 }
