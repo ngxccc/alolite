@@ -235,6 +235,8 @@ fn write_and_rotate(
     if max_bytes > 0 && *written_bytes > 0 && written_bytes.saturating_add(line_bytes) > max_bytes {
         if let Some(mut current) = file.take() {
             let _ = current.flush();
+            // Explicitly drop the handle before rename so Windows does not fail with AccessDenied.
+            drop(current);
         }
         let backup = AppPaths::rotated_log_file(path);
         let _ = std::fs::remove_file(&backup);
@@ -379,6 +381,27 @@ pub fn init_log_file_from_cli(args: &[String], paths: &AppPaths) -> Result<Optio
     }
     APP_LOG_ENABLED.store(true, Ordering::Relaxed);
     Ok(Some(target))
+}
+
+pub struct LogFlushGuard;
+
+impl Drop for LogFlushGuard {
+    fn drop(&mut self) {
+        flush_log_file();
+    }
+}
+
+pub fn init_cli_logging(args: &[String], paths: &AppPaths) -> Result<LogFlushGuard> {
+    let dev_mode = args.iter().any(|a| a == "--dev");
+    let verbose = args.iter().any(|a| a == "-v" || a == "--verbose");
+    let log_flag = args
+        .iter()
+        .position(|a| a == "--log")
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str);
+    init_from_cli(dev_mode, verbose, log_flag);
+    init_log_file_from_cli(args, paths)?;
+    Ok(LogFlushGuard)
 }
 
 pub fn flush_log_file() {
@@ -881,5 +904,21 @@ mod tests {
             sink.try_log(format!("line-{idx}"), LogLevel::Debug);
         }
         assert_eq!(sink.dropped_count(), 3);
+    }
+
+    #[test]
+    fn test_log_file_sink_writes_overflow_notice_after_recovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let log_path = AppPaths::new(dir.path()).app_log_file();
+        let sink = LogFileSink::open(log_path.clone(), DEFAULT_LOG_MAX_BYTES, 8).unwrap();
+        sink.dropped_since_notice.store(4, Ordering::Relaxed);
+        sink.try_log(
+            format_utc_log_line(1, "core", LogLevel::Info, "after-overflow"),
+            LogLevel::Info,
+        );
+        sink.flush();
+        let content = std::fs::read_to_string(&log_path).unwrap();
+        assert!(content.contains("log-file channel overflow: dropped 4 line(s)"));
+        assert!(content.contains("after-overflow"));
     }
 }

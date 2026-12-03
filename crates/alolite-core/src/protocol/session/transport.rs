@@ -29,6 +29,14 @@ pub(crate) fn build_http_client(jar: &Arc<Jar>) -> Result<Client> {
 }
 
 impl Session {
+    fn logged_url(&self, url: &str) -> String {
+        if self.dump_raw {
+            url.to_string()
+        } else {
+            redact_url(url)
+        }
+    }
+
     pub(crate) fn dump_exchange(&self, method: &str, url: &str, status: u16, body: &str) {
         let dir = self.paths.dump_dir();
         if let Err(e) = std::fs::create_dir_all(&dir) {
@@ -54,7 +62,7 @@ impl Session {
             serde_json::from_str::<Value>(body).unwrap_or_else(|_| Value::String(body.to_string()));
         let doc = serde_json::json!({
             "method": method,
-            "url": if self.dump_raw { url.to_string() } else { redact_url(url) },
+            "url": self.logged_url(url),
             "status": status,
             "body": body_json,
         });
@@ -125,9 +133,10 @@ impl Session {
         let latency_ms = start.elapsed().as_millis();
         let status = resp.status();
         let text = resp.text().await?;
+        let safe_url = self.logged_url(url);
         crate::logger::log_request(
             "POST(multipart)",
-            url,
+            &safe_url,
             Some(status.as_u16()),
             latency_ms,
             &format!("[{field_name}: {safe_name} ({} bytes)]", file_bytes.len()),
@@ -153,9 +162,10 @@ impl Session {
         let start = std::time::Instant::now();
         if is_url_blocked_by_privacy(url) {
             let method = m.as_str().to_string();
+            let safe_url = self.logged_url(url);
             crate::logger::log_request(
                 &method,
-                url,
+                &safe_url,
                 Some(200),
                 0,
                 body.as_deref().unwrap_or(""),
@@ -175,11 +185,7 @@ impl Session {
                 &format!(
                     "→ {} {}",
                     m,
-                    if self.dump_raw {
-                        url.to_string()
-                    } else {
-                        redact_url(url)
-                    }
+                    self.logged_url(url)
                 ),
             );
             if let Some(b) = &body {
@@ -230,9 +236,10 @@ impl Session {
         let resp = match resp_result {
             Ok(r) => r,
             Err(e) => {
+                let safe_url = self.logged_url(url);
                 crate::logger::log_request(
                     &method,
-                    url,
+                    &safe_url,
                     None,
                     latency_ms,
                     body.as_deref().unwrap_or(""),
@@ -272,9 +279,10 @@ impl Session {
             None
         };
 
+        let safe_url = self.logged_url(url);
         crate::logger::log_request(
             &method,
-            url,
+            &safe_url,
             Some(status.as_u16()),
             latency_ms,
             body.as_deref().unwrap_or(""),
@@ -296,7 +304,7 @@ impl Session {
             let msg = env.message();
             crate::logger::log_request(
                 &method,
-                url,
+                &safe_url,
                 Some(status.as_u16()),
                 latency_ms,
                 body.as_deref().unwrap_or(""),

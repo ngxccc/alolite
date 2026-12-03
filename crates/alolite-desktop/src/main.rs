@@ -16,16 +16,8 @@ async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let paths = data_dir::initialize(&args)?;
 
-    let dev_mode = args.iter().any(|a| a == "--dev");
-    let verbose = args.iter().any(|a| a == "-v" || a == "--verbose");
     let (dump, dump_raw) = logger::parse_http_dump_flags(&args);
-    let log_flag = args
-        .iter()
-        .position(|a| a == "--log")
-        .and_then(|i| args.get(i + 1))
-        .map(String::as_str);
-    logger::init_from_cli(dev_mode, verbose, log_flag);
-    logger::init_log_file_from_cli(&args, &paths)?;
+    let _log_guard = logger::init_cli_logging(&args, &paths)?;
 
     let call_log_path = paths.call_debug_log_file();
     if logger::enable_call_log_from_env(&call_log_path) {
