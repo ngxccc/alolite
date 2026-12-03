@@ -686,3 +686,71 @@ async fn transfer_after_login_triggers_auto_sync_only_when_armed_and_matching_im
         .count();
     assert_eq!(finished_after, 1);
 }
+
+#[tokio::test]
+async fn export_diagnostic_report_collects_scrubbed_logs_and_excludes_secrets() {
+    use crate::common::data_dir::AppPaths;
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(dir.path());
+    std::fs::create_dir_all(paths.accounts_dir()).unwrap();
+
+    std::fs::write(
+        paths.app_log_file(),
+        "[E/http] failed at https://chat.zalo.me/api?zpw_sek=SECRET_TOKEN&imei=SECRET_IMEI\n",
+    )
+    .unwrap();
+    std::fs::write(
+        AppPaths::rotated_log_file(&paths.app_log_file()),
+        "[W/sync] older rotated warning\n",
+    )
+    .unwrap();
+    std::fs::write(
+        paths.crash_log_file(),
+        "[E/panic] panicked at core with token=RAW_PANIC_TOKEN\n",
+    )
+    .unwrap();
+    std::fs::write(
+        paths.session_file(),
+        r#"{"zpw_sek":"DO_NOT_EXPORT_SESSION"}"#,
+    )
+    .unwrap();
+    std::fs::write(paths.account_history_db("100"), b"DO_NOT_EXPORT_HISTORY_DB").unwrap();
+
+    let session = Session::new(paths.clone(), false, false).unwrap();
+    let engine = CoreEngine::builder(session)
+        .db_path(":memory:")
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
+
+    let exported = engine.export_diagnostic_report().await.unwrap();
+    let exported_path = PathBuf::from(&exported);
+    assert!(exported_path.starts_with(paths.diagnostics_dir()));
+    assert!(exported_path.exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&exported_path)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+
+    let content = std::fs::read_to_string(&exported_path).unwrap();
+    assert!(content.contains("=== AloLite Diagnostic Report ==="));
+    assert!(content.contains("--- crash.log ---"));
+    assert!(content.contains("--- alolite.log.1 ---"));
+    assert!(content.contains("--- alolite.log ---"));
+    assert!(content.contains("older rotated warning"));
+    assert!(content.contains("zpw_sek=<redacted>"));
+    assert!(!content.contains("SECRET_TOKEN"));
+    assert!(!content.contains("SECRET_IMEI"));
+    assert!(!content.contains("RAW_PANIC_TOKEN"));
+    assert!(!content.contains("DO_NOT_EXPORT_SESSION"));
+    assert!(!content.contains("DO_NOT_EXPORT_HISTORY_DB"));
+}

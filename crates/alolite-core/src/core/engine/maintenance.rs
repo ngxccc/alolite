@@ -1,4 +1,5 @@
-use std::path::PathBuf;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -267,6 +268,18 @@ impl CoreEngine {
         .map_err(|e| e.to_string())?
     }
 
+    pub async fn export_diagnostic_report(&self) -> std::result::Result<String, String> {
+        crate::logger::flush_log_file();
+        let paths = self.paths.clone();
+        tokio::task::spawn_blocking(move || build_diagnostic_report(&paths))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+
+    pub async fn open_diagnostics_dir(&self) -> std::result::Result<(), String> {
+        self.open_path_in_os(self.paths.diagnostics_dir()).await
+    }
+
     pub async fn open_path_in_os(&self, path: PathBuf) -> std::result::Result<(), String> {
         tokio::task::spawn_blocking(move || {
             let _ = std::fs::create_dir_all(&path);
@@ -347,6 +360,100 @@ impl CoreEngine {
             },
         }
     }
+}
+
+fn read_scrubbed_tail(path: &Path, max_bytes: usize) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    if len == 0 {
+        return None;
+    }
+    let truncated = len > max_bytes as u64;
+    if truncated {
+        let offset = len.saturating_sub(max_bytes as u64);
+        file.seek(SeekFrom::Start(offset)).ok()?;
+    }
+    let mut buf = Vec::with_capacity(max_bytes.min(len as usize));
+    file.read_to_end(&mut buf).ok()?;
+    let raw = String::from_utf8_lossy(&buf);
+    let trimmed = if truncated {
+        raw.find('\n').map_or(raw.as_ref(), |idx| &raw[idx + 1..])
+    } else {
+        raw.as_ref()
+    };
+    let scrubbed = crate::logger::scrub_sensitive_log_text(trimmed);
+    if scrubbed.trim().is_empty() {
+        None
+    } else {
+        Some(scrubbed.into_owned())
+    }
+}
+
+fn build_diagnostic_report(
+    paths: &crate::common::data_dir::AppPaths,
+) -> std::result::Result<String, String> {
+    let ts = unix_now();
+    let instant = jiff::Timestamp::from_millisecond(ts.saturating_mul(1000)).unwrap_or_default();
+    let dt = instant.to_zoned_datetime(jiff::tz::TimeZone::UTC);
+    let utc_str = format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+        dt.year(),
+        dt.month(),
+        dt.day(),
+        dt.hour(),
+        dt.minute(),
+        dt.second(),
+    );
+
+    let mut report = String::new();
+    report.push_str("=== AloLite Diagnostic Report ===\n");
+    report.push_str(&format!("version: {}\n", env!("CARGO_PKG_VERSION")));
+    report.push_str(&format!(
+        "platform: {}/{}\n",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    ));
+    report.push_str(&format!("generated_utc: {utc_str}\n"));
+    report.push_str(&format!("dev_mode: {}\n", crate::logger::is_dev_mode()));
+    report.push_str(&format!(
+        "dropped_log_lines: {}\n\n",
+        crate::logger::dropped_log_lines()
+    ));
+
+    let log_file = paths.app_log_file();
+    let rotated_log = crate::common::data_dir::AppPaths::rotated_log_file(&log_file);
+    let crash_log = paths.crash_log_file();
+    let mut sections = 0usize;
+    for (path, max_bytes) in [
+        (&crash_log, 128 * 1024),
+        (&rotated_log, 256 * 1024),
+        (&log_file, 512 * 1024),
+    ] {
+        let label = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("diagnostic.log");
+        if let Some(body) = read_scrubbed_tail(path, max_bytes) {
+            sections += 1;
+            report.push_str(&format!("--- {label} ---\n"));
+            report.push_str(&body);
+            if !body.ends_with('\n') {
+                report.push('\n');
+            }
+            report.push('\n');
+        }
+    }
+    if sections == 0 {
+        report.push_str("(Chưa có nhật ký lỗi hoặc sự cố nào được ghi nhận)\n");
+    }
+
+    let dest = paths
+        .diagnostics_dir()
+        .join(format!("alolite-diagnostics-{ts}.log"));
+    crate::common::data_dir::ensure_parent_dir(&dest).map_err(|e| e.to_string())?;
+    crate::common::data_dir::write_private_atomic(&dest, report.as_bytes())
+        .map_err(|e| e.to_string())?;
+    Ok(dest.display().to_string())
 }
 
 fn zalo_history_candidates() -> Vec<PathBuf> {
