@@ -1013,6 +1013,13 @@ pub enum CoreCommand {
         is_group: bool,
         hide: bool,
     },
+    SetHiddenChatPin {
+        pin: String,
+    },
+    ResetHiddenChatPin,
+    VerifyHiddenChatPin {
+        pin: String,
+    },
     DeleteThread {
         thread_id: String,
         is_group: bool,

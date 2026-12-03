@@ -170,3 +170,15 @@ export function downloadFile(url: string, fileName: string, downloadDir: string)
 export function openExternalUrl(url: string): Promise<void> {
   return getIpcClient().openExternalUrl(url);
 }
+
+export function setHiddenChatPin(pin: string): Promise<void> {
+  return getIpcClient().setHiddenChatPin(pin);
+}
+
+export function resetHiddenChatPin(): Promise<void> {
+  return getIpcClient().resetHiddenChatPin();
+}
+
+export function verifyHiddenChatPin(pin: string): Promise<void> {
+  return getIpcClient().verifyHiddenChatPin(pin);
+}

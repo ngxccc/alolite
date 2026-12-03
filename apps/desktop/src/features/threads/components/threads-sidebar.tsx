@@ -35,6 +35,8 @@ import {
   lookupPhone,
   markThreadUnread,
   sendSeen,
+  setHiddenChatPin,
+  verifyHiddenChatPin,
 } from "@/shared/commands";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import {
@@ -80,7 +82,6 @@ export function ThreadsSidebar() {
   const muteThread = useSettingsStore((s) => s.muteThread);
   const hideThread = useSettingsStore((s) => s.hideThread);
   const unhideThread = useSettingsStore((s) => s.unhideThread);
-  const updateSettings = useSettingsStore((s) => s.updateSettings);
   const mediaCache = useMediaCacheStore((s) => s.mediaCache);
   const setPhoneLookupOpen = useUIStore((s) => s.setPhoneLookupOpen);
   const setActiveSection = useUIStore((s) => s.setActiveSection);
@@ -173,13 +174,13 @@ export function ThreadsSidebar() {
       setPinError("Mã PIN phải gồm đúng 4 chữ số.");
       return;
     }
-    if (settings && !settings.hidden_chat_pin) {
-      await updateSettings({
-        ...settings,
-        hidden_chat_pin: pin,
-        hidden_chat_pin_enabled: true,
-      });
-    } else if (settings?.hidden_chat_pin && pin !== settings.hidden_chat_pin) {
+    try {
+      if (settings && !settings.hidden_chat_pin_configured) {
+        await setHiddenChatPin(pin);
+      } else {
+        await verifyHiddenChatPin(pin);
+      }
+    } catch {
       setPinError("Mã PIN không đúng.");
       return;
     }
@@ -548,11 +549,13 @@ export function ThreadsSidebar() {
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle>
-              {settings?.hidden_chat_pin ? "Nhập mã PIN ẩn trò chuyện" : "Tạo mã PIN ẩn trò chuyện"}
+              {settings?.hidden_chat_pin_configured
+                ? "Nhập mã PIN ẩn trò chuyện"
+                : "Tạo mã PIN ẩn trò chuyện"}
             </DialogTitle>
             <DialogDescription>
-              {settings?.hidden_chat_pin
-                ? "Nhập mã PIN 4 chữ số để ẩn hội thoại này. Bạn có thể nhập lại mã PIN vào ô tìm kiếm để mở lại."
+              {settings?.hidden_chat_pin_configured
+                ? "Nhập mã PIN 4 chữ số để ẩn hội thoại này."
                 : "Thiết lập mã PIN 4 chữ số để bảo vệ các hội thoại đã ẩn."}
             </DialogDescription>
           </DialogHeader>
@@ -604,17 +607,9 @@ export function filterVisibleThreads(
 ): Thread[] {
   const hiddenSet = new Set(settings?.hidden_threads ?? []);
   const trimmedQuery = searchQuery.trim();
-  const pinMatches = Boolean(
-    settings?.hidden_chat_pin_enabled &&
-    settings.hidden_chat_pin &&
-    trimmedQuery === settings.hidden_chat_pin,
-  );
 
   return orderedThreads.filter((t) => {
     const isHidden = hiddenSet.has(t.id) || t.presentation.hidden;
-    if (pinMatches) {
-      return isHidden;
-    }
     if (isHidden) return false;
     if (threadFilter === "direct" && t.is_group) return false;
     if (threadFilter === "groups" && !t.is_group) return false;

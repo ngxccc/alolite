@@ -244,6 +244,17 @@ export const ipc = {
       type: "HideThread",
       payload: { thread_id: threadId, is_group: isGroup, hide },
     }),
+  setHiddenChatPin: (pin: string) =>
+    dispatchStrict({
+      type: "SetHiddenChatPin",
+      payload: { pin },
+    }),
+  resetHiddenChatPin: () => dispatchStrict({ type: "ResetHiddenChatPin" }),
+  verifyHiddenChatPin: (pin: string) =>
+    dispatchStrict({
+      type: "VerifyHiddenChatPin",
+      payload: { pin },
+    }),
   deleteThread: (threadId: string, isGroup: boolean, lastCliMsgId: string) =>
     dispatch({
       type: "DeleteThread",

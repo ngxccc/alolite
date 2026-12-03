@@ -26,6 +26,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { cn } from "cn";
 import { foldVnSearch, matchesVnQuery } from "@/shared/utils/text";
+import { verifyHiddenChatPin } from "@/shared/commands";
 import type { IncomingFriendRequest, Thread } from "@/shared/types/ipc.generated";
 import {
   useChatStore,
@@ -94,7 +95,7 @@ export function ContactsView() {
 
   const openThread = (threadId: string) => {
     const isHidden = settings?.hidden_threads.includes(threadId);
-    if (isHidden && settings?.hidden_chat_pin) {
+    if (isHidden && settings?.hidden_chat_pin_configured) {
       setPendingThreadId(threadId);
       setPinInput("");
       setPinError(null);
@@ -105,9 +106,11 @@ export function ContactsView() {
     selectThread(threadId);
   };
 
-  const handleConfirmPin = () => {
+  const handleConfirmPin = async () => {
     if (!pendingThreadId) return;
-    if (pinInput.trim() !== settings?.hidden_chat_pin) {
+    try {
+      await verifyHiddenChatPin(pinInput.trim());
+    } catch {
       setPinError("Mã PIN không đúng.");
       return;
     }
@@ -284,7 +287,7 @@ export function ContactsView() {
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
-                  handleConfirmPin();
+                  void handleConfirmPin();
                 }
               }}
               autoFocus
@@ -302,7 +305,7 @@ export function ContactsView() {
             >
               Hủy
             </Button>
-            <Button onClick={handleConfirmPin}>Xác nhận</Button>
+            <Button onClick={() => void handleConfirmPin()}>Xác nhận</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

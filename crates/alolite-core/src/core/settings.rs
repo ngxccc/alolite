@@ -29,7 +29,7 @@ pub struct AppSettings {
     pub quick_messages_enabled: bool,
     pub hidden_chat_pin_enabled: bool,
     #[serde(default)]
-    pub hidden_chat_pin: Option<String>,
+    pub hidden_chat_pin_configured: bool,
     pub split_priority_inbox: bool,
     pub excel_paste_mode: String,
     pub show_typing_indicator: bool,
@@ -93,7 +93,7 @@ impl Default for AppSettings {
             play_notification_sound: false,
             quick_messages_enabled: true,
             hidden_chat_pin_enabled: true,
-            hidden_chat_pin: None,
+            hidden_chat_pin_configured: false,
             split_priority_inbox: false,
             excel_paste_mode: "ask".into(),
             show_typing_indicator: true,

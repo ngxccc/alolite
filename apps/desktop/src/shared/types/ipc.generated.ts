@@ -38,7 +38,7 @@ export type AppSettings = {
 	play_notification_sound: boolean,
 	quick_messages_enabled: boolean,
 	hidden_chat_pin_enabled: boolean,
-	hidden_chat_pin: string | null,
+	hidden_chat_pin_configured: boolean,
 	split_priority_inbox: boolean,
 	excel_paste_mode: string,
 	show_typing_indicator: boolean,
@@ -263,6 +263,10 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	thread_id: string,
 	is_group: boolean,
 	hide: boolean,
+} } | { type: "SetHiddenChatPin"; payload: {
+	pin: string,
+} } | { type: "ResetHiddenChatPin" } | { type: "VerifyHiddenChatPin"; payload: {
+	pin: string,
 } } | { type: "DeleteThread"; payload: {
 	thread_id: string,
 	is_group: boolean,

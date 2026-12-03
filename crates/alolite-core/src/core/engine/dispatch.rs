@@ -5,6 +5,18 @@ use super::CoreEngine;
 use crate::core::ipc::{CoreCommand, CoreErrorDto};
 use crate::storage::MessageStore;
 
+fn hash_hidden_pin(pin: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(b"alolite:hidden-chat-pin:v1:");
+    hasher.update(pin.as_bytes());
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 impl CoreEngine {
     async fn require_authenticated(&self) -> Result<(), CoreErrorDto> {
         let has_creds = self.session.lock().await.has_live_credentials();
@@ -210,6 +222,40 @@ impl CoreEngine {
                 self.hide_thread(&thread_id, is_group, hide)
                     .await
                     .map_err(|e| CoreErrorDto::internal(e.to_string()))?;
+            }
+            CoreCommand::SetHiddenChatPin { pin } => {
+                self.require_authenticated().await?;
+                let trimmed = pin.trim();
+                if trimmed.len() != 4 || !trimmed.chars().all(|c| c.is_ascii_digit()) {
+                    return Err(CoreErrorDto::internal("Mã PIN phải gồm đúng 4 chữ số"));
+                }
+                let hash = hash_hidden_pin(trimmed);
+                let pin_path = self.paths.data_dir().join("hidden_pin.sha256");
+                std::fs::write(&pin_path, &hash)
+                    .map_err(|e| CoreErrorDto::internal(format!("Không thể lưu mã PIN: {e}")))?;
+                let s = self.session.lock().await.clone();
+                let _ = crate::messaging::threads::mutations::update_hidden_pin(&s, trimmed).await;
+                let mut next = self.settings();
+                next.hidden_chat_pin_configured = true;
+                next.hidden_chat_pin_enabled = true;
+                self.save_settings(next);
+            }
+            CoreCommand::ResetHiddenChatPin => {
+                self.require_authenticated().await?;
+                let pin_path = self.paths.data_dir().join("hidden_pin.sha256");
+                let _ = std::fs::remove_file(&pin_path);
+                let s = self.session.lock().await.clone();
+                let _ = crate::messaging::threads::mutations::reset_hidden_pin(&s).await;
+                let mut next = self.settings();
+                next.hidden_chat_pin_configured = false;
+                self.save_settings(next);
+            }
+            CoreCommand::VerifyHiddenChatPin { pin } => {
+                let pin_path = self.paths.data_dir().join("hidden_pin.sha256");
+                let stored = std::fs::read_to_string(&pin_path).unwrap_or_default();
+                if stored.is_empty() || stored.trim() != hash_hidden_pin(pin.trim()) {
+                    return Err(CoreErrorDto::internal("Mã PIN không đúng"));
+                }
             }
             CoreCommand::DeleteThread {
                 thread_id,

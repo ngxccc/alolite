@@ -269,7 +269,7 @@ function sampleSettings(overrides: Partial<AppSettings> = {}): AppSettings {
     play_notification_sound: true,
     quick_messages_enabled: true,
     hidden_chat_pin_enabled: false,
-    hidden_chat_pin: null,
+    hidden_chat_pin_configured: false,
     split_priority_inbox: false,
     excel_paste_mode: "image",
     show_typing_indicator: true,
