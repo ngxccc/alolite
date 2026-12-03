@@ -226,6 +226,29 @@ impl DeleteConversationAnchor {
     }
 }
 
+pub async fn update_hidden_pin(s: &Session, pin: &str) -> Result<ActionAck> {
+    require_login(s)?;
+    let params = json!({
+        "new_pin": pin,
+        "imei": s.imei,
+    });
+    let dec = s
+        .api_get(registry::conv::HIDDEN_UPDATE_PIN, Some(&params))
+        .await?;
+    Ok(ActionAck::from_wire(&dec))
+}
+
+pub async fn reset_hidden_pin(s: &Session) -> Result<ActionAck> {
+    require_login(s)?;
+    let params = json!({
+        "imei": s.imei,
+    });
+    let dec = s
+        .api_get(registry::conv::HIDDEN_RESET_PIN, Some(&params))
+        .await?;
+    Ok(ActionAck::from_wire(&dec))
+}
+
 pub async fn delete_conversation(
     s: &Session,
     thread_id: &str,

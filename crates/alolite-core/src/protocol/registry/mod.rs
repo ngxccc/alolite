@@ -370,6 +370,13 @@ pub mod conv {
         ApiDomain::Conversation,
         "/api/hiddenconvers/add-remove",
     );
+    pub const HIDDEN_UPDATE_PIN: CommandSpec = CommandSpec::new(
+        10050,
+        ApiDomain::Conversation,
+        "/api/hiddenconvers/update-pin",
+    );
+    pub const HIDDEN_RESET_PIN: CommandSpec =
+        CommandSpec::new(10051, ApiDomain::Conversation, "/api/hiddenconvers/reset");
     pub const PRELOAD_GET_LAST_MSGS: CommandSpec = CommandSpec::new(
         10053,
         ApiDomain::Conversation,
