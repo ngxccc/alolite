@@ -564,3 +564,84 @@ fn dump_exchange_writes_into_injected_app_paths_dump_dir() {
     assert!(dump_file.exists());
     drop(std::fs::remove_dir_all(&root));
 }
+
+#[test]
+fn login_info_redacts_secrets_in_debug_when_populated() {
+    let login = LoginInfo {
+        uin: "10001".into(),
+        zpw_enk: "super_secret_enk".into(),
+        zpw_sek: "super_secret_sek".into(),
+        display_name: "Test User".into(),
+        ..Default::default()
+    };
+    let dbg = format!("{login:?}");
+    assert!(!dbg.contains("super_secret_enk"));
+    assert!(!dbg.contains("super_secret_sek"));
+    assert!(dbg.contains("[REDACTED]"));
+}
+
+#[test]
+fn saved_session_redacts_secrets_in_debug_when_populated() {
+    let saved = SavedSession {
+        imei: "device-imei".into(),
+        computer_name: "host".into(),
+        secret_key_b64: Some("secret_b64".into()),
+        session_key: Some("secret_sess".into()),
+        zpw_sek: Some("secret_sek".into()),
+        login: None,
+        domains: Domains::default(),
+        expired_at: None,
+        companion_ik: Some("secret_ik".into()),
+        companion_priv: Some("secret_priv".into()),
+        companion_master_id: Some("secret_master".into()),
+        companion_link_id: None,
+        known_uids: Vec::new(),
+    };
+    let dbg = format!("{saved:?}");
+    for secret in [
+        "secret_b64",
+        "secret_sess",
+        "secret_sek",
+        "secret_ik",
+        "secret_priv",
+        "secret_master",
+    ] {
+        assert!(!dbg.contains(secret), "debug leaked {secret}");
+    }
+    assert!(dbg.contains("[REDACTED]"));
+}
+
+#[test]
+fn login_info_clears_secrets_when_zeroized() {
+    use zeroize::Zeroize;
+
+    let mut login = LoginInfo {
+        uin: "10001".into(),
+        zpw_enk: "super_secret_enk".into(),
+        zpw_sek: "super_secret_sek".into(),
+        ..Default::default()
+    };
+    login.zeroize();
+    assert!(login.zpw_enk.is_empty());
+    assert!(login.zpw_sek.is_empty());
+}
+
+#[test]
+fn session_zeroizes_credentials_when_logged_out() {
+    let mut s = Session::new(
+        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+    )
+    .unwrap();
+    s.secret_key = Some(vec![7u8; 32]);
+    s.session_key = Some("secret_session_key".into());
+    s.companion_priv = Some(vec![9u8; 32]);
+    s.stash_server_zpw_sek("stashed_sek".into());
+    s.logout();
+
+    assert!(s.secret_key.is_none());
+    assert!(s.session_key.is_none());
+    assert!(s.companion_priv.is_none());
+    assert!(s.take_server_zpw_sek().is_none());
+}

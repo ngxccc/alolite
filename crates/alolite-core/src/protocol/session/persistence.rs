@@ -4,22 +4,40 @@ use std::sync::{Arc, Mutex as StdMutex};
 use anyhow::Result;
 use reqwest::cookie::Jar;
 use serde::{Deserialize, Serialize};
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use super::domains::{default_lp_chat, default_lp_control, default_ws, Domains};
 use super::{build_http_client, Session, ZALO_UA};
 use crate::protocol::messaging::attachments::FileDoneRegistry;
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct LoginInfo {
+    #[zeroize(skip)]
     pub uin: String,
     /// `zpw_enk` — base64 AES-256 key for parameter encryption.
     pub zpw_enk: String,
     /// `zpw_sek` — session authentication cookie token.
     pub zpw_sek: String,
+    #[zeroize(skip)]
     pub display_name: String,
+    #[zeroize(skip)]
     pub send2me_id: String,
     #[serde(default)]
+    #[zeroize(skip)]
     pub avatar: String,
+}
+
+impl std::fmt::Debug for LoginInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginInfo")
+            .field("uin", &self.uin)
+            .field("zpw_enk", &"[REDACTED]")
+            .field("zpw_sek", &"[REDACTED]")
+            .field("display_name", &self.display_name)
+            .field("send2me_id", &self.send2me_id)
+            .field("avatar", &self.avatar)
+            .finish()
+    }
 }
 
 /// Retained across logouts so Zalo recognizes subsequent logins on the same computer (`re-notes/specs/auth-and-session.md` §2).
@@ -31,16 +49,20 @@ pub struct DeviceIdentity {
     pub known_uids: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct SavedSession {
+    #[zeroize(skip)]
     pub imei: String,
+    #[zeroize(skip)]
     pub computer_name: String,
     pub secret_key_b64: Option<String>,
     pub session_key: Option<String>,
     pub zpw_sek: Option<String>,
     pub login: Option<LoginInfo>,
+    #[zeroize(skip)]
     pub domains: Domains,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[zeroize(skip)]
     pub expired_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub companion_ik: Option<String>,
@@ -49,9 +71,46 @@ pub struct SavedSession {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub companion_master_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[zeroize(skip)]
     pub companion_link_id: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[zeroize(skip)]
     pub known_uids: Vec<String>,
+}
+
+impl std::fmt::Debug for SavedSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SavedSession")
+            .field("imei", &self.imei)
+            .field("computer_name", &self.computer_name)
+            .field(
+                "secret_key_b64",
+                &self.secret_key_b64.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field(
+                "session_key",
+                &self.session_key.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("zpw_sek", &self.zpw_sek.as_ref().map(|_| "[REDACTED]"))
+            .field("login", &self.login)
+            .field("domains", &self.domains)
+            .field("expired_at", &self.expired_at)
+            .field(
+                "companion_ik",
+                &self.companion_ik.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field(
+                "companion_priv",
+                &self.companion_priv.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field(
+                "companion_master_id",
+                &self.companion_master_id.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("companion_link_id", &self.companion_link_id)
+            .field("known_uids", &self.known_uids)
+            .finish()
+    }
 }
 
 pub fn detect_device_name() -> String {
@@ -155,15 +214,22 @@ impl Session {
     }
 
     fn reset_account_state_inner(&mut self, rebuild_http: bool) {
-        self.login = None;
-        self.zpw_sek = None;
-        self.secret_key = None;
-        self.session_key = None;
+        self.login.zeroize();
+        self.zpw_sek.zeroize();
+        self.secret_key.zeroize();
+        self.session_key.zeroize();
         self.expired_at = None;
-        self.companion_ik = None;
-        self.companion_priv = None;
-        self.companion_master_id = None;
+        self.companion_ik.zeroize();
+        self.companion_priv.zeroize();
+        self.companion_master_id.zeroize();
         self.companion_link_id = None;
+        {
+            let mut slot = self
+                .server_zpw_sek
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            slot.zeroize();
+        }
         self.server_zpw_sek = Arc::new(StdMutex::new(None));
         self.ws_outbound = Arc::new(StdMutex::new(None));
         self.file_done = FileDoneRegistry::default();

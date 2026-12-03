@@ -8,6 +8,7 @@ use crate::protocol::messaging::attachments::FileDoneRegistry;
 use anyhow::Result;
 use reqwest::cookie::Jar;
 use reqwest::Client;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 pub mod cookies;
 pub mod domains;
@@ -37,13 +38,19 @@ pub const ZPW_TYPE: &str = "23";
 pub const ZALO_UA: &str = "ZaloPC-linux-23v695";
 pub const CONFIG_DOMAIN: &str = "zaloapp.com";
 
-#[derive(Clone)]
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct Session {
+    #[zeroize(skip)]
     pub paths: AppPaths,
+    #[zeroize(skip)]
     pub http: Client,
+    #[zeroize(skip)]
     pub jar: Arc<Jar>,
+    #[zeroize(skip)]
     pub domains: Domains,
+    #[zeroize(skip)]
     pub imei: String,
+    #[zeroize(skip)]
     pub computer_name: String,
     pub secret_key: Option<Vec<u8>>,
     /// Same key as a string, for `maybe_decrypt`.
@@ -51,23 +58,32 @@ pub struct Session {
     pub zpw_sek: Option<String>,
     /// Most recent `zpw_sek` the server delivered through `Set-Cookie`, kept out of `Debug`
     /// formatting. Shared across clones so a response handler can hand it to the state owner.
+    #[zeroize(skip)]
     pub(crate) server_zpw_sek: Arc<StdMutex<Option<String>>>,
     pub login: Option<LoginInfo>,
+    #[zeroize(skip)]
     pub dump: bool,
     /// Skip URL redaction in dumps (needed to reproduce signature failures).
+    #[zeroize(skip)]
     pub dump_raw: bool,
     /// `Some(epoch)` once the server has refused these credentials (#21).
+    #[zeroize(skip)]
     pub expired_at: Option<i64>,
     /// 33-byte compressed companion identity public key when linked as a Trusted Companion Device.
     pub companion_ik: Option<Vec<u8>>,
     /// 32-byte companion identity private key when linked as a Trusted Companion Device.
     pub companion_priv: Option<Vec<u8>>,
     pub companion_master_id: Option<String>,
+    #[zeroize(skip)]
     pub companion_link_id: Option<u64>,
+    #[zeroize(skip)]
     pub qr_format_trust_device: bool,
     /// Previously authenticated UIDs on this device, sent as `logged_uids` during re-login.
+    #[zeroize(skip)]
     pub known_uids: Vec<String>,
+    #[zeroize(skip)]
     pub file_done: FileDoneRegistry,
+    #[zeroize(skip)]
     pub(crate) ws_outbound: Arc<StdMutex<Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>>>>,
 }
 
