@@ -182,11 +182,7 @@ impl Session {
             crate::logger::log_tag(
                 "http",
                 crate::logger::LogLevel::Debug,
-                &format!(
-                    "→ {} {}",
-                    m,
-                    self.logged_url(url)
-                ),
+                &format!("→ {} {}", m, self.logged_url(url)),
             );
             if let Some(b) = &body {
                 crate::logger::log_tag(
