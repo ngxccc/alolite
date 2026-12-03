@@ -1,5 +1,5 @@
 import { useState, type SyntheticEvent } from "react";
-import { AlertCircle, KeyRound, Loader2, QrCode, RefreshCw, Smartphone } from "lucide-react";
+import { AlertCircle, KeyRound, Loader2, QrCode, RefreshCw } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/shared/ui/alert";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { Badge } from "@/shared/ui/badge";
@@ -21,6 +21,12 @@ function formatAuthErrorMessage(error: string): { title: string; detail: string 
       title: "Không thể lấy mã QR",
       detail:
         "Máy chủ Zalo chưa phản hồi mã quét hợp lệ. Vui lòng bấm thử lại hoặc kiểm tra kết nối mạng.",
+    };
+  }
+  if (raw.includes("từ chối") || raw.includes("18010")) {
+    return {
+      title: "Đăng nhập đã bị từ chối",
+      detail: "Bạn đã hủy xác nhận trên điện thoại. Bấm thử lại để tạo mã QR mới.",
     };
   }
   if (raw.includes("hết hạn") || raw.includes("expired") || raw.includes("QrExpired")) {
@@ -61,10 +67,12 @@ export function LoginView() {
   const captchaToken = useAuthStore((s) => s.captchaToken);
   const captchaImg = useAuthStore((s) => s.captchaImg);
   const qrDataUrl = useAuthStore((s) => s.qrDataUrl);
+  const qrLoading = useAuthStore((s) => s.qrLoading);
   const qrScannedName = useAuthStore((s) => s.qrScannedName);
   const qrScannedAvatar = useAuthStore((s) => s.qrScannedAvatar);
   const savedAccounts = useAuthStore((s) => s.savedAccounts);
   const setLoginProgress = useAuthStore((s) => s.setLoginProgress);
+  const setQrLoading = useAuthStore((s) => s.setQrLoading);
   const appLogoDataUrl = useUIStore((s) => s.appLogoDataUrl);
   const setStatusMessage = useUIStore((s) => s.setStatusMessage);
 
@@ -72,11 +80,10 @@ export function LoginView() {
   const [phone, setPhone] = useState("");
   const [pass, setPass] = useState("");
   const [captchaCode, setCaptchaCode] = useState("");
-  const [qrRequested, setQrRequested] = useState(false);
 
   const startQr = () => {
     if (loginInProgress) return;
-    setQrRequested(true);
+    setQrLoading(true);
     void requestQr();
   };
 
@@ -158,11 +165,7 @@ export function LoginView() {
                         name={qrScannedName}
                         avatarUrl={qrScannedAvatar}
                         size={64}
-                        className="animate-pulse border-2 border-white shadow-md ring-4 ring-online/30"
                       />
-                      <span className="absolute right-0 bottom-0 flex h-4 w-4 items-center justify-center rounded-full bg-online text-white shadow-xs">
-                        <span className="h-2 w-2 rounded-full bg-white" />
-                      </span>
                     </div>
                     <div>
                       <div className="max-w-42.5 truncate text-xs font-bold text-slate-800">
@@ -185,7 +188,7 @@ export function LoginView() {
                     <Button
                       variant="default"
                       size="sm"
-                      className="mt-1 h-7 gap-1.5 rounded-md px-3 text-xs"
+                      className="mt-1 h-7 gap-1.5 rounded-md bg-slate-900 px-3 text-xs text-white hover:bg-slate-800"
                       onClick={startQr}
                     >
                       <RefreshCw className="h-3 w-3" /> Thử lại
@@ -197,10 +200,10 @@ export function LoginView() {
                     alt="Zalo QR"
                     className="h-full w-full object-contain select-none [image-rendering:pixelated]"
                   />
-                ) : qrRequested ? (
+                ) : qrLoading ? (
                   <div className="flex flex-col items-center justify-center gap-2.5 text-center">
-                    <div className="relative flex h-14 w-14 items-center justify-center rounded-xl border-2 border-dashed border-primary/40 bg-primary/10">
-                      <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                    <div className="relative flex h-14 w-14 items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-100">
+                      <Loader2 className="h-6 w-6 animate-spin text-slate-700" aria-hidden="true" />
                     </div>
                     <div className="text-xs font-medium text-slate-600">
                       Đang tạo mã QR bảo mật…
@@ -208,8 +211,8 @@ export function LoginView() {
                   </div>
                 ) : (
                   <div className="flex flex-col items-center justify-center gap-2.5 p-3 text-center">
-                    <div className="flex h-14 w-14 items-center justify-center rounded-xl border-2 border-dashed border-primary/40 bg-primary/10 text-primary">
-                      <QrCode className="h-6 w-6" />
+                    <div className="flex h-14 w-14 items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-100 text-slate-700">
+                      <QrCode className="h-6 w-6" aria-hidden="true" />
                     </div>
                     <div className="text-xs font-medium text-slate-600">
                       Bấm để tạo mã QR đăng nhập
@@ -217,7 +220,7 @@ export function LoginView() {
                     <Button
                       variant="default"
                       size="sm"
-                      className="mt-0.5 h-7 gap-1.5 rounded-md px-3 text-xs"
+                      className="mt-0.5 h-7 gap-1.5 rounded-md bg-slate-900 px-3 text-xs text-white hover:bg-slate-800"
                       onClick={startQr}
                     >
                       <QrCode className="h-3 w-3" /> Tạo mã QR
@@ -228,7 +231,6 @@ export function LoginView() {
 
               {qrScannedName ? (
                 <div className="flex items-center gap-1.5 text-center text-xs font-medium text-foreground">
-                  <Smartphone className="h-3.5 w-3.5 animate-bounce text-primary" />
                   <span>Hãy bấm &quot;Đăng nhập&quot; trên điện thoại của bạn</span>
                 </div>
               ) : !hasQrError ? (

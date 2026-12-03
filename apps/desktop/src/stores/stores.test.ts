@@ -58,6 +58,40 @@ describe("Domain Stores Architecture", () => {
     useAuthStore.getState().setLoggedOut();
   });
 
+  it("useAuthStore resets qrLoading cleanly across rejection reload, expiry, and tab switch", () => {
+    const auth = useAuthStore.getState();
+    auth.setLoggedOut();
+
+    auth.setQrLoading(true);
+    expect(useAuthStore.getState().qrLoading).toBe(true);
+    expect(useAuthStore.getState().loginError).toBe("");
+
+    auth.setQrReady("data:image/png;base64,qr1");
+    expect(useAuthStore.getState().qrLoading).toBe(false);
+    expect(useAuthStore.getState().qrDataUrl).toBe("data:image/png;base64,qr1");
+
+    auth.setQrScanned("Alice", "https://avatar.test/alice.jpg");
+    expect(useAuthStore.getState().qrScannedName).toBe("Alice");
+    expect(useAuthStore.getState().qrScannedAvatar).toBe("https://avatar.test/alice.jpg");
+
+    auth.setQrReady("data:image/png;base64,qr2");
+    expect(useAuthStore.getState().qrScannedName).toBeNull();
+    expect(useAuthStore.getState().qrScannedAvatar).toBeNull();
+    expect(useAuthStore.getState().qrDataUrl).toBe("data:image/png;base64,qr2");
+    expect(useAuthStore.getState().qrLoading).toBe(false);
+
+    auth.setQrExpired("Bạn đã từ chối đăng nhập");
+    expect(useAuthStore.getState().qrLoading).toBe(false);
+    expect(useAuthStore.getState().qrDataUrl).toBeNull();
+    expect(useAuthStore.getState().qrScannedName).toBeNull();
+    expect(useAuthStore.getState().qrScannedAvatar).toBeNull();
+    expect(useAuthStore.getState().loginError).toBe("Bạn đã từ chối đăng nhập");
+
+    auth.setLoginProgress(false, "");
+    expect(useAuthStore.getState().qrLoading).toBe(false);
+    expect(useAuthStore.getState().loginError).toBe("");
+  });
+
   it("useUIStore toggles modals and toast", () => {
     const ui = useUIStore.getState();
 

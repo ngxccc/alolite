@@ -11,6 +11,7 @@ export interface AuthState {
   displayName: string;
   avatar: string | null;
   qrDataUrl: string | null;
+  qrLoading: boolean;
   qrStatus: string;
   qrScannedName: string | null;
   qrScannedAvatar: string | null;
@@ -24,6 +25,7 @@ export interface AuthState {
   setLoggedIn: (profile: { uin: string; displayName: string; avatar?: string | null }) => void;
   setLoggedOut: () => void;
   setQrReady: (qrDataUrl: string | null) => void;
+  setQrLoading: (loading: boolean) => void;
   setQrScanned: (name?: string | null, avatar?: string | null) => void;
   setQrExpired: (message?: string) => void;
   setCaptcha: (token: string | null, img: string | null) => void;
@@ -44,6 +46,7 @@ export const useAuthStore = create<AuthState>()(
     displayName: "",
     avatar: null,
     qrDataUrl: null,
+    qrLoading: false,
     qrStatus: "Chờ quét mã QR...",
     qrScannedName: null,
     qrScannedAvatar: null,
@@ -71,6 +74,7 @@ export const useAuthStore = create<AuthState>()(
         state.captchaToken = null;
         state.captchaImg = null;
         state.qrDataUrl = null;
+        state.qrLoading = false;
         state.qrScannedName = null;
         state.qrScannedAvatar = null;
       }),
@@ -86,6 +90,7 @@ export const useAuthStore = create<AuthState>()(
         state.captchaToken = null;
         state.captchaImg = null;
         state.qrDataUrl = null;
+        state.qrLoading = false;
         state.qrScannedName = null;
         state.qrScannedAvatar = null;
         state.qrStatus = "Đang xin mã QR mới…";
@@ -94,6 +99,7 @@ export const useAuthStore = create<AuthState>()(
     setQrReady: (qrDataUrl) =>
       set((state) => {
         state.qrDataUrl = qrDataUrl;
+        state.qrLoading = false;
         state.qrStatus = "Mở Zalo trên điện thoại và quét mã QR để đăng nhập";
         state.qrScannedName = null;
         state.qrScannedAvatar = null;
@@ -101,8 +107,20 @@ export const useAuthStore = create<AuthState>()(
         state.loginError = "";
       }),
 
+    setQrLoading: (loading) =>
+      set((state) => {
+        state.qrLoading = loading;
+        if (loading) {
+          state.loginError = "";
+          state.qrDataUrl = null;
+          state.qrScannedName = null;
+          state.qrScannedAvatar = null;
+        }
+      }),
+
     setQrScanned: (name, avatar) =>
       set((state) => {
+        state.qrLoading = false;
         state.qrScannedName = name ?? null;
         state.qrScannedAvatar = avatar ?? null;
         state.qrStatus = name
@@ -115,8 +133,10 @@ export const useAuthStore = create<AuthState>()(
         const msg = message ?? "Mã QR đã hết hạn. Vui lòng thử lại.";
         state.qrStatus = msg;
         state.loginError = msg;
+        state.qrLoading = false;
         state.qrDataUrl = null;
         state.qrScannedName = null;
+        state.qrScannedAvatar = null;
       }),
 
     setCaptcha: (token, img) =>
@@ -131,6 +151,7 @@ export const useAuthStore = create<AuthState>()(
       set((state) => {
         state.loginInProgress = inProgress;
         state.loginError = error;
+        state.qrLoading = false;
       }),
 
     setSavedAccounts: (accounts) =>
