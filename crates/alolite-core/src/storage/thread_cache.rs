@@ -223,10 +223,16 @@ fn save_threads_cache_unlocked(paths: &AppPaths, active_uin: &str, threads: &[Th
         })
         .collect();
     if let Ok(text) = serde_json::to_string(&slim) {
-        let _ = std::fs::write(paths.threads_cache_file(), &text);
         if !active_uin.is_empty() {
-            let _ = std::fs::create_dir_all(paths.accounts_dir());
-            let _ = std::fs::write(paths.account_threads_cache_file(active_uin), text);
+            let dest = paths.account_threads_cache_file(active_uin);
+            if crate::common::data_dir::ensure_parent_dir(&dest).is_ok() {
+                let _ = crate::common::data_dir::write_private_atomic(&dest, text.as_bytes());
+            }
+        } else {
+            let dest = paths.threads_cache_file();
+            if crate::common::data_dir::ensure_parent_dir(&dest).is_ok() {
+                let _ = crate::common::data_dir::write_private_atomic(&dest, text.as_bytes());
+            }
         }
     }
 }
@@ -353,5 +359,22 @@ mod tests {
         merge_thread_updates_in_memory(&mut threads, &stale_update);
 
         assert_eq!(threads[0].name, "Alice");
+    }
+
+    #[test]
+    fn save_threads_cache_with_active_uin_does_not_write_global_threads_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path());
+        save_threads_cache(
+            &paths,
+            "111",
+            &[Thread {
+                id: "t-111".into(),
+                name: "Account 111".into(),
+                ..Default::default()
+            }],
+        );
+        assert!(paths.account_threads_cache_file("111").exists());
+        assert!(!paths.threads_cache_file().exists());
     }
 }

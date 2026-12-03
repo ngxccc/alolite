@@ -114,20 +114,22 @@ pub fn save_current_account_snapshot(paths: &AppPaths, uin: &str) -> Result<()> 
         return Ok(());
     }
     let uin = validate_account_id(uin)?;
-    let dir = accounts_dir(paths);
-    std::fs::create_dir_all(&dir)?;
     let session_file = paths.session_file();
-    if session_file.exists() {
-        let _ = std::fs::copy(&session_file, paths.account_session_file(uin));
+    let Ok(raw) = std::fs::read(&session_file) else {
+        return Ok(());
+    };
+    let Ok(persisted) = serde_json::from_slice::<PersistedSessionWireData>(&raw) else {
+        return Ok(());
+    };
+    let Some(login) = persisted.login else {
+        return Ok(());
+    };
+    if login.uin() != uin {
+        return Ok(());
     }
-    let threads_cache = paths.threads_cache_file();
-    if threads_cache.exists() {
-        let _ = std::fs::copy(&threads_cache, paths.account_threads_cache_file(uin));
-    }
-    let legacy_db = paths.legacy_history_db();
-    if legacy_db.exists() {
-        let _ = std::fs::copy(&legacy_db, paths.account_history_db(uin));
-    }
+    let dest = paths.account_session_file(uin);
+    crate::common::data_dir::ensure_parent_dir(&dest)?;
+    crate::common::data_dir::write_private_atomic(&dest, &raw)?;
     Ok(())
 }
 
@@ -139,28 +141,17 @@ pub fn switch_to_account(paths: &AppPaths, current_uin: &str, target_uin: &str) 
     if !target_session.exists() {
         anyhow::bail!("Không tìm thấy dữ liệu phiên của tài khoản {target_uin}");
     }
-    if !current_uin.is_empty() {
+    if !current_uin.is_empty() && current_uin != target_uin {
         validate_account_id(current_uin)?;
+        // Best-effort snapshot of the outgoing account; target switch proceeds even if live session was removed.
         let _ = save_current_account_snapshot(paths, current_uin);
     }
+    let target_bytes = std::fs::read(&target_session)?;
     let session_file = paths.session_file();
-    let threads_cache = paths.threads_cache_file();
-    let legacy_db = paths.legacy_history_db();
-    let _ = std::fs::remove_file(&session_file);
-    let _ = std::fs::remove_file(&threads_cache);
-    let _ = std::fs::remove_file(&legacy_db);
-
-    std::fs::copy(&target_session, &session_file)?;
-
-    let target_threads = paths.account_threads_cache_file(target_uin);
-    if target_threads.exists() {
-        let _ = std::fs::copy(&target_threads, &threads_cache);
-    }
-
-    let target_db = paths.account_history_db(target_uin);
-    if target_db.exists() {
-        let _ = std::fs::copy(&target_db, &legacy_db);
-    }
+    crate::common::data_dir::ensure_parent_dir(&session_file)?;
+    crate::common::data_dir::write_private_atomic(&session_file, &target_bytes)?;
+    // Best-effort cleanup of legacy shared cache so stale threads never surface on empty UIN.
+    let _ = std::fs::remove_file(paths.threads_cache_file());
     Ok(())
 }
 
@@ -168,7 +159,14 @@ pub fn delete_saved_account(paths: &AppPaths, uin: &str) -> Result<()> {
     let uin = validate_account_id(uin)?;
     let _ = std::fs::remove_file(paths.account_session_file(uin));
     let _ = std::fs::remove_file(paths.account_threads_cache_file(uin));
-    let _ = std::fs::remove_file(paths.account_history_db(uin));
+    let db_path = paths.account_history_db(uin);
+    let mut wal = db_path.as_os_str().to_os_string();
+    wal.push("-wal");
+    let mut shm = db_path.as_os_str().to_os_string();
+    shm.push("-shm");
+    let _ = std::fs::remove_file(&db_path);
+    let _ = std::fs::remove_file(wal);
+    let _ = std::fs::remove_file(shm);
     Ok(())
 }
 
@@ -210,5 +208,75 @@ mod tests {
         }
 
         assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep-me");
+    }
+
+    #[test]
+    fn save_current_account_snapshot_ignores_legacy_globals_and_mismatched_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path());
+        std::fs::create_dir_all(paths.accounts_dir()).unwrap();
+
+        std::fs::write(
+            paths.session_file(),
+            r#"{"login":{"uin":"111","display_name":"Acc A"}}"#,
+        )
+        .unwrap();
+        std::fs::write(paths.threads_cache_file(), r#"[{"id":"t_a","name":"A"}]"#).unwrap();
+        std::fs::write(paths.legacy_history_db(), b"legacy-a-db").unwrap();
+
+        // Mismatched UIN must not overwrite accounts/222.json with Acc A's session.json.
+        save_current_account_snapshot(&paths, "222").unwrap();
+        assert!(!paths.account_session_file("222").exists());
+        assert!(!paths.account_threads_cache_file("222").exists());
+        assert!(!paths.account_history_db("222").exists());
+
+        // Matching UIN saves only the session snapshot and never copies legacy global files.
+        save_current_account_snapshot(&paths, "111").unwrap();
+        assert!(paths.account_session_file("111").exists());
+        assert!(!paths.account_threads_cache_file("111").exists());
+        assert!(!paths.account_history_db("111").exists());
+    }
+
+    #[test]
+    fn switch_to_account_isolates_per_account_db_and_cache_without_creating_legacy_globals() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path());
+        std::fs::create_dir_all(paths.accounts_dir()).unwrap();
+
+        let sess_a = r#"{"login":{"uin":"111","display_name":"Acc A"}}"#;
+        let sess_b = r#"{"login":{"uin":"222","display_name":"Acc B"}}"#;
+        std::fs::write(paths.session_file(), sess_a).unwrap();
+        std::fs::write(paths.account_session_file("111"), sess_a).unwrap();
+        std::fs::write(paths.account_session_file("222"), sess_b).unwrap();
+        std::fs::write(paths.account_threads_cache_file("111"), b"threads-a").unwrap();
+        std::fs::write(paths.account_threads_cache_file("222"), b"threads-b").unwrap();
+        std::fs::write(paths.account_history_db("111"), b"db-a").unwrap();
+        std::fs::write(paths.account_history_db("222"), b"db-b").unwrap();
+        std::fs::write(paths.threads_cache_file(), b"stale-global-threads").unwrap();
+
+        switch_to_account(&paths, "111", "222").unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(paths.session_file()).unwrap(),
+            sess_b
+        );
+        assert!(!paths.threads_cache_file().exists());
+        assert!(!paths.legacy_history_db().exists());
+        assert_eq!(
+            std::fs::read(paths.account_threads_cache_file("111")).unwrap(),
+            b"threads-a"
+        );
+        assert_eq!(
+            std::fs::read(paths.account_threads_cache_file("222")).unwrap(),
+            b"threads-b"
+        );
+        assert_eq!(
+            std::fs::read(paths.account_history_db("111")).unwrap(),
+            b"db-a"
+        );
+        assert_eq!(
+            std::fs::read(paths.account_history_db("222")).unwrap(),
+            b"db-b"
+        );
     }
 }
