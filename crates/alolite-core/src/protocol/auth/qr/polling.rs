@@ -257,6 +257,67 @@ where
     }
 }
 
+pub const QR_CONFIRM_REJECTED_CODE: i64 = 18010;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QrConfirmError {
+    Rejected(String),
+}
+
+impl std::fmt::Display for QrConfirmError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Rejected(msg) => {
+                if msg.is_empty() {
+                    f.write_str("Bạn đã từ chối đăng nhập")
+                } else {
+                    f.write_str(msg)
+                }
+            }
+        }
+    }
+}
+
+impl std::error::Error for QrConfirmError {}
+
+pub(crate) fn parse_confirm_poll_response(
+    v: &mut Value,
+    cookie_sek: Option<&str>,
+) -> Result<Option<QrConfirmResult>> {
+    let env = ErrorEnvelopeWireData::parse(v);
+    let code = env.code_opt();
+    if code == Some(0) {
+        if let Some(sek) = cookie_sek {
+            if let Some(d) = v.get_mut("data").and_then(Value::as_object_mut) {
+                d.insert("zpw_sek".into(), Value::String(sek.to_string()));
+            }
+        }
+        // Absent or empty zpw_sek means scanned, not yet confirmed on the phone.
+        if let Some(sek) = extract_zpw_sek(v) {
+            if !sek.is_empty() && sek != "EXPIRED" {
+                return Ok(Some(QrConfirmResult::new(sek, v.clone())));
+            }
+        }
+        if v.get("data")
+            .and_then(|d| d.get("chatUid").or_else(|| d.get("uid")))
+            .and_then(Value::as_str)
+            .is_some_and(|u| !u.is_empty())
+        {
+            return Ok(Some(QrConfirmResult::new(String::new(), v.clone())));
+        }
+        Ok(None)
+    } else if code == Some(QR_CONFIRM_REJECTED_CODE) {
+        Err(QrConfirmError::Rejected(env.message().to_string()).into())
+    } else if code == Some(18012) || code == Some(18011) || code == Some(18013) {
+        // 18012 / 18011 / 18013: phone scanned, waiting for user to tap Confirm
+        Ok(None)
+    } else if let Some(err_code) = code {
+        bail!("pc-status: server error {err_code}: {}", env.message());
+    } else {
+        Ok(None)
+    }
+}
+
 pub async fn confirm(s: &Session, q: &QrLogin) -> Result<QrConfirmResult> {
     if q.chk_wait_cfirm.is_empty() {
         bail!("reqqr: không có chk_wait_cfirm");
@@ -298,39 +359,10 @@ pub async fn confirm(s: &Session, q: &QrLogin) -> Result<QrConfirmResult> {
                 crate::session::truncate(&text, 200)
             )
         })?;
-        let env = ErrorEnvelopeWireData::parse(&v);
-        let code = env.code_opt();
-        if code == Some(0) {
-            if let Some(ref sek) = cookie_sek {
-                if let Some(d) = v.get_mut("data").and_then(Value::as_object_mut) {
-                    d.insert("zpw_sek".into(), Value::String(sek.clone()));
-                }
-            }
-            // Absent or empty zpw_sek means scanned, not yet confirmed on the phone.
-            if let Some(sek) = extract_zpw_sek(&v) {
-                if !sek.is_empty() && sek != "EXPIRED" {
-                    return Ok(QrConfirmResult::new(sek, v));
-                }
-            }
-            if v.get("data")
-                .and_then(|d| d.get("chatUid").or_else(|| d.get("uid")))
-                .and_then(Value::as_str)
-                .is_some_and(|u| !u.is_empty())
-            {
-                return Ok(QrConfirmResult::new(String::new(), v));
-            }
-            tokio::time::sleep(Duration::from_millis(800)).await;
-            continue;
-        } else if code == Some(18012) || code == Some(18011) || code == Some(18013) {
-            // 18012 / 18011 / 18013: phone scanned, waiting for user to tap Confirm
-            tokio::time::sleep(Duration::from_millis(800)).await;
-            continue;
-        } else if let Some(err_code) = code {
-            bail!("pc-status: server error {err_code}: {}", env.message());
-        } else {
-            tokio::time::sleep(Duration::from_millis(800)).await;
-            continue;
+        if let Some(res) = parse_confirm_poll_response(&mut v, cookie_sek.as_deref())? {
+            return Ok(res);
         }
+        tokio::time::sleep(Duration::from_millis(800)).await;
     }
 }
 

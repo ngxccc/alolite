@@ -145,85 +145,111 @@ impl CoreEngine {
             }
             engine.emit(CoreEvent::StatusUpdate("Đang xin mã QR mới…".into()));
 
-            let s_snap = engine.session.lock().await.clone();
-            match qr::request_qr(&s_snap, "vi").await {
-                Ok(mut q) => {
-                    let Ok((w, h, pixels)) = q.rgba() else {
-                        engine.emit(CoreEvent::LoginFailed(
-                            "Máy chủ Zalo không trả về dữ liệu mã QR".into(),
-                        ));
-                        return;
-                    };
-                    engine.emit(CoreEvent::QrReady {
-                        qr_login: q.clone(),
-                        qr_image: CoreImageData {
-                            width: w,
-                            height: h,
-                            rgba: pixels,
-                        },
-                    });
+            const MAX_QR_REJECT_RELOADS: u32 = 5;
+            let mut reject_reloads = 0u32;
 
-                    let scan_res = qr::wait_for_scan_with(&s_snap, &mut q, |next_q| {
-                        if let Ok((w, h, pixels)) = next_q.rgba() {
-                            engine.emit(CoreEvent::QrReady {
-                                qr_login: next_q.clone(),
-                                qr_image: CoreImageData {
-                                    width: w,
-                                    height: h,
-                                    rgba: pixels,
-                                },
-                            });
-                        }
-                    })
-                    .await;
-                    let Ok(scanned) = scan_res else {
-                        if let Err(e) = scan_res {
-                            engine.emit(CoreEvent::QrExpired(format!("Mã QR đã hết hạn ({e})")));
-                        }
-                        return;
-                    };
-                    let scanned_avatar_url = scanned.avatar.clone();
-                    let scanned_avatar_display = match scanned_avatar_url.as_deref() {
-                        Some(u) => fetch_avatar_data_url(&s_snap, u)
-                            .await
-                            .or_else(|| Some(u.to_string())),
-                        None => None,
-                    };
-                    engine.emit(CoreEvent::QrScanned {
-                        name: scanned.display_name,
-                        avatar: scanned_avatar_display,
-                    });
+            loop {
+                let s_snap = engine.session.lock().await.clone();
+                match qr::request_qr(&s_snap, "vi").await {
+                    Ok(mut q) => {
+                        let Ok((w, h, pixels)) = q.rgba() else {
+                            engine.emit(CoreEvent::LoginFailed(
+                                "Máy chủ Zalo không trả về dữ liệu mã QR".into(),
+                            ));
+                            break;
+                        };
+                        engine.emit(CoreEvent::QrReady {
+                            qr_login: q.clone(),
+                            qr_image: CoreImageData {
+                                width: w,
+                                height: h,
+                                rgba: pixels,
+                            },
+                        });
 
-                    match qr::confirm(&s_snap, &q).await {
-                        Ok(confirmed) => {
-                            let mut s = engine.session.lock().await;
-                            confirmed.apply_to_session(&mut s, &q);
-                            let _ = s.save_to_file(engine.paths.session_file());
-                            let _ = login::fetch_and_apply_login_info(&mut s).await;
-                            let _ = s.sync_profile_me().await;
-                            if let (Some(li), Some(url)) =
-                                (&mut s.login, scanned_avatar_url.as_deref())
-                            {
-                                if li.avatar.is_empty() && url.starts_with("https://") {
-                                    li.avatar = url.to_string();
-                                }
+                        let scan_res = qr::wait_for_scan_with(&s_snap, &mut q, |next_q| {
+                            if let Ok((w, h, pixels)) = next_q.rgba() {
+                                engine.emit(CoreEvent::QrReady {
+                                    qr_login: next_q.clone(),
+                                    qr_image: CoreImageData {
+                                        width: w,
+                                        height: h,
+                                        rgba: pixels,
+                                    },
+                                });
                             }
-                            let _ = s.save_to_file(engine.paths.session_file());
-                            let _ = s.save_device_identity(engine.paths.device_file());
-                            let s_clone = s.clone();
-                            drop(s);
+                        })
+                        .await;
+                        let Ok(scanned) = scan_res else {
+                            if let Err(e) = scan_res {
+                                engine
+                                    .emit(CoreEvent::QrExpired(format!("Mã QR đã hết hạn ({e})")));
+                            }
+                            break;
+                        };
+                        let scanned_avatar_url = scanned.avatar.clone();
+                        let scanned_avatar_display = match scanned_avatar_url.as_deref() {
+                            Some(u) => fetch_avatar_data_url(&s_snap, u)
+                                .await
+                                .or_else(|| Some(u.to_string())),
+                            None => None,
+                        };
+                        engine.emit(CoreEvent::QrScanned {
+                            name: scanned.display_name,
+                            avatar: scanned_avatar_display,
+                        });
 
-                            engine.finish_authenticated_bootstrap(s_clone).await;
-                        }
-                        Err(e) => {
-                            engine.emit(CoreEvent::QrExpired(format!(
-                                "Xác nhận trên điện thoại thất bại: {e}"
-                            )));
+                        match qr::confirm(&s_snap, &q).await {
+                            Ok(confirmed) => {
+                                let mut s = engine.session.lock().await;
+                                confirmed.apply_to_session(&mut s, &q);
+                                let _ = s.save_to_file(engine.paths.session_file());
+                                let _ = login::fetch_and_apply_login_info(&mut s).await;
+                                let _ = s.sync_profile_me().await;
+                                if let (Some(li), Some(url)) =
+                                    (&mut s.login, scanned_avatar_url.as_deref())
+                                {
+                                    if li.avatar.is_empty() && url.starts_with("https://") {
+                                        li.avatar = url.to_string();
+                                    }
+                                }
+                                let _ = s.save_to_file(engine.paths.session_file());
+                                let _ = s.save_device_identity(engine.paths.device_file());
+                                let s_clone = s.clone();
+                                drop(s);
+
+                                engine.finish_authenticated_bootstrap(s_clone).await;
+                                break;
+                            }
+                            Err(e) => {
+                                if let Some(qr::QrConfirmError::Rejected(msg)) =
+                                    e.downcast_ref::<qr::QrConfirmError>()
+                                {
+                                    if reject_reloads < MAX_QR_REJECT_RELOADS {
+                                        reject_reloads += 1;
+                                        engine.emit(CoreEvent::StatusUpdate(
+                                            "Bạn đã từ chối đăng nhập — đang tạo mã QR mới…".into(),
+                                        ));
+                                        continue;
+                                    }
+                                    engine.emit(CoreEvent::QrExpired(if msg.is_empty() {
+                                        "Bạn đã từ chối đăng nhập".into()
+                                    } else {
+                                        msg.clone()
+                                    }));
+                                } else {
+                                    engine.emit(CoreEvent::QrExpired(format!(
+                                        "Xác nhận trên điện thoại thất bại: {e}"
+                                    )));
+                                }
+                                break;
+                            }
                         }
                     }
-                }
-                Err(e) => {
-                    engine.emit(CoreEvent::LoginFailed(e.to_string()));
+                    Err(e) => {
+                        engine.emit(CoreEvent::LoginFailed(e.to_string()));
+                        break;
+                    }
                 }
             }
         });

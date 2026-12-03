@@ -252,3 +252,45 @@ fn qr_scanned_user_wire_data_normalizes_avatar_variants() {
         Some("data:image/png;base64,iVBORw0KGgo=")
     );
 }
+
+#[test]
+fn confirm_poll_returns_rejected_error_on_code_18010() {
+    use super::polling::{parse_confirm_poll_response, QrConfirmError};
+
+    let mut payload = json!({
+        "error_message": "Bạn đã từ chối đăng nhập",
+        "data": null,
+        "error_code": 18010
+    });
+    let err = parse_confirm_poll_response(&mut payload, None).unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<QrConfirmError>(),
+        Some(&QrConfirmError::Rejected(
+            "Bạn đã từ chối đăng nhập".to_string()
+        ))
+    );
+}
+
+#[test]
+fn confirm_poll_waits_on_18012_and_completes_on_0_with_sek() {
+    use super::polling::parse_confirm_poll_response;
+
+    let mut pending = json!({
+        "error_message": "",
+        "data": null,
+        "error_code": 18012
+    });
+    assert!(parse_confirm_poll_response(&mut pending, None)
+        .unwrap()
+        .is_none());
+
+    let mut confirmed = json!({
+        "error_message": "",
+        "data": { "uid": "123456" },
+        "error_code": 0
+    });
+    let res = parse_confirm_poll_response(&mut confirmed, Some("sek-cookie-token"))
+        .unwrap()
+        .expect("expected confirm result");
+    assert_eq!(res.zpw_sek, "sek-cookie-token");
+}
