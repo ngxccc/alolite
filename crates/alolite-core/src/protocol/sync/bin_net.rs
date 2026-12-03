@@ -313,6 +313,41 @@ pub fn build_synced_message_content(
             }
         }
 
+        if !bn.mentions.is_empty() {
+            let mentions: Vec<serde_json::Value> = bn
+                .mentions
+                .iter()
+                .filter_map(|m| {
+                    let pos = m.pos?;
+                    let len = m.len?;
+                    if pos < 0 || len <= 0 {
+                        return None;
+                    }
+                    let mut obj = serde_json::Map::new();
+                    if let Some(uid) = m.uid {
+                        let uid_str = if uid == -1 {
+                            "-1".to_string()
+                        } else {
+                            fid_map
+                                .get(&uid)
+                                .cloned()
+                                .unwrap_or_else(|| uid.to_string())
+                        };
+                        obj.insert("uid".into(), json!(uid_str));
+                    }
+                    obj.insert("pos".into(), json!(pos));
+                    obj.insert("len".into(), json!(len));
+                    if let Some(mention_type) = m.mention_type {
+                        obj.insert("type".into(), json!(mention_type));
+                    }
+                    Some(serde_json::Value::Object(obj))
+                })
+                .collect();
+            if !mentions.is_empty() {
+                meta.insert("mentions".into(), serde_json::Value::Array(mentions));
+            }
+        }
+
         if let Some(att) = bn.attachs.first() {
             if let Some(action) = att.action.as_deref() {
                 if action == "recommened.calltime" && text.is_empty() {

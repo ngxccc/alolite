@@ -369,6 +369,71 @@ mod tests {
     }
 
     #[test]
+    fn persist_and_hydrate_roundtrips_mentions_from_wire_ref_and_mention_info() {
+        use crate::protocol::messaging::{ChatMessage, Thread, WireMessageRef};
+        let mut store = MessageStore::open(":memory:").unwrap();
+
+        let mut live_wire = WireMessageRef::default();
+        live_wire.fields.insert(
+            "mentions".into(),
+            serde_json::json!([{ "uid": "user-1", "pos": 0, "len": 18, "type": 0 }]),
+        );
+
+        let mut string_wire = WireMessageRef::default();
+        string_wire.fields.insert(
+            "mentionInfo".into(),
+            serde_json::json!(r#"[{"uid":"-1","pos":0,"len":4,"type":1}]"#),
+        );
+
+        let t = Thread {
+            id: "group_42".into(),
+            name: "Group Mentions".into(),
+            is_group: true,
+            messages: vec![
+                ChatMessage {
+                    id: "srv_m1".into(),
+                    sender: "Duy Lam".into(),
+                    text: "@Nguyễn Quốc Đương nộp báo cáo".into(),
+                    time: "10:51".into(),
+                    is_outgoing: false,
+                    ts: 1_731_215_400_000,
+                    wire_ref: live_wire,
+                    ..Default::default()
+                },
+                ChatMessage {
+                    id: "srv_m2".into(),
+                    sender: "Tôi".into(),
+                    text: "@all vào họp".into(),
+                    time: "10:52".into(),
+                    is_outgoing: true,
+                    ts: 1_731_215_460_000,
+                    wire_ref: string_wire,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        persist_threads(&mut store, std::slice::from_ref(&t)).unwrap();
+        let mut loaded = vec![Thread {
+            id: "group_42".into(),
+            name: "Group Mentions".into(),
+            is_group: true,
+            ..Default::default()
+        }];
+        store.hydrate_threads(&mut loaded, 10).unwrap();
+        assert_eq!(loaded[0].messages.len(), 2);
+        assert_eq!(
+            loaded[0].messages[0].wire_ref.fields.get("mentions"),
+            Some(&serde_json::json!([{ "uid": "user-1", "pos": 0, "len": 18, "type": 0 }]))
+        );
+        assert_eq!(
+            loaded[0].messages[1].wire_ref.fields.get("mentions"),
+            Some(&serde_json::json!([{ "uid": "-1", "pos": 0, "len": 4, "type": 1 }]))
+        );
+    }
+
+    #[test]
     fn delete_thread_and_search_messages_work() {
         let mut store = MessageStore::open(":memory:").unwrap();
         let t = StoredThread {

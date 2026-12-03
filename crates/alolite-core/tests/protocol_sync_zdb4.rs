@@ -107,6 +107,14 @@ fn parse_bin_net_tlv_and_hydrate_roundtrips_photo_sticker_and_quote() {
         hydrated.reply_to_text.as_deref(),
         Some("Tin nhắn gốc được trả lời")
     );
+    assert_eq!(
+        hydrated.wire_ref.fields.get("mentions"),
+        Some(&serde_json::json!([{
+            "uid": "noised_friend_777",
+            "pos": 0,
+            "len": 5
+        }]))
+    );
 
     let mut sticker_att = Vec::new();
     push_tlv_le(&mut sticker_att, 0x29, &10420_i32.to_le_bytes());

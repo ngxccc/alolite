@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 
-use crate::protocol::messaging::model::{CallOutcome, MessageKind};
+use crate::protocol::messaging::model::{CallOutcome, MessageKind, WireMessageRef};
 use crate::protocol::messaging::polling::PollState;
 use crate::protocol::messaging::threads::{
     deduplicate_threads, is_generic_thread_name, ChatMessage, Thread,
@@ -58,6 +58,10 @@ pub struct CachedMessageWireData {
     pub call_outcome: Option<serde_json::Value>,
     #[serde(rename = "call_duration_secs")]
     pub call_duration_secs: Option<serde_json::Value>,
+    #[serde(rename = "mentions")]
+    pub mentions: Option<serde_json::Value>,
+    #[serde(rename = "mentionsList")]
+    pub mentions_list: Option<serde_json::Value>,
 }
 
 impl CachedMessageWireData {
@@ -140,6 +144,13 @@ impl CachedMessageWireData {
 
     pub fn call_duration_secs(&self) -> Option<u64> {
         opt_u64(self.call_duration_secs.as_ref())
+    }
+
+    pub fn mentions(&self) -> Option<serde_json::Value> {
+        [self.mentions.as_ref(), self.mentions_list.as_ref()]
+            .into_iter()
+            .flatten()
+            .find_map(super::models::parse_non_empty_mention_array)
     }
 }
 
@@ -524,6 +535,7 @@ impl MessageStore {
                 let mut call_outcome = None;
                 let mut call_duration_secs = None;
                 let mut client_message_id = String::new();
+                let mut wire_ref = WireMessageRef::default();
                 if !sm.raw_json.is_empty() {
                     if let Ok(val) = serde_json::from_str::<serde_json::Value>(&sm.raw_json) {
                         let cached = CachedMessageWireData::from_value(&val);
@@ -552,6 +564,9 @@ impl MessageStore {
                         call_duration_secs = cached.call_duration_secs();
                         if let Some(cid) = cached.client_message_id() {
                             client_message_id = cid;
+                        }
+                        if let Some(mentions) = cached.mentions() {
+                            wire_ref.fields.insert("mentions".into(), mentions);
                         }
                     }
                 }
@@ -595,6 +610,7 @@ impl MessageStore {
                     call_duration_secs,
 
                     client_message_id,
+                    wire_ref,
                     ..Default::default()
                 };
                 if let Some(existing) = t.messages.iter_mut().find(|existing| {
@@ -649,6 +665,13 @@ impl MessageStore {
                     }
                     if existing.call_duration_secs.is_none() && cm.call_duration_secs.is_some() {
                         existing.call_duration_secs = cm.call_duration_secs;
+                    }
+                    if let Some(mentions) = cm.wire_ref.fields.get("mentions") {
+                        existing
+                            .wire_ref
+                            .fields
+                            .entry("mentions".into())
+                            .or_insert_with(|| mentions.clone());
                     }
                     existing.is_pinned = existing.is_pinned || cm.is_pinned;
                     existing.is_starred = existing.is_starred || cm.is_starred;

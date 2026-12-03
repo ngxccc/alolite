@@ -46,6 +46,43 @@ pub fn db_path_for_account(paths: &AppPaths, uin: &str) -> PathBuf {
     }
 }
 
+pub(super) fn parse_non_empty_mention_array(val: &serde_json::Value) -> Option<serde_json::Value> {
+    match val {
+        serde_json::Value::Array(items) if !items.is_empty() => Some(val.clone()),
+        serde_json::Value::String(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            match serde_json::from_str::<serde_json::Value>(trimmed).ok()? {
+                serde_json::Value::Array(items) if !items.is_empty() => {
+                    Some(serde_json::Value::Array(items))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn extract_cacheable_mentions(m: &ChatMessage) -> Option<serde_json::Value> {
+    for key in ["mentions", "mentionInfo", "mentionsList"] {
+        if let Some(parsed) = m
+            .wire_ref
+            .fields
+            .get(key)
+            .and_then(parse_non_empty_mention_array)
+        {
+            return Some(parsed);
+        }
+    }
+    m.history_source
+        .as_ref()
+        .and_then(|src| src.get("meta"))
+        .and_then(|meta| meta.get("mentionsList"))
+        .and_then(parse_non_empty_mention_array)
+}
+
 impl From<&ChatMessage> for StoredMessage {
     fn from(m: &ChatMessage) -> Self {
         let mut meta = serde_json::Map::new();
@@ -108,6 +145,9 @@ impl From<&ChatMessage> for StoredMessage {
                 "client_message_id".into(),
                 serde_json::json!(m.client_message_id),
             );
+        }
+        if let Some(mentions) = extract_cacheable_mentions(m) {
+            meta.insert("mentions".into(), mentions);
         }
         let raw_json = if meta.is_empty() {
             String::new()
