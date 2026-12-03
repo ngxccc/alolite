@@ -93,6 +93,8 @@ export function ThreadsSidebar() {
   const listRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const [showHiddenThreads, setShowHiddenThreads] = useState(false);
+  const [revealPinDialogOpen, setRevealPinDialogOpen] = useState(false);
   const [pinDialogThread, setPinDialogThread] = useState<Thread | null>(null);
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState<string | null>(null);
@@ -124,6 +126,7 @@ export function ThreadsSidebar() {
     threadFilter,
     unreadOnly,
     searchQuery,
+    showHiddenThreads,
   );
 
   const virtualizer = useVirtualizer({
@@ -168,13 +171,21 @@ export function ThreadsSidebar() {
   };
 
   const handleConfirmPin = async () => {
-    if (!pinDialogThread) return;
+    if (!pinDialogThread && !revealPinDialogOpen) return;
     const pin = pinInput.trim();
     if (!/^\d{4}$/.test(pin)) {
       setPinError("Mã PIN phải gồm đúng 4 chữ số.");
       return;
     }
     try {
+      if (revealPinDialogOpen) {
+        await verifyHiddenChatPin(pin);
+        setRevealPinDialogOpen(false);
+        setShowHiddenThreads(true);
+        setPinInput("");
+        setPinError(null);
+        return;
+      }
       if (settings && !settings.hidden_chat_pin_configured) {
         await setHiddenChatPin(pin);
       } else {
@@ -188,7 +199,9 @@ export function ThreadsSidebar() {
     setPinDialogThread(null);
     setPinInput("");
     setPinError(null);
-    void hideThread(target.id, target.is_group);
+    if (target) {
+      void hideThread(target.id, target.is_group);
+    }
   };
 
   return (
@@ -233,14 +246,46 @@ export function ThreadsSidebar() {
                 <SlidersHorizontal className="h-4 w-4" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onClick={() => setThreadFilter("all")}>
+                <DropdownMenuItem
+                  onClick={() => {
+                    setShowHiddenThreads(false);
+                    setThreadFilter("all");
+                  }}
+                >
                   Tất cả phân loại
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setThreadFilter("direct")}>
+                <DropdownMenuItem
+                  onClick={() => {
+                    setShowHiddenThreads(false);
+                    setThreadFilter("direct");
+                  }}
+                >
                   Tin nhắn cá nhân
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setThreadFilter("groups")}>
+                <DropdownMenuItem
+                  onClick={() => {
+                    setShowHiddenThreads(false);
+                    setThreadFilter("groups");
+                  }}
+                >
                   Tin nhắn nhóm
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => {
+                    if (showHiddenThreads) {
+                      setShowHiddenThreads(false);
+                      return;
+                    }
+                    if (settings?.hidden_chat_pin_configured) {
+                      setPinInput("");
+                      setPinError(null);
+                      setRevealPinDialogOpen(true);
+                    } else {
+                      setShowHiddenThreads(true);
+                    }
+                  }}
+                >
+                  {showHiddenThreads ? "Thoát xem hội thoại ẩn" : "Hội thoại đã ẩn"}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -537,10 +582,11 @@ export function ThreadsSidebar() {
         )}
       </div>
       <Dialog
-        open={Boolean(pinDialogThread)}
+        open={Boolean(pinDialogThread) || revealPinDialogOpen}
         onOpenChange={(open) => {
           if (!open) {
             setPinDialogThread(null);
+            setRevealPinDialogOpen(false);
             setPinInput("");
             setPinError(null);
           }
@@ -549,14 +595,18 @@ export function ThreadsSidebar() {
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle>
-              {settings?.hidden_chat_pin_configured
-                ? "Nhập mã PIN ẩn trò chuyện"
-                : "Tạo mã PIN ẩn trò chuyện"}
+              {revealPinDialogOpen
+                ? "Nhập mã PIN để xem hội thoại ẩn"
+                : settings?.hidden_chat_pin_configured
+                  ? "Nhập mã PIN ẩn trò chuyện"
+                  : "Tạo mã PIN ẩn trò chuyện"}
             </DialogTitle>
             <DialogDescription>
-              {settings?.hidden_chat_pin_configured
-                ? "Nhập mã PIN 4 chữ số để ẩn hội thoại này."
-                : "Thiết lập mã PIN 4 chữ số để bảo vệ các hội thoại đã ẩn."}
+              {revealPinDialogOpen
+                ? "Nhập mã PIN 4 chữ số để hiển thị các hội thoại đã ẩn."
+                : settings?.hidden_chat_pin_configured
+                  ? "Nhập mã PIN 4 chữ số để ẩn hội thoại này."
+                  : "Thiết lập mã PIN 4 chữ số để bảo vệ các hội thoại đã ẩn."}
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-2 py-2">
@@ -584,6 +634,7 @@ export function ThreadsSidebar() {
               variant="outline"
               onClick={() => {
                 setPinDialogThread(null);
+                setRevealPinDialogOpen(false);
                 setPinInput("");
                 setPinError(null);
               }}
@@ -604,12 +655,16 @@ export function filterVisibleThreads(
   threadFilter: "all" | "direct" | "groups",
   unreadOnly: boolean,
   searchQuery: string,
+  showHiddenThreads = false,
 ): Thread[] {
   const hiddenSet = new Set(settings?.hidden_threads ?? []);
   const trimmedQuery = searchQuery.trim();
 
   return orderedThreads.filter((t) => {
     const isHidden = hiddenSet.has(t.id) || t.presentation.hidden;
+    if (showHiddenThreads) {
+      return isHidden;
+    }
     if (isHidden) return false;
     if (threadFilter === "direct" && t.is_group) return false;
     if (threadFilter === "groups" && !t.is_group) return false;

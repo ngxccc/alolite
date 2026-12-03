@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { resetHiddenChatPin, setHiddenChatPin } from "@/shared/commands";
+import { resetHiddenChatPin, setHiddenChatPin, verifyHiddenChatPin } from "@/shared/commands";
 import { Button } from "@/shared/ui/button";
 import {
   Dialog,
@@ -16,38 +16,64 @@ import type { SettingsTabProps } from "../types";
 
 export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
   const showToast = useUIStore((s) => s.showToast);
-  const [pinDialogOpen, setPinDialogOpen] = useState(false);
+  const [pinDialogMode, setPinDialogMode] = useState<"set" | "change" | "reset" | null>(null);
+  const [oldPinInput, setOldPinInput] = useState("");
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const handleSavePin = async () => {
-    const pin = pinInput.trim();
-    if (!/^\d{4}$/.test(pin)) {
-      setPinError("Mã PIN phải gồm đúng 4 chữ số.");
+  const closePinDialog = () => {
+    setPinDialogMode(null);
+    setOldPinInput("");
+    setPinInput("");
+    setPinError(null);
+  };
+
+  const handleConfirmPinDialog = async () => {
+    if (!pinDialogMode) return;
+    if (pinDialogMode === "change" || pinDialogMode === "reset") {
+      const oldPin = oldPinInput.trim();
+      if (!/^\d{4}$/.test(oldPin)) {
+        setPinError("Mã PIN hiện tại phải gồm đúng 4 chữ số.");
+        return;
+      }
+      setSaving(true);
+      try {
+        await verifyHiddenChatPin(oldPin);
+      } catch {
+        setPinError("Mã PIN hiện tại không đúng.");
+        setSaving(false);
+        return;
+      }
+    } else {
+      setSaving(true);
+    }
+
+    if (pinDialogMode === "reset") {
+      try {
+        await resetHiddenChatPin();
+        closePinDialog();
+        showToast("Đã xoá mã PIN ẩn trò chuyện", "info");
+      } catch {
+        setPinError("Không thể xoá mã PIN.");
+      } finally {
+        setSaving(false);
+      }
       return;
     }
-    setSaving(true);
+
+    const pin = pinInput.trim();
+    if (!/^\d{4}$/.test(pin)) {
+      setPinError("Mã PIN mới phải gồm đúng 4 chữ số.");
+      setSaving(false);
+      return;
+    }
     try {
       await setHiddenChatPin(pin);
-      setPinDialogOpen(false);
-      setPinInput("");
-      setPinError(null);
+      closePinDialog();
       showToast("Đã cập nhật mã PIN ẩn trò chuyện", "success");
     } catch {
       setPinError("Không thể lưu mã PIN.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleResetPin = async () => {
-    setSaving(true);
-    try {
-      await resetHiddenChatPin();
-      showToast("Đã xoá mã PIN ẩn trò chuyện", "info");
-    } catch {
-      showToast("Không thể xoá mã PIN", "error");
     } finally {
       setSaving(false);
     }
@@ -101,7 +127,12 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
                 variant="outline"
                 size="sm"
                 disabled={saving}
-                onClick={() => void handleResetPin()}
+                onClick={() => {
+                  setOldPinInput("");
+                  setPinInput("");
+                  setPinError(null);
+                  setPinDialogMode("reset");
+                }}
               >
                 Xoá PIN
               </Button>
@@ -111,9 +142,10 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
               size="sm"
               disabled={saving}
               onClick={() => {
+                setOldPinInput("");
                 setPinInput("");
                 setPinError(null);
-                setPinDialogOpen(true);
+                setPinDialogMode(settings.hidden_chat_pin_configured ? "change" : "set");
               }}
             >
               {settings.hidden_chat_pin_configured ? "Đổi PIN" : "Đặt PIN"}
@@ -123,59 +155,79 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
       </SettingCard>
 
       <Dialog
-        open={pinDialogOpen}
+        open={Boolean(pinDialogMode)}
         onOpenChange={(open) => {
           if (!open) {
-            setPinDialogOpen(false);
-            setPinInput("");
-            setPinError(null);
+            closePinDialog();
           }
         }}
       >
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle>
-              {settings.hidden_chat_pin_configured
-                ? "Đổi mã PIN ẩn trò chuyện"
-                : "Đặt mã PIN ẩn trò chuyện"}
+              {pinDialogMode === "reset"
+                ? "Xoá mã PIN ẩn trò chuyện"
+                : pinDialogMode === "change"
+                  ? "Đổi mã PIN ẩn trò chuyện"
+                  : "Đặt mã PIN ẩn trò chuyện"}
             </DialogTitle>
             <DialogDescription>
-              Nhập mã PIN gồm 4 chữ số để bảo vệ các hội thoại đã ẩn.
+              {pinDialogMode === "reset"
+                ? "Nhập mã PIN hiện tại để xác nhận xoá."
+                : pinDialogMode === "change"
+                  ? "Nhập mã PIN hiện tại và mã PIN mới gồm 4 chữ số."
+                  : "Nhập mã PIN gồm 4 chữ số để bảo vệ các hội thoại đã ẩn."}
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-2 py-2">
-            <Input
-              type="password"
-              inputMode="numeric"
-              maxLength={4}
-              placeholder="Nhập 4 chữ số..."
-              value={pinInput}
-              onChange={(e) => {
-                setPinInput(e.target.value.replace(/\D/g, "").slice(0, 4));
-                setPinError(null);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  void handleSavePin();
+            {(pinDialogMode === "change" || pinDialogMode === "reset") && (
+              <Input
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                placeholder="Mã PIN hiện tại (4 chữ số)..."
+                value={oldPinInput}
+                onChange={(e) => {
+                  setOldPinInput(e.target.value.replace(/\D/g, "").slice(0, 4));
+                  setPinError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && pinDialogMode === "reset") {
+                    void handleConfirmPinDialog();
+                  }
+                }}
+                autoFocus
+              />
+            )}
+            {pinDialogMode !== "reset" && (
+              <Input
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                placeholder={
+                  pinDialogMode === "change" ? "Mã PIN mới (4 chữ số)..." : "Nhập 4 chữ số..."
                 }
-              }}
-              autoFocus
-            />
+                value={pinInput}
+                onChange={(e) => {
+                  setPinInput(e.target.value.replace(/\D/g, "").slice(0, 4));
+                  setPinError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    void handleConfirmPinDialog();
+                  }
+                }}
+                autoFocus={pinDialogMode === "set"}
+              />
+            )}
             {pinError && <p className="text-xs text-destructive">{pinError}</p>}
           </div>
           <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => {
-                setPinDialogOpen(false);
-                setPinInput("");
-                setPinError(null);
-              }}
-            >
+            <Button variant="outline" onClick={closePinDialog}>
               Hủy
             </Button>
-            <Button disabled={saving} onClick={() => void handleSavePin()}>
-              Lưu
+            <Button disabled={saving} onClick={() => void handleConfirmPinDialog()}>
+              {pinDialogMode === "reset" ? "Xoá PIN" : "Lưu"}
             </Button>
           </DialogFooter>
         </DialogContent>
