@@ -1,7 +1,7 @@
 //! Pure mobile/cloud sync protocol, binary container crypto, and wire decoders (`INV-5`).
 //! SQLite archive persistence lives in `crate::storage::sync_ingest`, composed by `CoreEngine`.
 
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use crate::protocol::messaging::Thread;
@@ -39,6 +39,8 @@ pub struct SyncState {
     pub cloud_running: AtomicBool,
     pub phone_cancel: AtomicBool,
     pub phone_running: AtomicBool,
+    pub pending_auto_phone_sync: AtomicBool,
+    mobile_imported_count: AtomicUsize,
     mobile_temp_key: Mutex<String>,
     mobile_sync_status: Mutex<Option<String>>,
     pub(crate) rsa_keys: Mutex<Option<(rsa::PrivateKey, String)>>,
@@ -66,6 +68,31 @@ impl SyncState {
 
     pub fn last_mobile_sync_status(&self) -> Option<String> {
         self.mobile_sync_status.lock().ok().and_then(|g| g.clone())
+    }
+
+    pub fn arm_auto_phone_sync(&self) {
+        self.pending_auto_phone_sync.store(true, Ordering::SeqCst);
+    }
+
+    pub fn disarm_auto_phone_sync(&self) {
+        self.pending_auto_phone_sync.store(false, Ordering::SeqCst);
+    }
+
+    pub fn take_pending_auto_phone_sync(&self) -> bool {
+        self.pending_auto_phone_sync.swap(false, Ordering::SeqCst)
+    }
+
+    pub fn reset_mobile_imported_count(&self) {
+        self.mobile_imported_count.store(0, Ordering::SeqCst);
+    }
+
+    pub fn add_mobile_imported_count(&self, count: usize) {
+        self.mobile_imported_count
+            .fetch_add(count, Ordering::SeqCst);
+    }
+
+    pub fn take_mobile_imported_count(&self) -> usize {
+        self.mobile_imported_count.swap(0, Ordering::SeqCst)
     }
 }
 
@@ -117,5 +144,20 @@ mod tests {
         assert_eq!(next_cursor(&thread_with(&["5", "9"]), "5"), None);
         assert_eq!(next_cursor(&thread_with(&[]), "5"), None);
         assert_eq!(next_cursor(&thread_with(&["", "out_2"]), "5"), None);
+    }
+
+    #[test]
+    fn mobile_imported_count_accumulates_and_resets_cleanly() {
+        let state = SyncState::default();
+        assert_eq!(state.take_mobile_imported_count(), 0);
+
+        state.add_mobile_imported_count(120);
+        state.add_mobile_imported_count(30);
+        assert_eq!(state.take_mobile_imported_count(), 150);
+        assert_eq!(state.take_mobile_imported_count(), 0);
+
+        state.add_mobile_imported_count(42);
+        state.reset_mobile_imported_count();
+        assert_eq!(state.take_mobile_imported_count(), 0);
     }
 }

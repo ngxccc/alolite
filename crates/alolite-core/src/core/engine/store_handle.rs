@@ -442,10 +442,11 @@ impl StoreHandle {
         uin: &str,
         expected_epoch: u64,
         snapshot: Vec<Thread>,
-    ) -> Result<usize, StoreError> {
+    ) -> Result<(usize, Vec<Thread>), StoreError> {
         let uin_owned = uin.to_string();
+        let in_memory = self.is_in_memory();
         self.run_epoch_guarded(uin, expected_epoch, move |paths, db_path| {
-            commit_phone_sync_to_store(&paths, &uin_owned, &db_path, &snapshot)
+            commit_phone_sync_to_store(&paths, &uin_owned, &db_path, &snapshot, !in_memory)
                 .map_err(StoreError::Storage)
         })
         .await

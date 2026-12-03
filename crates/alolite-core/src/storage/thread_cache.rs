@@ -142,7 +142,10 @@ pub(crate) fn merge_thread_updates_in_memory(threads: &mut Vec<Thread>, updates:
             continue;
         }
         if let Some(existing) = threads.iter_mut().find(|t| t.id == inc.id) {
-            if !inc.name.is_empty() {
+            if !inc.name.is_empty()
+                && (!crate::protocol::messaging::threads::is_generic_thread_name(&inc.name)
+                    || crate::protocol::messaging::threads::is_generic_thread_name(&existing.name))
+            {
                 existing.name = inc.name.clone();
             }
             if inc.avatar.is_some() {
@@ -332,5 +335,23 @@ mod tests {
         assert_eq!(updated_111[0].unread.last_seen_id.as_deref(), Some("500"));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn merge_thread_updates_preserves_resolved_name_over_generic_name() {
+        let mut threads = vec![Thread {
+            id: "10001".into(),
+            name: "Alice".into(),
+            ..Default::default()
+        }];
+        let stale_update = vec![Thread {
+            id: "10001".into(),
+            name: "Người dùng 10001".into(),
+            ..Default::default()
+        }];
+
+        merge_thread_updates_in_memory(&mut threads, &stale_update);
+
+        assert_eq!(threads[0].name, "Alice");
     }
 }

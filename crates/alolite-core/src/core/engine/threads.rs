@@ -733,6 +733,8 @@ impl CoreEngine {
             }
             return;
         }
+        self.sync_state.disarm_auto_phone_sync();
+        self.sync_state.reset_mobile_imported_count();
         self.sync_state.phone_cancel.store(false, Ordering::Relaxed);
         let s = self.session.lock().await.clone();
         let sink = Arc::clone(&self.sink);
@@ -750,28 +752,28 @@ impl CoreEngine {
         .await;
 
         let res = match fetch_res {
-            Ok(outcome) if outcome.cancelled => Ok((0, 0)),
+            Ok(outcome) if outcome.cancelled => Ok((Vec::new(), 0, 0)),
             Ok(_outcome) => {
                 let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
                 let epoch = self.store.current_epoch();
-                match self
-                    .store
-                    .commit_phone_sync_for(&uin, epoch, threads.clone())
-                    .await
-                {
-                    Ok(added) => {
-                        let active_threads =
-                            threads.iter().filter(|t| !t.messages.is_empty()).count();
+                match self.store.commit_phone_sync_for(&uin, epoch, threads).await {
+                    Ok((added, hydrated_threads)) => {
+                        let total_added =
+                            added.saturating_add(self.sync_state.take_mobile_imported_count());
+                        let active_threads = hydrated_threads
+                            .iter()
+                            .filter(|t| !t.messages.is_empty())
+                            .count();
                         let final_msg = format_phone_sync_final_message(
                             &self.sync_state,
-                            added,
+                            total_added,
                             active_threads,
                         );
                         sink.emit(CoreEvent::PhoneSyncProgress {
                             progress: 1.0,
                             status: final_msg,
                         });
-                        Ok((added, active_threads))
+                        Ok((hydrated_threads, total_added, active_threads))
                     }
                     Err(e) => Err(anyhow::Error::from(e)),
                 }
@@ -780,9 +782,9 @@ impl CoreEngine {
         };
         let cancelled = self.sync_state.phone_cancel.load(Ordering::Relaxed);
         match res {
-            Ok((added, active_threads)) => {
+            Ok((hydrated_threads, added, active_threads)) => {
                 self.emit(CoreEvent::PhoneSyncFinished {
-                    threads,
+                    threads: hydrated_threads,
                     added,
                     active_threads,
                     cancelled,
@@ -791,7 +793,7 @@ impl CoreEngine {
             }
             Err(e) => {
                 self.emit(CoreEvent::PhoneSyncFinished {
-                    threads,
+                    threads: Vec::new(),
                     added: 0,
                     active_threads: 0,
                     cancelled,

@@ -5,7 +5,7 @@ use anyhow::Result;
 use rusqlite::Connection;
 
 use super::models::{MessageStore, StoredMessage, StoredThread};
-use super::thread_cache::{load_threads_cache, save_threads_cache};
+use super::thread_cache::{load_threads_cache, merge_thread_updates_in_memory, save_threads_cache};
 use super::threads::{persist_threads, upsert_thread_on_conn};
 use crate::common::data_dir::AppPaths;
 use crate::protocol::messaging::threads::{is_generic_thread_name, Thread};
@@ -459,9 +459,157 @@ pub fn commit_phone_sync_to_store(
     uin: &str,
     db_path: impl AsRef<Path>,
     threads: &[Thread],
-) -> Result<usize> {
+    persist_cache: bool,
+) -> Result<(usize, Vec<Thread>)> {
     let mut st = MessageStore::open(db_path)?;
     let n = persist_threads(&mut st, threads)?;
-    save_threads_cache(paths, uin, threads);
-    Ok(n)
+    let mut merged = if persist_cache {
+        load_threads_cache(paths, uin)
+    } else {
+        Vec::new()
+    };
+    merge_thread_updates_in_memory(&mut merged, threads);
+    let _ = st.hydrate_threads(&mut merged, MessageStore::PRELOAD_MSGS)?;
+    if persist_cache {
+        save_threads_cache(paths, uin, &merged);
+    }
+    Ok((n, merged))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::messaging::ChatMessage;
+
+    #[test]
+    fn commit_phone_sync_preserves_concurrent_backup_messages_and_hydrates_threads() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path());
+        let db_path = dir.path().join("sync-test.db");
+        let uin = "uin-test";
+
+        {
+            let mut store = MessageStore::open(&db_path).unwrap();
+            let backup_threads = vec![
+                Thread {
+                    id: "10001".into(),
+                    name: "Alice".into(),
+                    preview: "msg two".into(),
+                    messages: vec![
+                        ChatMessage {
+                            id: "msg-1".into(),
+                            sender: "Alice".into(),
+                            sender_id: Some("10001".into()),
+                            text: "msg one".into(),
+                            ts: 1_700_000_001_000,
+                            ..Default::default()
+                        },
+                        ChatMessage {
+                            id: "msg-2".into(),
+                            sender: "Alice".into(),
+                            sender_id: Some("10001".into()),
+                            text: "msg two".into(),
+                            ts: 1_700_000_002_000,
+                            ..Default::default()
+                        },
+                    ],
+                    ..Default::default()
+                },
+                Thread {
+                    id: "10002".into(),
+                    name: "Bob".into(),
+                    preview: "msg three".into(),
+                    messages: vec![ChatMessage {
+                        id: "msg-3".into(),
+                        sender: "Bob".into(),
+                        sender_id: Some("10002".into()),
+                        text: "msg three".into(),
+                        ts: 1_700_000_003_000,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            ];
+            persist_threads(&mut store, &backup_threads).unwrap();
+            save_threads_cache(&paths, uin, &backup_threads);
+        }
+
+        let stale_snapshot = vec![
+            Thread {
+                id: "10001".into(),
+                name: "Người dùng 10001".into(),
+                messages: Vec::new(),
+                ..Default::default()
+            },
+            Thread {
+                id: "t_cloud".into(),
+                name: "Cloud của tôi".into(),
+                preview: "msg four".into(),
+                messages: vec![ChatMessage {
+                    id: "msg-4".into(),
+                    sender: "Me".into(),
+                    sender_id: Some(uin.into()),
+                    text: "msg four".into(),
+                    ts: 1_700_000_004_000,
+                    is_outgoing: true,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        ];
+
+        let (added, hydrated) =
+            commit_phone_sync_to_store(&paths, uin, &db_path, &stale_snapshot, true).unwrap();
+        assert_eq!(added, 1);
+
+        let dm = hydrated.iter().find(|t| t.id == "10001").unwrap();
+        assert_eq!(dm.name, "Alice");
+        assert_eq!(dm.messages.len(), 2); // (INV-4)
+
+        let backup_only = hydrated.iter().find(|t| t.id == "10002").unwrap();
+        assert_eq!(backup_only.messages.len(), 1); // (INV-4)
+
+        let cloud = hydrated.iter().find(|t| t.id == "t_cloud").unwrap();
+        assert_eq!(cloud.messages.len(), 1); // (INV-4)
+
+        let reloaded = load_threads_cache(&paths, uin);
+        assert_eq!(reloaded.len(), 3); // (INV-4)
+        assert_eq!(
+            reloaded
+                .iter()
+                .find(|t| t.id == "10001")
+                .unwrap()
+                .messages
+                .len(),
+            2
+        );
+        assert_eq!(
+            reloaded
+                .iter()
+                .find(|t| t.id == "10002")
+                .unwrap()
+                .messages
+                .len(),
+            1
+        );
+        assert_eq!(
+            reloaded
+                .iter()
+                .find(|t| t.id == "t_cloud")
+                .unwrap()
+                .messages
+                .len(),
+            1
+        );
+
+        let mem_dir = tempfile::tempdir().unwrap();
+        let mem_paths = AppPaths::new(mem_dir.path());
+        let mem_db = mem_dir.path().join("mem-test.db");
+        let (_, mem_hydrated) =
+            commit_phone_sync_to_store(&mem_paths, "uin-mem", &mem_db, &stale_snapshot, false)
+                .unwrap();
+        assert_eq!(mem_hydrated.len(), 2);
+        assert!(!mem_paths.threads_cache_file().exists());
+        assert!(!mem_paths.account_threads_cache_file("uin-mem").exists());
+    }
 }

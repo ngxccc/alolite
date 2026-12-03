@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 
-use super::controls::{cancel_phone_sync, request_phone_sync};
+use super::controls::{cancel_phone_sync, request_phone_sync_with_temp_key};
 use super::history::PAGE;
 use super::{next_cursor, SyncState};
 use crate::protocol::messaging::polling::{
@@ -32,6 +32,16 @@ pub(crate) fn validate_phone_sync_ack(ack: &ActionAck) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn should_retry_with_empty_temp_key(
+    status: &str,
+    sent_temp_key: &str,
+    already_retried: bool,
+) -> bool {
+    !already_retried
+        && !sent_temp_key.is_empty()
+        && status.to_ascii_lowercase().contains("temp key is wrong")
+}
+
 #[derive(Debug, Clone)]
 pub struct PhoneFetchOutcome {
     pub before_total: usize,
@@ -54,19 +64,34 @@ where
     let before_total: usize = threads.iter().map(|t| t.messages.len()).sum();
 
     if send_phone_prompt {
-        sync_state.set_last_mobile_sync_status(None);
-        on_progress(
-            0.10,
-            "Đang gửi yêu cầu đồng bộ tới Zalo trên điện thoại (hãy mở Zalo trên điện thoại và bấm 'Đồng bộ ngay')…".to_string(),
-        );
-        match request_phone_sync(s, sync_state, &pub_key).await {
-            Ok(ack) => {
-                eprintln!(
-                    "[sync] pull_mobile_msg response: temp_key_present={}, error_code={:?}",
-                    !sync_state.latest_mobile_temp_key().is_empty(),
-                    ack.error_code
-                );
-                if let Err(e) = validate_phone_sync_ack(&ack) {
+        let mut temp_key = sync_state.latest_mobile_temp_key();
+        let mut retried_empty_temp_key = false;
+        let mut confirmed = false;
+
+        'prompt_attempt: loop {
+            sync_state.set_last_mobile_sync_status(None);
+            if retried_empty_temp_key {
+                on_progress(0.15, "Đang gửi lại yêu cầu xác nhận…".to_string());
+            } else {
+                on_progress(0.10, "Đang gửi yêu cầu tới Zalo điện thoại…".to_string());
+            }
+            match request_phone_sync_with_temp_key(s, &pub_key, &temp_key).await {
+                Ok(ack) => {
+                    eprintln!(
+                        "[sync] pull_mobile_msg response: temp_key_present={}, error_code={:?}",
+                        !temp_key.is_empty(),
+                        ack.error_code
+                    );
+                    if let Err(e) = validate_phone_sync_ack(&ack) {
+                        eprintln!("[sync] pull_mobile_msg failed: {e}");
+                        on_progress(
+                            1.0,
+                            "Không thể gửi yêu cầu đồng bộ tới điện thoại. Vui lòng thử lại hoặc kiểm tra phiên đăng nhập.".to_string(),
+                        );
+                        return Err(e);
+                    }
+                }
+                Err(e) => {
                     eprintln!("[sync] pull_mobile_msg failed: {e}");
                     on_progress(
                         1.0,
@@ -75,49 +100,54 @@ where
                     return Err(e);
                 }
             }
-            Err(e) => {
-                eprintln!("[sync] pull_mobile_msg failed: {e}");
-                on_progress(
-                    1.0,
-                    "Không thể gửi yêu cầu đồng bộ tới điện thoại. Vui lòng thử lại hoặc kiểm tra phiên đăng nhập.".to_string(),
-                );
-                return Err(e);
-            }
-        }
-        let deadline = std::time::Instant::now() + Duration::from_secs(90);
-        let mut confirmed = false;
-        while std::time::Instant::now() < deadline {
-            if sync_state.phone_cancel.load(Ordering::Relaxed) {
-                let _ = cancel_phone_sync(s, &pub_key).await;
-                return Ok(PhoneFetchOutcome {
-                    before_total,
-                    cancelled: true,
-                });
-            }
-            if let Some(st) = &sync_state.last_mobile_sync_status() {
-                if st.contains("đã xác nhận")
-                    || st.contains("đang nén")
-                    || st.contains("giải mã")
-                    || st.contains("Đã nhận gói đồng bộ")
-                    || st.contains("thành công")
-                {
-                    confirmed = true;
-                    on_progress(0.40, st.clone());
-                    break;
-                } else if st.contains("từ chối") {
-                    on_progress(1.0, st.clone());
+            let deadline = std::time::Instant::now() + Duration::from_secs(90);
+            while std::time::Instant::now() < deadline {
+                if sync_state.phone_cancel.load(Ordering::Relaxed) {
+                    let _ = cancel_phone_sync(s, &pub_key).await;
                     return Ok(PhoneFetchOutcome {
                         before_total,
                         cancelled: true,
                     });
-                } else if st.contains("thất bại") || st.contains("Không thể") {
-                    on_progress(1.0, st.clone());
-                    return Err(anyhow::anyhow!("{st}"));
-                } else {
-                    on_progress(0.20, st.clone());
                 }
+                if let Some(st) = &sync_state.last_mobile_sync_status() {
+                    if st.contains("đã xác nhận")
+                        || st.contains("đang nén")
+                        || st.contains("giải mã")
+                        || st.contains("Đã nhận gói đồng bộ")
+                        || st.contains("thành công")
+                    {
+                        confirmed = true;
+                        on_progress(0.40, st.clone());
+                        break 'prompt_attempt;
+                    } else if st.contains("từ chối") {
+                        on_progress(1.0, st.clone());
+                        return Ok(PhoneFetchOutcome {
+                            before_total,
+                            cancelled: true,
+                        });
+                    } else if should_retry_with_empty_temp_key(
+                        st,
+                        &temp_key,
+                        retried_empty_temp_key,
+                    ) {
+                        eprintln!(
+                            "[sync] stale temp_key rejected by phone, retrying pull_mobile_msg with empty temp_key"
+                        );
+                        retried_empty_temp_key = true;
+                        temp_key.clear();
+                        sync_state.set_latest_mobile_temp_key("");
+                        sync_state.set_last_mobile_sync_status(None);
+                        continue 'prompt_attempt;
+                    } else if st.contains("thất bại") || st.contains("Không thể") {
+                        on_progress(1.0, st.clone());
+                        return Err(anyhow::anyhow!("{st}"));
+                    } else {
+                        on_progress(0.20, st.clone());
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
             }
-            tokio::time::sleep(Duration::from_millis(500)).await;
+            break 'prompt_attempt;
         }
 
         if confirmed {
@@ -151,10 +181,7 @@ where
         }
     }
 
-    on_progress(
-        0.22,
-        "Đang nhận hàng đợi tin nhắn 1-1 & nhóm từ điện thoại…".to_string(),
-    );
+    on_progress(0.22, "Đang nhận tin nhắn hàng đợi…".to_string());
     for batch_idx in 0..5 {
         if sync_state.phone_cancel.load(Ordering::Relaxed) {
             let _ = cancel_phone_sync(s, &pub_key).await;
@@ -174,17 +201,14 @@ where
         batch.merge_read_points_into(threads);
         on_progress(
             0.22 + (batch_idx as f32 + 1.0) * 0.04,
-            format!("Đã nhận lô hàng đợi #{} từ điện thoại…", batch_idx + 1),
+            format!("Đang nhận lô hàng đợi #{}…", batch_idx + 1),
         );
         if !batch.more && !batch.has_reset {
             break;
         }
     }
 
-    on_progress(
-        0.45,
-        "Đang đồng bộ tin nhắn các cuộc trò chuyện 1-1 & nhóm…".to_string(),
-    );
+    on_progress(0.45, "Đang đồng bộ hội thoại…".to_string());
     if let Ok(preview_batch) = get_last_msgs(s, &[]).await {
         preview_batch.merge_into(threads);
     }
@@ -212,10 +236,7 @@ where
         let frac = 0.45 + 0.25 * ((idx + 1) as f32 / total_chunks as f32);
         on_progress(
             frac,
-            format!(
-                "Đang đồng bộ hội thoại 1-1 & nhóm ({}/{total_chunks} nhóm lô)…",
-                idx + 1
-            ),
+            format!("Đang đồng bộ hội thoại ({}/{total_chunks})…", idx + 1),
         );
         tokio::time::sleep(Duration::from_millis(120)).await;
     }
@@ -249,7 +270,7 @@ where
         let frac = 0.70 + 0.25 * ((pos + 1) as f32 / total_cm as f32);
         on_progress(
             frac,
-            format!("Đang đồng bộ lịch sử: {tname} ({}/{total_cm})…", pos + 1),
+            format!("Đang đồng bộ: {tname} ({}/{total_cm})…", pos + 1),
         );
         if let Ok(cm_page) = get_cloud_messages(s, &tid, "0", false, PAGE).await {
             cm_page.merge_into_thread(&mut threads[tidx]);
@@ -262,10 +283,7 @@ where
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
 
-    on_progress(
-        0.96,
-        "Đang lưu tin nhắn đã đồng bộ vào cơ sở dữ liệu lịch sử…".to_string(),
-    );
+    on_progress(0.96, "Đang lưu lịch sử tin nhắn…".to_string());
     resolve_thread_names(s, threads).await;
     deduplicate_threads(threads, None);
 
@@ -330,5 +348,29 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("429"));
+    }
+
+    #[test]
+    fn should_retry_with_empty_temp_key_only_once_for_non_empty_stale_key() {
+        assert!(should_retry_with_empty_temp_key(
+            "Đồng bộ thất bại trên điện thoại (-1): Temp key is wrong!",
+            "stale-tk",
+            false
+        ));
+        assert!(!should_retry_with_empty_temp_key(
+            "Đồng bộ thất bại trên điện thoại (-1): Temp key is wrong!",
+            "stale-tk",
+            true
+        ));
+        assert!(!should_retry_with_empty_temp_key(
+            "Đồng bộ thất bại trên điện thoại (-1): Temp key is wrong!",
+            "",
+            false
+        ));
+        assert!(!should_retry_with_empty_temp_key(
+            "Đồng bộ thất bại trên điện thoại (-2): Network error",
+            "stale-tk",
+            false
+        ));
     }
 }

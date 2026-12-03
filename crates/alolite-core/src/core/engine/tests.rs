@@ -579,3 +579,114 @@ async fn engine_autoreply_add_and_clear_allocate_monotonic_ids_and_persist() {
     assert_eq!(rules[0].id, "rule_4");
     assert_eq!(load_autoreply_rules(paths.autoreply_file()), rules);
 }
+
+#[tokio::test]
+async fn transfer_after_login_triggers_auto_sync_only_when_armed_and_matching_imei() {
+    use std::sync::{Arc, Mutex as StdMutex};
+
+    use crate::protocol::sync::MobileSyncControlEvent;
+
+    struct CollectSink(Arc<StdMutex<Vec<CoreEvent>>>);
+    impl CoreEventSink for CollectSink {
+        fn emit(&self, ev: CoreEvent) {
+            self.0.lock().unwrap().push(ev);
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let events = Arc::new(StdMutex::new(Vec::new()));
+    let sink = Arc::new(CollectSink(Arc::clone(&events)));
+    let mut session = Session::new(
+        crate::common::data_dir::AppPaths::new(dir.path()),
+        false,
+        false,
+        false,
+    )
+    .unwrap();
+    session.imei = "device-a".into();
+    session.login = None;
+    let s_snap = session.clone();
+    let engine = CoreEngine::builder(session)
+        .db_path(":memory:")
+        .sink(sink)
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
+
+    engine
+        .handle_sync_control_event(
+            &s_snap,
+            MobileSyncControlEvent::TransferAfterLogin {
+                temp_key: "tk-restart".into(),
+                imei: Some("device-a".into()),
+            },
+        )
+        .await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(engine.sync_state.latest_mobile_temp_key(), "tk-restart");
+    assert!(events.lock().unwrap().is_empty());
+
+    engine.sync_state.arm_auto_phone_sync();
+    engine
+        .handle_sync_control_event(
+            &s_snap,
+            MobileSyncControlEvent::TransferAfterLogin {
+                temp_key: "tk-other".into(),
+                imei: Some("device-b".into()),
+            },
+        )
+        .await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(engine.sync_state.latest_mobile_temp_key(), "tk-restart");
+    assert!(events.lock().unwrap().is_empty());
+
+    engine
+        .handle_sync_control_event(
+            &s_snap,
+            MobileSyncControlEvent::TransferAfterLogin {
+                temp_key: "tk-fresh".into(),
+                imei: Some("device-a".into()),
+            },
+        )
+        .await;
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    while std::time::Instant::now() < deadline {
+        if events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|ev| matches!(ev, CoreEvent::PhoneSyncFinished { .. }))
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+
+    let finished_count = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|ev| matches!(ev, CoreEvent::PhoneSyncFinished { .. }))
+        .count();
+    assert_eq!(finished_count, 1);
+    assert_eq!(engine.sync_state.latest_mobile_temp_key(), "tk-fresh");
+
+    engine
+        .handle_sync_control_event(
+            &s_snap,
+            MobileSyncControlEvent::TransferAfterLogin {
+                temp_key: "tk-duplicate".into(),
+                imei: Some("device-a".into()),
+            },
+        )
+        .await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let finished_after = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|ev| matches!(ev, CoreEvent::PhoneSyncFinished { .. }))
+        .count();
+    assert_eq!(finished_after, 1);
+}

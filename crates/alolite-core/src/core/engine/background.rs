@@ -24,7 +24,7 @@ use crate::protocol::sync::{
 };
 use crate::protocol::wire::next_client_message_id;
 use crate::services::updater::fetch_github_latest_release;
-use crate::storage::extract_conv_archives_from_entries;
+use crate::storage::{extract_conv_archives_from_entries, MessageStore};
 
 async fn compose_import_mobile_backup(
     s: &Session,
@@ -65,6 +65,7 @@ async fn compose_import_mobile_backup(
         .persist_resolved_names_for(&uin, hydrated_threads)
         .await;
     let _ = clean_sync(s, &downloaded.pub_key_b64).await;
+    sync_state.set_latest_mobile_temp_key("");
     sync_state.clear_sync_keys();
     Ok(total_imported)
 }
@@ -272,6 +273,13 @@ impl CoreEngine {
                 let imei_matches = imei.as_deref().is_none_or(|v| v == s_snap.imei);
                 if imei_matches {
                     self.sync_state.set_latest_mobile_temp_key(&temp_key);
+                    if !temp_key.is_empty() && self.sync_state.take_pending_auto_phone_sync() {
+                        let engine = Arc::clone(self);
+                        tokio::spawn(async move {
+                            let threads = engine.list_threads(MessageStore::PRELOAD_MSGS).await;
+                            engine.sync_phone_messages(threads, true).await;
+                        });
+                    }
                 } else if crate::logger::is_dev_mode() {
                     eprintln!("[sync] ignored transfer_after_login for different device imei");
                 }
@@ -344,9 +352,9 @@ impl CoreEngine {
                     .await
                     {
                         Ok(count) => {
-                            let note = format!(
-                                "Đã giải mã & đồng bộ thành công {count} tin nhắn từ điện thoại vào ứng dụng!"
-                            );
+                            engine.sync_state.add_mobile_imported_count(count);
+                            let note =
+                                format!("Đã đồng bộ thành công {count} tin nhắn từ điện thoại");
                             engine
                                 .sync_state
                                 .set_last_mobile_sync_status(Some(note.clone()));
@@ -399,9 +407,9 @@ impl CoreEngine {
                         .await
                         {
                             Ok(count) => {
-                                let fin = format!(
-                                    "Đã giải mã & đồng bộ thành công {count} tin nhắn từ điện thoại vào ứng dụng!"
-                                );
+                                engine.sync_state.add_mobile_imported_count(count);
+                                let fin =
+                                    format!("Đã đồng bộ thành công {count} tin nhắn từ điện thoại");
                                 engine
                                     .sync_state
                                     .set_last_mobile_sync_status(Some(fin.clone()));
