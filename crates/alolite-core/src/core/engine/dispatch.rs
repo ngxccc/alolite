@@ -6,9 +6,8 @@ use crate::core::ipc::{CoreCommand, CoreErrorDto};
 use crate::storage::MessageStore;
 
 fn hash_hidden_pin(pin: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(b"alolite:hidden-chat-pin:v1:");
+    use md5::{Digest, Md5};
+    let mut hasher = Md5::new();
     hasher.update(pin.as_bytes());
     hasher
         .finalize()
@@ -234,7 +233,7 @@ impl CoreEngine {
                 std::fs::write(&pin_path, &hash)
                     .map_err(|e| CoreErrorDto::internal(format!("Không thể lưu mã PIN: {e}")))?;
                 let s = self.session.lock().await.clone();
-                let _ = crate::messaging::threads::mutations::update_hidden_pin(&s, trimmed).await;
+                let _ = crate::messaging::threads::mutations::update_hidden_pin(&s, &hash).await;
                 let mut next = self.settings();
                 next.hidden_chat_pin_configured = true;
                 next.hidden_chat_pin_enabled = true;
