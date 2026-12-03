@@ -3,7 +3,9 @@ import { getIpcClient, resetIpcClient, setIpcClient } from "@/shared/api/ipc";
 import {
   answerCall,
   cancelCloudSync,
+  exportDiagnosticReport,
   lookupPhone,
+  openDiagnosticsDir,
   openExternalUrl,
   pickAndSendAttachment,
   requestQr,
@@ -88,5 +90,26 @@ describe("shared/commands stateless IPC dispatchers", () => {
     pickedValue = "/tmp/photo.png";
     expect(await pickAndSendAttachment("u1", false, true, "cap")).toBe(true);
     expect(sent).toEqual(["u1:false:/tmp/photo.png:cap"]);
+  });
+
+  it("forwards exportDiagnosticReport and openDiagnosticsDir to IpcClient", async () => {
+    const calls: string[] = [];
+    setIpcClient({
+      ...getIpcClient(),
+      exportDiagnosticReport: () => {
+        calls.push("exportDiagnosticReport");
+        return Promise.resolve("/tmp/diagnostics/alolite-diagnostics-1.log");
+      },
+      openDiagnosticsDir: () => {
+        calls.push("openDiagnosticsDir");
+        return Promise.resolve();
+      },
+    });
+
+    const reportPath = await exportDiagnosticReport();
+    await openDiagnosticsDir();
+
+    expect(reportPath).toBe("/tmp/diagnostics/alolite-diagnostics-1.log");
+    expect(calls).toEqual(["exportDiagnosticReport", "openDiagnosticsDir"]);
   });
 });

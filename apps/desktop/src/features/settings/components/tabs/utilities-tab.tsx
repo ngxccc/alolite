@@ -1,5 +1,11 @@
 import { useEffect, useState } from "react";
-import { exportCustomStickersTemplate, spawnMultiProfile } from "@/shared/commands";
+import { FileText, FolderOpen } from "lucide-react";
+import {
+  exportCustomStickersTemplate,
+  exportDiagnosticReport,
+  openDiagnosticsDir,
+  spawnMultiProfile,
+} from "@/shared/commands";
 import { useSettingsStore, useUIStore } from "@/stores";
 import type { AutoReplyRule } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
@@ -14,6 +20,8 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
   const saveAutoreplyRules = useSettingsStore((s) => s.saveAutoreplyRules);
   const [newRuleKw, setNewRuleKw] = useState("");
   const [newRuleReply, setNewRuleReply] = useState("");
+  const [lastDiagnosticPath, setLastDiagnosticPath] = useState<string | null>(null);
+  const [exportingReport, setExportingReport] = useState(false);
 
   useEffect(() => {
     void loadAutoreplyRules();
@@ -123,6 +131,60 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
           >
             Xuất mẫu custom_stickers.json
           </Button>
+        </div>
+      </SettingCard>
+
+      <SectionHeading>Chẩn đoán &amp; Báo lỗi</SectionHeading>
+      <SettingCard>
+        <div className="flex flex-col gap-2.5 px-4 py-3">
+          <div className="text-xs text-muted-foreground">
+            Xuất tệp báo cáo chỉ gồm nhật ký{" "}
+            <code className="rounded bg-muted px-1">alolite.log</code> và{" "}
+            <code className="rounded bg-muted px-1">crash.log</code> đã ẩn token/cookie, tuyệt đối
+            không kèm <code className="rounded bg-muted px-1">session.json</code> hay lịch sử trò
+            chuyện.
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={exportingReport}
+              onClick={async () => {
+                setExportingReport(true);
+                try {
+                  const p = await exportDiagnosticReport();
+                  setLastDiagnosticPath(p);
+                  showToast(`Đã xuất báo cáo chẩn đoán: ${p}`, "success");
+                } catch (err) {
+                  showToast(`Không thể xuất báo cáo: ${String(err)}`, "error");
+                } finally {
+                  setExportingReport(false);
+                }
+              }}
+            >
+              <FileText className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+              {exportingReport ? "Đang xuất…" : "Xuất báo cáo chẩn đoán"}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                void openDiagnosticsDir().catch((err) =>
+                  showToast(`Không thể mở thư mục báo cáo: ${String(err)}`, "error"),
+                );
+              }}
+            >
+              <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" /> Mở thư mục báo cáo
+            </Button>
+          </div>
+          {lastDiagnosticPath ? (
+            <div className="text-xs text-muted-foreground">
+              Đã lưu tại:{" "}
+              <code className="rounded bg-muted px-1.5 py-0.5 break-all text-foreground">
+                {lastDiagnosticPath}
+              </code>
+            </div>
+          ) : null}
         </div>
       </SettingCard>
     </>

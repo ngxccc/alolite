@@ -66,6 +66,16 @@ pub async fn export_custom_stickers_tpl(state: State<'_, AppCoreState>) -> Resul
 }
 
 #[tauri::command]
+pub async fn export_diagnostic_report(state: State<'_, AppCoreState>) -> Result<String, String> {
+    state.engine.export_diagnostic_report().await
+}
+
+#[tauri::command]
+pub async fn open_diagnostics_dir(state: State<'_, AppCoreState>) -> Result<(), String> {
+    state.engine.open_diagnostics_dir().await
+}
+
+#[tauri::command]
 pub fn get_autoreply_rules(
     state: State<'_, AppCoreState>,
 ) -> Result<Vec<alolite_core::core::AutoReplyRule>, String> {

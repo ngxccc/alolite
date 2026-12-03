@@ -285,6 +285,8 @@ export const ipc = {
       },
     }),
   exportCustomStickersTemplate: () => call<string>("export_custom_stickers_tpl"),
+  exportDiagnosticReport: () => call<string>("export_diagnostic_report"),
+  openDiagnosticsDir: () => call<void>("open_diagnostics_dir"),
   getAutoreplyRules: () => call<AutoReplyRule[]>("get_autoreply_rules"),
   saveAutoreplyRules: (rules: AutoReplyRule[]) =>
     dispatchStrict({ type: "SaveAutoreplyRules", payload: { rules } }),

@@ -5,6 +5,14 @@ export function exportCustomStickersTemplate(): Promise<string> {
   return getIpcClient().exportCustomStickersTemplate();
 }
 
+export function exportDiagnosticReport(): Promise<string> {
+  return getIpcClient().exportDiagnosticReport();
+}
+
+export function openDiagnosticsDir(): Promise<void> {
+  return getIpcClient().openDiagnosticsDir();
+}
+
 export function spawnMultiProfile(profileName: string): Promise<void> {
   return getIpcClient().spawnMultiProfile(profileName);
 }

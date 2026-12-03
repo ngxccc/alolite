@@ -62,6 +62,8 @@ async fn main() -> anyhow::Result<()> {
             commands::import_local_history,
             commands::auto_detect_import_history,
             commands::export_custom_stickers_tpl,
+            commands::export_diagnostic_report,
+            commands::open_diagnostics_dir,
             commands::get_autoreply_rules,
             commands::get_dev_diagnostics,
             commands::list_audio_devices,
