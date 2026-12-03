@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 
 use anyhow::Result;
 use reqwest::cookie::Jar;
@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::domains::{default_lp_chat, default_lp_control, default_ws, Domains};
 use super::{build_http_client, Session, ZALO_UA};
+use crate::protocol::messaging::attachments::FileDoneRegistry;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LoginInfo {
@@ -151,20 +152,39 @@ impl Session {
         let _ = self.save_device_identity(path);
     }
 
-    /// Clears credentials and cookies while retaining stable device identity (`imei`, `known_uids`).
-    pub fn logout(&mut self) {
-        if let Some(uin) = self.login.as_ref().map(|l| l.uin.clone()) {
-            self.record_known_uid(&uin);
-        }
+    fn reset_account_state_inner(&mut self, rebuild_http: bool) {
         self.login = None;
         self.zpw_sek = None;
         self.secret_key = None;
         self.session_key = None;
         self.expired_at = None;
+        self.companion_ik = None;
+        self.companion_priv = None;
+        self.companion_master_id = None;
+        self.companion_link_id = None;
+        self.server_zpw_sek = Arc::new(StdMutex::new(None));
+        self.ws_outbound = Arc::new(StdMutex::new(None));
+        self.file_done = FileDoneRegistry::default();
         self.jar = Arc::new(Jar::default());
-        if let Ok(c) = build_http_client(&self.jar) {
-            self.http = c;
+        if rebuild_http {
+            if let Ok(c) = build_http_client(&self.jar) {
+                self.http = c;
+            }
         }
+    }
+
+    fn reset_account_state(&mut self) -> Result<()> {
+        self.reset_account_state_inner(false);
+        self.http = build_http_client(&self.jar)?;
+        Ok(())
+    }
+
+    /// Clears credentials and cookies while retaining stable device identity (`imei`, `known_uids`).
+    pub fn logout(&mut self) {
+        if let Some(uin) = self.login.as_ref().map(|l| l.uin.clone()) {
+            self.record_known_uid(&uin);
+        }
+        self.reset_account_state_inner(true);
     }
 
     pub fn save_to_file(&self, path: impl AsRef<Path>) -> Result<()> {
@@ -215,6 +235,7 @@ impl Session {
         use base64::Engine;
         let text = std::fs::read_to_string(path.as_ref())?;
         let saved: SavedSession = serde_json::from_str(&text)?;
+        self.reset_account_state()?;
 
         self.imei = if saved.imei.len() == 69 {
             saved.imei
@@ -434,5 +455,74 @@ mod tests {
         assert_eq!(s2.logged_uids_csv(), "46784157848677799");
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn load_from_file_resets_cookie_jar_keys_and_shared_handles_across_accounts() {
+        use reqwest::cookie::CookieStore;
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::common::data_dir::AppPaths::new(dir.path());
+
+        let mut s = Session::new(paths.clone(), false, false).unwrap();
+        s.login = Some(LoginInfo {
+            uin: "111".into(),
+            display_name: "Acc A".into(),
+            zpw_sek: "sek_a".into(),
+            ..Default::default()
+        });
+        s.secret_key = Some(vec![1u8; 32]);
+        s.set_zpw_sek("sek_a".into());
+        let chat_url = reqwest::Url::parse("https://tt-chat-wpa.zaloapp.com").unwrap();
+        s.jar.add_cookie_str("zpsid=acc_a_sid; Path=/", &chat_url);
+        let old_snap = s.clone();
+
+        let mut acc_b_no_key = Session::new(paths.clone(), false, false).unwrap();
+        acc_b_no_key.login = Some(LoginInfo {
+            uin: "222".into(),
+            display_name: "Acc B".into(),
+            zpw_sek: "sek_b_nokey".into(),
+            ..Default::default()
+        });
+        acc_b_no_key.zpw_sek = Some("sek_b_nokey".into());
+        let path_b_nokey = dir.path().join("acc_b_nokey.json");
+        acc_b_no_key.save_to_file(&path_b_nokey).unwrap();
+
+        s.load_from_file(&path_b_nokey).unwrap();
+        assert_eq!(s.secret_key, None);
+        let hdr = s
+            .jar
+            .cookies(&chat_url)
+            .and_then(|v| v.to_str().ok().map(str::to_string))
+            .unwrap_or_default();
+        assert!(hdr.contains("zpw_sek=sek_b_nokey"));
+        assert!(!hdr.contains("acc_a_sid"));
+        assert!(!hdr.contains("sek_a"));
+
+        old_snap.stash_server_zpw_sek("leaked_from_a".into());
+        assert_eq!(s.take_server_zpw_sek(), None);
+
+        let mut acc_b = Session::new(paths, false, false).unwrap();
+        acc_b.login = Some(LoginInfo {
+            uin: "222".into(),
+            display_name: "Acc B".into(),
+            zpw_sek: "sek_b".into(),
+            ..Default::default()
+        });
+        acc_b.secret_key = Some(vec![2u8; 32]);
+        acc_b.zpw_sek = Some("sek_b".into());
+        let path_b = dir.path().join("acc_b.json");
+        acc_b.save_to_file(&path_b).unwrap();
+
+        s.load_from_file(&path_b).unwrap();
+        assert_eq!(s.secret_key, Some(vec![2u8; 32]));
+        let hdr2 = s
+            .jar
+            .cookies(&chat_url)
+            .and_then(|v| v.to_str().ok().map(str::to_string))
+            .unwrap_or_default();
+        assert!(hdr2.contains("zpw_sek=sek_b"));
+        assert!(!hdr2.contains("acc_a_sid"));
+        assert!(!hdr2.contains("sek_b_nokey"));
     }
 }
