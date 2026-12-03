@@ -424,7 +424,7 @@ function FriendRequestsPanel({ items, mediaCache }: FriendRequestsPanelProps) {
           Không có lời mời kết bạn nào
         </div>
       ) : (
-        <div className="flex flex-col gap-3">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">
           {incoming.map((r) => (
             <FriendRequestCard
               key={r.user_id}
@@ -441,7 +441,7 @@ function FriendRequestsPanel({ items, mediaCache }: FriendRequestsPanelProps) {
           <div className="mt-6 mb-3 text-sm font-medium text-foreground">
             Lời mời đã gửi ({outgoing.length})
           </div>
-          <div className="flex flex-col gap-3">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">
             {outgoing.map((r) => (
               <FriendRequestCard
                 key={r.user_id}
@@ -459,7 +459,7 @@ function FriendRequestsPanel({ items, mediaCache }: FriendRequestsPanelProps) {
           <div className="mt-6 mb-3 text-sm font-medium text-foreground">
             Gợi ý kết bạn ({recommendations.length})
           </div>
-          <div className="flex flex-col gap-3">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">
             {recommendations.map((r) => (
               <FriendRequestCard
                 key={r.user_id}
@@ -481,15 +481,20 @@ interface FriendRequestCardProps {
   kind: "incoming" | "outgoing" | "recommendation";
 }
 
-function formatRequestTime(createdAt: number): string {
-  if (!createdAt) return "Gần đây";
+function formatRequestTime(
+  createdAt: number,
+  kind: "incoming" | "outgoing" | "recommendation",
+): string {
+  if (!createdAt || createdAt <= 0) {
+    return kind === "outgoing" ? "Bạn đã gửi lời mời" : "Gần đây";
+  }
   const ms = createdAt < 1_000_000_000_000 ? createdAt * 1000 : createdAt;
   return new Date(ms).toLocaleDateString("vi-VN");
 }
 
 function FriendRequestCard({ request, mediaCache, kind }: FriendRequestCardProps) {
   const displayName = request.display_name || request.zalo_name || request.user_id;
-  const timeLabel = formatRequestTime(request.created_at);
+  const timeLabel = formatRequestTime(request.created_at, kind);
   const message =
     request.message.trim() ||
     (kind === "recommendation"
@@ -499,7 +504,7 @@ function FriendRequestCard({ request, mediaCache, kind }: FriendRequestCardProps
         : `Xin chào, mình là ${displayName}. Kết bạn với mình nhé!`);
 
   return (
-    <Card className="w-99.25 gap-0 p-3">
+    <Card className="w-full gap-0 p-3">
       <div className="mb-2 flex items-start gap-3">
         <UserAvatar
           id={request.user_id}
