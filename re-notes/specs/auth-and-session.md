@@ -1,7 +1,7 @@
 # Authentication, Session Lifecycle & Trusted Device Protocol
 
 Domain: `auth-session`
-Last verified: 2026-12-02
+Last verified: 2026-12-03
 Status: Ground-Truth Verified
 Evidence tags: **[O]** Observed directly in wire traffic and official protocol behavior, **[V]** Cross-verified against live sessions and clean-room differential tests.
 
@@ -105,6 +105,7 @@ Implemented in `crates/alolite-core/src/protocol/session/persistence.rs`:
    - `avatar` is a plain HTTPS image URL on `*.zadn.vn` (normalizable for UI rendering; prefetched without cookies when rendering outside restricted WebViews).
 3. **Wait for Confirmation (`chk_wait_cfirm`)**:
    - Returns `error_code: 18012` while scanned but awaiting tap on Mobile (`"ĐĂNG NHẬP"`).
+   - Returns `error_code: 18010` (`data: null`, user rejected login on mobile) when the user cancels/rejects confirmation on Mobile; desktop clients discard the rejected ticket and request a fresh QR code.
    - No FaceID/biometric prompt is triggered by QR1 when `qr_format_trust_device == 0`; any biometric prompt during PC setup belongs instead to Sync V1/V2 message-key transfer (`transfer_after_login`, see `re-notes/specs/sync-and-e2ee.md`).
    - Returns authenticated session cookies + account info upon user confirmation.
 

@@ -1,7 +1,7 @@
 # HTTP REST Endpoint Catalog, Envelopes & WebSocket Registry
 
 Domain: `command-registry`
-Last verified: 2026-12-02
+Last verified: 2026-12-03
 Status: Ground-Truth Verified
 Evidence tags: **[O]** Observed directly from official protocol behavior and live traffic, **[V]** Cross-verified against live QR-authenticated sessions and `alolite-core`.
 
@@ -33,6 +33,7 @@ build params (JSON object)
 | `429`          | Rate limited                       | Exponential backoff with jitter                 |
 | `600` / `-102` | Session missing or expired         | Fail closed; clear session and trigger re-auth  |
 | `10002`        | Group not found (`cm/getrecentv2`) | Expected when called with a 1:1 UID             |
+| `18010`        | QR login rejected on mobile        | Discard ticket and request a fresh QR code      |
 | `18012`        | QR scanned, awaiting confirmation  | Continue `chk_wait_cfirm` polling               |
 | `18022`        | Invalid signature                  | Wrong `signkey` field set (e.g. unwanted `ref`) |
 | `18029`        | Captcha required                   | Prompt captcha via `11325` and retry `11176`    |
