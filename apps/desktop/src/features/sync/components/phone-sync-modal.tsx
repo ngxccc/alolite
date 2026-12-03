@@ -34,10 +34,24 @@ export function PhoneSyncModal() {
               Các bước thực hiện trên điện thoại:
             </div>
             <div className="text-muted-foreground">1. Mở ứng dụng Zalo trên điện thoại.</div>
-            <div className="mt-1 font-medium text-primary">
+            <div
+              className={
+                (phoneSyncProgress?.current ?? 0) >= 0.4 ||
+                /đã xác nhận|đang nén|đang tải|đang giải mã|hoàn tất/i.test(progressStatus)
+                  ? "mt-1 text-muted-foreground"
+                  : "mt-1 font-medium text-primary"
+              }
+            >
               2. Khi màn hình hiện "Đồng bộ tin nhắn?", bấm "Đồng bộ ngay".
             </div>
-            <div className="mt-1 font-medium text-[hsl(var(--online,142_71%_45%))]">
+            <div
+              className={
+                (phoneSyncProgress?.current ?? 0) >= 0.4 ||
+                /đã xác nhận|đang nén|đang tải|đang giải mã|hoàn tất/i.test(progressStatus)
+                  ? "mt-1 text-muted-foreground"
+                  : "mt-1 font-medium text-[hsl(var(--online,142_71%_45%))]"
+              }
+            >
               3. Xác thực bằng FaceID / Vân tay / Mã PIN trên điện thoại.
             </div>
           </div>
