@@ -435,15 +435,19 @@ pub async fn reject_friend_request(s: &Session, fid: &str) -> Result<ActionAck> 
 }
 
 fn parse_incoming_friend_request(v: &Value) -> Option<IncomingFriendRequest> {
-    let user_id = crate::protocol::wire::pick_str(v, &["userId", "uid", "fromUid", "id"])?;
+    let info = v.get("dataInfo").unwrap_or(v);
+    if info.get("recommType").and_then(Value::as_i64) != Some(2) {
+        return None;
+    }
+    let user_id = crate::protocol::wire::pick_str(info, &["userId", "uid", "fromUid", "id"])?;
     if user_id.is_empty() {
         return None;
     }
     let zalo_name =
-        crate::protocol::wire::pick_str(v, &["zaloName", "displayName", "dName", "name"])
+        crate::protocol::wire::pick_str(info, &["zaloName", "displayName", "dName", "name"])
             .unwrap_or_default();
     let display_name =
-        crate::protocol::wire::pick_str(v, &["displayName", "dName", "zaloName", "name"])
+        crate::protocol::wire::pick_str(info, &["displayName", "dName", "zaloName", "name"])
             .unwrap_or_else(|| {
                 if zalo_name.is_empty() {
                     user_id.clone()
@@ -451,18 +455,20 @@ fn parse_incoming_friend_request(v: &Value) -> Option<IncomingFriendRequest> {
                     zalo_name.clone()
                 }
             });
-    let avatar = crate::protocol::wire::pick_str(v, &["avatar", "avt"]).unwrap_or_default();
-    let freq_info = v.get("fReqInfo");
-    let message = freq_info
-        .and_then(|info| crate::protocol::wire::pick_str(info, &["message", "msg"]))
-        .or_else(|| crate::protocol::wire::pick_str(v, &["message", "msg"]))
+    let avatar = crate::protocol::wire::pick_str(info, &["avatar", "avt"]).unwrap_or_default();
+    let message = info
+        .get("recommInfo")
+        .or_else(|| info.get("fReqInfo"))
+        .and_then(|sub| crate::protocol::wire::pick_str(sub, &["message", "msg"]))
+        .or_else(|| crate::protocol::wire::pick_str(info, &["message", "msg"]))
         .unwrap_or_default();
-    let created_at = freq_info
-        .and_then(|info| info.get("time").and_then(Value::as_i64))
+    let created_at = info
+        .get("fReqInfo")
+        .and_then(|sub| sub.get("time").and_then(Value::as_i64))
         .or_else(|| {
-            ["time", "createdTime", "recommTime", "ts"]
+            ["recommTime", "time", "createdTime", "ts"]
                 .iter()
-                .find_map(|k| v.get(*k).and_then(Value::as_i64))
+                .find_map(|k| info.get(*k).and_then(Value::as_i64))
         })
         .unwrap_or(0);
 
@@ -482,29 +488,43 @@ fn parse_incoming_friend_request(v: &Value) -> Option<IncomingFriendRequest> {
 /// Returns an error if unauthenticated or the endpoint fails.
 pub async fn get_incoming_friend_requests(s: &Session) -> Result<Vec<IncomingFriendRequest>> {
     require_login(s)?;
-    let body = obj(&[("imei", json!(s.imei))]);
+    let body = obj(&[
+        ("page", json!(1)),
+        ("count", json!(50)),
+        ("avatar_size", json!(160)),
+        ("imei", json!(s.imei)),
+    ]);
     let resp = s
         .api_get_with_plain_fallback(
-            registry::social::FRIEND_REQUESTED_LIST,
+            registry::social::FRIEND_RECOMMENDS_V2_LIST,
             Some(&body),
             "friends::get_incoming_friend_requests::encoded_params",
         )
         .await
         .map_err(|e| e.context("không tải được danh sách lời mời kết bạn"))?;
     let data_root = resp.get("data").unwrap_or(&resp);
-    let items = match data_root {
-        Value::Array(arr) => arr.as_slice(),
-        Value::Object(o) => ["data", "requests", "items", "recommItems"]
+    let requests = match data_root {
+        Value::Array(arr) => arr
             .iter()
-            .find_map(|k| o.get(*k).and_then(Value::as_array))
-            .map(Vec::as_slice)
-            .unwrap_or(&[]),
-        _ => &[],
+            .filter_map(parse_incoming_friend_request)
+            .collect(),
+        Value::Object(o) => {
+            if let Some(arr) = ["data", "requests", "items", "recommItems"]
+                .iter()
+                .find_map(|k| o.get(*k).and_then(Value::as_array))
+            {
+                arr.iter()
+                    .filter_map(parse_incoming_friend_request)
+                    .collect()
+            } else {
+                o.values()
+                    .filter_map(parse_incoming_friend_request)
+                    .collect()
+            }
+        }
+        _ => Vec::new(),
     };
-    Ok(items
-        .iter()
-        .filter_map(parse_incoming_friend_request)
-        .collect())
+    Ok(requests)
 }
 
 /// Normalize a Vietnamese or international phone string for `/api/friend/profile/get`.
