@@ -151,6 +151,48 @@ Implemented in `crates/alolite-core/src/protocol/messaging/` and tested in `crat
 
 ---
 
-## 7. Open Questions [U]
+## 7. Sticker Catalog, Owned Packs & Keyword Suggestions [O, V]
+
+All sticker catalog and suggestion endpoints target the `sticker` domain (`zpw_service_map_v3.sticker`), use `GET` with standard common query parameters, and pass AES-encrypted JSON in `&params=` (except `11748` which omits `params`).
+
+### 7.1 Owned Sticker Packs & Catalog Resolution [O, V]
+
+- **Owned Pack List (`11745` `GET /api/message/sticker/personalized/list`)**:
+  - Request `params`: `{"imei":"<client_id>"}`.
+  - Response `data`: `{"sticker_cates":[<cateId>,...],"version":<u64>,"removeSticker":[{"sticker_id":<u64>}],"expired_time":<seconds>}`.
+  - `sticker_cates` is ordered by display precedence (fallback `[0]` for the built-in Onion pack). `expired_time` is in seconds (`refetchDelayMs = expired_time * 1000`). `removeSticker` lists individually hidden sticker IDs excluded from search and suggestion results.
+- **Owned Pack Mutation (`11746` `GET /api/message/sticker/personalized/update`)**:
+  - Request `params`: `{"version":<u64>,"sticker_cates":[<cateId>,...],"imei":"<client_id>"}`.
+  - Response `data`: `{"version":<u64>,"sticker_cates":[<cateId>,...]}`. Adding a pack prepends (`unshift`) its `cateId`; removing splices it; reordering submits the full ordered array.
+- **Catalog Bootstrap (`12020` `GET /api/message/sticker/category/list/v2`)**:
+  - Request `params`: `""` (AES-encrypted empty string).
+  - Response `data`: `{"dataUrl":"https://...","cs":"<md5_hex>","data":[...],"exCateIds":[<cateId>,...]}`.
+  - The client fetches `dataUrl` (upgraded to HTTPS, optionally gzip-compressed), validates the response body against `cs` (falling back to inline `data` on mismatch), and filters out any category whose `id` is in `exCateIds`.
+  - Category visibility (`is_hidden`): `0` (`PUBLIC`), `1` (`OFF`), `2` (`DEV`), `5` (`HIDE_STORE`), `6` (`PRIVATE`), `7` (`EXCLUSIVE`). Public store listings hide `OFF` and `HIDE_STORE`.
+- **Private / Missing Pack Metadata (`11156` `GET /api/message/sticker/category/detail`)**:
+  - Request `params`: `{"cid":<cateId>}`. Used to resolve metadata for an owned pack ID absent from the public `12020` catalog (such as `PRIVATE` or `EXCLUSIVE` packs).
+- **Pack Stickers (`11284` `GET /api/message/sticker/category/sticker_detail`) & Single Sticker (`11279` `GET /api/message/sticker/sticker_detail`)**:
+  - `11284` request `params`: `{"cid":"<cateId>"}` (`cid` serialized as string); returns an array of sticker descriptors (`id`, `cateId`, `type`, `stickerUrl`, `stickerSpriteUrl`, `stickerWebpUrl`, `totalFrames`, `version`, `checksum`).
+  - `11279` request `params`: `{"sid":<stickerId>}`; returns a single sticker descriptor.
+- **Multi-Device Sync**:
+  - Control events with `act == "sync"` carry `{"version":<u64>,"stickerCates":[<cateId>,...]}`. Clients apply the update only when `incoming.version > local.version`, triggering a `11745` refetch if `stickerCates` is absent or empty.
+
+### 7.2 Keyword-Driven Composer Suggestions (`11740`, `11741`) [O, V]
+
+- **Keyword Dictionary (`11740` `GET /api/message/sticker/suggest/keywords`)**:
+  - Request `params`: `{"imei":"<client_id>"}`. Refreshed when server config `ver_sticker_giphy_suggest` differs from the locally stored `ver_sticker_suggest`.
+  - Response `data`: `{"keywords":["..."],"word_search":<u32>}`, where `word_search` caps the maximum word count eligible for composer suggestions.
+- **Composer Matching Rules (V2)**:
+  - Rejects empty text, `#`-prefixed text, multiline text (`\n`), and inputs whose whitespace-delimited word count exceeds `word_search`.
+  - Lowercases trimmed text (`VNM`) and computes a Vietnamese diacritic-stripped copy (`STRIP`). Looks up the accented phrase in the keyword set first; if absent, checks the diacritic-stripped phrase.
+- **Suggestion Lookup (`11741` `GET /api/message/sticker/suggest/stickers`)**:
+  - Request `params`: `{"keyword":"<matched>","gif":1,"guggy":0|1,"imei":"<client_id>"}` (plus optional `zmd_type: 1` and `zmd_class` when model-predicted).
+  - Response `data`: `{"sugg_sticker":[{"cate_id":<u64>,"sticker_id":<u64>}],"sugg_gif":[...],"sugg_guggy":[...],"expired_time":<u64>}`. Non-empty responses are cached by keyword for `expired_time`.
+- **E2EE Privacy Boundary**:
+  - E2EE threads do not send typed composer text to `11741`; suggestions in E2EE chats are evaluated locally and hydrated by `(cate_id, sticker_id)` only.
+
+---
+
+## 8. Open Questions [U]
 
 - Complete per-field schemas for infrequently called `Group` (`57` endpoints) and `File` (`43` endpoints) families remain partially mapped and should be documented on demand as each command is exercised.
