@@ -61,6 +61,8 @@ describe("rust boundary guardrails", () => {
       "crates/alolite-core/src/bin/alolite-mcp.rs:1",
       "crates/alolite-core/src/bin/alolite-mcp.rs:1",
       "crates/alolite-desktop/src/commands.rs:1",
+      "crates/alolite-desktop/src/commands.rs:2",
+      "crates/alolite-desktop/src/commands.rs:3",
       "crates/alolite-desktop/src/main.rs:1",
       "crates/alolite-desktop/src/main.rs:2",
       "crates/alolite-desktop/src/main.rs:3",
@@ -197,6 +199,8 @@ describe("rust boundary guardrails", () => {
       path.join(fakeRepo, "crates/alolite-desktop/src/commands.rs"),
       [
         'let _ = std::fs::write("custom_stickers.json", "{}");',
+        'let _ = std::fs::write("alolite.log", "");',
+        'let _ = std::fs::write("alolite.log.1", "");',
         'eprintln!("! nạp session.json thất bại");',
       ].join("\n"),
     );

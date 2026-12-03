@@ -115,6 +115,18 @@ impl AppPaths {
     }
 
     #[must_use]
+    pub fn app_log_file(&self) -> PathBuf {
+        self.data_dir.join("alolite.log")
+    }
+
+    #[must_use]
+    pub fn rotated_log_file(path: &Path) -> PathBuf {
+        let mut os = path.as_os_str().to_os_string();
+        os.push(".1");
+        PathBuf::from(os)
+    }
+
+    #[must_use]
     pub fn sync_v2_temp_files(&self) -> [PathBuf; 3] {
         [
             self.data_dir.join("sync_v2_message.bin"),
@@ -299,6 +311,26 @@ pub fn resolve(args: &[String], env: &StorageEnv<'_>) -> Result<(PathBuf, bool)>
         return Ok((base.join("profiles").join(prof), true));
     }
     Ok((base, is_private))
+}
+
+pub fn ensure_parent_dir(path: &Path) -> Result<()> {
+    let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) else {
+        return Ok(());
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder = std::fs::DirBuilder::new();
+        builder
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)
+            .with_context(|| format!("Không tạo được thư mục {}", parent.display()))?;
+    }
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(parent)
+        .with_context(|| format!("Không tạo được thư mục {}", parent.display()))?;
+    Ok(())
 }
 
 pub fn prepare(path: &Path, private: bool) -> Result<()> {

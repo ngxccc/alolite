@@ -1,9 +1,17 @@
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, LazyLock, Mutex};
+
+use anyhow::{bail, Context, Result};
+
+use crate::data_dir::{self, AppPaths};
+
+pub const DEFAULT_LOG_MAX_BYTES: u64 = 5 * 1024 * 1024;
+const DEFAULT_LOG_CHANNEL_CAPACITY: usize = 1024;
 
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct LogEntry {
@@ -126,6 +134,283 @@ static LOG_FILTER: LazyLock<Mutex<LogFilter>> = LazyLock::new(|| {
     })
 });
 
+enum SinkCommand {
+    Line { text: String, flush: bool },
+    Flush(SyncSender<()>),
+}
+
+struct LogFileSink {
+    tx: SyncSender<SinkCommand>,
+    dropped: Arc<AtomicU64>,
+    dropped_since_notice: Arc<AtomicU64>,
+}
+
+impl LogFileSink {
+    fn open(path: PathBuf, max_bytes: u64, capacity: usize) -> Result<Self> {
+        data_dir::ensure_parent_dir(&path)?;
+        let file = open_private_log_file(&path, false)
+            .with_context(|| format!("Không mở được tệp log {}", path.display()))?;
+        let initial_bytes = file.metadata().map(|m| m.len()).unwrap_or(0);
+        let (tx, rx) = mpsc::sync_channel::<SinkCommand>(capacity);
+        let dropped = Arc::new(AtomicU64::new(0));
+        let dropped_since_notice = Arc::new(AtomicU64::new(0));
+        let writer_dropped_notice = Arc::clone(&dropped_since_notice);
+
+        std::thread::Builder::new()
+            .name("alolite-log-writer".into())
+            .spawn(move || {
+                run_log_writer(
+                    path,
+                    file,
+                    initial_bytes,
+                    max_bytes,
+                    rx,
+                    writer_dropped_notice,
+                );
+            })
+            .context("Không khởi tạo được luồng ghi log")?;
+
+        Ok(Self {
+            tx,
+            dropped,
+            dropped_since_notice,
+        })
+    }
+
+    fn try_log(&self, text: String, level: LogLevel) {
+        let flush = matches!(level, LogLevel::Error | LogLevel::Warn);
+        match self.tx.try_send(SinkCommand::Line { text, flush }) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => {
+                self.dropped.fetch_add(1, Ordering::Relaxed);
+                self.dropped_since_notice.fetch_add(1, Ordering::Relaxed);
+            }
+            Err(TrySendError::Disconnected(_)) => {}
+        }
+    }
+
+    fn flush(&self) {
+        let (ack_tx, ack_rx) = mpsc::sync_channel(1);
+        if self.tx.send(SinkCommand::Flush(ack_tx)).is_ok() {
+            let _ = ack_rx.recv();
+        }
+    }
+
+    fn dropped_count(&self) -> u64 {
+        self.dropped.load(Ordering::Relaxed)
+    }
+}
+
+fn open_private_log_file(path: &Path, truncate: bool) -> std::io::Result<File> {
+    let mut opts = OpenOptions::new();
+    opts.create(true).write(true);
+    if truncate {
+        opts.truncate(true);
+    } else {
+        opts.append(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let file = opts.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(file)
+}
+
+fn write_and_rotate(
+    path: &Path,
+    file: &mut Option<File>,
+    written_bytes: &mut u64,
+    max_bytes: u64,
+    line: &str,
+    flush: bool,
+) {
+    let line_bytes = (line.len() as u64).saturating_add(1);
+    if max_bytes > 0
+        && *written_bytes > 0
+        && written_bytes.saturating_add(line_bytes) > max_bytes
+    {
+        if let Some(mut current) = file.take() {
+            let _ = current.flush();
+        }
+        let backup = AppPaths::rotated_log_file(path);
+        let _ = std::fs::remove_file(&backup);
+        let _ = std::fs::rename(path, &backup);
+        *file = open_private_log_file(path, true).ok();
+        *written_bytes = 0;
+    }
+
+    if let Some(current) = file.as_mut() {
+        if writeln!(current, "{line}").is_ok() {
+            *written_bytes = written_bytes.saturating_add(line_bytes);
+        }
+        if flush {
+            let _ = current.flush();
+        }
+    }
+}
+
+fn run_log_writer(
+    path: PathBuf,
+    initial_file: File,
+    initial_bytes: u64,
+    max_bytes: u64,
+    rx: mpsc::Receiver<SinkCommand>,
+    dropped_since_notice: Arc<AtomicU64>,
+) {
+    let mut file = Some(initial_file);
+    let mut written_bytes = initial_bytes;
+
+    while let Ok(cmd) = rx.recv() {
+        match cmd {
+            SinkCommand::Line { text, flush } => {
+                let dropped = dropped_since_notice.swap(0, Ordering::Relaxed);
+                if dropped > 0 {
+                    let notice = format_utc_log_line(
+                        crate::clock::unix_now(),
+                        "core",
+                        LogLevel::Warn,
+                        &format!("log-file channel overflow: dropped {dropped} line(s)"),
+                    );
+                    write_and_rotate(
+                        &path,
+                        &mut file,
+                        &mut written_bytes,
+                        max_bytes,
+                        &notice,
+                        true,
+                    );
+                }
+                write_and_rotate(&path, &mut file, &mut written_bytes, max_bytes, &text, flush);
+            }
+            SinkCommand::Flush(ack) => {
+                if let Some(current) = file.as_mut() {
+                    let _ = current.flush();
+                }
+                let _ = ack.send(());
+            }
+        }
+    }
+
+    if let Some(mut current) = file.take() {
+        let _ = current.flush();
+    }
+}
+
+static APP_LOG_SINK: LazyLock<Mutex<Option<LogFileSink>>> = LazyLock::new(|| Mutex::new(None));
+static APP_LOG_ENABLED: AtomicBool = AtomicBool::new(false);
+
+pub fn parse_http_dump_flags(args: &[String]) -> (bool, bool) {
+    let dump_http = args
+        .iter()
+        .any(|a| a == "-d" || a == "--dump" || a == "--dump-http");
+    let dump_http_raw = args
+        .iter()
+        .any(|a| a == "--dump-raw" || a == "--dump-http-raw");
+    (dump_http, dump_http_raw)
+}
+
+pub fn parse_log_file_flag(args: &[String]) -> Result<Option<String>> {
+    let mut result = None;
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--log-file" {
+            let next = args
+                .get(i + 1)
+                .filter(|v| !v.is_empty() && !v.starts_with('-'))
+                .context("--log-file yêu cầu đường dẫn hoặc 'auto'")?;
+            result = Some(next.clone());
+            i += 2;
+            continue;
+        }
+        if let Some(val) = args[i].strip_prefix("--log-file=") {
+            if val.trim().is_empty() {
+                bail!("--log-file yêu cầu đường dẫn không rỗng hoặc 'auto'");
+            }
+            result = Some(val.to_string());
+        }
+        i += 1;
+    }
+    Ok(result)
+}
+
+pub fn resolve_log_file_path(
+    cli_value: Option<&str>,
+    env_value: Option<&str>,
+    paths: &AppPaths,
+) -> Option<PathBuf> {
+    let raw = cli_value.or(env_value)?.trim();
+    if raw.is_empty()
+        || raw == "0"
+        || raw.eq_ignore_ascii_case("false")
+        || raw.eq_ignore_ascii_case("off")
+    {
+        return None;
+    }
+    if raw == "1" || raw.eq_ignore_ascii_case("auto") {
+        return Some(paths.app_log_file());
+    }
+    Some(PathBuf::from(raw))
+}
+
+pub fn init_log_file_from_cli(args: &[String], paths: &AppPaths) -> Result<Option<PathBuf>> {
+    let cli_val = parse_log_file_flag(args)?;
+    let env_val = std::env::var("ALOLITE_LOG_FILE").ok();
+    let Some(target) = resolve_log_file_path(cli_val.as_deref(), env_val.as_deref(), paths) else {
+        return Ok(None);
+    };
+    let sink = LogFileSink::open(
+        target.clone(),
+        DEFAULT_LOG_MAX_BYTES,
+        DEFAULT_LOG_CHANNEL_CAPACITY,
+    )?;
+    if let Ok(mut guard) = APP_LOG_SINK.lock() {
+        *guard = Some(sink);
+    }
+    APP_LOG_ENABLED.store(true, Ordering::Relaxed);
+    Ok(Some(target))
+}
+
+pub fn flush_log_file() {
+    if let Ok(guard) = APP_LOG_SINK.lock() {
+        if let Some(sink) = guard.as_ref() {
+            sink.flush();
+        }
+    }
+}
+
+pub fn dropped_log_lines() -> u64 {
+    APP_LOG_SINK
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().map(LogFileSink::dropped_count))
+        .unwrap_or(0)
+}
+
+pub fn format_utc_log_line(unix_secs: i64, tag: &str, level: LogLevel, msg: &str) -> String {
+    let instant =
+        jiff::Timestamp::from_millisecond(unix_secs.saturating_mul(1000)).unwrap_or_default();
+    let dt = instant.to_zoned_datetime(jiff::tz::TimeZone::UTC);
+    format!(
+        "[{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z] [{}/{}] {}",
+        dt.year(),
+        dt.month(),
+        dt.day(),
+        dt.hour(),
+        dt.minute(),
+        dt.second(),
+        level.short_code(),
+        tag,
+        msg
+    )
+}
+
 pub fn init_from_cli(dev_mode: bool, verbose: bool, log_flag: Option<&str>) {
     let env_spec = std::env::var("ALOLITE_LOG").ok();
     let effective =
@@ -159,6 +444,14 @@ pub fn log_enabled(tag: &str, level: LogLevel) -> bool {
 #[allow(clippy::print_stderr, reason = "central tagged logger sink")]
 pub fn emit_tag(tag: &str, level: LogLevel, msg: &str) {
     eprintln!("[{}/{}] {}", level.short_code(), tag, msg);
+    if APP_LOG_ENABLED.load(Ordering::Relaxed) {
+        if let Ok(guard) = APP_LOG_SINK.lock() {
+            if let Some(sink) = guard.as_ref() {
+                let line = format_utc_log_line(crate::clock::unix_now(), tag, level, msg);
+                sink.try_log(line, level);
+            }
+        }
+    }
 }
 
 pub fn log_tag(tag: &str, level: LogLevel, msg: &str) {
@@ -459,10 +752,8 @@ mod tests {
         assert!(filter.allows("ws", LogLevel::Trace));
         assert!(filter.allows("sync", LogLevel::Info));
         assert!(!filter.allows("sync", LogLevel::Debug));
-        // Wildcard fallback
         assert!(filter.allows("other", LogLevel::Warn));
         assert!(!filter.allows("other", LogLevel::Info));
-        // Off never allows
         assert!(!filter.allows("ws", LogLevel::Off));
     }
 
@@ -475,5 +766,116 @@ mod tests {
         let bare = LogFilter::parse("http", LogLevel::Warn);
         assert!(bare.allows("http", LogLevel::Debug));
         assert!(!bare.allows("other", LogLevel::Info));
+    }
+
+    #[test]
+    fn test_parse_http_dump_flags_and_aliases() {
+        assert_eq!(parse_http_dump_flags(&[]), (false, false));
+        assert_eq!(
+            parse_http_dump_flags(&["--dump-http".into()]),
+            (true, false)
+        );
+        assert_eq!(
+            parse_http_dump_flags(&["--dump-http-raw".into()]),
+            (false, true)
+        );
+        assert_eq!(parse_http_dump_flags(&["-d".into()]), (true, false));
+        assert_eq!(parse_http_dump_flags(&["--dump".into()]), (true, false));
+        assert_eq!(parse_http_dump_flags(&["--dump-raw".into()]), (false, true));
+    }
+
+    #[test]
+    fn test_parse_log_file_flag_and_precedence() {
+        let paths = AppPaths::new("/tmp/alolite-data");
+
+        assert!(parse_log_file_flag(&["--log-file".into()]).is_err());
+        assert!(parse_log_file_flag(&["--log-file".into(), "--dev".into()]).is_err());
+        assert!(parse_log_file_flag(&["--log-file=".into()]).is_err());
+
+        assert_eq!(
+            parse_log_file_flag(&["--log-file".into(), "auto".into()]).unwrap(),
+            Some("auto".into())
+        );
+        assert_eq!(
+            parse_log_file_flag(&["--log-file=/var/log/custom.log".into()]).unwrap(),
+            Some("/var/log/custom.log".into())
+        );
+
+        assert_eq!(resolve_log_file_path(None, None, &paths), None);
+        assert_eq!(resolve_log_file_path(None, Some("0"), &paths), None);
+        assert_eq!(resolve_log_file_path(None, Some("false"), &paths), None);
+        assert_eq!(resolve_log_file_path(None, Some("OFF"), &paths), None);
+        assert_eq!(
+            resolve_log_file_path(None, Some("auto"), &paths),
+            Some(paths.app_log_file())
+        );
+        assert_eq!(
+            resolve_log_file_path(None, Some("1"), &paths),
+            Some(paths.app_log_file())
+        );
+        assert_eq!(
+            resolve_log_file_path(Some("/tmp/cli.log"), Some("auto"), &paths),
+            Some(PathBuf::from("/tmp/cli.log"))
+        );
+        assert_eq!(resolve_log_file_path(Some("0"), Some("auto"), &paths), None);
+    }
+
+    #[test]
+    fn test_format_utc_log_line() {
+        assert_eq!(
+            format_utc_log_line(0, "core", LogLevel::Info, "boot"),
+            "[1970-01-01T00:00:00Z] [I/core] boot"
+        );
+        assert_eq!(
+            format_utc_log_line(1_793_467_800, "http", LogLevel::Error, "timeout"),
+            "[2026-10-31T17:30:00Z] [E/http] timeout"
+        );
+    }
+
+    #[test]
+    fn test_log_file_sink_permissions_and_rotation() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path());
+        let log_path = paths.app_log_file();
+        let backup_path = AppPaths::rotated_log_file(&log_path);
+
+        let sink = LogFileSink::open(log_path.clone(), 80, 64).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&log_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        sink.try_log(
+            format_utc_log_line(0, "core", LogLevel::Info, &"a".repeat(30)),
+            LogLevel::Info,
+        );
+        sink.try_log(
+            format_utc_log_line(1, "core", LogLevel::Warn, &"b".repeat(30)),
+            LogLevel::Warn,
+        );
+        sink.flush();
+
+        assert!(backup_path.exists());
+        let current = std::fs::read_to_string(&log_path).unwrap();
+        let backup = std::fs::read_to_string(&backup_path).unwrap();
+        assert!(backup.contains(&"a".repeat(30)));
+        assert!(current.contains(&"b".repeat(30)));
+    }
+
+    #[test]
+    fn test_log_file_sink_bounded_overflow_tracks_drops() {
+        let (tx, _rx) = mpsc::sync_channel::<SinkCommand>(2);
+        let sink = LogFileSink {
+            tx,
+            dropped: Arc::new(AtomicU64::new(0)),
+            dropped_since_notice: Arc::new(AtomicU64::new(0)),
+        };
+
+        for idx in 0..5 {
+            sink.try_log(format!("line-{idx}"), LogLevel::Debug);
+        }
+        assert_eq!(sink.dropped_count(), 3);
     }
 }

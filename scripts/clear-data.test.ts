@@ -40,6 +40,8 @@ describe("resolveClearTargets", () => {
     expect(defaultTargets).toContain(`/home/alice/.local/share/${TAURI_IDENTIFIER}`);
     expect(defaultTargets).toContain(`/home/alice/.cache/${TAURI_IDENTIFIER}`);
     expect(defaultTargets).toContain("/repo/alolite/zalo_history.db");
+    expect(defaultTargets).toContain("/repo/alolite/alolite.log");
+    expect(defaultTargets).toContain("/repo/alolite/alolite.log.1");
 
     const xdgTargets = resolveClearTargets({
       platform: "linux",

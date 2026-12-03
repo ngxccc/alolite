@@ -83,7 +83,7 @@ const TAURI_COMMAND_BLOCKING_RULES: readonly RustLineRule[] = [
   ]);
 
 const RAW_RELATIVE_STORAGE_LITERAL_RE =
-  /(?:^|[^\w/])(?:r#*)?"(?:session\.json|device\.json|threads_cache\.json|zalo_history\.db|app_settings\.json|autoreply_rules\.json|custom_stickers\.json|qr\.png|crash\.log|call-debug\.log|sync_v2_message\.bin|sync_v2_session\.bin|sync_v2_keys\.json|(?:stickers_cache|accounts|dump)(?:\/[^"]*)?)"#?/;
+  /(?:^|[^\w/])(?:r#*)?"(?:session\.json|device\.json|threads_cache\.json|zalo_history\.db|app_settings\.json|autoreply_rules\.json|custom_stickers\.json|qr\.png|crash\.log|call-debug\.log|alolite\.log(?:\.1)?|sync_v2_message\.bin|sync_v2_session\.bin|sync_v2_keys\.json|(?:stickers_cache|accounts|dump)(?:\/[^"]*)?)"#?/;
 
 export function evaluateRustLineRules(
   rule: string,

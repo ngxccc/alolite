@@ -27,14 +27,14 @@ async fn main() -> Result<()> {
 
     let dev_mode = args.iter().any(|a| a == "--dev");
     let verbose = args.iter().any(|a| a == "-v" || a == "--verbose");
-    let dump = args.iter().any(|a| a == "-d" || a == "--dump");
-    let dump_raw = args.iter().any(|a| a == "--dump-raw");
+    let (dump, dump_raw) = logger::parse_http_dump_flags(&args);
     let log_flag = args
         .iter()
         .position(|a| a == "--log")
         .and_then(|i| args.get(i + 1))
         .map(String::as_str);
     logger::init_from_cli(dev_mode, verbose, log_flag);
+    logger::init_log_file_from_cli(&args, &paths)?;
 
     let mut s = Session::new(paths.clone(), dump, dump_raw)?;
     s.load_or_init_device_identity(paths.device_file());
@@ -81,16 +81,20 @@ MCP JSON-RPC stdio server cho AI agent kết nối AloLite.\n\n\
 CÁCH DÙNG:\n\
     alolite-mcp [TÙY CHỌN]\n\n\
 CÁC CỜ LỆNH:\n\
-    -h, --help             Hiển thị thông tin trợ giúp này và thoát\n\
-    -V, --version          Hiển thị phiên bản ứng dụng\n\
-        --data-dir <PATH>  Chỉ định thư mục lưu trữ dữ liệu phiên\n\
-        --profile <NAME>   Chọn hồ sơ tài khoản riêng biệt\n\
-        --print-data-dir   In đường dẫn thư mục lưu trữ và thoát\n\
-        --dev              Bật chế độ DevTools (log mặc định *:info)\n\
-    -v, --verbose          Bật log debug chi tiết (*:debug)\n\
-        --log <SPEC>       Lọc log theo tag/level (ưu tiên hơn ALOLITE_LOG)\n\n\
+    -h, --help                Hiển thị thông tin trợ giúp này và thoát\n\
+    -V, --version             Hiển thị phiên bản ứng dụng\n\
+        --data-dir <PATH>     Chỉ định thư mục lưu trữ dữ liệu phiên\n\
+        --profile <NAME>      Chọn hồ sơ tài khoản riêng biệt\n\
+        --print-data-dir      In đường dẫn thư mục lưu trữ và thoát\n\
+        --dev                 Bật chế độ DevTools (log mặc định *:info)\n\
+    -v, --verbose             Bật log debug chi tiết (*:debug)\n\
+        --log <SPEC>          Lọc log theo tag/level (ưu tiên hơn ALOLITE_LOG)\n\
+        --log-file <PATH|auto> Ghi log gắn tag ra tệp xoay vòng 5 MiB (ưu tiên hơn ALOLITE_LOG_FILE)\n\
+    -d, --dump-http           Lưu gói HTTP đã giải mã vào <data_dir>/dump/ (bí danh: --dump)\n\
+        --dump-http-raw       Lưu gói HTTP nguyên bản vào <data_dir>/dump/ (bí danh: --dump-raw)\n\n\
 BIẾN MÔI TRƯỜNG:\n\
-    ALOLITE_LOG=<SPEC>     Ví dụ: http:debug,ws:trace,*:warn"
+    ALOLITE_LOG=<SPEC>               Ví dụ: http:debug,ws:trace,*:warn\n\
+    ALOLITE_LOG_FILE=<PATH|auto|1|0> Ghi log ra tệp ('auto'/'1' -> <data_dir>/alolite.log; '0' tắt)"
     );
     write_cli_stdout(&help);
 }

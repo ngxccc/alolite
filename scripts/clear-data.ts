@@ -21,6 +21,8 @@ export const LEGACY_ROOT_ENTRIES = [
   "qr.png",
   "crash.log",
   "call-debug.log",
+  "alolite.log",
+  "alolite.log.1",
   "sync_v2_message.bin",
   "sync_v2_session.bin",
   "sync_v2_keys.json",
