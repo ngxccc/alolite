@@ -1,6 +1,3 @@
-//! Core application engine owning the single live [`Session`], WebSocket/poll loops,
-//! SQLite persistence, and image/sticker decoding independent of any GUI framework.
-
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
@@ -42,7 +39,6 @@ pub use call::{CallManager, CallSnapshot};
 #[cfg(test)]
 mod tests;
 
-/// Summary returned by [`CoreEngine::status`].
 #[derive(Debug, Clone, Serialize)]
 pub struct CoreStatus {
     pub app: &'static str,
@@ -61,7 +57,6 @@ struct SettingsState {
     writer_active: bool,
 }
 
-/// Single serialized owner for [`AppSettings`] mutations and non-blocking `app_settings.json` persistence.
 pub(super) struct SettingsOwner {
     state: Arc<StdMutex<SettingsState>>,
     flushed: Arc<tokio::sync::Notify>,
@@ -235,7 +230,6 @@ impl SettingsOwner {
     }
 }
 
-/// UI-independent runtime owning the active Zalo session, polling/WebSocket sync, and SQLite access.
 pub struct CoreEngine {
     pub(super) paths: AppPaths,
     pub(super) session: Arc<Mutex<Session>>,
@@ -246,29 +240,21 @@ pub struct CoreEngine {
     pub(super) sink: Arc<dyn CoreEventSink>,
     pub(super) is_polling: Arc<AtomicBool>,
     pub(super) poll_failures: Arc<AtomicU32>,
-    /// Epoch seconds before which background polling stays paused after repeated failures.
     pub(super) poll_paused_until: Arc<AtomicU64>,
-    /// Set once the server accepted the current credentials; background polling stays idle
-    /// until then so a restored-but-dead `zpw_sek` never produces long-poll traffic.
+    // Background polling and WS stay idle until the server accepts credentials so a dead zpw_sek never loops.
     pub(super) session_verified: Arc<AtomicBool>,
-    /// Set while a password login is running; a concurrent submit is dropped instead of
-    /// minting a second session that invalidates the first.
+    // Drops overlapping password logins so a concurrent submit never invalidates the first token server-side.
     pub(super) login_in_flight: Arc<AtomicBool>,
     pub(super) current_qr_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
-    /// Coordinates the single 1-1 ZRTC call outside `CoreEngine::session` mutex (`INV-9`).
+    // INV-9: isolated from CoreEngine::session mutex.
     pub(super) call_manager: Arc<CallManager>,
-    /// Per-engine synchronization flags, temp key, status note, and ephemeral RSA keys.
     pub(super) sync_state: Arc<SyncState>,
-    /// Cached auto-reply rules and monotonic ID allocator loaded at startup and updated on save.
     pub(super) autoreply_rules: Arc<StdMutex<AutoReplyRuleSet>>,
-    /// Serializes disk writes to `autoreply_rules.json` so concurrent mutations never race.
+    // Serializes disk writes to autoreply_rules.json across concurrent mutations.
     pub(super) autoreply_io_lock: Mutex<()>,
-    /// Serialized owner for application settings and `app_settings.json` persistence (`INV-3`).
     pub(super) settings: SettingsOwner,
 }
 
-/// Fluent builder for constructing a [`CoreEngine`] with explicit [`AppPaths`],
-/// [`CallAudioMode`], SQLite override, event sink, and call timeouts.
 pub struct CoreEngineBuilder {
     session: Session,
     paths: AppPaths,
@@ -282,7 +268,6 @@ pub struct CoreEngineBuilder {
 }
 
 impl CoreEngineBuilder {
-    /// Override the [`AppPaths`] used for SQLite, settings, auto-reply rules, and call dumps.
     #[must_use]
     pub fn paths(mut self, paths: AppPaths) -> Self {
         self.session.set_paths(paths.clone());
@@ -290,56 +275,48 @@ impl CoreEngineBuilder {
         self
     }
 
-    /// Attach an event sink receiving [`CoreEvent`] notifications (default: [`NoopEventSink`]).
     #[must_use]
     pub fn sink(mut self, sink: Arc<dyn CoreEventSink>) -> Self {
         self.sink = sink;
         self
     }
 
-    /// Pin the engine to an explicit SQLite path or `:memory:` instead of `accounts/<uin>_history.db`.
     #[must_use]
     pub fn db_path(mut self, db_path: impl Into<String>) -> Self {
         self.db_path = Some(db_path.into());
         self
     }
 
-    /// Select the audio device backend mode (`System` for desktop, `Null` for headless/tests).
     #[must_use]
     pub fn call_audio_mode(mut self, mode: CallAudioMode) -> Self {
         self.call_audio_mode = mode;
         self
     }
 
-    /// Override the incoming/outgoing call ring timeout.
     #[must_use]
     pub fn ring_timeout(mut self, timeout: Duration) -> Self {
         self.ring_timeout = timeout;
         self
     }
 
-    /// Override the active-call media watchdog timeout.
     #[must_use]
     pub fn media_watchdog_timeout(mut self, timeout: Duration) -> Self {
         self.media_watchdog_timeout = timeout;
         self
     }
 
-    /// Override the ZRTP echo probe timeout.
     #[must_use]
     pub fn echo_probe_timeout(mut self, timeout: Duration) -> Self {
         self.echo_probe_timeout = timeout;
         self
     }
 
-    /// Control whether `AppSettings` are loaded from and saved to disk (default: `true`).
     #[must_use]
     pub fn persist_settings(mut self, persist: bool) -> Self {
         self.persist_settings = persist;
         self
     }
 
-    /// Construct the configured [`CoreEngine`].
     pub fn build(self) -> Arc<CoreEngine> {
         let paths = self.paths;
         let uin = self
@@ -395,7 +372,6 @@ impl CoreEngineBuilder {
 }
 
 impl CoreEngine {
-    /// Start building a [`CoreEngine`] bound to `session`.
     pub fn builder(session: Session) -> CoreEngineBuilder {
         let paths = session.paths().clone();
         CoreEngineBuilder {
@@ -411,19 +387,16 @@ impl CoreEngine {
         }
     }
 
-    /// Return the configured [`CallAudioMode`] for 1-1 ZRTC calls.
     #[must_use]
     pub fn call_audio_mode(&self) -> CallAudioMode {
         self.call_manager.audio_mode()
     }
 
-    /// Return the immutable [`AppPaths`] bound to this engine.
     #[must_use]
     pub fn paths(&self) -> &AppPaths {
         &self.paths
     }
 
-    /// Return a snapshot of the current [`AppSettings`].
     pub fn settings(&self) -> AppSettings {
         self.settings.snapshot()
     }
@@ -432,12 +405,10 @@ impl CoreEngine {
         self.settings.update_with(f)
     }
 
-    /// Wait until all queued background `app_settings.json` writes have flushed to disk.
     pub async fn flush_settings(&self) {
         self.settings.flush().await;
     }
 
-    /// Return the cached auto-reply rule list.
     pub fn autoreply_rules(&self) -> Vec<AutoReplyRule> {
         self.autoreply_rules
             .lock()
@@ -470,10 +441,6 @@ impl CoreEngine {
         Ok(snapshot)
     }
 
-    /// Persist and replace the cached auto-reply rule list without blocking the Tokio worker (`INV-3`).
-    ///
-    /// # Errors
-    /// Returns an error if writing `autoreply_rules.json` fails.
     pub async fn save_autoreply_rules(&self, rules: Vec<AutoReplyRule>) -> anyhow::Result<()> {
         self.mutate_autoreply_rules(|set| {
             set.replace(rules);
@@ -483,10 +450,6 @@ impl CoreEngine {
         Ok(())
     }
 
-    /// Append a new auto-reply rule with a monotonic `rule_<n>` ID and persist to disk (`INV-3`).
-    ///
-    /// # Errors
-    /// Returns an error when `keyword`/`reply_text` is empty or persisting to disk fails.
     pub async fn add_autoreply_rule(
         &self,
         keyword: &str,
@@ -500,10 +463,7 @@ impl CoreEngine {
         .await
     }
 
-    /// Remove all auto-reply rules while keeping the monotonic ID sequence advancing (`INV-3`).
-    ///
-    /// # Errors
-    /// Returns an error if persisting the cleared list to disk fails.
+    /// Clears rules while keeping the monotonic ID sequence advancing.
     pub async fn clear_autoreply_rules(&self) -> anyhow::Result<Vec<AutoReplyRule>> {
         self.mutate_autoreply_rules(|set| {
             set.clear();
@@ -512,17 +472,14 @@ impl CoreEngine {
         .await
     }
 
-    /// Access the shared [`Session`] mutex.
     pub fn session_arc(&self) -> &Arc<Mutex<Session>> {
         &self.session
     }
 
-    /// Emit an event directly to the attached UI sink.
     pub fn emit(&self, event: CoreEvent) {
         self.sink.emit(event);
     }
 
-    /// Whether the server accepted the current credentials during this run.
     pub fn is_session_verified(&self) -> bool {
         self.session_verified.load(Ordering::Relaxed)
     }
@@ -531,7 +488,6 @@ impl CoreEngine {
         self.session_verified.store(verified, Ordering::Relaxed);
     }
 
-    /// Publish the current known `(id, name, is_group)` threads to background polling.
     pub fn set_known_threads(&self, threads: Vec<(String, String, bool)>) {
         if let Ok(mut g) = self.known_threads.lock() {
             *g = threads;
@@ -546,7 +502,6 @@ impl CoreEngine {
         sync_pipeline::snapshot_known_threads(&self.known_threads)
     }
 
-    /// Return current session status and stored thread count.
     pub async fn status(&self) -> CoreStatus {
         let (logged_in, uin, display_name) = {
             let s = self.session.lock().await;

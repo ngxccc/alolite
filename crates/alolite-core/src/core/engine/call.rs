@@ -1,9 +1,3 @@
-//! 1-1 ZRTC audio call coordinator (`CallManager`) for [`CoreEngine`].
-//!
-//! Enforces `INV-7` (single active `CallSession`), `INV-8` (SRTP + redacted logs),
-//! `INV-9` (`CallManager` lives outside `CoreEngine::session` mutex), and `EDGE-5`
-//! (headless mode ignores `401` invites and never opens local audio devices).
-
 use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -35,23 +29,18 @@ use crate::services::call_media::engine::{
 };
 use crate::services::call_media::normalize_device_id;
 
-/// Boxed `Send` future alias used by [`CallSignalingTransport`] for object-safe async dispatch.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// Outbound VoIP signaling transport seam injected into [`CallManager`] (`INV-9`).
-///
-/// Hides [`Session`] credentials and HTTP transport behind one port so [`CallManager`] can
-/// drive outbound call setup, hold/mute signaling, busy rejection, and `LogEndCall` teardown
-/// in-process with an in-memory adapter.
+/// Outbound VoIP signaling port injected into [`CallManager`] (`INV-9`).
 pub trait CallSignalingTransport: Send + Sync {
-    /// Return the authenticated local user's numeric media UID, or `0` if unavailable.
     fn local_uid_u32(&self) -> BoxFuture<'_, u32>;
 
-    /// Initiate an outgoing call (`11300 requestcall`) and return the server's call offer.
     fn request_call<'a>(&'a self, peer_id: &'a str) -> BoxFuture<'a, Result<CallSignalWireData>>;
 
-    /// Dispatch a mid-call or teardown signaling frame (`402`, `405`, `407`, `408`, `409`, `411`, `413`, `416`, `12006`).
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors Zalo 11300/12006 signaling wire frame fields"
+    )]
     fn send_signal<'a>(
         &'a self,
         sig: CallSignalCode,
@@ -63,7 +52,6 @@ pub trait CallSignalingTransport: Send + Sync {
         ext: ExtendData,
     ) -> BoxFuture<'a, Result<()>>;
 
-    /// Reject an incoming call with busy status (`11303 answer` with `status = 1`).
     fn reject_busy<'a>(
         &'a self,
         peer_id: &'a str,
@@ -71,7 +59,6 @@ pub trait CallSignalingTransport: Send + Sync {
         sess_id: &'a str,
     ) -> BoxFuture<'a, Result<()>>;
 
-    /// Report final call duration to the server (`11306` / `LogEndCall`).
     fn log_end_call<'a>(
         &'a self,
         peer_id: &'a str,
@@ -80,7 +67,6 @@ pub trait CallSignalingTransport: Send + Sync {
         duration_secs: u64,
     ) -> BoxFuture<'a, Result<()>>;
 
-    /// Acknowledge a peer's hold (`hold = true`) or unhold (`hold = false`) request.
     fn ack_hold<'a>(
         &'a self,
         hold: bool,
@@ -90,13 +76,11 @@ pub trait CallSignalingTransport: Send + Sync {
     ) -> BoxFuture<'a, Result<()>>;
 }
 
-/// Production [`CallSignalingTransport`] borrowing [`Session`] snapshots transiently (`INV-9`).
 pub struct SessionCallSignalingTransport {
     session: Arc<Mutex<Session>>,
 }
 
 impl SessionCallSignalingTransport {
-    /// Create a signaling adapter backed by the shared [`Session`] mutex.
     pub fn new(session: Arc<Mutex<Session>>) -> Self {
         Self { session }
     }
@@ -285,16 +269,12 @@ impl CallSignalingTransport for NoopCallSignalingTransport {
     }
 }
 
-/// Default ring timeout before unanswered incoming/outgoing calls auto-cancel (`60 s`).
 pub const DEFAULT_RING_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Default active media watchdog timeout when zero UDP packets arrive (`15 s`).
 pub const DEFAULT_MEDIA_WATCHDOG_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Default ZRTP Echo probe timeout (`2000 ms`).
 pub const DEFAULT_ECHO_PROBE_TIMEOUT: Duration = Duration::from_millis(2000);
 
-/// Snapshot of the current 1-1 call state for IPC and tests.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallSnapshot {
     pub phase: CallPhase,
@@ -385,7 +365,6 @@ pub struct CallManager {
     dump_dir: std::path::PathBuf,
 }
 
-/// Domain alias for [`CallManager`] coordinating the single active [`CallSession`] (`INV-7`).
 pub type CallCoordinator = CallManager;
 
 impl Default for CallManager {
@@ -395,7 +374,6 @@ impl Default for CallManager {
 }
 
 impl CallManager {
-    /// Create a [`CallManager`] with production ZRTC timeouts (`60s` ring, `15s` watchdog, `2000ms` echo).
     pub fn new() -> Self {
         Self {
             state: StdMutex::new(CallManagerState::default()),
@@ -412,7 +390,6 @@ impl CallManager {
         }
     }
 
-    /// Create a [`CallManager`] with custom timeouts and null audio (used by unit/integration tests).
     pub fn with_timeouts(
         ring_timeout: Duration,
         media_watchdog_timeout: Duration,
@@ -433,7 +410,6 @@ impl CallManager {
         }
     }
 
-    /// Create a [`CallManager`] wired to [`CallSignalingTransport`], [`StoreHandle`], and [`CoreEventSink`].
     pub fn with_wiring(
         ring_timeout: Duration,
         media_watchdog_timeout: Duration,
@@ -458,31 +434,28 @@ impl CallManager {
         }
     }
 
-    /// Override the directory used for `ALOLITE_CALL_DUMP_WAV=1` debug captures.
     #[must_use]
     pub fn with_dump_dir(mut self, dump_dir: impl Into<std::path::PathBuf>) -> Self {
         self.dump_dir = dump_dir.into();
         self
     }
 
-    /// Return the configured [`CallAudioMode`].
     #[must_use]
     pub fn audio_mode(&self) -> CallAudioMode {
         self.audio_mode
     }
 
-    /// Number of SRTP packets dropped due to authentication failure (`ADV-3`).
+    /// Count of SRTP packets dropped due to authentication failure (`ADV-3`).
     pub fn srtp_drop_count(&self) -> u64 {
         self.srtp_drop_count.load(Ordering::Relaxed)
     }
 
-    /// Return a UI-safe snapshot of the current call state without touching `CoreEngine::session`.
     pub fn snapshot(&self) -> CallSnapshot {
         let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
         snapshot_from_state(&g, None)
     }
 
-    /// Number of times a real audio device was opened (used to verify `EDGE-5` headless guard).
+    /// Tracks opened audio devices to verify the `EDGE-5` headless guard.
     pub fn audio_device_opened_count(&self) -> usize {
         self.state
             .lock()
@@ -490,7 +463,7 @@ impl CallManager {
             .audio_device_opened_count
     }
 
-    /// Return the currently selected `(mic_id, speaker_id)` preferences (`None` = system default).
+    /// Returns `(mic_id, speaker_id)` where `None` means system default.
     pub fn selected_devices(&self) -> (Option<String>, Option<String>) {
         let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
         (g.selected_mic_id.clone(), g.selected_speaker_id.clone())
@@ -561,16 +534,28 @@ fn resolve_call_outcome(
     }
 }
 
-fn build_call_history_message(
+struct CallHistoryRecord<'a> {
     call_id: u32,
-    peer_id: &str,
-    peer_name: Option<&str>,
+    peer_id: &'a str,
+    peer_name: Option<&'a str>,
     is_outgoing: bool,
     was_connected: bool,
     duration_secs: u64,
     reason: CallEndReason,
     ts_ms: i64,
-) -> ChatMessage {
+}
+
+fn build_call_history_message(record: CallHistoryRecord<'_>) -> ChatMessage {
+    let CallHistoryRecord {
+        call_id,
+        peer_id,
+        peer_name,
+        is_outgoing,
+        was_connected,
+        duration_secs,
+        reason,
+        ts_ms,
+    } = record;
     let outcome = resolve_call_outcome(reason, is_outgoing, was_connected);
     let call_duration_secs = (outcome == CallOutcome::Completed).then_some(duration_secs);
     let text = match outcome {
@@ -1277,16 +1262,16 @@ impl CallManager {
                                 && end_reason_for_idle != Some(CallEndReason::HandledElsewhere)
                             {
                                 let reason = end_reason_for_idle.unwrap_or(CallEndReason::Normal);
-                                let msg = build_call_history_message(
+                                let msg = build_call_history_message(CallHistoryRecord {
                                     call_id,
-                                    &peer_id,
-                                    peer_name.as_deref(),
+                                    peer_id: &peer_id,
+                                    peer_name: peer_name.as_deref(),
                                     is_outgoing,
                                     was_connected,
                                     duration_secs,
                                     reason,
-                                    now_ms() as i64,
-                                );
+                                    ts_ms: now_ms() as i64,
+                                });
                                 if let Some(ref store) = self.store {
                                     store.persist_call_history(&peer_id, &msg).await;
                                 }
@@ -1537,12 +1522,11 @@ impl CallManager {
 }
 
 impl CoreEngine {
-    /// Return the current 1-1 call snapshot (`INV-9`: never acquires `CoreEngine::session`).
+    /// `INV-9`: never acquires `CoreEngine::session`.
     pub fn call_snapshot(&self) -> CallSnapshot {
         self.call_manager.snapshot()
     }
 
-    /// Start an outgoing 1-1 audio call to `peer_id` (`11300 requestcall`).
     pub async fn start_call(
         self: &Arc<Self>,
         peer_id: String,
@@ -1556,27 +1540,24 @@ impl CoreEngine {
             .await
     }
 
-    /// Accept (`accept = true`) or reject (`accept = false`) the current incoming call (`11303 answer`).
     pub async fn answer_call(self: &Arc<Self>, accept: bool) -> Result<()> {
         self.call_manager.answer_call(accept).await
     }
 
-    /// End or cancel the current call (`11305 cancel` / `11306 endcall`, `ADV-4` idempotent).
+    /// Idempotent (`ADV-4`).
     pub async fn end_call(self: &Arc<Self>) -> Result<()> {
         self.call_manager.end_call().await
     }
 
-    /// Mute or unmute local microphone during an active call (`12006 conf`).
     pub async fn set_call_muted(self: &Arc<Self>, muted: bool) -> Result<()> {
         self.call_manager.set_muted(muted).await
     }
 
-    /// Put the active call on hold or resume (`11307 holdreq` / `11309 unholdreq`).
     pub async fn set_call_held(self: &Arc<Self>, held: bool) -> Result<()> {
         self.call_manager.set_held(held).await
     }
 
-    /// Select microphone and speaker devices for active and future calls (`None` / `"default"` = system default).
+    /// `None` or `"default"` selects the system default device.
     pub async fn set_call_devices(
         self: &Arc<Self>,
         mic_id: Option<String>,
@@ -1587,12 +1568,12 @@ impl CoreEngine {
         Ok(())
     }
 
-    /// Adjust live software microphone and speaker volume percentages (`0..=150`).
+    /// Clamps volume percentages to `0..=150`.
     pub fn set_call_volume(&self, mic_pct: u8, speaker_pct: u8) {
         self.call_manager.set_volume(mic_pct, speaker_pct);
     }
 
-    /// Configure Auto (AGC) vs Manual mode and volume percentages (`0..=150`) for mic and speaker.
+    /// Clamps volume percentages to `0..=150`.
     pub fn set_call_audio_config(
         &self,
         auto_mic: bool,
@@ -1605,7 +1586,6 @@ impl CoreEngine {
         self.persist_call_audio_settings();
     }
 
-    /// Synchronize persistent [`super::settings::AppSettings`] into runtime `CallManager` state.
     pub fn apply_call_audio_settings(&self, settings: &crate::core::settings::AppSettings) {
         self.call_manager.apply_audio_settings(settings);
     }
@@ -1647,8 +1627,6 @@ impl CoreEngine {
         });
     }
 
-    /// Start a pre-call local microphone test that emits [`CoreEvent::CallAudioLevels`]
-    /// every 100 ms while `CallPhase::Idle`.
     pub fn start_call_mic_test(
         self: &Arc<Self>,
         mic_id: Option<String>,
@@ -1658,12 +1636,10 @@ impl CoreEngine {
         self.call_manager.start_mic_test(mic_id, auto_mic, mic_pct)
     }
 
-    /// Stop any active pre-call microphone test and reset the live mic meter to 0.
     pub fn stop_call_mic_test(&self) {
         self.call_manager.stop_mic_test();
     }
 
-    /// Dispatch a parsed VoIP signaling event (`401..409`) from WS `604` or `601..603`.
     pub async fn handle_voip_signal(
         self: &Arc<Self>,
         _s_snap: &Session,
@@ -2719,11 +2695,13 @@ mod tests {
             .echo_probe_timeout(Duration::from_millis(500))
             .persist_settings(false)
             .build();
-        let mut settings = crate::core::settings::AppSettings::default();
-        settings.selected_mic_device = "mic-1".to_string();
-        settings.selected_speaker_device = "spk-2".to_string();
-        settings.auto_mic_agc = false;
-        settings.mic_gain_percent = 75;
+        let settings = crate::core::settings::AppSettings {
+            selected_mic_device: "mic-1".to_string(),
+            selected_speaker_device: "spk-2".to_string(),
+            auto_mic_agc: false,
+            mic_gain_percent: 75,
+            ..Default::default()
+        };
         engine.apply_call_audio_settings(&settings);
         assert_eq!(
             engine.call_manager.selected_devices(),

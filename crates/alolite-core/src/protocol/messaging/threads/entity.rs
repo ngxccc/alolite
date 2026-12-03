@@ -1,5 +1,3 @@
-//! Thread domain entity (`Thread`) and durable sidebar presentation structures and formatting rules.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -56,23 +54,7 @@ pub enum SidebarFontStyle {
     Semibold,
 }
 
-/// Group roster payload consumed by [`Thread::apply_group_sidebar_metadata`] (`getmg-v2`).
-///
-/// # Wire Response Example
-/// ```json
-/// {
-///   "totalMember": 12,
-///   "memVerList": [ "1234567890_3" ],
-///   "memberVerMap": { "1234567890": 3 },
-///   "creatorId": "1234567890",
-///   "adminIds": [ "1234567891" ],
-///   "topMember": [ { "id": "1234567890", "displayName": "Ngọc Trần" } ]
-/// }
-/// ```
-///
-/// # Core Transformation
-/// Rebuilds `presentation.members`: leaders first, then roster ids, then `topMember` extras;
-/// names and avatars come from `topMember` when available.
+/// Group roster payload (`getmg-v2`); rebuilds `presentation.members` with leaders first.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GroupSidebarWireData {
@@ -91,12 +73,10 @@ pub struct GroupSidebarWireData {
 }
 
 impl GroupSidebarWireData {
-    /// `totalMember` as a count.
     pub fn total_member(&self) -> Option<u64> {
         self.total_member.as_ref().and_then(Value::as_u64)
     }
 
-    /// Roster ids from `memVerList` (`"<id>_<ver>"` entries), falling back to `memberVerMap` keys.
     pub fn roster_ids(&self) -> Vec<String> {
         if let Some(list) = self.mem_ver_list.as_ref().and_then(Value::as_array) {
             let mut ids = Vec::new();
@@ -114,7 +94,6 @@ impl GroupSidebarWireData {
         }
     }
 
-    /// Leader ids: `creatorId` first, then `adminIds`.
     pub fn leader_ids(&self) -> Vec<String> {
         let mut leaders = Vec::new();
         if let Some(creator) = self.creator_id.as_ref().and_then(Value::as_str) {
@@ -126,18 +105,11 @@ impl GroupSidebarWireData {
         leaders
     }
 
-    /// Raw `topMember` profiles.
     pub fn top_members(&self) -> &[Value] {
         self.top_member.as_deref().unwrap_or_default()
     }
 }
 
-/// One `topMember` profile of a group roster payload.
-///
-/// # Wire Response Example
-/// ```json
-/// { "id": "1234567890", "displayName": "Ngọc Trần", "avatar": "https://avatar.example/240" }
-/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SidebarProfileWireData {
@@ -160,21 +132,18 @@ pub struct SidebarProfileWireData {
 }
 
 impl SidebarProfileWireData {
-    /// Member id (`id` > `userId` > `uid`).
     pub fn id(&self) -> Option<String> {
         field_str(self.id.as_ref())
             .or_else(|| field_str(self.user_id.as_ref()))
             .or_else(|| field_str(self.uid.as_ref()))
     }
 
-    /// Display name (`displayName` > `zaloName` > `name`).
     pub fn display_name(&self) -> Option<String> {
         field_str(self.display_name.as_ref())
             .or_else(|| field_str(self.zalo_name.as_ref()))
             .or_else(|| field_str(self.name.as_ref()))
     }
 
-    /// Avatar URL (`avatar` > `avt`).
     pub fn avatar(&self) -> Option<String> {
         field_str(self.avatar_url.as_ref()).or_else(|| field_str(self.avt.as_ref()))
     }
@@ -293,7 +262,6 @@ impl Thread {
         }
     }
 
-    /// Parse only group roster metadata observed in the original `getmg-v2` consumer.
     pub fn apply_group_sidebar_metadata(&mut self, info: &Value) {
         let wire = GroupSidebarWireData::from_value(info);
         if let Some(count) = wire.total_member() {

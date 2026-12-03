@@ -2,7 +2,6 @@ use super::*;
 use crate::session::Session;
 use serde_json::{json, Value};
 
-/// Live capture, 2026-10-20, `self_g = 1`.
 const LIVE_RESP: &str = r#"{
   "qr_timeout": 180,
   "token_id": "zaloqr:v2_DZ1DIqmkC2unDpaoDJ4rD3GtEJKpBZKpOpXcDMOqOcOpP3HaE3anDJXZOpCqD3GuD3XXD6Cu",
@@ -51,9 +50,7 @@ fn renders_scannable_looking_art() {
     assert!(lines[lines.len() - 1].trim().is_empty());
 }
 
-/// The `reqqr` wire shape captured from the official Linux client (2026-11-07): the
-/// encrypted envelope plus `type`, `client_version` and the `reqqr` signature
-/// (`re-notes/specs/auth-and-session.md` §3). Without the signature the server answers `18022`.
+// Without signkey the server answers `18022`.
 #[test]
 fn reqqr_url_carries_the_signed_encrypted_envelope() {
     let cipher = crate::param_cipher::ParamCipher::new("23", "imei-1", 1_700_000_000_000).unwrap();
@@ -83,8 +80,7 @@ fn reqqr_url_carries_the_signed_encrypted_envelope() {
     assert!(query.contains("client_version=695"));
 }
 
-/// `self_g = 0`: the server returns the rendered PNG and no payload, so the raw token is
-/// never used as a substitute — and `rgba()` still produces drawable pixels.
+// `self_g = 0`: server returns PNG only; raw `token_id` must never stand in for `qr_payload`.
 #[test]
 fn png_only_ticket_renders_without_a_payload() {
     let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";

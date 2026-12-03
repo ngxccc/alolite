@@ -1,7 +1,5 @@
-//! Pure-Rust ZRTC 1-1 audio call protocol: signaling, ZRTP framing, SRTP cipher, and state machine.
-//!
-//! Enforces `INV-5` (zero `rusqlite` or audio device imports), `INV-7` (single active `CallSession`),
-//! and `INV-8` (`srtpMode: 1` default + redacted secrets/IPs in `Debug`).
+//! Pure ZRTC 1-1 audio call protocol (`INV-5`: zero `rusqlite`/audio-device imports).
+//! Enforces `INV-7` (single active `CallSession`) and `INV-8` (`srtpMode: 1` + redacted `Debug`).
 
 pub mod p2p;
 pub mod session;

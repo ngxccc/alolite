@@ -1,6 +1,3 @@
-//! Contact and thread identity helpers: generic name detection, avatar parsing and replacement,
-//! and contact equivalence heuristics.
-
 use super::entity::Thread;
 
 fn is_placeholder_id_suffix(rest: &str) -> bool {
@@ -9,7 +6,6 @@ fn is_placeholder_id_suffix(rest: &str) -> bool {
     !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
 }
 
-/// Return `true` if a thread name is empty or a generic placeholder (`"Người dùng <id>"`, `"Nhóm <id>"`).
 pub fn is_generic_thread_name(name: &str) -> bool {
     let t = name.trim();
     t.is_empty()
@@ -20,7 +16,6 @@ pub fn is_generic_thread_name(name: &str) -> bool {
         || t.chars().all(|c| c.is_ascii_digit())
 }
 
-/// Extract the stable avatar filename from a Zalo CDN URL.
 pub fn avatar_file_key(avatar: Option<&str>) -> Option<String> {
     let url = avatar?.trim();
     if url.is_empty() {
@@ -37,7 +32,6 @@ pub fn avatar_file_key(avatar: Option<&str>) -> Option<String> {
     }
 }
 
-/// Extract the `?time=...` expiry timestamp from a Zalo avatar URL.
 pub fn avatar_url_time(avatar: Option<&str>) -> i64 {
     let Some(url) = avatar else {
         return 0;
@@ -61,7 +55,6 @@ pub fn avatar_url_time(avatar: Option<&str>) -> i64 {
     max_ts
 }
 
-/// Count how many real `http(s)://` image URLs (excluding `/default`) an avatar string contains.
 pub fn avatar_http_url_count(avatar: Option<&str>) -> usize {
     let Some(raw) = avatar.map(str::trim).filter(|s| !s.is_empty()) else {
         return 0;
@@ -108,7 +101,7 @@ fn normalize_avatar_signature(avatar: &str) -> String {
     }
 }
 
-/// Decide whether `incoming` should replace `current` avatar without downgrading a rich `multi:` composite.
+/// Never downgrades a `multi:` composite avatar to fewer image URLs.
 pub fn should_replace_avatar(current: Option<&str>, incoming: Option<&str>) -> bool {
     let Some(inc) = incoming.map(str::trim).filter(|s| !s.is_empty()) else {
         return false;
@@ -133,7 +126,6 @@ pub fn should_replace_avatar(current: Option<&str>, incoming: Option<&str>) -> b
     avatar_url_time(Some(inc)) > avatar_url_time(Some(cur))
 }
 
-/// Return `true` if two `Thread` entries represent the same underlying contact or group (`#63`).
 pub fn threads_represent_same_contact(a: &Thread, b: &Thread) -> bool {
     if !a.id.is_empty() && a.id == b.id {
         return true;

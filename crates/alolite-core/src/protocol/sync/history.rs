@@ -1,9 +1,3 @@
-//! Pure protocol cloud thread history fetching.
-//!
-//! Submodule fetches cloud message pages for individual threads via
-//! [`crate::protocol::messaging::polling::get_cloud_messages`] and yields each page to a
-//! caller-supplied persistence seam without leaking `rusqlite` or `MessageStore`.
-
 use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -19,13 +13,6 @@ pub const PAGE: u32 = 50;
 pub const MAX_PAGES: usize = 20;
 pub const PAUSE: Duration = Duration::from_millis(400);
 
-/// Fetch older pages for `t` until the server has nothing older, `MAX_PAGES` is hit, or `sync_state.cloud_cancel` is set.
-///
-/// Calls `on_page` after each page is merged into `t` to allow caller composition (e.g. SQLite persistence)
-/// without buffering all pages or leaking database dependencies into `protocol/sync`.
-///
-/// # Errors
-/// Returns an error if cloud history fetching or the `on_page` callback fails.
 pub async fn fetch_thread_history<F, Fut>(
     s: &Session,
     sync_state: &SyncState,

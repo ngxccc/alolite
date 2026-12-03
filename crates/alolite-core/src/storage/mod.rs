@@ -1,7 +1,3 @@
-//! Local message and thread store backed by SQLite (rusqlite bundled).
-//!
-//! Persists every message seen via polling or group history so chat history accumulates locally.
-
 use anyhow::Result;
 use rusqlite::Connection;
 use std::path::Path;
@@ -28,15 +24,9 @@ pub use threads::{
     persist_threads_with_poll_state, persist_threads_with_ws_state, preload_account_history,
 };
 
-/// Current SQLite schema version tracked via `PRAGMA user_version`.
 pub const CURRENT_SCHEMA_VERSION: i64 = 2;
 
 impl MessageStore {
-    /// Open SQLite database at `path` and initialize table schemas, pragmas, and migrations.
-    ///
-    /// # Errors
-    /// Returns an error if SQLite fails to open, a migration fails, or `PRAGMA user_version`
-    /// exceeds [`CURRENT_SCHEMA_VERSION`].
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         let conn = if path == Path::new(":memory:") {
@@ -728,9 +718,11 @@ mod tests {
         use crate::protocol::messaging::ChatMessage;
 
         let mut store = MessageStore::open(":memory:").unwrap();
-        let mut ps = PollState::default();
-        ps.last_action_id = "999888777".into();
-        ps.last_action_id_other = "111222333".into();
+        let ps = PollState {
+            last_action_id: "999888777".into(),
+            last_action_id_other: "111222333".into(),
+            ..Default::default()
+        };
 
         let mut t = Thread {
             id: "g_55".into(),

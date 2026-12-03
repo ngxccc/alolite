@@ -1,6 +1,3 @@
-//! Message dispatch (text, link preview, quotes, forwards, stickers, attachments),
-//! reactions, recalls, deletions, seen/typing indicators, and SQLite message queries.
-
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -28,17 +25,14 @@ use crate::protocol::ActionAck;
 use crate::storage::StoredMessage;
 
 impl CoreEngine {
-    /// Read stored messages for `thread_id` from SQLite (`spawn_blocking`, `INV-3`).
     pub async fn get_messages(&self, thread_id: &str, limit: usize) -> Result<Vec<StoredMessage>> {
         self.store.messages_for(thread_id, limit).await
     }
 
-    /// Full-text search across stored messages in SQLite (`spawn_blocking`, `INV-3`).
     pub async fn search_messages(&self, query: &str, limit: usize) -> Result<Vec<StoredMessage>> {
         self.store.search_messages(query, limit).await
     }
 
-    /// Send a plain 1-1 or group text message directly and return the typed server receipt.
     pub async fn send_text(
         &self,
         to_id: &str,
@@ -54,7 +48,6 @@ impl CoreEngine {
         }
     }
 
-    /// Send a message from interactive UI (auto-upgrading embedded URLs to link previews) and emit events.
     pub async fn send_message_or_link(
         self: &Arc<Self>,
         to_id: String,
@@ -429,7 +422,6 @@ impl CoreEngine {
         let _ = send_seen_v2(&s, thread_id, is_group, last_msg_id).await;
     }
 
-    /// Write pasted/dropped WebView file bytes to a temp path and upload as an attachment.
     pub async fn send_attachment_bytes(
         &self,
         to_id: String,

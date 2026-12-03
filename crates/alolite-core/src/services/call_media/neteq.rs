@@ -1,10 +1,3 @@
-//! Adaptive `NetEq` jitter buffer for 20/40/60 ms ZRTC Opus frames.
-//!
-//! Implements:
-//! - `EDGE-1`: 1920-sample decode scratch buffer + `carry_pcm` FIFO draining 320-sample (20 ms) ticks.
-//! - `EDGE-2`: Overflow pruning that advances `next_idx` to the new oldest key.
-//! - `EDGE-3`: Single-packet hole recovery via `decode_fec = 1` (`frame_size = 320`) on `cur_idx + 1`.
-
 use std::collections::{BTreeMap, VecDeque};
 
 use anyhow::Result;
@@ -12,12 +5,9 @@ use anyhow::Result;
 use super::opus_codec::OpusDecoderBackend;
 use super::{FRAME_SAMPLES, MAX_OPUS_FRAME_SAMPLES};
 
-/// Configuration parameters for [`NetEq`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NetEqConfig {
-    /// Maximum number of queued packets before oldest packets are pruned (`EDGE-2`).
     pub max_depth: usize,
-    /// Minimum queued packets required before playout starts from an unprimed state.
     pub min_delay_packets: usize,
 }
 
@@ -30,25 +20,15 @@ impl Default for NetEqConfig {
     }
 }
 
-/// Outcome of a single 20 ms [`NetEq::pop_frame`] tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PopOutcome {
-    /// Still pre-buffering (`queue.len() < min_delay_packets`); output filled with silence.
     Buffering,
-    /// Drained 320 samples from `carry_pcm` (excess from a prior 40/60 ms packet, `EDGE-1`).
     Carry,
-    /// Decoded a queued packet into `1920`-sample scratch buffer (`samples` total samples).
-    Decoded {
-        /// Total PCM samples decoded from the Opus packet (e.g. 320, 640, or 960).
-        samples: usize,
-    },
-    /// Reconstructed a single missing packet using in-band FEC from `cur_idx + 1` (`EDGE-3`).
+    Decoded { samples: usize },
     FecRecovered,
-    /// Synthesized a 20 ms Packet Loss Concealment (PLC) frame.
     Plc,
 }
 
-/// Adaptive jitter buffer decoupling network packet arrival from the 20 ms hardware clock.
 pub struct NetEq<D: OpusDecoderBackend> {
     decoder: D,
     config: NetEqConfig,
@@ -62,7 +42,6 @@ pub struct NetEq<D: OpusDecoderBackend> {
 }
 
 impl<D: OpusDecoderBackend> NetEq<D> {
-    /// Create a new `NetEq` jitter buffer with the given decoder and configuration.
     pub fn new(decoder: D, config: NetEqConfig) -> Self {
         Self {
             decoder,
@@ -80,22 +59,18 @@ impl<D: OpusDecoderBackend> NetEq<D> {
         }
     }
 
-    /// Number of encoded Opus packets currently buffered.
     pub fn queued_packets(&self) -> usize {
         self.queue.len()
     }
 
-    /// Number of excess PCM samples currently waiting in `carry_pcm`.
     pub fn carry_samples(&self) -> usize {
         self.carry_pcm.len()
     }
 
-    /// Current extended playout sequence index, if initialized.
     pub fn next_idx(&self) -> Option<u64> {
         self.next_idx
     }
 
-    /// Reset all buffered packets, carry samples, and sequence tracking (e.g. on handover).
     pub fn reset(&mut self) {
         self.queue.clear();
         self.carry_pcm.clear();
@@ -105,7 +80,6 @@ impl<D: OpusDecoderBackend> NetEq<D> {
         self.consecutive_plc = 0;
     }
 
-    /// Enqueue an incoming Opus packet with 16-bit RTP sequence number `seq`.
     pub fn push(&mut self, seq: u16, payload: Vec<u8>) {
         let idx = self.unwrap_seq(seq);
         if self.next_idx.is_some_and(|next| idx < next) {
@@ -126,10 +100,6 @@ impl<D: OpusDecoderBackend> NetEq<D> {
         }
     }
 
-    /// Produce one 20 ms (`320`-sample) mono PCM frame for playout.
-    ///
-    /// # Errors
-    /// Returns an error if the underlying Opus decoder fails.
     pub fn pop_frame(&mut self, out: &mut [i16; FRAME_SAMPLES]) -> Result<PopOutcome> {
         // EDGE-1: Drain excess samples from prior 40/60 ms packets before popping `next_idx`.
         if self.carry_pcm.len() >= FRAME_SAMPLES {

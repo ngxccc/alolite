@@ -1,6 +1,3 @@
-//! Thread management, thread persistence, periodic/manual poll execution,
-//! cloud message history sync, group history loading, and mobile phone sync.
-
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -199,7 +196,6 @@ impl CoreEngine {
         normalized
     }
 
-    /// Load cached threads hydrated with up to `preview_msgs_per_thread` recent messages from SQLite.
     pub async fn list_threads(&self, preview_msgs_per_thread: usize) -> Vec<Thread> {
         self.store.list_threads(preview_msgs_per_thread).await
     }
@@ -208,10 +204,6 @@ impl CoreEngine {
         self.store.persist_threads(threads_snapshot).await;
     }
 
-    /// Pin or unpin a conversation on Zalo, keeping `AppSettings` and thread persistence in sync.
-    ///
-    /// # Errors
-    /// Returns an error if the remote pin mutation fails or returns a non-zero error code.
     pub async fn pin_thread(&self, thread_id: &str, is_group: bool, pin: bool) -> Result<()> {
         let s = self.session.lock().await.clone();
         self.pin_thread_with(
@@ -255,10 +247,6 @@ impl CoreEngine {
         let _ = set_unread_mark(&s, thread_id, is_group, unread).await;
     }
 
-    /// Mute or unmute a conversation on Zalo, keeping `AppSettings` and SQLite/cache in sync.
-    ///
-    /// # Errors
-    /// Returns an error if the remote mute mutation fails or returns a non-zero error code.
     pub async fn mute_thread(
         &self,
         thread_id: &str,
@@ -346,10 +334,6 @@ impl CoreEngine {
         Ok(())
     }
 
-    /// Hide or unhide a conversation on Zalo, keeping `AppSettings` and thread persistence in sync.
-    ///
-    /// # Errors
-    /// Returns an error if the remote hide mutation fails or returns a non-zero error code.
     pub async fn hide_thread(&self, thread_id: &str, is_group: bool, hide: bool) -> Result<()> {
         let s = self.session.lock().await.clone();
         self.hide_thread_with(
@@ -818,7 +802,6 @@ impl CoreEngine {
         self.sync_state.phone_running.store(false, Ordering::SeqCst);
     }
 
-    /// Cancel an in-progress cloud history sync or phone message sync.
     pub fn cancel_cloud_sync(&self) {
         self.sync_state.cloud_cancel.store(true, Ordering::Relaxed);
     }

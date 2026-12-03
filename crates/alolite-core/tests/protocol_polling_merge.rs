@@ -1,5 +1,3 @@
-//! Integration tests for message preview/cloud merging, thread deduplication, and unauthenticated guards.
-
 use alolite_core::messaging::polling::{get_last_msgs, merge_group_history, merge_previews};
 use alolite_core::messaging::send::send_message;
 use alolite_core::messaging::threads::{deduplicate_threads, get_pinned, ChatMessage, Thread};

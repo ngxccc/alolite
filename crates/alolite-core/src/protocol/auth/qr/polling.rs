@@ -1,5 +1,3 @@
-//! Long-polling status checks for QR scan events and mobile confirmation.
-
 use std::time::Duration;
 
 use anyhow::{bail, Result};
@@ -10,12 +8,6 @@ use super::types::{extract_zpw_sek, CompanionState, QrConfirmResult, QrLogin, Qr
 use crate::protocol::wire::{ErrorEnvelopeWireData, WireData};
 use crate::session::{urlencode, Session};
 
-/// `link_data` object carried by the QR scan payload (trusted-device linking proofs).
-///
-/// # Wire Response Example
-/// ```json
-/// { "enc_link_data": "<base64>", "enc_link_hmac": "<base64>" }
-/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct QrLinkDataWireData {
@@ -30,7 +22,6 @@ pub struct QrLinkDataWireData {
 }
 
 impl QrLinkDataWireData {
-    /// Base64 linking payload (`enc_link_data` > `encLinkData`).
     pub fn enc_link_data(&self) -> Option<&str> {
         self.enc_link_data_snake
             .as_ref()
@@ -38,7 +29,6 @@ impl QrLinkDataWireData {
             .and_then(Value::as_str)
     }
 
-    /// Base64 HMAC over the linking payload (`enc_link_hmac` > `encLinkHmac`).
     pub fn enc_link_hmac(&self) -> Option<&str> {
         self.enc_link_hmac_snake
             .as_ref()
@@ -47,20 +37,6 @@ impl QrLinkDataWireData {
     }
 }
 
-/// Scan-result payload (`data`) of the QR `waiting-scan` poll.
-///
-/// # Wire Response Example
-/// ```json
-/// {
-///   "display_name": "Ngọc Trần",
-///   "avatar": "https://avatar.example/240",
-///   "link_data": { "enc_link_data": "<base64>", "enc_link_hmac": "<base64>" }
-/// }
-/// ```
-///
-/// # Core Transformation
-/// Yields the [`QrScannedProfile`] shown while the user confirms on the phone, plus the
-/// companion-linking proof material consumed by `process_companion_link_data`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct QrScannedUserWireData {
@@ -83,7 +59,6 @@ pub struct QrScannedUserWireData {
 }
 
 impl QrScannedUserWireData {
-    /// Display name, defaulting to `Zalo User` when the account hides it.
     pub fn display_name(&self) -> String {
         self.display_name_snake
             .as_ref()
@@ -93,7 +68,6 @@ impl QrScannedUserWireData {
             .to_string()
     }
 
-    /// Avatar URL (`avatar` > `avatarUrl` > `avatar_url` > `thumb` > `avt`), normalized for WebView rendering.
     pub fn avatar(&self) -> Option<String> {
         [
             &self.avatar_url,
@@ -107,7 +81,6 @@ impl QrScannedUserWireData {
         .and_then(normalize_qr_avatar)
     }
 
-    /// Companion linking proof material, if the payload carries any.
     pub fn link_data(&self) -> QrLinkDataWireData {
         self.link_data
             .as_ref()
@@ -116,7 +89,6 @@ impl QrScannedUserWireData {
     }
 }
 
-/// Normalize a QR-scanned avatar payload (`https://` upgrade, `.jxl` -> `.jpg`, data-URL base64 fallback).
 pub fn normalize_qr_avatar(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.ends_with("/default") {
@@ -147,11 +119,6 @@ pub fn normalize_qr_avatar(raw: &str) -> Option<String> {
     None
 }
 
-/// Long-poll the scan endpoint until the phone reports the scan.
-///
-/// \[O\] The client appends `&lang=<code>` and loops with `qr_timeout` / `qr_retry`.
-/// While nobody has scanned, the endpoint answers **HTTP 408** — that is the
-/// "still waiting" signal, not a failure.
 pub(crate) fn process_companion_link_data(cs: &mut CompanionState, data: &Value) -> Result<()> {
     let link = QrScannedUserWireData::from_value(data).link_data();
     let enc_data_str = link.enc_link_data();
@@ -198,6 +165,7 @@ pub(crate) fn process_companion_link_data(cs: &mut CompanionState, data: &Value)
     Ok(())
 }
 
+/// Long-polls `chk_wait_scan` until scanned; HTTP 408 means "still waiting", not a failure.
 pub async fn wait_for_scan(s: &Session, q: &mut QrLogin) -> Result<QrScannedProfile> {
     wait_for_scan_with(s, q, |_| {}).await
 }
@@ -289,8 +257,6 @@ where
     }
 }
 
-/// Confirm the scan and turn it into a session.
-/// Polls until user confirms on mobile or timeout.
 pub async fn confirm(s: &Session, q: &QrLogin) -> Result<QrConfirmResult> {
     if q.chk_wait_cfirm.is_empty() {
         bail!("reqqr: không có chk_wait_cfirm");
@@ -340,9 +306,7 @@ pub async fn confirm(s: &Session, q: &QrLogin) -> Result<QrConfirmResult> {
                     d.insert("zpw_sek".into(), Value::String(sek.clone()));
                 }
             }
-            // A successful confirmation MUST provide a non-empty zpw_sek token.
-            // If zpw_sek is not present, the user has only scanned the QR code and has NOT
-            // yet tapped 'Đăng nhập' (Confirm) on their phone.
+            // Absent or empty zpw_sek means scanned, not yet confirmed on the phone.
             if let Some(sek) = extract_zpw_sek(&v) {
                 if !sek.is_empty() && sek != "EXPIRED" {
                     return Ok(QrConfirmResult::new(sek, v));
@@ -355,7 +319,6 @@ pub async fn confirm(s: &Session, q: &QrLogin) -> Result<QrConfirmResult> {
             {
                 return Ok(QrConfirmResult::new(String::new(), v));
             }
-            // Still waiting for user confirmation
             tokio::time::sleep(Duration::from_millis(800)).await;
             continue;
         } else if code == Some(18012) || code == Some(18011) || code == Some(18013) {
@@ -371,8 +334,7 @@ pub async fn confirm(s: &Session, q: &QrLogin) -> Result<QrConfirmResult> {
     }
 }
 
-/// GET without the error-code check in `Session::send` — the polling endpoint needs
-/// the raw status (408 means "waiting"). Also extracts any `Set-Cookie` header.
+// Bypass Session::send error gating so HTTP 408 long-poll timeouts reach the caller.
 pub(crate) async fn get_raw(s: &Session, url: &str) -> Result<(u16, String, Option<String>)> {
     let resp = s.http.get(url).send().await?;
     let status = resp.status().as_u16();

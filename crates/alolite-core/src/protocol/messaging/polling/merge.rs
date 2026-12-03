@@ -1,12 +1,9 @@
-//! Merging preview batches and group history into thread collections.
-
 use serde_json::Value;
 
 use super::parse::{extract_message_thread_id_ext, parse_chat_message, unwrap_polling_data};
 use crate::protocol::messaging::threads::{MessageIdentityIndex, Thread};
 use crate::protocol::wire::{is_group_flag, pick_str, strip_group_prefix};
 
-/// Fold a `get-last-msgs` or `getChatFromPolling` response into thread previews and messages.
 pub fn merge_previews(threads: &mut Vec<Thread>, resp: &Value) {
     let mut entries: Vec<(&Value, bool)> = Vec::new();
     let (parsed_str_data, fallback_data) = unwrap_polling_data(resp);
@@ -159,7 +156,6 @@ pub fn merge_previews(threads: &mut Vec<Thread>, resp: &Value) {
     }
 }
 
-/// Merge group or Cloud history response into a thread's messages, sorted by timestamp and deduplicated.
 pub fn merge_group_history(thread: &mut Thread, resp: &Value) {
     let mut raw_msgs: Vec<&Value> = Vec::new();
     let (parsed_str_data, fallback_data) = unwrap_polling_data(resp);

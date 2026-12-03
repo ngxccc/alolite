@@ -1,13 +1,6 @@
-//! Typed Zalo API error classification and session validity states (`#21`).
-//!
-//! Distinguishes definitive server credential rejection (`AUTH_ERROR_CODES`) from
-//! transient network/HTTP errors so `session.json` is never destroyed on offline glitches.
-
 /// `error_code` values Zalo answers when the stored credentials are no longer usable.
 pub const AUTH_ERROR_CODES: &[i64] = &[600, -102];
 
-/// A non-zero `error_code` from Zalo, carrying the number instead of burying it in a
-/// formatted message.
 #[derive(Debug)]
 pub struct SessionError {
     pub code: i64,
@@ -24,13 +17,11 @@ impl SessionError {
         }
     }
 
-    /// Attach the endpoint that answered, when the caller knows it.
     pub fn at(mut self, url: impl Into<String>) -> Self {
         self.url = url.into();
         self
     }
 
-    /// The server rejected the credentials, not the request.
     pub fn is_auth(&self) -> bool {
         AUTH_ERROR_CODES.contains(&self.code)
     }
@@ -52,20 +43,15 @@ impl std::fmt::Display for SessionError {
 
 impl std::error::Error for SessionError {}
 
-/// What the server — or the network — last said about the stored session (`#21`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionStatus {
     Valid,
-    /// The server refused the credentials: re-login required.
     Expired,
-    /// No verdict: transport, HTTP, unreadable body, or an unrelated `error_code`.
-    /// Never destroy `session.json` for this.
+    /// Transport, HTTP, unreadable body, or unrelated `error_code`; never destroy `session.json` for this.
     Unreachable,
 }
 
 impl SessionStatus {
-    /// Only [`AUTH_ERROR_CODES`] mean the session is gone; `0` is success and anything
-    /// else leaves the status undetermined.
     pub fn from_error_code(code: i64) -> Self {
         if code == 0 {
             Self::Valid
@@ -76,8 +62,7 @@ impl SessionStatus {
         }
     }
 
-    /// Classify a failed request. Only a [`SessionError`] knows its code; every other
-    /// error (timeout, DNS, `HTTP 500`, parse) is [`SessionStatus::Unreachable`].
+    /// Only a [`SessionError`] with [`AUTH_ERROR_CODES`] yields `Expired`; all other errors yield `Unreachable`.
     pub fn from_error(err: &anyhow::Error) -> Self {
         match err.downcast_ref::<SessionError>() {
             Some(e) => Self::from_error_code(e.code),

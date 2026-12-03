@@ -1,5 +1,3 @@
-//! End-to-end QR code login orchestration.
-
 use anyhow::Result;
 
 use super::builder::request_qr;
@@ -8,7 +6,6 @@ use super::polling::{confirm, wait_for_scan};
 use super::render::{render_terminal, save_png};
 use crate::session::Session;
 
-/// The whole QR login: ticket → code on screen → wait → confirm → session.
 pub async fn login_via_qr(
     s: &mut Session,
     language: &str,

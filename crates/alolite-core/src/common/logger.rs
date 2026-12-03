@@ -1,8 +1,3 @@
-//! Global request/response logger and dev inspection scanner.
-//!
-//! In Dev mode (`--dev`), logs raw decrypted payloads, endpoint metrics, and provides
-//! a diagnostic scanner. In Production mode, logs and dev panels are hidden and sanitized.
-
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::Path;
@@ -69,8 +64,6 @@ fn env_flag_enabled(name: &str) -> bool {
     })
 }
 
-/// Enable persistent append-only call debug logging to `path` only when
-/// `ALOLITE_CALL_DEBUG` (or `ALOLITE_CALL_DUMP_WAV`) is enabled.
 pub fn enable_call_log_from_env(path: &Path) -> bool {
     if !env_flag_enabled("ALOLITE_CALL_DEBUG") && !env_flag_enabled("ALOLITE_CALL_DUMP_WAV") {
         return false;
@@ -79,7 +72,6 @@ pub fn enable_call_log_from_env(path: &Path) -> bool {
     true
 }
 
-/// Enable persistent append-only call debug logging to `path`.
 pub fn enable_call_log(path: &Path) {
     CALL_DEBUG_ENABLED.store(true, Ordering::Relaxed);
     let mut opts = OpenOptions::new();
@@ -97,7 +89,6 @@ pub fn enable_call_log(path: &Path) {
     }
 }
 
-/// Write one redacted diagnostic line to `call-debug.log` (when enabled) and stderr.
 pub fn call_debug(msg: &str) {
     if !CALL_DEBUG_ENABLED.load(Ordering::Relaxed) {
         return;
@@ -121,7 +112,6 @@ pub fn call_debug(msg: &str) {
 pub static LOGGER: LazyLock<Arc<Mutex<LoggerState>>> =
     LazyLock::new(|| Arc::new(Mutex::new(LoggerState::default())));
 
-/// Initialize logging configuration.
 pub fn init(dev_mode: bool) {
     if let Ok(mut state) = LOGGER.lock() {
         state.dev_mode = dev_mode;
@@ -221,8 +211,6 @@ pub fn clear_entries() {
     }
 }
 
-/// Diagnostic scanner: runs automated heuristics across captured logs and identifies
-/// authentication, cryptographic, or network protocol anomalies.
 pub fn scan_logs() -> Vec<ScanFinding> {
     let entries = get_entries();
     let mut findings = Vec::new();

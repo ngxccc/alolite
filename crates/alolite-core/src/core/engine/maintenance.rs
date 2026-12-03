@@ -1,5 +1,3 @@
-//! System maintenance, updates, notification permissions, settings, and diagnostic tools.
-
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -82,7 +80,6 @@ impl CoreEngine {
         }
     }
 
-    /// Build the full initial snapshot required by desktop UI hosts (Tauri WebView, etc.).
     pub async fn bootstrap_snapshot(&self) -> CoreBootstrapSnapshot {
         if self.settings.persists_to_disk() {
             self.load_startup_session().await;
@@ -253,17 +250,12 @@ impl CoreEngine {
         }
     }
 
-    /// Save UI settings, synchronize runtime privacy blockers, and return the persisted copy.
     pub fn save_settings(&self, settings: AppSettings) -> AppSettings {
         settings.apply_privacy_blockers();
         self.apply_call_audio_settings(&settings);
         self.update_settings_with(|current| *current = settings)
     }
 
-    /// Export a sample `custom_stickers.json` template inside `spawn_blocking` (`INV-3`).
-    ///
-    /// # Errors
-    /// Returns a formatted error message when the blocking export fails.
     pub async fn export_custom_stickers_template(&self) -> std::result::Result<String, String> {
         let dest = self.paths.custom_stickers_file();
         tokio::task::spawn_blocking(move || {
@@ -275,10 +267,6 @@ impl CoreEngine {
         .map_err(|e| e.to_string())?
     }
 
-    /// Create `path` if missing and open it in the host OS file manager via `spawn_blocking` (`INV-3`).
-    ///
-    /// # Errors
-    /// Returns a formatted error message if spawning the OS file opener fails.
     pub async fn open_path_in_os(&self, path: PathBuf) -> std::result::Result<(), String> {
         tokio::task::spawn_blocking(move || {
             let _ = std::fs::create_dir_all(&path);
@@ -306,7 +294,6 @@ impl CoreEngine {
         .map_err(|e| e.to_string())?
     }
 
-    /// Import local SQLite/JSON Zalo history backup into the active account's SQLite DB.
     pub async fn import_history_from_path(
         &self,
         src_path: PathBuf,
@@ -335,7 +322,6 @@ impl CoreEngine {
         Ok(dto)
     }
 
-    /// Scan common OS-specific Zalo directories and import the first existing store.
     pub async fn auto_detect_and_import_history(
         &self,
     ) -> std::result::Result<ImportSummaryDto, String> {
@@ -347,7 +333,6 @@ impl CoreEngine {
         Err("Không tìm thấy thư mục Zalo mặc định. Vui lòng nhập đường dẫn thủ công.".into())
     }
 
-    /// Return diagnostic HTTP logs, scan findings, and public protocol parameters (never secrets).
     pub fn dev_diagnostics(&self) -> DevDiagnosticsSnapshot {
         DevDiagnosticsSnapshot {
             dev_mode: crate::logger::is_dev_mode(),

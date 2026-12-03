@@ -1,13 +1,8 @@
-//! Cookie jar seeding.
-
 use reqwest::header::HeaderMap;
 
 use super::Session;
 
-/// Pull the `zpw_sek` value out of a `Set-Cookie` header block.
-///
-/// The login edge answers with the cookie it actually minted; that value — not the one echoed
-/// inside the encrypted JSON body — is what the next hop validates.
+// The login edge validates the cookie it minted in Set-Cookie, not the value echoed in the JSON body.
 pub(crate) fn extract_set_cookie_sek(headers: &HeaderMap) -> Option<String> {
     headers
         .get_all(reqwest::header::SET_COOKIE)
@@ -23,7 +18,6 @@ pub(crate) fn extract_set_cookie_sek(headers: &HeaderMap) -> Option<String> {
 }
 
 impl Session {
-    /// Take the last server-issued `zpw_sek` seen in a `Set-Cookie` header, clearing the slot.
     pub(crate) fn take_server_zpw_sek(&self) -> Option<String> {
         self.server_zpw_sek
             .lock()
@@ -31,15 +25,12 @@ impl Session {
             .and_then(|mut slot| slot.take())
     }
 
-    /// Record a server-issued `zpw_sek` for the caller that owns the session state.
     pub(crate) fn stash_server_zpw_sek(&self, value: String) {
         if let Ok(mut slot) = self.server_zpw_sek.lock() {
             *slot = Some(value);
         }
     }
 
-    /// Insert `name=value` as one wildcard cookie per registrable Zalo domain (`.zalo.me`,
-    /// `.zaloapp.com`) so every API subdomain sees exactly one copy.
     pub(crate) fn seed_wildcard_cookie(&self, name: &str, value: &str) {
         for (bare, domain) in [("zalo.me", ".zalo.me"), ("zaloapp.com", ".zaloapp.com")] {
             if let Ok(url) = reqwest::Url::parse(&format!("https://{bare}")) {
@@ -49,7 +40,6 @@ impl Session {
         }
     }
 
-    /// Store `zpw_sek` session token, attach it to `self.login`, and insert the session cookies.
     pub fn set_zpw_sek(&mut self, v: String) {
         if v.is_empty() {
             return;

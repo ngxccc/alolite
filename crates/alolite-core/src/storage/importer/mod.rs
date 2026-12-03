@@ -12,7 +12,6 @@ use super::models::{MessageStore, StoredMessage, StoredThread};
 use super::threads::persist_threads;
 use crate::protocol::messaging::Thread;
 
-/// Summary returned after migrating/importing history from an external file or directory (#9).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportReport {
     pub threads_imported: usize,
@@ -20,8 +19,6 @@ pub struct ImportReport {
     pub sources_read: Vec<String>,
 }
 
-/// Import / migrate message history from an existing SQLite database (`.db`/`.sqlite`),
-/// a JSON backup (`threads_cache.json` or export JSON), or a directory containing them (#9).
 pub fn import_history_from_path(
     src: &std::path::Path,
     dst_db_path: impl AsRef<std::path::Path>,
@@ -199,7 +196,6 @@ pub fn import_history_from_path(
     Ok(report)
 }
 
-/// Scan a directory for Zalo PC's `Core/Message` database folder and `Index.db`, decrypting and importing them.
 fn scan_and_import_zalo_data_dir(
     root: &std::path::Path,
     dst: &mut MessageStore,
@@ -299,7 +295,6 @@ fn scan_and_import_zalo_data_dir(
     Ok(())
 }
 
-/// Attempt to query contact & group display names from a decrypted `Index.db`.
 fn query_names_from_index_db(
     conn: &Connection,
     out: &mut std::collections::HashMap<String, (String, bool)>,
@@ -352,7 +347,6 @@ fn query_names_from_index_db(
     Ok(())
 }
 
-/// Import a decrypted official Zalo PC `message` table into `dst`.
 fn import_message_table(
     src_conn: &Connection,
     dst: &mut MessageStore,

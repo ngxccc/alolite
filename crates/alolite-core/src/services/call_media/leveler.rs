@@ -1,6 +1,3 @@
-//! Adaptive software AGC (`AudioLeveler`) with noise-floor learning, speech-triggered
-//! gain adaptation, far-end hold, smooth per-sample ramping, and hard peak limiting.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -12,19 +9,14 @@ const UP_DB: f32 = 0.5;
 const DOWN_DB: f32 = 1.0;
 const LEVEL_WINDOW: usize = 250;
 
-/// Configuration for [`AudioLeveler`] (microphone AGC or speaker loudness normalization).
 #[derive(Debug, Clone, Copy)]
 pub struct LevelerConfig {
-    /// Target speech RMS level in dBFS.
     pub target_db: f32,
-    /// Minimum gain (negative values attenuate overly hot signals).
     pub min_gain_db: f32,
-    /// Maximum make-up gain in dB.
     pub max_gain_db: f32,
 }
 
 impl LevelerConfig {
-    /// Preset for local microphone capture (`-22 dBFS` target, `-6..+24 dB`).
     #[must_use]
     pub const fn mic() -> Self {
         Self {
@@ -34,7 +26,6 @@ impl LevelerConfig {
         }
     }
 
-    /// Preset for remote speaker playout (`-20 dBFS` target, `-18..+6 dB`) to prevent clipping.
     #[must_use]
     pub const fn speaker() -> Self {
         Self {
@@ -45,7 +36,6 @@ impl LevelerConfig {
     }
 }
 
-/// Adaptive RMS leveler with peak limiter for 16 kHz mono PCM frames.
 pub struct AudioLeveler {
     config: LevelerConfig,
     gain_db: f32,
@@ -59,8 +49,7 @@ pub struct AudioLeveler {
 }
 
 impl AudioLeveler {
-    /// Create a new [`AudioLeveler`] with optional `far_active` flag to freeze mic adaptation
-    /// while the remote peer is speaking.
+    /// Optional `far_active` flag freezes mic adaptation while the remote peer is speaking.
     #[must_use]
     pub fn new(config: LevelerConfig, far_active: Option<Arc<AtomicBool>>) -> Self {
         Self {
@@ -76,7 +65,6 @@ impl AudioLeveler {
         }
     }
 
-    /// Compute frame RMS level in dBFS.
     #[must_use]
     #[allow(
         clippy::cast_precision_loss,
@@ -91,7 +79,6 @@ impl AudioLeveler {
         20.0 * (rms / 32768.0).log10() as f32
     }
 
-    /// Adapt gain and apply smooth per-sample scaling + peak limiting in-place.
     #[allow(
         clippy::cast_precision_loss,
         reason = "audio sample scaling; precision below 2^52 is irrelevant"
@@ -166,7 +153,7 @@ impl AudioLeveler {
         }
     }
 
-    /// Current adaptive gain expressed as a percentage (`10..=150`) for UI sync.
+    /// Clamped to `10..=150`.
     #[must_use]
     pub fn gain_pct(&self) -> u8 {
         let pct = (10.0f32.powf(self.gain_db / 20.0) * 100.0).round();

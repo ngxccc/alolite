@@ -1,5 +1,3 @@
-//! Sticker store catalog, category packs, Vietnamese keyword search, and sticker sending.
-
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -32,10 +30,6 @@ pub struct StickerItem {
     pub label: String,
 }
 
-/// Send a sticker (`cmd 11154` 1-1 / `cmd 11165` Group).
-///
-/// # Errors
-/// Returns an error if unauthenticated, encryption fails, or the server rejects the sticker.
 pub async fn send_sticker(
     s: &Session,
     to_id: &str,
@@ -56,10 +50,6 @@ pub async fn send_sticker(
     .await
 }
 
-/// Send a sticker with a caller-supplied monotonic `clientId`.
-///
-/// # Errors
-/// Returns an error if unauthenticated, encryption fails, or the server rejects the sticker.
 pub async fn send_sticker_with_client_id(
     s: &Session,
     to_id: &str,
@@ -109,7 +99,6 @@ pub async fn send_sticker_with_client_id(
     Ok(SendMessageReceipt::from_wire(&resp))
 }
 
-/// `data` array of a sticker endpoint, falling back to a bare array root.
 fn data_array(dec: &Value) -> Vec<Value> {
     dec.get("data")
         .and_then(Value::as_array)
@@ -118,16 +107,7 @@ fn data_array(dec: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-/// `data` object of `getStickerCatsV2` (cmd `11283` catalog bootstrap).
-///
-/// # Wire Response Example
-/// ```json
-/// { "exCateIds": [12, 34], "dataUrl": "http://sticker.zdn.vn/all_cate.json" }
-/// ```
-///
-/// # Core Transformation
-/// `exCateIds` hides excluded/hidden packs; `dataUrl` points at the gzipped CDN catalog and is
-/// upgraded to HTTPS before the fetch.
+/// Sticker catalog bootstrap payload (`getStickerCatsV2`); upgrades `dataUrl` to HTTPS.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StickerCatalogWireData {
@@ -138,7 +118,6 @@ pub struct StickerCatalogWireData {
 }
 
 impl StickerCatalogWireData {
-    /// Category ids excluded from the store listing.
     pub fn excluded_ids(&self) -> HashSet<u64> {
         self.ex_cate_ids
             .as_ref()
@@ -147,7 +126,6 @@ impl StickerCatalogWireData {
             .unwrap_or_default()
     }
 
-    /// CDN URL of the full catalog, defaulting to the bundled endpoint (HTTPS-forced).
     pub fn data_url(&self) -> String {
         self.data_url
             .as_ref()
@@ -157,12 +135,6 @@ impl StickerCatalogWireData {
     }
 }
 
-/// One pack of the CDN `getAllCate` catalog array.
-///
-/// # Wire Response Example
-/// ```json
-/// { "id": 1234, "name": "Củ hành", "totalImage": 24, "iconUrl": "http://s.zdn.vn/1.png" }
-/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StickerPackWireData {
@@ -179,12 +151,10 @@ pub struct StickerPackWireData {
 }
 
 impl StickerPackWireData {
-    /// Pack id; a missing or zero id excludes the pack.
     pub fn id(&self) -> Option<u64> {
         self.id.as_ref().and_then(Value::as_u64)
     }
 
-    /// Trimmed pack name.
     pub fn name(&self) -> String {
         self.name
             .as_ref()
@@ -194,7 +164,6 @@ impl StickerPackWireData {
             .to_string()
     }
 
-    /// Sticker count in the pack (default `16`).
     pub fn total_image(&self) -> u32 {
         self.total_image
             .as_ref()
@@ -202,7 +171,6 @@ impl StickerPackWireData {
             .unwrap_or(16) as u32
     }
 
-    /// Pack icon URL (`iconUrl` > `thumbImg`), HTTPS-forced.
     pub fn icon_url(&self) -> String {
         self.icon_url
             .as_ref()
@@ -213,16 +181,7 @@ impl StickerPackWireData {
     }
 }
 
-/// One sticker entry from `getStickerCategoryDetail` (cmd `11284`), `suggest/stickers`, or `search`.
-///
-/// # Wire Response Example
-/// ```json
-/// { "sticker_id": 12345, "cate_id": 1234, "type": 7 }
-/// ```
-///
-/// # Core Transformation
-/// `id`/`stickerId` and `cateId`/`cate_id` are both accepted because the catalog and the
-/// suggest/search endpoints spell them differently.
+/// Sticker entry accepting both camelCase (catalog) and snake_case (suggest/search) keys.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StickerItemWireData {
@@ -241,7 +200,6 @@ pub struct StickerItemWireData {
 }
 
 impl StickerItemWireData {
-    /// Catalog sticker id (`id` > `stickerId`).
     pub fn id(&self) -> Option<u64> {
         self.id
             .as_ref()
@@ -249,7 +207,6 @@ impl StickerItemWireData {
             .and_then(Value::as_u64)
     }
 
-    /// Suggest/search sticker id (`sticker_id` > `id`).
     pub fn sticker_id(&self) -> Option<u64> {
         self.sticker_id_snake
             .as_ref()
@@ -257,7 +214,6 @@ impl StickerItemWireData {
             .and_then(Value::as_u64)
     }
 
-    /// Category id (`cateId`), falling back to the requested category.
     pub fn cate_id(&self, default: u64) -> u64 {
         self.cate_id_camel
             .as_ref()
@@ -265,7 +221,6 @@ impl StickerItemWireData {
             .unwrap_or(default)
     }
 
-    /// Category id for suggest/search (`cate_id` > `cateId`), defaulting to `0`.
     pub fn cate_id_snake(&self) -> u64 {
         self.cate_id_snake
             .as_ref()
@@ -274,7 +229,6 @@ impl StickerItemWireData {
             .unwrap_or(0)
     }
 
-    /// Sticker type (`type`), default `7` (static PNG).
     pub fn sticker_type(&self) -> u32 {
         self.sticker_type
             .as_ref()
@@ -283,12 +237,6 @@ impl StickerItemWireData {
     }
 }
 
-/// `suggest/keywords` payload: the searchable Vietnamese keyword list.
-///
-/// # Wire Response Example
-/// ```json
-/// { "keywords": ["củ hành", "zkwd_hidden", "mèo"] }
-/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StickerKeywordsWireData {
@@ -297,7 +245,6 @@ pub struct StickerKeywordsWireData {
 }
 
 impl StickerKeywordsWireData {
-    /// Raw keyword strings in wire order.
     pub fn keyword_strings(&self) -> Vec<&str> {
         self.keywords
             .as_deref()
@@ -308,12 +255,6 @@ impl StickerKeywordsWireData {
     }
 }
 
-/// `suggest/stickers` payload (`data.sugg_sticker`).
-///
-/// # Wire Response Example
-/// ```json
-/// { "sugg_sticker": [ { "sticker_id": 12345, "cate_id": 1234, "type": 7 } ] }
-/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StickerSuggestWireData {
@@ -322,16 +263,11 @@ pub struct StickerSuggestWireData {
 }
 
 impl StickerSuggestWireData {
-    /// Raw suggest entries.
     pub fn entries(&self) -> &[Value] {
         self.sugg_sticker.as_deref().unwrap_or_default()
     }
 }
 
-/// Fetch the complete Zalo Sticker Store catalog (`getStickerCatsV2` -> `getAllCate`).
-///
-/// # Errors
-/// Returns an error if unauthenticated, session key is missing, or network/JSON decoding fails.
 pub async fn fetch_sticker_store_packs(s: &Session) -> Result<Vec<StickerPackInfo>> {
     let cache_dir = s.paths.stickers_cache_dir();
     let _ = std::fs::create_dir_all(&cache_dir);
@@ -407,10 +343,6 @@ pub async fn fetch_sticker_store_packs(s: &Session) -> Result<Vec<StickerPackInf
     Ok(packs)
 }
 
-/// Fetch all stickers belonging to a specific category (`getStickerCategoryDetail`, cmd `11284`).
-///
-/// # Errors
-/// Returns an error if unauthenticated or the HTTP request fails.
 pub async fn fetch_sticker_pack_items(
     s: &Session,
     cate_id: u64,
@@ -469,7 +401,6 @@ pub async fn fetch_sticker_pack_items(
     Ok(items)
 }
 
-/// Normalize a sticker keyword (NBSP -> space, collapsed whitespace, lowercase).
 pub fn normalize_sticker_keyword(s: &str) -> String {
     s.replace('\u{a0}', " ")
         .split_whitespace()
@@ -478,12 +409,10 @@ pub fn normalize_sticker_keyword(s: &str) -> String {
         .to_lowercase()
 }
 
-/// Strip Vietnamese diacritics to lowercase ASCII (`simpleStripVietnamese`).
 pub fn strip_vn_for_sticker_kw(s: &str) -> String {
     strip_vn_diacritics(s)
 }
 
-/// Map common unaccented Vietnamese keywords, English terms, or slang to accented Vietnamese.
 pub fn canonical_accented_vn_for_sticker(stripped: &str) -> Option<&'static str> {
     match stripped {
         "nho" | "nho em" | "nho anh" | "nho qua" | "miss" | "miss u" | "miss you" => Some("nhớ"),
@@ -536,7 +465,6 @@ pub fn canonical_accented_vn_for_sticker(stripped: &str) -> Option<&'static str>
     }
 }
 
-/// Build up to 4 query variants (accented + unaccented + canonical synonym) for sticker search.
 pub fn canonical_vn_sticker_queries(keyword: &str) -> Vec<String> {
     let norm = normalize_sticker_keyword(keyword);
     if norm.is_empty() {
@@ -561,10 +489,6 @@ pub fn canonical_vn_sticker_queries(keyword: &str) -> Vec<String> {
     queries
 }
 
-/// Fetch official Zalo contextual sticker trigger keywords (`getStickerListKeyWords`, cmd `11740`).
-///
-/// # Errors
-/// Returns an error if unauthenticated or both primary and fallback sticker hosts fail.
 pub async fn fetch_sticker_suggest_keywords(s: &Session) -> Result<Vec<String>> {
     let cache_dir = s.paths.stickers_cache_dir();
     let _ = std::fs::create_dir_all(&cache_dir);
@@ -699,10 +623,6 @@ async fn query_sticker_endpoints_once(s: &Session, queries: &[String]) -> Vec<(u
         .collect()
 }
 
-/// Search Zalo stickers by keyword across both suggest (`cmd 11741`) and search (`cmd 11747`).
-///
-/// # Errors
-/// Returns an error if unauthenticated.
 pub async fn search_stickers_by_keyword(s: &Session, keyword: &str) -> Result<Vec<StickerItem>> {
     let kw = normalize_sticker_keyword(keyword);
     if kw.is_empty() {

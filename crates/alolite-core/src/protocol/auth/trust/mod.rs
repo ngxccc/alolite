@@ -1,16 +1,3 @@
-//! Trusted companion-device protocol.
-//!
-//! Lets a desktop client link to a primary phone through a QR code, prove the
-//! link with a primary-signed proof, and later check that a companion is still
-//! trusted according to a primary-signed device list.
-//!
-//! Everything here is pure computation (no I/O); callers supply the clock.
-//! Wire formats, message layouts and verification order are documented in
-//! `re-notes/specs/auth-and-session.md` §4.
-//!
-//! Timestamps are Unix milliseconds. All 33-byte public keys use the Curve25519
-//! type byte `0x05`.
-
 mod base91;
 mod device_list;
 mod error;
@@ -31,25 +18,15 @@ pub use linking::{
     LinkingSecretKey,
 };
 
-/// Device platform as numbered by the reference client.
-///
-/// Only [`Platform::Web`] and [`Platform::Pc`] can be companions; the wire
-/// format numbers them `0` and `1` respectively.
+/// Only `Web` (wire `0`) and `Pc` (wire `1`) are valid companions; `Mobile` is primary-only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Platform {
-    /// Phone (primary device; never valid as a companion).
     Mobile = 0,
-    /// Browser companion.
     Web = 1,
-    /// Desktop companion.
     Pc = 2,
 }
 
 impl Platform {
-    /// Wire value of a companion platform.
-    ///
-    /// # Errors
-    /// [`ErrorCode::InvalidDeviceType`] for [`Platform::Mobile`].
     fn companion_wire(self) -> Result<i32> {
         match self {
             Platform::Mobile => Err(TrustError::device_type(0)),

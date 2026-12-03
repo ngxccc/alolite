@@ -1,22 +1,3 @@
-//! Control websocket (`zpw_ws`) — the real-time transport.
-//!
-//! \[O\] Decoded from Zalo PC 26.10.11 (`pc-dist_compact-app-pc.*.js`):
-//!
-//! * URL — `Q[i] + "?" + commonParams`, then the client appends `&t=<ms>`
-//!   (`getSocketUrl`, `_connectSocket`). `Q` is the login-config `zpw_ws` list.
-//! * Frame — 4-byte header + UTF-8 JSON: `u8 version`, `u16 LE cmd`, `u8 subCmd`
-//!   (`_send`, `_getHeader`, `_processEventBlob`).
-//! * The server speaks first: `cmd 1` (`AUTHEN`) with `{key, encrypt, data}`.
-//!   `key` is base64 and becomes the AES-GCM key (`_cipherKey`).
-//! * `encrypt`: 0 plain, 1 base64+zlib, 2 AES-GCM+zlib, 3 AES-GCM
-//!   (`_decrypt`, `_decompress`). AES-GCM blob = `iv(16) | aad(16) | ciphertext||tag`.
-//! * After auth the payload lists the queues to pull (`data.ctrl_qCmds`); each is pulled with
-//!   `{cmd, subCmd, data:{first, reqId:"req_N", lastId, preIds}}` (`doGetOffline`).
-//! * Ping — `{version:1, cmd:2, subCmd:1, data:{eventId}}`; `_onPong` matches `eventId`.
-//!
-//! HTTP long-polling only ever carries durable actions; live VoIP invites are socket-only,
-//! which is why a polling-only callee sees `act:"answer" status:5` and never `act:"request"`.
-
 use aes::{Aes128, Aes256};
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::AesGcm;
@@ -43,7 +24,6 @@ use crate::protocol::registry::ws;
 use crate::protocol::wire::{field_str, pick_str, WireData};
 use crate::session::{truncate, Session};
 
-/// Send a raw encoded frame over the active `zpw_ws` WebSocket if connected.
 pub fn send_ws_frame(
     s: &Session,
     cmd: u16,
@@ -60,8 +40,6 @@ pub fn send_ws_frame(
     false
 }
 
-/// Emit `SYNC_MESSAGE.REQUEST_MOBILE_WAKE_UP` (`cmd 592`, `subCmd 0`) over the live WebSocket
-/// to wake up the user's phone Zalo client for cross-device message sync.
 pub fn send_mobile_wakeup(s: &Session, sync_id: &str) -> bool {
     let req_id = format!("req_592_{}", now_ms());
     let body = json!({
@@ -72,7 +50,6 @@ pub fn send_mobile_wakeup(s: &Session, sync_id: &str) -> bool {
     send_ws_frame(s, ws::SYNC_REQUEST_MOBILE_WAKE_UP, 0, 1, Some(&body))
 }
 
-/// Emit `SYNC_MESSAGE.REQUEST` (`cmd 590`, `subCmd 0`) over the live WebSocket.
 pub fn send_sync_message_ws_request(s: &Session, payload: &Value) -> bool {
     let req_id = format!("req_590_{}", now_ms());
     let body = json!({
@@ -106,7 +83,6 @@ pub fn encode_frame(cmd: u16, sub_cmd: u8, version: u8, data: Option<&Value>) ->
     out
 }
 
-/// Decode one frame into `(version, cmd, subCmd, JSON)`.
 pub fn decode_frame(buf: &[u8]) -> Option<(u8, u16, u8, Value)> {
     if buf.len() < 4 {
         return None;
@@ -122,7 +98,7 @@ pub fn decode_frame(buf: &[u8]) -> Option<(u8, u16, u8, Value)> {
     Some((version, cmd, sub_cmd, value))
 }
 
-/// `decodeURIComponent` for the AES branch, tolerating raw `+`/`/`/`=` base64.
+// Percent-decodes URL-encoded AES payloads while tolerating unescaped base64 ('+', '/', '=').
 fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -143,18 +119,15 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Inflate a decrypted payload.
-///
-/// \[O\] The server sends **gzip** (`1f 8b 08 …`) for `encrypt` 2/3; the JS side calls a generic
-/// `inflate` helper that sniffs the container. Older captures decoded zlib, so try gzip first
-/// (by magic), then zlib, then raw deflate.
+// Server sends gzip for `encrypt` 2/3 while older captures used zlib; try gzip first by magic, then zlib, then raw deflate.
 fn inflate(buf: &[u8]) -> Result<Vec<u8>> {
     use std::io::Read;
     if trace_on() {
         let head: String = buf.iter().take(12).map(|b| format!("{b:02x}")).collect();
         trace(format!("inflate input {} bytes head={head}", buf.len()));
     }
-    let attempts: [(&str, fn(&[u8]) -> Box<dyn Read + '_>); 2] = [
+    type InflateFactory = fn(&[u8]) -> Box<dyn Read + '_>;
+    let attempts: [(&str, InflateFactory); 2] = [
         ("gzip", |b| Box::new(flate2::read::GzDecoder::new(b))),
         ("zlib", |b| Box::new(flate2::read::ZlibDecoder::new(b))),
     ];
@@ -188,7 +161,7 @@ fn inflate(buf: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// AES-GCM with a 16-byte nonce: `iv(16) | aad(16) | ciphertext||tag(16)`.
+// Wire layout: iv(16) | aad(16) | ciphertext||tag(16).
 fn gcm_decrypt(key: &[u8], blob: &[u8]) -> Result<Vec<u8>> {
     if blob.len() < 48 {
         bail!("aes-gcm blob too short ({})", blob.len());
@@ -214,7 +187,7 @@ fn gcm_decrypt(key: &[u8], blob: &[u8]) -> Result<Vec<u8>> {
     Ok(plain)
 }
 
-/// Apply the envelope's `encrypt` scheme to its `data` field.
+/// Decrypts/inflates `data` per `encrypt`: `0` plain, `1` base64+inflate, `2` AES-GCM+inflate, `3` AES-GCM.
 pub fn decrypt_payload(cipher_key: Option<&[u8]>, encrypt: u8, data: &str) -> Result<Vec<u8>> {
     match encrypt {
         0 => Ok(data.as_bytes().to_vec()),
@@ -233,7 +206,7 @@ pub fn decrypt_payload(cipher_key: Option<&[u8]>, encrypt: u8, data: &str) -> Re
     }
 }
 
-/// Persisted per-queue offline pull cursors (`"510_1"`, `"511_1"`, `"603_1"`, …) for `zpw_ws`.
+/// Persisted per-queue offline pull cursors keyed by `"{cmd}_{sub_cmd}"`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WsQueueState {
     #[serde(default)]
@@ -241,7 +214,7 @@ pub struct WsQueueState {
 }
 
 impl WsQueueState {
-    /// Cursor `(lastId, preIds)` to send in a WS offline pull frame (`first: true`).
+    /// Returns `(lastId, preIds)` for a pull frame, defaulting to `(1, [])` when `last_id <= 1`.
     pub fn cursor_for(&self, cmd: u16, sub_cmd: u8) -> (Value, Value) {
         let qkey = format!("{cmd}_{sub_cmd}");
         if let Some(entry) = self.queues.get(&qkey) {
@@ -308,9 +281,6 @@ impl WsQueueState {
         changed
     }
 
-    /// Monotonically advance queue cursors from a decrypted WebSocket payload.
-    ///
-    /// Returns `true` iff any queue cursor changed.
     pub fn update_from_payload(&mut self, cmd: u16, sub_cmd: u8, payload: &Value) -> bool {
         let mut data_node = payload.get("data").unwrap_or(payload);
         if let Some(inner) = data_node.get("data").filter(|v| v.is_object()) {
@@ -361,7 +331,6 @@ impl WsQueueState {
     }
 }
 
-/// One decrypted socket event.
 #[derive(Debug, Clone)]
 pub struct WsEvent {
     pub cmd: u16,
@@ -369,12 +338,10 @@ pub struct WsEvent {
     pub version: u8,
     /// Decrypted body when possible, otherwise the raw envelope.
     pub payload: Value,
-    /// Point-in-time cursor snapshot if this frame advanced [`WsQueueState`].
     pub ws_cursor_snapshot: Option<WsQueueState>,
 }
 
 impl WsEvent {
-    /// `true` for anything that may carry a VoIP invite (`601` push, `604` pull page).
     pub fn is_voip_ish(&self) -> bool {
         matches!(
             self.cmd,
@@ -382,7 +349,6 @@ impl WsEvent {
         )
     }
 
-    /// `true` for real-time or offline chat message frames (`501`, `521`, `510`, `511`, `515`, `570`, …).
     pub fn is_chat_ish(&self) -> bool {
         matches!(
             self.cmd,
@@ -420,7 +386,6 @@ fn build_url(sess: &Session, endpoint_idx: usize) -> String {
         Some((h, q)) => (h, Some(q)),
         None => (base.as_str(), None),
     };
-    // Authority-only URLs (`wss://host`) need an explicit `/` before the query string.
     let after_scheme = host.split_once("://").map(|(_, rest)| rest).unwrap_or(host);
     let has_path = after_scheme.contains('/');
     let mut url = format!("{host}{}", if has_path { "" } else { "/" });
@@ -434,20 +399,6 @@ fn build_url(sess: &Session, endpoint_idx: usize) -> String {
     url
 }
 
-/// Queues the server told us to pull.
-///
-/// The auth payload lists the exact shard-local queue names (`603_1`, `610_1`, …); pulling a
-/// queue the worker does not own (e.g. `604_0`) closes the socket with `3002 NOT_FOUND_WORKER`,
-/// so only server-listed queues are used unless `ZCALL_WS_FORCE_VOIP=1` asks for `604_0`.
-/// One pull-queue descriptor listed in a WebSocket `AUTHEN` payload.
-///
-/// # Wire Response Example
-/// ```json
-/// { "cmd": 603, "subCmd": 1 }
-/// ```
-///
-/// # Core Transformation
-/// Yields the `(cmd, subCmd)` queue key the server assigned to this socket shard.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct QueueEntryWireData {
@@ -458,7 +409,6 @@ pub struct QueueEntryWireData {
 }
 
 impl QueueEntryWireData {
-    /// `(cmd, subCmd)` pair; `None` when `cmd` is absent or not a number.
     pub fn pair(&self) -> Option<(u16, u8)> {
         let cmd = self.cmd.as_ref().and_then(Value::as_u64)?;
         let sub = self.sub_cmd.as_ref().and_then(Value::as_u64).unwrap_or(0);
@@ -466,16 +416,6 @@ impl QueueEntryWireData {
     }
 }
 
-/// Decoded WebSocket frame: header fields plus the `data` payload.
-///
-/// # Wire Response Example
-/// ```json
-/// { "cmd": 1, "subCmd": 0, "encrypt": 2, "key": "<base64>", "data": "<base64 zlib>" }
-/// ```
-///
-/// # Core Transformation
-/// `encrypt` selects the payload codec (`0` plain, `1` base64+zlib, `2` AES-GCM+zlib,
-/// `3` AES-GCM); `key` is the base64 AES key sent once by the `AUTHEN` frame.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SocketFrameWireData {
@@ -490,17 +430,15 @@ pub struct SocketFrameWireData {
 }
 
 impl SocketFrameWireData {
-    /// Payload codec selector (`0` plain, `1` base64+zlib, `2` AES-GCM+zlib, `3` AES-GCM).
+    /// Payload codec: `0` plain, `1` base64+zlib, `2` AES-GCM+zlib, `3` AES-GCM.
     pub fn encrypt(&self) -> u8 {
         self.encrypt.as_ref().and_then(Value::as_u64).unwrap_or(0) as u8
     }
 
-    /// Frame `error_code`, when present.
     pub fn error_code(&self) -> Option<i64> {
         self.error_code.as_ref().and_then(Value::as_i64)
     }
 
-    /// Base64 cipher key from the `AUTHEN` frame, when non-empty.
     pub fn cipher_key(&self) -> Option<&str> {
         self.key
             .as_ref()
@@ -508,7 +446,6 @@ impl SocketFrameWireData {
             .filter(|k| !k.is_empty())
     }
 
-    /// Raw `data` payload as sent (a JSON string in this transport).
     pub fn raw_data(&self) -> &str {
         self.data
             .as_ref()
@@ -516,12 +453,13 @@ impl SocketFrameWireData {
             .unwrap_or_default()
     }
 
-    /// `data` as a structured value, when it is not a string.
     pub fn data_value(&self) -> Option<&Value> {
         self.data.as_ref().filter(|v| !v.is_string())
     }
 }
 
+// Pulling a queue not owned by this shard (e.g. `604_0`) closes the socket with `3002 NOT_FOUND_WORKER`,
+// so only pull server-listed queues unless `ZCALL_WS_FORCE_VOIP=1` asks for `604_0`.
 fn queues_from_auth(auth: &Value) -> Vec<(u16, u8)> {
     let mut out: Vec<(u16, u8)> = Vec::new();
     for key in ["ctrl_qCmds", "qCmds"] {
@@ -572,9 +510,7 @@ fn pull_next_frame(cmd: u16, sub_cmd: u8, req_id: &str, last_id: Value, pre_ids:
     encode_frame(cmd, sub_cmd, 1, Some(&data))
 }
 
-/// Connect, authenticate, pull the control/voip queues, then stream events.
-///
-/// Reconnects forever with capped backoff. Dropping the returned receiver stops the task.
+/// Reconnects forever with capped backoff until the returned receiver is dropped.
 pub fn spawn(
     sess: Session,
     queue_state: Arc<StdMutex<WsQueueState>>,

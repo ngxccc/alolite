@@ -1,5 +1,3 @@
-//! Domain data structures for QR authentication tickets, profiles, and results.
-
 use crate::protocol::wire::{opt_text, WireData};
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
@@ -8,24 +6,6 @@ use serde_json::Value;
 use super::login;
 use crate::session::Session;
 
-/// `data` object of a `reqqr` reply: the QR ticket plus long-poll cursors.
-///
-/// # Wire Response Example
-/// ```json
-/// {
-///   "token_id": "<redacted>",
-///   "qr_cnt": "http://zaloapp.com/qr/l?tk=<redacted>",
-///   "base64_qr": "iVBORw0KGgo...",
-///   "chk_wait_scan": "https://wpa.chat.zalo.me/api/login/qr/waiting-scan?...",
-///   "chk_wait_cfirm": "https://wpa.chat.zalo.me/api/login/qr/pc-status?...",
-///   "qr_timeout": 180,
-///   "qr_retry": 3
-/// }
-/// ```
-///
-/// # Core Transformation
-/// Fills [`QrLogin`]; `chk_wait_scan` is mandatory and `qr_cnt`/`base64_qr` must supply at least
-/// one renderable QR payload.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct QrRequestWireData {
@@ -46,17 +26,14 @@ pub struct QrRequestWireData {
 }
 
 impl QrRequestWireData {
-    /// Ticket id (`token_id`).
     pub fn token_id(&self) -> String {
         opt_text(self.token_id.as_ref()).to_string()
     }
 
-    /// Deep-link QR payload (`qr_cnt`).
     pub fn qr_cnt(&self) -> String {
         opt_text(self.qr_cnt.as_ref()).to_string()
     }
 
-    /// Server-rendered QR PNG (`base64_qr`), when the plain flow was requested.
     pub fn base64_png(&self) -> Option<String> {
         self.base64_qr
             .as_ref()
@@ -65,17 +42,15 @@ impl QrRequestWireData {
             .map(str::to_string)
     }
 
-    /// Long-poll URL awaiting the phone's scan (`chk_wait_scan`).
     pub fn chk_wait_scan(&self) -> String {
         opt_text(self.chk_wait_scan.as_ref()).to_string()
     }
 
-    /// Long-poll URL awaiting the phone's confirm (`chk_wait_cfirm`).
     pub fn chk_wait_cfirm(&self) -> String {
         opt_text(self.chk_wait_cfirm.as_ref()).to_string()
     }
 
-    /// Seconds the ticket stays valid (default `180`).
+    /// Defaults to `180` seconds when absent.
     pub fn qr_timeout(&self) -> u64 {
         self.qr_timeout
             .as_ref()
@@ -83,18 +58,13 @@ impl QrRequestWireData {
             .unwrap_or(180)
     }
 
-    /// Re-poll budget (default `3`).
+    /// Defaults to `3` when absent.
     pub fn qr_retry(&self) -> u32 {
         self.qr_retry.as_ref().and_then(Value::as_u64).unwrap_or(3) as u32
     }
 }
 
-/// Session-token aliases probed at the envelope root, under `data`, and under `data.account`.
-///
-/// # Wire Response Example
-/// ```json
-/// { "zpw_sek": "<redacted>", "data": { "account": { "zpw_kt": "<redacted>" } } }
-/// ```
+/// Session-token aliases probed at envelope root, under `data`, and under `data.account`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionTokenWireData {
@@ -111,7 +81,6 @@ pub struct SessionTokenWireData {
 }
 
 impl SessionTokenWireData {
-    /// Alias strings in probe order (`zpw_sek`, `zpw_kt`, `zpw_wpsk`, `token`, `session_key`).
     fn aliases(&self) -> [Option<&str>; 5] {
         [
             self.zpw_sek.as_ref().and_then(Value::as_str),
@@ -123,42 +92,27 @@ impl SessionTokenWireData {
     }
 }
 
-/// Cryptographic companion identity and state when using Trusted Companion Device flow (QR2).
 #[derive(Debug, Clone)]
 pub struct CompanionState {
-    /// Generated Curve25519 identity keypair of this companion.
     pub identity_key: super::trust::IdentityKeyPair,
-    /// Random 32-byte secret sent inside the QR code to authenticate the phone's reply.
     pub linking_secret: super::trust::LinkingSecretKey,
-    /// Confirmation URL query parameters computed after the phone signs the link:
-    /// `&encLinkingMetaData=...&encAccountSign=...&encDeviceSign=...&encPK=...`
     pub proof_query_params: Option<String>,
-    /// Confirmed companion linking proof once verified.
     pub proof: Option<super::trust::CompanionLinkingProof>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct QrLogin {
-    /// `zaloqr:v2_…` — the token inside the QR.
     pub token_id: String,
-    /// `http://zaloapp.com/qr/l?tk=…` — what the QR encodes.
     pub qr_payload: String,
-    /// Server-rendered PNG, when the server produced one.
     pub base64_png: Option<String>,
-    /// Long-poll endpoint that resolves once the phone scans the code.
     pub chk_wait_scan: String,
-    /// Endpoint that turns a confirmed scan into a session.
     pub chk_wait_cfirm: String,
-    /// Seconds the code stays valid.
     pub qr_timeout: u64,
-    /// How many times the client may re-poll.
     pub qr_retry: u32,
-    /// Cryptographic companion device linking state when QR2 flow is active.
     pub companion_state: Option<CompanionState>,
 }
 
 impl QrLogin {
-    /// Parse the `data` object of a `reqqr` reply.
     pub fn from_data(d: &Value) -> Result<Self> {
         let wire = QrRequestWireData::from_value(d);
 
@@ -182,13 +136,8 @@ impl QrLogin {
         Ok(out)
     }
 
-    /// The text the QR encodes.
-    /// Prioritizes the HTTP deep link URL (`qr_payload`: `http://zaloapp.com/qr/l?tk=...`)
-    /// so phone cameras, Google Lens, and system scanners recognize it as a Zalo link
-    /// and open the Zalo mobile app directly instead of displaying raw text.
-    ///
-    /// `None` when the server rendered the code itself (`self_g = 0`): the raw `token_id` is
-    /// *not* what the QR encodes, so it is never used as a substitute.
+    /// Returns the deep-link QR payload, or `None` when the server rendered the PNG (`self_g = 0`).
+    /// Raw `token_id` is never substituted because it is not the scannable QR content.
     pub fn payload(&self) -> Option<&str> {
         if !self.qr_payload.is_empty() {
             Some(&self.qr_payload)
@@ -197,10 +146,7 @@ impl QrLogin {
         }
     }
 
-    /// RGBA pixels of the code to display: the server-rendered PNG when present
-    /// (`self_g = 0`), otherwise the locally rendered payload (`self_g = 1`).
-    ///
-    /// Returns `(width, height, rgba)`.
+    /// Returns `(width, height, rgba)` from the server PNG or locally rendered payload.
     pub fn rgba(&self) -> Result<(u32, u32, Vec<u8>)> {
         if let Some(b64) = self.base64_png.as_deref() {
             use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -236,14 +182,12 @@ impl QrLogin {
     }
 }
 
-/// Typed display summary returned once a user scans a QR code on mobile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QrScannedProfile {
     pub display_name: String,
     pub avatar: Option<String>,
 }
 
-/// Typed confirmation outcome carrying the newly issued session token (`zpw_sek`).
 #[derive(Debug, Clone)]
 pub struct QrConfirmResult {
     pub zpw_sek: String,
@@ -255,7 +199,6 @@ impl QrConfirmResult {
         Self { zpw_sek, raw_resp }
     }
 
-    /// Apply confirmed session token, companion identity keys, and config fields onto `s`.
     pub fn apply_to_session(&self, s: &mut Session, q: &QrLogin) {
         s.set_zpw_sek(self.zpw_sek.clone());
         if let Some(cs) = &q.companion_state {
@@ -273,8 +216,7 @@ impl QrConfirmResult {
     }
 }
 
-/// Probe the known session-token aliases at the envelope root, under `data`, and under
-/// `data.account`, returning the first non-empty, non-`EXPIRED` value.
+/// Returns the first non-empty, non-`EXPIRED` token across known aliases at root, `data`, and `data.account`.
 pub fn extract_zpw_sek(v: &Value) -> Option<String> {
     let data = v.get("data");
     let root = SessionTokenWireData::from_value(v);

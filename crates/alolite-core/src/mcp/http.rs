@@ -1,5 +1,3 @@
-//! Local HTTP/1.1 TCP transport, request size limits, CORS preflight, and Bearer token auth.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,7 +9,6 @@ use tokio::net::TcpListener;
 use super::rest::handle_rest_request;
 use crate::core::CoreEngine;
 
-/// Default TCP port for the local HTTP REST & MCP server on `127.0.0.1`.
 pub const DEFAULT_API_PORT: u16 = 17890;
 
 const MAX_HTTP_HEADER_BYTES: usize = 16 * 1024;
@@ -143,13 +140,7 @@ fn json_http_response(status_line: &str, body_str: &str, include_cors: bool) -> 
     }
 }
 
-/// Serve the local HTTP REST & MCP endpoints on an already-bound `listener`.
-///
-/// When `expected_token` is `Some`, every non-`OPTIONS` request must provide a matching
-/// `Authorization: Bearer <token>` header.
-///
-/// # Errors
-/// Returns an error if accepting a TCP connection on `listener` fails.
+/// When `expected_token` is `Some`, non-`OPTIONS` requests require `Authorization: Bearer <token>`.
 pub async fn serve_http_listener(
     listener: TcpListener,
     engine: Arc<CoreEngine>,
@@ -216,10 +207,6 @@ pub async fn serve_http_listener(
     }
 }
 
-/// Bind `127.0.0.1:<port>` and serve the local HTTP REST & MCP server.
-///
-/// # Errors
-/// Returns an error if binding the loopback TCP port or accepting connections fails.
 pub async fn run_local_http_server(engine: Arc<CoreEngine>, port: u16) -> Result<()> {
     let bind_addr = format!("127.0.0.1:{port}");
     let listener = TcpListener::bind(&bind_addr).await?;

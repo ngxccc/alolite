@@ -1,5 +1,3 @@
-//! Consolidated [`CoreCommand`] dispatcher for [`CoreEngine`].
-
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -17,11 +15,6 @@ impl CoreEngine {
         }
     }
 
-    /// Dispatch a typed [`CoreCommand`] into [`CoreEngine`], validating synchronous preconditions.
-    ///
-    /// # Errors
-    /// Returns [`CoreErrorDto`] when synchronous preconditions (such as authentication or
-    /// `INV-7` single-call state) fail.
     pub async fn dispatch_command(self: &Arc<Self>, cmd: CoreCommand) -> Result<(), CoreErrorDto> {
         match cmd {
             CoreCommand::RequestQr => self.request_qr().await,

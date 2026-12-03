@@ -1,5 +1,3 @@
-//! Message domain entity (`ChatMessage`), metadata merging, reaction ledger, and media hydration.
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -86,16 +84,6 @@ pub struct ChatMessage {
     pub resolved_mention_uids: BTreeMap<String, String>,
 }
 
-/// Archive history source carrying media metadata (`msgType`, `meta.attachsList`).
-///
-/// # Wire Response Example
-/// ```json
-/// { "msgType": 2, "meta": { "attachsList": [ { "href": "https://photo.example/1" } ] } }
-/// ```
-///
-/// # Core Transformation
-/// Yields the source-derived media label and the first attachment object that
-/// `extract_link_info` turns into link metadata.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HistoryMediaWireData {
@@ -106,7 +94,6 @@ pub struct HistoryMediaWireData {
 }
 
 impl HistoryMediaWireData {
-    /// Source-derived media label for Zalo photo (`2..=4`) and video (`19`) message types.
     pub fn source_kind(&self) -> Option<&'static str> {
         match val_i64(self.msg_type.as_ref()) {
             Some(2..=4) => Some("Hình ảnh Zalo"),
@@ -115,7 +102,6 @@ impl HistoryMediaWireData {
         }
     }
 
-    /// First entry of `meta.attachsList`.
     pub fn first_attachment(&self) -> Option<&Value> {
         self.meta.as_ref()?.get("attachsList")?.as_array()?.first()
     }
@@ -354,7 +340,6 @@ impl ChatMessage {
             )
     }
 
-    /// Reconcile an incoming duplicate/echo message into `self` without losing metadata.
     pub(crate) fn reconcile_incoming(&mut self, msg: ChatMessage, overwrite_reactions: bool) {
         self.merge_reaction_metadata(&msg);
         if self.id.starts_with("out_") && !msg.id.is_empty() && !msg.id.starts_with("out_") {
@@ -397,7 +382,6 @@ impl ChatMessage {
         self.is_starred = self.is_starred || msg.is_starred;
     }
 
-    /// Compute the static PNG URL for a Zalo sticker.
     pub fn sticker_image_url(&self) -> Option<String> {
         let sid = self.sticker_id?;
         if sid == 0 {

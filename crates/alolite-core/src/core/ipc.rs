@@ -1,9 +1,3 @@
-//! Serializable DTO snapshots and WebView/IPC event projections for [`super::CoreEngine`].
-//!
-//! Translates raw RGBA pixel buffers (`CoreImageData`) into compact PNG data URLs and maps every
-//! [`CoreEvent`] variant to a flat JSON-friendly enum so non-egui hosts (Tauri, headless web UI)
-//! never duplicate domain logic or process multi-megabyte integer arrays over IPC.
-
 use std::collections::HashMap;
 
 use base64::Engine as _;
@@ -50,7 +44,6 @@ pub struct DevDiagnosticsSnapshot {
     pub crypto: DevCryptoInfo,
 }
 
-/// Complete initial state loaded once when an external UI (Tauri WebView) mounts.
 #[derive(Debug, Clone, Serialize, specta::Type)]
 pub struct CoreBootstrapSnapshot {
     pub app_version: &'static str,
@@ -84,8 +77,7 @@ pub fn embedded_app_logo_data_url() -> String {
     encode_png_asset(include_bytes!("../../../../assets/app_icon.png"))
 }
 
-/// Probe whether the host WebView has the runtime codecs/sinks needed for inline `<video>`
-/// without blocking or crashing `WebKitWebProcess` on missing GStreamer elements.
+/// Probes host GStreamer elements so `WebKitWebProcess` never crashes on missing codecs.
 pub fn detect_inline_video_support() -> (bool, Option<String>) {
     #[cfg(target_os = "linux")]
     {
@@ -121,7 +113,6 @@ pub fn detect_inline_video_support() -> (bool, Option<String>) {
     }
     (true, None)
 }
-/// JSON-serializable projection of [`CoreEvent`] for Tauri WebView IPC.
 #[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(tag = "type", content = "payload")]
 pub enum CoreEventDto {
@@ -708,7 +699,6 @@ mod tests {
     }
 }
 
-/// Machine-readable synchronous error code returned by `dispatch_command`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub enum CoreErrorCode {
     NotLoggedIn,
@@ -716,7 +706,6 @@ pub enum CoreErrorCode {
     Internal,
 }
 
-/// Structured synchronous error returned by `CoreEngine::dispatch_command`.
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct CoreErrorDto {
     pub code: CoreErrorCode,
@@ -730,7 +719,6 @@ impl std::fmt::Display for CoreErrorDto {
 }
 
 impl CoreErrorDto {
-    /// Construct an error indicating no authenticated session is active.
     pub fn not_logged_in() -> Self {
         Self {
             code: CoreErrorCode::NotLoggedIn,
@@ -738,7 +726,7 @@ impl CoreErrorDto {
         }
     }
 
-    /// Construct an error indicating a call is already active (`INV-7`).
+    /// `INV-7` single active call guard.
     pub fn call_already_active(message: impl Into<String>) -> Self {
         Self {
             code: CoreErrorCode::CallAlreadyActive,
@@ -746,7 +734,6 @@ impl CoreErrorDto {
         }
     }
 
-    /// Construct an internal command failure error.
     pub fn internal(message: impl Into<String>) -> Self {
         Self {
             code: CoreErrorCode::Internal,
@@ -755,7 +742,6 @@ impl CoreErrorDto {
     }
 }
 
-/// Consolidated action command dispatched from `alolite-desktop` to [`super::CoreEngine`].
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(tag = "type", content = "payload")]
 pub enum CoreCommand {

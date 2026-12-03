@@ -1,4 +1,3 @@
-//! Shared timestamp presentation in the OS timezone; wire epochs stay unchanged.
 use chrono::{DateTime, Datelike, Local, TimeZone};
 
 pub fn normalize_ts_ms(ts: i64) -> i64 {
@@ -71,7 +70,6 @@ pub fn now_clock() -> String {
     Local::now().format("%H:%M:%S").to_string()
 }
 
-/// Return the current Unix timestamp in milliseconds (`0` if system clock precedes `UNIX_EPOCH`).
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -79,7 +77,6 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Return the current Unix timestamp in seconds (`0` if system clock precedes `UNIX_EPOCH`).
 pub fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

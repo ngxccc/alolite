@@ -1,5 +1,3 @@
-//! Headless MCP stdio server for AloLite (`alolite-mcp`).
-
 use std::path::PathBuf;
 
 use alolite_core::session::Session;

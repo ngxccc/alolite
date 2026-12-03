@@ -1,18 +1,8 @@
-//! Centralized Zalo protocol command registry (`commandId` → `(ApiDomain, path)` and WebSocket `cmd` catalog).
-//!
-//! Ground-truth wire specification documented in `re-notes/specs/command-registry.md` and `re-notes/specs/sync-and-e2ee.md`.
-//! All outbound HTTP calls should reference [`CommandSpec`] constants or [`lookup_command`] via
-//! [`crate::session::Session::api_get`] / [`crate::session::Session::api_post`] rather than hardcoding paths.
-
 use anyhow::Result;
 use serde_json::Value;
 
 use crate::session::Session;
 
-/// Logical service domain in `zpw_service_map_v3` (`pUq9` in `app.asar`).
-///
-/// Host URLs are never hardcoded here; every variant maps to its wire `zpw_service_map_v3` key via
-/// [`Self::service_key`] and resolves fallback hosts exclusively through [`crate::endpoints`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ApiDomain {
     AiFeatures,
@@ -56,7 +46,6 @@ pub enum ApiDomain {
 }
 
 impl ApiDomain {
-    /// Wire key used inside `zpw_service_map_v3` and [`crate::session::Domains::candidates`].
     pub const fn service_key(self) -> &'static str {
         match self {
             Self::AiFeatures => "ai_features",
@@ -100,7 +89,6 @@ impl ApiDomain {
         }
     }
 
-    /// Parse a wire `zpw_service_map_v3` key into its typed [`ApiDomain`].
     pub fn from_service_key(key: &str) -> Option<Self> {
         Some(match key {
             "ai_features" => Self::AiFeatures,
@@ -145,13 +133,11 @@ impl ApiDomain {
         })
     }
 
-    /// Resolve the verified fallback host from [`crate::endpoints`].
     pub fn fallback_host(self) -> Option<&'static str> {
         crate::endpoints::fallback_host(self.service_key())
     }
 }
 
-/// Immutable descriptor for one Zalo HTTP protocol command (`commandId`, service domain, and path).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CommandSpec {
     pub id: u32,
@@ -160,16 +146,10 @@ pub struct CommandSpec {
 }
 
 impl CommandSpec {
-    /// Construct a compile-time command specification.
     pub const fn new(id: u32, domain: ApiDomain, path: &'static str) -> Self {
         Self { id, domain, path }
     }
 
-    /// Build `"{path}?{common_params}"` (plus `&params={encoded_params}` when `params` is `Some`),
-    /// suitable for [`Session::get_endpoint`].
-    ///
-    /// # Errors
-    /// Returns an error if `params` is `Some` and session AES encryption fails (`INV-1`).
     pub fn query_path(self, s: &Session, params: Option<&Value>) -> Result<String> {
         match params {
             Some(v) => {
@@ -180,10 +160,6 @@ impl CommandSpec {
         }
     }
 
-    /// Build `(query_path, form_body)` suitable for [`Session::post_endpoint_form`].
-    ///
-    /// # Errors
-    /// Returns an error if `params` is `Some` and session AES encryption fails (`INV-1`).
     pub fn post_parts(self, s: &Session, params: Option<&Value>) -> Result<(String, String)> {
         let pq = format!("{}?{}", self.path, s.common_params());
         let form = match params {
@@ -197,7 +173,6 @@ impl CommandSpec {
 mod http_table;
 pub use http_table::COMMAND_REGISTRY;
 
-/// Look up an HTTP [`CommandSpec`] by numeric `commandId` in $O(\log N)$ time with zero allocation.
 pub fn lookup_command(id: u32) -> Option<CommandSpec> {
     COMMAND_REGISTRY
         .binary_search_by_key(&id, |spec| spec.id)
@@ -205,7 +180,6 @@ pub fn lookup_command(id: u32) -> Option<CommandSpec> {
         .map(|idx| COMMAND_REGISTRY[idx])
 }
 
-/// Look up the first [`CommandSpec`] matching an exact endpoint `path` (e.g. `"/api/znoise"`).
 pub fn lookup_command_by_path(path: &str) -> Option<CommandSpec> {
     COMMAND_REGISTRY
         .iter()
@@ -213,7 +187,6 @@ pub fn lookup_command_by_path(path: &str) -> Option<CommandSpec> {
         .find(|spec| spec.path == path)
 }
 
-/// Iterate over every registered [`CommandSpec`] belonging to `domain`.
 pub fn commands_in_domain(domain: ApiDomain) -> impl Iterator<Item = CommandSpec> {
     COMMAND_REGISTRY
         .iter()
@@ -221,7 +194,6 @@ pub fn commands_in_domain(domain: ApiDomain) -> impl Iterator<Item = CommandSpec
         .filter(move |spec| spec.domain == domain)
 }
 
-/// Authentication, QR login, password login, and account security commands.
 pub mod auth {
     use super::{ApiDomain, CommandSpec};
 
@@ -246,7 +218,6 @@ pub mod auth {
         CommandSpec::new(12066, ApiDomain::Auth, "/api/update/setting/2FA");
 }
 
-/// Mobile-to-PC Message Sync (V1 & V2) and PC-to-Mobile Backup commands (`re-notes/specs/sync-and-e2ee.md` §2–§3).
 pub mod sync {
     use super::{ApiDomain, CommandSpec};
 
@@ -275,7 +246,6 @@ pub mod sync {
         CommandSpec::new(12390, ApiDomain::Profile, "/api/znoise");
 }
 
-/// Standard 1-1 messaging commands (`chat` & `file` domains).
 pub mod message {
     use super::{ApiDomain, CommandSpec};
 
@@ -322,7 +292,6 @@ pub mod message {
         CommandSpec::new(12651, ApiDomain::Photo, "/api/message/upload/photo");
 }
 
-/// Group messaging, membership, and community commands (`group` & `file` domains).
 pub mod group {
     use super::{ApiDomain, CommandSpec};
 
@@ -376,7 +345,6 @@ pub mod group {
         CommandSpec::new(13001, ApiDomain::File, "/api/group/asyncfile/msg");
 }
 
-/// Group & My Cloud message history commands (`group_cloud_message` domain).
 pub mod cloud {
     use super::{ApiDomain, CommandSpec};
 
@@ -392,7 +360,6 @@ pub mod cloud {
     pub const PC_DL: CommandSpec = CommandSpec::new(12509, ApiDomain::GroupCloud, "/api/cm/pc/dl");
 }
 
-/// Conversation metadata, preload, pin, hidden, unread mark, and label commands.
 pub mod conv {
     use super::{ApiDomain, CommandSpec};
 
@@ -424,7 +391,6 @@ pub mod conv {
         CommandSpec::new(12161, ApiDomain::Label, "/api/convlabel/get");
 }
 
-/// Outbound End-to-End Encryption (E2EE) HTTP commands (`16000..16204`, `re-notes/specs/sync-and-e2ee.md` §4.3).
 pub mod e2ee {
     use super::{ApiDomain, CommandSpec};
 
@@ -529,7 +495,6 @@ pub mod e2ee {
         CommandSpec::new(16204, ApiDomain::ChatE2eeGroup, "/api/e2ee/pc/t/group/seen");
 }
 
-/// Social profile, contacts, mute, alias, reaction, and sticker commands.
 pub mod social {
     use super::{ApiDomain, CommandSpec};
 
@@ -574,7 +539,6 @@ pub mod social {
         CommandSpec::new(12411, ApiDomain::Reaction, "/api/group/reaction");
 }
 
-/// Sticker store, category, keyword suggestion, and search commands (`sticker` domain).
 pub mod sticker {
     use super::{ApiDomain, CommandSpec};
 
@@ -602,7 +566,6 @@ pub mod sticker {
     );
 }
 
-/// 1-1 VoIP signaling endpoints (`ApiDomain::VoiceCall`).
 pub mod voice_call {
     use super::{ApiDomain, CommandSpec};
 
@@ -634,7 +597,6 @@ pub mod voice_call {
         CommandSpec::new(12006, ApiDomain::VoiceCall, "/api/voicecall/conf");
 }
 
-/// Complete WebSocket frame `cmd` identifiers (`u16` little-endian header bytes `1..3`).
 pub mod ws;
 
 #[cfg(test)]

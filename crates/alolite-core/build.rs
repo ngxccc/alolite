@@ -1,8 +1,3 @@
-//! Build script for `alolite-core`.
-//!
-//! When the `call` Cargo feature is enabled on Linux, emits `alolite_call_native`
-//! and links system `opus`, `libpulse-simple`, and optional `webrtc-audio-processing-1`.
-
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(alolite_call_native)");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_CALL");

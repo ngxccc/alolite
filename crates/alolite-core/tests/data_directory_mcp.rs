@@ -1,4 +1,3 @@
-//! Process-level storage checks for `alolite-mcp` without touching a real session or HOME.
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};

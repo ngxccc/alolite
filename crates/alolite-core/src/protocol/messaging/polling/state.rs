@@ -1,5 +1,3 @@
-//! Cursor tracking and state machine for Zalo long-polling.
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -8,7 +6,6 @@ use serde_json::Value;
 use crate::protocol::session::urlencode;
 use crate::protocol::wire::{field_str, pick_str, WireData};
 
-/// Per-queue cursor for `getChatFromPolling` (`MultiQueueId` in `sync-v2-sub-worker`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct QueueCursor {
     #[serde(rename = "lastId")]
@@ -28,16 +25,7 @@ fn max_action_id(a: &str, b: &str) -> String {
     }
 }
 
-/// One `queueStatus` entry of a long-poll response.
-///
-/// # Wire Response Example
-/// ```json
-/// { "lastId": "1731215400000", "ids": [ "1731215399000" ] }
-/// ```
-///
-/// # Core Transformation
-/// Advances the local per-queue cursor and merges the confirmed message ids, which are
-/// clamped to `lastId` so a stale queue cannot jump the cursor.
+/// One `queueStatus` entry; confirmed `ids` are clamped to `lastId` so stale queues never jump.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct QueueStatusEntryWireData {
@@ -48,22 +36,16 @@ pub struct QueueStatusEntryWireData {
 }
 
 impl QueueStatusEntryWireData {
-    /// Cursor from `lastId` (string or numeric form).
     pub fn last_id(&self) -> Option<String> {
         field_str(self.last_id.as_ref())
     }
 
-    /// Raw `ids` entries.
     pub fn ids(&self) -> &[Value] {
         self.ids.as_deref().unwrap_or_default()
     }
 }
 
-/// State machine for Zalo's native HTTP long-polling message receiver (`getChatFromPolling`).
-///
-/// `[O]` 2026-12-02 live `lp_chat` `queueStatus` keys observed: `1`, `2`, `3`, `7`, `8`, `15`, `16`
-/// (where `16` carries `groupMsgs` with 13-digit `msgId` cursors). All numeric queues are tracked
-/// so group queues advance monotonically instead of replaying from `"1"` on every tick.
+/// Tracks all numeric `queueStatus` keys (including queue `16` for `groupMsgs`) so group cursors advance monotonically.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PollState {
     pub last_action_id: String,

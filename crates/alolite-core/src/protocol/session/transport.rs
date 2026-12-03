@@ -1,5 +1,3 @@
-//! Low-level HTTP client construction, exchange dumping, and network dispatch.
-
 use std::sync::Arc;
 
 use anyhow::{bail, Result};
@@ -72,10 +70,6 @@ impl Session {
         self.send(Method::POST, url, Some(body)).await
     }
 
-    /// Send an RFC 7578 `multipart/form-data` binary upload (`chunkContent` or `fileContent`).
-    ///
-    /// # Errors
-    /// Returns an error if the HTTP upload fails or answers a non-2xx status.
     pub async fn post_multipart(
         &self,
         url: &str,

@@ -1,5 +1,3 @@
-//! Friend relationship checking, friend requests, and phone lookup.
-
 use super::CoreEngine;
 use crate::core::events::CoreEvent;
 use crate::protocol::social::friends::{

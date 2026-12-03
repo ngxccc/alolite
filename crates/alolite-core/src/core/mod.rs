@@ -1,9 +1,3 @@
-//! UI-agnostic application core engine and domain events.
-//!
-//! Keeps all protocol, session, WebSocket, long-poll, SQLite persistence, and image decoding
-//! completely decoupled from UI toolkits so `alolite-desktop` (Tauri v2, optional `--api-port`)
-//! and `alolite-mcp` (headless MCP stdio server) share one runtime owner.
-
 pub mod autoreply;
 pub mod engine;
 pub mod events;

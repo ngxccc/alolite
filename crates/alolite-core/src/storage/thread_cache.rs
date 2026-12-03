@@ -1,7 +1,3 @@
-//! Fast-first-paint JSON snapshot cache (`threads_cache.json` and `accounts/{uin}_threads.json`).
-//!
-//! Keeps local disk I/O inside `src/storage/` so `src/protocol/` remains pure protocol & wire logic.
-
 use std::sync::Mutex;
 
 use crate::common::data_dir::AppPaths;
@@ -12,7 +8,6 @@ use crate::storage::models::MessageStore;
 // across concurrent `spawn_blocking` tasks without holding locks across `.await`.
 static CACHE_LOCK: Mutex<()> = Mutex::new(());
 
-/// Load locally cached conversations and message history scoped to `active_uin` under `paths`.
 pub fn load_threads_cache(paths: &AppPaths, active_uin: &str) -> Vec<Thread> {
     let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     load_threads_cache_unlocked(paths, active_uin)
@@ -42,7 +37,6 @@ fn load_threads_cache_unlocked(paths: &AppPaths, active_uin: &str) -> Vec<Thread
     Vec::new()
 }
 
-/// Update `unread` state for `thread_id` in the active account's fast-paint cache.
 pub fn update_cached_thread_unread(
     paths: &AppPaths,
     active_uin: &str,
@@ -70,8 +64,6 @@ pub fn update_cached_thread_unread(
     }
 }
 
-/// Update `presentation` (`pinned`, `muted`, `hidden`) and `unread` mute fields for `thread_id`
-/// in the active account's fast-paint cache (`threads_cache.json`).
 pub fn update_cached_thread_presentation(
     paths: &AppPaths,
     active_uin: &str,
@@ -144,7 +136,6 @@ fn sync_thread_summary_from_newest(thread: &mut Thread) {
     }
 }
 
-/// Merge delta `updates` into an in-memory thread list without clobbering newer previews or times.
 pub(crate) fn merge_thread_updates_in_memory(threads: &mut Vec<Thread>, updates: &[Thread]) {
     for inc in updates {
         if inc.id.is_empty() || inc.id == "0" {
@@ -196,7 +187,6 @@ pub(crate) fn merge_thread_updates_in_memory(threads: &mut Vec<Thread>, updates:
     }
 }
 
-/// Merge delta `updates` into the active account's fast-paint cache without wiping other threads.
 pub fn merge_threads_into_cache(paths: &AppPaths, active_uin: &str, updates: &[Thread]) {
     if updates.is_empty() {
         return;
@@ -207,7 +197,6 @@ pub fn merge_threads_into_cache(paths: &AppPaths, active_uin: &str, updates: &[T
     save_threads_cache_unlocked(paths, active_uin, &threads);
 }
 
-/// Persist a slim snapshot (`PRELOAD_MSGS` newest messages per thread) for instant UI startup.
 pub fn save_threads_cache(paths: &AppPaths, active_uin: &str, threads: &[Thread]) {
     let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     save_threads_cache_unlocked(paths, active_uin, threads);

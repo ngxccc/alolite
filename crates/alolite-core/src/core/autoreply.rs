@@ -1,11 +1,8 @@
-//! Auto-reply rule domain model, persistence, and incoming-message matching.
-
 use std::path::Path;
 
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 
-/// User-configured auto-reply rule evaluated against incoming messages.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct AutoReplyRule {
     pub id: String,
@@ -42,7 +39,6 @@ fn next_rule_seq(rules: &[AutoReplyRule]) -> u64 {
     max_suffix.max(rules.len() as u64).saturating_add(1)
 }
 
-/// Collection of [`AutoReplyRule`] values with monotonic `rule_<n>` ID allocation.
 #[derive(Debug, Clone)]
 pub struct AutoReplyRuleSet {
     rules: Vec<AutoReplyRule>,
@@ -59,21 +55,15 @@ impl Default for AutoReplyRuleSet {
 }
 
 impl AutoReplyRuleSet {
-    /// Construct a rule set from persisted rules, starting ID allocation past any existing `rule_<n>` ID.
     pub fn from_rules(rules: Vec<AutoReplyRule>) -> Self {
         let next_id = next_rule_seq(&rules);
         Self { rules, next_id }
     }
 
-    /// Borrow the active rules in order.
     pub fn rules(&self) -> &[AutoReplyRule] {
         &self.rules
     }
 
-    /// Validate and append a new rule with a monotonic `rule_<n>` ID.
-    ///
-    /// # Errors
-    /// Returns an error when `keyword` or `reply_text` is empty after trimming.
     pub fn add(
         &mut self,
         keyword: &str,
@@ -103,26 +93,23 @@ impl AutoReplyRuleSet {
         Ok(rule)
     }
 
-    /// Remove the rule matching `id`, returning `true` if a rule was removed.
     pub fn remove(&mut self, id: &str) -> bool {
         let before = self.rules.len();
         self.rules.retain(|r| r.id != id);
         self.rules.len() < before
     }
 
-    /// Remove all rules while keeping the monotonic ID sequence advancing.
+    /// Keeps monotonic ID allocation advancing past deleted rules.
     pub fn clear(&mut self) {
         self.rules.clear();
     }
 
-    /// Replace all rules while ensuring future IDs remain strictly greater than any existing rule.
     pub fn replace(&mut self, rules: Vec<AutoReplyRule>) {
         self.next_id = self.next_id.max(next_rule_seq(&rules));
         self.rules = rules;
     }
 }
 
-/// Load persisted auto-reply rules from `path`, returning an empty list if absent.
 pub fn load_autoreply_rules(path: impl AsRef<Path>) -> Vec<AutoReplyRule> {
     std::fs::read_to_string(path.as_ref())
         .ok()
@@ -130,17 +117,12 @@ pub fn load_autoreply_rules(path: impl AsRef<Path>) -> Vec<AutoReplyRule> {
         .unwrap_or_default()
 }
 
-/// Atomically persist `rules` to `path` with private permissions.
-///
-/// # Errors
-/// Returns an error if JSON serialization or atomic file write fails.
 pub fn save_autoreply_rules(path: impl AsRef<Path>, rules: &[AutoReplyRule]) -> Result<()> {
     let text = serde_json::to_string_pretty(rules)?;
     crate::data_dir::write_private_atomic(path.as_ref(), text.as_bytes())?;
     Ok(())
 }
 
-/// Match an incoming message against active auto-reply rules.
 pub fn match_autoreply_rule(
     rules: &[AutoReplyRule],
     incoming_text: &str,

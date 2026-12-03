@@ -1,9 +1,3 @@
-//! QR login — `GET /api/login/reqqr` → render → wait for scan → confirm.
-//!
-//! Evidence: `re-notes/specs/auth-and-session.md` §3.2, plus the live capture in the tests below.
-//! The owner of this analysis is the maker of the client on this machine (Zalo PC
-//! 26.10.11, extracted to `asar_extracted/`).
-
 use super::{login, trust};
 
 pub mod builder;

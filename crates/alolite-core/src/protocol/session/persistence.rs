@@ -1,8 +1,3 @@
-//! Persistent session credentials (`session.json`) and stable device identity (`device.json`).
-//!
-//! Uses `write_private_atomic` (`0600`) so secrets never touch world-readable files and
-//! preserves `imei` + `known_uids` across logouts to avoid "unknown device" warnings.
-
 use std::path::Path;
 use std::sync::Arc;
 
@@ -26,8 +21,7 @@ pub struct LoginInfo {
     pub avatar: String,
 }
 
-/// Persistent non-secret device identity (`z_uuid` + previously logged-in UIDs) retained across
-/// logouts so Zalo recognizes subsequent logins on the same computer (`re-notes/specs/auth-and-session.md` §2).
+/// Retained across logouts so Zalo recognizes subsequent logins on the same computer (`re-notes/specs/auth-and-session.md` §2).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DeviceIdentity {
     pub imei: String,
@@ -45,27 +39,20 @@ pub struct SavedSession {
     pub zpw_sek: Option<String>,
     pub login: Option<LoginInfo>,
     pub domains: Domains,
-    /// Epoch seconds at which the server last refused these credentials (#21).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expired_at: Option<i64>,
-    /// Companion identity public key (base64) when linked via Trusted Device flow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub companion_ik: Option<String>,
-    /// Companion identity private key (base64) when linked via Trusted Device flow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub companion_priv: Option<String>,
-    /// Master UID of the primary account that linked this companion.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub companion_master_id: Option<String>,
-    /// Link ID assigned by the primary account.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub companion_link_id: Option<u64>,
-    /// Previously authenticated UIDs on this device, sent as `logged_uids` during re-login.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub known_uids: Vec<String>,
 }
 
-/// Device name reported as `computer_name` in every request.
 pub fn detect_device_name() -> String {
     if let Ok(name) = std::env::var("ZALO_DEVICE_NAME") {
         if !name.trim().is_empty() {
@@ -86,7 +73,7 @@ pub fn detect_device_name() -> String {
     host.unwrap_or_else(|| "alolite".to_string())
 }
 
-/// Standard official UUID-like IMEI format (`<uuid4>-<md5(ua)>`, 69 chars) used by Zalo PC.
+/// Standard `<uuid4>-<md5(ua)>` (69 chars) device identifier.
 pub fn official_imei() -> String {
     let hex = crate::param_cipher::random_hex(32);
     let variant = ['8', '9', 'a', 'b'][(hex.as_bytes()[16] as usize) % 4];
@@ -103,7 +90,6 @@ pub fn official_imei() -> String {
 }
 
 impl Session {
-    /// Record an authenticated account UID into `known_uids` (deduplicated, preserving order).
     pub fn record_known_uid(&mut self, uin: &str) {
         let trimmed = uin.trim();
         if !trimmed.is_empty() && !self.known_uids.iter().any(|u| u == trimmed) {
@@ -111,7 +97,6 @@ impl Session {
         }
     }
 
-    /// Comma-separated list of all UIDs that have logged in on this device (`logged_uids` in `reqqr`).
     pub fn logged_uids_csv(&self) -> String {
         let mut list = self.known_uids.clone();
         if let Some(cur) = self
@@ -127,10 +112,6 @@ impl Session {
         list.join(",")
     }
 
-    /// Persist non-secret device identity (`imei`, `computer_name`, `known_uids`) atomically (`0600`).
-    ///
-    /// # Errors
-    /// Returns an error if serialization or atomic file writing fails.
     pub fn save_device_identity(&self, path: impl AsRef<Path>) -> Result<()> {
         let mut known = self.known_uids.clone();
         if let Some(cur) = self
@@ -153,8 +134,7 @@ impl Session {
         Ok(())
     }
 
-    /// Load stable `imei` and `known_uids` from `path` if present, or initialize `path` with the
-    /// current device identity so restarts and logouts do not mint a new "unknown device" IMEI.
+    /// Preserves stable `imei` and `known_uids` across restarts so logouts do not mint a new device IMEI.
     pub fn load_or_init_device_identity(&mut self, path: impl AsRef<Path>) {
         let path = path.as_ref();
         if let Ok(text) = std::fs::read_to_string(path) {
@@ -171,8 +151,7 @@ impl Session {
         let _ = self.save_device_identity(path);
     }
 
-    /// Clear all session credentials, tokens, keys, and cookies while retaining stable device
-    /// identity (`imei`, `computer_name`, `known_uids`).
+    /// Clears credentials and cookies while retaining stable device identity (`imei`, `known_uids`).
     pub fn logout(&mut self) {
         if let Some(uin) = self.login.as_ref().map(|l| l.uin.clone()) {
             self.record_known_uid(&uin);
@@ -188,10 +167,6 @@ impl Session {
         }
     }
 
-    /// Save the authenticated session to disk (`0600` atomic write).
-    ///
-    /// # Errors
-    /// Returns an error if serialization or atomic disk persistence fails.
     pub fn save_to_file(&self, path: impl AsRef<Path>) -> Result<()> {
         use base64::Engine;
         let saved = SavedSession {
@@ -236,10 +211,6 @@ impl Session {
         Ok(())
     }
 
-    /// Load a previously saved session from disk and restore cookies, keys, and endpoints.
-    ///
-    /// # Errors
-    /// Returns an error if the file is unreadable, malformed JSON, or lacks `zpw_sek`.
     pub fn load_from_file(&mut self, path: impl AsRef<Path>) -> Result<()> {
         use base64::Engine;
         let text = std::fs::read_to_string(path.as_ref())?;

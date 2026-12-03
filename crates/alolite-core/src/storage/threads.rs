@@ -14,24 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::models::{MessageStore, StoredMessage, StoredThread};
 
-/// `messages.raw_json` as written by the store when a message is persisted.
-///
-/// # Wire Response Example
-/// ```json
-/// {
-///   "stickerId": 12345,
-///   "cateId": 1234,
-///   "type": 7,
-///   "reply_to_id": "1731215399000_9",
-///   "reply_to_text": "Tin trước đó",
-///   "is_pinned": true,
-///   "link_url": "https://example.com"
-/// }
-/// ```
-///
-/// # Core Transformation
-/// Rehydrates the sticker, reply, reaction, pin/star, and link columns of a cached
-/// [`ChatMessage`]; the newest `raw_json` wins because the store rewrites it on merge.
+/// `messages.raw_json` schema; newest `raw_json` wins on upsert.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CachedMessageWireData {
@@ -78,37 +61,30 @@ pub struct CachedMessageWireData {
 }
 
 impl CachedMessageWireData {
-    /// Sticker id (`stickerId` > `id`).
     pub fn sticker_id(&self) -> Option<u64> {
         opt_u64(self.sticker_id_camel.as_ref()).or_else(|| opt_u64(self.id.as_ref()))
     }
 
-    /// Sticker category id (`cateId` > `catId`).
     pub fn sticker_cate_id(&self) -> Option<u64> {
         opt_u64(self.cate_id.as_ref()).or_else(|| opt_u64(self.cat_id.as_ref()))
     }
 
-    /// Sticker type as a `u32`.
     pub fn sticker_type(&self) -> Option<u32> {
         opt_u64(self.sticker_type.as_ref()).map(|n| n as u32)
     }
 
-    /// Quoted message id.
     pub fn reply_to_id(&self) -> Option<String> {
         opt_string(self.reply_to_id.as_ref())
     }
 
-    /// Quoted message sender.
     pub fn reply_to_sender(&self) -> Option<String> {
         opt_string(self.reply_to_sender.as_ref())
     }
 
-    /// Quoted message text.
     pub fn reply_to_text(&self) -> Option<String> {
         opt_string(self.reply_to_text.as_ref())
     }
 
-    /// Legacy reaction emoji list stored alongside `raw_json`.
     pub fn reactions(&self) -> Vec<String> {
         self.reactions
             .as_deref()
@@ -118,7 +94,6 @@ impl CachedMessageWireData {
             .collect()
     }
 
-    /// Whether the thread/message was pinned.
     pub fn is_pinned(&self) -> bool {
         self.is_pinned
             .as_ref()
@@ -126,7 +101,6 @@ impl CachedMessageWireData {
             .unwrap_or(false)
     }
 
-    /// Whether the message was starred.
     pub fn is_starred(&self) -> bool {
         self.is_starred
             .as_ref()
@@ -134,44 +108,36 @@ impl CachedMessageWireData {
             .unwrap_or(false)
     }
 
-    /// Link card URL.
     pub fn link_url(&self) -> Option<String> {
         opt_string(self.link_url.as_ref())
     }
 
-    /// Link card title.
     pub fn link_title(&self) -> Option<String> {
         opt_string(self.link_title.as_ref())
     }
 
-    /// Link card description.
     pub fn link_desc(&self) -> Option<String> {
         opt_string(self.link_desc.as_ref())
     }
 
-    /// Link card thumbnail.
     pub fn link_thumb(&self) -> Option<String> {
         opt_string(self.link_thumb.as_ref())
     }
 
-    /// Link card source label.
     pub fn link_src(&self) -> Option<String> {
         opt_string(self.link_src.as_ref())
     }
 
-    /// Client message id (`client_message_id` > `cliMsgId`).
     pub fn client_message_id(&self) -> Option<String> {
         opt_string(self.client_message_id.as_ref()).or_else(|| opt_string(self.cli_msg_id.as_ref()))
     }
 
-    /// Persisted 1-1 call outcome.
     pub fn call_outcome(&self) -> Option<CallOutcome> {
         self.call_outcome
             .as_ref()
             .and_then(|v| serde_json::from_value::<CallOutcome>(v.clone()).ok())
     }
 
-    /// Persisted 1-1 call duration in seconds.
     pub fn call_duration_secs(&self) -> Option<u64> {
         opt_u64(self.call_duration_secs.as_ref())
     }
@@ -205,7 +171,6 @@ pub(super) fn upsert_thread_on_conn(conn: &rusqlite::Connection, t: &StoredThrea
 }
 
 impl MessageStore {
-    /// Delete an entire conversation and all its messages from local SQLite store (#24).
     pub fn delete_thread(&mut self, thread_id: &str) -> Result<()> {
         if thread_id.is_empty() {
             return Ok(());
@@ -221,12 +186,10 @@ impl MessageStore {
         Ok(())
     }
 
-    /// Insert or update thread metadata without overwriting a real display name with a placeholder.
     pub fn upsert_thread(&mut self, t: &StoredThread) -> Result<()> {
         upsert_thread_on_conn(&self.conn, t)
     }
 
-    /// Retrieve all persisted thread metadata ordered by `last_ts` descending.
     pub fn all_threads(&self) -> Result<Vec<StoredThread>> {
         let mut stmt = self.conn.prepare(
             "SELECT thread_id, name, is_group, last_ts
@@ -249,10 +212,6 @@ impl MessageStore {
         Ok(out)
     }
 
-    /// Load persisted [`UnreadState`] for all threads in SQLite keyed by `thread_id`.
-    ///
-    /// # Errors
-    /// Returns an error if the SQLite query fails.
     pub fn load_thread_unreads(&self) -> Result<HashMap<String, UnreadState>> {
         let mut stmt = self.conn.prepare(
             "SELECT thread_id, last_seen_id, unread_ids_json, mention_ids_json, is_marked_unread, is_muted, muted_until
@@ -292,13 +251,7 @@ impl MessageStore {
         Ok(map)
     }
 
-    /// Optimistically advance `last_seen_id` and clear `is_marked_unread` for `thread_id` in SQLite.
-    ///
-    /// # Errors
-    /// Returns an error if the SQLite transaction or query fails.
-    ///
-    /// # Invariants
-    /// - INV-6: `last_seen_id` is monotonic and never regresses to an older numeric message ID.
+    /// `INV-6`: `last_seen_id` is monotonic and never regresses to an older numeric ID.
     pub fn mark_thread_seen(&mut self, thread_id: &str, last_msg_id: &str) -> Result<()> {
         if thread_id.is_empty() {
             return Ok(());
@@ -314,10 +267,6 @@ impl MessageStore {
         self.write_thread_unread(thread_id, &state)
     }
 
-    /// Persist a manual unread mark (`is_marked_unread`) for `thread_id` in SQLite.
-    ///
-    /// # Errors
-    /// Returns an error if the SQLite update fails.
     pub fn set_thread_marked_unread(&mut self, thread_id: &str, marked_unread: bool) -> Result<()> {
         if thread_id.is_empty() {
             return Ok(());
@@ -363,10 +312,6 @@ impl MessageStore {
         Ok(thread_id.to_string())
     }
 
-    /// Persist mute state (`is_muted`, `muted_until`) for `thread_id` in SQLite.
-    ///
-    /// # Errors
-    /// Returns an error if the SQLite read or update fails.
     pub fn set_thread_muted(
         &mut self,
         thread_id: &str,
@@ -439,40 +384,22 @@ impl MessageStore {
         }))
     }
 
-    /// Load persisted [`PollState`] from `sync_state`, returning `None` if absent.
-    ///
-    /// # Errors
-    /// Returns an error if the SQLite query fails.
     pub fn load_poll_state(&self) -> Result<Option<PollState>> {
         self.load_sync_state_json("poll_state", "storage::load_poll_state")
     }
 
-    /// Persist [`PollState`] into `sync_state`.
-    ///
-    /// # Errors
-    /// Returns an error if serialization or SQLite write fails.
     pub fn save_poll_state(&self, state: &PollState) -> Result<()> {
         save_sync_state_json_on_conn(&self.conn, "poll_state", state)
     }
 
-    /// Load persisted [`WsQueueState`] from `sync_state`, returning `None` if absent.
-    ///
-    /// # Errors
-    /// Returns an error if the SQLite query fails.
     pub fn load_ws_queue_state(&self) -> Result<Option<WsQueueState>> {
         self.load_sync_state_json("ws_queue_state", "storage::load_ws_queue_state")
     }
 
-    /// Persist [`WsQueueState`] into `sync_state`.
-    ///
-    /// # Errors
-    /// Returns an error if serialization or SQLite write fails.
     pub fn save_ws_queue_state(&self, state: &WsQueueState) -> Result<()> {
         save_sync_state_json_on_conn(&self.conn, "ws_queue_state", state)
     }
 
-    /// Hydrate `threads` with persisted threads and message history from SQLite.
-    /// Returns the total number of messages loaded into `threads`.
     pub fn hydrate_threads(
         &self,
         threads: &mut Vec<Thread>,
@@ -806,7 +733,6 @@ fn save_sync_state_json_on_conn<T: Serialize>(
     Ok(())
 }
 
-/// Merge `incoming` unread state into `target` monotonically without regressing `last_seen_id`.
 pub(crate) fn merge_unread_monotonic(target: &mut UnreadState, incoming: &UnreadState) {
     if let Some(point) = &incoming.last_seen_id {
         target.advance_seen(point);
@@ -835,18 +761,11 @@ pub(crate) fn merge_unread_monotonic(target: &mut UnreadState, incoming: &Unread
     }
 }
 
-/// Persist threads and their messages to SQLite store, returning the count of newly inserted messages.
 pub fn persist_threads(store: &mut MessageStore, threads: &[Thread]) -> Result<usize> {
     persist_threads_with_poll_state(store, threads, None)
 }
 
-/// Persist threads, messages, [`UnreadState`], and optional [`PollState`] in one SQLite transaction.
-///
-/// # Errors
-/// Returns an error if the transaction, thread/message upsert, or `PollState` write fails.
-///
-/// # Invariants
-/// - INV-6: `last_seen_id` is monotonic and `PollState` commits atomically with ingested messages.
+/// `INV-6`: `last_seen_id` stays monotonic and `PollState` commits in the same SQLite transaction.
 pub fn persist_threads_with_poll_state(
     store: &mut MessageStore,
     threads: &[Thread],
@@ -855,13 +774,7 @@ pub fn persist_threads_with_poll_state(
     persist_threads_with_sync_state(store, threads, "poll_state", poll_state)
 }
 
-/// Persist threads, messages, [`UnreadState`], and optional [`WsQueueState`] in one SQLite transaction.
-///
-/// # Errors
-/// Returns an error if the transaction, thread/message upsert, or `WsQueueState` write fails.
-///
-/// # Invariants
-/// - INV-6: `last_seen_id` is monotonic and `WsQueueState` commits atomically with ingested WS messages.
+/// `INV-6`: `last_seen_id` stays monotonic and `WsQueueState` commits in the same SQLite transaction.
 pub fn persist_threads_with_ws_state(
     store: &mut MessageStore,
     threads: &[Thread],
@@ -942,7 +855,6 @@ fn persist_threads_inner(store: &mut MessageStore, threads: &[Thread]) -> Result
     Ok(new_count)
 }
 
-/// Convenience helper: open `zalo_history.db` (or `path`) and hydrate `threads` with saved history.
 pub fn load_history_into_threads(
     path: impl AsRef<std::path::Path>,
     threads: &mut Vec<Thread>,
@@ -953,7 +865,6 @@ pub fn load_history_into_threads(
     }
 }
 
-/// Load persisted [`PollState`] for account `uin`, returning `None` if not yet saved.
 pub fn load_poll_state_for_account(
     paths: &crate::common::data_dir::AppPaths,
     uin: &str,
@@ -964,7 +875,6 @@ pub fn load_poll_state_for_account(
         .and_then(|store| store.load_poll_state().ok().flatten())
 }
 
-/// Load persisted [`WsQueueState`] for account `uin`, returning `None` if not yet saved.
 pub fn load_ws_queue_state_for_account(
     paths: &crate::common::data_dir::AppPaths,
     uin: &str,
@@ -975,9 +885,6 @@ pub fn load_ws_queue_state_for_account(
         .and_then(|store| store.load_ws_queue_state().ok().flatten())
 }
 
-/// Hydrate `threads` from the SQLite history of account `uin` (`PRELOAD_MSGS` messages per thread).
-///
-/// Owns the account-to-database-path mapping so `protocol/` never needs to know about the store.
 pub fn preload_account_history(
     paths: &crate::common::data_dir::AppPaths,
     uin: &str,
@@ -987,10 +894,7 @@ pub fn preload_account_history(
     load_history_into_threads(&db_path, threads, MessageStore::PRELOAD_MSGS);
 }
 
-/// Persist `threads` into the SQLite store of account `uin`, then refresh `threads_cache.json`.
-///
-/// Persistence is best-effort: an unopenable store or a failed transaction is skipped silently and
-/// the cache file is still written, matching the former in-protocol behaviour of `poll_new_messages`.
+/// Best-effort SQLite persistence; still refreshes the cache file if opening or writing SQLite fails.
 pub fn persist_account_threads(
     paths: &crate::common::data_dir::AppPaths,
     uin: &str,
@@ -999,7 +903,6 @@ pub fn persist_account_threads(
     persist_account_threads_with_poll_state(paths, uin, threads, None);
 }
 
-/// Persist `threads` and optional [`PollState`] atomically into SQLite for `uin`, then refresh cache.
 pub fn persist_account_threads_with_poll_state(
     paths: &crate::common::data_dir::AppPaths,
     uin: &str,

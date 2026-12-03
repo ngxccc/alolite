@@ -1,11 +1,5 @@
 //! AloLite Core — UI-independent Zalo protocol, Tokio `CoreEngine`, SQLite store, and MCP server.
 
-#![allow(
-    clippy::too_many_arguments,
-    clippy::type_complexity,
-    clippy::field_reassign_with_default
-)]
-
 pub mod common;
 pub mod core;
 pub mod mcp;

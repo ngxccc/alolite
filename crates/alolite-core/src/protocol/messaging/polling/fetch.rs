@@ -1,5 +1,3 @@
-//! Network requests for long-polling, preview batches, and cloud history.
-
 use std::time::Duration;
 
 use crate::protocol::wire::{domain_or, error_text, obj, require_login, strip_group_prefix};
@@ -13,10 +11,6 @@ use crate::protocol::messaging::threads::{deduplicate_threads, Thread};
 use crate::protocol::session::{Session, SessionError};
 use crate::protocol::social::groups::resolve_thread_names;
 
-/// `GET /api/preloadconvers/get-last-msgs` (`cmd 10053`).
-///
-/// # Errors
-/// Returns an error if unauthenticated or the HTTP call fails.
 pub async fn get_last_msgs(s: &Session, thread_ids: &[String]) -> Result<LastMsgsBatch> {
     require_login(s)?;
     let mut map = Map::new();
@@ -46,10 +40,7 @@ pub async fn get_last_msgs(s: &Session, thread_ids: &[String]) -> Result<LastMsg
     Ok(LastMsgsBatch::new(raw))
 }
 
-/// Fetch cloud/group message history (`/api/cm/getrecentv2` / `/api/cm/getoldv2`, cmd `12506` / `12507`).
-///
-/// # Errors
-/// Returns an error if unauthenticated, `is_old` lacks a valid `global_msg_id`, or the HTTP call fails.
+/// Fetch cloud/group history; `is_old` requires a non-zero `global_msg_id` cursor.
 pub async fn get_cloud_messages(
     s: &Session,
     conv_id: &str,
@@ -100,10 +91,6 @@ pub async fn get_cloud_messages(
     Ok(CloudMessagesPage::from_wire(dec))
 }
 
-/// Call Zalo's native HTTP long-polling message endpoint (`getChatFromPolling`, 12s window).
-///
-/// # Errors
-/// Returns an error if unauthenticated or the server returns a non-zero `error_code` / HTTP error.
 pub async fn get_chat_from_polling(s: &Session, state: &mut PollState) -> Result<PollBatch> {
     require_login(s)?;
     // Without the session cookie/AES key the long-poll host answers a bare `HTTP 400`,
@@ -151,7 +138,6 @@ fn newest_numeric_message_id(thread: &Thread) -> Option<String> {
         .map(|m| m.id.clone())
 }
 
-/// Snapshot the newest numeric message ID per thread prior to preview recovery.
 pub fn snapshot_newest_numeric_ids(
     threads: &[Thread],
 ) -> std::collections::HashMap<String, String> {
@@ -161,7 +147,6 @@ pub fn snapshot_newest_numeric_ids(
         .collect()
 }
 
-/// Collect thread IDs formatted for `get-last-msgs` (`g`-prefixed for groups).
 pub fn collect_known_preview_ids(threads: &[Thread]) -> Vec<String> {
     threads
         .iter()
@@ -176,7 +161,6 @@ pub fn collect_known_preview_ids(threads: &[Thread]) -> Vec<String> {
         .collect()
 }
 
-/// Select group thread IDs that need cloud history recovery during refresh/bootstrap.
 pub fn collect_cloud_refresh_group_ids(
     threads: &[Thread],
     saw_reset: bool,
@@ -223,13 +207,7 @@ pub fn finalize_bootstrap_threads(threads: &mut Vec<Thread>, uin: &str) {
     }
 }
 
-/// Poll `getChatFromPolling`, `get-last-msgs`, and `/api/cm/getrecentv2`, and merge messages into `threads`.
-///
-/// Pure protocol: nothing is written to disk. The caller persists the merged `threads`
-/// (see `storage::persist_account_threads`) when this returns `Ok`.
-///
-/// # Errors
-/// Returns an error if unauthenticated.
+/// Pure protocol: merges live/preview/cloud updates into `threads` without writing to disk.
 pub async fn poll_new_messages(
     s: &Session,
     state: &mut PollState,
@@ -398,7 +376,6 @@ mod tests {
             .service_map_candidates
             .insert("group_cloud_message".into(), vec![good_cloud]);
 
-        // Plain fallback path when secret_key is absent.
         let batch = get_last_msgs(&s, &["123".into()]).await.unwrap();
         assert_eq!(batch.raw_value()["error_code"], 0);
 

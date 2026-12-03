@@ -1,9 +1,7 @@
-//! Lossless wire metadata and conservative message semantics.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// Normalized message content type across Zalo protocol variants (live push, poll, cloud archive).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum MessageKind {
@@ -27,7 +25,6 @@ pub enum MessageKind {
     Unknown,
 }
 
-/// Terminal outcome of a persisted 1-1 ZRTC audio call log entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum CallOutcome {
@@ -37,8 +34,7 @@ pub enum CallOutcome {
     Cancelled,
 }
 impl MessageKind {
-    /// Original shared-worker-original.js, module 1pet, UTF-8 bytes 1505800..1505954.
-    /// Internal UI codes are not archive or live protocol numeric codes.
+    /// Internal UI codes; distinct from archive and live protocol numeric codes.
     pub fn from_original_internal_code(code: i64) -> Self {
         match code {
             1 => Self::Text,
@@ -55,8 +51,7 @@ impl MessageKind {
         }
     }
 
-    /// Original pc-dist/shared-worker.06caa1ffa528545b8f43.js:
-    /// Ai at CP209938..210486 and ji at CP210841..211325. These are archive codes.
+    /// Archive numeric codes; distinct from internal UI and live protocol numeric codes.
     pub fn from_archive_code(code: i64) -> Self {
         match code {
             0 => Self::Text,
@@ -71,7 +66,7 @@ impl MessageKind {
             23 => Self::Gif,
             24 | 53 => Self::WebContent,
             33 => Self::Delete,
-            // Named Ai variants absent from ji have no verified archive decoder.
+            // Archive variants without a verified archive decoder stay Unknown.
             20 | 21 | 26 | 36 => Self::Unknown,
             _ => Self::Unknown,
         }
@@ -102,7 +97,7 @@ impl MessageKind {
             _ => return None,
         })
     }
-    /// Exact ji mapping. Missing decoder names remain opaque, not fabricated wire types.
+    /// Maps verified archive codes to wire type names; unverified codes return `None`.
     pub fn archive_wire_name(code: i64) -> Option<&'static str> {
         Some(match code {
             0 => "webchat",
@@ -267,7 +262,7 @@ impl UnreadPolicy {
             params_ext: raw.get("paramsExt").cloned(),
         }
     }
-    /// Shipped JS uses strict numeric equality: paramsExt && countUnread !== 1.
+    /// Counts as unread unless `paramsExt` is truthy and `countUnread != 1`.
     pub fn counts_unread(&self) -> bool {
         let params_truthy = self.params_ext.as_ref().is_some_and(|v| match v {
             Value::Null => false,
@@ -282,7 +277,6 @@ impl UnreadPolicy {
     }
 }
 
-/// Outbound message transmission lifecycle state.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub enum DeliveryState {
     #[default]

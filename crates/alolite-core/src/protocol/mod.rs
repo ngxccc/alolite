@@ -1,5 +1,3 @@
-//! Zalo protocol implementation: crypto, session, auth, messaging, and websocket transport.
-
 pub mod auth;
 pub mod call;
 pub mod crypto;

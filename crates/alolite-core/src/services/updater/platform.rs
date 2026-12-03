@@ -1,5 +1,3 @@
-//! Platform-specific native notification dispatch and executable installation launcher.
-
 use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -7,7 +5,6 @@ use std::time::Duration;
 use super::download::{download_release, DownloadLimits, DownloadRequest};
 use super::install::{install_release, InstallTarget};
 
-/// Dispatch a non-blocking native OS desktop notification announcing a new GitHub release.
 pub fn notify_os_new_update(latest_version: &str, current_version: &str, release_title: &str) {
     let title = format!("AloLite — Có bản cập nhật mới v{latest_version}");
     let body = if release_title.trim().is_empty() {
@@ -82,7 +79,6 @@ pub fn notify_os_new_update(latest_version: &str, current_version: &str, release
     }
 }
 
-/// Download, verify, and atomically install/launch a release asset while reporting byte progress.
 pub async fn apply_github_release_update<F>(
     download_url: &str,
     asset_name: &str,

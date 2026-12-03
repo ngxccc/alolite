@@ -1,5 +1,3 @@
-//! Server mutations for conversation threads: pin/unpin, hide/unhide, and delete conversation history.
-
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -12,16 +10,7 @@ use crate::protocol::wire::{
     field_str, obj, require_login, strip_group_prefix, unwrap_data, ActionAck, WireData,
 };
 
-/// `/api/pinconvers/list` (cmd `12120`) payload: the pinned conversation list.
-///
-/// # Wire Response Example
-/// ```json
-/// { "conversations": [ "1234567890", { "id": "g9876543210" } ] }
-/// ```
-///
-/// # Core Transformation
-/// Accepts both the wrapped `conversations` array and a bare array root, matching the shipped
-/// client's two response shapes.
+/// Accepts either a wrapped `conversations` array or a bare array root.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PinnedConversationsWireData {
@@ -30,7 +19,6 @@ pub struct PinnedConversationsWireData {
 }
 
 impl PinnedConversationsWireData {
-    /// Pinned entries from `conversations`, falling back to a bare array `root`.
     pub fn entries(&self, root: &Value) -> Vec<Value> {
         self.conversations
             .clone()
@@ -39,12 +27,6 @@ impl PinnedConversationsWireData {
     }
 }
 
-/// One pinned conversation entry: a bare id string or an object carrying an id field.
-///
-/// # Wire Response Example
-/// ```json
-/// { "id": "g9876543210" }
-/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PinnedConversationWireData {
@@ -57,7 +39,6 @@ pub struct PinnedConversationWireData {
 }
 
 impl PinnedConversationWireData {
-    /// Thread id (`id` > `threadId` > `thread_id`).
     pub fn thread_id(&self) -> Option<String> {
         crate::protocol::wire::field_str(self.id.as_ref())
             .or_else(|| crate::protocol::wire::field_str(self.thread_id_camel.as_ref()))
@@ -65,10 +46,6 @@ impl PinnedConversationWireData {
     }
 }
 
-/// `GET /api/pinconvers/list` (cmd `12120`) — fetch pinned thread IDs.
-///
-/// # Errors
-/// Returns an error if unauthenticated or the HTTP call fails.
 pub async fn get_pinned(s: &Session) -> Result<Vec<String>> {
     require_login(s)?;
     let resp = s.api_get(registry::conv::PIN_LIST, None).await?;
@@ -145,11 +122,6 @@ fn parse_pin_topic_item(item: &Value) -> Option<ChatMessage> {
     })
 }
 
-/// `GET /api/board/pin/list` (cmd `12001`, group) or `GET /api/friendboard/list` (cmd `12065`, 1:1)
-/// — fetch pinned message topics for a conversation.
-///
-/// # Errors
-/// Returns an error if unauthenticated or the HTTP call fails.
 pub async fn fetch_pinned_topics(
     s: &Session,
     thread_id: &str,
@@ -186,10 +158,6 @@ pub async fn fetch_pinned_topics(
     Ok(arr.iter().filter_map(parse_pin_topic_item).collect())
 }
 
-/// Pin or unpin a conversation (`updatePinnedConversationsV2`, cmd `12122`).
-///
-/// # Errors
-/// Returns an error if unauthenticated, encryption fails, or the HTTP call fails.
 pub async fn update_pinned_conversation(
     s: &Session,
     thread_id: &str,
@@ -214,10 +182,6 @@ pub async fn update_pinned_conversation(
     Ok(ActionAck::from_wire(&dec))
 }
 
-/// Hide or unhide a conversation (`updateItemHiddenChat`, cmd `10049`).
-///
-/// # Errors
-/// Returns an error if unauthenticated, encryption fails, or the HTTP call fails.
 pub async fn set_hidden_conversation(
     s: &Session,
     thread_id: &str,
@@ -246,10 +210,6 @@ pub async fn set_hidden_conversation(
     Ok(ActionAck::from_wire(&dec))
 }
 
-/// Delete conversation history for me (`deleteOneOneConversationV2` / `deleteGroupConversationV2`, cmd `11778` / `11835`).
-///
-/// # Errors
-/// Returns an error if unauthenticated, encryption fails, or the HTTP call fails.
 pub async fn delete_conversation(
     s: &Session,
     thread_id: &str,

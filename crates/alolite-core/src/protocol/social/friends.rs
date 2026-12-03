@@ -1,5 +1,3 @@
-//! Friend roster, phone lookup, friendship status, and online presence REST operations.
-
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -13,7 +11,6 @@ use crate::protocol::wire::{
     is_group_flag, obj, require_login, unwrap_data, val_i64, ActionAck, WireData,
 };
 
-/// Friendship status between current account and target user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
 pub enum FriendshipStatus {
     #[default]
@@ -24,24 +21,6 @@ pub enum FriendshipStatus {
     Stranger,
 }
 
-/// Result of a user profile lookup by phone number (`/api/friend/profile/get`, cmd `11003`).
-///
-/// # Wire Response Example
-/// ```json
-/// {
-///   "error_code": 0,
-///   "error_message": "Successful",
-///   "data": {
-///     "userId": "123456789012345",
-///     "displayName": "Ngọc Trần",
-///     "zaloName": "ngoctran",
-///     "phoneNumber": "+84901234567",
-///     "avatar": "https://s120-ava-talk.zadn.vn/avatar.jpg",
-///     "status": "Hello AloLite",
-///     "isFriend": 1
-///   }
-/// }
-/// ```
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct PhoneLookupResult {
     pub user_id: String,
@@ -54,30 +33,12 @@ pub struct PhoneLookupResult {
     pub friendship: FriendshipStatus,
 }
 
-/// Ordered alias lookup over optional wire fields, mirroring [`crate::protocol::wire::pick_str`] semantics.
 fn pick_alias(fields: &[&Option<Value>]) -> Option<String> {
     fields
         .iter()
         .find_map(|field| crate::protocol::wire::field_str(field.as_ref()))
 }
 
-/// One contact entry of `/api/social/friend/getfriends` (cmd `11137`).
-///
-/// # Wire Response Example
-/// ```json
-/// {
-///   "userId": "1234567890",
-///   "displayName": "Ngọc Trần",
-///   "zaloName": "ngoctran",
-///   "avatar": "https://avatar.example/240",
-///   "lastActionTime": 1731215400000,
-///   "isGroup": 0
-/// }
-/// ```
-///
-/// # Core Transformation
-/// Produces a [`Thread`] for the friend roster; group entries are detected separately by
-/// [`is_group_flag`] because the flag has several wire spellings.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FriendWireData {
@@ -114,7 +75,6 @@ pub struct FriendWireData {
 }
 
 impl FriendWireData {
-    /// Contact id (`userId` > `uid` > `id` > `friendId` > `globalId`).
     pub fn id(&self) -> Option<String> {
         pick_alias(&[
             &self.user_id,
@@ -125,7 +85,6 @@ impl FriendWireData {
         ])
     }
 
-    /// Display name, falling back to `profile_displayName` / `profile.displayName`.
     pub fn display_name(&self) -> Option<String> {
         pick_alias(&[
             &self.display_name_camel,
@@ -142,28 +101,11 @@ impl FriendWireData {
         })
     }
 
-    /// Avatar URL (`avatar` > `avt` > `profile_avatar`).
     pub fn avatar(&self) -> Option<String> {
         pick_alias(&[&self.avatar_url, &self.avt, &self.profile_avatar])
     }
 }
 
-/// Contact profile returned by `/api/friend/profile/get` (cmd `12004`) for phone lookup.
-///
-/// # Wire Response Example
-/// ```json
-/// {
-///   "uid": "1234567890",
-///   "display_name": "Ngọc Trần",
-///   "zalo_name": "ngoctran",
-///   "avatar": "https://avatar.example/240",
-///   "status": "Hello"
-/// }
-/// ```
-///
-/// # Core Transformation
-/// Fills [`PhoneLookupResult`]; the lookup aborts when `uid` is absent, because the caller
-/// cannot build a thread without it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PhoneProfileWireData {
@@ -192,12 +134,10 @@ pub struct PhoneProfileWireData {
 }
 
 impl PhoneProfileWireData {
-    /// Contact id (`uid` > `userId` > `id` > `globalId`).
     pub fn uid(&self) -> Option<String> {
         pick_alias(&[&self.uid, &self.user_id, &self.id, &self.global_id])
     }
 
-    /// Display name (`display_name` > `displayName` > `zalo_name` > `zaloName`).
     pub fn display_name(&self) -> Option<String> {
         pick_alias(&[
             &self.display_name_snake,
@@ -207,7 +147,6 @@ impl PhoneProfileWireData {
         ])
     }
 
-    /// Zalo name (`zalo_name` > `zaloName` > `display_name` > `displayName`).
     pub fn zalo_name(&self) -> Option<String> {
         pick_alias(&[
             &self.zalo_name_snake,
@@ -217,12 +156,10 @@ impl PhoneProfileWireData {
         ])
     }
 
-    /// Avatar URL (`avatar` > `avt`).
     pub fn avatar(&self) -> String {
         pick_alias(&[&self.avatar_url, &self.avt]).unwrap_or_default()
     }
 
-    /// Free-form presence status string.
     pub fn status(&self) -> String {
         pick_alias(&[&self.status]).unwrap_or_default()
     }
@@ -248,21 +185,11 @@ pub(crate) fn parse_thread(v: &Value) -> Option<Thread> {
     })
 }
 
-/// `/api/social/friend/getfriends` — fetch friends and merge groups, without any local history.
-///
-/// # Errors
-/// Returns an error if unauthenticated or the friend endpoint fails across all candidates.
 pub async fn get_friends(s: &Session) -> Result<Vec<Thread>> {
     get_friends_with(s, |_| {}).await
 }
 
-/// Like [`get_friends`], but runs `preload` on the parsed friend list before groups are merged.
-///
-/// The hook is the seam that lets the caller hydrate local history (SQLite lives outside
-/// `protocol/`) at the exact point the former in-protocol preload ran.
-///
-/// # Errors
-/// Returns an error if unauthenticated or the friend endpoint fails across all candidates.
+/// Runs `preload` on parsed friends before merging groups so callers can hydrate SQLite outside `protocol/`.
 pub async fn get_friends_with<F>(s: &Session, preload: F) -> Result<Vec<Thread>>
 where
     F: FnOnce(&mut Vec<Thread>),
@@ -328,20 +255,6 @@ where
     Ok(threads)
 }
 
-/// Raw wire payload returned by Zalo for `cmd 11430` (`/api/friend/reqstatus`).
-///
-/// # Wire Response Schema
-/// ```json
-/// {
-///   "error_code": 0,
-///   "error_message": "Successful",
-///   "data": {
-///     "isFriend": 0,
-///     "isRequesting": 1,
-///     "isRequested": 0
-///   }
-/// }
-/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FriendReqStatusWireData {
@@ -374,26 +287,17 @@ impl FriendReqStatusWireData {
     }
 }
 
-/// Parse `/api/friend/reqstatus` (`cmd 11430`) JSON into [`FriendshipStatus`].
 pub fn parse_friendship_status_response(resp: &Value) -> FriendshipStatus {
     let d = unwrap_data(resp);
     let wire: FriendReqStatusWireData = serde_json::from_value(d.clone()).unwrap_or_default();
     wire.to_status()
 }
 
-/// Query `/api/friend/reqstatus` (`cmd 11430`) and return typed [`FriendshipStatus`].
-///
-/// # Errors
-/// Returns an error if unauthenticated or the HTTP call fails.
 pub async fn check_friendship_status(s: &Session, fid: &str) -> Result<FriendshipStatus> {
     let resp = get_friend_request_status(s, fid).await?;
     Ok(parse_friendship_status_response(&resp))
 }
 
-/// Check raw friend request status with `fid` (`/api/friend/reqstatus`, cmd `11430`).
-///
-/// # Errors
-/// Returns an error if unauthenticated, encryption fails, or the HTTP call fails.
 pub async fn get_friend_request_status(s: &Session, fid: &str) -> Result<Value> {
     require_login(s)?;
     let body = obj(&[("fid", json!(fid)), ("imei", json!(s.imei))]);
@@ -401,28 +305,12 @@ pub async fn get_friend_request_status(s: &Session, fid: &str) -> Result<Value> 
         .await
 }
 
-/// Upstream user privacy settings returned in profile responses.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct UserProfilePrivacySettings {
     pub show_online_status: bool,
 }
 
-/// Raw wire payload returned by Zalo for `cmd 12090` (`/api/social/profile/lastOnline`).
-///
-/// # Raw JSON Envelope
-/// ```json
-/// {
-///   "error_code": 0,
-///   "error_message": "Successful",
-///   "data": {
-///     "lastOnline": 1731215400000,
-///     "settings": {
-///       "show_online_status": true
-///     }
-///   }
-/// }
-/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LastOnlineWireData {
@@ -432,12 +320,11 @@ pub struct LastOnlineWireData {
 }
 
 impl LastOnlineWireData {
-    /// Return the raw millisecond epoch timestamp.
     pub fn last_online_ms(&self) -> i64 {
         val_i64(self.last_online.as_ref()).unwrap_or(0)
     }
 
-    /// Return whether the user allows their online status to be shown.
+    /// Defaults to `true` when `settings` is omitted.
     pub fn is_visible(&self) -> bool {
         self.settings
             .as_ref()
@@ -446,43 +333,7 @@ impl LastOnlineWireData {
     }
 }
 
-/// Query user presence status and format a human-readable relative activity label.
-///
-/// # Zalo HTTP Wire Request
-/// - **Method / Path**: `GET /api/social/profile/lastOnline` (cmd `12090`)
-/// - **Host Domain**: `profile` (`https://profile.chat.zalo.me`)
-/// - **Transport**: Encrypted with `ParamCipher v2` + session cookie `zpw_sek`
-/// - **Params Payload**:
-///   ```json
-///   { "uid": "<target_user_id>", "conv_type": 1, "imei": "<device_imei>" }
-///   ```
-///
-/// # Raw Upstream Response (`error_code: 0`)
-/// Wrapped in standard [`crate::protocol::wire::ZaloWireEnvelope`]:
-/// ```json
-/// {
-///   "error_code": 0,
-///   "error_message": "Successful",
-///   "data": {
-///     "lastOnline": 1731215400000,
-///     "settings": {
-///       "show_online_status": true
-///     }
-///   }
-/// }
-/// ```
-///
-/// # Core Normalization & Transformation Logic
-/// 1. Deserializes raw `data` into [`LastOnlineWireData`].
-/// 2. Evaluates `settings.show_online_status`. If the user hid their presence, returns `(false, "")`.
-/// 3. Normalizes epoch milliseconds to seconds and compares against current unix clock:
-///    - `diff <= 300s` (5 minutes) -> `(true, "Vừa mới truy cập")`
-///    - `diff < 3600s` (1 hour)    -> `(false, "Truy cập x phút trước")`
-///    - `diff < 86400s` (24 hours) -> `(false, "Truy cập x giờ trước")`
-///    - `diff < 7 days`            -> `(false, "Truy cập x ngày trước")`
-///
-/// # Errors
-/// Returns an error if the HTTP request fails or parameter encryption fails.
+/// Returns `(is_online, relative_label)`; `is_online` is `true` only within 5 minutes when `show_online_status` allows it.
 pub async fn get_user_online_status(s: &Session, uid: &str) -> Result<(bool, String)> {
     if s.login.is_none() || uid.trim().is_empty() {
         return Ok((false, String::new()));
@@ -531,15 +382,10 @@ pub async fn get_user_online_status(s: &Session, uid: &str) -> Result<(bool, Str
     Ok((false, format!("Truy cập {days} ngày trước")))
 }
 
-/// Helper: encode params, POST to friend endpoint via failover, and decrypt response.
 async fn post_friend_api(s: &Session, spec: CommandSpec, body: &Value) -> Result<Value> {
     s.api_post(spec, Some(body)).await
 }
 
-/// Send a friend request (`/api/friend/sendreq`, cmd `11424`).
-///
-/// # Errors
-/// Returns an error if unauthenticated or the server returns a non-zero `error_code`.
 pub async fn send_friend_request(s: &Session, to_id: &str, msg: &str) -> Result<ActionAck> {
     require_login(s)?;
     let body = obj(&[
@@ -554,10 +400,6 @@ pub async fn send_friend_request(s: &Session, to_id: &str, msg: &str) -> Result<
     Ok(ActionAck::from_wire(&dec))
 }
 
-/// Accept a pending incoming friend request (`/api/friend/accept`, cmd `11427`).
-///
-/// # Errors
-/// Returns an error if unauthenticated or the server returns a non-zero `error_code`.
 pub async fn accept_friend_request(s: &Session, fid: &str) -> Result<ActionAck> {
     require_login(s)?;
     let body = obj(&[("fid", json!(fid)), ("language", json!("vi"))]);
@@ -566,10 +408,6 @@ pub async fn accept_friend_request(s: &Session, fid: &str) -> Result<ActionAck> 
     Ok(ActionAck::from_wire(&dec))
 }
 
-/// Cancel / undo a pending outgoing friend request (`/api/friend/undo`, cmd `11441`).
-///
-/// # Errors
-/// Returns an error if unauthenticated or the HTTP request fails.
 pub async fn undo_friend_request(s: &Session, fid: &str) -> Result<ActionAck> {
     require_login(s)?;
     let body = obj(&[("fid", json!(fid)), ("imei", json!(s.imei))]);
@@ -577,10 +415,6 @@ pub async fn undo_friend_request(s: &Session, fid: &str) -> Result<ActionAck> {
     Ok(ActionAck::from_wire(&dec))
 }
 
-/// Reject a pending incoming friend request (`/api/friend/reject`, cmd `11428`).
-///
-/// # Errors
-/// Returns an error if unauthenticated or the HTTP request fails.
 pub async fn reject_friend_request(s: &Session, fid: &str) -> Result<ActionAck> {
     require_login(s)?;
     let body = obj(&[("fid", json!(fid)), ("imei", json!(s.imei))]);
@@ -588,7 +422,6 @@ pub async fn reject_friend_request(s: &Session, fid: &str) -> Result<ActionAck> 
     Ok(ActionAck::from_wire(&dec))
 }
 
-/// Normalize a Vietnamese or international phone string for `/api/friend/profile/get`.
 pub fn normalize_phone_for_lookup(raw: &str) -> String {
     let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
     if let Some(rest) = digits.strip_prefix('0') {
@@ -598,10 +431,6 @@ pub fn normalize_phone_for_lookup(raw: &str) -> String {
     }
 }
 
-/// Look up a Zalo user profile by phone number (`getUserByPhone`, cmd `11420`).
-///
-/// # Errors
-/// Returns an error if unauthenticated, the phone number is too short, or no account matches.
 pub async fn find_user_by_phone(s: &Session, raw_phone: &str) -> Result<PhoneLookupResult> {
     require_login(s)?;
     let normalized = normalize_phone_for_lookup(raw_phone);

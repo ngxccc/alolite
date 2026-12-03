@@ -1,43 +1,18 @@
-//! Opus encoder and decoder traits with `libopus` FFI (`call` feature) and null fallbacks.
-//!
-//! ZRTC negotiates 16 kHz mono Opus with `maxFT: 60` (`EDGE-1`), so decoders must
-//! accept a 1920-sample scratch buffer (`120 ms` max Opus packet duration) and support
-//! `decode_fec = 1` with `frame_size = 320` on single-packet holes (`EDGE-3`).
-
 use anyhow::Result;
 
 use super::FRAME_SAMPLES;
 
-/// Opus decoder abstraction used by [`super::NetEq`].
 pub trait OpusDecoderBackend: Send {
-    /// Decode an Opus `packet` into `pcm` (capacity up to `1920` samples for normal decode,
-    /// or `320` samples when `decode_fec` is `true`).
-    ///
-    /// Returns the number of decoded samples per channel.
-    ///
-    /// # Errors
-    /// Returns an error if `pcm` is too small or `libopus` rejects the packet.
+    /// `pcm` capacity must be up to `1920` samples normally (`EDGE-1`) or `320` when `decode_fec` is `true` (`EDGE-3`).
     fn decode(&mut self, packet: &[u8], pcm: &mut [i16], decode_fec: bool) -> Result<usize>;
 
-    /// Synthesize a Packet Loss Concealment (PLC) frame of `frame_samples` into `pcm`.
-    ///
-    /// # Errors
-    /// Returns an error if `pcm.len() < frame_samples` or `libopus` fails.
     fn decode_plc(&mut self, pcm: &mut [i16], frame_samples: usize) -> Result<usize>;
 }
 
-/// Opus encoder abstraction for outbound 16 kHz mono ZRTC frames.
 pub trait OpusEncoderBackend: Send {
-    /// Encode a mono PCM frame (`320` / `640` / `960` samples) into `out`.
-    ///
-    /// Returns the encoded byte length.
-    ///
-    /// # Errors
-    /// Returns an error if `pcm` length is invalid or `out` is too small.
     fn encode(&mut self, pcm: &[i16], out: &mut [u8]) -> Result<usize>;
 }
 
-/// No-op Opus decoder for headless and default non-`call` builds.
 #[derive(Debug, Default)]
 pub struct NullOpusDecoder;
 
@@ -64,7 +39,6 @@ impl OpusDecoderBackend for NullOpusDecoder {
     }
 }
 
-/// No-op Opus encoder for headless and default non-`call` builds.
 #[derive(Debug, Default)]
 pub struct NullOpusEncoder;
 
@@ -143,7 +117,6 @@ mod libopus {
             .into_owned()
     }
 
-    /// System `libopus` 16 kHz mono decoder.
     pub struct LibOpusDecoder {
         raw: *mut OpusDecoder,
     }
@@ -153,10 +126,6 @@ mod libopus {
     unsafe impl Send for LibOpusDecoder {}
 
     impl LibOpusDecoder {
-        /// Create a new 16 kHz mono `libopus` decoder.
-        ///
-        /// # Errors
-        /// Returns an error if `opus_decoder_create` fails.
         pub fn new() -> Result<Self> {
             let mut err: c_int = 0;
             // SAFETY: `err` is a valid out-pointer; `SAMPLE_RATE_HZ` (16000) and `CHANNELS` (1) are valid.
@@ -241,7 +210,6 @@ mod libopus {
         }
     }
 
-    /// System `libopus` 16 kHz mono VoIP encoder with in-band FEC enabled.
     pub struct LibOpusEncoder {
         raw: *mut OpusEncoder,
     }
@@ -251,10 +219,6 @@ mod libopus {
     unsafe impl Send for LibOpusEncoder {}
 
     impl LibOpusEncoder {
-        /// Create a new 16 kHz mono VoIP `libopus` encoder with in-band FEC enabled.
-        ///
-        /// # Errors
-        /// Returns an error if `opus_encoder_create` or CTL configuration fails.
         pub fn new(bitrate_bps: i32) -> Result<Self> {
             let mut err: c_int = 0;
             // SAFETY: `err` is a valid out-pointer; 16 kHz mono VOIP is a valid configuration.

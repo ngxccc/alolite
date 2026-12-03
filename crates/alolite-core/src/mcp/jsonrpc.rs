@@ -1,5 +1,3 @@
-//! Model Context Protocol (MCP) JSON-RPC 2.0 router and `stdio` server loop.
-
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -10,15 +8,7 @@ use super::actions;
 use crate::core::CoreEngine;
 use crate::protocol::wire::{opt_str, WireData};
 
-/// MCP JSON-RPC 2.0 request envelope.
-///
-/// # Wire Response Example
-/// ```json
-/// { "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "zalo_list_threads" } }
-/// ```
-///
-/// # Core Transformation
-/// `id` is echoed back verbatim; a request without `id` is a notification and produces no response.
+/// Notifications (requests without `id`) produce no response.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct McpRequestWireData {
@@ -31,28 +21,19 @@ pub struct McpRequestWireData {
 }
 
 impl McpRequestWireData {
-    /// Request id, echoed into the response.
     pub fn id(&self) -> Option<Value> {
         self.id.clone()
     }
 
-    /// Request method name (empty when absent).
     pub fn method(&self) -> &str {
         self.method.as_ref().and_then(Value::as_str).unwrap_or("")
     }
 
-    /// Request params object (empty object when absent).
     pub fn params(&self) -> Value {
         self.params.clone().unwrap_or_else(|| json!({}))
     }
 }
 
-/// MCP `params` object for resource and tool-call requests.
-///
-/// # Wire Response Example
-/// ```json
-/// { "uri": "zalo://threads" }
-/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct McpParamsWireData {
@@ -65,32 +46,19 @@ pub struct McpParamsWireData {
 }
 
 impl McpParamsWireData {
-    /// Resource URI (empty when absent).
     pub fn uri(&self) -> &str {
         self.uri.as_ref().and_then(Value::as_str).unwrap_or("")
     }
 
-    /// Tool name for `tools/call` (empty when absent).
     pub fn tool_name(&self) -> &str {
         self.name.as_ref().and_then(Value::as_str).unwrap_or("")
     }
 
-    /// Tool arguments object (empty object when absent).
     pub fn arguments(&self) -> Value {
         self.arguments.clone().unwrap_or_else(|| json!({}))
     }
 }
 
-/// Tool-call `arguments` object shared by every `zalo_*` MCP tool.
-///
-/// # Wire Response Example
-/// ```json
-/// { "thread_id": "1234567890", "limit": 50, "query": "hoá đơn" }
-/// ```
-///
-/// # Core Transformation
-/// Supplies the per-tool arguments; each accessor carries that tool's default and clamp so the
-/// handlers stay free of ad-hoc coercion.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ToolArgsWireData {
@@ -117,7 +85,6 @@ pub struct ToolArgsWireData {
 }
 
 impl ToolArgsWireData {
-    /// `limit` clamped to `max`, defaulting to `default`.
     pub fn limit(&self, default: u64, max: u64) -> usize {
         self.limit
             .as_ref()
@@ -126,27 +93,22 @@ impl ToolArgsWireData {
             .min(max) as usize
     }
 
-    /// Required `thread_id`.
     pub fn thread_id(&self) -> Option<&str> {
         opt_str(self.thread_id.as_ref())
     }
 
-    /// Required search `query`.
     pub fn query(&self) -> Option<&str> {
         opt_str(self.query.as_ref())
     }
 
-    /// Required send target.
     pub fn to_id(&self) -> Option<&str> {
         opt_str(self.to_id.as_ref())
     }
 
-    /// Required send body.
     pub fn text(&self) -> Option<&str> {
         opt_str(self.text.as_ref())
     }
 
-    /// Whether the send target is a group (default `false`).
     pub fn is_group(&self) -> bool {
         self.is_group
             .as_ref()
@@ -154,12 +116,10 @@ impl ToolArgsWireData {
             .unwrap_or(false)
     }
 
-    /// Auto-reply action, defaulting to `list`.
     pub fn action(&self) -> &str {
         opt_str(self.action.as_ref()).unwrap_or("list")
     }
 
-    /// Trimmed `keyword` for `action = "add"`.
     pub fn keyword(&self) -> &str {
         match opt_str(self.keyword.as_ref()) {
             Some(k) => k.trim(),
@@ -167,7 +127,6 @@ impl ToolArgsWireData {
         }
     }
 
-    /// Trimmed `reply_text` for `action = "add"`.
     pub fn reply_text(&self) -> &str {
         match opt_str(self.reply_text.as_ref()) {
             Some(r) => r.trim(),
@@ -175,13 +134,12 @@ impl ToolArgsWireData {
         }
     }
 
-    /// Match mode, defaulting to `contains`.
     pub fn match_mode(&self) -> &str {
         opt_str(self.match_mode.as_ref()).unwrap_or("contains")
     }
 }
 
-/// Handle a single MCP JSON-RPC 2.0 request object and return the JSON-RPC response (`None` for notifications).
+/// Returns `None` for JSON-RPC notifications.
 pub async fn handle_mcp_request(engine: &CoreEngine, req: &Value) -> Option<Value> {
     let request = McpRequestWireData::from_value(req);
     let params = request.params();
@@ -436,10 +394,6 @@ async fn process_mcp_line(engine: &CoreEngine, line: &str) -> Result<Option<Stri
     Ok(Some(out))
 }
 
-/// Serve MCP JSON-RPC 2.0 requests over arbitrary Tokio async streams.
-///
-/// # Errors
-/// Returns an error if reading from `reader` or writing/flushing `writer` fails.
 pub async fn serve_mcp_io<R, W>(engine: Arc<CoreEngine>, reader: R, mut writer: W) -> Result<()>
 where
     R: tokio::io::AsyncRead + Unpin,
@@ -462,13 +416,7 @@ where
     Ok(())
 }
 
-/// Run the MCP JSON-RPC 2.0 server over `stdin`/`stdout` (`alolite-mcp`).
-///
-/// Blocking `stdin`/`stdout` calls run inside `tokio::task::spawn_blocking` so Tokio
-/// worker threads never block (`INV-3`).
-///
-/// # Errors
-/// Returns an error if reading `stdin` or writing/flushing `stdout` fails.
+/// Blocking `stdin`/`stdout` I/O runs inside `spawn_blocking` (`INV-3`).
 pub async fn run_mcp_stdio_server(engine: Arc<CoreEngine>) -> Result<()> {
     loop {
         let line_opt = tokio::task::spawn_blocking(|| -> std::io::Result<Option<String>> {

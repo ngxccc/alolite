@@ -4,7 +4,6 @@ use rusqlite::params;
 use super::models::{MessageStore, StoredMessage};
 
 impl MessageStore {
-    /// Insert a message. Returns `true` if a new row was inserted, `false` if already existed.
     pub fn upsert_message(&mut self, msg: &StoredMessage) -> Result<bool> {
         let rows = self.conn.execute(
             "INSERT OR IGNORE INTO messages (msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json)
@@ -30,7 +29,6 @@ impl MessageStore {
         Ok(rows > 0)
     }
 
-    /// Delete a message from local SQLite store when user selects "Xóa chỉ ở phía tôi".
     pub fn delete_message(&mut self, thread_id: &str, msg_id: &str, ts: i64) -> Result<()> {
         if !msg_id.is_empty() {
             let _ = self
@@ -46,7 +44,6 @@ impl MessageStore {
         Ok(())
     }
 
-    /// Search messages across all threads by keyword (case-insensitive substring match) (#35).
     pub fn search_messages(&self, query: &str, limit: usize) -> Result<Vec<StoredMessage>> {
         let q = query.trim();
         if q.is_empty() {
@@ -82,8 +79,7 @@ impl MessageStore {
         Ok(out)
     }
 
-    /// Id of the oldest stored server message in a thread, where a history sync resumes from.
-    /// Local ids (`out_*`, `{thread}_{ts}`) are skipped: the server rejects them as cursors.
+    /// Skips local IDs (`out_*`, `{thread}_{ts}`) because the server rejects them as cursors.
     pub fn oldest_msg_id(&self, thread_id: &str) -> Option<String> {
         self.conn
             .query_row(
@@ -96,7 +92,6 @@ impl MessageStore {
             .ok()
     }
 
-    /// Retrieve the newest `limit` messages for a thread, ordered by timestamp ascending.
     pub fn messages_for(&self, thread_id: &str, limit: usize) -> Result<Vec<StoredMessage>> {
         let mut stmt = self.conn.prepare(
             "SELECT msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json

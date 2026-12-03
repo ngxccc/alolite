@@ -1,16 +1,10 @@
-//! Bounded release asset downloads, resource limits, and integrity verification.
-
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 
-/// Resource limits for one release asset.
 #[derive(Clone, Copy)]
 pub struct DownloadLimits {
-    /// Smallest accepted artifact.
     pub min_bytes: u64,
-    /// Maximum buffered artifact size.
     pub max_bytes: u64,
-    /// Deadline covering headers and the complete body.
     pub timeout: Duration,
 }
 
@@ -24,24 +18,15 @@ impl Default for DownloadLimits {
     }
 }
 
-/// Release metadata supplied by the release discovery layer.
 pub struct DownloadRequest<'a> {
-    /// HTTP asset location, without session cookies.
+    /// Cookie-free HTTP asset URL.
     pub url: &'a str,
-    /// A single filename, never a path.
     pub asset_name: &'a str,
-    /// Optional published SHA-256 hex digest.
     pub expected_sha256: Option<&'a str>,
-    /// Optional size published by the release API.
     pub expected_size: Option<u64>,
-    /// Resource bounds for this transfer.
     pub limits: DownloadLimits,
 }
 
-/// Reject absolute paths, traversal and cross-platform path separators.
-///
-/// # Errors
-/// Returns an error unless the input is a single ordinary filename.
 pub fn validate_asset_name(name: &str) -> Result<(), String> {
     if name.is_empty()
         || name == "."
@@ -54,12 +39,7 @@ pub fn validate_asset_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Download and validate an asset before any installation destination is touched.
-/// The caller supplies a dedicated, cookie-free client and a progress callback.
-///
-/// # Errors
-/// Rejects malformed metadata, HTTP failures, incomplete bodies, resource limits,
-/// unsupported executable signatures, and checksum mismatches.
+/// Caller must supply a cookie-free client; validates size, SHA-256, and PE/ELF signature before returning.
 pub async fn download_release(
     client: &reqwest::Client,
     request: &DownloadRequest<'_>,

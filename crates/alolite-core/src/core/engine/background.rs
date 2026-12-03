@@ -1,5 +1,3 @@
-//! Background loops (WebSocket, periodic polling, update checks), event handling, and auto-reply dispatch.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -95,8 +93,6 @@ async fn compose_import_sync_v2_messages(
 }
 
 impl CoreEngine {
-    /// Start background message polling, `zpw_ws` WebSocket push listener, update checks,
-    /// initial thread refresh, and optional local HTTP REST/MCP server inside the active Tokio runtime.
     pub fn start_background_loops(self: &Arc<Self>, api_port: Option<u16>) {
         {
             let engine = Arc::clone(self);

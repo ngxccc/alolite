@@ -1,10 +1,5 @@
-//! ZRTC UDP packet wire codec (`0x01` Control, `0x02` ServerReply, `0x03..0x0f` Relay Media, `0x7f` P2P).
-//!
-//! Byte layouts and command tables documented in `re-notes/specs/calls-and-zrtc.md`.
-
 use anyhow::{bail, Result};
 
-/// Outer ZRTP datagram message types (byte 0).
 pub const MSG_CONTROL: u8 = 0x01;
 pub const MSG_SERVER_REPLY: u8 = 0x02;
 pub const MSG_AUDIO_RTP_UP: u8 = 0x03;
@@ -16,13 +11,10 @@ pub const MSG_VIDEO_DOWN: u8 = 0x0e;
 pub const MSG_VIDEO_RTCP_UP: u8 = 0x0f;
 pub const MSG_P2P_EXT: u8 = 0x7f;
 
-/// Fixed header length for `0x01` (CONTROL) and `0x02` (SERVER_REPLY).
 pub const CONTROL_HEADER_LEN: usize = 21;
 
-/// Fixed header length for `0x7f` (P2P_EXT).
 pub const P2P_HEADER_LEN: usize = 9;
 
-/// Control command IDs (`cmd` at offset `0x12`, `u16 LE`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u16)]
 pub enum ZrtpCmd {
@@ -39,7 +31,6 @@ pub enum ZrtpCmd {
 }
 
 impl ZrtpCmd {
-    /// Convert a raw `u16` command ID into [`ZrtpCmd`].
     pub const fn from_u16(cmd: u16) -> Option<Self> {
         Some(match cmd {
             2 => Self::Ping,
@@ -57,7 +48,6 @@ impl ZrtpCmd {
     }
 }
 
-/// `REQ_FORWARD` (`cmd = 32`) sub-commands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum ReqForwardSubCmd {
@@ -74,7 +64,6 @@ pub enum ReqForwardSubCmd {
 }
 
 impl ReqForwardSubCmd {
-    /// Convert a raw `u8` sub-command into [`ReqForwardSubCmd`].
     pub const fn from_u8(sub: u8) -> Option<Self> {
         Some(match sub {
             1 => Self::CodecStepDown,
@@ -92,7 +81,6 @@ impl ReqForwardSubCmd {
     }
 }
 
-/// Direct P2P (`msgType = 0x7f`) packet kinds (`kind` at offset `0x07`, `u16 LE`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u16)]
 pub enum P2pKind {
@@ -108,7 +96,6 @@ pub enum P2pKind {
 }
 
 impl P2pKind {
-    /// Convert a raw `u16` kind into [`P2pKind`].
     pub const fn from_u16(kind: u16) -> Option<Self> {
         Some(match kind {
             1 => Self::Bind,
@@ -125,7 +112,6 @@ impl P2pKind {
     }
 }
 
-/// `P2P.SIGNAL` (`0x7f`, `kind = 5`) sub-commands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum P2pSignalSubCmd {
@@ -134,7 +120,6 @@ pub enum P2pSignalSubCmd {
 }
 
 impl P2pSignalSubCmd {
-    /// Convert a raw `u8` into [`P2pSignalSubCmd`].
     pub const fn from_u8(v: u8) -> Option<Self> {
         Some(match v {
             1 => Self::Start,
@@ -144,74 +129,64 @@ impl P2pSignalSubCmd {
     }
 }
 
-/// Decoded payload for `0x01` Control / `0x02` ServerReply packets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ControlBody {
-    /// `cmd = 2` (`PING`) or `cmd = 14` (`CHANGE_ADDRESS`): `u16str sessId`.
     SessId(String),
-    /// `cmd = 3` (`END_CALL`): `u32 LE callId`.
-    EndCall { call_id: u32 },
-    /// `cmd = 5` (`ECHO`): `u16str timestamp`.
+    EndCall {
+        call_id: u32,
+    },
     Echo(String),
-    /// `cmd = 11` / `12` (`INIT_CALL_CALLER` / `INIT_CALL_CALLEE`).
     InitCall {
         call_id: u32,
         peer_uid: u32,
         sess_id: String,
         extra: Option<String>,
     },
-    /// `cmd = 32` (`REQ_FORWARD`) `subCmd 1..=6` or `cmd = 33` (`GROUP_MESSAGE`): empty body.
     Empty,
-    /// `cmd = 32`, `subCmd = 8`: 8-byte prime payload.
     ForwardPrime([u8; 8]),
-    /// `cmd = 32`, `subCmd = 10`: 6 x `u32 LE` link heartbeat.
     LinkHeartbeat([u32; 6]),
-    /// `cmd = 50` (`ROOM_UPDATED`): active member UIDs.
     RoomUpdated(Vec<u32>),
-    /// `cmd = 51` (`INIT_ZAVI_PING`).
     InitZaviPing {
         field0: u32,
         field1: u32,
         sess_id: String,
         extra: Option<String>,
     },
-    /// Raw fallback for `SERVER_REPLY` (`0x02`) or other variable payloads.
     Raw(Vec<u8>),
 }
 
-/// Decoded payload for `0x7f` Direct P2P packets (`kind = 1..=9`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum P2pBody {
-    /// `kind = 1` (`BIND`, 15 bytes total).
-    Bind { seq: u16, cand_index: u32 },
-    /// `kind = 2` (`BIND_PEER`): `seq + candIndex + addrLen + "ip|port" + 0xff`.
+    Bind {
+        seq: u16,
+        cand_index: u32,
+    },
     BindPeer {
         seq: u16,
         cand_index: u32,
         addr: String,
     },
-    /// `kind = 3` (`BIND_ANSWER`): `seq + candIndex + addrLen + "ip|port"`.
     BindAnswer {
         seq: u16,
         cand_index: u32,
         addr: String,
     },
-    /// `kind = 4` (`KEEPALIVE`): `subCmd (1=ping, 2=pong) + u32 LE seq + payload`.
+    /// `sub_cmd`: `1` = ping, `2` = pong.
     Keepalive {
         sub_cmd: u8,
         seq: u32,
         payload: Vec<u8>,
     },
-    /// `kind = 5` (`SIGNAL`, 14 bytes total): `subCmd (1=start, 2=stop) + u32 LE seq`.
-    Signal { sub_cmd: u8, seq: u32 },
-    /// `kind = 6` (`AUDIO`), `7` (`AUDIO_RTCP`), `8` (`VIDEO`), `9` (`VIDEO_RTCP`).
+    /// `sub_cmd`: `1` = start, `2` = stop.
+    Signal {
+        sub_cmd: u8,
+        seq: u32,
+    },
     Media(Vec<u8>),
 }
 
-/// Unified ZRTC UDP datagram representation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ZRTPPacket {
-    /// `0x01` Control or `0x02` ServerReply with 21-byte header.
     Control {
         is_reply: bool,
         magic: u8,
@@ -223,7 +198,6 @@ pub enum ZRTPPacket {
         sub_cmd: u8,
         body: ControlBody,
     },
-    /// `0x7f` Direct P2P extension packet (`kind = 1..=9`).
     P2p {
         magic: u8,
         sender_role: u8,
@@ -231,18 +205,18 @@ pub enum ZRTPPacket {
         kind: P2pKind,
         body: P2pBody,
     },
-    /// Uplink relay media datagram (`0x03`, `0x05`, `0x07`, `0x0d`, `0x0f`).
     RelayMediaUp {
         msg_type: u8,
         server_token: u32,
         payload: Vec<u8>,
     },
-    /// Downlink relay media datagram (`0x04`, `0x0e`).
-    RelayMediaDown { msg_type: u8, payload: Vec<u8> },
+    RelayMediaDown {
+        msg_type: u8,
+        payload: Vec<u8>,
+    },
 }
 
 impl ZRTPPacket {
-    /// Construct a `PING` (`cmd = 2`, `subCmd = 1`) control packet.
     pub fn ping(seq: u32, uid: u32, token: u32, sess_id: impl Into<String>) -> Self {
         Self::Control {
             is_reply: false,
@@ -257,7 +231,6 @@ impl ZRTPPacket {
         }
     }
 
-    /// Construct an `END_CALL` (`cmd = 3`, `subCmd = 0`) control packet.
     pub fn end_call(seq: u32, uid: u32, token: u32, call_id: u32) -> Self {
         Self::Control {
             is_reply: false,
@@ -272,7 +245,6 @@ impl ZRTPPacket {
         }
     }
 
-    /// Construct an `INIT_CALL` (`cmd = 11` caller / `12` callee) control packet.
     pub fn init_call(
         is_caller: bool,
         seq: u32,
@@ -303,7 +275,6 @@ impl ZRTPPacket {
         }
     }
 
-    /// Construct a `CHANGE_ADDRESS` (`cmd = 14`, `subCmd = 1`) control packet.
     pub fn change_address(seq: u32, uid: u32, token: u32, sess_id: impl Into<String>) -> Self {
         Self::Control {
             is_reply: false,
@@ -318,7 +289,6 @@ impl ZRTPPacket {
         }
     }
 
-    /// Construct a `REQ_FORWARD` (`cmd = 32`) bare 21-byte control packet (`subCmd 1..=6`).
     pub fn req_forward_empty(seq: u32, uid: u32, token: u32, sub_cmd: ReqForwardSubCmd) -> Self {
         Self::Control {
             is_reply: false,
@@ -333,7 +303,6 @@ impl ZRTPPacket {
         }
     }
 
-    /// Construct a `P2P.SIGNAL` (`0x7f`, `kind = 5`) packet.
     pub fn p2p_signal(sender_role: u8, call_id: u32, sub_cmd: P2pSignalSubCmd, seq: u32) -> Self {
         Self::P2p {
             magic: 0x00,
@@ -347,7 +316,6 @@ impl ZRTPPacket {
         }
     }
 
-    /// Construct a `P2P.BIND` (`0x7f`, `kind = 1`) candidate probe packet.
     pub fn p2p_bind(sender_role: u8, call_id: u32, seq: u16, cand_index: u32) -> Self {
         Self::P2p {
             magic: 0x00,
@@ -358,7 +326,6 @@ impl ZRTPPacket {
         }
     }
 
-    /// Construct a `P2P.BIND_PEER` (`0x7f`, `kind = 2`) binding response carrying reflex `"ip|port"`.
     pub fn p2p_bind_peer(
         sender_role: u8,
         call_id: u32,
@@ -379,7 +346,6 @@ impl ZRTPPacket {
         }
     }
 
-    /// Construct a `P2P.BIND_ANSWER` (`0x7f`, `kind = 3`) binding confirmation packet.
     pub fn p2p_bind_answer(
         sender_role: u8,
         call_id: u32,
@@ -400,7 +366,6 @@ impl ZRTPPacket {
         }
     }
 
-    /// Construct a `P2P.KEEPALIVE` (`0x7f`, `kind = 4`, `subCmd`: `1` = ping, `2` = pong) packet.
     pub fn p2p_keepalive(
         sender_role: u8,
         call_id: u32,
@@ -421,7 +386,6 @@ impl ZRTPPacket {
         }
     }
 
-    /// Construct a `P2P.AUDIO` (`0x7f`, `kind = 6`) direct SRTP audio media packet.
     pub fn p2p_audio(sender_role: u8, call_id: u32, srtp_payload: Vec<u8>) -> Self {
         Self::P2p {
             magic: 0x00,
@@ -432,7 +396,6 @@ impl ZRTPPacket {
         }
     }
 
-    /// Construct a `P2P.AUDIO_RTCP` (`0x7f`, `kind = 7`) direct RTCP packet.
     pub fn p2p_audio_rtcp(sender_role: u8, call_id: u32, rtcp_payload: Vec<u8>) -> Self {
         Self::P2p {
             magic: 0x00,
@@ -443,7 +406,6 @@ impl ZRTPPacket {
         }
     }
 
-    /// Serialize this packet into wire UDP bytes.
     pub fn encode(&self) -> Vec<u8> {
         match self {
             Self::Control {
@@ -509,10 +471,6 @@ impl ZRTPPacket {
         }
     }
 
-    /// Deserialize wire UDP bytes into a [`ZRTPPacket`].
-    ///
-    /// # Errors
-    /// Returns an error if the datagram is empty, truncated, or carries an unknown `msgType` / `kind`.
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         let &msg_type = bytes
             .first()

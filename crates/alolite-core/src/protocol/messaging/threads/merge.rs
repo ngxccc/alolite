@@ -1,5 +1,3 @@
-//! Message identity indexing, sent message merging, thread merging, and thread deduplication.
-
 use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
@@ -219,7 +217,6 @@ pub fn merge_thread_into(
     }
 }
 
-/// Deduplicate `threads` in-place, merging entries representing the same contact/group.
 pub fn deduplicate_threads(threads: &mut Vec<Thread>, authoritative_ids: Option<&HashSet<String>>) {
     let mut merged: Vec<Thread> = Vec::with_capacity(threads.len());
     for mut t in threads.drain(..) {

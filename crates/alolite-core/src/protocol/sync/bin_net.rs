@@ -1,7 +1,3 @@
-//! `ChatContent.BinNet` binary TLV decoder for attachments (`0x06`), quotes (`0x07`), and mentions (`0x08`).
-//!
-//! Pure byte-slice wire decoder (`re-notes/specs/sync-and-e2ee.md` §2.5).
-
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
 
@@ -10,7 +6,6 @@ use serde_json::json;
 use crate::protocol::messaging::attachments::jxl_to_jpg_url;
 use crate::protocol::messaging::model::MessageKind;
 
-/// Structured attachment decoded from a `ChatContent.BinNet` TLV blob (`tag 0x06`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BinNetAttach {
     pub attach_type: Option<String>,
@@ -28,7 +23,6 @@ pub struct BinNetAttach {
     pub ext: Option<String>,
 }
 
-/// Quoted-reply metadata decoded from a `ChatContent.BinNet` TLV blob (`tag 0x07`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BinNetQuote {
     pub owner_id: Option<i64>,
@@ -42,7 +36,6 @@ pub struct BinNetQuote {
     pub from_d: Option<String>,
 }
 
-/// Mention span decoded from a `ChatContent.BinNet` TLV blob (`tag 0x08`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BinNetMention {
     pub uid: Option<i64>,
@@ -51,7 +44,6 @@ pub struct BinNetMention {
     pub mention_type: Option<i64>,
 }
 
-/// Complete structured metadata decoded from `ChatContent.BinNet` in Sync V1 SQLite snapshots.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BinNetData {
     pub attachs: Vec<BinNetAttach>,
@@ -104,10 +96,12 @@ fn score_tlv_entries(entries: &[(u32, &[u8])], expected_range: RangeInclusive<u3
     score
 }
 
+type TlvEntries<'a> = Vec<(u32, &'a [u8])>;
+
 fn parse_tlv_auto(
     buf: &[u8],
     expected_range: RangeInclusive<u32>,
-) -> Option<(bool, Vec<(u32, &[u8])>)> {
+) -> Option<(bool, TlvEntries<'_>)> {
     let le = parse_tlv_entries(buf, true);
     let be = parse_tlv_entries(buf, false);
     match (le, be) {
@@ -192,7 +186,6 @@ fn decode_tlv_str(bytes: &[u8]) -> Option<String> {
     None
 }
 
-/// Decode a `ChatContent.BinNet` binary TLV buffer from a Sync V1 SQLite snapshot.
 pub fn parse_bin_net_tlv(buf: &[u8]) -> Option<BinNetData> {
     let (_, top_entries) = parse_tlv_auto(buf, 0x05..=0x0B)?;
     let mut out = BinNetData::default();
@@ -274,12 +267,10 @@ pub fn parse_bin_net_tlv(buf: &[u8]) -> Option<BinNetData> {
     (out != BinNetData::default()).then_some(out)
 }
 
-/// System and control archive `MsgType` codes excluded by Zalo Desktop (`Qe` filter in `shared-worker`).
 pub fn is_excluded_archive_msg_type(code: i64) -> bool {
     matches!(code, 20 | 21 | 25 | 26 | 29 | 32 | 34 | 35 | 45 | 51 | 52)
 }
 
-/// Convert one `ChatContent` row (`MsgType`, `MsgContent`, `BinNet`) into `(text, wire_msg_type, raw_json)`.
 pub fn build_synced_message_content(
     msg_type_num: i64,
     content_opt: Option<&str>,

@@ -1,6 +1,3 @@
-//! Conversation (`Thread`) and message (`ChatMessage`) domain entities, identity deduplication,
-//! sidebar presentation rules, and thread-level pin/hide/delete mutations.
-
 pub mod contact;
 pub mod entity;
 pub mod merge;

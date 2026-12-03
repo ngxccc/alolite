@@ -1,9 +1,3 @@
-//! Pure-Rust ZRTC direct P2P (`0x7f`) candidate binding, media routing, and Network Handover state machine.
-//!
-//! Enforces `INV-5` (zero `rusqlite`, audio devices, or network sockets), `INV-8` (redacted IPs in `Debug`),
-//! and `ADV-3` (rejects `0x7f` packets with mismatched `callId` or `senderRole == ownRole`).
-//! Protocol details documented in `re-notes/specs/calls-and-zrtc.md`.
-
 use std::fmt;
 use std::net::{Ipv4Addr, SocketAddr};
 
@@ -12,35 +6,26 @@ use super::zrtp::{
     MSG_AUDIO_RTP_UP,
 };
 
-/// Consecutive relay audio packets (`25 * 20 ms = 500 ms`) that trigger automatic P2P teardown.
 pub const RELAY_STREAK_TEARDOWN_THRESHOLD: u32 = 25;
 
-/// Minimum elapsed time (`5000 ms`) after P2P activation before relay streak teardown is armed.
 pub const P2P_MIN_UPTIME_FOR_STREAK_MS: u64 = 5_000;
 
-/// Retry interval (`3000 ms`) for unacknowledged `CHANGE_ADDRESS` (`cmd = 14`).
 pub const CHANGE_ADDRESS_RETRY_MS: u64 = 3_000;
 
-/// Bounded retry attempts for `CHANGE_ADDRESS` (`5 * 3000 ms = 15 s`, matching media watchdog).
 pub const MAX_CHANGE_ADDRESS_ATTEMPTS: u32 = 5;
 
-/// Redundant `P2P.SIGNAL` / `REQ_FORWARD` stop packets sent on handover (`seq = 0..3`).
 pub const HANDOVER_STOP_REDUNDANCY: u32 = 3;
 
-/// Direct P2P path state (`re-notes/specs/calls-and-zrtc.md` §3).
+/// Direct P2P path state; `peer_addr` is redacted in [`fmt::Debug`] (`INV-8`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum P2pState {
-    /// No P2P binding attempted yet.
     Idle,
-    /// `P2P.BIND` probes sent; awaiting `BIND_PEER` / `BIND_ANSWER`.
     Negotiating,
-    /// Direct P2P media path active (`p2pState == 6` in `zcall_mac.node`).
     Active {
         peer_addr: SocketAddr,
         cand_index: u32,
         started_at_ms: u64,
     },
-    /// P2P torn down (`p2pState == 7`); audio routes through Relay Server.
     Stopped,
 }
 
@@ -64,29 +49,22 @@ impl fmt::Debug for P2pState {
     }
 }
 
-/// Outbound datagram emitted by [`P2pController`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum P2pOutbound {
-    /// Send directly to a peer UDP `SocketAddr`.
     ToPeer(SocketAddr, ZRTPPacket),
-    /// Send to the active ZRTC Relay Server.
     ToRelay(ZRTPPacket),
 }
 
-/// Classification of an incoming `0x7f` packet processed by [`P2pController`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum P2pRxOutcome {
-    /// Control/signaling packet handled internally (or non-audio media ignored).
     Handled,
-    /// Validated `P2pKind::Audio` (`kind = 6`) SRTP payload ready for `SrtpContext::unprotect_rtp`.
     AudioMedia(Vec<u8>),
-    /// Validated `P2pKind::AudioRtcp` (`kind = 7`) compound RTCP payload.
     AudioRtcp(Vec<u8>),
     /// Rejected by `ADV-3` (`callId` mismatch or `senderRole == ownRole`).
     Drop,
 }
 
-/// Parse `"ip|port"` or `"ip:port"` candidate strings into a [`SocketAddr`].
+/// Parses `"ip|port"` or `"ip:port"` candidate strings.
 pub fn parse_p2p_addr(raw: &str) -> Option<SocketAddr> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -98,7 +76,7 @@ pub fn parse_p2p_addr(raw: &str) -> Option<SocketAddr> {
     trimmed.parse::<SocketAddr>().ok()
 }
 
-/// Format a [`SocketAddr`] as `"ip|port"` for `BIND_PEER` / `BIND_ANSWER` payloads.
+/// Formats as `"ip|port"` for `BIND_PEER` / `BIND_ANSWER` payloads.
 pub fn format_p2p_addr(addr: SocketAddr) -> String {
     format!("{}|{}", addr.ip(), addr.port())
 }
@@ -137,7 +115,7 @@ impl fmt::Debug for P2pController {
 }
 
 impl P2pController {
-    /// Create a new [`P2pController`] for a 1-1 call (`is_caller = true` -> `own_role = 0`).
+    /// `is_caller = true` sets `own_role = 0`, callee `1`.
     pub fn new(
         is_caller: bool,
         call_id: u32,
@@ -164,19 +142,17 @@ impl P2pController {
         }
     }
 
-    /// Update the assigned relay `serverToken` (e.g. after `InitResponse`).
+    /// Ignores zero tokens.
     pub fn set_server_token(&mut self, token: u32) {
         if token != 0 {
             self.server_token = token;
         }
     }
 
-    /// Current [`P2pState`].
     pub const fn state(&self) -> P2pState {
         self.state
     }
 
-    /// Active peer P2P [`SocketAddr`], if `state` is [`P2pState::Active`].
     pub const fn active_peer(&self) -> Option<SocketAddr> {
         match self.state {
             P2pState::Active { peer_addr, .. } => Some(peer_addr),
@@ -184,17 +160,14 @@ impl P2pController {
         }
     }
 
-    /// Number of `0x7f` packets dropped by `ADV-3` validation.
     pub const fn dropped_packets(&self) -> u64 {
         self.dropped_packets
     }
 
-    /// Whether a `CHANGE_ADDRESS` (`cmd = 14`) handover is awaiting `SERVER_REPLY`.
     pub const fn is_changing_address(&self) -> bool {
         self.changing_address
     }
 
-    /// Register peer candidate addresses and emit `P2P.BIND` (`kind = 1`) probes.
     pub fn add_candidates(&mut self, addrs: Vec<SocketAddr>) -> Vec<P2pOutbound> {
         let mut out = Vec::new();
         for addr in addrs {
@@ -211,10 +184,7 @@ impl P2pController {
         out
     }
 
-    /// Process an incoming `0x7f` (`P2P_EXT`) datagram from `src`.
-    ///
-    /// Enforces `ADV-3`: drops any packet whose `call_id` differs from the active call
-    /// or whose `sender_role` equals `own_role`.
+    /// Drops `ADV-3` mismatches (`call_id` or `sender_role == own_role`).
     pub fn handle_p2p_packet(
         &mut self,
         src: SocketAddr,
@@ -321,7 +291,6 @@ impl P2pController {
         }
     }
 
-    /// Build an outbound audio SRTP datagram routed via P2P (`kind = 6`) when active, or Relay (`0x03`).
     pub fn build_outbound_audio(&self, srtp_payload: Vec<u8>) -> P2pOutbound {
         if let P2pState::Active { peer_addr, .. } = self.state {
             P2pOutbound::ToPeer(
@@ -337,7 +306,6 @@ impl P2pController {
         }
     }
 
-    /// Build an outbound RTCP datagram routed via P2P (`kind = 7`) when active, or Relay (`0x05`).
     pub fn build_outbound_rtcp(&self, rtcp_payload: Vec<u8>) -> P2pOutbound {
         if let P2pState::Active { peer_addr, .. } = self.state {
             P2pOutbound::ToPeer(
@@ -353,10 +321,8 @@ impl P2pController {
         }
     }
 
-    /// Record an authenticated audio packet arriving from the Relay Server (`0x04`).
-    ///
-    /// Automatically tears down P2P (`stop_p2p(false)`) after [`RELAY_STREAK_TEARDOWN_THRESHOLD`] (`25`)
-    /// consecutive relay audio packets when `state == Active` and at least `5000 ms` have elapsed.
+    /// Tears down active P2P after `RELAY_STREAK_TEARDOWN_THRESHOLD` consecutive relay packets
+    /// once `P2P_MIN_UPTIME_FOR_STREAK_MS` has elapsed.
     pub fn on_relay_audio_received(&mut self, now_ms: u64) {
         self.consecutive_relay_audio = self.consecutive_relay_audio.saturating_add(1);
         if let P2pState::Active { started_at_ms, .. } = self.state {
@@ -369,11 +335,7 @@ impl P2pController {
         }
     }
 
-    /// Handle a 1 Hz local IPv4 route probe result (`connect("8.8.8.8:53") + getsockname()`).
-    ///
-    /// On IP change:
-    /// 1. If `p2pState == Active`, tears down P2P and emits `3x` `P2P.SIGNAL (subCmd=2)` + `REQ_FORWARD (subCmd=2)`.
-    /// 2. Sends `CHANGE_ADDRESS` (`cmd = 14`) to the Relay Server and arms the `3000 ms` retry timer.
+    /// On IP change, tears down active P2P (`HANDOVER_STOP_REDUNDANCY`x stop) and starts `CHANGE_ADDRESS` retries.
     pub fn on_local_ip_probe(&mut self, local_ip: Ipv4Addr, now_ms: u64) -> Vec<P2pOutbound> {
         let Some(prev) = self.current_local_ip else {
             self.current_local_ip = Some(local_ip);
@@ -402,7 +364,6 @@ impl P2pController {
         out
     }
 
-    /// Poll the `3000 ms` `CHANGE_ADDRESS` retry timer.
     pub fn on_change_address_tick(&mut self, now_ms: u64) -> Vec<P2pOutbound> {
         if !self.changing_address {
             return Vec::new();
@@ -426,7 +387,6 @@ impl P2pController {
         ))]
     }
 
-    /// Handle an incoming `SERVER_REPLY` (`0x02`) from the Relay Server.
     pub fn on_server_reply(&mut self, cmd: u16, token: u32) {
         self.set_server_token(token);
         if cmd == ZrtpCmd::ChangeAddress as u16 {
@@ -435,7 +395,6 @@ impl P2pController {
         }
     }
 
-    /// Handle an incoming `REQ_FORWARD` (`cmd = 32`) relayed from the remote peer.
     pub fn on_req_forward(&mut self, sub_cmd: u8) -> Vec<P2pOutbound> {
         let mut out = Vec::new();
         match ReqForwardSubCmd::from_u8(sub_cmd) {

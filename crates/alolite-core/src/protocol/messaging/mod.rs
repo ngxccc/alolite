@@ -1,5 +1,3 @@
-//! Conversation, message lifecycle, polling, attachments, links, stickers, reactions, and unread tracking.
-
 pub mod attachments;
 pub mod links;
 pub mod model;

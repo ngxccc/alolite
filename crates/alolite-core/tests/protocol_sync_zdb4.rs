@@ -1,5 +1,3 @@
-//! End-to-end Sync V1 ZDB4.0 + BinNet TLV + SQLite store archive ingest integration tests.
-
 use std::collections::HashMap;
 use std::io::Cursor;
 

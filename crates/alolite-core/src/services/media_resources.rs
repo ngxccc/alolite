@@ -1,4 +1,3 @@
-//! Account-isolated media resources, bounded readers, and cancellation tickets.
 use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::{

@@ -1,7 +1,3 @@
-//! RFC 3711 SRTP (`AES-128-CM + HMAC-SHA1-80`) and `RocTracker` handover fallback (`EDGE-4`).
-//!
-//! Enforces `INV-8` (keys zeroized on drop and redacted in `Debug`) and constant-time MAC verification.
-
 use std::fmt;
 
 use aes::Aes128;
@@ -13,22 +9,16 @@ use sha1::Sha1;
 use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-/// RFC 3711 AES-128 master key length in bytes.
 pub const SRTP_MASTER_KEY_LEN: usize = 16;
-/// RFC 3711 master salt length in bytes.
 pub const SRTP_MASTER_SALT_LEN: usize = 14;
-/// RFC 3711 HMAC-SHA1-80 authentication tag length in bytes.
 pub const SRTP_AUTH_TAG_LEN: usize = 10;
-/// Minimum RTP header length in bytes.
 const RTP_MIN_HEADER_LEN: usize = 12;
 
 type HmacSha1 = Hmac<Sha1>;
 type Aes128Ctr = Ctr128BE<Aes128>;
 
-/// Tracks RTP rollover counter (`ROC`) and last authenticated sequence number.
-///
-/// Supports `EDGE-4` backward sequence resets across network handovers (e.g. `50000 -> 1000`)
-/// by testing `[guessed, 0, roc + 1, roc - 1]` against the 80-bit HMAC-SHA1 tag.
+/// Tracks RTP rollover counter (`ROC`); supports `EDGE-4` backward sequence resets
+/// across handovers by testing `[guessed, 0, roc + 1, roc - 1]` against the auth tag.
 #[derive(Debug, Clone, Default)]
 pub struct RocTracker {
     roc: u32,
@@ -36,22 +26,18 @@ pub struct RocTracker {
 }
 
 impl RocTracker {
-    /// Create a new [`RocTracker`] starting at `roc = 0`.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Current authenticated rollover counter.
     pub const fn roc(&self) -> u32 {
         self.roc
     }
 
-    /// Last authenticated 16-bit RTP sequence number.
     pub const fn last_seq(&self) -> Option<u16> {
         self.last_seq
     }
 
-    /// Estimate `ROC` for an incoming `seq` using RFC 3711 Appendix A.
     pub fn guess_roc(&self, seq: u16) -> u32 {
         let Some(s_l) = self.last_seq else {
             return 0;
@@ -69,8 +55,7 @@ impl RocTracker {
         }
     }
 
-    /// Return deduplicated candidate `ROC` values in verification priority order:
-    /// `[guessed, 0, roc + 1, roc - 1]` (`EDGE-4`).
+    /// Verification priority order `[guessed, 0, roc + 1, roc - 1]` (`EDGE-4`).
     pub fn candidate_rocs(&self, seq: u16) -> Vec<u32> {
         let guessed = self.guess_roc(seq);
         let raw = [
@@ -88,18 +73,14 @@ impl RocTracker {
         out
     }
 
-    /// Commit `(seq, matched_roc)` after cryptographic authentication succeeds.
-    ///
-    /// Accepts backward sequence resets `> 100` packets once HMAC-SHA1-80 passes (`EDGE-4`).
+    /// Commits `(seq, matched_roc)` after tag authentication succeeds (`EDGE-4`).
     pub fn update(&mut self, seq: u16, matched_roc: u32) {
         self.roc = matched_roc;
         self.last_seq = Some(seq);
     }
 }
 
-/// RFC 3711 SRTP cipher context (`AES-128-CM` + `HMAC-SHA1-80`).
-///
-/// Session keys are derived via RFC 3711 §4.3.1 KDF, zeroized on drop, and redacted in `Debug` (`INV-8`).
+/// RFC 3711 `AES-128-CM + HMAC-SHA1-80` context; keys are zeroized on drop and redacted in `Debug` (`INV-8`).
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct SrtpContext {
     session_enc_key: [u8; 16],
@@ -122,7 +103,6 @@ impl fmt::Debug for SrtpContext {
 }
 
 impl SrtpContext {
-    /// Derive SRTP session keys from a 16-byte master key and 14-byte master salt (RFC 3711 §4.3.1).
     pub fn new(
         master_key: [u8; SRTP_MASTER_KEY_LEN],
         master_salt: [u8; SRTP_MASTER_SALT_LEN],
@@ -139,10 +119,6 @@ impl SrtpContext {
         }
     }
 
-    /// Construct from a combined 30-byte `(master_key[16] || master_salt[14])` slice.
-    ///
-    /// # Errors
-    /// Returns an error if `key_and_salt.len() != 30`.
     pub fn from_combined(key_and_salt: &[u8]) -> Result<Self> {
         let expected = SRTP_MASTER_KEY_LEN + SRTP_MASTER_SALT_LEN;
         if key_and_salt.len() != expected {
@@ -158,20 +134,14 @@ impl SrtpContext {
         Ok(Self::new(master_key, master_salt))
     }
 
-    /// Borrow the outbound [`RocTracker`].
     pub const fn tx_roc(&self) -> &RocTracker {
         &self.tx_roc
     }
 
-    /// Borrow the inbound [`RocTracker`].
     pub const fn rx_roc(&self) -> &RocTracker {
         &self.rx_roc
     }
 
-    /// Encrypt and authenticate a plaintext RTP packet into an SRTP packet (`AES-128-CM` + `HMAC-SHA1-80`).
-    ///
-    /// # Errors
-    /// Returns an error if the RTP header is malformed or truncated.
     pub fn protect_rtp(&mut self, rtp: &[u8]) -> Result<Vec<u8>> {
         let hdr_len = rtp_header_len(rtp)?;
         let seq = u16::from_be_bytes([rtp[2], rtp[3]]);
@@ -204,14 +174,7 @@ impl SrtpContext {
         Ok(out)
     }
 
-    /// Authenticate and decrypt an incoming SRTP packet, returning plaintext RTP.
-    ///
-    /// Uses `RocTracker` fallback `[guessed, 0, roc + 1, roc - 1]` against the 80-bit HMAC-SHA1 tag
-    /// (`EDGE-4`) with constant-time tag comparison.
-    ///
-    /// # Errors
-    /// Returns an error if the packet is shorter than `12 + 10` bytes, has a malformed RTP header,
-    /// or fails HMAC-SHA1-80 authentication for all candidate `ROC`s.
+    /// Authenticates (`EDGE-4` candidate ROCs, constant-time HMAC-SHA1-80) and decrypts an SRTP packet.
     pub fn unprotect_rtp(&mut self, srtp: &[u8]) -> Result<Vec<u8>> {
         if srtp.len() < RTP_MIN_HEADER_LEN + SRTP_AUTH_TAG_LEN {
             bail!("SRTP packet too short: {} bytes", srtp.len());
@@ -299,11 +262,6 @@ fn compute_auth_tag(auth_key: &[u8; 20], data: &[u8], roc: u32) -> [u8; SRTP_AUT
     tag
 }
 
-/// Extract `(seq, payload)` from a decrypted RTP packet, skipping CSRC list,
-/// RTP header extension (`X` bit), and trailing padding (`P` bit).
-///
-/// # Errors
-/// Returns an error if the RTP header or padding length is malformed.
 pub fn extract_rtp_payload(rtp: &[u8]) -> Result<(u16, &[u8])> {
     let hdr_len = rtp_header_len(rtp)?;
     let seq = u16::from_be_bytes([rtp[2], rtp[3]]);

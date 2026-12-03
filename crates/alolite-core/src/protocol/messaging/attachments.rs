@@ -1,5 +1,3 @@
-//! Chunked photo/video/file attachment upload, `file_done` async waiter registry, and media URL/filename helpers.
-
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,13 +28,11 @@ struct FileDoneInner {
     listener_active: AtomicBool,
 }
 
-/// Per-`Session` async waiter registry for `file_done` control events.
 #[derive(Clone, Default)]
 pub struct FileDoneRegistry {
     inner: Arc<Mutex<FileDoneInner>>,
 }
 
-/// Format a byte count into a human-readable size string (e.g. `"1.4 MB"`, `"320 KB"`).
 pub fn format_file_size(bytes: u64) -> String {
     if bytes >= 1024 * 1024 {
         format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
@@ -47,7 +43,7 @@ pub fn format_file_size(bytes: u64) -> String {
     }
 }
 
-/// Convert Zalo `.jxl` URLs (`/jxl/` ... `.jxl?jxlstatus=1`) to standard JPEG URLs (`/jpg/` ... `.jpg`).
+/// Rewrite `.jxl` CDN URLs to `.jpg`, preserving E2EE URLs carrying `e2esession=`.
 pub fn jxl_to_jpg_url(url: &str) -> String {
     if !url.contains("/jxl/") || !url.contains(".jxl") {
         return url.to_string();
@@ -64,7 +60,6 @@ pub fn jxl_to_jpg_url(url: &str) -> String {
         .replace(".jxl", ".jpg")
 }
 
-/// Check whether `url` points to a Zalo photo CDN asset (`photo-stal`, `photo-zmp`, `zpcloud.zdn.vn`, etc., `#72`).
 pub fn is_zalo_photo_cdn_url(url: &str) -> bool {
     let u = url.trim().to_ascii_lowercase();
     if (!u.starts_with("http://") && !u.starts_with("https://")) || u.contains("/renewmedia") {
@@ -95,7 +90,6 @@ pub fn is_zalo_photo_cdn_url(url: &str) -> bool {
                 || path_part.ends_with(".gif")))
 }
 
-/// Sanitize and resolve the original sender filename for a Zalo file attachment (`#74`).
 pub fn resolve_attachment_file_name(title: Option<&str>, text: &str, url: &str) -> String {
     let is_usable_name = |s: &str| -> bool {
         let t = s.trim();
@@ -159,7 +153,6 @@ pub fn resolve_attachment_file_name(title: Option<&str>, text: &str, url: &str) 
     }
 }
 
-/// Non-empty, trimmed string from an optional wire field.
 fn non_empty_string(v: Option<&Value>) -> Option<String> {
     opt_str(v)
         .map(str::trim)
@@ -167,30 +160,13 @@ fn non_empty_string(v: Option<&Value>) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Lower-case file extension without the leading dot, when the field is present.
 fn normalized_ext(v: Option<&Value>) -> Option<String> {
     opt_str(v)
         .map(|s| s.trim().trim_start_matches('.').to_string())
         .filter(|s| !s.is_empty())
 }
 
-/// Link/media descriptor carried by the `content`/`params` of a link message.
-///
-/// # Wire Response Example
-/// ```json
-/// {
-///   "href": "https://example.com/report.pdf",
-///   "thumb": "https://thumb.example/1",
-///   "fileName": "report",
-///   "description": "Tài liệu họp",
-///   "fileExt": "pdf",
-///   "params": "{\"fileExt\":\"pdf\",\"fileSize\":1234,\"src\":\"Tập tin Zalo\"}"
-/// }
-/// ```
-///
-/// # Core Transformation
-/// Feeds the `(url, thumb, title, src, desc)` tuple of `extract_link_info`; `params` is a
-/// JSON-encoded **string** on the wire and is decoded separately into [`LinkParamsWireData`].
+/// Link/media descriptor; `params` is a JSON-encoded string decoded by [`LinkParamsWireData`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LinkInfoWireData {
@@ -217,13 +193,11 @@ pub struct LinkInfoWireData {
 }
 
 impl LinkInfoWireData {
-    /// Decode the nested `params` JSON string, if it parses.
     pub fn parsed_params(&self) -> Option<LinkParamsWireData> {
         serde_json::from_str::<LinkParamsWireData>(self.params.as_ref()?.as_str()?.trim()).ok()
     }
 }
 
-/// `params` sub-object of a link descriptor (sent as a JSON-encoded string).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LinkParamsWireData {
@@ -241,17 +215,15 @@ pub struct LinkParamsWireData {
     pub src: Option<Value>,
 }
 
-/// Extract rich link/media card metadata (`link_url`, `link_title`, `link_desc`, `link_thumb`, `link_src`)
-/// from a Zalo `chat.recommended` or rich-object `content`.
-pub(super) fn extract_link_info(
-    v: &Value,
-) -> (
+pub(super) type ExtractedLinkInfo = (
     Option<String>,
     Option<String>,
     Option<String>,
     Option<String>,
     Option<String>,
-) {
+);
+
+pub(super) fn extract_link_info(v: &Value) -> ExtractedLinkInfo {
     match v {
         Value::String(s) => {
             let trimmed = s.trim();
@@ -335,16 +307,7 @@ fn file_id_key(v: &Value) -> Option<String> {
     }
 }
 
-/// `act_type: "file_done"` control item: the file id plus the resolved media URL.
-///
-/// # Wire Response Example
-/// ```json
-/// { "act_type": "file_done", "fileId": 1234567, "data": { "url": "https://f.zdn.vn/a.pdf" } }
-/// ```
-///
-/// # Core Transformation
-/// Produces the `(fileId, url)` pairs that resolve pending async uploads; `fileId` is looked up
-/// on the control item first and on the decoded `data` object second.
+/// `file_done` control item; `fileId` may live on the outer control item or inside `data`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FileDoneControlWireData {
@@ -357,32 +320,16 @@ pub struct FileDoneControlWireData {
 }
 
 impl FileDoneControlWireData {
-    /// Raw `fileId` as sent (string or number).
     pub fn file_id_value(&self) -> Option<&Value> {
         self.file_id.as_ref()
     }
 
-    /// Resolved media URL (`url` > `fileUrl`).
     pub fn url(&self) -> Option<String> {
         field_str(self.url.as_ref()).or_else(|| field_str(self.file_url.as_ref()))
     }
 }
 
-/// `data` object of a photo upload (`/api/message/photo` family).
-///
-/// # Wire Response Example
-/// ```json
-/// {
-///   "photoId": "1234567890123456789",
-///   "normalUrl": "https://photo.example/normal",
-///   "hdUrl": "https://photo.example/hd",
-///   "thumbUrl": "https://photo.example/thumb"
-/// }
-/// ```
-///
-/// # Core Transformation
-/// `hdUrl` and `thumbUrl` fall back to the normal URL so an outgoing image message always has a
-/// renderable target.
+/// Photo upload payload; `hd_url` and `thumb_url` fall back to `normal_url`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PhotoUploadWireData {
@@ -403,12 +350,10 @@ pub struct PhotoUploadWireData {
 }
 
 impl PhotoUploadWireData {
-    /// Server photo id (`photoId` > `clientFileId`).
     pub fn photo_id(&self) -> Option<String> {
         field_str(self.photo_id.as_ref()).or_else(|| field_str(self.client_file_id.as_ref()))
     }
 
-    /// Primary media URL (`normalUrl` > `hdUrl` > `oriUrl` > `url`).
     pub fn normal_url(&self) -> String {
         field_str(self.normal_url.as_ref())
             .or_else(|| field_str(self.hd_url.as_ref()))
@@ -417,14 +362,12 @@ impl PhotoUploadWireData {
             .unwrap_or_default()
     }
 
-    /// High-definition URL (`hdUrl` > `normalUrl` > `oriUrl`).
     pub fn hd_url(&self) -> Option<String> {
         field_str(self.hd_url.as_ref())
             .or_else(|| field_str(self.normal_url.as_ref()))
             .or_else(|| field_str(self.ori_url.as_ref()))
     }
 
-    /// Thumbnail URL (`thumbUrl` > `normalUrl` > `hdUrl`).
     pub fn thumb_url(&self) -> Option<String> {
         field_str(self.thumb_url.as_ref())
             .or_else(|| field_str(self.normal_url.as_ref()))
@@ -432,16 +375,7 @@ impl PhotoUploadWireData {
     }
 }
 
-/// `data` object of a chunked file upload (`/api/message/asyncfile/upload`).
-///
-/// # Wire Response Example
-/// ```json
-/// { "fileId": "1234567890123456789", "fileUrl": "https://file.example/x", "normalUrl": "https://file.example/x" }
-/// ```
-///
-/// # Core Transformation
-/// Supplies the `fileId` / `fileUrl` pair used by the final `asyncfile/msg` call; a `-1` id means
-/// the chunk was accepted but the file is not ready yet.
+/// Chunked file upload payload; `fileId == "-1"` means the chunk was accepted but assembly is pending.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UploadChunkWireData {
@@ -458,14 +392,12 @@ pub struct UploadChunkWireData {
 }
 
 impl UploadChunkWireData {
-    /// Uploaded file id (`fileId` > `clientFileId`), dropping the `-1` placeholder.
     pub fn file_id(&self) -> Option<String> {
         field_str(self.file_id.as_ref())
             .or_else(|| field_str(self.client_file_id.as_ref()))
             .filter(|id| id != "-1")
     }
 
-    /// Uploaded file URL (`fileUrl` > `url` > `normalUrl`).
     pub fn file_url(&self) -> String {
         field_str(self.file_url.as_ref())
             .or_else(|| field_str(self.url.as_ref()))
@@ -474,16 +406,6 @@ impl UploadChunkWireData {
     }
 }
 
-/// `data` object of the outbound send endpoints (`sharefile_full`, `photo_original/send`, …).
-///
-/// # Wire Response Example
-/// ```json
-/// { "msgId": "1731215400000_123456789", "fileUrl": "https://f.zdn.vn/a.pdf" }
-/// ```
-///
-/// # Core Transformation
-/// Yields the outgoing message id (falling back to `out_<clientId>`) and, for share-file sends,
-/// the final media URL.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SendAckWireData {
@@ -498,12 +420,10 @@ pub struct SendAckWireData {
 }
 
 impl SendAckWireData {
-    /// Server message id (`msgId`).
     pub fn msg_id(&self) -> Option<String> {
         field_str(self.msg_id.as_ref())
     }
 
-    /// Share-file media URL (`fileUrl` > `url` > `href`).
     pub fn file_url(&self) -> Option<String> {
         field_str(self.file_url.as_ref())
             .or_else(|| field_str(self.url.as_ref()))
@@ -511,7 +431,6 @@ impl SendAckWireData {
     }
 }
 
-/// Parse `act_type: "file_done"` items (`{fileId, data: {url}}`) into `(fileId, fileUrl)` pairs.
 pub fn extract_file_done_controls(data_node: &Value) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for c in crate::protocol::wire::iter_control_items(data_node) {
@@ -537,7 +456,6 @@ pub fn extract_file_done_controls(data_node: &Value) -> Vec<(String, String)> {
 }
 
 impl FileDoneRegistry {
-    /// Resolve pending async file uploads from a decrypted control payload (`cmd 601` or `lp_control`).
     pub fn dispatch_controls(&self, data_node: &Value) {
         let events = extract_file_done_controls(data_node);
         let Ok(mut reg) = self.inner.lock() else {
@@ -562,7 +480,6 @@ impl FileDoneRegistry {
         }
     }
 
-    /// Return whether the WebSocket/control listener has processed at least one control batch.
     pub fn is_listener_active(&self) -> bool {
         self.inner
             .lock()
@@ -586,7 +503,6 @@ impl FileDoneRegistry {
         rx
     }
 
-    /// Wait up to `timeout` for a `file_done` control event matching `file_id`.
     pub async fn wait_for(&self, file_id: &str, timeout: Duration) -> Option<String> {
         let rx = self.register_waiter(file_id);
         let res = tokio::time::timeout(timeout, rx).await;
@@ -597,15 +513,10 @@ impl FileDoneRegistry {
     }
 }
 
-/// Resolve pending async file uploads from a decrypted control payload (`cmd 601` or `lp_control`).
 pub fn dispatch_file_done_controls(s: &Session, data_node: &Value) {
     s.file_done.dispatch_controls(data_node);
 }
 
-/// Upload and send a photo, video, or general file attachment to a 1-1 or group conversation.
-///
-/// # Errors
-/// Returns an error if unauthenticated, `file_path` is unreadable/empty, or upload/send fails.
 pub async fn send_attachment(
     s: &Session,
     to_id: &str,

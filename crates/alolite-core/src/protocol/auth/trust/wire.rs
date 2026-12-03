@@ -1,18 +1,9 @@
-//! Minimal protobuf codec for the trusted-device messages.
-//!
-//! Behaviour intentionally mirrors `prost` proto3 semantics observed in the
-//! reference: unknown fields are skipped, known fields with a mismatched wire
-//! type are rejected, scalar fields keep the last value, singular message
-//! fields merge, `uint32`/enum varints truncate, and default values are not
-//! encoded (an *empty present* sub-message still is).
-
-/// Decoding failure; callers map it to a field-specific `TrustError`.
+// Proto3 semantics: unknown fields skipped, mismatched wire types rejected, defaults omitted, empty present sub-messages kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct WireError;
 
 type WireResult<T> = Result<T, WireError>;
 
-/// One decoded field payload.
 enum Value<'a> {
     Varint(u64),
     Fixed64(u64),
@@ -35,7 +26,6 @@ fn read_varint(buf: &mut &[u8]) -> WireResult<u64> {
     Err(WireError)
 }
 
-/// Walk every field of `buf`, handing known and unknown fields to `visit`.
 fn for_each_field<'a>(
     mut buf: &'a [u8],
     mut visit: impl FnMut(u32, Value<'a>) -> WireResult<()>,
@@ -101,7 +91,7 @@ fn put_bytes(out: &mut Vec<u8>, tag: u32, bytes: &[u8]) {
     out.extend_from_slice(bytes);
 }
 
-/// Encode a non-empty byte string; proto3 omits empty ones.
+// Proto3 omits empty byte strings.
 fn put_bytes_nonempty(out: &mut Vec<u8>, tag: u32, bytes: &[u8]) {
     if !bytes.is_empty() {
         put_bytes(out, tag, bytes);
@@ -143,12 +133,10 @@ macro_rules! expect {
     };
 }
 
-/// Companion device platform on the wire (`0` = web, `1` = desktop).
+// Wire device type: 0 = web, 1 = desktop; status: 0 = stale, 1 = active.
 pub(super) type WireDeviceType = i32;
-/// Companion device status on the wire (`0` = stale, `1` = active).
 pub(super) type WireDeviceStatus = i32;
 
-/// Identity metadata the primary device vouches for.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct LinkingMetadata {
     pub master_id: String,
@@ -175,7 +163,6 @@ impl LinkingMetadata {
         })
     }
 
-    /// Encode, optionally including the platform field.
     pub(super) fn encode(&self, with_platform: bool) -> Vec<u8> {
         let mut out = Vec::new();
         put_bytes_nonempty(&mut out, 1, self.master_id.as_bytes());
@@ -190,7 +177,6 @@ impl LinkingMetadata {
     }
 }
 
-/// Payload the primary device sends to a companion after scanning its QR.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct LinkingData {
     pub metadata: Option<LinkingMetadata>,
@@ -217,7 +203,6 @@ impl LinkingData {
     }
 }
 
-/// One trusted companion in a device list.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct CompanionDevice {
     pub companion_id: u32,
@@ -262,12 +247,11 @@ impl CompanionDevice {
     }
 }
 
-/// Signed list of trusted companions, issued by the primary device.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct DeviceList {
     pub master_id: String,
     pub identity_key: Vec<u8>,
-    /// `None` when the field is absent; `Some(vec![])` when present but empty.
+    // None when the field is absent; Some(vec![]) when present but empty.
     pub companions: Option<Vec<CompanionDevice>>,
     pub timestamp: u64,
     pub signature: Vec<u8>,
@@ -300,7 +284,6 @@ impl DeviceList {
         Ok(out)
     }
 
-    /// Serialized `CompanionData` message (the device array as signed).
     pub(super) fn encode_companions(companions: &[CompanionDevice]) -> Vec<u8> {
         let mut out = Vec::new();
         for device in companions {
@@ -322,7 +305,6 @@ impl DeviceList {
     }
 }
 
-/// Contents of the linking QR code.
 pub(super) struct LinkingQr<'a> {
     pub token: &'a str,
     pub companion_ik: &'a [u8],

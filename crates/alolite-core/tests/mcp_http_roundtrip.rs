@@ -1,5 +1,3 @@
-//! Integration tests for `alolite_core::mcp` HTTP transport/auth, REST routing, and MCP JSON-RPC 2.0 round-trips.
-
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -110,7 +108,6 @@ async fn http_server_enforces_bearer_auth_and_roundtrips_rest_and_mcp() {
         Some("secret-token".into()),
     ));
 
-    // CORS preflight succeeds without auth.
     let (status, head, _) = send_raw_http(
         addr,
         "OPTIONS /api/v1/status HTTP/1.1\r\nHost: localhost\r\n\r\n",
@@ -119,7 +116,6 @@ async fn http_server_enforces_bearer_auth_and_roundtrips_rest_and_mcp() {
     assert_eq!(status, 204);
     assert!(head.contains("Access-Control-Allow-Origin: *"));
 
-    // Missing Bearer token is rejected with 401.
     let (status, _, body) = send_raw_http(
         addr,
         "GET /api/v1/status HTTP/1.1\r\nHost: localhost\r\n\r\n",
@@ -129,7 +125,6 @@ async fn http_server_enforces_bearer_auth_and_roundtrips_rest_and_mcp() {
     let err_json: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(err_json["ok"], false);
 
-    // Authorized GET /api/v1/status returns engine status.
     let (status, _, body) = send_raw_http(
         addr,
         "GET /api/v1/status HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer secret-token\r\n\r\n",
@@ -141,7 +136,6 @@ async fn http_server_enforces_bearer_auth_and_roundtrips_rest_and_mcp() {
     assert_eq!(status_json["app"], "alolite");
     assert_eq!(status_json["threads_in_db"], 1);
 
-    // Authorized POST /api/v1/mcp JSON-RPC request & notification.
     let mcp_req = json!({
         "jsonrpc": "2.0",
         "id": 42,
@@ -166,7 +160,6 @@ async fn http_server_enforces_bearer_auth_and_roundtrips_rest_and_mcp() {
     let inner: Value = serde_json::from_str(text).unwrap();
     assert_eq!(inner["results"].as_array().unwrap().len(), 1);
 
-    // Notification returns 202 Accepted.
     let notif = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }).to_string();
     let raw_notif = format!(
         "POST /api/v1/mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer secret-token\r\nContent-Length: {}\r\n\r\n{}",
@@ -184,7 +177,6 @@ async fn rest_and_mcp_autoreply_endpoints_keep_monotonic_ids_after_deletions() {
     let dir = TempDir::new("alolite-mcp-autoreply");
     let engine = build_test_engine_with_message(dir.path());
 
-    // Add two rules via MCP tools/call.
     for (id, kw, reply) in [(1, "giá", "100k"), (2, "ship", "free")] {
         let resp = handle_mcp_request(
             &engine,
@@ -203,7 +195,6 @@ async fn rest_and_mcp_autoreply_endpoints_keep_monotonic_ids_after_deletions() {
         assert_eq!(resp["result"]["isError"], false);
     }
 
-    // Delete rule_2 via REST POST /api/v1/autoreply with explicit rules list.
     let (status, val) = handle_rest_request(&engine, "GET", "/api/v1/autoreply", "").await;
     assert_eq!(status, 200);
     let first_rule = val["rules"][0].clone();
@@ -212,7 +203,6 @@ async fn rest_and_mcp_autoreply_endpoints_keep_monotonic_ids_after_deletions() {
         handle_rest_request(&engine, "POST", "/api/v1/autoreply", &replace_body).await;
     assert_eq!(status, 200);
 
-    // Adding another rule via REST action='add' must allocate rule_3, never rule_2.
     let add_body = json!({
         "action": "add",
         "keyword": "hello",
@@ -231,7 +221,6 @@ async fn rest_and_mcp_autoreply_endpoints_keep_monotonic_ids_after_deletions() {
         .collect();
     assert_eq!(ids, vec!["rule_1", "rule_3"]);
 
-    // Clearing via MCP then adding again allocates rule_4.
     let clear_resp = handle_mcp_request(
         &engine,
         &json!({
@@ -274,7 +263,6 @@ async fn rest_endpoints_and_mcp_resources_preserve_wire_contracts() {
     let dir = TempDir::new("alolite-mcp-contracts");
     let engine = build_test_engine_with_message(dir.path());
 
-    // REST: /health, /api/v1/threads, /api/v1/threads/{id}/messages, /api/v1/export, 404.
     let (status, health) = handle_rest_request(&engine, "GET", "/health", "").await;
     assert_eq!(status, 200);
     assert_eq!(health["ok"], true);
@@ -305,7 +293,6 @@ async fn rest_endpoints_and_mcp_resources_preserve_wire_contracts() {
     assert_eq!(status, 404);
     assert_eq!(missing["ok"], false);
 
-    // MCP: resources/list, resources/read, ping, unknown method.
     let res_list = handle_mcp_request(
         &engine,
         &json!({ "jsonrpc": "2.0", "id": 10, "method": "resources/list" }),

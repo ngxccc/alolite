@@ -1,12 +1,9 @@
-//! Mute metadata, mute API endpoints, mute control events, and snapshots.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::protocol::messaging::threads::Thread;
 
 use crate::protocol::wire::WireData;
-/// String-or-numeric coercion mirroring `string` for an already-selected value.
 fn value_string(v: Option<&Value>) -> Option<String> {
     v.and_then(|v| {
         v.as_str()
@@ -15,15 +12,7 @@ fn value_string(v: Option<&Value>) -> Option<String> {
     })
 }
 
-/// One mute entry inside a `getmute` payload (`chatEntries` / `groupChatEntries`, cmd `11280`).
-///
-/// # Wire Response Example
-/// ```json
-/// { "id": "g1234567890", "muteMode": 1, "duration": 3600, "startTime": 1731215400 }
-/// ```
-///
-/// # Core Transformation
-/// Feeds `Thread::unread.muted` / `muted_until` and `AppSettings::muted_threads` (`-1` = indefinite).
+/// Mute entry (`getmute`); `duration == -1` indicates indefinite mute.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MuteEntryWireData {
@@ -40,22 +29,18 @@ pub struct MuteEntryWireData {
 }
 
 impl MuteEntryWireData {
-    /// Entry id (`id`), accepting string or numeric wire forms.
     pub fn id(&self) -> Option<String> {
         value_string(self.id.as_ref())
     }
 
-    /// `muteMode` as an integer.
     pub fn mute_mode(&self) -> Option<i64> {
         self.mute_mode.as_ref().and_then(Value::as_i64)
     }
 
-    /// Mute `duration` in seconds (`-1` means indefinite).
     pub fn duration(&self) -> Option<i64> {
         self.duration.as_ref().and_then(Value::as_i64)
     }
 
-    /// `startTime`, falling back to `systemTime`.
     pub fn start_time(&self) -> Option<i64> {
         self.start_time
             .as_ref()
@@ -64,19 +49,7 @@ impl MuteEntryWireData {
     }
 }
 
-/// Payload of `/api/social/profile/getmute` (cmd `11280`).
-///
-/// # Wire Response Example
-/// ```json
-/// {
-///   "chatEntries": [ { "id": "1234567890", "muteMode": 1, "duration": -1 } ],
-///   "groupChatEntries": [ { "id": "g1234567890", "muteMode": 1, "duration": 3600 } ]
-/// }
-/// ```
-///
-/// # Core Transformation
-/// Each entry becomes a [`MuteEntryWireData`]; a missing list stays `None` so callers can skip
-/// the payload entirely (matching the shipped client).
+/// Payload of `/api/social/profile/getmute`; absent lists stay `None` so partial responses are skipped.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MuteSnapshotWireData {
@@ -87,14 +60,12 @@ pub struct MuteSnapshotWireData {
 }
 
 impl MuteSnapshotWireData {
-    /// Peer (1-1) entries, or `None` when `chatEntries` is absent.
     pub fn peers(&self) -> Option<Vec<MuteEntryWireData>> {
         self.chat_entries
             .as_ref()
             .map(|arr| arr.iter().map(MuteEntryWireData::from_value).collect())
     }
 
-    /// Group entries, or `None` when `groupChatEntries` is absent.
     pub fn groups(&self) -> Option<Vec<MuteEntryWireData>> {
         self.group_chat_entries
             .as_ref()
@@ -159,9 +130,7 @@ pub fn merge_mute_metadata(threads: &mut [Thread], data: &Value) {
     }
 }
 
-/// Extract an authoritative `thread_id -> until_unix` map (`-1` for indefinite mute) from a
-/// `/api/social/profile/getmute` payload so `AppSettings::muted_threads` stays synchronized
-/// with Official Zalo PC (#67).
+/// Extracts `thread_id -> until_unix` (`-1` for indefinite mute); returns `None` if lists are absent.
 pub fn extract_mute_map(
     data: &Value,
     now_unix: i64,
@@ -210,10 +179,6 @@ pub fn extract_mute_map(
     Some(map)
 }
 
-/// Mute or unmute notifications for a conversation (`setMuteConversation`, cmd `11288`).
-///
-/// # Errors
-/// Returns an error if unauthenticated, encryption fails, or the request fails.
 pub async fn set_mute_conversation(
     s: &crate::protocol::session::Session,
     thread_id: &str,
@@ -237,10 +202,6 @@ pub async fn set_mute_conversation(
     Ok(crate::protocol::wire::ActionAck::from_wire(&dec))
 }
 
-/// Fetch the full mute snapshot (`chatEntries` + `groupChatEntries`, cmd `11280`).
-///
-/// # Errors
-/// Returns an error if unauthenticated or the HTTP request fails.
 pub async fn get_mute_conversations(
     s: &crate::protocol::session::Session,
 ) -> anyhow::Result<Value> {
@@ -250,7 +211,6 @@ pub async fn get_mute_conversations(
         .await
 }
 
-/// Decoded conversation mute snapshot returned by `get_mute_snapshot`.
 #[derive(Debug, Clone, Default)]
 pub struct MuteSnapshot {
     pub mutes: std::collections::HashMap<String, i64>,
@@ -259,7 +219,6 @@ pub struct MuteSnapshot {
 }
 
 impl MuteSnapshot {
-    /// Parse a mute snapshot from a raw `/api/social/profile/getmute` response envelope.
     pub fn from_wire(raw: Value, now_unix: i64) -> Self {
         match extract_mute_map(&raw, now_unix) {
             Some(mutes) => Self {
@@ -275,16 +234,11 @@ impl MuteSnapshot {
         }
     }
 
-    /// Apply mute metadata from this snapshot onto in-memory threads.
     pub fn merge_into(&self, threads: &mut [Thread]) {
         merge_mute_metadata(threads, &self.raw);
     }
 }
 
-/// Fetch and decode the full mute snapshot (`chatEntries` + `groupChatEntries`, cmd `11280`).
-///
-/// # Errors
-/// Returns an error if unauthenticated or the HTTP request fails.
 pub async fn get_mute_snapshot(
     s: &crate::protocol::session::Session,
     now_unix: i64,
@@ -293,7 +247,6 @@ pub async fn get_mute_snapshot(
     Ok(MuteSnapshot::from_wire(raw, now_unix))
 }
 
-/// Real-time mute/unmute control notification (`act_type: "mute"`, `act: "set" | "unset"`, `#67`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct MuteControlEvent {
     pub thread_id: String,
@@ -303,7 +256,6 @@ pub struct MuteControlEvent {
     pub settings_until: Option<i64>,
 }
 
-/// Parse `act_type: "mute"` items inside WebSocket `cmd 601`/`602`/`603` or `lp_control` payloads.
 pub fn extract_mute_controls(data_node: &Value, now_unix: i64) -> Vec<MuteControlEvent> {
     let mut out = Vec::new();
     for c in crate::protocol::wire::iter_control_items(data_node) {

@@ -1,12 +1,9 @@
-//! Batch structures returned by polling and history endpoints.
-
 use serde_json::Value;
 
 use super::merge::{merge_group_history, merge_previews};
 use crate::protocol::messaging::threads::Thread;
 use crate::protocol::wire::pick_str;
 
-/// Typed batch returned by `get_chat_from_polling`.
 #[derive(Debug, Clone)]
 pub struct PollBatch {
     pub more: bool,
@@ -34,25 +31,21 @@ impl PollBatch {
         }
     }
 
-    /// Merge preview/chat messages from this poll batch into `threads`.
     pub fn merge_into(&self, threads: &mut Vec<Thread>) {
         merge_previews(threads, &self.raw);
     }
 
-    /// Apply read-point watermarks from this poll batch onto `threads`.
     pub fn merge_read_points_into(&self, threads: &mut [Thread]) {
         if let Some(data_node) = self.raw.get("data") {
             crate::protocol::messaging::unread::merge_read_points(threads, data_node);
         }
     }
 
-    /// Raw JSON envelope for diagnostic CLI tools.
     pub fn raw_value(&self) -> &Value {
         &self.raw
     }
 }
 
-/// Typed preview batch returned by `get_last_msgs`.
 #[derive(Debug, Clone)]
 pub struct LastMsgsBatch {
     raw: Value,
@@ -63,18 +56,15 @@ impl LastMsgsBatch {
         Self { raw }
     }
 
-    /// Merge message previews from this batch into `threads`.
     pub fn merge_into(&self, threads: &mut Vec<Thread>) {
         merge_previews(threads, &self.raw);
     }
 
-    /// Raw JSON envelope for diagnostic CLI tools.
     pub fn raw_value(&self) -> &Value {
         &self.raw
     }
 }
 
-/// Typed cloud/group history page returned by `get_cloud_messages`.
 #[derive(Debug, Clone)]
 pub struct CloudMessagesPage {
     pub has_more: bool,
@@ -108,17 +98,14 @@ impl CloudMessagesPage {
         }
     }
 
-    /// Merge messages from this page into a single group/cloud thread.
     pub fn merge_into_thread(&self, thread: &mut Thread) {
         merge_group_history(thread, &self.raw);
     }
 
-    /// Merge messages from this page as previews into `threads`.
     pub fn merge_into_threads(&self, threads: &mut Vec<Thread>) {
         merge_previews(threads, &self.raw);
     }
 
-    /// Raw JSON envelope for diagnostic CLI tools.
     pub fn raw_value(&self) -> &Value {
         &self.raw
     }

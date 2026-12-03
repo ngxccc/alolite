@@ -22,3 +22,7 @@ debug = 0
 
 [profile.test]
 debug = 0
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
+allow_attributes_without_reason = "warn"

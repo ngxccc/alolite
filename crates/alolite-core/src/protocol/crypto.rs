@@ -1,17 +1,12 @@
-//! Crypto primitives for Zalo HTTP & WebSocket transport.
-//!
-//! See `re-notes/specs/auth-and-session.md` for specification details.
-
 use aes::{Aes128, Aes256};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use cbc::cipher::{block_padding::Pkcs7, BlockModeDecrypt, BlockModeEncrypt, KeyIvInit};
 use md5::{Digest, Md5};
 
-/// The bundle uses `iv = Hex.parse("0000…")` — 16 zero bytes, always.
+// Protocol mandates an all-zero 16-byte IV.
 const ZERO_IV: [u8; 16] = [0u8; 16];
 
-/// `encodeAES(text)`: AES-CBC, zero IV, PKCS7, base64 out.
-/// Supports both 128-bit (16-byte) and 256-bit (32-byte) keys.
+/// AES-128/256-CBC with all-zero IV, PKCS#7 padding, Base64 output.
 pub fn encode_aes(key: &[u8], text: &str) -> anyhow::Result<String> {
     let mut buf = vec![0u8; text.len() + 16];
     buf[..text.len()].copy_from_slice(text.as_bytes());
@@ -31,8 +26,7 @@ pub fn encode_aes(key: &[u8], text: &str) -> anyhow::Result<String> {
     Ok(B64.encode(ct))
 }
 
-/// `decodeAES(key, b64)`: inverse of [`encode_aes`].
-/// Supports both 128-bit (16-byte) and 256-bit (32-byte) keys.
+/// Inverse of `encode_aes` (AES-128/256-CBC, zero IV, PKCS#7).
 pub fn decode_aes(key: &[u8], b64: &str) -> anyhow::Result<String> {
     let raw = B64.decode(b64.trim())?;
     let mut buf = raw;
@@ -52,7 +46,6 @@ pub fn decode_aes(key: &[u8], b64: &str) -> anyhow::Result<String> {
     Ok(String::from_utf8(pt.to_vec())?)
 }
 
-/// Parse secret key: validates key length (16 or 32 bytes) whether passed as Base64 or raw bytes.
 pub fn parse_secret_key(zpw_enk: &str) -> Vec<u8> {
     let trimmed = zpw_enk.trim();
     if trimmed.len() == 16 || trimmed.len() == 32 {
@@ -66,9 +59,7 @@ pub fn parse_secret_key(zpw_enk: &str) -> Vec<u8> {
     trimmed.as_bytes().to_vec()
 }
 
-/// Compute lowercase 32-character hexadecimal MD5 digest over raw `bytes`.
-///
-/// Protocol `signkey` / chunk checksum compatibility only; never for security decisions.
+/// Protocol `signkey` and chunk checksum compatibility only; never for security decisions.
 pub fn md5_hex_bytes(bytes: &[u8]) -> String {
     let mut h = Md5::new();
     h.update(bytes);
@@ -80,12 +71,11 @@ pub fn md5_hex_bytes(bytes: &[u8]) -> String {
     })
 }
 
-/// Compute lowercase 32-character hexadecimal MD5 digest over UTF-8 string `s`.
 pub fn md5_hex(s: &str) -> String {
     md5_hex_bytes(s.as_bytes())
 }
 
-/// `getSignKey(tag, params)` = md5("zsecure" + tag + sorted_values_concat).
+/// Computes `md5("zsecure" + tag + values sorted by key)`.
 pub fn sign_key(tag: &str, params: &serde_json::Map<String, serde_json::Value>) -> String {
     let mut keys: Vec<&String> = params.keys().collect();
     keys.sort();

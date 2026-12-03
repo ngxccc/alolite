@@ -1,4 +1,3 @@
-//! Concurrent `TempDir` integration tests proving `AppPaths` eliminates process-global `cwd`.
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -173,7 +172,6 @@ async fn concurrent_engines_isolate_sessions_settings_caches_and_stores_without_
         assert_eq!(stored_msgs.len(), 1);
         assert_eq!(stored_msgs[0].text, format!("hello from {uin}"));
 
-        // Verify round-trip account switching and deletion stay inside `paths`.
         assert!(paths.account_history_db(uin).exists());
         switch_to_account(&paths, uin, uin).unwrap();
         assert!(paths.legacy_history_db().exists());

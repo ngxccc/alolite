@@ -1,62 +1,34 @@
-//! Error type for the trusted-device protocol.
-//!
-//! Numeric codes and message formats are part of the observable contract of the
-//! reference client (see `re-notes/specs/auth-and-session.md` §4.4), so callers
-//! may match on [`ErrorCode`] exactly as the reference JavaScript layer does.
-
 use std::fmt;
 
-/// Stable numeric error codes of the trusted-device protocol.
 #[repr(u32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorCode {
-    /// Decimal integer text could not be parsed.
     ParseIntError = 7,
-    /// A timestamp computation overflowed `u64`.
     TimeOverflow = 8,
-    /// Invariant violation inside the library.
     InternalError = 10,
-    /// A key or secret has the wrong length.
     InvalidKeySize = 101,
-    /// A serialized public key carries an unknown type byte.
     InvalidKeyType = 102,
-    /// Unknown cryptographic algorithm identifier.
     UnknownAlgorithm = 103,
-    /// QR token is not valid UTF-8.
     InvalidQrUtf8Token = 104,
-    /// QR text has an unexpected prefix.
     InvalidQrPrefix = 105,
-    /// QR text is malformed.
     InvalidQrFormat = 106,
-    /// QR text carries an unsupported version.
     UnsupportedQrVersion = 107,
-    /// Protobuf, base64 or enum payload could not be decoded.
     InvalidDataEncoding = 109,
-    /// The linking MAC does not match.
     InvalidLinkingMac = 111,
-    /// The primary device's account signature does not verify.
     InvalidAccountSignature = 112,
-    /// A companion's device signature does not verify.
     InvalidDeviceSignature = 113,
-    /// Device status value is outside the known range.
     InvalidDeviceStatus = 114,
-    /// Device type (platform) value is outside the known range.
     InvalidDeviceType = 116,
-    /// The structured device-list input is malformed.
     InvalidInputDeviceListStruct = 117,
 }
 
 impl ErrorCode {
-    /// Numeric value as seen by the reference client.
     pub fn as_u32(self) -> u32 {
         self as u32
     }
 }
 
-/// Failure raised by a trusted-device operation.
-///
-/// The message never contains key material; it carries only lengths, type
-/// bytes and field names.
+/// Trusted-device error; messages never contain key material, only lengths, type bytes, and field names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrustError {
     code: ErrorCode,
@@ -71,12 +43,10 @@ impl TrustError {
         }
     }
 
-    /// Machine-readable error code.
     pub fn code(&self) -> ErrorCode {
         self.code
     }
 
-    /// Human-readable description (English, matches the reference messages).
     pub fn message(&self) -> &str {
         &self.message
     }
@@ -175,5 +145,4 @@ impl fmt::Display for TrustError {
 
 impl std::error::Error for TrustError {}
 
-/// Result alias used across the trusted-device module.
 pub type Result<T, E = TrustError> = std::result::Result<T, E>;

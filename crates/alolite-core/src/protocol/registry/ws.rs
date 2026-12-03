@@ -1,7 +1,3 @@
-//! WebSocket frame `cmd` identifiers (`u16` LE header bytes `1..3`), `subCmd`s, and close codes.
-//!
-//! Ground-truth catalog documented in `re-notes/specs/realtime-and-polling.md` & `re-notes/specs/sync-and-e2ee.md`.
-
 pub const AUTHEN: u16 = 1;
 pub const PING: u16 = 2;
 pub const PING_ACTIVE: u16 = 4;
@@ -95,7 +91,6 @@ pub const CLOSE_READ_MAX_CONNECTION: u16 = 3001;
 pub const CLOSE_NOT_FOUND_WORKER: u16 = 3002;
 pub const CLOSE_KICK_CONNECTION: u16 = 3003;
 
-/// Resolve a numeric WebSocket `cmd` code to its symbolic protocol name.
 pub const fn cmd_name(cmd: u16) -> Option<&'static str> {
     Some(match cmd {
         AUTHEN => "AUTHEN",

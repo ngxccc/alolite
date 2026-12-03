@@ -1,5 +1,3 @@
-//! Read points, seen receipts, and manual unread marks.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -8,23 +6,13 @@ use crate::protocol::messaging::threads::Thread;
 
 use crate::protocol::wire::{opt_str, opt_u64, WireData};
 
-/// String-or-numeric coercion of one optional field (single-key form of the legacy `string` helper).
 fn field_string(v: Option<&Value>) -> Option<String> {
     opt_str(v)
         .map(str::to_owned)
         .or_else(|| opt_u64(v).map(|n| n.to_string()))
 }
 
-/// Read-point payload carrying `clearUnreads` cursors.
-///
-/// # Wire Response Example
-/// ```json
-/// { "clearUnreads": [ { "idTo": "1234567890", "lastMsgId": "1731215400000_9", "isGroup": 1 } ] }
-/// ```
-///
-/// # Core Transformation
-/// Keys are kept raw so a non-array `clearUnreads` cannot silently fall through to
-/// `clearUnreadInfo` (the shipped client picks the first present key, then requires an array).
+/// Picks the first present cursor key without falling through if its value is not an array.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReadPointsWireData {
@@ -37,8 +25,6 @@ pub struct ReadPointsWireData {
 }
 
 impl ReadPointsWireData {
-    /// Cursor entries from the first present key (`clearUnreads`, `clearUnreadInfo`,
-    /// `statusMap.clearUnreads`).
     pub fn entries(&self) -> &[Value] {
         self.clear_unreads
             .as_ref()
@@ -50,16 +36,6 @@ impl ReadPointsWireData {
     }
 }
 
-/// One `clearUnreads` cursor entry.
-///
-/// # Wire Response Example
-/// ```json
-/// { "idTo": "1234567890", "lastMsgId": "1731215400000_9", "isGroup": 1, "type": 1 }
-/// ```
-///
-/// # Core Transformation
-/// Advances `Thread::unread` seen cursors; subchat cursors (`type == 2` with `sct`) are ignored
-/// because the shipped desktop consumer ignores them.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReadPointWireData {
@@ -76,22 +52,18 @@ pub struct ReadPointWireData {
 }
 
 impl ReadPointWireData {
-    /// Subchat cursor the desktop consumer ignores (`type == 2` with `sct` present).
     pub fn is_ignored_subchat(&self) -> bool {
         self.entry_type.as_ref().and_then(Value::as_i64) == Some(2) && self.sct.is_some()
     }
 
-    /// Conversation id (`idTo`).
     pub fn id_to(&self) -> Option<String> {
         field_string(self.id_to.as_ref())
     }
 
-    /// Last message id (`lastMsgId`).
     pub fn last_msg_id(&self) -> Option<String> {
         field_string(self.last_msg_id.as_ref())
     }
 
-    /// `isGroup` in boolean or `0`/`1` numeric form.
     pub fn is_group(&self) -> bool {
         self.is_group
             .as_ref()
@@ -99,12 +71,6 @@ impl ReadPointWireData {
     }
 }
 
-/// Manual-unread snapshot: `convsGroup` / `convsUser` rows plus the envelope error code.
-///
-/// # Wire Response Example
-/// ```json
-/// { "error_code": 0, "convsUser": [ { "id": "1234567890", "cliMsgId": "8888" } ] }
-/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ManualUnreadSnapshotWireData {
@@ -117,7 +83,6 @@ pub struct ManualUnreadSnapshotWireData {
 }
 
 impl ManualUnreadSnapshotWireData {
-    /// Fail when `error_code` is present and non-zero (number or numeric string).
     pub fn check(&self) -> anyhow::Result<()> {
         if let Some(code) = self.error_code.as_ref() {
             if code.as_i64().or_else(|| code.as_str()?.parse().ok()) != Some(0) {
@@ -127,18 +92,11 @@ impl ManualUnreadSnapshotWireData {
         Ok(())
     }
 
-    /// Group and user rows, or `None` when either list is missing or not an array.
     pub fn rows(&self) -> Option<(&[Value], &[Value])> {
         Some((self.convs_group.as_deref()?, self.convs_user.as_deref()?))
     }
 }
 
-/// One manual-unread row (`convsGroup` / `convsUser` item).
-///
-/// # Wire Response Example
-/// ```json
-/// { "id": "1234567890", "cliMsgId": "8888", "fromUid": "1234567890" }
-/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ManualUnreadRowWireData {
@@ -151,23 +109,20 @@ pub struct ManualUnreadRowWireData {
 }
 
 impl ManualUnreadRowWireData {
-    /// Conversation id (`id`).
     pub fn id(&self) -> Option<String> {
         field_string(self.id.as_ref())
     }
 
-    /// Marked client message id (`cliMsgId`).
     pub fn cli_msg_id(&self) -> Option<String> {
         field_string(self.cli_msg_id.as_ref())
     }
 
-    /// Sender id (`fromUid`).
     pub fn from_uid(&self) -> Option<String> {
         field_string(self.from_uid.as_ref())
     }
 }
 
-/// Original desktop consumer ignores subchat cursors (`type=2`, `sct=1/2/3`).
+/// Ignores subchat cursors (`type == 2` with `sct` present).
 pub fn merge_read_points(threads: &mut [Thread], data: &Value) {
     let wire = ReadPointsWireData::from_value(data);
     for entry in wire.entries() {
@@ -253,7 +208,7 @@ pub fn merge_manual_unread_marks(threads: &mut [Thread], marks: &[ManualUnreadMa
     }
 }
 
-/// Shipped static getMarkAsUnread, command 12011. Reading does not modify account state.
+/// Read-only `getMarkAsUnread` snapshot; does not mutate account state.
 pub async fn fetch_manual_unread_marks(
     session: &crate::session::Session,
 ) -> anyhow::Result<Vec<ManualUnreadMark>> {
@@ -269,10 +224,7 @@ pub async fn fetch_manual_unread_marks(
     parse_manual_unread_marks(&response)
 }
 
-/// Send a "seen" receipt (`cmd 12118` / `12124`) unless blocked by `block_seen`.
-///
-/// # Errors
-/// Returns an error if unauthenticated or encryption/transport fails.
+/// No-ops with `ActionAck::ok()` when `block_seen` is enabled in Privacy Guard.
 pub async fn send_seen_v2(
     s: &crate::protocol::session::Session,
     thread_id: &str,
@@ -316,10 +268,6 @@ pub async fn send_seen_v2(
     Ok(crate::protocol::wire::ActionAck::from_wire(&dec))
 }
 
-/// Mark a conversation as unread or read (`addMarkAsUnread` / `removeMarkAsUnread`, cmd `12013` / `12014`).
-///
-/// # Errors
-/// Returns an error if unauthenticated, encryption fails, or the request fails.
 pub async fn set_unread_mark(
     s: &crate::protocol::session::Session,
     thread_id: &str,

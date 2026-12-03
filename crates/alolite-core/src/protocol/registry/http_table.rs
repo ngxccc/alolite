@@ -1,10 +1,6 @@
-//! Sorted static catalog of all 437 HTTP `commandId` entries from `Zalo 26.11.10-universal/app.asar`.
-//!
-//! Kept strictly sorted by ascending [`CommandSpec::id`] for $O(\log N)$ zero-allocation binary search.
-
 use super::{ApiDomain, CommandSpec};
 
-/// Complete sorted catalog of all 437 HTTP commands registered in `Zalo 26.11.10-universal/app.asar`.
+// Kept strictly sorted by ascending CommandSpec::id for binary search.
 pub const COMMAND_REGISTRY: &[CommandSpec] = &[
     CommandSpec::new(10004, ApiDomain::Friend, "/api/friend/search/by-user-name"),
     CommandSpec::new(10048, ApiDomain::Conversation, "/api/hiddenconvers/get-all"),

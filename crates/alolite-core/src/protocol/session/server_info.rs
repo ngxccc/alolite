@@ -1,5 +1,3 @@
-//! Server configuration application, credential expiration tracking, and profile synchronization.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -8,16 +6,6 @@ use super::status::SessionStatus;
 use super::Session;
 use crate::protocol::wire::WireData;
 
-/// Response envelope of `/api/social/profile/me-v2` (cmd `11139`) when probing session validity.
-///
-/// # Wire Response Example
-/// ```json
-/// { "error_code": 0, "error_message": "Successful", "data": { "profile": { "userId": "1234567890" } } }
-/// ```
-///
-/// # Core Transformation
-/// `error_code` is mapped to [`SessionStatus`] via `SessionStatus::from_error_code`; a missing
-/// `error_code` means the endpoint was unreachable.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionProbeWireData {
@@ -26,22 +14,11 @@ pub struct SessionProbeWireData {
 }
 
 impl SessionProbeWireData {
-    /// Numeric error code, ignoring non-numeric forms (mirrors `Value::as_i64`).
     pub fn error_code(&self) -> Option<i64> {
         self.error_code.as_ref().and_then(Value::as_i64)
     }
 }
 
-/// The `profile` object of `/api/social/profile/me-v2` (cmd `11139`).
-///
-/// # Wire Response Example
-/// ```json
-/// { "userId": "1234567890", "displayName": "Ngọc Trần", "avatar": "https://s120-ava-talk.zadn.vn/a.jpg" }
-/// ```
-///
-/// # Core Transformation
-/// Supplies the authenticated user's numeric id and display name used to refresh [`super::LoginInfo`].
-/// Key priority mirrors the shipped client: `userId` > `uid`, `displayName` > `zaloName`, `avatar` > `avt`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProfileMeWireData {
@@ -60,7 +37,6 @@ pub struct ProfileMeWireData {
 }
 
 impl ProfileMeWireData {
-    /// Numeric `userId` (`userId` then `uid`), accepting string or numeric wire forms.
     pub fn uid(&self) -> Option<String> {
         [&self.user_id, &self.uid]
             .into_iter()
@@ -71,7 +47,6 @@ impl ProfileMeWireData {
             })
     }
 
-    /// Display name (`displayName` then `zaloName`); empty string when absent.
     pub fn display_name(&self) -> String {
         [&self.display_name, &self.zalo_name]
             .into_iter()
@@ -80,7 +55,6 @@ impl ProfileMeWireData {
             .to_string()
     }
 
-    /// Avatar URL (`avatar` then `avt`); empty string when absent.
     pub fn avatar(&self) -> String {
         [&self.avatar_url, &self.avt]
             .into_iter()
@@ -90,7 +64,7 @@ impl ProfileMeWireData {
     }
 }
 
-/// `setttings` object carrying the auth and trusted-device configuration (note upstream typo `setttings`).
+/// Upstream typo `setttings` in the server response key.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ServerAuthenSettingsWireData {
@@ -98,7 +72,6 @@ pub struct ServerAuthenSettingsWireData {
     pub authen: Option<ServerAuthenWireData>,
 }
 
-/// `authen` block inside `setttings`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ServerAuthenWireData {
@@ -106,7 +79,6 @@ pub struct ServerAuthenWireData {
     pub trusted_device: Option<ServerTrustedDeviceWireData>,
 }
 
-/// `trusted_device` block carrying QR format settings.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ServerTrustedDeviceWireData {
@@ -114,23 +86,7 @@ pub struct ServerTrustedDeviceWireData {
     pub qr_format_trust_device: Option<Value>,
 }
 
-/// Payload of `getServerInfo` / `getLoginInfo` carrying the endpoint table and auth settings.
-///
-/// # Wire Response Example
-/// ```json
-/// {
-///   "zpw_chts_new": ["https://p4-msg-chat.zaloapp.com"],
-///   "zpw_ctrs_new": ["https://p4-ctl-chat.zaloapp.com"],
-///   "zpw_ws": ["wss://ws1-msg.chat.zalo.me"],
-///   "zpw_service_map_v3": { "chat": ["https://tt-chat3-wpa.api.zaloapp.com"] },
-///   "setttings": { "authen": { "trusted_device": { "qr_format_trust_device": 1 } } }
-/// }
-/// ```
-///
-/// # Core Transformation
-/// Re-applies the long-polling, WebSocket, and service-map endpoints onto [`super::Domains`], and
-/// toggles [`Session::qr_format_trust_device`]. Fields stay `Value` so a single malformed entry
-/// cannot drop the rest of the table.
+/// `getServerInfo` / `getLoginInfo` endpoint table; fields stay `Value` so one bad entry cannot drop the table.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ServerInfoWireData {
@@ -149,7 +105,6 @@ pub struct ServerInfoWireData {
 }
 
 impl ServerInfoWireData {
-    /// WebSocket shard list from `zpw_ws`, stripped of trailing slashes and filtered to ws/wss URLs.
     pub fn ws_endpoints(&self) -> Vec<String> {
         self.zpw_ws
             .as_ref()
@@ -164,14 +119,12 @@ impl ServerInfoWireData {
             .unwrap_or_default()
     }
 
-    /// The service map, preferring `zpw_service_map_v3` over `zpw_service_map_new`.
     pub fn service_map(&self) -> Option<&Value> {
         self.zpw_service_map_v3
             .as_ref()
             .or(self.zpw_service_map_new.as_ref())
     }
 
-    /// `setttings.authen.trusted_device.qr_format_trust_device` (note the upstream typo `setttings`).
     pub fn trusted_device_qr_format(&self) -> Option<i64> {
         let st = self.settings.as_ref()?;
         let auth = st.authen.as_ref()?;
@@ -180,7 +133,6 @@ impl ServerInfoWireData {
     }
 }
 
-/// Response envelope of `GET /api/login/getServerInfo`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ServerInfoResponseWireData {
@@ -193,7 +145,6 @@ pub struct ServerInfoResponseWireData {
 }
 
 impl ServerInfoResponseWireData {
-    /// Numeric error code (`0` for success).
     pub fn code(&self) -> i64 {
         self.error_code
             .as_ref()
@@ -201,14 +152,12 @@ impl ServerInfoResponseWireData {
             .unwrap_or(0)
     }
 
-    /// Server error message.
     pub fn message(&self) -> &str {
         crate::protocol::wire::opt_text(self.error_message.as_ref())
     }
 }
 
 impl Session {
-    /// The stored session is already known to be refused by the server (#21).
     pub fn is_expired_marked(&self) -> bool {
         self.expired_at.is_some()
     }
@@ -221,17 +170,14 @@ impl Session {
         self.login.is_some() && self.zpw_sek.is_some() && self.secret_key.is_some()
     }
 
-    /// Record that the server refused these credentials.
     pub fn mark_expired(&mut self) {
         self.expired_at = Some(crate::clock::unix_now());
     }
 
-    /// A fresh login succeeded: the marker must not leak into the new session.
     pub fn clear_expired(&mut self) {
         self.expired_at = None;
     }
 
-    /// Ask the server whether the stored session still works (#21).
     pub async fn session_status(&self) -> SessionStatus {
         if self.login.is_none() || self.zpw_sek.is_none() {
             return SessionStatus::Expired;
@@ -266,7 +212,6 @@ impl Session {
         }
     }
 
-    /// Fetch the authenticated user's own numeric `userId` and `displayName` from `/api/social/profile/me-v2`.
     pub async fn sync_profile_me(&mut self) -> Option<(String, String)> {
         if self.login.is_none() || self.zpw_sek.is_none() {
             return None;
@@ -304,7 +249,6 @@ impl Session {
         Some((uid, name))
     }
 
-    /// Re-apply the endpoint table from a decoded [`ServerInfoWireData`].
     pub fn apply_server_info_wire(&mut self, info: &ServerInfoWireData) {
         if let Some(host) = info.zpw_chts_new.as_ref().and_then(domains::first_url) {
             self.domains.lp_chat = host;
@@ -324,7 +268,6 @@ impl Session {
         }
     }
 
-    /// Re-apply the endpoint table from a `getServerInfo` / `getLoginInfo` payload.
     pub fn apply_server_info(&mut self, data: &Value) {
         let info = ServerInfoWireData::from_value(data);
         self.apply_server_info_wire(&info);

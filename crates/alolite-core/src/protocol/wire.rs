@@ -1,8 +1,3 @@
-//! Shared JSON wire helpers, authentication guards, and monotonic message ID generation.
-//!
-//! Eliminates repetitive envelope unwrapping, mixed string/integer JSON coercion,
-//! `group_` prefix stripping, and `s.login` checks across protocol capability modules.
-
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{bail, Result};
@@ -12,17 +7,12 @@ use serde_json::{Map, Value};
 use crate::clock::now_ms;
 use crate::protocol::session::{LoginInfo, Session};
 
-/// Ensure `s` carries an authenticated [`LoginInfo`], returning a reference to it.
-///
-/// # Errors
-/// Returns an error if the session has not completed QR or password login.
 pub fn require_login(s: &Session) -> Result<&LoginInfo> {
     s.login
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("chưa đăng nhập"))
 }
 
-/// Build a `serde_json::Value::Object` from `(key, value)` pairs.
 pub fn obj(pairs: &[(&str, Value)]) -> Value {
     let mut m = Map::new();
     for (k, v) in pairs {
@@ -31,14 +21,13 @@ pub fn obj(pairs: &[(&str, Value)]) -> Value {
     Value::Object(m)
 }
 
-/// Unwrap Zalo's single (`{"data": ...}`) or nested (`{"data": {"data": ...}}`) JSON envelope.
+/// Unwraps `{"data": ...}` or nested `{"data": {"data": ...}}`.
 pub fn unwrap_data(v: &Value) -> &Value {
     v.get("data")
         .and_then(|x| x.get("data").or(Some(x)))
         .unwrap_or(v)
 }
 
-/// Return the first non-empty string (or rendered number) among `keys` in object `v`.
 pub fn pick_str(v: &Value, keys: &[&str]) -> Option<String> {
     for k in keys {
         if let Some(s) = v.get(*k).and_then(Value::as_str) {
@@ -56,20 +45,14 @@ pub fn pick_str(v: &Value, keys: &[&str]) -> Option<String> {
     None
 }
 
-/// Parse an `i64` whether Zalo encoded the JSON field as a number or a stringified integer.
 pub fn val_i64(value: Option<&Value>) -> Option<i64> {
     value.and_then(|v| v.as_i64().or_else(|| v.as_str()?.trim().parse().ok()))
 }
 
-/// Parse a `u64` whether Zalo encoded the JSON field as a number or a stringified integer.
 pub fn val_u64(value: Option<&Value>) -> Option<u64> {
     value.and_then(|v| v.as_u64().or_else(|| v.as_str()?.trim().parse().ok()))
 }
 
-/// Single-field form of [`pick_str`]: a non-empty string, else the numeric form.
-///
-/// Use this for typed wire structs whose fields are already selected, so that alias ordering
-/// lives in the accessor instead of in a key list.
 pub fn field_str(v: Option<&Value>) -> Option<String> {
     v.and_then(|v| {
         if let Some(s) = v.as_str() {
@@ -83,44 +66,34 @@ pub fn field_str(v: Option<&Value>) -> Option<String> {
     })
 }
 
-/// Field as a borrowed string, when the wire sent a JSON string.
-///
-/// Unlike [`field_str`] there is no numeric fallback and no empty-string filter, so callers that
-/// must distinguish `""` from "absent" keep that distinction.
+/// Preserves `Some("")` vs absent `None` (no numeric fallback, unlike `field_str`).
 pub fn opt_str(v: Option<&Value>) -> Option<&str> {
     v.and_then(Value::as_str)
 }
 
-/// Field as a borrowed string, empty when absent or not a JSON string.
 pub fn opt_text(v: Option<&Value>) -> &str {
     opt_str(v).unwrap_or("")
 }
 
-/// Field as an owned string, when the wire sent a JSON string.
 pub fn opt_string(v: Option<&Value>) -> Option<String> {
     opt_str(v).map(str::to_string)
 }
 
-/// Field as a `u64`, only when the wire sent a non-negative JSON number.
-///
-/// Use [`val_u64`] instead when the wire may stringify the integer.
+/// Strict JSON number `u64`; use `val_u64` when the wire may stringify integers.
 pub fn opt_u64(v: Option<&Value>) -> Option<u64> {
     v.and_then(Value::as_u64)
 }
 
-/// Field as a trimmed, non-empty `http(s)://` URL borrowed slice.
 pub fn opt_url_str(v: Option<&Value>) -> Option<&str> {
     opt_str(v)
         .map(str::trim)
         .filter(|s| !s.is_empty() && (s.starts_with("http://") || s.starts_with("https://")))
 }
 
-/// Field as a trimmed, non-empty `http(s)://` URL.
 pub fn opt_url(v: Option<&Value>) -> Option<String> {
     opt_url_str(v).map(str::to_string)
 }
 
-/// Failure text for a send/upload error, falling back to `unknown` when the envelope omits it.
 pub fn error_text(msg: &str) -> &str {
     if msg.is_empty() {
         "unknown"
@@ -129,13 +102,8 @@ pub fn error_text(msg: &str) -> &str {
     }
 }
 
-/// Parse a wire payload into its typed struct without ever failing.
-///
-/// Implemented for every `DeserializeOwned + Default` type, so each `*WireData` struct inherits a
-/// single `from_value` instead of repeating the same three lines. A payload whose shape does not
-/// match degrades to `Default`; each struct's docs state what that means for that payload.
+/// Never-failing wire deserialization; malformed payloads degrade to `Default`.
 pub trait WireData: Sized + Default + serde::de::DeserializeOwned {
-    /// Deserialize `v`, falling back to `Default` when the shape does not match.
     fn from_value(v: &Value) -> Self {
         serde_json::from_value(v.clone()).unwrap_or_default()
     }
@@ -143,7 +111,7 @@ pub trait WireData: Sized + Default + serde::de::DeserializeOwned {
 
 impl<T> WireData for T where T: Sized + Default + serde::de::DeserializeOwned {}
 
-/// Extract a trimmed non-empty wire message/client identifier (`String` != `"0"` or positive `u64`).
+/// Trimmed non-empty identifier (`String` != `"0"` or positive `u64`).
 pub fn wire_identity(value: Option<&Value>) -> Option<String> {
     match value? {
         Value::String(s) if !s.trim().is_empty() && s.trim() != "0" => Some(s.trim().to_string()),
@@ -152,7 +120,6 @@ pub fn wire_identity(value: Option<&Value>) -> Option<String> {
     }
 }
 
-/// Normalize Zalo's heterogeneous boolean/integer/string `isGroup` wire flag on a message or thread object.
 pub fn is_group_flag(v: &Value) -> bool {
     v.get("isGroup")
         .and_then(|g| {
@@ -166,7 +133,6 @@ pub fn is_group_flag(v: &Value) -> bool {
         .unwrap_or(false)
 }
 
-/// Strip AloLite's local `"group_"` / `"g"` / `"G"` thread prefix to obtain the raw numeric `grid`.
 pub fn strip_group_prefix(thread_id: &str) -> &str {
     thread_id
         .trim_start_matches("group_")
@@ -174,10 +140,6 @@ pub fn strip_group_prefix(thread_id: &str) -> &str {
         .trim_start_matches('G')
 }
 
-/// Reject outbound requests carrying a non-zero Zalo `error_code`.
-///
-/// # Errors
-/// Returns an error containing the server's `error_code` and `error_message` when non-zero.
 pub fn ensure_ok_code(dec: &Value, context: &str) -> Result<()> {
     let code = val_i64(dec.get("error_code")).unwrap_or(0);
     if code != 0 {
@@ -190,7 +152,6 @@ pub fn ensure_ok_code(dec: &Value, context: &str) -> Result<()> {
     Ok(())
 }
 
-/// Return trimmed non-empty `slot` (without trailing `/`), or `fallback` when empty.
 pub fn domain_or<'a>(slot: &'a str, fallback: &'a str) -> &'a str {
     let trimmed = slot.trim().trim_end_matches('/');
     if trimmed.is_empty() {
@@ -200,8 +161,7 @@ pub fn domain_or<'a>(slot: &'a str, fallback: &'a str) -> &'a str {
     }
 }
 
-/// Select the active 1-1 message-send host, falling back to [`crate::endpoints::CHAT_SEND_FALLBACK`]
-/// when `s.domains.chat` points at a long-polling host or empty slot.
+/// Falls back to `CHAT_SEND_FALLBACK` when `domains.chat` holds a long-polling or legacy host.
 pub fn chat_send_host(s: &Session) -> &str {
     if s.domains.chat.contains("-msg-chat.")
         || s.domains.chat.contains("tt-chat2-wpa")
@@ -213,8 +173,6 @@ pub fn chat_send_host(s: &Session) -> &str {
     }
 }
 
-/// Flatten a WebSocket `cmd 601`/`602`/`603` or `lp_control` payload into individual control
-/// `content` items (`{"controls": [...]}` | `[{"controls": [...]}, ...]` | single control).
 pub fn iter_control_items(data_node: &Value) -> Vec<&Value> {
     let mut out = Vec::new();
     if let Some(arr) = data_node.get("controls").and_then(Value::as_array) {
@@ -237,7 +195,6 @@ pub fn iter_control_items(data_node: &Value) -> Vec<&Value> {
     out
 }
 
-/// Parse a control item's `"data"` field whether Zalo encoded it as JSON object or stringified JSON.
 pub fn parse_control_data(raw: Option<&Value>) -> Value {
     match raw {
         Some(Value::String(s)) => serde_json::from_str(s).unwrap_or(Value::Null),
@@ -246,7 +203,6 @@ pub fn parse_control_data(raw: Option<&Value>) -> Value {
     }
 }
 
-/// Fold Vietnamese diacritics to lowercase ASCII and collapse whitespace (`simpleStripVietnamese`).
 pub fn strip_vn_diacritics(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for raw in s.chars() {
@@ -276,8 +232,7 @@ pub fn strip_vn_diacritics(s: &str) -> String {
 
 static LAST_CLIENT_MESSAGE_ID: AtomicU64 = AtomicU64::new(0);
 
-/// Allocate a strictly monotonic millisecond `clientId` so two outbound messages created
-/// within the same OS clock tick never collide on optimistic UI reconciliation (`INV-4`).
+/// Allocates a strictly monotonic ms `clientId` so same-tick sends never collide (`INV-4`).
 pub fn next_client_message_id() -> u64 {
     let now = now_ms();
     let mut current = LAST_CLIENT_MESSAGE_ID.load(Ordering::Relaxed);
@@ -295,26 +250,6 @@ pub fn next_client_message_id() -> u64 {
     }
 }
 
-/// Standard Zalo upstream response envelope.
-///
-/// Zalo HTTP API endpoints consistently return JSON responses wrapped in this structure:
-///
-/// ```json
-/// {
-///   "error_code": 0,
-///   "error_message": "Successful",
-///   "data": { ... }
-/// }
-/// ```
-///
-/// Canonical error code taxonomy:
-/// - `0`: Success (contains typed payload in `data`).
-/// - `18012`: QR code scanned, pending user confirmation on mobile device.
-/// - `18022`: Invalid signature (`signkey` computation mismatch).
-/// - `18060`: Invalid encryption protocol (`ParamCipher v2` mismatch).
-/// - `600` / `-102`: Session expired (`zpw_sek` missing, invalid, or invalidated by another login).
-/// - `114`: Invalid parameter type / malformed nested JSON.
-/// - `429`: Rate limited (requires exponential backoff).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct ZaloWireEnvelope<T> {
@@ -324,17 +259,7 @@ pub struct ZaloWireEnvelope<T> {
     pub data: Option<T>,
 }
 
-/// Never-failing view of the `{ error_code, error_message }` envelope head.
-///
-/// # Wire Response Example
-/// ```json
-/// { "error_code": 18022, "error_message": "Invalid Signature" }
-/// ```
-///
-/// # Core Transformation
-/// Both fields stay [`Value`] so a single unexpected scalar type cannot fail the parse and
-/// silently turn an error response into a success. Used by the transport error gate and the
-/// pre-login flows before the payload is handed to a domain-specific wire struct.
+/// Never-failing view of `{ error_code, error_message }` before domain-specific parsing.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ErrorEnvelopeWireData {
@@ -343,17 +268,15 @@ pub struct ErrorEnvelopeWireData {
 }
 
 impl ErrorEnvelopeWireData {
-    /// Parse the envelope head from a raw response `Value`; never fails.
     pub fn parse(resp: &Value) -> Self {
         serde_json::from_value(resp.clone()).unwrap_or_default()
     }
 
-    /// Numeric error code, or `None` when the field is absent or non-numeric.
     pub fn code_opt(&self) -> Option<i64> {
         self.error_code.as_ref().and_then(Value::as_i64)
     }
 
-    /// Numeric error code; missing or non-numeric values mean success (`0`).
+    /// Missing or non-numeric values mean success (`0`).
     pub fn code(&self) -> i64 {
         self.error_code
             .as_ref()
@@ -361,7 +284,6 @@ impl ErrorEnvelopeWireData {
             .unwrap_or(0)
     }
 
-    /// Error message rendered as text; non-string forms yield an empty string.
     pub fn message(&self) -> &str {
         self.error_message
             .as_ref()
@@ -370,29 +292,6 @@ impl ErrorEnvelopeWireData {
     }
 }
 
-/// Typed outcome for outbound message sends (`send_message`, `send_quote`, `send_link`, `send_sticker`, `forward`).
-///
-/// # Wire Response Examples
-///
-/// Success response:
-/// ```json
-/// {
-///   "error_code": 0,
-///   "error_message": "Successful",
-///   "data": {
-///     "msgId": "1731215400000_123456789"
-///   }
-/// }
-/// ```
-///
-/// Failure response:
-/// ```json
-/// {
-///   "error_code": 18022,
-///   "error_message": "Invalid Signature",
-///   "data": null
-/// }
-/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SendMessageReceipt {
     pub msg_id: String,
@@ -432,25 +331,6 @@ impl SendMessageReceipt {
     }
 }
 
-/// Typed outcome for mutation/control endpoints without a message-ID payload (`react_message`, `delete_for_me`, `recall_message`, `pin_thread`, etc.).
-///
-/// # Wire Response Examples
-///
-/// Success:
-/// ```json
-/// {
-///   "error_code": 0,
-///   "error_message": "Successful"
-/// }
-/// ```
-///
-/// Failure:
-/// ```json
-/// {
-///   "error_code": 600,
-///   "error_message": "Session expired"
-/// }
-/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ActionAck {
     pub error_code: Option<i64>,

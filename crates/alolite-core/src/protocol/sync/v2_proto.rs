@@ -1,9 +1,6 @@
-//! Sync V2 Ed25519/Curve25519 keys and `proto.Sync2` Protobuf chunk wire parser (`re-notes/specs/sync-and-e2ee.md` §3).
-
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-/// Ephemeral Sync V2 keypair metadata (`ik` + `ek`).
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct SyncV2Keys {
     pub ik_pub: String,
@@ -12,8 +9,7 @@ pub struct SyncV2Keys {
     pub ek_priv: String,
 }
 
-/// Generate a 33-byte (`0x05` DJB curve prefix + 32-byte key) Base64 public key
-/// matching `zprotoEd25519GenerateKeyPair` in `libzproto_wasm_bg.wasm` for Sync V2 (`cmd 590`).
+/// Generates a 33-byte (`0x05` DJB curve prefix + 32-byte clamped key) Base64 public key for Sync V2.
 pub fn generate_sync_v2_ed25519_public_key(domain_tag: u8) -> String {
     use base64::Engine;
     use sha2::{Digest, Sha256};
@@ -31,10 +27,6 @@ pub fn generate_sync_v2_ed25519_public_key(domain_tag: u8) -> String {
     base64::engine::general_purpose::STANDARD.encode(raw)
 }
 
-/// Generate a fresh [`SyncV2Keys`] set for Sync V2 negotiation.
-///
-/// # Errors
-/// Infallible in practice; returns `Result` for symmetry with caller key setup.
 pub fn generate_sync_v2_keys() -> Result<SyncV2Keys> {
     let ik_pub = generate_sync_v2_ed25519_public_key(0xA1);
     let ek_pub = generate_sync_v2_ed25519_public_key(0xB2);
@@ -48,7 +40,6 @@ pub fn generate_sync_v2_keys() -> Result<SyncV2Keys> {
     })
 }
 
-/// Decoded `proto.Sync2.Message` record.
 #[derive(Debug, Default)]
 pub struct ParsedProtoMsg {
     pub sender_id: String,
@@ -60,7 +51,6 @@ pub struct ParsedProtoMsg {
     pub content: String,
 }
 
-/// Decoded `proto.Sync2.Partition` record inside a `SyncChunk`.
 #[derive(Debug, Default)]
 pub struct ParsedProtoPartition {
     pub id: String,
@@ -174,7 +164,6 @@ fn parse_partition(buf: &[u8]) -> Option<ParsedProtoPartition> {
     Some(part)
 }
 
-/// Decode an uncompressed `proto.Sync2.SyncChunk` protobuf buffer into partitions.
 pub fn parse_sync_chunk(buf: &[u8]) -> Option<Vec<ParsedProtoPartition>> {
     let mut parts = Vec::new();
     let mut offset = 0;

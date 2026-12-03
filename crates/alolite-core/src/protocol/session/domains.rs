@@ -1,49 +1,30 @@
-//! Service-domain routing table, verified-host healing, and multi-host failover candidates.
-//!
-//! Resolves ordered host candidates for every [`crate::protocol::registry::ApiDomain`] while
-//! preventing stale `*.zaloapp.com` login maps from overriding live-verified `*.chat.zalo.me` hosts.
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Domain routing table for a [`super::Session`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Domains {
-    /// `wpa.chat.zalo.me` — `reqqr`, password login.
     pub auth: String,
-    /// `wpa.chat.zalo.me` — `getServerInfo` / `getLoginInfo` once a session exists.
     pub wpa_chat: String,
-    /// `zpw_service_map_v3.chat[0]` — message send (`tt-chat*-wpa.*`).
     pub chat: String,
-    /// `zpw_service_map_v3.conversation[0]` — conversation control (pins, preload).
     pub conversation: String,
-    /// `zpw_chts_new[0]` — HTTP long-polling message receiver (`getChatFromPolling`).
     #[serde(default = "default_lp_chat")]
     pub lp_chat: String,
-    /// `zpw_ctrs_new[0]` — HTTP long-polling control receiver (`getControllFromPolling`).
     #[serde(default = "default_lp_control")]
     pub lp_control: String,
-    /// `zpw_service_map_v3.friend[0]` — `social/friend/getfriends`.
     pub friend: String,
-    /// `zpw_service_map_v3.conversation[0]` — `conv/*`, `hiddenconvers/*`.
     pub convers_api: String,
-    /// `zpw_service_map_v3.profile[0]` — `getprofiles`, `me-v2`.
     pub profile: String,
     pub group: String,
     pub file: String,
-    /// `zpw_service_map_v3.group_cloud_message[0]` — `/api/cm/getoldv2`, `/api/cm/getrecentv2`.
     #[serde(default = "default_cloud_msg")]
     pub cloud_msg: String,
-    /// `zpw_service_map_v3.voice_call[0]` — `/api/voicecall/*` signaling endpoints.
     #[serde(default = "default_voice_call")]
     pub voice_call: String,
-    /// `zpw_service_map_v3.sticker[0]` — `/api/message/sticker/*` catalog & search endpoints.
     #[serde(default = "default_sticker")]
     pub sticker: String,
-    /// `zpw_ws[...]` — control websocket endpoints (`wss://wsN-msg.chat.zalo.me`).
     #[serde(default = "default_ws")]
     pub ws: Vec<String>,
     /// Candidate hosts returned by `zpw_service_map_v3` for each endpoint (#27).
@@ -52,12 +33,9 @@ pub struct Domains {
     /// Candidate hosts read from `session.json` before `heal_from_verified` replaced primary slots (#27).
     #[serde(skip)]
     pub saved_candidates: BTreeMap<String, String>,
-    /// Winning host per endpoint remembered in-memory for the current session (#27).
     #[serde(skip)]
     pub preferred_host: Arc<Mutex<BTreeMap<String, String>>>,
-    /// Unit-test guard that restricts [`Self::candidates`] to explicit test slots (`slot_for`,
-    /// `service_map_candidates`, `saved_candidates`, `preferred_host`) so loopback failover tests
-    /// never touch live Zalo hosts.
+    // Restricts `candidates()` to explicit test slots so loopback tests never hit live hosts.
     #[cfg(test)]
     #[serde(skip)]
     pub(crate) skip_builtin_candidates: bool,
@@ -87,7 +65,6 @@ pub(super) fn default_sticker() -> String {
         .into()
 }
 
-/// \[O\] `re-notes/specs/realtime-and-polling.md` §1: `zpw_ws` = `wss://ws{1..8}-msg.chat.zalo.me`.
 pub(super) fn default_ws() -> Vec<String> {
     crate::endpoints::default_ws_endpoints()
 }
@@ -129,12 +106,10 @@ impl Default for Domains {
     }
 }
 
-/// First entry of a `zpw_service_map_v3` value, which can be either an array or a string.
 pub(super) fn first_url(v: &Value) -> Option<String> {
     all_urls(v).into_iter().next()
 }
 
-/// All normalized URLs in a `zpw_service_map_v3` entry (array or string).
 fn all_urls(v: &Value) -> Vec<String> {
     if let Some(arr) = v.as_array() {
         arr.iter()
@@ -162,8 +137,7 @@ fn push_unique_host(out: &mut Vec<String>, candidate: &str) {
 }
 
 impl Domains {
-    /// Restore every endpoint that has a **verified** entry in [`crate::endpoints::SERVICE_MAP_V3`],
-    /// overriding whatever a previous run persisted while keeping the previous host in `saved_candidates` (#27).
+    /// Restores verified [`crate::endpoints::SERVICE_MAP_V3`] primaries while preserving prior hosts in `saved_candidates`.
     pub fn heal_from_verified(&mut self) {
         use crate::endpoints::service;
 
@@ -200,8 +174,7 @@ impl Domains {
         }
     }
 
-    /// Apply `zpw_service_map_v3` **without** overriding verified primary slots,
-    /// while recording all server-returned hosts in `service_map_candidates` (#27).
+    /// Records server hosts in `service_map_candidates` without overriding verified primary slots.
     pub fn apply_service_map(&mut self, map: &Value) {
         if let Some(obj) = map.as_object() {
             for (k, val) in obj {
@@ -241,7 +214,6 @@ impl Domains {
         }
     }
 
-    /// Primary slot value for a named endpoint key.
     fn slot_for(&self, endpoint: &str) -> &str {
         match endpoint {
             "chat" => &self.chat,
@@ -259,7 +231,6 @@ impl Domains {
         }
     }
 
-    /// Ordered candidate hosts for `endpoint` (#27).
     pub fn candidates(&self, endpoint: &str) -> Vec<String> {
         let canonical = if endpoint == "convers_api" {
             "conversation"
@@ -314,7 +285,6 @@ impl Domains {
         list
     }
 
-    /// Remember the winning host for `endpoint` for the remainder of the session (#27).
     pub fn remember_winner(&self, endpoint: &str, host: &str) {
         let canonical = if endpoint == "convers_api" {
             "conversation"
@@ -371,16 +341,18 @@ mod tests {
 
     #[test]
     fn heal_restores_every_verified_domain() {
-        let mut domains = Domains::default();
-        domains.chat = "https://p4-msg-chat.zaloapp.com".into();
-        domains.conversation = "https://p4-ctl-chat.zaloapp.com".into();
-        domains.convers_api = "https://tt-convers-wpa.zaloapp.com/".into();
-        domains.friend = "https://tt-friend-wpa.zaloapp.com".into();
-        domains.profile = "https://tt-profile-wpa.zaloapp.com".into();
-        domains.group = String::new();
-        domains.file = "https://wrong.example/".into();
-        domains.voice_call = String::new();
-        domains.sticker = String::new();
+        let mut domains = Domains {
+            chat: "https://p4-msg-chat.zaloapp.com".into(),
+            conversation: "https://p4-ctl-chat.zaloapp.com".into(),
+            convers_api: "https://tt-convers-wpa.zaloapp.com/".into(),
+            friend: "https://tt-friend-wpa.zaloapp.com".into(),
+            profile: "https://tt-profile-wpa.zaloapp.com".into(),
+            group: String::new(),
+            file: "https://wrong.example/".into(),
+            voice_call: String::new(),
+            sticker: String::new(),
+            ..Default::default()
+        };
 
         domains.heal_from_verified();
 
@@ -405,11 +377,13 @@ mod tests {
 
     #[test]
     fn heal_leaves_server_owned_endpoints_untouched() {
-        let mut domains = Domains::default();
-        domains.lp_chat = "https://p9-msg-chat.zaloapp.com".into();
-        domains.lp_control = "https://p9-ctl-chat.zaloapp.com".into();
-        domains.cloud_msg = "https://tt-group-cm.example.test".into();
-        domains.ws = vec!["wss://ws99-msg.chat.zalo.me".into()];
+        let mut domains = Domains {
+            lp_chat: "https://p9-msg-chat.zaloapp.com".into(),
+            lp_control: "https://p9-ctl-chat.zaloapp.com".into(),
+            cloud_msg: "https://tt-group-cm.example.test".into(),
+            ws: vec!["wss://ws99-msg.chat.zalo.me".into()],
+            ..Default::default()
+        };
 
         domains.heal_from_verified();
 
@@ -421,8 +395,10 @@ mod tests {
 
     #[test]
     fn candidates_preserve_priority_order_verified_then_service_map_then_saved() {
-        let mut domains = Domains::default();
-        domains.chat = "https://legacy-saved-chat.zaloapp.com/".into();
+        let mut domains = Domains {
+            chat: "https://legacy-saved-chat.zaloapp.com/".into(),
+            ..Default::default()
+        };
         domains.heal_from_verified();
         domains.apply_service_map(&serde_json::json!({
             "chat": [

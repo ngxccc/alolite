@@ -1,9 +1,3 @@
-//! Bounded release downloads and transactional installation, independent of GUI and processes.
-//!
-//! Submodules isolate release discovery and GitHub API parsing ([`discovery`]),
-//! bounded downloads and size/hash limits ([`download`]), transactional installation ([`install`]),
-//! and platform-specific notification and launch integration ([`platform`]).
-
 pub mod discovery;
 pub mod download;
 pub mod install;

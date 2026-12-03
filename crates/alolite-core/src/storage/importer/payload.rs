@@ -1,6 +1,5 @@
 use crate::protocol::wire::{opt_text, val_u64, WireData};
 
-/// Decrypt message payload string using the 32-character XOR key.
 pub fn decode_zalo_cipher_payload(raw: &str, key: &str) -> String {
     if raw.is_empty() || key.is_empty() {
         return raw.to_string();
@@ -62,26 +61,8 @@ pub(super) fn decode_zalo_cipher_payload_with_meta(
     extract_zalo_message_text_and_meta(&xored, mtype)
 }
 
-/// Convert Zalo `.jxl` URLs (`/jxl/` ... `.jxl?jxlstatus=1`) to standard JPEG URLs (`/jpg/` ... `.jpg`)
-/// matching `QWlH.toJPGUrl` in `compact-app-pc.js:8396800`.
 pub use crate::protocol::messaging::attachments::jxl_to_jpg_url;
 
-/// Decrypted archived-message payload of one imported Zalo `.db` row.
-///
-/// # Wire Response Example
-/// ```json
-/// {
-///   "title": "Zalo",
-///   "description": "Ứng dụng nhắn tin",
-///   "href": "https://zalo.me",
-///   "thumb": "https://thumb.example/1"
-/// }
-/// ```
-///
-/// # Core Transformation
-/// Produces the message text plus the `link_*` / sticker metadata map; each branch screens on the
-/// archived `mtype` (`2` photo, `4` sticker) as well as the object shape. The same shape appears
-/// both as a bare object and as an element of an array payload, so accessors are shared.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct ImportedContentWireData {
@@ -116,32 +97,26 @@ pub struct ImportedContentWireData {
 }
 
 impl ImportedContentWireData {
-    /// Playback title (`title`), empty when absent.
     pub fn title(&self) -> &str {
         opt_text(self.title.as_ref())
     }
 
-    /// Playback description (`description`), empty when absent.
     pub fn description(&self) -> &str {
         opt_text(self.description.as_ref())
     }
 
-    /// Link URL (`href`), empty when absent.
     pub fn href(&self) -> &str {
         opt_text(self.href.as_ref())
     }
 
-    /// Thumbnail URL (`thumb`), empty when absent.
     pub fn thumb(&self) -> &str {
         opt_text(self.thumb.as_ref())
     }
 
-    /// Card action token (`action`), empty when absent.
     pub fn action(&self) -> &str {
         opt_text(self.action.as_ref())
     }
 
-    /// Description falling back to `desc`.
     pub fn description_or_desc(&self) -> &str {
         match self.description() {
             "" => opt_text(self.desc.as_ref()),
@@ -149,7 +124,7 @@ impl ImportedContentWireData {
         }
     }
 
-    /// Title for the link/file bubble, rejecting Zalo's `sendBubbleMessage` placeholder.
+    /// Rejects Zalo's `sendBubbleMessage` placeholder.
     pub fn bubble_title(&self) -> &str {
         let t = self.title();
         if t.is_empty() || t == "sendBubbleMessage" {
@@ -159,7 +134,7 @@ impl ImportedContentWireData {
         }
     }
 
-    /// Description for the link/file bubble, rejecting the `Cuộc gọi` placeholder.
+    /// Rejects the `Cuộc gọi` placeholder.
     pub fn bubble_desc(&self) -> &str {
         let d = self.description_or_desc();
         if d.is_empty() || d == "Cuộc gọi" {
@@ -169,27 +144,23 @@ impl ImportedContentWireData {
         }
     }
 
-    /// Sticker id (`id`).
     pub fn sticker_id(&self) -> Option<u64> {
         val_u64(self.id.as_ref())
     }
 
-    /// Sticker category id (`catId`), defaulting to `0`.
     pub fn sticker_cate_id(&self) -> u64 {
         val_u64(self.cat_id.as_ref()).unwrap_or(0)
     }
 
-    /// Sticker type, defaulting to `7` (static PNG).
+    /// Defaults to `7` (static PNG).
     pub fn sticker_type(&self) -> u64 {
         val_u64(self.sticker_type.as_ref()).unwrap_or(7)
     }
 
-    /// Whether the object carries a `catId` key at all.
     pub fn has_cat_id(&self) -> bool {
         self.cat_id.is_some()
     }
 
-    /// Photo URL (`oriUrl` > `normalUrl`), empty when absent.
     pub fn photo_url(&self) -> &str {
         match opt_text(self.ori_url.as_ref()) {
             "" => opt_text(self.normal_url.as_ref()),
@@ -197,7 +168,6 @@ impl ImportedContentWireData {
         }
     }
 
-    /// Photo thumbnail URL (`thumbUrl` > `oriUrl`), empty when absent.
     pub fn photo_thumb_url(&self) -> &str {
         match opt_text(self.thumb_url.as_ref()) {
             "" => opt_text(self.ori_url.as_ref()),
@@ -205,12 +175,10 @@ impl ImportedContentWireData {
         }
     }
 
-    /// Whether the object carries `oriUrl` or `thumbUrl`.
     pub fn has_photo_keys(&self) -> bool {
         self.ori_url.is_some() || self.thumb_url.is_some()
     }
 
-    /// Whether the object carries both `params` and `childnumber` (system notice bubble).
     pub fn is_system_notice(&self) -> bool {
         self.params.is_some() && self.child_number.is_some()
     }

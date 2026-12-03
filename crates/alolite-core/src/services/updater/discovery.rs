@@ -1,35 +1,9 @@
-//! GitHub Releases API discovery, semantic version parsing, and asset selection.
-
 use std::time::Duration;
 
 use crate::protocol::wire::{opt_str, WireData};
 use serde::{Deserialize, Serialize};
 
-/// GitHub Releases API object (`/repos/{owner}/{repo}/releases/latest`) or a `latest.json` manifest.
-///
-/// # Wire Response Example
-/// ```json
-/// {
-///   "tag_name": "v0.4.2",
-///   "name": "alolite v0.4.2",
-///   "body": "Ghi chú phát hành",
-///   "html_url": "https://github.com/ngxccc/alolite/releases/tag/v0.4.2",
-///   "published_at": "2026-11-10T03:32:08Z",
-///   "assets": [
-///     {
-///       "name": "alolite-0.4.2-x86_64.AppImage",
-///       "browser_download_url": "https://github.com/ngxc/…/alolite-0.4.2-x86_64.AppImage",
-///       "size": 18432000,
-///       "digest": "sha256:<redacted>"
-///     }
-///   ],
-///   "draft": false
-/// }
-/// ```
-///
-/// # Core Transformation
-/// Feeds [`GitHubReleaseMetadata`]: `tag_name` > `version`, `body` > `notes`, `html_url` >
-/// `release_url`; a manifest may instead carry a single `sha256` with no `assets`.
+/// Accepts `/releases/latest` or `latest.json` (`tag_name` > `version`, `body` > `notes`, `html_url` > `release_url`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GitHubReleaseWireData {
@@ -58,17 +32,14 @@ pub struct GitHubReleaseWireData {
 }
 
 impl GitHubReleaseWireData {
-    /// Release tag (`tag_name` > `version`).
     pub fn tag(&self) -> Option<&str> {
         opt_str(self.tag_name.as_ref()).or_else(|| opt_str(self.version.as_ref()))
     }
 
-    /// Release title (`name`), when non-empty after trimming.
     pub fn title(&self) -> Option<&str> {
         opt_str(self.name.as_ref()).filter(|s| !s.trim().is_empty())
     }
 
-    /// Release notes (`body` > `notes`), trimmed.
     pub fn notes(&self) -> &str {
         opt_str(self.body.as_ref())
             .or_else(|| opt_str(self.notes.as_ref()))
@@ -76,14 +47,12 @@ impl GitHubReleaseWireData {
             .trim()
     }
 
-    /// Human URL (`html_url` > `release_url`), when non-empty.
     pub fn html_url(&self) -> Option<&str> {
         opt_str(self.html_url.as_ref())
             .or_else(|| opt_str(self.release_url.as_ref()))
             .filter(|s| !s.is_empty())
     }
 
-    /// Date part of `published_at`.
     pub fn published_date(&self) -> &str {
         opt_str(self.published_at.as_ref())
             .unwrap_or("")
@@ -92,7 +61,6 @@ impl GitHubReleaseWireData {
             .unwrap_or("")
     }
 
-    /// Whether the release is a draft.
     pub fn is_draft(&self) -> bool {
         self.draft
             .as_ref()
@@ -100,17 +68,15 @@ impl GitHubReleaseWireData {
             .unwrap_or(false)
     }
 
-    /// Release assets.
     pub fn assets(&self) -> &[serde_json::Value] {
         self.assets.as_deref().unwrap_or_default()
     }
 
-    /// Whether the payload carried an `assets` key at all (even an empty array).
+    /// Distinguishes an absent `assets` key (legacy `latest.json`) from an empty array.
     pub fn has_assets_key(&self) -> bool {
         self.assets.is_some()
     }
 
-    /// Manifest-level `sha256`, validated as 64 hex digits and lower-cased.
     pub fn manifest_sha256(&self) -> Option<String> {
         opt_str(self.sha256.as_ref())
             .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -118,22 +84,6 @@ impl GitHubReleaseWireData {
     }
 }
 
-/// One asset of a GitHub release.
-///
-/// # Wire Response Example
-/// ```json
-/// {
-///   "name": "alolite-0.4.2-x86_64.AppImage",
-///   "browser_download_url": "https://github.com/ngxc/…/alolite-0.4.2-x86_64.AppImage",
-///   "size": 18432000,
-///   "digest": "sha256:<redacted>",
-///   "sha256": "<redacted>"
-/// }
-/// ```
-///
-/// # Core Transformation
-/// Yields the best-scoring platform asset plus its checksum; `sha256` (manifest form) wins over
-/// the API's `digest: "sha256:…"` form.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GitHubAssetWireData {
@@ -150,7 +100,6 @@ pub struct GitHubAssetWireData {
 }
 
 impl GitHubAssetWireData {
-    /// Asset file name (empty when absent).
     pub fn name(&self) -> &str {
         self.name
             .as_ref()
@@ -158,7 +107,6 @@ impl GitHubAssetWireData {
             .unwrap_or("")
     }
 
-    /// Download URL (empty when absent).
     pub fn download_url(&self) -> &str {
         self.browser_download_url
             .as_ref()
@@ -166,7 +114,6 @@ impl GitHubAssetWireData {
             .unwrap_or("")
     }
 
-    /// Asset size in bytes.
     pub fn size(&self) -> u64 {
         self.size
             .as_ref()
@@ -174,7 +121,7 @@ impl GitHubAssetWireData {
             .unwrap_or(0)
     }
 
-    /// Checksum (`sha256` > `digest` without its `sha256:` prefix), validated as 64 hex digits.
+    /// Prefers `sha256` over `digest: "sha256:..."`.
     pub fn sha256(&self) -> Option<String> {
         self.sha256
             .as_ref()
@@ -190,8 +137,6 @@ impl GitHubAssetWireData {
     }
 }
 
-/// Metadata parsed from GitHub Releases REST API (`/repos/{owner}/{repo}/releases/latest`)
-/// or the static `latest.json` release manifest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitHubReleaseMetadata {
     pub current_version: String,
@@ -208,7 +153,6 @@ pub struct GitHubReleaseMetadata {
     pub sha256sums_url: Option<String>,
 }
 
-/// UI-agnostic update metadata returned by [`fetch_github_latest_release`].
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct UpdateCheckResult {
     pub current_version: String,
@@ -226,7 +170,6 @@ pub struct UpdateCheckResult {
 
 pub(crate) const GITHUB_REPO: &str = "ngxccc/alolite";
 
-/// Compare semantic versions (`"v0.0.4"` > `"0.0.3"`).
 pub fn is_newer_semver(remote: &str, current: &str) -> bool {
     let parse = |s: &str| -> (u64, u64, u64, bool) {
         let trimmed = s.trim().trim_start_matches(['v', 'V']);
@@ -245,8 +188,7 @@ pub fn is_newer_semver(remote: &str, current: &str) -> bool {
     parse(remote) > parse(current)
 }
 
-/// Score a release asset filename for a target `(os, arch)` pair.
-/// Returns `<= 0` when the asset is incompatible with the platform.
+/// Returns `<= 0` when the asset is incompatible with the target platform.
 pub fn select_platform_asset_score(name: &str, target_os: &str, target_arch: &str) -> i32 {
     let n_low = name.to_ascii_lowercase();
     if n_low.is_empty()
@@ -304,7 +246,6 @@ pub fn select_platform_asset_score(name: &str, target_os: &str, target_arch: &st
     }
 }
 
-/// Extract a 64-character lowercase SHA-256 hex digest from `SHA256SUMS.txt` content for `asset_name`.
 pub fn parse_sha256sums_for_asset(sha256sums_text: &str, asset_name: &str) -> Option<String> {
     for line in sha256sums_text.lines() {
         let mut parts = line.split_whitespace();
@@ -321,8 +262,6 @@ pub fn parse_sha256sums_for_asset(sha256sums_text: &str, asset_name: &str) -> Op
     None
 }
 
-/// Parse either a GitHub Releases API JSON object (`/releases/latest`) or a `latest.json`
-/// manifest object into [`GitHubReleaseMetadata`].
 pub fn parse_github_release_value(
     rel: &serde_json::Value,
     current_ver: &str,
@@ -411,7 +350,6 @@ pub fn parse_github_release_value(
     }
 }
 
-/// Query GitHub Releases (falling back to `latest.json`) for the newest release matching this platform.
 pub async fn fetch_github_latest_release() -> Result<UpdateCheckResult, String> {
     let current_ver = env!("CARGO_PKG_VERSION").to_string();
     let client = reqwest::Client::builder()

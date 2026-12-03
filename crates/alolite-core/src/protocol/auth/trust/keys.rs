@@ -1,10 +1,3 @@
-//! Curve25519 identity keys and the signature scheme used by trusted devices.
-//!
-//! Public keys travel as 33 bytes: type byte `0x05` followed by the X25519
-//! u-coordinate. Signatures are 64 bytes (`R || s`) over the Edwards image of
-//! that key; the sign bit of the Edwards point is parked in the top bit of the
-//! last signature byte, so verification needs only the Montgomery key.
-
 use curve25519_dalek::constants::{ED25519_BASEPOINT_TABLE, X25519_BASEPOINT};
 use curve25519_dalek::montgomery::MontgomeryPoint;
 use curve25519_dalek::scalar::{clamp_integer, Scalar};
@@ -14,21 +7,16 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use super::error::{Result, TrustError};
 
-/// Type byte of a serialized Curve25519 public key.
 const KEY_TYPE_DJB: u8 = 0x05;
-/// Length of a serialized public key (type byte + 32).
 pub(super) const PUBLIC_KEY_LEN: usize = 33;
-/// Length of a private key.
 pub(super) const PRIVATE_KEY_LEN: usize = 32;
-/// Length of a signature.
 pub(super) const SIGNATURE_LEN: usize = 64;
 
-/// A validated public identity key.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct PublicKey([u8; 32]);
 
 impl PublicKey {
-    /// Parse a serialized key. Bytes after the 33rd are ignored.
+    // Trailing bytes after the 33rd are ignored.
     pub(super) fn parse(bytes: &[u8]) -> Result<Self> {
         let Some(&kind) = bytes.first() else {
             return Err(TrustError::no_key_type());
@@ -44,7 +32,6 @@ impl PublicKey {
         Ok(Self(raw))
     }
 
-    /// Canonical 33-byte serialization.
     pub(super) fn serialize(&self) -> [u8; PUBLIC_KEY_LEN] {
         let mut out = [0u8; PUBLIC_KEY_LEN];
         out[0] = KEY_TYPE_DJB;
@@ -52,10 +39,7 @@ impl PublicKey {
         out
     }
 
-    /// Verify `signature` over `message`.
-    ///
-    /// Returns `false` for any malformed signature instead of an error, which
-    /// matches how the reference treats it.
+    // XEdDSA verify: Edwards sign bit is parked in bit 7 of signature[63]; malformed signatures return false.
     pub(super) fn verify(&self, message: &[u8], signature: &[u8]) -> bool {
         let Ok(signature) = <&[u8; SIGNATURE_LEN]>::try_from(signature) else {
             return false;
@@ -91,19 +75,16 @@ impl PublicKey {
     }
 }
 
-/// A validated private identity key.
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub(super) struct PrivateKey([u8; 32]);
 
 impl PrivateKey {
-    /// Parse a 32-byte private key (no type byte).
     pub(super) fn parse(bytes: &[u8]) -> Result<Self> {
         let raw = <[u8; PRIVATE_KEY_LEN]>::try_from(bytes)
             .map_err(|_| TrustError::bad_key_length(bytes.len()))?;
         Ok(Self(raw))
     }
 
-    /// Generate a fresh clamped private key from the OS CSPRNG.
     pub(super) fn generate() -> Result<Self> {
         let mut raw = [0u8; 32];
         fill_random(&mut raw)?;
@@ -116,15 +97,10 @@ impl PrivateKey {
         self.0
     }
 
-    /// Public key matching this private key.
     pub(super) fn public_key(&self) -> PublicKey {
         PublicKey(X25519_BASEPOINT.mul_clamped(self.0).to_bytes())
     }
 
-    /// Sign `message` with a caller-supplied 64-byte nonce seed.
-    ///
-    /// The seed must be fresh randomness for real signatures; tests pass a
-    /// fixed value to get a reproducible output.
     pub(super) fn sign_with_nonce(
         &self,
         message: &[u8],
@@ -160,7 +136,6 @@ impl PrivateKey {
         out
     }
 
-    /// Sign `message` using fresh randomness.
     pub(super) fn sign(&self, message: &[u8]) -> Result<[u8; SIGNATURE_LEN]> {
         let mut seed = [0u8; 64];
         fill_random(&mut seed)?;
@@ -170,7 +145,6 @@ impl PrivateKey {
     }
 }
 
-/// Fill `buf` from the operating-system CSPRNG.
 pub(super) fn fill_random(buf: &mut [u8]) -> Result<()> {
     getrandom::fill(buf).map_err(|_| {
         TrustError::new(

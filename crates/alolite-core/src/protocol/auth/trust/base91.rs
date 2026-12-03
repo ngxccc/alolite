@@ -1,11 +1,6 @@
-//! basE91 text encoding used for the linking QR payload.
-//!
-//! Standard basE91 alphabet; 13 or 14 bits are consumed per character pair.
-
 const ALPHABET: &[u8; 91] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&()*+,./:;<=>?@[]^_`{|}~\"";
 
-/// Encode `data` as basE91 text.
 pub(super) fn encode(data: &[u8]) -> String {
     let mut out = String::with_capacity(data.len() * 14 / 11 + 2);
     let mut queue = 0u32;
@@ -82,7 +77,6 @@ mod tests {
 
     #[test]
     fn encodes_reference_vector() {
-        // Matches the standard basE91 alphabet used by base91-0.1.0 in the reference WASM.
         assert_eq!(encode(b"test"), "fPNKd");
         assert_eq!(decode("fPNKd").as_deref(), Some(&b"test"[..]));
     }

@@ -1,6 +1,3 @@
-//! Epoch-guarded persistence handle encapsulating `MessageStore::open`, `spawn_blocking` (`INV-3`),
-//! and `threads_cache.json` updates for `CoreEngine`.
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex as StdMutex};
@@ -30,12 +27,9 @@ struct StoreLocation {
     epoch: u64,
 }
 
-/// Error returned by epoch-guarded [`StoreHandle`] persistence operations.
 #[derive(Debug)]
 pub enum StoreError {
-    /// Active account or wipe epoch changed before the blocking SQLite task completed.
     StaleEpoch,
-    /// Underlying SQLite or `spawn_blocking` failure.
     Storage(anyhow::Error),
 }
 
@@ -63,11 +57,7 @@ impl From<anyhow::Error> for StoreError {
     }
 }
 
-/// Thread-safe handle to the active account's SQLite `Store` and `threads_cache.json`.
-///
-/// Every blocking SQLite operation executes on `tokio::task::spawn_blocking` (`INV-3`) and
-/// validates the `StoreHandle` epoch on write so account switches or local wipes cannot leak
-/// in-flight writes across accounts.
+/// Runs blocking SQLite work on `spawn_blocking` (`INV-3`) and rejects writes whose epoch went stale across account switches or wipes.
 #[derive(Clone)]
 pub struct StoreHandle {
     inner: Arc<StdMutex<StoreLocation>>,
@@ -142,7 +132,6 @@ impl StoreHandle {
             == Some(":memory:")
     }
 
-    /// Update the active account UIN and increment `epoch`, invalidating in-flight writes.
     pub fn switch_account(&self, new_uin: impl Into<String>) -> u64 {
         let mut g = self.inner.lock().expect("store location lock");
         g.active_uin = new_uin.into();
@@ -150,7 +139,6 @@ impl StoreHandle {
         g.epoch
     }
 
-    /// Increment `epoch` without changing `active_uin` (used during `wipe_local_data` / logout).
     pub fn bump_epoch(&self) -> u64 {
         let mut g = self.inner.lock().expect("store location lock");
         g.epoch = g.epoch.wrapping_add(1);
@@ -463,7 +451,10 @@ impl StoreHandle {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "forwards mobile backup identity maps to storage ingest"
+    )]
     pub async fn commit_mobile_backup_for(
         &self,
         uin: &str,

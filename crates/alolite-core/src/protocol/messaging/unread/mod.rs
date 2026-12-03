@@ -1,5 +1,3 @@
-//! Unread state follows server read cursors, never the size of a history batch.
-
 pub mod marks;
 pub mod mentions;
 pub mod mute;

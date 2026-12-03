@@ -1,4 +1,3 @@
-//! Reaction summaries and wire events, preserving counts and lossless message IDs.
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -270,15 +269,7 @@ fn add(
     }
 }
 
-/// Legacy reaction list entry (`reacts: [ { "rIcon": "/-heart", "count": 2 } ]`).
-///
-/// # Wire Response Example
-/// ```json
-/// { "rIcon": "/-heart", "count": 2 }
-/// ```
-///
-/// # Core Transformation
-/// The legacy shape encoded unique icons with an optional count, never exact multiplicity.
+/// Legacy reaction list entry; absent `count` means a single reaction.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LegacyReactionWireData {
@@ -289,26 +280,16 @@ pub struct LegacyReactionWireData {
 }
 
 impl LegacyReactionWireData {
-    /// Reaction icon (a `/‑strong`-style token or an emoji).
     pub fn icon(&self) -> Option<&str> {
         self.r_icon.as_ref().and_then(Value::as_str)
     }
 
-    /// Shipped count; absent means a single reaction.
     pub fn count(&self) -> (u64, bool) {
         self.count.as_ref().and_then(count).unwrap_or((1, false))
     }
 }
 
-/// Target message of a reaction (`content.rMsg` entry).
-///
-/// # Wire Response Example
-/// ```json
-/// { "gMsgID": "1731215399000_9", "cMsgID": "8888" }
-/// ```
-///
-/// # Core Transformation
-/// Both ids are kept because either may be the only one the local store can match.
+/// Both `gMsgID` and `cMsgID` are retained because either may be the only local match.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReactionTargetWireData {
@@ -319,26 +300,16 @@ pub struct ReactionTargetWireData {
 }
 
 impl ReactionTargetWireData {
-    /// Server-side message id (`gMsgID`).
     pub fn message_id(&self) -> String {
         id(self.global_msg_id.as_ref())
     }
 
-    /// Client-side message id (`cMsgID`).
     pub fn client_message_id(&self) -> String {
         id(self.client_msg_id.as_ref())
     }
 }
 
-/// Reaction content (`content`, or `content.params` when nested).
-///
-/// # Wire Response Example
-/// ```json
-/// { "rType": 5, "rMsg": [ { "gMsgID": "1731215399000_9" } ] }
-/// ```
-///
-/// # Core Transformation
-/// `rType == -1` is a clear; every other non-negative value is an add.
+/// Reaction content payload; `rType == -1` clears all reactions from the sender.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReactionContentWireData {
@@ -351,7 +322,6 @@ pub struct ReactionContentWireData {
 }
 
 impl ReactionContentWireData {
-    /// Reaction type; `None` when absent, non-numeric, or outside `i32`.
     pub fn r_type(&self) -> Option<i32> {
         self.r_type
             .as_ref()
@@ -359,34 +329,16 @@ impl ReactionContentWireData {
             .and_then(|n| i32::try_from(n).ok())
     }
 
-    /// Raw target entries.
     pub fn targets(&self) -> &[Value] {
         self.r_msg.as_deref().unwrap_or_default()
     }
 
-    /// Reaction icon; `None` when absent or non-string.
     pub fn r_icon(&self) -> Option<&str> {
         self.r_icon.as_ref().and_then(Value::as_str)
     }
 }
 
-/// Socket `chat.reaction` envelope, or one item of a reaction batch.
-///
-/// # Wire Response Example
-/// ```json
-/// {
-///   "uidFrom": "1234567890",
-///   "msgKey": "1234567890",
-///   "msgId": "1731215400000_1",
-///   "cliMsgId": "9999",
-///   "ts": 1731215400000,
-///   "content": { "rType": 3, "rMsg": [ { "gMsgID": "1731215399000_9" } ] }
-/// }
-/// ```
-///
-/// # Core Transformation
-/// Resolves the thread id (nested `content.params` selects `msgKey`, otherwise `idTo`),
-/// requires a sender and at least one target, and emits one [`ReactionEvent`] per target.
+/// Reaction event envelope; nested `content.params` selects `msgKey` for the thread id instead of `idTo`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReactionEventWireData {
@@ -415,12 +367,10 @@ pub struct ReactionEventWireData {
 }
 
 impl ReactionEventWireData {
-    /// Sender id (`uidFrom`), empty when absent.
     pub fn sender_id(&self) -> String {
         id(self.uid_from.as_ref())
     }
 
-    /// Event timestamp accepting a number or a numeric string.
     pub fn timestamp(&self) -> i64 {
         self.ts
             .as_ref()
@@ -428,7 +378,6 @@ impl ReactionEventWireData {
             .unwrap_or(0)
     }
 
-    /// Thread id: `msgKey` when `content` is nested under `params`, else `idTo`.
     pub fn thread_id(&self) -> String {
         if self.has_nested_params() {
             id(self.msg_key.as_ref())
@@ -437,7 +386,6 @@ impl ReactionEventWireData {
         }
     }
 
-    /// Whether `content.params` exists (the nested-envelope form).
     pub fn has_nested_params(&self) -> bool {
         self.content
             .as_ref()
@@ -445,7 +393,6 @@ impl ReactionEventWireData {
             .is_some()
     }
 
-    /// Reaction content, decoded from a JSON string when the wire sends one.
     pub fn reaction_content(&self) -> Option<ReactionContentWireData> {
         let outer = self.content.as_ref()?;
         let value = outer.get("params").unwrap_or(outer);
@@ -457,7 +404,6 @@ impl ReactionEventWireData {
     }
 }
 
-/// Parse shipped per-user/per-type counts, plus the application's legacy icon list.
 /// An absent/null payload is not an authoritative clear; callers must preserve that distinction.
 pub fn parse_reactions(value: &Value) -> Vec<ReactionSummary> {
     let root = value.get("reacts").unwrap_or(value);
@@ -565,8 +511,6 @@ pub fn legacy_emojis(summaries: &[ReactionSummary]) -> Vec<String> {
         .collect()
 }
 
-/// Parse the shipped `chat.reaction` envelope or an array of those envelopes.
-/// Socket queue dispatch must identify the reaction channel before invoking this parser.
 pub fn parse_reaction_events(value: &Value) -> Vec<ReactionEvent> {
     if let Some(items) = value.as_array() {
         return items.iter().flat_map(parse_reaction_events).collect();
@@ -913,7 +857,6 @@ impl ReactionCoverage {
     }
 }
 
-/// Convert Zalo reaction icon code to visual emoji.
 pub fn icon_to_emoji(icon: &str) -> &str {
     match icon.trim() {
         "/-strong" => "👍",
@@ -935,7 +878,7 @@ pub fn icon_to_emoji(icon: &str) -> &str {
     }
 }
 
-/// Deterministic positive 32-bit hash identical to `simpleHash` in `zalo-reaction`.
+/// Deterministic positive 32-bit UTF-16 hash used for custom reaction `rType`.
 pub fn simple_hash(s: &str) -> i32 {
     let mut hash: i32 = 0;
     for c in s.encode_utf16() {
@@ -946,7 +889,6 @@ pub fn simple_hash(s: &str) -> i32 {
     (hash as i64).abs() as i32
 }
 
-/// Map a visual reaction emoji or Zalo reaction code to `(rIcon, rType)`.
 pub fn reaction_code_and_type(emoji_or_code: &str) -> (std::borrow::Cow<'static, str>, i32) {
     let trimmed = emoji_or_code.trim();
     if let Some(t) = type_for_icon(trimmed) {
@@ -991,10 +933,6 @@ fn resolve_target_msg_type(msg: &super::threads::ChatMessage) -> i64 {
     }
 }
 
-/// Send a message reaction (`sendReactionMessage`, cmd `12410` / `12411`).
-///
-/// # Errors
-/// Returns an error if unauthenticated, encryption fails, or the HTTP call fails.
 pub async fn send_reaction(
     s: &crate::protocol::session::Session,
     to_id: &str,

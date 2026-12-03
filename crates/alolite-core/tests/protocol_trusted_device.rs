@@ -1,8 +1,3 @@
-//! Known-answer and contract tests for the trusted-device protocol.
-//!
-//! Vectors were recorded against Zalo's reference WASM artifact
-//! (`trusted_device_protocol_bg.*.wasm`) via the REA MCP harness.
-
 use alolite_core::protocol::auth::trust::*;
 
 fn hex(s: &str) -> Vec<u8> {

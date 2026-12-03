@@ -1,5 +1,3 @@
-//! Group listing, `getmg-v2` profiles, mini member profiles, history fetch, and display-name resolution.
-
 use std::collections::{BTreeMap, HashSet};
 
 use anyhow::Result;
@@ -15,8 +13,6 @@ use crate::protocol::wire::{
     obj, require_login, strip_group_prefix, strip_vn_diacritics, unwrap_data,
 };
 
-/// Coerce a raw JSON scalar to `String`, mirroring `wire::pick_str` for a single value:
-/// non-empty string first, then integer forms. Empty strings and non-scalars yield `None`.
 fn value_str(v: &Value) -> Option<String> {
     if let Some(s) = v.as_str() {
         if !s.is_empty() {
@@ -32,24 +28,6 @@ fn value_str(v: &Value) -> Option<String> {
     None
 }
 
-/// One per-group metadata object inside `gridInfoMap` of `GET /api/group/getmg-v2` (cmd `12028`).
-///
-/// # Wire Response Example
-/// ```json
-/// {
-///   "name": "Team AloLite",
-///   "fullAvt": "https://s120-ava-group.zadn.vn/group.jpg",
-///   "totalMember": 12,
-///   "creatorId": "1234567890",
-///   "adminIds": ["1234567890"],
-///   "memVerList": ["1234567890_0", "9876543210_0"]
-/// }
-/// ```
-///
-/// # Core Transformation
-/// Supplies `name`, `fullAvt`, and `totalMember` to [`Thread`] sidebar metadata, and feeds the
-/// member-id ordering used by `extract_all_group_member_ids` (creator, then admins, then the
-/// remaining `memVerList` entries).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GroupInfoWireData {
@@ -73,7 +51,6 @@ pub struct GroupInfoWireData {
 }
 
 impl GroupInfoWireData {
-    /// Group display name (`name` > `groupName` > `displayName`).
     pub fn display_name(&self) -> Option<String> {
         [&self.name, &self.group_name, &self.display_name_field]
             .into_iter()
@@ -81,7 +58,6 @@ impl GroupInfoWireData {
             .filter(|s| !s.is_empty())
     }
 
-    /// Group avatar URL (`fullAvt` > `avt` > `avatar`), ignoring upstream `/default` placeholders.
     pub fn avatar(&self) -> Option<String> {
         [&self.full_avt, &self.avt, &self.avatar]
             .into_iter()
@@ -89,7 +65,6 @@ impl GroupInfoWireData {
             .filter(|u| !u.ends_with("/default"))
     }
 
-    /// Server-reported total member count (`0` when absent).
     pub fn total_member(&self) -> usize {
         self.total_member
             .as_ref()
@@ -99,16 +74,6 @@ impl GroupInfoWireData {
     }
 }
 
-/// Minimal user profile returned by `POST /api/social/group/members` (cmd `12030`).
-///
-/// # Wire Response Example
-/// ```json
-/// { "zaloName": "Ngọc Trần", "avatar": "https://s120-ava-talk.zadn.vn/a.jpg" }
-/// ```
-///
-/// # Core Transformation
-/// Resolves placeholder thread names and avatars in [`resolve_thread_names`]. Field priority for
-/// the name mirrors the shipped client: `zaloName` > `displayName` > `name` > `display_name`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MiniProfileWireData {
@@ -129,7 +94,6 @@ pub struct MiniProfileWireData {
 }
 
 impl MiniProfileWireData {
-    /// Preferred display name across the shipped-client key priority.
     pub fn display_name(&self) -> Option<String> {
         [
             &self.zalo_name,
@@ -142,7 +106,6 @@ impl MiniProfileWireData {
         .filter(|s| !s.is_empty())
     }
 
-    /// Avatar URL, ignoring upstream `/default` placeholders.
     pub fn avatar(&self) -> Option<String> {
         [&self.avatar_url, &self.avt, &self.profile_avatar]
             .into_iter()
@@ -151,10 +114,6 @@ impl MiniProfileWireData {
     }
 }
 
-/// `GET /api/group/history` (cmd `11240`) — group message history.
-///
-/// # Errors
-/// Returns an error if unauthenticated or both primary and raw probes fail.
 pub async fn get_group_history(s: &Session, group_id: &str, count: u32) -> Result<Value> {
     require_login(s)?;
     let grid = strip_group_prefix(group_id);
@@ -176,10 +135,7 @@ pub async fn get_group_history(s: &Session, group_id: &str, count: u32) -> Resul
     }
 }
 
-/// Byte-exact replica of the shipped bundle's `getHistoryMessage(e, t)` (`grid` + `count` only).
-///
-/// # Errors
-/// Returns an error if unauthenticated or the HTTP request fails.
+/// Fallback probe sending only `grid` and `count` (omitting `imei`).
 pub async fn get_group_history_raw(s: &Session, grid: &str, count: u32) -> Result<Value> {
     require_login(s)?;
     let grid = strip_group_prefix(grid);
@@ -192,22 +148,6 @@ pub async fn get_group_history_raw(s: &Session, grid: &str, count: u32) -> Resul
     .await
 }
 
-/// Envelope of `POST /api/group/getmg-v2` (cmd `12028`).
-///
-/// # Wire Response Example
-/// ```json
-/// {
-///   "error_code": 0,
-///   "data": {
-///     "gridInfoMap": { "1234567890": { "name": "Team AloLite", "totalMember": 12 } },
-///     "removedsGroup": ["9876543210"]
-///   }
-/// }
-/// ```
-///
-/// # Core Transformation
-/// `gridInfoMap` entries become [`GroupInfoWireData`] via [`Self::typed_info_map`];
-/// `removedsGroup` becomes a set of group ids removed from the user's list.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GroupProfilesWireData {
@@ -218,7 +158,7 @@ pub struct GroupProfilesWireData {
 }
 
 impl GroupProfilesWireData {
-    /// Typed view of `gridInfoMap`; non-object entries degrade to `Default` instead of dropping.
+    /// Non-object entries degrade to `Default` instead of failing the batch.
     pub fn typed_info_map(&self) -> BTreeMap<String, GroupInfoWireData> {
         self.grid_info_map
             .iter()
@@ -238,7 +178,6 @@ impl GroupProfilesWireData {
             .collect()
     }
 
-    /// Removed group ids (`removedsGroup`), keeping string entries only.
     pub fn removed_ids(&self) -> HashSet<String> {
         self.removeds_group
             .iter()
@@ -248,10 +187,6 @@ impl GroupProfilesWireData {
     }
 }
 
-/// Fetch group metadata (`name`, `avt`, `totalMember`, `removedsGroup`) from `POST /api/group/getmg-v2`.
-///
-/// # Errors
-/// Returns an error if encryption or the HTTP call fails.
 pub async fn fetch_group_profiles(
     s: &Session,
     group_ids: &[String],
@@ -385,10 +320,6 @@ fn format_multi_group_avatar(
     Some(format!("multi:{tot};{}", slots.join(";")))
 }
 
-/// `GET /api/group/getlg/v4` (cmd `12027`) — list all groups user belongs to.
-///
-/// # Errors
-/// Returns an error if the HTTP request fails.
 pub async fn get_groups(s: &Session) -> Result<Vec<Thread>> {
     if s.login.is_none() {
         return Ok(Vec::new());
@@ -483,28 +414,7 @@ pub async fn get_groups(s: &Session) -> Result<Vec<Thread>> {
     Ok(groups)
 }
 
-/// `POST /api/social/group/members` (cmd `12030`) — fetch member display names and avatars.
-///
-/// # Wire Response Example
-/// ```json
-/// {
-///   "error_code": 0,
-///   "data": {
-///     "profiles": {
-///       "1234567890": { "zaloName": "Ngọc Trần", "avatar": "https://s120-ava-talk.zadn.vn/a.jpg" }
-///     }
-///   }
-/// }
-/// ```
-/// `data` may nest `{"data": {"data": {...}}}` or hold the profile map directly; both shapes are
-/// normalised with [`unwrap_data`].
-///
-/// # Core Transformation
-/// Returns a map of user id → [`MiniProfileWireData`] used to resolve placeholder thread names
-/// and avatars. Non-object entries degrade to `Default` instead of dropping the whole batch.
-///
-/// # Errors
-/// Returns an error if encryption or the HTTP request fails.
+/// Non-object entries degrade to `Default` instead of failing the batch.
 pub async fn get_mini_profiles(
     s: &Session,
     user_ids: &[String],
@@ -558,7 +468,6 @@ pub async fn get_mini_profiles(
         .collect())
 }
 
-/// Resolve real display names and avatars for 1-1 and group threads with placeholder names.
 pub async fn resolve_thread_names(s: &Session, threads: &mut [Thread]) {
     let unknown_ids: Vec<String> = threads
         .iter()

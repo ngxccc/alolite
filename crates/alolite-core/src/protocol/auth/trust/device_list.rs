@@ -1,5 +1,3 @@
-//! Trusted device list: signature verification, per-device trust and expiry.
-
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
@@ -9,188 +7,121 @@ use super::keys::{PublicKey, SIGNATURE_LEN};
 use super::wire::{CompanionDevice, DeviceList, LinkingMetadata};
 use super::Platform;
 
-/// How long a device list stays valid after the primary issued it (21 days).
 pub const DEVICE_LIST_TTL_MS: u64 = 21 * 24 * 60 * 60 * 1000;
 
-/// Domain tag of the primary's signature over the device list.
 const LIST_SIGNATURE_TAG: &[u8] = b"L3";
-/// Domain tag of a companion's signature over its own linking metadata.
 const DEVICE_SIGNATURE_TAG: &[u8] = b"D2";
 
-/// Lifecycle state of a companion as numbered by the reference client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceStatus {
-    /// Trusted only until its own expiration timestamp.
+    /// Trusted only until its own `expiration`.
     Stale = 0,
-    /// Trusted for as long as the device list itself is valid.
+    /// Trusted until the list's 21-day TTL expires.
     Active = 1,
-    /// Explicitly revoked (never appears on the wire).
+    /// Explicitly revoked; never appears on the wire.
     Deactivated = 2,
 }
 
-/// Why a device list was rejected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceListError {
-    /// The primary's signature over the list does not verify.
     InvalidDeviceListSignature = 1,
-    /// The list is older than [`DEVICE_LIST_TTL_MS`].
     DeviceListHasExpired = 2,
-    /// The list was issued by a different primary than expected.
     WrongPrimaryIdentityKey = 3,
-    /// The inspected companion's own signature does not verify.
     InvalidCompanionDeviceSignature = 4,
-    /// The inspected companion is stale and past its expiration.
     StaleCompanionDeviceHasExpired = 5,
-    /// The inspected companion is not in the list.
     CompanionDeviceDoesNotExist = 6,
 }
 
-/// Why a single companion identity was rejected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IdentityError {
-    /// The companion is not in the list.
     CompanionDeviceDoesNotExist = 1,
-    /// The companion is stale and past its expiration.
     StaleDeviceHasExpired = 2,
-    /// The companion's own signature does not verify.
     InvalidDeviceSignature = 3,
 }
 
-/// One companion entry of a device list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompanionDeviceInfo {
-    /// Companion slot number.
     pub companion_id: u32,
-    /// Link identifier.
     pub link_id: u64,
-    /// Companion's 33-byte public identity key.
     pub public_identity_key: Vec<u8>,
-    /// Companion platform.
     pub platform: Platform,
-    /// Companion status.
     pub status: DeviceStatus,
-    /// Expiration (ms); meaningful for [`DeviceStatus::Stale`].
     pub expiration: u64,
-    /// Primary's signature binding the companion to the account.
     pub account_signature: Vec<u8>,
-    /// Companion's own signature.
     pub device_signature: Vec<u8>,
 }
 
-/// Decoded device list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrustedDeviceList {
-    /// Account identifier of the primary.
     pub master_id: String,
-    /// Primary's 33-byte public identity key.
     pub primary_public_identity_key: Vec<u8>,
-    /// Trusted companions.
     pub data: Vec<CompanionDeviceInfo>,
-    /// Issue time (ms).
     pub timestamp: u64,
-    /// Raw signature bytes as received.
     pub signature: Vec<u8>,
 }
 
-/// Outcome of [`verify_device_list_from_bytes`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceListVerification {
     /// Decoded list, returned even when verification fails.
     pub device_list: TrustedDeviceList,
-    /// `true` when `error` is `None`.
     pub is_trusted: bool,
-    /// First failed check, if any.
     pub error: Option<DeviceListError>,
 }
 
-/// Outcome of [`verify_device_list_from_struct`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceStructVerification {
-    /// Protobuf serialization of the supplied struct (store this).
     pub device_list_bytes: Vec<u8>,
-    /// `true` when `error` is `None`.
     pub is_trusted: bool,
-    /// First failed check, if any.
     pub error: Option<DeviceListError>,
 }
 
-/// Outcome of [`verify_trusted_identity`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IdentityVerification {
-    /// Companion key, normalised to 33 bytes.
     pub companion_identity_key: Vec<u8>,
-    /// `true` when `error` is `None`.
     pub is_trusted: bool,
-    /// First failed check, if any.
     pub error: Option<IdentityError>,
 }
 
-/// Outcome of [`check_expiry_time`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedExpiration {
-    /// `true` once `now` reached the expiry (or the companion is unknown).
     pub is_expired: bool,
-    /// Milliseconds left; negative once past, `0` when unknown or out of range.
+    /// Milliseconds remaining; `0` when unknown or outside `i64` range.
     pub remaining_time: i64,
-    /// Status of the companion, `None` when it is not in the list.
     pub companion_device_status: Option<DeviceStatus>,
 }
 
-/// One companion in the JSON-shaped input accepted by
-/// [`verify_device_list_from_struct`] (field names match the reference client).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JsCompanionDevice {
-    /// Companion slot number.
     pub companion_id: u32,
-    /// Decimal `u64` link identifier (a string because JSON numbers are lossy).
+    /// Decimal `u64` string because JSON numbers lose precision.
     pub link_id: String,
-    /// Platform: `1` web, `2` desktop.
+    /// `1` = web, `2` = desktop (mapped to `0`/`1` on wire).
     pub platform: i32,
-    /// Status: `0` stale, `1` active.
+    /// `0` = stale, `1` = active.
     pub status: i32,
-    /// Expiration (ms).
     pub expiration: u64,
-    /// Standard padded base64 of the 33-byte public key.
     pub public_identity_key: String,
-    /// Base64 account signature.
     pub account_signature: String,
-    /// Base64 device signature.
     pub device_signature: String,
 }
 
-/// JSON-shaped device list accepted by [`verify_device_list_from_struct`].
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JsDeviceList {
-    /// Account identifier of the primary.
     pub master_id: String,
-    /// Standard padded base64 of the primary's 33-byte public key.
     pub primary_public_identity_key: String,
-    /// Issue time (ms).
     pub timestamp: u64,
-    /// Base64 list signature.
     pub signature: String,
-    /// Companions.
     pub data: Vec<JsCompanionDevice>,
 }
 
 impl JsDeviceList {
-    /// Parse the JSON form.
-    ///
-    /// # Errors
-    /// `InvalidInputDeviceListStruct` for any shape or type mismatch.
     pub fn from_json(json: &str) -> Result<Self> {
         serde_json::from_str(json).map_err(|_| TrustError::device_list_struct())
     }
 
-    /// Convert to the wire message.
-    ///
-    /// Error precedence mirrors the reference: primary key (decode, then parse),
-    /// signature, then per device `linkId`, platform/status range, public key
-    /// (decode, then parse), account signature, device signature, and finally,
-    /// as a second pass over all devices, the platform/status enum mapping. Devices are keyed by `companionId`:
-    /// a later entry replaces an earlier one and the output is sorted by id.
+    // Error precedence and 2nd-pass enum mapping mirror reference client; keyed by companionId (last wins, sorted).
     fn to_wire(&self) -> Result<DeviceList> {
         let decode = |field: &str, text: &str| {
             use base64::Engine;
@@ -291,7 +222,7 @@ impl ParsedList {
         self.devices.iter().find(|d| d.key == *key)
     }
 
-    /// Bytes the primary signed: `"L3" || master_id || identity || LE64(ts) || companions`.
+    // Signed bytes: "L3" || master_id || identity || LE64(ts) || companions.
     fn list_message(&self) -> Vec<u8> {
         let mut message = LIST_SIGNATURE_TAG.to_vec();
         message.extend_from_slice(self.wire.master_id.as_bytes());
@@ -424,18 +355,8 @@ fn evaluate_list(
     Ok(None)
 }
 
-/// Verify a serialized device list issued by the primary.
-///
-/// With `companion_ik`, additionally require that companion to be present with a
-/// valid own signature and not stale-expired.
-///
-/// # Errors
-/// Key and decoding failures. Verification failures are reported through
-/// [`DeviceListVerification::error`] instead, and the decoded list is still returned.
-///
-/// # Invariants
-/// Check order: wrong primary, list signature, companion lookup, companion
-/// signature, stale expiry of that companion, list age (`verify_at > timestamp + 21 days`).
+/// Verifies device list in strict order: primary key, list sig, companion, stale expiry, 21-day TTL.
+/// Verification failures are reported via `DeviceListVerification::error`; `Err` only on key/decode errors.
 pub fn verify_device_list_from_bytes(
     device_list: &[u8],
     primary_ik: &[u8],
@@ -453,11 +374,6 @@ pub fn verify_device_list_from_bytes(
     })
 }
 
-/// Serialize and verify a JSON-shaped device list received from the server.
-///
-/// # Errors
-/// Conversion errors (`ParseIntError`, `InvalidDataEncoding`, `InvalidDeviceType`,
-/// `InvalidDeviceStatus`) plus everything [`verify_device_list_from_bytes`] returns.
 pub fn verify_device_list_from_struct(
     device_list: &JsDeviceList,
     primary_ik: &[u8],
@@ -473,15 +389,7 @@ pub fn verify_device_list_from_struct(
     })
 }
 
-/// Check one companion against a stored device list without re-verifying the
-/// list signature.
-///
-/// # Errors
-/// Decoding and key failures.
-///
-/// # Invariants
-/// Check order: lookup, companion signature, stale expiry. The list age is not
-/// examined here; use [`check_expiry_time`] for that.
+/// Verifies a companion against a stored list (lookup, device sig, stale expiry) without re-checking list sig or 21-day TTL.
 pub fn verify_trusted_identity(
     device_list: &[u8],
     companion_ik: &[u8],
@@ -508,14 +416,7 @@ pub fn verify_trusted_identity(
     })
 }
 
-/// Compute how long a companion stays trusted.
-///
-/// Active companions expire with the list (`timestamp + 21 days`); stale ones at
-/// their own `expiration`. An unknown companion counts as already expired.
-///
-/// # Errors
-/// Key and decoding failures, and `TimeOverflow` when `timestamp + 21 days`
-/// exceeds `u64`.
+/// Active companions expire at `timestamp + 21 days`; stale ones at `expiration`; unknown counts as expired.
 pub fn check_expiry_time(
     device_list: &[u8],
     companion_ik: &[u8],

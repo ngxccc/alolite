@@ -1,7 +1,3 @@
-//! Multi-account management for AloLite.
-//!
-//! Stores isolated account sessions, thread caches, and history databases in `accounts/<uin>.*`.
-
 use std::path::PathBuf;
 
 use anyhow::Result;
@@ -9,22 +5,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::common::data_dir::{validate_account_id, AppPaths};
 
-/// `login` object of a persisted `session.json` (one per Zalo account).
-///
-/// # Wire Response Example
-/// ```json
-/// {
-///   "login": {
-///     "uin": "1234567890",
-///     "display_name": "Ngọc Trần",
-///     "avatar": "https://avatar.example/240"
-///   }
-/// }
-/// ```
-///
-/// # Core Transformation
-/// Feeds [`AccountProfile`]; an empty `uin` means the file is not a usable account session and is
-/// skipped by the caller.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct PersistedSessionWireData {
@@ -32,12 +12,6 @@ struct PersistedSessionWireData {
     login: Option<PersistedLoginWireData>,
 }
 
-/// `login` block of a persisted `session.json`.
-///
-/// # Wire Response Example
-/// ```json
-/// { "uin": "1234567890", "display_name": "Ngọc Trần", "avatar": "https://avatar.example/240" }
-/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct PersistedLoginWireData {
@@ -50,7 +24,6 @@ struct PersistedLoginWireData {
 }
 
 impl PersistedLoginWireData {
-    /// Account id (`uin`), empty when absent.
     fn uin(&self) -> &str {
         self.uin
             .as_ref()
@@ -58,7 +31,6 @@ impl PersistedLoginWireData {
             .unwrap_or_default()
     }
 
-    /// Display name, defaulting to the Vietnamese fallback label.
     fn display_name(&self) -> &str {
         self.display_name
             .as_ref()
@@ -66,7 +38,6 @@ impl PersistedLoginWireData {
             .unwrap_or("Người dùng Zalo")
     }
 
-    /// Avatar URL, when present.
     fn avatar(&self) -> Option<String> {
         self.avatar
             .as_ref()
@@ -84,12 +55,10 @@ pub struct AccountProfile {
     pub is_current: bool,
 }
 
-/// Return the per-account isolation directory (`<data_dir>/accounts/`).
 pub fn accounts_dir(paths: &AppPaths) -> PathBuf {
     paths.accounts_dir()
 }
 
-/// List all saved accounts in the `accounts/` directory under `paths`.
 pub fn list_saved_accounts(paths: &AppPaths, current_uin: &str) -> Vec<AccountProfile> {
     let dir = accounts_dir(paths);
     let mut out = Vec::new();
@@ -140,7 +109,6 @@ pub fn list_saved_accounts(paths: &AppPaths, current_uin: &str) -> Vec<AccountPr
     out
 }
 
-/// Save the current session and caches into `<data_dir>/accounts/<uin>.*`.
 pub fn save_current_account_snapshot(paths: &AppPaths, uin: &str) -> Result<()> {
     if uin.is_empty() {
         return Ok(());
@@ -163,9 +131,6 @@ pub fn save_current_account_snapshot(paths: &AppPaths, uin: &str) -> Result<()> 
     Ok(())
 }
 
-/// Switch to a target account:
-/// 1. Saves current account snapshot to `<data_dir>/accounts/<current_uin>.*`
-/// 2. Restores `<data_dir>/accounts/<target_uin>.*` into active session, thread cache, and DB paths
 pub fn switch_to_account(paths: &AppPaths, current_uin: &str, target_uin: &str) -> Result<()> {
     let target_uin = validate_account_id(target_uin)?;
     let target_session = paths.account_session_file(target_uin);
@@ -199,7 +164,6 @@ pub fn switch_to_account(paths: &AppPaths, current_uin: &str, target_uin: &str) 
     Ok(())
 }
 
-/// Delete a saved account from `<data_dir>/accounts/`.
 pub fn delete_saved_account(paths: &AppPaths, uin: &str) -> Result<()> {
     let uin = validate_account_id(uin)?;
     let _ = std::fs::remove_file(paths.account_session_file(uin));

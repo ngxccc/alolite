@@ -1,9 +1,3 @@
-//! Deep message synchronization pipeline behind [`SyncTransport`] and [`StoreHandle`].
-//!
-//! Consolidates long-poll draining, WebSocket push ingestion, login bootstrap, thread refresh,
-//! `UnreadState` observation, `known_threads` hydration, and atomic `INV-6` persistence so all
-//! sync paths are directly testable without live Zalo servers.
-
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -30,7 +24,6 @@ use crate::protocol::socket::WsEvent;
 use crate::protocol::sync::MobileSyncControlEvent;
 use crate::protocol::LastMsgsBatch;
 
-/// Transport seam for fetching poll batches, preview fallbacks, roster, cloud history, mute state, and thread names.
 pub(super) trait SyncTransport: Send + Sync {
     fn get_chat_from_polling(
         &self,
@@ -62,7 +55,6 @@ pub(super) trait SyncTransport: Send + Sync {
     ) -> impl Future<Output = anyhow::Result<MuteSnapshot>> + Send;
 }
 
-/// Production [`SyncTransport`] backed by a [`Session`] snapshot.
 pub(super) struct SessionSyncTransport<'a>(pub(super) &'a Session);
 
 impl SyncTransport for SessionSyncTransport<'_> {
@@ -110,7 +102,6 @@ impl SyncTransport for SessionSyncTransport<'_> {
     }
 }
 
-/// Outcome of a single [`MessageSyncPipeline::poll_tick`] execution.
 pub(super) enum PollTickOutcome {
     Paused,
     StaleEpoch,
@@ -126,7 +117,6 @@ pub(super) enum PollTickOutcome {
     },
 }
 
-/// Outcome of a single [`MessageSyncPipeline::ingest_ws_event`] execution.
 pub(super) struct WsIngestOutcome {
     pub(super) threads: Vec<Thread>,
     pub(super) mute_events: Vec<MuteControlEvent>,
@@ -134,7 +124,6 @@ pub(super) struct WsIngestOutcome {
     pub(super) stale_epoch: bool,
 }
 
-/// Outcome of [`MessageSyncPipeline::refresh_threads`] (used by bootstrap and manual/startup refresh).
 pub(super) struct RefreshOutcome {
     pub(super) threads: Vec<Thread>,
     pub(super) errors: Vec<String>,
@@ -234,7 +223,6 @@ fn hydrate_missing_unreads(threads: &mut [Thread], stored_unreads: &HashMap<Stri
     }
 }
 
-/// Inputs for a single [`MessageSyncPipeline::poll_tick`] execution.
 pub(super) struct SyncPollContext<'a> {
     pub(super) store: &'a StoreHandle,
     pub(super) poll_state: &'a Mutex<PollState>,
@@ -245,7 +233,6 @@ pub(super) struct SyncPollContext<'a> {
     pub(super) now_secs: u64,
 }
 
-/// Inputs for [`MessageSyncPipeline::refresh_threads`].
 pub(super) struct SyncRefreshContext<'a> {
     pub(super) store: &'a StoreHandle,
     pub(super) poll_state: &'a Mutex<PollState>,
@@ -256,12 +243,9 @@ pub(super) struct SyncRefreshContext<'a> {
     pub(super) reload_poll_state_always: bool,
 }
 
-/// Stateless coordinator executing message sync steps over [`SyncTransport`] and [`StoreHandle`].
 pub(super) struct MessageSyncPipeline;
 
 impl MessageSyncPipeline {
-    /// Execute one long-poll drain, `has_reset` recovery, `UnreadState` observation, and
-    /// atomic `INV-6` persistence tick.
     pub(super) async fn poll_tick<T: SyncTransport>(
         transport: &T,
         ctx: SyncPollContext<'_>,
@@ -374,9 +358,6 @@ impl MessageSyncPipeline {
         }
     }
 
-    /// Ingest a single WebSocket event through [`SyncTransport`] and [`StoreHandle`],
-    /// hydrating stored `UnreadState`, observing `INV-6` read points, resolving missing names,
-    /// persisting atomically with `WsQueueState`, and updating `known_threads`.
     pub(super) async fn ingest_ws_event<T: SyncTransport>(
         transport: &T,
         store: &StoreHandle,
@@ -470,8 +451,6 @@ impl MessageSyncPipeline {
         }
     }
 
-    /// Execute full roster + history preload + poll/preview/cloud/mute refresh or login bootstrap
-    /// behind [`SyncTransport`] and [`StoreHandle`], updating `poll_state` and `known_threads`.
     pub(super) async fn refresh_threads<T: SyncTransport>(
         transport: &T,
         ctx: SyncRefreshContext<'_>,
@@ -645,7 +624,7 @@ impl MessageSyncPipeline {
         }
     }
 
-    /// Filter to active/fresh threads and advance each thread's `Read point` (`INV-6`).
+    // Filters to active/fresh threads and advances each thread's Read point (INV-6).
     pub(super) fn observe_unreads(threads: &mut Vec<Thread>, uin: &str) {
         threads.retain(|t| !t.messages.is_empty() || t.unread.fresh);
         for t in threads.iter_mut() {

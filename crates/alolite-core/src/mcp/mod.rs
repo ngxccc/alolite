@@ -1,9 +1,3 @@
-//! Local HTTP REST API and Model Context Protocol (MCP) JSON-RPC 2.0 server.
-//!
-//! Enables third-party tools, automation scripts, and AI agents (Claude Desktop, Cursor, MCP clients)
-//! to query threads/messages, search local history, send messages, and configure auto-reply
-//! rules over `127.0.0.1` or `stdio`, sharing a single [`crate::core::CoreEngine`].
-
 mod actions;
 pub mod http;
 pub mod jsonrpc;

@@ -1,5 +1,3 @@
-//! Mobile synchronization HTTP/WS commands, `/api/znoise` ID translation, and control event parser.
-
 use std::collections::HashMap;
 
 use crate::protocol::wire::{
@@ -14,10 +12,6 @@ use super::SyncState;
 use crate::protocol::registry;
 use crate::protocol::session::Session;
 
-/// Request mobile message sync (`pullMobileMsg`, cmd `12000`, #68, #73).
-///
-/// # Errors
-/// Returns an error if the session is unauthenticated or the outbound request fails.
 pub async fn request_phone_sync(
     s: &Session,
     sync_state: &SyncState,
@@ -27,7 +21,6 @@ pub async fn request_phone_sync(
     request_phone_sync_with_temp_key(s, public_key, &temp_key).await
 }
 
-/// Build the plaintext JSON `params` payload for `pullMobileMsg` (`cmd 12000`).
 pub(crate) fn build_pull_mobile_msg_params(
     computer_name: &str,
     public_key: &str,
@@ -45,10 +38,6 @@ pub(crate) fn build_pull_mobile_msg_params(
     })
 }
 
-/// Request mobile message sync (`pullMobileMsg`, cmd `12000`) with an explicit `temp_key`.
-///
-/// # Errors
-/// Returns an error if the session is unauthenticated or the `GET` request fails.
 pub async fn request_phone_sync_with_temp_key(
     s: &Session,
     public_key: &str,
@@ -62,10 +51,6 @@ pub async fn request_phone_sync_with_temp_key(
     Ok(ActionAck::from_wire(&resp))
 }
 
-/// Request transfer-sync v2 from phone over WebSocket (`cmd 592` wake-up + `cmd 590` `SYNC_MESSAGE.REQUEST`).
-///
-/// # Errors
-/// Returns an error if the session is unauthenticated.
 pub async fn request_phone_sync_v2(
     s: &Session,
     sync_state: &SyncState,
@@ -88,7 +73,6 @@ pub async fn request_phone_sync_v2(
     Ok(ActionAck::ok())
 }
 
-/// Request Phase 2 of Sync v2: ask phone to transmit message chunks for `sync_id` at `ussidx`.
 pub fn request_sync_v2_message_chunks(
     s: &Session,
     sync_state: &SyncState,
@@ -143,10 +127,6 @@ fn build_sync_v2_request_payload(
     })
 }
 
-/// Cancel an active mobile message sync request (`cancelTransferMessage`, cmd `12700`, #68).
-///
-/// # Errors
-/// Returns an error if the session is unauthenticated or the request fails.
 pub async fn cancel_phone_sync(s: &Session, public_key: &str) -> Result<ActionAck> {
     require_login(s)?;
     let body = json!({
@@ -160,10 +140,6 @@ pub async fn cancel_phone_sync(s: &Session, public_key: &str) -> Result<ActionAc
     Ok(ActionAck::from_wire(&resp))
 }
 
-/// Notify Zalo server and mobile device that sync snapshot download completed (`cleanSync`, cmd `12003`).
-///
-/// # Errors
-/// Returns an error if the session is unauthenticated or the request fails.
 pub async fn clean_sync(s: &Session, public_key: &str) -> Result<ActionAck> {
     require_login(s)?;
     let body = json!({
@@ -176,14 +152,8 @@ pub async fn clean_sync(s: &Session, public_key: &str) -> Result<ActionAck> {
     Ok(ActionAck::from_wire(&resp))
 }
 
-/// Translate plain numeric friend/sender IDs (`fids`) and group IDs (`gids`) from Sync V1 SQLite
-/// snapshots into session-scoped noised IDs via `/api/znoise` (`commandId 12390`).
-///
-/// # Errors
-/// Returns an error if the session is unauthenticated.
-///
-/// # Invariants
-/// - INV-1: outbound `params` are encoded with `ParamCipher v2` via [`Session::api_post`].
+/// Translates plain numeric friend/group IDs into session-scoped noised IDs via `/api/znoise` (`12390`).
+/// Outbound `params` are `ParamCipher v2`-encoded (`INV-1`).
 pub async fn resolve_znoise_ids(
     s: &Session,
     fids: &[i64],
@@ -258,38 +228,31 @@ pub async fn resolve_znoise_ids(
     Ok((fid_map, gid_map))
 }
 
-/// Mobile sync control event received via WebSocket (`cmd 601`/`602`/`603`) or `lp_control`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MobileSyncControlEvent {
-    /// `act == "transfer_after_login"` — carries `temp_key` (and target `imei`) issued right after QR scan.
     TransferAfterLogin {
         temp_key: String,
         imei: Option<String>,
     },
-    /// `act == "transfer_error"` — mobile rejected the sync request (e.g. `Temp key is wrong!`).
     TransferError {
         error_code: i64,
         error_msg: String,
         can_retry: bool,
     },
-    /// `act == "transfer_status"` (`status == 3`) — phone displayed confirmation prompt.
-    WaitingConfirmOnPhone { sync_id: String },
-    /// `act == "user_confirm"` (`user_action == 1 | 3`) or `transfer_status` (`status == 4 | 5`).
+    WaitingConfirmOnPhone {
+        sync_id: String,
+    },
     UserConfirmed,
-    /// `act == "user_confirm"` (`user_action == 0`) or `transfer_status` (`status == 6 | 7`).
     UserRejected,
-    /// `act == "user_confirm"` (`user_action == 2`) or `transfer_status` (`status == 8`).
     MobileBusyRestoring,
-    /// `act == "syncmsg_info"` — phone finished uploading Sync V1 `.db.crypt` backup package.
     BackupReady {
         url: String,
         file_name: String,
         encrypted_key: String,
         checksum: String,
-        /// Plain numeric `SenderId` of the authenticated account (`data.uid` in `syncmsg_info`).
+        /// Plain numeric `SenderId` of the authenticated account (`data.uid`).
         raw_uid: Option<i64>,
     },
-    /// `act == "upload_batch"` (`act_type == "transfer_sync2"`) — Sync v2 chunk.
     SyncV2Batch {
         url: String,
         sync_id: String,
@@ -298,21 +261,11 @@ pub enum MobileSyncControlEvent {
     },
 }
 
-/// Trimmed non-empty uid from one `/api/znoise` mapping entry.
 fn mapped_uid(v: &Value) -> Option<&str> {
     v.as_str().map(str::trim).filter(|u| !u.is_empty())
 }
 
-/// `/api/znoise` (cmd `12006`) profile-resolution payload.
-///
-/// # Wire Response Example
-/// ```json
-/// { "fids": [ "1234567890" ], "gids": [ "g9876543210" ] }
-/// ```
-///
-/// # Core Transformation
-/// Entries are positional: they map one-to-one onto the requested `fids` / `gids` batches, so
-/// they are zipped rather than keyed.
+/// `/api/znoise` response; `fids` and `gids` entries are positionally aligned with the request batches.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ZnoiseProfileWireData {
@@ -323,23 +276,15 @@ pub struct ZnoiseProfileWireData {
 }
 
 impl ZnoiseProfileWireData {
-    /// Resolved friend uids, positionally aligned with the request.
     pub fn fids(&self) -> &[Value] {
         self.fids.as_deref().unwrap_or_default()
     }
 
-    /// Resolved group ids, positionally aligned with the request.
     pub fn gids(&self) -> &[Value] {
         self.gids.as_deref().unwrap_or_default()
     }
 }
 
-/// Control item head of a mobile-sync event.
-///
-/// # Wire Response Example
-/// ```json
-/// { "act_type": "transfer_msg", "act": "user_confirm", "data": "{\"user_action\":1}" }
-/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MobileSyncControlWireData {
@@ -352,7 +297,6 @@ pub struct MobileSyncControlWireData {
 }
 
 impl MobileSyncControlWireData {
-    /// `act_type` as sent.
     pub fn act_type(&self) -> &str {
         self.act_type
             .as_ref()
@@ -360,7 +304,6 @@ impl MobileSyncControlWireData {
             .unwrap_or_default()
     }
 
-    /// `act` as sent.
     pub fn act(&self) -> &str {
         self.act
             .as_ref()
@@ -368,7 +311,6 @@ impl MobileSyncControlWireData {
             .unwrap_or_default()
     }
 
-    /// `data` decoded from its JSON-string form when needed.
     pub fn parsed_data(&self) -> MobileSyncDataWireData {
         MobileSyncDataWireData::from_value(&crate::protocol::wire::parse_control_data(
             self.data.as_ref(),
@@ -376,16 +318,6 @@ impl MobileSyncControlWireData {
     }
 }
 
-/// `data` object of a mobile-sync control item.
-///
-/// # Wire Response Example
-/// ```json
-/// { "syncId": "sync_v2_batch", "msgUrl": "https://s3.example/batch", "batchType": 1, "isLast": 1 }
-/// ```
-///
-/// # Core Transformation
-/// Every field is optional across the `transfer_msg` / `syncmsgmb` / `transfer_sync2` variants,
-/// so accessors carry the per-branch defaults instead of the caller.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MobileSyncDataWireData {
@@ -426,7 +358,6 @@ pub struct MobileSyncDataWireData {
 }
 
 impl MobileSyncDataWireData {
-    /// Trimmed non-empty `temp_key`.
     pub fn temp_key(&self) -> Option<&str> {
         self.temp_key
             .as_ref()
@@ -435,7 +366,6 @@ impl MobileSyncDataWireData {
             .filter(|s| !s.is_empty())
     }
 
-    /// Trimmed non-empty `imei`.
     pub fn imei(&self) -> Option<String> {
         self.imei
             .as_ref()
@@ -445,32 +375,29 @@ impl MobileSyncDataWireData {
             .map(str::to_string)
     }
 
-    /// `error_code` for `transfer_error` (`-1` when absent).
+    /// Returns `-1` when absent.
     pub fn error_code(&self) -> i64 {
         val_i64(self.error_code.as_ref()).unwrap_or(-1)
     }
 
-    /// `error_msg` for `transfer_error`.
     pub fn error_msg(&self) -> String {
         opt_text(self.error_msg.as_ref()).to_string()
     }
 
-    /// Whether `can_retry == 1`.
     pub fn can_retry(&self) -> bool {
         val_i64(self.can_retry.as_ref()).unwrap_or(0) == 1
     }
 
-    /// `user_action` as an integer (`-1` when absent).
+    /// Returns `-1` when absent.
     pub fn user_action(&self) -> i64 {
         val_i64(self.user_action.as_ref()).unwrap_or(-1)
     }
 
-    /// Transfer `status` as an integer (`-1` when absent).
+    /// Returns `-1` when absent.
     pub fn status(&self) -> i64 {
         val_i64(self.status.as_ref()).unwrap_or(-1)
     }
 
-    /// `syncId`, falling back to `default`.
     pub fn sync_id(&self, default: &str) -> String {
         self.sync_id
             .as_ref()
@@ -479,17 +406,14 @@ impl MobileSyncDataWireData {
             .to_string()
     }
 
-    /// Batch URL (`msgUrl` > `url`).
     pub fn batch_url(&self) -> String {
         opt_text(self.msg_url.as_ref().or(self.url.as_ref())).to_string()
     }
 
-    /// Plain `url`.
     pub fn url(&self) -> String {
         opt_text(self.url.as_ref()).to_string()
     }
 
-    /// `batchType` as a byte.
     pub fn batch_type(&self) -> u8 {
         self.batch_type
             .as_ref()
@@ -497,33 +421,27 @@ impl MobileSyncDataWireData {
             .unwrap_or(0) as u8
     }
 
-    /// Whether `isLast` is `1`.
     pub fn is_last(&self) -> bool {
         self.is_last.as_ref().and_then(Value::as_i64).unwrap_or(0) == 1
     }
 
-    /// Backup file name.
     pub fn file_name(&self) -> String {
         opt_text(self.file_name.as_ref()).to_string()
     }
 
-    /// Backup file encryption key.
     pub fn encrypted_key(&self) -> String {
         opt_text(self.encrypted_key.as_ref()).to_string()
     }
 
-    /// Checksum (`checksum_code` > `checksum`).
     pub fn checksum(&self) -> String {
         opt_text(self.checksum_code.as_ref().or(self.checksum.as_ref())).to_string()
     }
 
-    /// Positive account `uid`.
     pub fn raw_uid(&self) -> Option<i64> {
         val_i64(self.uid.as_ref()).filter(|&n| n > 0)
     }
 }
 
-/// Extract `transfer_msg` / `syncmsgmb` / `transfer_sync2` events from a control payload.
 pub fn extract_mobile_sync_controls(data_node: &Value) -> Vec<MobileSyncControlEvent> {
     let mut out = Vec::new();
     for c in crate::protocol::wire::iter_control_items(data_node) {

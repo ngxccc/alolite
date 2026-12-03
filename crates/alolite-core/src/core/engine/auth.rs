@@ -1,6 +1,3 @@
-//! Authentication flows (QR code login, password login), session expiration handling,
-//! logout, and multi-account switching.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -63,7 +60,7 @@ async fn fetch_avatar_data_url(s: &Session, url: &str) -> Option<String> {
 }
 
 impl CoreEngine {
-    /// Load persisted `device.json` and `session.json` once via `spawn_blocking` (`INV-3`).
+    /// Loads `device.json` and `session.json` once on `spawn_blocking` (`INV-3`).
     pub async fn load_startup_session(&self) {
         self.startup_session_loaded
             .get_or_init(|| async {
@@ -492,7 +489,6 @@ impl CoreEngine {
         self.emit(CoreEvent::LocalDataWiped);
     }
 
-    /// Save the active account snapshot, log out, and request a fresh QR code to add another account.
     pub async fn add_new_account(self: &Arc<Self>) {
         let cur_uin = {
             let s = self.session.lock().await;
@@ -505,7 +501,6 @@ impl CoreEngine {
         self.request_qr().await;
     }
 
-    /// List saved multi-account profiles (`accounts/<uin>.json`).
     pub async fn list_saved_accounts(&self) -> Vec<AccountProfile> {
         let cur_uin = {
             let s = self.session.lock().await;
@@ -514,7 +509,6 @@ impl CoreEngine {
         svc_list_saved_accounts(&self.paths, &cur_uin)
     }
 
-    /// Remove a saved non-active account snapshot from `accounts/`.
     pub fn delete_saved_account(&self, uin: &str) -> Result<(), String> {
         svc_delete_saved_account(&self.paths, uin).map_err(|e| e.to_string())
     }

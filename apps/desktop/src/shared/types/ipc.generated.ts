@@ -66,34 +66,20 @@ export type AppSettings = {
 	info_drawer_open: boolean,
 };
 
-/**  Enumerated audio input (microphone) or output (speaker) device. */
 export type AudioDeviceInfo = {
-	/**  Backend device identifier (`"default"` for system default). */
 	id: string,
-	/**  Human-readable device label for UI display. */
 	name: string,
-	/**  Whether this device is an input (mic) or output (speaker). */
 	kind: AudioDeviceKind,
-	/**  True if this is the system default device. */
 	is_default: boolean,
 };
 
-/**  Direction/kind of an audio device. */
-export type AudioDeviceKind = 
-/**  Microphone / audio capture source. */
-"input" | 
-/**  Speaker / audio playback sink. */
-"output";
+export type AudioDeviceKind = "input" | "output";
 
-/**  Snapshot of available audio input and output devices. */
 export type AudioDeviceList = {
-	/**  Available microphone / capture devices. */
 	inputs: AudioDeviceInfo[],
-	/**  Available speaker / playback devices. */
 	outputs: AudioDeviceInfo[],
 };
 
-/**  User-configured auto-reply rule evaluated against incoming messages. */
 export type AutoReplyRule = {
 	id: string,
 	keyword: string,
@@ -105,34 +91,11 @@ export type AutoReplyRule = {
 	scope?: string,
 };
 
-/**  Terminal outcome of a persisted 1-1 ZRTC audio call log entry. */
 export type CallOutcome = "completed" | "missed" | "rejected" | "cancelled";
 
-/**  UI-facing lifecycle phase of the single active 1-1 ZRTC audio call (`INV-7`). */
+/**  Single active 1-1 ZRTC audio call lifecycle phase (`INV-7`). */
 export type CallPhase = "idle" | "outgoing_ringing" | "incoming_ringing" | "connecting" | "active" | "ending";
 
-/**
- *  Authenticate using phone number and password via v2 protocol (`POST /api/login/loginByPasswv2`).
- * 
- *  \[O\] Exact bundle flow (`signInPasswordV2` in `default-login-main-startup-shared-worker-znotification.*.js`):
- *  1. Generates 8-character random salt via [`random_salt`].
- *  2. Derives AES key and encrypts password via [`encrypt_password`].
- *  3. Assembles signed payload `g` containing phone, country code, encrypted password, salt,
- *     machine metadata, and stored logged UINs.
- *  4. Encrypts payload with [`ParamCipher`] v2 using tag `"loginbypasswv2"`.
- *  5. Appends `ref = https://chat.zalo.me` AFTER signing (excluded from `signkey`).
- *  6. Sends `POST` form request and decrypts response with the derived AES key.
- *  7. Parses [`LoginResponseWireData`], applies credentials via [`apply_login_config`], and
- *     returns [`crate::protocol::wire::ActionAck`].
- * 
- *  # Arguments
- *  * `s` - Active [`Session`].
- *  * `phone` - Phone number (e.g. `"0901234567"` or country-code formatted).
- *  * `password` - Plaintext user password.
- *  * `iso` - ISO country code (e.g. `"VN"`).
- * 
- *  Active Captcha challenge returned by `18029 CAPTCHA_REQUIRED` or `/api/login/getCaptcha`.
- */
 export type CaptchaChallenge = {
 	token: string,
 	captcha_img: string,
@@ -177,7 +140,6 @@ export type ChatMessage = {
 	resolved_mention_uids?: { [key in string]: string },
 };
 
-/**  Complete initial state loaded once when an external UI (Tauri WebView) mounts. */
 export type CoreBootstrapSnapshot = {
 	app_version: string,
 	dev_mode: boolean,
@@ -201,7 +163,6 @@ export type CoreBootstrapSnapshot = {
 	voice_call_reason: string | null,
 };
 
-/**  Consolidated action command dispatched from `alolite-desktop` to [`super::CoreEngine`]. */
 export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; payload: {
 	phone: string,
 	pass: string,
@@ -358,16 +319,13 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	mic_pct: number,
 } } | { type: "StopCallMicTest" };
 
-/**  Machine-readable synchronous error code returned by `dispatch_command`. */
 export type CoreErrorCode = "NotLoggedIn" | "CallAlreadyActive" | "Internal";
 
-/**  Structured synchronous error returned by `CoreEngine::dispatch_command`. */
 export type CoreErrorDto = {
 	code: CoreErrorCode,
 	message: string,
 };
 
-/**  JSON-serializable projection of [`CoreEvent`] for Tauri WebView IPC. */
 export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	request_id: number,
 	ok: boolean,
@@ -537,7 +495,6 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	speaker_gain_pct: number,
 } };
 
-/**  Outbound message transmission lifecycle state. */
 export type DeliveryState = "Unknown" | "Pending" | "ServerAccepted" | "Delivered" | "Read" | "Failed" | "DeliveryUnknown";
 
 export type DevCryptoInfo = {
@@ -557,7 +514,6 @@ export type DevDiagnosticsSnapshot = {
 
 export type FindingLevel = "Info" | "Warning" | "Critical";
 
-/**  Friendship status between current account and target user. */
 export type FriendshipStatus = "Unknown" | "Friend" | "OutgoingPending" | "IncomingPending" | "Stranger";
 
 export type ImportSummaryDto = {
@@ -587,10 +543,8 @@ export type LogEntry = {
 	error_msg: string | null,
 };
 
-/**  Normalized message content type across Zalo protocol variants (live push, poll, cloud archive). */
 export type MessageKind = "text" | "photo" | "video" | "voice" | "sticker" | "file" | "link" | "location" | "contact" | "gif" | "recall" | "system" | "action" | "web_content" | "delete" | "call" | "unknown";
 
-/**  Real-time mute/unmute control notification (`act_type: "mute"`, `act: "set" | "unset"`, `#67`). */
 export type MuteControlEvent = {
 	thread_id: string,
 	is_group: boolean,
@@ -599,26 +553,6 @@ export type MuteControlEvent = {
 	settings_until: number | null,
 };
 
-/**
- *  Result of a user profile lookup by phone number (`/api/friend/profile/get`, cmd `11003`).
- * 
- *  # Wire Response Example
- *  ```json
- *  {
- *    "error_code": 0,
- *    "error_message": "Successful",
- *    "data": {
- *      "userId": "123456789012345",
- *      "displayName": "Ngọc Trần",
- *      "zaloName": "ngoctran",
- *      "phoneNumber": "+84901234567",
- *      "avatar": "https://s120-ava-talk.zadn.vn/avatar.jpg",
- *      "status": "Hello AloLite",
- *      "isFriend": 1
- *    }
- *  }
- *  ```
- */
 export type PhoneLookupResult = {
 	user_id: string,
 	display_name: string,
@@ -746,7 +680,6 @@ export type UnreadState = {
 	marked_unread: boolean,
 };
 
-/**  UI-agnostic update metadata returned by [`fetch_github_latest_release`]. */
 export type UpdateCheckResult = {
 	current_version: string,
 	latest_version: string,

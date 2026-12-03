@@ -1,4 +1,3 @@
-/// Recover the 32-character XOR key from LevelDB in `Partitions/zalo/Local Storage/leveldb`.
 pub fn recover_zalo_localstorage_key(base_dir: &std::path::Path) -> String {
     let cand_dirs = vec![base_dir
         .join("Partitions")
@@ -79,13 +78,12 @@ pub fn recover_zalo_localstorage_key(base_dir: &std::path::Path) -> String {
     full_key
 }
 
-/// Decrypt single official Zalo PC database bytes using PBKDF2-HMAC-SHA512 + AES-256-CBC (SQLCipher v4 profile).
 pub fn try_decrypt_zalo_pc_database(bytes: &[u8]) -> Option<Vec<u8>> {
     let key = "de039414865b856ea650d3305b1f387f";
     decrypt_sqlcipher_bytes(bytes, key.as_bytes())
 }
 
-/// Decrypt SQLCipher v4 database pages with 80-byte reserve, 4096 page size, SHA-512 256k iterations.
+/// SQLCipher v4 profile: 4096-byte pages, 80-byte reserve, PBKDF2-HMAC-SHA512 (256k iterations).
 pub fn decrypt_sqlcipher_bytes(bytes: &[u8], passphrase: &[u8]) -> Option<Vec<u8>> {
     use aes::cipher::{block_padding::NoPadding, BlockModeDecrypt, KeyIvInit};
 

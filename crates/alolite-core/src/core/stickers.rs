@@ -1,5 +1,3 @@
-//! Built-in sticker presets and user-defined custom sticker pack loaders (`custom_stickers.json`).
-
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -25,7 +23,6 @@ impl PresetSticker {
     }
 }
 
-/// Built-in featured Zalo sticker packs (`(cate_id, title)`).
 pub const AMI_FAT_CAT_CATE_ID: u64 = 99901;
 
 pub const FEATURED_PACK_TABS: &[(u64, &str)] = &[
@@ -54,7 +51,6 @@ fn default_sticker_type_7() -> u32 {
     7
 }
 
-/// Load user-defined custom sticker packs from `path`.
 pub fn load_custom_sticker_packs(path: impl AsRef<Path>) -> Vec<CustomStickerPack> {
     std::fs::read_to_string(path.as_ref())
         .ok()
@@ -62,10 +58,6 @@ pub fn load_custom_sticker_packs(path: impl AsRef<Path>) -> Vec<CustomStickerPac
         .unwrap_or_default()
 }
 
-/// Write a sample custom sticker pack template to `path`.
-///
-/// # Errors
-/// Returns an error if writing `path` fails.
 pub fn export_custom_stickers_template(path: impl AsRef<Path>) -> std::io::Result<()> {
     let sample = vec![CustomStickerPack {
         cate_id: 99001,
@@ -77,7 +69,6 @@ pub fn export_custom_stickers_template(path: impl AsRef<Path>) -> std::io::Resul
     std::fs::write(path.as_ref(), text)
 }
 
-/// Resolve built-in or custom sticker items for `cate_id`.
 pub fn builtin_pack_stickers(
     cate_id: u64,
     custom_packs: &[CustomStickerPack],

@@ -12,7 +12,6 @@ pub struct AppCoreState {
     pub engine: Arc<CoreEngine>,
 }
 
-/// Dispatch a consolidated [`CoreCommand`] to [`CoreEngine`].
 #[tauri::command]
 pub async fn dispatch_command(
     state: State<'_, AppCoreState>,

@@ -1,5 +1,3 @@
-//! Sticker retrieval, sticker search/store, link preview parsing, and file downloads.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

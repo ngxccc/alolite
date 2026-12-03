@@ -1,5 +1,3 @@
-//! Wire message parser for long-polling and history payloads.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -15,22 +13,6 @@ use crate::protocol::wire::{
     field_str, is_group_flag, opt_url_str, pick_str, val_i64, wire_identity, WireData,
 };
 
-/// Message `content` object as emitted by Zalo for text, RTF, and file cards.
-///
-/// # Wire Response Example
-/// ```json
-/// {
-///   "action": "rtf",
-///   "title": "Chào bạn",
-///   "params": "{\"styles\":[],\"ver\":0}",
-///   "href": "https://example.com",
-///   "fileName": "report.pdf"
-/// }
-/// ```
-///
-/// # Core Transformation
-/// Yields the display text of a message: RTF titles are re-rendered with Markdown markers,
-/// caption-ish fields are preferred, and file cards become `[Tập tin] <name>`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ContentTextWireData {
@@ -59,27 +41,22 @@ pub struct ContentTextWireData {
 }
 
 impl ContentTextWireData {
-    /// `href` when it is a non-empty HTTP(S) URL.
     pub fn href(&self) -> Option<&str> {
         opt_url_str(self.href.as_ref())
     }
 
-    /// Whether this is an RTF card (`action == "rtf"`).
     pub fn is_rtf(&self) -> bool {
         self.action.as_ref().and_then(Value::as_str) == Some("rtf")
     }
 
-    /// RTF title, as sent.
     pub fn title(&self) -> Option<&str> {
         self.title.as_ref().and_then(Value::as_str)
     }
 
-    /// RTF `params` JSON string (style spans).
     pub fn params(&self) -> Option<&str> {
         self.params.as_ref().and_then(Value::as_str)
     }
 
-    /// First caption-ish string (`description` > `caption` > `text` > `msg` > `title`).
     pub fn caption_text(&self) -> Option<&str> {
         [
             &self.description,
@@ -96,7 +73,6 @@ impl ContentTextWireData {
         })
     }
 
-    /// Attachment name (`fileName` > `name`) when it is non-empty after trimming.
     pub fn attachment_name(&self) -> Option<&str> {
         self.file_name
             .as_ref()
@@ -106,16 +82,7 @@ impl ContentTextWireData {
     }
 }
 
-/// Message type field, which Zalo spells three ways and encodes as text or number.
-///
-/// # Wire Response Example
-/// ```json
-/// { "msgType": 2 }
-/// ```
-///
-/// # Core Transformation
-/// Normalizes to a `chat.*` token through the shipped numeric table; unknown numbers keep their
-/// decimal form so nothing is silently dropped.
+/// Normalizes numeric and string `msgType` spellings into `chat.*` tokens; unknown numbers keep decimal form.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MessageTypeWireData {
@@ -128,7 +95,6 @@ pub struct MessageTypeWireData {
 }
 
 impl MessageTypeWireData {
-    /// Normalized message-type token.
     pub fn normalized(&self) -> String {
         let raw = self
             .msg_type
@@ -153,16 +119,7 @@ impl MessageTypeWireData {
     }
 }
 
-/// Sticker card embedded in a message `content`.
-///
-/// # Wire Response Example
-/// ```json
-/// { "catId": 1234, "stickerId": 12345, "type": 7 }
-/// ```
-///
-/// # Core Transformation
-/// Returns `(sticker id, category id, sticker type)`; a bare `id` only counts as a sticker when
-/// one of the category keys is present, matching the shipped client.
+/// Embedded sticker card; a bare `id` only counts as a sticker when a category key is present.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StickerContentWireData {
@@ -187,7 +144,6 @@ impl StickerContentWireData {
         }
     }
 
-    /// `(sticker id, category id, type)` when the object really is a sticker card.
     pub fn sticker_info(&self) -> Option<(u64, u64, u32)> {
         let cat_id = self
             .cat_id
@@ -217,12 +173,6 @@ impl StickerContentWireData {
     }
 }
 
-/// Raw content selection of a message (`content`, else `message.content`, else `message`, else `msg`).
-///
-/// # Wire Response Example
-/// ```json
-/// { "content": "Chào bạn" }
-/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RawContentWireData {
@@ -235,7 +185,6 @@ pub struct RawContentWireData {
 }
 
 impl RawContentWireData {
-    /// The raw content value, following the shipped fallback chain.
     pub fn raw(&self) -> Option<&Value> {
         self.content
             .as_ref()
@@ -248,16 +197,6 @@ impl RawContentWireData {
     }
 }
 
-/// Reply/quote block attached to an incoming message.
-///
-/// # Wire Response Example
-/// ```json
-/// { "cliMsgId": "8888", "fromD": "Ngọc Trần", "msg": "Tin trước đó" }
-/// ```
-///
-/// # Core Transformation
-/// Fills the `reply_to_*` trio; the quoted text falls back to `extract_content_text` when the
-/// quote carries a structured `msg`/`content` object.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct QuoteWireData {
@@ -286,14 +225,12 @@ pub struct QuoteWireData {
 }
 
 impl QuoteWireData {
-    /// Quoted message id (`cliMsgId` > `globalMsgId` > `msgId`).
     pub fn message_id(&self) -> Option<String> {
         [&self.cli_msg_id, &self.global_msg_id, &self.msg_id]
             .into_iter()
             .find_map(|f| field_str(f.as_ref()))
     }
 
-    /// Quoted sender (`fromD` > `dName` > `ownerId` > `fromUid` > `uidFrom`).
     pub fn sender(&self) -> Option<String> {
         [
             &self.from_d,
@@ -306,7 +243,6 @@ impl QuoteWireData {
         .find_map(|f| field_str(f.as_ref()))
     }
 
-    /// Quoted text (`msg` > `message` > `content`), else the structured content text.
     pub fn text(&self) -> Option<String> {
         field_str(self.msg.as_ref())
             .or_else(|| field_str(self.message.as_ref()))
@@ -320,12 +256,6 @@ impl QuoteWireData {
     }
 }
 
-/// Undo target embedded in the content of a recalled message.
-///
-/// # Wire Response Example
-/// ```json
-/// { "globalMsgId": "1731215399000_9", "msgId": "1731215399000_9" }
-/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UndoContentWireData {
@@ -338,14 +268,12 @@ pub struct UndoContentWireData {
 }
 
 impl UndoContentWireData {
-    /// Recalled message id (`globalMsgId` > `msgId` > `cliMsgId`).
     pub fn target_id(&self) -> Option<String> {
         [&self.global_msg_id, &self.msg_id, &self.cli_msg_id]
             .into_iter()
             .find_map(|f| field_str(f.as_ref()))
     }
 
-    /// Decode the undo target from a content object or a JSON-encoded content string.
     pub fn from_undo_content(raw: &Value) -> Option<String> {
         match raw {
             Value::Object(_) => Self::from_value(raw).target_id(),
@@ -359,24 +287,6 @@ impl UndoContentWireData {
     }
 }
 
-/// Envelope of one incoming message in the long-poll / history stream.
-///
-/// # Wire Response Example
-/// ```json
-/// {
-///   "msgId": "1731215400000_1",
-///   "cliMsgId": "9999",
-///   "uidFrom": "1234567890",
-///   "dName": "Ngọc Trần",
-///   "ts": 1731215400000,
-///   "msgType": 1,
-///   "content": "Chào bạn"
-/// }
-/// ```
-///
-/// # Core Transformation
-/// Supplies the identity, sender, direction, timestamp, and quote fields of a
-/// [`ChatMessage`]; every list keeps the alias order of the shipped client.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ChatMessageWireData {
@@ -429,7 +339,6 @@ pub struct ChatMessageWireData {
 }
 
 impl ChatMessageWireData {
-    /// Sender id (`uidFrom` > `fromUid` > `fromId` > `senderId` > `sender`).
     pub fn uid_from(&self) -> String {
         [
             &self.uid_from,
@@ -443,7 +352,6 @@ impl ChatMessageWireData {
         .unwrap_or_default()
     }
 
-    /// Display sender name (`dName` > `displayName` > `fromName` > `senderName`).
     pub fn display_sender(&self) -> Option<String> {
         [
             &self.d_name,
@@ -458,7 +366,6 @@ impl ChatMessageWireData {
         .map(str::to_string)
     }
 
-    /// Outgoing flags (`isOutgoing` boolean and the `is_outgoing` `0`/`1` form).
     pub fn is_outgoing_flag(&self) -> bool {
         self.is_outgoing
             .as_ref()
@@ -472,7 +379,6 @@ impl ChatMessageWireData {
                 .unwrap_or(false)
     }
 
-    /// Timestamp (`ts` > `cliMsgId` > `sendTime` > `serverTime` > `time`).
     pub fn timestamp(&self) -> i64 {
         [
             &self.ts,
@@ -486,7 +392,6 @@ impl ChatMessageWireData {
         .unwrap_or(0)
     }
 
-    /// Server message id (`msgId` > `cliMsgId` > `globalMsgId` > `lastMsgId` > `id`).
     pub fn message_id(&self) -> String {
         [
             &self.msg_id,
@@ -500,7 +405,6 @@ impl ChatMessageWireData {
         .unwrap_or_default()
     }
 
-    /// Client message id (`cliMsgId` > `clientId` > `client_message_id`).
     pub fn client_message_id(&self) -> String {
         [&self.cli_msg_id, &self.client_id, &self.client_message_id]
             .into_iter()
@@ -508,7 +412,6 @@ impl ChatMessageWireData {
             .unwrap_or_default()
     }
 
-    /// Quote block, when the wire sends one as an object.
     pub fn quote(&self) -> Option<QuoteWireData> {
         let raw = self.quote.as_ref()?;
         raw.is_object().then(|| QuoteWireData::from_value(raw))

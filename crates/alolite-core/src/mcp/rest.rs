@@ -1,5 +1,3 @@
-//! Local HTTP REST router dispatching directly into typed [`CoreEngine`] actions.
-
 use std::collections::HashMap;
 
 use serde::Deserialize;
@@ -82,7 +80,6 @@ impl AutoReplyRestWireData {
     }
 }
 
-/// Handle a REST API request and return `(status_code, json_body)`.
 pub async fn handle_rest_request(
     engine: &CoreEngine,
     method: &str,

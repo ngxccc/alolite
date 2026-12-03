@@ -1,5 +1,3 @@
-//! Text/RTF messaging, quoted replies, forwarding, delete-for-me, recall, and typing indicators.
-
 use crate::protocol::wire::{
     error_text, next_client_message_id, obj, require_login, strip_group_prefix, ActionAck,
     SendMessageReceipt, WireData,
@@ -14,8 +12,6 @@ use crate::clock::now_ms;
 use crate::protocol::registry;
 use crate::protocol::session::{Session, SessionError};
 
-/// Convert inline Markdown (`**bold**`, `__underline__`, `~~strikethrough~~`, `*italic*`) and
-/// line-prefix styles (`## `, `- `, `1. `) into Zalo PC's native `(clean_text, Option<textProperties>)`.
 pub fn extract_zalo_rtf_text_properties(raw: &str) -> (String, Option<String>) {
     let mut out_text = String::with_capacity(raw.len());
     let mut styles: Vec<Value> = Vec::new();
@@ -110,15 +106,7 @@ pub fn extract_zalo_rtf_text_properties(raw: &str) -> (String, Option<String>) {
     }
 }
 
-/// Incoming `rtf` rich-text payload, sent as a JSON-encoded `params` string.
-///
-/// # Wire Response Example
-/// ```json
-/// { "styles": [ { "start": 0, "len": 4, "st": "b" } ], "ver": 0 }
-/// ```
-///
-/// # Core Transformation
-/// Style spans are measured in UTF-16 code units, matching Zalo's `title` indexing.
+/// Incoming `rtf` rich-text payload; style `start`/`len` offsets are UTF-16 code units.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RtfParamsWireData {
@@ -127,23 +115,15 @@ pub struct RtfParamsWireData {
 }
 
 impl RtfParamsWireData {
-    /// Decode the JSON-encoded `params` string; `None` when it is not an object.
     pub fn parse(params_str: &str) -> Option<Self> {
         serde_json::from_str(params_str.trim()).ok()
     }
 
-    /// Raw style spans in wire order.
     pub fn styles(&self) -> &[Value] {
         self.styles.as_deref().unwrap_or_default()
     }
 }
 
-/// One `styles` span of an incoming `rtf` payload.
-///
-/// # Wire Response Example
-/// ```json
-/// { "start": 0, "len": 4, "st": "b" }
-/// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RtfStyleWireData {
@@ -156,7 +136,6 @@ pub struct RtfStyleWireData {
 }
 
 impl RtfStyleWireData {
-    /// `(start, end, style)` when all three fields are present and well-typed.
     pub fn span(&self) -> Option<(usize, usize, String)> {
         let start = self.start.as_ref()?.as_u64()? as usize;
         let len = self.len.as_ref()?.as_u64()? as usize;
@@ -165,7 +144,6 @@ impl RtfStyleWireData {
     }
 }
 
-/// Reconstruct Markdown markers from Zalo's incoming `rtf` rich-text payload.
 pub(super) fn format_incoming_zalo_rtf(title: &str, params_str: &str) -> String {
     let Some(params) = RtfParamsWireData::parse(params_str) else {
         return title.to_string();
@@ -233,18 +211,11 @@ fn check_session_error(resp: &Value) -> Result<()> {
     Ok(())
 }
 
-/// Send a 1-1 text message (`POST {domains.chat}/api/message/sms`).
-///
-/// # Errors
-/// Returns an error if unauthenticated, encryption fails, or the server rejects the message.
 pub async fn send_message(s: &Session, to_id: &str, text: &str) -> Result<SendMessageReceipt> {
     send_message_with_client_id(s, to_id, text, next_client_message_id()).await
 }
 
 /// Send a 1-1 text message preserving caller-supplied `clientId` (`INV-4`).
-///
-/// # Errors
-/// Returns an error if unauthenticated, encryption fails, or the server rejects the message.
 pub async fn send_message_with_client_id(
     s: &Session,
     to_id: &str,
@@ -267,18 +238,11 @@ pub async fn send_message_with_client_id(
     Ok(SendMessageReceipt::from_wire(&resp))
 }
 
-/// Send a group text message (`POST {domains.group}/api/group/sendmsg`).
-///
-/// # Errors
-/// Returns an error if unauthenticated, encryption fails, or the server rejects the message.
 pub async fn send_group_message(s: &Session, grid: &str, text: &str) -> Result<SendMessageReceipt> {
     send_group_message_with_client_id(s, grid, text, next_client_message_id()).await
 }
 
 /// Send a group text message preserving caller-supplied `clientId` (`INV-4`).
-///
-/// # Errors
-/// Returns an error if unauthenticated, encryption fails, or the server rejects the message.
 pub async fn send_group_message_with_client_id(
     s: &Session,
     grid: &str,
@@ -303,10 +267,7 @@ pub async fn send_group_message_with_client_id(
     Ok(SendMessageReceipt::from_wire(&resp))
 }
 
-/// Send a quote/reply message (`cmd 11771` 1-1 / `cmd 11197` Group), falling back to plain text.
-///
-/// # Errors
-/// Returns an error if unauthenticated or both quote send and text fallback fail.
+/// Send a quote/reply message, falling back to plain text if the quote is rejected.
 pub async fn send_quote_message(
     s: &Session,
     to_id: &str,
@@ -318,10 +279,7 @@ pub async fn send_quote_message(
         .await
 }
 
-/// Send a quote/reply message preserving caller-supplied `clientId`.
-///
-/// # Errors
-/// Returns an error if unauthenticated or both quote send and text fallback fail.
+/// Send a quote/reply message preserving `clientId`, falling back to plain text on quote failure.
 pub async fn send_quote_message_with_client_id(
     s: &Session,
     to_id: &str,
@@ -421,10 +379,6 @@ pub async fn send_quote_message_with_client_id(
     }
 }
 
-/// Forward a text message or sticker to another conversation (`forwardMultiMessage`).
-///
-/// # Errors
-/// Returns an error if unauthenticated or the send fails.
 pub async fn forward_message(
     s: &Session,
     target_id: &str,
@@ -435,10 +389,6 @@ pub async fn forward_message(
         .await
 }
 
-/// Forward a text message or sticker preserving caller-supplied `clientId`.
-///
-/// # Errors
-/// Returns an error if unauthenticated or the send fails.
 pub async fn forward_message_with_client_id(
     s: &Session,
     target_id: &str,
@@ -459,10 +409,6 @@ pub async fn forward_message_with_client_id(
     }
 }
 
-/// Delete a message for me (`deleteOneOneMessageV2` / `deleteGroupMessageV2`, cmd `11779` / `11834`).
-///
-/// # Errors
-/// Returns an error if unauthenticated, encryption fails, or the request fails.
 pub async fn delete_message_for_me(
     s: &Session,
     to_id: &str,
@@ -514,10 +460,6 @@ pub async fn delete_message_for_me(
     }
 }
 
-/// Recall / undo an outgoing message for everyone (`undoMessage`, cmd `11281` / `11192`).
-///
-/// # Errors
-/// Returns an error if unauthenticated, encryption fails, or the request fails.
 pub async fn recall_message(
     s: &Session,
     to_id: &str,
@@ -556,10 +498,7 @@ pub async fn recall_message(
     }
 }
 
-/// Send a real-time "is typing" indicator unless blocked by Privacy Guard (`cmd 11144` / `11196`).
-///
-/// # Errors
-/// Returns an error if unauthenticated or encryption fails.
+/// No-ops with `ActionAck::ok()` when Privacy Guard blocks typing indicators.
 pub async fn send_typing_indicator(
     s: &Session,
     thread_id: &str,

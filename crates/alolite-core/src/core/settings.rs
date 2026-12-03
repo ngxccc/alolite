@@ -1,5 +1,3 @@
-//! UI-agnostic persistent application settings (`app_settings.json`).
-
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -125,7 +123,6 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
-    /// Load persisted [`AppSettings`] from `path`, falling back to defaults when absent or invalid.
     pub fn load(path: impl AsRef<Path>) -> Self {
         std::fs::read_to_string(path.as_ref())
             .ok()
@@ -133,14 +130,12 @@ impl AppSettings {
             .unwrap_or_default()
     }
 
-    /// Persist [`AppSettings`] to `path` as pretty-printed JSON.
     pub fn save(&self, path: impl AsRef<Path>) {
         if let Ok(json) = serde_json::to_string_pretty(self) {
             let _ = std::fs::write(path.as_ref(), json);
         }
     }
 
-    /// Synchronize active privacy-blocker flags inside the protocol session layer.
     pub fn apply_privacy_blockers(&self) {
         crate::session::set_privacy_blocker(
             self.block_typing,

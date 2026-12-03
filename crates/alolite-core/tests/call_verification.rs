@@ -1,14 +1,3 @@
-//! Integration and adversarial verification suite for 1-1 ZRTC audio calls (Issue #91).
-//!
-//! Covers:
-//! - `INV-7`: single-call concurrency race, duplicate `401` deduplication, busy rejection.
-//! - `INV-8`: `srtpMode: 1` default, `Debug` redaction, and Privacy Guard log verification.
-//! - `INV-9`: non-blocking `CoreEngine::session` mutex while call media loop is active.
-//! - `ADV-1..ADV-5`: forged/tampered SRTP tags, replay/truncation, malformed ZRTP/P2P `0x7f`,
-//!   spoofed `callId`/`senderRole`, malformed JSON signaling, and idempotent teardown.
-//! - `EDGE-1..EDGE-5`: multi-frame Opus `carry_pcm`, `NetEq` overflow `next_idx` advance,
-//!   FEC hole recovery, SRTP ROC wraparound + backward handover reset, and headless guard.
-
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 

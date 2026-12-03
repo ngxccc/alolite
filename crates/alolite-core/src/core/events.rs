@@ -1,5 +1,3 @@
-//! UI-agnostic events emitted by [`super::CoreEngine`] to any attached frontend.
-
 use std::collections::HashMap;
 
 use serde::Serialize;
@@ -13,7 +11,6 @@ use crate::protocol::social::{FriendshipStatus, PhoneLookupResult};
 use crate::services::native_notifications::{AuthorizationStatus, NotificationError};
 use crate::services::updater::UpdateCheckResult;
 
-/// Decoded RGBA8 image pixels independent of any UI toolkit (`egui::ColorImage`, WebView, etc.).
 #[derive(Debug, Clone)]
 pub struct CoreImageData {
     pub width: u32,
@@ -22,7 +19,6 @@ pub struct CoreImageData {
 }
 
 impl CoreImageData {
-    /// Encode RGBA8 pixels into a compact `data:image/png;base64,...` URI for WebView consumers.
     pub fn to_png_data_url(&self) -> Option<String> {
         use base64::Engine as _;
         use image::ImageEncoder as _;
@@ -44,7 +40,6 @@ impl CoreImageData {
         Some(format!("data:image/png;base64,{b64}"))
     }
 }
-/// Sink notified whenever [`super::CoreEngine`] produces a domain event for an active UI frontend.
 pub trait CoreEventSink: Send + Sync + 'static {
     fn emit(&self, event: CoreEvent);
 
@@ -55,7 +50,6 @@ pub trait CoreEventSink: Send + Sync + 'static {
     }
 }
 
-/// Default no-op sink used in headless `--mcp` / `--api-only` mode.
 pub struct NoopEventSink;
 
 impl CoreEventSink for NoopEventSink {
@@ -66,7 +60,7 @@ impl CoreEventSink for NoopEventSink {
     }
 }
 
-/// UI-facing lifecycle phase of the single active 1-1 ZRTC audio call (`INV-7`).
+/// Single active 1-1 ZRTC audio call lifecycle phase (`INV-7`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum CallPhase {
@@ -78,7 +72,6 @@ pub enum CallPhase {
     Ending,
 }
 
-/// Domain events emitted by [`super::CoreEngine`].
 #[derive(Debug, Clone)]
 pub enum CoreEvent {
     NotificationAuthorization {

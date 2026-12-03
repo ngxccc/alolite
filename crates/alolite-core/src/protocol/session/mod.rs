@@ -1,10 +1,4 @@
-//! HTTP session transport: cookie jar, `ParamCipher` encoding, multi-host failover, and AES response decryption.
-//!
-//! Submodules isolate domain routing ([`domains`]), credential/device persistence ([`persistence`]),
-//! privacy blocking & log redaction ([`privacy`]), error status classification ([`status`]),
-//! low-level HTTP transport & upload ([`transport`]), multi-candidate host failover ([`failover`]),
-//! session cookie management ([`cookies`]), parameter encryption & signing ([`signing`]),
-//! and server info / session health tracking ([`server_info`]).
+//! HTTP session transport: cookie jar, `ParamCipher` encoding, and multi-host failover.
 
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
@@ -40,7 +34,6 @@ pub(crate) use transport::build_http_client;
 pub const ZPW_VER: &str = "695";
 /// `zpw_type` / `type` of the official Linux desktop client (`re-notes/specs/auth-and-session.md` §2).
 pub const ZPW_TYPE: &str = "23";
-/// User-Agent the official Linux client sends with API calls (`ZaloPC-<os>-<type>v<ver>`).
 pub const ZALO_UA: &str = "ZaloPC-linux-23v695";
 pub const CONFIG_DOMAIN: &str = "zaloapp.com";
 
@@ -60,35 +53,26 @@ pub struct Session {
     /// formatting. Shared across clones so a response handler can hand it to the state owner.
     pub(crate) server_zpw_sek: Arc<StdMutex<Option<String>>>,
     pub login: Option<LoginInfo>,
-    /// Draw commands in front of the user so they can be reproduced by hand.
     pub verbose: bool,
-    /// Append every exchange (pretty-printed) to `dump/<n>-<slug>.json`.
     pub dump: bool,
     /// Skip URL redaction in dumps (needed to reproduce signature failures).
     pub dump_raw: bool,
     /// `Some(epoch)` once the server has refused these credentials (#21).
     pub expired_at: Option<i64>,
-    /// Companion identity public key (33 bytes) when linked as a Trusted Companion Device.
+    /// 33-byte compressed companion identity public key when linked as a Trusted Companion Device.
     pub companion_ik: Option<Vec<u8>>,
-    /// Companion identity private key (32 bytes) when linked as a Trusted Companion Device.
+    /// 32-byte companion identity private key when linked as a Trusted Companion Device.
     pub companion_priv: Option<Vec<u8>>,
-    /// Master UID of the primary account that linked this companion.
     pub companion_master_id: Option<String>,
-    /// Link ID assigned by the primary account.
     pub companion_link_id: Option<u64>,
-    /// `getServerInfo` → `setttings.authen.trusted_device.qr_format_trust_device`.
     pub qr_format_trust_device: bool,
-    /// Previously authenticated UIDs on this device (`Le()` in `login-startup.js`).
+    /// Previously authenticated UIDs on this device, sent as `logged_uids` during re-login.
     pub known_uids: Vec<String>,
     pub file_done: FileDoneRegistry,
     pub(crate) ws_outbound: Arc<StdMutex<Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>>>>,
 }
 
 impl Session {
-    /// Construct a fresh unauthenticated [`Session`] bound to explicit [`AppPaths`].
-    ///
-    /// # Errors
-    /// Returns an error if the underlying `reqwest::Client` fails to build.
     pub fn new(paths: AppPaths, verbose: bool, dump: bool, dump_raw: bool) -> Result<Self> {
         let jar = Arc::new(Jar::default());
         let http = build_http_client(&jar)?;
@@ -119,7 +103,6 @@ impl Session {
         })
     }
 
-    /// Return the immutable [`AppPaths`] bound to this session.
     #[must_use]
     pub fn paths(&self) -> &AppPaths {
         &self.paths

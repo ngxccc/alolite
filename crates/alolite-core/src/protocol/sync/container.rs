@@ -1,8 +1,3 @@
-//! Pure network download and crypto unpack for mobile backup containers (`.db.crypt`) and Sync V2 chunks.
-//!
-//! Handles HTTP download, RSA key decryption, AES/LZMA container unpacking, and Zstd decompression
-//! returning plain byte entries or parsed protobuf partitions without touching SQLite.
-
 use anyhow::Result;
 
 use super::v2_proto::{parse_sync_chunk, ParsedProtoPartition};
@@ -10,17 +5,12 @@ use super::zdb4::decrypt_and_unpack_zdb4_container;
 use super::SyncState;
 use crate::protocol::session::{Session, ZALO_UA};
 
-/// Unpacked Sync V1 mobile backup container holding extracted `.db` file entries.
 #[derive(Debug)]
 pub struct DownloadedBackup {
     pub entries: Vec<(String, Vec<u8>)>,
     pub pub_key_b64: String,
 }
 
-/// Download, decrypt RSA session key, and unpack a Sync V1 mobile backup container (`.db.crypt`).
-///
-/// # Errors
-/// Returns an error if the RSA sync key is missing, HTTP download fails, or container decryption fails.
 pub async fn fetch_mobile_backup_container(
     s: &Session,
     sync_state: &SyncState,
@@ -71,10 +61,6 @@ pub async fn fetch_mobile_backup_container(
     })
 }
 
-/// Download and acknowledge a Sync V2 metadata batch.
-///
-/// # Errors
-/// Returns an error if the HTTP download fails.
 pub async fn fetch_sync_v2_meta(s: &Session, url: &str) -> Result<()> {
     let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
     let sek = s.zpw_sek.clone().unwrap_or_default();
@@ -95,10 +81,6 @@ pub async fn fetch_sync_v2_meta(s: &Session, url: &str) -> Result<()> {
     Ok(())
 }
 
-/// Download, decompress, and parse an unencrypted Zstd Sync V2 message batch into protobuf partitions.
-///
-/// # Errors
-/// Returns an error if the chunk is encrypted (`zprotoSync2`), malformed, or HTTP download fails.
 pub async fn fetch_sync_v2_messages(s: &Session, url: &str) -> Result<Vec<ParsedProtoPartition>> {
     let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
     let sek = s.zpw_sek.clone().unwrap_or_default();

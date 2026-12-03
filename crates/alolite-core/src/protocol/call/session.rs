@@ -1,13 +1,7 @@
-//! Pure `CallSession` state machine (`INV-5`, `INV-7`, `INV-9`).
-//!
-//! Zero `rusqlite`, network, or audio device imports; transitions consume [`CallEvent`]
-//! and emit pure [`CallEffect`] values for `CallManager` to execute.
-
 use anyhow::{bail, Result};
 
 use super::signaling::CallSignalCode;
 
-/// Lifecycle state of a single 1-1 ZRTC audio call (`INV-7`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CallState {
     Idle,
@@ -18,14 +12,12 @@ pub enum CallState {
     Ending,
 }
 
-/// Direction of the current call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CallDirection {
     Outgoing,
     Incoming,
 }
 
-/// Terminal reason recorded when a call transitions to [`CallState::Ending`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CallEndReason {
     Normal,
@@ -39,7 +31,6 @@ pub enum CallEndReason {
     NetworkError,
 }
 
-/// Pure input events driving [`CallSession::apply`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CallEvent {
     StartOutgoing {
@@ -89,7 +80,6 @@ pub enum CallEvent {
     TeardownComplete,
 }
 
-/// Pure side-effect descriptors emitted by [`CallSession::apply`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CallEffect {
     StateChanged(CallState),
@@ -133,7 +123,6 @@ impl Default for CallSession {
 }
 
 impl CallSession {
-    /// Create a new [`CallSession`] in [`CallState::Idle`].
     pub fn new() -> Self {
         Self {
             state: CallState::Idle,
@@ -149,27 +138,22 @@ impl CallSession {
         }
     }
 
-    /// Current lifecycle state.
     pub const fn state(&self) -> CallState {
         self.state
     }
 
-    /// Active `callId`, if non-`Idle`.
     pub const fn call_id(&self) -> Option<u32> {
         self.call_id
     }
 
-    /// Active `sessId`, if non-`Idle`.
     pub fn sess_id(&self) -> Option<&str> {
         self.sess_id.as_deref()
     }
 
-    /// Active remote peer user ID, if non-`Idle`.
     pub fn peer_id(&self) -> Option<&str> {
         self.peer_id.as_deref()
     }
 
-    /// Active call direction, if non-`Idle`.
     pub const fn direction(&self) -> Option<CallDirection> {
         self.direction
     }
@@ -179,21 +163,14 @@ impl CallSession {
         self.srtp_mode
     }
 
-    /// Whether local microphone is muted.
     pub const fn is_muted(&self) -> bool {
         self.is_muted
     }
 
-    /// Whether the call is currently on hold.
     pub const fn is_held(&self) -> bool {
         self.is_held
     }
 
-    /// Apply a [`CallEvent`] and return the resulting [`CallEffect`] list.
-    ///
-    /// # Errors
-    /// Returns an error when an illegal state transition is requested (e.g. starting
-    /// an outgoing call while another call is already active).
     pub fn apply(&mut self, event: CallEvent) -> Result<Vec<CallEffect>> {
         match event {
             CallEvent::StartOutgoing {

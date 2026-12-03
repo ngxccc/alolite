@@ -1,15 +1,5 @@
-//! Pure mobile and cloud synchronization protocol, binary container crypto, and wire decoders.
-//!
-//! Submodules keep `src/protocol/` free of `rusqlite` and `MessageStore` dependencies:
-//! - [`controls`]: Sync V1/V2 HTTP/WS requests, `/api/znoise` ID translation, and `MobileSyncControlEvent`.
-//! - [`zdb4`]: Ephemeral RSA-2048 sync keypair and `ZDB4.0` AES-256-CBC + XZ/LZMA container unpacker.
-//! - [`bin_net`]: `ChatContent.BinNet` binary TLV decoder for attachments, quotes, and mentions.
-//! - [`v2_proto`]: Sync V2 Ed25519/Curve25519 keys and `proto.Sync2` Protobuf chunk parser.
-//! - [`history`]: Pure thread cloud history fetch loop and pagination seam.
-//! - [`phone`]: Pure phone message sync, long-polling drain, and conversation preview fetching.
-//! - [`container`]: Mobile backup container (`.db.crypt`) and Sync V2 HTTP download and decryption.
-//!
-//! Pure SQLite archive persistence lives in `crate::storage::sync_ingest`, composed by `CoreEngine`.
+//! Pure mobile/cloud sync protocol, binary container crypto, and wire decoders (`INV-5`).
+//! SQLite archive persistence lives in `crate::storage::sync_ingest`, composed by `CoreEngine`.
 
 use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
@@ -43,16 +33,11 @@ pub use v2_proto::{
 };
 pub use zdb4::decrypt_and_unpack_zdb4_container;
 
-/// Per-`CoreEngine` synchronization flags, mobile temp key, status note, and ephemeral RSA keys.
 #[derive(Default)]
 pub struct SyncState {
-    /// Set by the GUI's "Dừng" button; checked between Cloud/Group history pages.
     pub cloud_cancel: AtomicBool,
-    /// True while a Cloud/Group sync runs, so a second click doesn't start a parallel one.
     pub cloud_running: AtomicBool,
-    /// Set by the GUI's "Dừng đồng bộ điện thoại" button (#68).
     pub phone_cancel: AtomicBool,
-    /// True while a phone message sync (`sync_phone_messages`) is active (#68).
     pub phone_running: AtomicBool,
     mobile_temp_key: Mutex<String>,
     mobile_sync_status: Mutex<Option<String>>,
@@ -60,14 +45,12 @@ pub struct SyncState {
 }
 
 impl SyncState {
-    /// Record a fresh `temp_key` received from a `transfer_after_login` control event.
     pub fn set_latest_mobile_temp_key(&self, temp_key: &str) {
         if let Ok(mut g) = self.mobile_temp_key.lock() {
             *g = temp_key.trim().to_string();
         }
     }
 
-    /// Return the most recent `temp_key` issued by the user's phone on login (if any).
     pub fn latest_mobile_temp_key(&self) -> String {
         self.mobile_temp_key
             .lock()
@@ -75,20 +58,18 @@ impl SyncState {
             .unwrap_or_default()
     }
 
-    /// Record the latest status returned by the user's phone (`WaitingConfirmOnPhone`, `MobileBusyRestoring`, etc.).
     pub fn set_last_mobile_sync_status(&self, status: Option<String>) {
         if let Ok(mut g) = self.mobile_sync_status.lock() {
             *g = status;
         }
     }
 
-    /// Read the latest status returned by the user's phone during `sync_phone_messages`.
     pub fn last_mobile_sync_status(&self) -> Option<String> {
         self.mobile_sync_status.lock().ok().and_then(|g| g.clone())
     }
 }
 
-/// Return the oldest server message ID in `t` when it advances past `current`, skipping `out_*` echoes.
+/// Returns the oldest numeric server message ID in `t` if different from `current`, skipping `out_*` echoes.
 pub fn next_cursor(t: &Thread, current: &str) -> Option<String> {
     let oldest = t
         .messages

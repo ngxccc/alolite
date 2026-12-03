@@ -1,8 +1,3 @@
-//! Pure network fetch and thread merging for phone message synchronization (#68).
-//!
-//! Orchestrates phone prompts, long-polling batch queue draining, conversation preview fetching,
-//! and cloud message backfill entirely in memory without touching SQLite.
-
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -19,7 +14,6 @@ use crate::protocol::session::Session;
 use crate::protocol::social::groups::resolve_thread_names;
 use crate::protocol::wire::{require_login, ActionAck};
 
-/// Validate the [`ActionAck`] returned by `pull_mobile_msg` (`cmd 12000`) and fail fast on non-zero `error_code`.
 pub(crate) fn validate_phone_sync_ack(ack: &ActionAck) -> Result<()> {
     if let Some(code) = ack.error_code {
         let msg = ack
@@ -38,17 +32,12 @@ pub(crate) fn validate_phone_sync_ack(ack: &ActionAck) -> Result<()> {
     Ok(())
 }
 
-/// Outcome of the pure-network phone synchronization phase.
 #[derive(Debug, Clone)]
 pub struct PhoneFetchOutcome {
     pub before_total: usize,
     pub cancelled: bool,
 }
 
-/// Synchronize messages from user's phone and cloud into in-memory `threads` without database access.
-///
-/// # Errors
-/// Returns an error if unauthenticated or network requests fail.
 pub async fn fetch_phone_messages<F>(
     s: &Session,
     sync_state: &SyncState,
@@ -286,7 +275,6 @@ where
     })
 }
 
-/// Format user-facing Vietnamese summary message after phone sync persistence finishes.
 pub fn format_phone_sync_final_message(
     sync_state: &SyncState,
     added: usize,

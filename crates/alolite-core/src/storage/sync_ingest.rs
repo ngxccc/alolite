@@ -1,9 +1,3 @@
-//! Pure SQLite archive ingestion and history persistence for mobile and cloud synchronization.
-//!
-//! Bridges plain protocol archive data with local SQLite persistence ([`super::MessageStore`])
-//! and cache files ([`super::thread_cache`]) without importing [`crate::protocol::session::Session`]
-//! or performing any HTTP requests.
-
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -21,7 +15,6 @@ use crate::protocol::sync::{
 };
 use crate::protocol::wire::strip_group_prefix;
 
-/// Extracted `ChatContent` row from a Sync V1 mobile SQLite conversation archive.
 #[derive(Debug, Clone)]
 pub struct RawArchiveRow {
     pub sender_id_num: i64,
@@ -33,7 +26,6 @@ pub struct RawArchiveRow {
     pub bin_net_opt: Option<Vec<u8>>,
 }
 
-/// Extracted conversation archive (`{fid}.db` or `group_{gid}.db`) awaiting `/api/znoise` mapping.
 #[derive(Debug, Clone)]
 pub struct ConvArchive {
     pub stem_fid: Option<i64>,
@@ -41,10 +33,6 @@ pub struct ConvArchive {
     pub rows: Vec<RawArchiveRow>,
 }
 
-/// Extract all `ChatContent` rows and plain numeric IDs from unpacked `ZDB4.0` SQLite entries.
-///
-/// # Errors
-/// Returns an error if creating the private temporary scratch directory fails.
 pub fn extract_conv_archives_from_entries(
     db_entries: Vec<(String, Vec<u8>)>,
     raw_uid: Option<i64>,
@@ -162,14 +150,11 @@ pub fn extract_conv_archives_from_entries(
     Ok((archives, fids, gids))
 }
 
-/// Commit extracted [`ConvArchive`] rows atomically into `store` and hydrate `cached_threads`.
-///
-/// # Errors
-/// Returns an error if the SQLite transaction fails.
-///
-/// # Invariants
-/// - INV-4: message rows are deduplicated idempotently by `msg_id`.
-#[allow(clippy::too_many_arguments)]
+/// `INV-4`: message rows are deduplicated idempotently by `msg_id`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "ingests unpacked mobile backup archives with identity maps"
+)]
 pub fn commit_conv_archives_to_store(
     store: &mut MessageStore,
     cached_threads: &mut Vec<Thread>,
@@ -338,11 +323,10 @@ pub fn commit_conv_archives_to_store(
     Ok(imported)
 }
 
-/// Commit extracted [`ConvArchive`] rows to SQLite and update the threads cache.
-///
-/// # Errors
-/// Returns an error if opening the store, committing archives, or hydrating threads fails.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "commits unpacked mobile backup archives and updates threads cache"
+)]
 pub fn commit_mobile_backup_to_store(
     paths: &AppPaths,
     db_path: impl AsRef<Path>,
@@ -369,10 +353,6 @@ pub fn commit_mobile_backup_to_store(
     Ok((imported, cached_threads))
 }
 
-/// Persist resolved non-generic thread names into an open [`MessageStore`] inside a transaction.
-///
-/// # Errors
-/// Returns an error if the SQLite transaction or any `upsert_thread` call fails.
 pub fn persist_resolved_thread_names_in_store(
     store: &mut MessageStore,
     threads: &[Thread],
@@ -396,10 +376,6 @@ pub fn persist_resolved_thread_names_in_store(
     Ok(())
 }
 
-/// Persist resolved thread names into SQLite and save updated threads cache.
-///
-/// # Errors
-/// Returns an error if opening the store or committing the transaction fails.
 pub fn persist_resolved_thread_names(
     paths: &AppPaths,
     uin: &str,
@@ -412,10 +388,6 @@ pub fn persist_resolved_thread_names(
     Ok(())
 }
 
-/// Ingest decoded Sync V2 message partitions into SQLite and update the threads cache.
-///
-/// # Errors
-/// Returns an error if opening SQLite or upserting fails.
 pub fn commit_sync_v2_messages_to_store(
     paths: &AppPaths,
     db_path: impl AsRef<Path>,
@@ -473,24 +445,15 @@ pub fn commit_sync_v2_messages_to_store(
     Ok(imported)
 }
 
-/// Query the oldest message ID for a thread from the store if it exists.
 pub fn oldest_message_id(db_path: impl AsRef<Path>, thread_id: &str) -> Option<String> {
     MessageStore::open(db_path).ok()?.oldest_msg_id(thread_id)
 }
 
-/// Persist a single thread snapshot into SQLite store.
-///
-/// # Errors
-/// Returns an error if opening store or writing fails.
 pub fn persist_thread_snapshot(db_path: impl AsRef<Path>, thread: &Thread) -> Result<usize> {
     let mut store = MessageStore::open(db_path)?;
     persist_threads(&mut store, std::slice::from_ref(thread))
 }
 
-/// Persist synchronized phone threads into SQLite and write `threads_cache.json`.
-///
-/// # Errors
-/// Returns an error if SQLite writes fail.
 pub fn commit_phone_sync_to_store(
     paths: &AppPaths,
     uin: &str,

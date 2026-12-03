@@ -1,20 +1,11 @@
-//! ParamCipher v2 — per-request parameter encryption.
-//!
-//! Protocol evidence: `re-notes/specs/auth-and-session.md` §1.3.
-//!
-//! The server rejects plain `params=` with `18060 Invalid encryption protocol`,
-//! so every authenticated and login call must use this path.
-
 use anyhow::Result;
 use serde_json::{json, Map, Value};
 
 use crate::crypto;
 
-/// `zsecureSecrets().getParamCipherKey()` — 32 ASCII chars, used directly as the
-/// AES-256 key (`{key:"utf-8"}`).
+/// 32-byte UTF-8 AES-256 key used to derive `zcid`.
 pub const PARAM_CIPHER_KEY: &[u8] = b"3FC4F0D2AB50057BCE0D90D9187A22B1";
 
-/// Split a string into chars at even and odd indices. `processStr`.
 fn split_even_odd(s: &str) -> (Vec<char>, Vec<char>) {
     let chars: Vec<char> = s.chars().collect();
     let even = chars.iter().step_by(2).copied().collect();
@@ -22,8 +13,6 @@ fn split_even_odd(s: &str) -> (Vec<char>, Vec<char>) {
     (even, odd)
 }
 
-/// `Math.random().toString(16).substr(2, n)` — 8 random hex chars would be 4 bytes;
-/// the bundle produces 6..12 hex chars.
 pub fn random_hex(len: usize) -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
     let mut seed = SystemTime::now()
@@ -43,7 +32,6 @@ pub fn random_hex(len: usize) -> String {
     out
 }
 
-/// `C.encodeAES(key, text, "hex", true)` — AES-256-CBC, zero IV, PKCS7, hex, uppercased.
 fn encode_hex_upper(key: &[u8], text: &str) -> Result<String> {
     let b64 = crypto::encode_aes(key, text)?;
     use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -55,19 +43,15 @@ fn encode_hex_upper(key: &[u8], text: &str) -> Result<String> {
     }))
 }
 
-/// One ParamCipher instance = one request's worth of encryption material.
+/// Per-request encryption material; servers reject unencrypted `params=` with `18060`.
 pub struct ParamCipher {
-    /// `zcid` — AES(key, "{type},{imei},{firstLaunchTime}") hex uppercase.
     pub zcid: String,
-    /// `zcid_ext` — 6..12 random hex chars.
     pub zcid_ext: String,
-    /// Derived AES key for the payload.
     pub encrypt_key: String,
     pub enc_ver: &'static str,
 }
 
 impl ParamCipher {
-    /// `new C({type, imei, firstLaunchTime})`.
     pub fn new(api_type: &str, imei: &str, first_launch_time: i64) -> Result<Self> {
         let plain = format!("{api_type},{imei},{first_launch_time}");
         let zcid = encode_hex_upper(PARAM_CIPHER_KEY, &plain)?;
@@ -89,7 +73,6 @@ impl ParamCipher {
         })
     }
 
-    /// `getParams()` → `{zcid, zcid_ext, enc_ver}`.
     pub fn params(&self) -> Value {
         json!({
             "zcid": self.zcid,
@@ -98,19 +81,12 @@ impl ParamCipher {
         })
     }
 
-    /// Encrypt a payload object → base64(AES(encrypt_key, JSON)).
     pub fn encrypt_payload(&self, payload: &Value) -> Result<String> {
         crypto::encode_aes(self.encrypt_key.as_bytes(), &payload.to_string())
     }
 
-    /// The full request body, per `encryptParam(tag)`.
-    ///
-    /// \[O\] Signed field set, confirmed byte-exact against a working live request:
-    /// `{client_version, enc_ver, params, type, zcid, zcid_ext}` — sorted by key name.
-    /// Anything added afterwards (`ref`, `nretry`) must stay out of the hash.
-    ///
-    /// The `tag` is the endpoint name lowercased with dashes removed:
-    /// `/api/login/getLoginInfo` → `getlogininfo`.
+    /// Signs `{client_version, enc_ver, params, type, zcid, zcid_ext}`; extra query keys
+    /// appended later (e.g. `ref`, `nretry`) must stay excluded from `signkey`.
     pub fn build_body(
         &self,
         api_type: &str,
@@ -133,11 +109,7 @@ impl ParamCipher {
         Ok(Value::Object(m))
     }
 
-    /// The AES key for this request. **This is the only key**: it decrypts the response
-    /// too. There is no separate `enk` query parameter in the real protocol.
-    ///
-    /// \[O\] Verified against a live Zalo Web session: `params` and the response `data`
-    /// both decrypt with this value and zero IV.
+    /// Same key decrypts both outbound `params` and response `data` (zero IV); no separate `enk` param exists.
     pub fn key(&self) -> &str {
         &self.encrypt_key
     }
@@ -207,9 +179,6 @@ mod tests {
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
     }
 
-    /// Real capture from a live login: the server answered error_code 0 and returned this
-    /// blob. Decrypting with our `enk` must yield a JSON envelope, proving the key
-    /// derivation is byte-exact even though the *signature* was rejected (18022).
     #[test]
     fn decrypts_real_login_response() {
         const ENK: &str = "0FCB6C6570D6E640AC3600DB0FED524F";

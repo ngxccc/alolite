@@ -1,9 +1,3 @@
-//! Audio I/O backend abstraction for ZRTC call media.
-//!
-//! Linux uses `libpulse-simple` with `tlength = 1920` (60 ms) so `pa_simple_write`
-//! blocks on the soundcard's hardware sample clock (`re-notes/specs/calls-and-zrtc.md` §4.1).
-//! Headless and default builds use [`NullAudioBackend`].
-
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -12,40 +6,27 @@ use super::FRAME_SAMPLES;
 #[cfg(alolite_call_native)]
 use super::{CHANNELS, PLAYBACK_TLENGTH_BYTES, SAMPLE_RATE_HZ};
 
-/// Direction/kind of an audio device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum AudioDeviceKind {
-    /// Microphone / audio capture source.
     Input,
-    /// Speaker / audio playback sink.
     Output,
 }
 
-/// Enumerated audio input (microphone) or output (speaker) device.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct AudioDeviceInfo {
-    /// Backend device identifier (`"default"` for system default).
     pub id: String,
-    /// Human-readable device label for UI display.
     pub name: String,
-    /// Whether this device is an input (mic) or output (speaker).
     pub kind: AudioDeviceKind,
-    /// True if this is the system default device.
     pub is_default: bool,
 }
 
-/// Snapshot of available audio input and output devices.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct AudioDeviceList {
-    /// Available microphone / capture devices.
     pub inputs: Vec<AudioDeviceInfo>,
-    /// Available speaker / playback devices.
     pub outputs: Vec<AudioDeviceInfo>,
 }
 
-/// Normalize a UI/IPC device identifier for [`PulseAudioBackend::open`].
-///
 /// Treats `None`, `""`, and `"default"` as `None` (system default device).
 pub fn normalize_device_id(id: Option<&str>) -> Option<&str> {
     match id.map(str::trim) {
@@ -54,11 +35,6 @@ pub fn normalize_device_id(id: Option<&str>) -> Option<&str> {
     }
 }
 
-/// Enumerate available audio input and output devices.
-///
-/// Uses PulseAudio/PipeWire introspection on Linux when the `call` feature is enabled,
-/// falling back to [`NullAudioBackend::list_devices`] if the daemon is unreachable or
-/// on headless/non-`call` builds.
 pub fn list_audio_devices() -> AudioDeviceList {
     #[cfg(alolite_call_native)]
     {
@@ -82,32 +58,19 @@ pub fn list_audio_devices() -> AudioDeviceList {
     NullAudioBackend::list_devices()
 }
 
-/// Synchronous 20 ms frame-based audio I/O backend.
-///
-/// Implementations must run on a dedicated audio thread, never on the UI thread (`INV-3`, `INV-9`).
+/// Synchronous 20 ms frame-based audio I/O backend; must run on a dedicated audio thread (`INV-3`, `INV-9`).
 pub trait AudioBackend: Send {
-    /// Human-readable backend identifier (e.g. `"pulse-simple"`, `"null"`).
     fn name(&self) -> &'static str;
 
-    /// Read one 20 ms mono PCM frame (`320` samples at 16 kHz) from the microphone.
-    ///
-    /// # Errors
-    /// Returns an error if `pcm.len() != FRAME_SAMPLES` or the underlying audio stream fails.
     fn read_frame(&mut self, pcm: &mut [i16]) -> Result<()>;
 
-    /// Write one 20 ms mono PCM frame (`320` samples at 16 kHz) to the speaker.
-    ///
-    /// # Errors
-    /// Returns an error if `pcm.len() != FRAME_SAMPLES` or the underlying audio stream fails.
     fn write_frame(&mut self, pcm: &[i16]) -> Result<()>;
 
-    /// Combined playback + capture stream latency in milliseconds, if supported by the backend.
     fn total_latency_ms(&self) -> Option<i32> {
         None
     }
 }
 
-/// No-op audio backend for headless (`--mcp` / `--api-only`) and default non-`call` builds.
 #[derive(Debug, Default)]
 pub struct NullAudioBackend {
     frames_written: u64,
@@ -115,22 +78,18 @@ pub struct NullAudioBackend {
 }
 
 impl NullAudioBackend {
-    /// Create a new silent/discarding audio backend.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Number of 20 ms frames written via [`AudioBackend::write_frame`].
     pub fn frames_written(&self) -> u64 {
         self.frames_written
     }
 
-    /// Number of 20 ms frames read via [`AudioBackend::read_frame`].
     pub fn frames_read(&self) -> u64 {
         self.frames_read
     }
 
-    /// Return fallback default input/output entries for headless or non-`call` environments.
     pub fn list_devices() -> AudioDeviceList {
         AudioDeviceList {
             inputs: vec![AudioDeviceInfo {
@@ -178,8 +137,6 @@ impl AudioBackend for NullAudioBackend {
     }
 }
 
-/// Disambiguate duplicate PulseAudio/PipeWire device descriptions (e.g. multiple HDMI outputs
-/// sharing `"Radeon High Definition Audio Controller"`) and mark the system default device.
 pub fn disambiguate_device_names(devices: &mut [AudioDeviceInfo]) {
     use std::collections::HashMap;
 
@@ -378,7 +335,6 @@ mod pulse {
             .into_owned()
     }
 
-    /// Independent `libpulse-simple` playback stream.
     pub struct PulsePlayback {
         raw: *mut PaSimple,
     }
@@ -387,10 +343,6 @@ mod pulse {
     unsafe impl Send for PulsePlayback {}
 
     impl PulsePlayback {
-        /// Open a PulseAudio/PipeWire playback stream on `playback_dev` (`None` = system default).
-        ///
-        /// # Errors
-        /// Returns an error if PulseAudio rejects the stream or `playback_dev` has an interior NUL.
         pub fn open(playback_dev: Option<&str>) -> Result<Self> {
             let app_name = CString::new("AloLite").expect("static string");
             let pb_stream = CString::new("ZRTC Playback").expect("static string");
@@ -421,10 +373,6 @@ mod pulse {
             Ok(Self { raw })
         }
 
-        /// Write one 20 ms mono PCM frame (`320` samples) to the speaker.
-        ///
-        /// # Errors
-        /// Returns an error if `pcm.len() != FRAME_SAMPLES` or `pa_simple_write` fails.
         pub fn write_frame(&mut self, pcm: &[i16]) -> Result<()> {
             if pcm.len() != FRAME_SAMPLES {
                 anyhow::bail!(
@@ -444,7 +392,6 @@ mod pulse {
             Ok(())
         }
 
-        /// Measured playback stream latency in microseconds.
         pub fn latency_us(&self) -> Option<u64> {
             let mut err: c_int = 0;
             // SAFETY: `self.raw` is a valid live `pa_simple` handle.
@@ -462,7 +409,6 @@ mod pulse {
         }
     }
 
-    /// Independent `libpulse-simple` capture stream.
     pub struct PulseCapture {
         raw: *mut PaSimple,
     }
@@ -471,10 +417,6 @@ mod pulse {
     unsafe impl Send for PulseCapture {}
 
     impl PulseCapture {
-        /// Open a PulseAudio/PipeWire capture stream on `capture_dev` (`None` = system default).
-        ///
-        /// # Errors
-        /// Returns an error if PulseAudio rejects the stream or `capture_dev` has an interior NUL.
         pub fn open(capture_dev: Option<&str>) -> Result<Self> {
             let app_name = CString::new("AloLite").expect("static string");
             let cap_stream = CString::new("ZRTC Capture").expect("static string");
@@ -505,10 +447,6 @@ mod pulse {
             Ok(Self { raw })
         }
 
-        /// Read one 20 ms mono PCM frame (`320` samples) from the microphone.
-        ///
-        /// # Errors
-        /// Returns an error if `pcm.len() != FRAME_SAMPLES` or `pa_simple_read` fails.
         pub fn read_frame(&mut self, pcm: &mut [i16]) -> Result<()> {
             if pcm.len() != FRAME_SAMPLES {
                 anyhow::bail!(
@@ -528,7 +466,6 @@ mod pulse {
             Ok(())
         }
 
-        /// Measured capture stream latency in microseconds.
         pub fn latency_us(&self) -> Option<u64> {
             let mut err: c_int = 0;
             // SAFETY: `self.raw` is a valid live `pa_simple` handle.
@@ -546,7 +483,6 @@ mod pulse {
         }
     }
 
-    /// Linux `libpulse-simple` duplex audio backend paced by the hardware sample clock.
     pub struct PulseAudioBackend {
         playback: *mut PaSimple,
         capture: *mut PaSimple,
@@ -557,7 +493,6 @@ mod pulse {
     unsafe impl Send for PulseAudioBackend {}
 
     impl PulseAudioBackend {
-        /// Build the `pa_sample_spec` for 16 kHz mono signed 16-bit LE PCM.
         pub(super) fn sample_spec() -> PaSampleSpec {
             PaSampleSpec {
                 format: PA_SAMPLE_S16LE,
@@ -566,8 +501,7 @@ mod pulse {
             }
         }
 
-        /// Build the playback `pa_buffer_attr` with `tlength = 1920` (60 ms) so
-        /// `pa_simple_write` blocks on the hardware sample clock.
+        // tlength = 1920 (60 ms) paces `pa_simple_write` to the hardware sample clock.
         pub(super) fn playback_buffer_attr() -> PaBufferAttr {
             PaBufferAttr {
                 maxlength: u32::MAX,
@@ -578,8 +512,7 @@ mod pulse {
             }
         }
 
-        /// Build the capture `pa_buffer_attr` with `fragsize = 640` (20 ms) so
-        /// `pa_simple_read` does not inherit PulseAudio's 2-second default record buffer.
+        // fragsize = 640 (20 ms) avoids PulseAudio's 2-second default record buffer.
         pub(super) fn capture_buffer_attr() -> PaBufferAttr {
             let frame_bytes = (FRAME_SAMPLES * std::mem::size_of::<i16>()) as u32;
             PaBufferAttr {
@@ -591,11 +524,6 @@ mod pulse {
             }
         }
 
-        /// Open duplex PulseAudio/PipeWire playback and capture streams.
-        ///
-        /// # Errors
-        /// Returns an error if the PulseAudio daemon is unreachable or rejects the stream parameters,
-        /// or if `dev` contains an interior NUL byte.
         pub fn open(playback_dev: Option<&str>, capture_dev: Option<&str>) -> Result<Self> {
             let app_name = CString::new("AloLite").expect("static string");
             let pb_stream = CString::new("ZRTC Playback").expect("static string");
@@ -655,10 +583,6 @@ mod pulse {
             Ok(Self { playback, capture })
         }
 
-        /// Enumerate PulseAudio/PipeWire sinks (speakers) and non-monitor sources (microphones).
-        ///
-        /// # Errors
-        /// Returns an error if the PulseAudio mainloop/context cannot be initialized or fails to connect.
         pub fn list_devices() -> Result<AudioDeviceList> {
             #[derive(Default)]
             struct CollectState {

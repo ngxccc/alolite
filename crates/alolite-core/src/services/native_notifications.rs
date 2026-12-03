@@ -1,4 +1,3 @@
-//! Bounded macOS notification authorization bridge, without notification delivery.
 use std::{
     path::{Path, PathBuf},
     process::Stdio,
@@ -6,24 +5,16 @@ use std::{
 };
 use tokio::io::AsyncReadExt;
 
-/// Authorization reported by the operating system helper.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AuthorizationStatus {
-    /// The user has not chosen yet.
     NotDetermined,
-    /// The user denied authorization.
     Denied,
-    /// Alerts are authorized.
     Authorized,
-    /// Quiet alerts are authorized.
     Provisional,
-    /// Temporary authorization is available.
     Ephemeral,
-    /// The operating system cannot report authorization.
     Unavailable,
 }
 impl AuthorizationStatus {
-    /// Vietnamese label for the Settings panel.
     pub fn label(self) -> &'static str {
         match self {
             Self::NotDetermined => "Chưa yêu cầu quyền",
@@ -35,18 +26,13 @@ impl AuthorizationStatus {
         }
     }
 }
-/// Bounded helper failures; raw helper output never reaches the UI.
+/// Raw helper output never reaches the UI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotificationError {
-    /// Permission requests require an explicit user gesture.
     ExplicitUserActionRequired,
-    /// This platform or installation has no executable helper.
     HelperUnavailable,
-    /// The helper exceeded its deadline.
     Timeout,
-    /// The helper exited unsuccessfully or returned invalid/oversized output.
     InvalidResponse,
-    /// The child pipe could not be read.
     Io,
 }
 impl std::fmt::Display for NotificationError {
@@ -153,18 +139,10 @@ async fn platform_invoke(
     }
     invoke(&helper_path(), command, deadline).await
 }
-/// Read authorization without asking for permission or posting a notification.
-///
-/// # Errors
-/// Returns a typed error for unsupported platforms, missing helpers, deadlines or invalid output.
 pub async fn status() -> Result<AuthorizationStatus, NotificationError> {
     platform_invoke("--status", Duration::from_secs(10)).await
 }
-/// Request authorization only after the user explicitly clicks the permission button.
-///
-/// # Errors
-/// Returns `ExplicitUserActionRequired` before spawning when the gesture is absent,
-/// or a typed helper error otherwise. This function never posts notifications.
+/// Never posts notifications; requires `explicit_user_action == true` before spawning.
 pub async fn request_if_user_action(
     explicit_user_action: bool,
 ) -> Result<AuthorizationStatus, NotificationError> {

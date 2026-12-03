@@ -1,5 +1,3 @@
-//! URL detection, `/api/message/parselink` resolution, safe OpenGraph HTML fallback, and link message sending.
-
 use crate::protocol::wire::{
     next_client_message_id, obj, opt_str, require_login, strip_group_prefix, unwrap_data,
     SendMessageReceipt, WireData,
@@ -21,7 +19,6 @@ pub struct LinkMetadata {
     pub src: String,
 }
 
-/// Extract the first `https://` or `http://` URL from a message text string.
 pub fn extract_first_url(text: &str) -> Option<String> {
     let trimmed = text.trim();
     let pos = trimmed
@@ -189,7 +186,6 @@ fn parse_opengraph_html_bytes(url: &str, raw_bytes: &[u8]) -> Option<LinkMetadat
     })
 }
 
-/// Scrape OpenGraph / Twitter Card / HTML `<meta>` tags directly from an external webpage URL.
 pub async fn scrape_opengraph_metadata(url: &str) -> Option<LinkMetadata> {
     if is_binary_document_or_media_url(url) {
         return None;
@@ -233,21 +229,6 @@ fn is_placeholder_zalo_thumb(thumb: &str) -> bool {
         || thumb.contains("aHR0cHM6Ly9yZXMtemFsby56YWRuLnZuL3VwbG9hZC9tZWRpYS8yMDE5LzEwLzE1L2ZlZWRfdGh1bWJfbGlua19fMV9fMTU3MTEzMzEyMjc3OF85Mzc4MC5wbmc=")
 }
 
-/// `data` object of `/api/message/parselink` (cmd `11285`).
-///
-/// # Wire Response Example
-/// ```json
-/// {
-///   "title": "Zalo",
-///   "desc": "Ứng dụng nhắn tin",
-///   "thumb": "https://thumb.example/1",
-///   "src": "zalo.me"
-/// }
-/// ```
-///
-/// # Core Transformation
-/// Fills [`LinkMetadata`]; values equal to the URL itself and placeholder thumbs are rejected by
-/// the caller rather than here.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LinkMetaWireData {
@@ -266,26 +247,20 @@ impl LinkMetaWireData {
         opt_str(self.title.as_ref()).map(str::trim)
     }
 
-    /// Trimmed page description.
     pub fn desc(&self) -> Option<&str> {
         opt_str(self.desc.as_ref()).map(str::trim)
     }
 
-    /// Trimmed thumbnail URL.
     pub fn thumb(&self) -> Option<&str> {
         opt_str(self.thumb.as_ref()).map(str::trim)
     }
 
-    /// Trimmed source host.
     pub fn src(&self) -> Option<&str> {
         opt_str(self.src.as_ref()).map(str::trim)
     }
 }
 
-/// Parse rich link metadata via `/api/message/parselink` (`cmd 11285`) with OpenGraph HTML fallback.
-///
-/// # Errors
-/// Infallible in normal flow; returns `Ok(LinkMetadata)` falling back to the URL's domain title.
+/// Resolve link metadata via `/api/message/parselink`, falling back to OpenGraph scraping and domain title.
 pub async fn parse_link_metadata(s: &Session, raw_url: &str) -> Result<LinkMetadata> {
     let url = raw_url.trim().to_string();
     let domain = url
@@ -356,10 +331,7 @@ pub async fn parse_link_metadata(s: &Session, raw_url: &str) -> Result<LinkMetad
     Ok(meta)
 }
 
-/// Send a rich link message (`cmd 11286` 1-1 / `cmd 11193` Group), falling back to plain text on failure.
-///
-/// # Errors
-/// Returns an error if unauthenticated or both link send and text fallback fail.
+/// Send a rich link message, falling back to plain text on failure.
 pub async fn send_link_message(
     s: &Session,
     to_id: &str,
@@ -370,10 +342,7 @@ pub async fn send_link_message(
     send_link_message_with_client_id(s, to_id, text, meta, is_group, next_client_message_id()).await
 }
 
-/// Send a rich link message with a caller-supplied monotonic `clientId`.
-///
-/// # Errors
-/// Returns an error if unauthenticated or both link send and text fallback fail.
+/// Send a rich link message preserving `clientId`, falling back to plain text on failure.
 pub async fn send_link_message_with_client_id(
     s: &Session,
     to_id: &str,

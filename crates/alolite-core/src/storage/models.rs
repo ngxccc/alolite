@@ -32,14 +32,11 @@ pub struct MessageStore {
 }
 
 impl MessageStore {
-    /// Messages per thread loaded at startup / on refresh. The list only needs the newest one
-    /// for ordering and preview; opening a thread reads deeper (`LoadGroupHistory`).
+    /// Startup preload count per thread; deeper history loads on demand via `LoadGroupHistory`.
     pub const PRELOAD_MSGS: usize = 20;
 }
 
-/// Returns the database path scoped to the active account UIN inside `paths`.
-/// If `uin` is provided: `<data_dir>/accounts/<uin>_history.db`.
-/// If `uin` is empty: falls back to `<data_dir>/zalo_history.db`.
+/// Falls back to legacy `zalo_history.db` when `uin` is empty.
 pub fn db_path_for_account(paths: &AppPaths, uin: &str) -> PathBuf {
     if uin.is_empty() {
         paths.legacy_history_db()

@@ -1,7 +1,3 @@
-//! Ephemeral RSA-2048 Sync V1 keypair and `ZDB4.0` AES-256-CBC + XZ/LZMA container unpacker.
-//!
-//! Pure byte-to-byte cryptographic and container parser (`re-notes/specs/sync-and-e2ee.md` §2.3).
-
 use std::io::Cursor;
 
 use anyhow::Result;
@@ -9,12 +5,10 @@ use anyhow::Result;
 use super::SyncState;
 
 impl SyncState {
-    /// Retrieve the active RSA-2048 keypair used for mobile sync decryption without consuming it.
     pub fn get_sync_keys(&self) -> Option<(rsa::PrivateKey, String)> {
         self.rsa_keys.lock().ok().and_then(|g| g.clone())
     }
 
-    /// Retrieve the active RSA-2048 SPKI Base64 public key.
     pub fn get_sync_public_key(&self) -> Option<String> {
         self.rsa_keys
             .lock()
@@ -22,15 +16,13 @@ impl SyncState {
             .and_then(|g| g.as_ref().map(|(_, pub_k)| pub_k.clone()))
     }
 
-    /// Clear the active ephemeral RSA sync keys once sync is finalized.
     pub fn clear_sync_keys(&self) {
         if let Ok(mut g) = self.rsa_keys.lock() {
             *g = None;
         }
     }
 
-    /// Generate a 2048-bit RSA SubjectPublicKeyInfo (`SPKI`) DER Base64 key (`294 bytes` -> `392 chars`)
-    /// matching `sync-message-key-generator` for `pullMobileMsg` (`cmd 12000`).
+    /// Generates a 2048-bit RSA SPKI DER Base64 key (`294` bytes) for `pullMobileMsg` (`12000`).
     pub fn generate_sync_public_key(&self) -> String {
         use base64::Engine;
         use rsa::pkcs8::EncodePublicKey;
@@ -92,14 +84,8 @@ fn decompress_zdb4_stream(compressed: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Decrypt and unpack a Sync V1 `ZDB4.0` `.db.crypt` container into `(entry_name, sqlite_bytes)` pairs.
-///
-/// Each `65,536`-byte ciphertext chunk is decrypted independently with `AES-256-CBC` and a zero IV
-/// using the 32-byte uppercase hex representation of `raw_key`.
-///
-/// # Errors
-/// Returns an error if `raw_key` is shorter than 16 bytes, `crypt_data` lacks the `ZDB4.0` header,
-/// TOC bounds are invalid, or LZMA/XZ decompression fails.
+/// Decrypts and unpacks a `ZDB4.0` `.db.crypt` container into `(entry_name, sqlite_bytes)` pairs.
+/// Each 65,536-byte chunk uses `AES-256-CBC` with a zero IV and the 32-byte uppercase hex `raw_key`.
 pub fn decrypt_and_unpack_zdb4_container(
     crypt_data: &[u8],
     raw_key: &[u8],

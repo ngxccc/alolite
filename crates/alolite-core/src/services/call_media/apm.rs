@@ -1,8 +1,3 @@
-//! Embedded WebRTC Audio Processing Module (AEC, Noise Suppression, High Pass Filter).
-//!
-//! Provides in-process acoustic echo cancellation and background noise suppression
-//! when `webrtc-audio-processing-1` is present at build time.
-
 use std::os::raw::{c_int, c_void};
 use std::sync::atomic::{AtomicI32, Ordering};
 
@@ -31,7 +26,6 @@ extern "C" {
     fn alolite_apm_destroy(handle: *mut c_void);
 }
 
-/// Safe wrapper around `webrtc::AudioProcessing` for 16 kHz mono AEC + NS + HPF.
 pub struct Apm {
     raw: *mut c_void,
     delay_ms: AtomicI32,
@@ -42,11 +36,6 @@ pub struct Apm {
 unsafe impl Send for Apm {}
 
 impl Apm {
-    /// Instantiate a WebRTC AudioProcessing instance.
-    ///
-    /// # Errors
-    /// Returns an error if `webrtc-audio-processing-1` was unavailable at build time
-    /// or failed to initialize.
     pub fn new(
         sample_rate_hz: i32,
         channels: i32,
@@ -75,7 +64,6 @@ impl Apm {
         })
     }
 
-    /// Feed speaker render audio as the echo cancellation reference.
     pub fn process_render(&self, pcm: &[i16]) {
         if self.raw.is_null() || pcm.is_empty() {
             return;
@@ -90,7 +78,6 @@ impl Apm {
         }
     }
 
-    /// Process microphone capture audio in-place through AEC, NS, and HPF.
     pub fn process_capture(&self, pcm: &mut [i16]) {
         if self.raw.is_null() || pcm.is_empty() {
             return;
@@ -107,7 +94,6 @@ impl Apm {
         }
     }
 
-    /// Update the estimated render-to-capture acoustic delay in milliseconds.
     pub fn set_delay_ms(&self, delay_ms: i32) {
         self.delay_ms.store(delay_ms, Ordering::Relaxed);
     }

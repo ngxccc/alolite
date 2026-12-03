@@ -1,6 +1,3 @@
-//! HTTP long-polling (`getChatFromPolling`), `/api/preloadconvers/get-last-msgs`,
-//! cloud history (`/api/cm/getrecentv2` / `getoldv2`), and wire message parser.
-
 pub mod batch;
 pub mod fetch;
 pub mod merge;

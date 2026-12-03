@@ -1,9 +1,3 @@
-//! Asynchronous 3-channel WAV debug dumper for tuning call AEC/NS/AGC.
-//!
-//! Activated only when `ALOLITE_CALL_DUMP_WAV` is set (`1`/`true`/`yes` or a directory path).
-//! Captures 16 kHz 16-bit 3-channel PCM (`ch0 = mic_raw`, `ch1 = mic_proc`, `ch2 = speaker`)
-//! via a bounded `try_send` channel so audio capture/playout threads never block on disk I/O.
-
 use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::{BufWriter, Seek, SeekFrom, Write};
@@ -18,22 +12,18 @@ const WAV_HEADER_LEN: u64 = 44;
 const CHANNEL_CAPACITY: usize = 256;
 const MAX_SKEW_FRAMES: usize = 4;
 
-/// PCM frame sent from capture/playout threads to the background WAV writer.
 #[allow(
     clippy::large_enum_variant,
     reason = "inline fixed arrays avoid heap allocation on 20 ms real-time audio threads"
 )]
 pub enum WavDumpMsg {
-    /// One 20 ms microphone frame before (`raw`) and after (`proc`) APM + AGC.
     Capture {
         raw: [i16; FRAME_SAMPLES],
         proc: [i16; FRAME_SAMPLES],
     },
-    /// One 20 ms speaker render frame fed to PulsePlayback and AEC reverse stream.
     Render([i16; FRAME_SAMPLES]),
 }
 
-/// Resolve the output `.wav` path from `ALOLITE_CALL_DUMP_WAV`, if enabled.
 #[must_use]
 pub fn resolve_dump_path_from_value(
     val: Option<&str>,
@@ -56,10 +46,7 @@ pub fn resolve_dump_path_from_value(
     Some(dir.join(format!("call-dump-{call_id}.wav")))
 }
 
-/// Start the async WAV dumper if `ALOLITE_CALL_DUMP_WAV` is enabled.
-///
-/// Returns `(capture_tx, render_tx, writer_join_handle)`. Dropping both senders flushes
-/// and finalizes the WAV RIFF header cleanly.
+/// Dropping both returned senders flushes and finalizes the WAV RIFF header.
 #[must_use]
 pub fn start_from_env(
     call_id: u32,
@@ -74,7 +61,6 @@ pub fn start_from_env(
     start_at_path(path)
 }
 
-/// Start the async WAV dumper writing directly to `path`.
 #[must_use]
 pub fn start_at_path(
     path: PathBuf,

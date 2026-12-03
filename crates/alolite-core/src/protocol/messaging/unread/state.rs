@@ -1,5 +1,3 @@
-//! In-memory unread state entity following server read cursors.
-
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};

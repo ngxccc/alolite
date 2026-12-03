@@ -1,5 +1,3 @@
-//! Parameter encryption, common query parameters, and AES response decryption.
-
 use anyhow::Result;
 use serde_json::Value;
 
@@ -8,20 +6,15 @@ use super::{Session, ZPW_TYPE, ZPW_VER};
 use crate::crypto;
 
 impl Session {
-    /// `_constructUrlParams(se)` → `zpw_ver=695&zpw_type=23`.
     pub fn common_params(&self) -> String {
         format!("zpw_ver={ZPW_VER}&zpw_type={ZPW_TYPE}")
     }
 
-    /// The raw session AES key as bytes, for response decryption.
     pub fn session_key_bytes(&self) -> &[u8] {
         self.secret_key.as_deref().unwrap_or(&[])
     }
 
-    /// `getEncodedParams(obj)` → url-encoded `encodeAES(json)` (`INV-1`).
-    ///
-    /// # Errors
-    /// Returns an error if the session lacks an AES secret key or AES-CBC encryption fails.
+    /// Encrypt and URL-encode `v` as `params` (`INV-1`).
     pub fn encoded_params(&self, v: &Value) -> Result<String> {
         let key = self
             .secret_key
@@ -31,12 +24,11 @@ impl Session {
         Ok(urlencode(&b64))
     }
 
-    /// Plain `params=<url-encoded json>` for pre-login endpoints.
     pub fn plain_params(v: &Value) -> String {
         format!("params={}", urlencode(&v.to_string()))
     }
 
-    /// `decryptResp` — when the request was param-encrypted, `data` comes back as base64 AES.
+    /// Decrypts base64 AES `data` payloads when a session key is present, returning `v` otherwise.
     pub async fn maybe_decrypt(&self, v: Value, key: &[u8]) -> Value {
         let Some(data) = v.get("data") else {
             return v;

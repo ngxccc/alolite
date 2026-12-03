@@ -1,15 +1,7 @@
-//! Terminal and image rendering utilities for QR login payloads and server PNGs.
-
 use anyhow::{bail, Result};
 
 use super::types::QrLogin;
 
-/// Draw the QR as terminal art.
-///
-/// With `self_g = 1` the payload is rendered by `Dense1x2`, which packs two module rows into
-/// one character cell so the code keeps its square proportions. With `self_g = 0` the code
-/// only exists as the server's PNG, so its pixels are downscaled to the terminal grid and
-/// drawn with half-block characters.
 pub fn render_terminal(q: &QrLogin) -> Result<String> {
     use qrcode::render::unicode::Dense1x2;
 
@@ -30,8 +22,6 @@ pub fn render_terminal(q: &QrLogin) -> Result<String> {
         .build())
 }
 
-/// Half-block rendering of the server PNG, scaled with nearest-neighbour so the modules stay
-/// crisp. `cols` is the maximum character width the terminal is assumed to have.
 fn render_terminal_png(q: &QrLogin, cols: u32) -> Result<String> {
     let (w, h, rgba) = q.rgba()?;
     let scale = (w.max(1)).div_ceil(cols.max(1));
@@ -64,7 +54,6 @@ fn render_terminal_png(q: &QrLogin, cols: u32) -> Result<String> {
     Ok(art)
 }
 
-/// Write the server-rendered PNG to disk, when there is one.
 pub fn save_png(q: &QrLogin, path: impl AsRef<std::path::Path>) -> Result<()> {
     use base64::{engine::general_purpose::STANDARD as B64, Engine};
     let Some(b64) = q.base64_png.as_deref() else {

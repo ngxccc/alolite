@@ -1,15 +1,10 @@
-//! Transactional release installation and atomic staging.
-
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Explicit destination selected by the platform adapter, not remote metadata.
 pub enum InstallTarget {
-    /// Replace a portable executable and preserve its permissions.
     Portable(PathBuf),
-    /// Save an installer for the platform launcher.
     Installer(PathBuf),
 }
 
@@ -43,17 +38,13 @@ fn remove_staging(path: &Path) {
     let _ = fs::remove_file(path);
 }
 
-/// Portable installation staged without replacing or launching the running executable.
 /// Dropping an uncommitted transaction preserves the original executable.
 pub struct DeferredPortableInstall {
     prepared: PreparedInstall,
 }
 
 impl DeferredPortableInstall {
-    /// Replace the executable and launch only after the caller has joined its worker.
-    ///
-    /// # Errors
-    /// Returns replacement, launch or explicit rollback errors.
+    /// Replace and launch only after the caller has joined its workers.
     pub fn launch_and_finish(
         self,
         launch: impl FnOnce(&Path) -> Result<(), String>,
@@ -61,19 +52,11 @@ impl DeferredPortableInstall {
         self.prepared.finish(launch)
     }
 
-    /// Discard the staged update and preserve the original executable.
-    ///
-    /// # Errors
-    /// Returns a rollback error if replacement happened before cancellation.
     pub fn abort(mut self) -> Result<(), String> {
         self.prepared.rollback()
     }
 }
 
-/// Stage validated portable bytes without replacing or launching any executable.
-///
-/// # Errors
-/// Returns filesystem errors while preparing private sibling files.
 pub fn stage_portable_release(
     bytes: &[u8],
     destination: &Path,
@@ -186,12 +169,7 @@ fn prepare_install(
     })
 }
 
-/// Atomically install already-validated bytes and invoke the injected launcher.
-/// Existing bytes are restored if replacement or launch fails. A rollback failure
-/// is returned explicitly and the backup is retained for recovery.
-///
-/// # Errors
-/// Returns filesystem or launcher errors; never falls back to another destination.
+/// Restores the original binary if replacement or launch fails; retains backup if rollback fails.
 pub fn install_release(
     bytes: &[u8],
     target: &InstallTarget,

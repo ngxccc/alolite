@@ -1,8 +1,3 @@
-//! ZRTC 1-1 VoIP HTTP signaling payloads (`11300..11311`, `12006`) and `extendData` negotiation.
-//!
-//! Wire contracts documented in `re-notes/specs/calls-and-zrtc.md`
-//! and `re-notes/specs/command-registry.md`.
-
 use std::fmt;
 
 use anyhow::{bail, Result};
@@ -14,8 +9,6 @@ use crate::protocol::registry::voice_call;
 use crate::protocol::session::Session;
 use crate::protocol::wire::{self, ErrorEnvelopeWireData};
 
-/// Numeric signal `cmd` codes exchanged over VoIP push/pull frames (`601`/`604`)
-/// and mapped 1:1 to `/api/voicecall/*` HTTP endpoints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(u16)]
 pub enum CallSignalCode {
@@ -35,7 +28,6 @@ pub enum CallSignalCode {
 }
 
 impl CallSignalCode {
-    /// Convert a raw numeric VoIP signal `cmd` into [`CallSignalCode`].
     pub const fn from_code(code: u16) -> Option<Self> {
         Some(match code {
             401 => Self::RequestCall,
@@ -55,13 +47,11 @@ impl CallSignalCode {
         })
     }
 
-    /// Return the numeric signal code (`401..=416`).
     pub const fn as_u16(self) -> u16 {
         self as u16
     }
 }
 
-/// Audio/video codec descriptor inside `extendData`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CodecEntry {
@@ -73,8 +63,7 @@ pub struct CodecEntry {
 
 impl Default for CodecEntry {
     fn default() -> Self {
-        // Observed in ZaloCall ZCallInfo::_processRequestZrtpJob (0x1000cb558):
-        // active audio codec negotiated in 416/402 is opus/16000/1 on PT 112.
+        // Active 1-1 audio codec negotiated in 416/402 is opus/16000/1 on PT 112.
         Self {
             name: "opus/16000/1".to_string(),
             payload: 112,
@@ -84,10 +73,7 @@ impl Default for CodecEntry {
     }
 }
 
-/// `extendData` JSON payload carried inside `11300`, `11301`, and `11303`.
-///
-/// # Invariants
-/// - `INV-8`: `srtp_mode` defaults to `1` (`AES-128-CM + HMAC-SHA1-80`).
+/// `extendData` negotiation payload; `srtp_mode` defaults to `1` (`AES-128-CM + HMAC-SHA1-80`) per `INV-8`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ExtendData {
@@ -151,18 +137,10 @@ impl Default for ExtendData {
 }
 
 impl ExtendData {
-    /// Serialize `extendData` as a compact JSON string for form parameters.
-    ///
-    /// # Errors
-    /// Returns an error if JSON serialization fails.
     pub fn to_json_string(&self) -> Result<String> {
         Ok(serde_json::to_string(self)?)
     }
 
-    /// Parse `extendData` from either a JSON string or a JSON object [`Value`].
-    ///
-    /// # Errors
-    /// Returns an error if the input is neither an object nor a valid JSON string.
     pub fn from_value(v: &Value) -> Result<Self> {
         match v {
             Value::String(s) => Ok(serde_json::from_str(s)?),
@@ -172,9 +150,7 @@ impl ExtendData {
     }
 }
 
-/// Relay server endpoint parsed from `401` / `416` signaling.
-///
-/// Redacts the IP address in [`fmt::Debug`] per `INV-8`.
+/// Relay server endpoint; IP addresses are redacted in [`fmt::Debug`] per `INV-8`.
 #[derive(Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RelayServerAddr {
     pub ip: String,
@@ -190,12 +166,10 @@ pub struct RelayServerAddr {
 }
 
 impl RelayServerAddr {
-    /// Format the IPv4 RTP `ip:port` endpoint string.
     pub fn rtp_host_port(&self) -> String {
         format!("{}:{}", self.ip, self.port)
     }
 
-    /// Format the IPv4 RTCP `ip:port` endpoint string, falling back to [`Self::rtp_host_port`].
     pub fn rtcp_host_port(&self) -> String {
         self.rtcp_addr
             .as_deref()
@@ -219,21 +193,17 @@ impl fmt::Debug for RelayServerAddr {
     }
 }
 
-/// Raw SRTP master key + salt container (`INV-8`).
-///
-/// Automatically zeroized on drop and redacted in [`fmt::Debug`].
+/// Zeroized on drop and redacted in [`fmt::Debug`] (`INV-8`).
 #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct SrtpKeyMaterial {
     bytes: Vec<u8>,
 }
 
 impl SrtpKeyMaterial {
-    /// Wrap raw SRTP key material bytes.
     pub fn from_bytes(bytes: Vec<u8>) -> Self {
         Self { bytes }
     }
 
-    /// Borrow the raw key material bytes.
     pub fn as_bytes(&self) -> &[u8] {
         &self.bytes
     }
@@ -245,25 +215,7 @@ impl fmt::Debug for SrtpKeyMaterial {
     }
 }
 
-/// Typed Tier-1 wire struct for incoming VoIP signaling events (`401..416`)
-/// and HTTP `/api/voicecall/*` `data` payloads.
-///
-/// # Wire Response Example
-/// ```json
-/// {
-///   "cmd": 401,
-///   "callId": 464564007,
-///   "sessId": "sess-0001",
-///   "callerId": "100001",
-///   "calleeId": "100002",
-///   "isVideo": 0,
-///   "extendData": "{\"srtpMode\":1,\"maxFT\":60}"
-/// }
-/// ```
-///
-/// # Core Transformation
-/// Extracts normalized IDs (`call_id`, `sess_id`, `peer_id`, `signal_code`, `extend_data`)
-/// while redacting `rtp_ip` and `srtp_key` in [`fmt::Debug`] (`INV-8`).
+/// Normalized VoIP signaling event (`401..416` / `/api/voicecall/*`); redacts `rtp_ip`, `servers`, and `srtp_key` in [`fmt::Debug`] (`INV-8`).
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CallSignalWireData {
@@ -382,8 +334,7 @@ fn insert_canonical_fields(
 }
 
 impl CallSignalWireData {
-    /// Construct from a raw JSON [`Value`], unwrapping `data` and nested `params` envelopes
-    /// (including JSON-encoded strings from WebSocket `601`/`604` VoIP controls) when present.
+    /// Unwraps `data` and JSON-stringified `params` envelopes from HTTP and WS `601`/`604` payloads.
     pub fn from_value(v: &Value) -> Self {
         let mut merged = serde_json::Map::new();
         if let Some(outer_map) = parse_json_object_field(Some(v)) {
@@ -407,7 +358,6 @@ impl CallSignalWireData {
         serde_json::from_value(Value::Object(merged)).unwrap_or_default()
     }
 
-    /// Return the parsed [`CallSignalCode`] from numeric `cmd` (`401..=416`) or WebSocket `act` string.
     pub fn signal_code(&self) -> Option<CallSignalCode> {
         if let Some(code) = wire::val_u64(self.cmd.as_ref())
             .and_then(|c| u16::try_from(c).ok())
@@ -432,8 +382,7 @@ impl CallSignalWireData {
         })
     }
 
-    /// Extract remote peer mic mute state (`Some(true)` = muted, `Some(false)` = unmuted)
-    /// from incoming `mute_audio` (`params.type`/`status`) or `12006` (`isOnMic`) frames.
+    /// Remote peer mic mute state (`Some(true)` = muted; `isOnMic: 1` means muted).
     pub fn peer_muted_update(&self) -> Option<bool> {
         if self.signal_code() != Some(CallSignalCode::Conf) {
             return None;
@@ -451,34 +400,26 @@ impl CallSignalWireData {
         (raw == 0 || raw == 1).then_some(raw == 1)
     }
 
-    /// Return the numeric `callId`.
     pub fn call_id_u32(&self) -> Option<u32> {
         wire::val_u64(self.call_id.as_ref()).and_then(|v| u32::try_from(v).ok())
     }
 
-    /// Return `sessId` as a non-empty string.
     pub fn sess_id_str(&self) -> Option<String> {
         wire::field_str(self.sess_id.as_ref())
     }
 
-    /// Return the caller's Zalo account ID (`uidN` / `callerId`, falling back to `fromId`).
     pub fn caller_id_str(&self) -> Option<String> {
         wire::field_str(self.uid_n.as_ref())
             .or_else(|| wire::field_str(self.caller_id.as_ref()))
             .or_else(|| wire::field_str(self.from_media_id.as_ref()))
     }
 
-    /// Return the callee's Zalo account ID (`calleeId`, falling back to `toId`).
     pub fn callee_id_str(&self) -> Option<String> {
         wire::field_str(self.callee_id.as_ref())
             .or_else(|| wire::field_str(self.to_media_id.as_ref()))
     }
 
-    /// Return the 32-bit VoIP media UID (`fromId` in `11300`, `uidFrom` in `act:"request"`).
-    ///
-    /// Verified in `ZaloCall`:
-    /// - `ZMessageDeserializer::_parse401Response` (`0x10001d692`): `fromId` $\rightarrow$ `resp+0x10`
-    /// - `ZMessageDeserializer::_parseActRequest` (`0x10001c88c`): `uidFrom` $\rightarrow$ `info+0x14`
+    /// 32-bit VoIP media UID (`fromId` / `uidFrom`), distinct from the 64-bit account UID.
     pub fn from_media_uid_u32(&self) -> Option<u32> {
         wire::val_u64(self.from_media_id.as_ref())
             .or_else(|| wire::val_u64(self.caller_id.as_ref()))
@@ -486,11 +427,7 @@ impl CallSignalWireData {
             .filter(|&v| v != 0)
     }
 
-    /// Return the 32-bit VoIP media UID (`toId` in `11300`, `uidTo` in `act:"request"`).
-    ///
-    /// Verified in `ZaloCall`:
-    /// - `ZMessageDeserializer::_parse401Response` (`0x10001d6b0`): `toId` $\rightarrow$ `resp+0x14`
-    /// - `ZMessageDeserializer::_parseActRequest` (`0x10001c89f`): `uidTo` $\rightarrow$ `info+0x18`
+    /// 32-bit VoIP media UID (`toId` / `uidTo`), distinct from the 64-bit account UID.
     pub fn to_media_uid_u32(&self) -> Option<u32> {
         wire::val_u64(self.to_media_id.as_ref())
             .or_else(|| wire::val_u64(self.callee_id.as_ref()))
@@ -498,27 +435,23 @@ impl CallSignalWireData {
             .filter(|&v| v != 0)
     }
 
-    /// Return optional peer display name (`Dname` inside incoming `params`).
     pub fn peer_display_name(&self) -> Option<String> {
         wire::field_str(self.display_name.as_ref())
     }
 
-    /// Return optional peer avatar URL (`avatar` inside incoming `params`).
     pub fn peer_avatar_url(&self) -> Option<String> {
         wire::field_str(self.avatar.as_ref())
     }
 
-    /// Return `status` as `i64`.
     pub fn status_i64(&self) -> Option<i64> {
         wire::val_i64(self.status.as_ref())
     }
 
-    /// Return `true` when `isVideo` / `callType` indicates a video call.
     pub fn is_video_call(&self) -> bool {
         wire::val_i64(self.is_video.as_ref()).unwrap_or(0) != 0
     }
 
-    /// Parse `extendData` if present, falling back to `ExtendData::default()` (`srtpMode: 1`).
+    /// Parses `extendData`, defaulting to `ExtendData::default()` (`srtpMode: 1` per `INV-8`).
     pub fn parsed_extend_data(&self) -> ExtendData {
         self.extend_data
             .as_ref()
@@ -526,7 +459,6 @@ impl CallSignalWireData {
             .unwrap_or_default()
     }
 
-    /// Parse relay server endpoints (`servers` / `rtpIP`) from signaling payloads.
     pub fn relay_servers(&self) -> Vec<RelayServerAddr> {
         fn parse_host_port(raw: &str, server_type: u8) -> Option<RelayServerAddr> {
             let trimmed = raw.trim();
@@ -647,8 +579,7 @@ impl CallSignalWireData {
         out
     }
 
-    /// Parse SRTP master key + salt (`30` bytes) from `srtpKey` / `key` / `srtp`, falling back to
-    /// the first 30 ASCII bytes of `sessId` per `CallController::parseCallConfig` (`0x100171c50`) (`INV-8`).
+    /// Extracts the 30-byte SRTP key+salt (`srtpKey`, falling back to the first 30 ASCII bytes of `sessId` when omitted) (`INV-8`).
     pub fn srtp_key_material(&self) -> Option<SrtpKeyMaterial> {
         use base64::{engine::general_purpose::STANDARD, Engine as _};
 
@@ -679,7 +610,6 @@ impl CallSignalWireData {
         None
     }
 
-    /// Extract peer P2P candidate [`std::net::SocketAddr`]s from `extendData` (`extraInfo` / `serverAddr`) if present.
     pub fn p2p_candidates(&self) -> Vec<std::net::SocketAddr> {
         let mut out = Vec::new();
         let ext = self.parsed_extend_data();
@@ -732,7 +662,6 @@ fn collect_p2p_addrs_from_value(val: &Value, out: &mut Vec<std::net::SocketAddr>
     }
 }
 
-/// Generate a client-side non-zero `callId` in `100_000_000..1_900_000_000` for `11300`.
 fn next_client_call_id() -> u32 {
     let ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -741,7 +670,6 @@ fn next_client_call_id() -> u32 {
     ((ms % 1_800_000_000) + 100_000_000) as u32
 }
 
-/// Build `11300` `/api/voicecall/requestcall` parameters.
 pub fn build_request_call_params(
     callee_id: &str,
     call_type: u8,
@@ -756,7 +684,6 @@ pub fn build_request_call_params(
     ]))
 }
 
-/// Build `11301` `/api/voicecall/request` parameters (`ZMessageSerializer::sendZRtpRequestCall` @ `0x100026020`).
 pub fn build_request_params(
     callee_id: &str,
     call_id: u32,
@@ -796,7 +723,6 @@ pub fn build_request_params(
     ]))
 }
 
-/// Build `11302` `/api/voicecall/ringring` parameters.
 pub fn build_ring_ring_params(caller_id: &str, call_id: u32, _sess_id: &str, status: i32) -> Value {
     wire::obj(&[
         ("callerId", Value::String(caller_id.to_string())),
@@ -805,7 +731,7 @@ pub fn build_ring_ring_params(caller_id: &str, call_id: u32, _sess_id: &str, sta
     ])
 }
 
-/// Build `11303` `/api/voicecall/answer` parameters (`status = 0` accept, `!= 0` reject).
+/// `status = 0` accepts the call; non-zero rejects.
 pub fn build_answer_params(
     caller_id: &str,
     call_id: u32,
@@ -856,7 +782,6 @@ pub fn build_answer_params(
     ]))
 }
 
-/// Build `11304` `/api/voicecall/answerack` parameters.
 pub fn build_answer_ack_params(callee_id: &str, call_id: u32, _sess_id: &str) -> Value {
     wire::obj(&[
         ("calleeId", Value::String(callee_id.to_string())),
@@ -865,7 +790,6 @@ pub fn build_answer_ack_params(callee_id: &str, call_id: u32, _sess_id: &str) ->
     ])
 }
 
-/// Build `11305` `/api/voicecall/cancel` parameters.
 pub fn build_cancel_params(callee_id: &str, call_id: u32, _sess_id: &str) -> Value {
     wire::obj(&[
         ("callerId", Value::String(callee_id.to_string())),
@@ -875,7 +799,6 @@ pub fn build_cancel_params(callee_id: &str, call_id: u32, _sess_id: &str) -> Val
     ])
 }
 
-/// Build `11306` `/api/voicecall/endcall` parameters.
 pub fn build_end_call_params(peer_id: &str, call_id: u32, _sess_id: &str, _reason: i32) -> Value {
     wire::obj(&[
         ("uidTo", Value::String(peer_id.to_string())),
@@ -884,7 +807,6 @@ pub fn build_end_call_params(peer_id: &str, call_id: u32, _sess_id: &str, _reaso
     ])
 }
 
-/// Build `11307` `/api/voicecall/holdreq` parameters.
 pub fn build_hold_req_params(peer_id: &str, call_id: u32, _sess_id: &str) -> Value {
     wire::obj(&[
         ("toId", Value::String(peer_id.to_string())),
@@ -893,7 +815,6 @@ pub fn build_hold_req_params(peer_id: &str, call_id: u32, _sess_id: &str) -> Val
     ])
 }
 
-/// Build `11308` `/api/voicecall/holdresp` parameters.
 pub fn build_hold_resp_params(peer_id: &str, call_id: u32, _sess_id: &str, status: i32) -> Value {
     wire::obj(&[
         ("toId", Value::String(peer_id.to_string())),
@@ -903,7 +824,6 @@ pub fn build_hold_resp_params(peer_id: &str, call_id: u32, _sess_id: &str, statu
     ])
 }
 
-/// Build `11309` `/api/voicecall/unholdreq` parameters.
 pub fn build_unhold_req_params(peer_id: &str, call_id: u32, _sess_id: &str) -> Value {
     wire::obj(&[
         ("toId", Value::String(peer_id.to_string())),
@@ -912,7 +832,6 @@ pub fn build_unhold_req_params(peer_id: &str, call_id: u32, _sess_id: &str) -> V
     ])
 }
 
-/// Build `11310` `/api/voicecall/unholdresp` parameters.
 pub fn build_unhold_resp_params(peer_id: &str, call_id: u32, _sess_id: &str, status: i32) -> Value {
     wire::obj(&[
         ("toId", Value::String(peer_id.to_string())),
@@ -922,7 +841,6 @@ pub fn build_unhold_resp_params(peer_id: &str, call_id: u32, _sess_id: &str, sta
     ])
 }
 
-/// Build `11311` `/api/voicecall/logendcall` parameters.
 pub fn build_log_end_call_params(
     peer_id: &str,
     call_id: u32,
@@ -940,7 +858,6 @@ pub fn build_log_end_call_params(
     ])
 }
 
-/// Build `12006` `/api/voicecall/conf` parameters (`sendOnOffCamMic`).
 pub fn build_conf_params(
     callee_id: &str,
     call_id: u32,
@@ -1012,10 +929,6 @@ async fn get_voicecall(
     Ok(CallSignalWireData::from_value(&resp))
 }
 
-/// Send `11300` `/api/voicecall/requestcall` to initiate a 1-1 call.
-///
-/// # Errors
-/// Returns an error if not logged in, HTTP/encryption fails, or `error_code != 0`.
 pub async fn request_call(
     session: &Session,
     callee_id: &str,
@@ -1033,10 +946,6 @@ pub async fn request_call(
     Ok(wire)
 }
 
-/// Send `11301` `/api/voicecall/request` after ZRTP initialization.
-///
-/// # Errors
-/// Returns an error if not logged in, HTTP/encryption fails, or `error_code != 0`.
 pub async fn send_request(
     session: &Session,
     callee_id: &str,
@@ -1048,10 +957,6 @@ pub async fn send_request(
     get_voicecall(session, voice_call::REQUEST, params, true).await
 }
 
-/// Send `11302` `/api/voicecall/ringring`.
-///
-/// # Errors
-/// Returns an error if not logged in, HTTP/encryption fails, or `error_code != 0`.
 pub async fn send_ring_ring(
     session: &Session,
     caller_id: &str,
@@ -1063,10 +968,7 @@ pub async fn send_ring_ring(
     get_voicecall(session, voice_call::RING_RING, params, true).await
 }
 
-/// Send `11303` `/api/voicecall/answer` (`status = 0` accept, non-zero reject).
-///
-/// # Errors
-/// Returns an error if not logged in, HTTP/encryption fails, or `error_code != 0`.
+/// `status = 0` accepts the call; non-zero rejects.
 pub async fn answer_call(
     session: &Session,
     caller_id: &str,
@@ -1079,10 +981,6 @@ pub async fn answer_call(
     get_voicecall(session, voice_call::ANSWER, params, false).await
 }
 
-/// Send `11304` `/api/voicecall/answerack`.
-///
-/// # Errors
-/// Returns an error if not logged in, HTTP/encryption fails, or `error_code != 0`.
 pub async fn send_answer_ack(
     session: &Session,
     callee_id: &str,
@@ -1093,10 +991,6 @@ pub async fn send_answer_ack(
     get_voicecall(session, voice_call::ANSWER_ACK, params, true).await
 }
 
-/// Send `11305` `/api/voicecall/cancel`.
-///
-/// # Errors
-/// Returns an error if not logged in, HTTP/encryption fails, or `error_code != 0`.
 pub async fn cancel_call(
     session: &Session,
     callee_id: &str,
@@ -1107,10 +1001,6 @@ pub async fn cancel_call(
     get_voicecall(session, voice_call::CANCEL, params, true).await
 }
 
-/// Send `11306` `/api/voicecall/endcall`.
-///
-/// # Errors
-/// Returns an error if not logged in, HTTP/encryption fails, or `error_code != 0`.
 pub async fn end_call(
     session: &Session,
     peer_id: &str,
@@ -1122,10 +1012,6 @@ pub async fn end_call(
     get_voicecall(session, voice_call::END_CALL, params, true).await
 }
 
-/// Send `11307` `/api/voicecall/holdreq`.
-///
-/// # Errors
-/// Returns an error if not logged in, HTTP/encryption fails, or `error_code != 0`.
 pub async fn hold_request(
     session: &Session,
     peer_id: &str,
@@ -1136,10 +1022,6 @@ pub async fn hold_request(
     get_voicecall(session, voice_call::HOLD_REQ, params, true).await
 }
 
-/// Send `11308` `/api/voicecall/holdresp`.
-///
-/// # Errors
-/// Returns an error if not logged in, HTTP/encryption fails, or `error_code != 0`.
 pub async fn hold_response(
     session: &Session,
     peer_id: &str,
@@ -1151,10 +1033,6 @@ pub async fn hold_response(
     get_voicecall(session, voice_call::HOLD_RESP, params, true).await
 }
 
-/// Send `11309` `/api/voicecall/unholdreq`.
-///
-/// # Errors
-/// Returns an error if not logged in, HTTP/encryption fails, or `error_code != 0`.
 pub async fn unhold_request(
     session: &Session,
     peer_id: &str,
@@ -1165,10 +1043,6 @@ pub async fn unhold_request(
     get_voicecall(session, voice_call::UNHOLD_REQ, params, true).await
 }
 
-/// Send `11310` `/api/voicecall/unholdresp`.
-///
-/// # Errors
-/// Returns an error if not logged in, HTTP/encryption fails, or `error_code != 0`.
 pub async fn unhold_response(
     session: &Session,
     peer_id: &str,
@@ -1180,10 +1054,6 @@ pub async fn unhold_response(
     get_voicecall(session, voice_call::UNHOLD_RESP, params, true).await
 }
 
-/// Send `11311` `/api/voicecall/logendcall`.
-///
-/// # Errors
-/// Returns an error if not logged in, HTTP/encryption fails, or `error_code != 0`.
 pub async fn log_end_call(
     session: &Session,
     peer_id: &str,
@@ -1196,10 +1066,6 @@ pub async fn log_end_call(
     get_voicecall(session, voice_call::LOG_END_CALL, params, true).await
 }
 
-/// Send `12006` `/api/voicecall/conf` (`isOnCam`, `isOnMic`, `data`).
-///
-/// # Errors
-/// Returns an error if not logged in, HTTP/encryption fails, or `error_code != 0`.
 pub async fn send_conf(
     session: &Session,
     callee_id: &str,
@@ -1212,7 +1078,6 @@ pub async fn send_conf(
     get_voicecall(session, voice_call::CONF, params, false).await
 }
 
-/// Serialize relay `serverAddr` entries and optional `p2pAddr` `extraInfo` for `402`/`416` offers.
 pub fn build_signal_relay_and_p2p_fields(
     selected_relay: Option<&RelayServerAddr>,
     relays: &[RelayServerAddr],

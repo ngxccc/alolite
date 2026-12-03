@@ -1,6 +1,3 @@
-//! ZRTC UDP media loop, Echo/ZRTP handshake, SRTP protection, `NetEq` jitter buffer,
-//! and OS audio I/O threads behind [`MediaTransport`] and [`CallAudioMode`].
-
 use std::future::Future;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
@@ -22,7 +19,6 @@ use crate::protocol::call::{
     ReqForwardSubCmd, SrtpContext, SrtpKeyMaterial, ZRTPPacket, ZrtpCmd,
 };
 
-/// Network datagram transport seam for ZRTC relay and P2P UDP packets.
 pub trait MediaTransport: Send + Sync {
     fn send_to(
         &self,
@@ -36,7 +32,6 @@ pub trait MediaTransport: Send + Sync {
     ) -> impl Future<Output = std::io::Result<(usize, SocketAddr)>> + Send + 'a;
 }
 
-/// Production [`MediaTransport`] backed by `tokio::net::UdpSocket`.
 pub struct UdpMediaTransport(pub UdpSocket);
 
 impl MediaTransport for UdpMediaTransport {
@@ -56,16 +51,12 @@ impl MediaTransport for UdpMediaTransport {
     }
 }
 
-/// Audio device selection mode for [`CallMediaEngine`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CallAudioMode {
-    /// Open real OS audio capture/playback devices when supported.
     System,
-    /// Skip OS audio devices (headless `--api-only` / `--mcp` and tests).
     Null,
 }
 
-/// Commands sent from `CallCoordinator` to the running [`CallMediaEngine`] task.
 #[derive(Debug)]
 pub enum MediaLoopCmd {
     Stop {
@@ -79,7 +70,6 @@ pub enum MediaLoopCmd {
     },
 }
 
-/// Events emitted by [`CallMediaEngine`] back to `CallCoordinator`.
 #[derive(Debug)]
 pub enum MediaLoopEvent {
     RelaySelected {
@@ -99,7 +89,6 @@ pub enum MediaLoopEvent {
     },
 }
 
-/// Shared atomic volume, AGC, and live audio meter state.
 #[derive(Clone)]
 pub struct CallAudioLevelState {
     pub mic_volume_pct: Arc<AtomicU8>,
@@ -127,7 +116,6 @@ impl Default for CallAudioLevelState {
     }
 }
 
-/// Configuration for starting [`CallMediaEngine`].
 pub struct CallMediaConfig {
     pub call_id: u32,
     pub sess_id: String,
@@ -147,14 +135,12 @@ pub struct CallMediaConfig {
     pub dump_dir: std::path::PathBuf,
 }
 
-/// Handle to an active pre-call microphone test worker thread.
 pub struct MicTestHandle {
     stop_flag: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl MicTestHandle {
-    /// Signal the mic-test thread to stop and join it.
     pub fn stop(mut self) {
         self.stop_flag.store(true, Ordering::Relaxed);
         if let Some(jh) = self.thread.take() {
@@ -164,7 +150,6 @@ impl MicTestHandle {
     }
 }
 
-/// Start a pre-call microphone capture + AGC level meter worker (`CallAudioMode::System` on Linux).
 pub fn start_mic_test<F>(
     norm_mic: Option<String>,
     audio_mode: CallAudioMode,
@@ -237,7 +222,6 @@ where
     }
 }
 
-/// Handle to a running [`CallMediaEngine`] task and its audio I/O threads.
 pub struct CallMediaHandle {
     cmd_tx: mpsc::UnboundedSender<MediaLoopCmd>,
     task: tokio::task::JoinHandle<()>,
@@ -245,12 +229,10 @@ pub struct CallMediaHandle {
 }
 
 impl CallMediaHandle {
-    /// Send a control command (`SetMuted`, `SetHeld`, `SetDevices`) to the media loop.
     pub fn send_cmd(&self, cmd: MediaLoopCmd) {
         let _ = self.cmd_tx.send(cmd);
     }
 
-    /// Gracefully stop the media loop and join its task and audio threads.
     pub async fn stop(self, send_end_call_pkt: bool) {
         let _ = self.cmd_tx.send(MediaLoopCmd::Stop { send_end_call_pkt });
         let abort_handle = self.task.abort_handle();
@@ -268,11 +250,9 @@ impl CallMediaHandle {
     }
 }
 
-/// Owns the ZRTC UDP loop, ZRTP handshake, SRTP, `NetEq`, Opus codec, and OS audio threads.
 pub struct CallMediaEngine;
 
 impl CallMediaEngine {
-    /// Bind a local UDP socket and spawn [`CallMediaEngine::run`] on the Tokio runtime.
     pub fn start(
         config: CallMediaConfig,
         event_tx: mpsc::UnboundedSender<MediaLoopEvent>,
@@ -306,7 +286,6 @@ impl CallMediaEngine {
         }
     }
 
-    /// Run the ZRTC media loop over an injected [`MediaTransport`].
     pub async fn run<T: MediaTransport>(
         config: CallMediaConfig,
         transport: T,
@@ -797,8 +776,6 @@ fn is_init_response_ok(payload: &[u8]) -> bool {
     }
 }
 
-/// Extract the optional `u16le`-prefixed public reflex address (`"ip|port"`) from `InitResponse`
-/// (`ZRTPPacket::_parsePacketInternal` @ `0x10016c32a`: packet offset `+0x21` = body offset `+12`).
 fn parse_init_response_public_addr(payload: &[u8]) -> Option<String> {
     if payload.len() < 14 {
         return None;
@@ -850,7 +827,6 @@ async fn select_relay_with_echo<T: MediaTransport>(
     None
 }
 
-/// Build a minimal 1-1 ZRTC audio RTP packet with RFC 8285 TWCC extension header.
 pub fn build_minimal_rtp(seq: u16, ssrc: u32, payload: &[u8]) -> Vec<u8> {
     let effective_ssrc = if ssrc != 0 { ssrc } else { 1 };
     let mut rtp = Vec::with_capacity(20 + payload.len());
@@ -868,7 +844,6 @@ pub fn build_minimal_rtp(seq: u16, ssrc: u32, payload: &[u8]) -> Vec<u8> {
     rtp
 }
 
-/// Build compound RTCP SR (`PT=200`) + SDES (`PT=202`, empty CNAME) matching `ZaloCall` (`0x05`).
 fn build_audio_rtcp_sr_sdes(
     ssrc: u32,
     now_ms: u64,
@@ -995,7 +970,6 @@ impl OpusDecoderBackend for Box<dyn OpusDecoderBackend> {
     }
 }
 
-/// Scale 16-bit PCM samples in place by `pct` percent (`0..=150`), saturating to `i16`.
 #[cfg(alolite_call_native)]
 pub fn scale_pcm_pct(samples: &mut [i16], pct: u8) {
     if pct == 100 {
@@ -1008,7 +982,6 @@ pub fn scale_pcm_pct(samples: &mut [i16], pct: u8) {
     }
 }
 
-/// Compute normalized `0..=100` audio meter percentage from a 16-bit PCM frame.
 #[cfg(alolite_call_native)]
 pub fn pcm_level_pct(samples: &[i16]) -> u8 {
     let db = super::AudioLeveler::compute_level_db(samples);
