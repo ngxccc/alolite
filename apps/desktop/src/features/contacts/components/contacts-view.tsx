@@ -13,6 +13,14 @@ import { Card } from "@/shared/ui/card";
 import { Input } from "@/shared/ui/input";
 import { ScrollArea } from "@/shared/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/shared/ui/dialog";
 import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { UserAvatar } from "@/shared/ui/user-avatar";
@@ -23,6 +31,7 @@ import {
   useChatStore,
   useContactsStore,
   useMediaCacheStore,
+  useSettingsStore,
   useUIStore,
   type ContactsSubTab,
 } from "@/stores";
@@ -77,11 +86,38 @@ export function ContactsView() {
   const setActiveSection = useUIStore((s) => s.setActiveSection);
   const setInChatSearchOpen = useUIStore((s) => s.setInChatSearchOpen);
   const mediaCache = useMediaCacheStore((s) => s.mediaCache);
+  const settings = useSettingsStore((s) => s.settings);
+
+  const [pendingThreadId, setPendingThreadId] = useState<string | null>(null);
+  const [pinInput, setPinInput] = useState("");
+  const [pinError, setPinError] = useState<string | null>(null);
 
   const openThread = (threadId: string) => {
+    const isHidden = settings?.hidden_threads.includes(threadId);
+    if (isHidden && settings?.hidden_chat_pin) {
+      setPendingThreadId(threadId);
+      setPinInput("");
+      setPinError(null);
+      return;
+    }
     setActiveSection("chat");
     setInChatSearchOpen(false);
     selectThread(threadId);
+  };
+
+  const handleConfirmPin = () => {
+    if (!pendingThreadId) return;
+    if (pinInput.trim() !== settings?.hidden_chat_pin) {
+      setPinError("Mã PIN không đúng.");
+      return;
+    }
+    const targetId = pendingThreadId;
+    setPendingThreadId(null);
+    setPinInput("");
+    setPinError(null);
+    setActiveSection("chat");
+    setInChatSearchOpen(false);
+    selectThread(targetId);
   };
 
   const [localSearch, setLocalSearch] = useState("");
@@ -218,6 +254,58 @@ export function ContactsView() {
           </div>
         </ScrollArea>
       </main>
+      <Dialog
+        open={Boolean(pendingThreadId)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPendingThreadId(null);
+            setPinInput("");
+            setPinError(null);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Nhập mã PIN để mở trò chuyện</DialogTitle>
+            <DialogDescription>
+              Hội thoại này đang được ẩn. Nhập mã PIN 4 chữ số để tiếp tục.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-2 py-2">
+            <Input
+              type="password"
+              inputMode="numeric"
+              maxLength={4}
+              placeholder="Nhập 4 chữ số..."
+              value={pinInput}
+              onChange={(e) => {
+                setPinInput(e.target.value.replace(/\D/g, "").slice(0, 4));
+                setPinError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  handleConfirmPin();
+                }
+              }}
+              autoFocus
+            />
+            {pinError && <p className="text-xs text-destructive">{pinError}</p>}
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setPendingThreadId(null);
+                setPinInput("");
+                setPinError(null);
+              }}
+            >
+              Hủy
+            </Button>
+            <Button onClick={handleConfirmPin}>Xác nhận</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

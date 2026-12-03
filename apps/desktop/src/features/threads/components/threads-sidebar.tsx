@@ -161,13 +161,9 @@ export function ThreadsSidebar() {
       void unhideThread(thread.id, thread.is_group);
       return;
     }
-    if (settings?.hidden_chat_pin_enabled) {
-      setPinDialogThread(thread);
-      setPinInput("");
-      setPinError(null);
-      return;
-    }
-    void hideThread(thread.id, thread.is_group);
+    setPinDialogThread(thread);
+    setPinInput("");
+    setPinError(null);
   };
 
   const handleConfirmPin = async () => {
@@ -178,7 +174,11 @@ export function ThreadsSidebar() {
       return;
     }
     if (settings && !settings.hidden_chat_pin) {
-      await updateSettings({ ...settings, hidden_chat_pin: pin });
+      await updateSettings({
+        ...settings,
+        hidden_chat_pin: pin,
+        hidden_chat_pin_enabled: true,
+      });
     } else if (settings?.hidden_chat_pin && pin !== settings.hidden_chat_pin) {
       setPinError("Mã PIN không đúng.");
       return;
