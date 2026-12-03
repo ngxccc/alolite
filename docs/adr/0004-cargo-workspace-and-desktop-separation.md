@@ -1,11 +1,12 @@
-# ADR-0004: unified Cargo workspace (`alolite-core`, `alolite-cli`, `apps/desktop`)
+---
+status: Accepted
+date: 2026-11-08
+deciders: ngxccc
+---
 
-- **Status.** Accepted (Branch `ui/tauri`)
-- **Date.** 2026-11-08
-- **Author.** ngxc
-- **Deciders.** Alolite Core Engineering
+# 4. Unified Cargo workspace (`alolite-core`, `alolite-cli`, `apps/desktop`)
 
-## 1. Context
+## Context
 
 During initial Tauri integration, the repository carried two separate Rust graphs: a root `Cargo.toml` bundling `eframe` and `egui` together with core protocol and storage code, plus an isolated `ui/tauri/src-tauri/Cargo.toml` depending back up on root. That caused:
 
@@ -13,7 +14,9 @@ During initial Tauri integration, the repository carried two separate Rust graph
 - `alolite-tauri` transitively compiling `eframe`, `egui`, `glutin`, and `winit` despite running WebKitGTK (~442 MB debug binary).
 - Three competing `src/` trees (`src/`, `ui/tauri/src/`, `ui/tauri/src-tauri/src/`), leftover `src/bin/` probe binaries, and root-level documentation clutter.
 
-## 2. Decision
+- **Target Module**: `Cargo.toml`, `crates/alolite-core/`, `crates/alolite-desktop/`, `apps/desktop/`
+
+## Decision
 
 1. **Single root Cargo workspace (`Cargo.toml`).**
    - Set `members = ["crates/alolite-core", "crates/alolite-cli", "crates/alolite-desktop"]` so all three Rust crates share a single `Cargo.lock` and `target/` directory.
@@ -27,7 +30,12 @@ During initial Tauri integration, the repository carried two separate Rust graph
    - Remove legacy `src/gui/` (`egui`, preserved on `main` at `ce798e6`), legacy `src/bin/` probes, and `egui`-only fonts (`BeVietnamPro`, `lucide.ttf`).
    - Move `book.toml`, `DESIGN.md`, `ROADMAP.md`, and `LEGAL.md` under `docs/`.
 
-## 3. Measured release binary and RAM benchmark (Arch Linux x86_64, 32 threads, 961 messages)
+## Positive Consequences
+
+- Eliminates duplicate `Cargo.lock` files and multi-gigabyte `target/` directories across Rust binaries.
+- Keeps headless MCP builds small (`8.9 MiB` release binary, `7.87 MiB` `PSS`) without pulling GUI or WebKit dependencies.
+
+### Measured release binary and RAM benchmark (Arch Linux x86_64, 32 threads, 961 messages)
 
 | Mode / Architecture                                  | Release Binary | Processes / Threads (`t=10s`) | Total `PSS` (`t=10s`) | Total `Private_Dirty` (`t=10s`) | Total `VmRSS` (`t=10s`) |
 | :--------------------------------------------------- | -------------: | ----------------------------: | --------------------: | ------------------------------: | ----------------------: |
@@ -37,3 +45,13 @@ During initial Tauri integration, the repository carried two separate Rust graph
 | `alolite-desktop` (Rust CoreEngine + GTK3 host)      |            N/A |                    44 threads |            107.99 MiB |                       66.30 MiB |              189.70 MiB |
 | `WebKitNetworkProcess` (HTTP/TLS cache)              |            N/A |                    18 threads |             48.73 MiB |                       33.56 MiB |               84.90 MiB |
 | `WebKitWebProcess` (DOM/CSS/JS + GPU tiles)          |            N/A |                    51 threads |            217.24 MiB |                      128.30 MiB |              296.91 MiB |
+
+## Negative Consequences / Risks
+
+- Removing `src/gui/` (`egui`) ends in-tree maintenance of the legacy desktop UI, requiring anyone needing it to check out `ce798e6`.
+- `alolite-desktop` requires building `apps/desktop/dist` before compiling or embedding frontend assets.
+
+## Explicit Tradeoffs
+
+- **Unified Cargo workspace vs. separate Rust graphs.** Accept restructuring paths under `crates/` and `apps/desktop/` once to share one `Cargo.lock`, one `target/`, and zero duplicate dependencies.
+- **Two focused binaries (`alolite-core` MCP and `alolite-desktop`) vs. bundling `egui` + Tauri.** Accept dropping `egui` maintenance to eliminate ~442 MB debug bloat and keep `alolite-core` UI-independent.

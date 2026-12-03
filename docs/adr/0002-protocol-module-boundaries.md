@@ -1,11 +1,12 @@
-# ADR-0002: single-responsibility protocol and storage module boundaries
+---
+status: Accepted
+date: 2026-11-08
+deciders: ngxccc
+---
 
-- **Status.** Accepted
-- **Date.** 2026-11-08
-- **Author.** ngxc
-- **Deciders.** Alolite Core Engineering
+# 2. Single-responsibility protocol and storage module boundaries
 
-## 1. Context and problem statement
+## Context
 
 Before this refactoring, three monolithic files (`src/protocol/chat.rs` at 8,275 lines and 95 `pub` items, `src/protocol/history_sync.rs` at 2,281 lines, and `src/protocol/session.rs` at 2,191 lines) accumulated ~70% of the entire `src/protocol/` directory. This created three structural defects:
 
@@ -13,7 +14,9 @@ Before this refactoring, three monolithic files (`src/protocol/chat.rs` at 8,275
 2. **Split domain ownership.** Reaction sending (`send_reaction`) and seen/mute REST calls (`send_seen_v2`, `set_unread_mark`, `set_mute_conversation`) lived in `chat.rs` alongside separate `reactions.rs` and `unread.rs` modules.
 3. **Duplicated wire helpers.** Identical JSON unwrapping (`unwrap_data`, `pick_str`), `group_` prefix stripping, control-event flattening (`controls`, `content`, stringified `data`), monotonic `clientId` generation, and MD5/timestamp helpers were duplicated across multiple files.
 
-## 2. Decision
+- **Target Module**: `crates/alolite-core/src/protocol/`, `crates/alolite-core/src/storage/`, `crates/alolite-core/src/core/`
+
+## Decision
 
 Decompose the protocol and persistence layers into cohesive single-responsibility modules without maintaining legacy re-export shims:
 
@@ -41,7 +44,7 @@ Decompose the protocol and persistence layers into cohesive single-responsibilit
    - Public endpoints in `src/protocol/` return typed structs (`SendMessageReceipt`, `ActionAck`, `PollBatch`, `CloudMessagesPage`, `LastMsgsBatch`, `MuteSnapshot`, `QrScannedProfile`, `QrConfirmResult`) instead of raw `serde_json::Value`.
    - `src/core/` (`CoreEngine`, `CoreEvent`, `CoreImageData`) contains zero `egui` imports and drives both the GUI worker adapter (`src/gui/worker/`) and MCP/REST (`src/mcp/`).
 
-## 3. Mandatory module and boundary rules going forward
+### Mandatory module and boundary rules
 
 1. **No `rusqlite` or local disk cache I/O inside `src/protocol/`.** The only exceptions are explicit credential persistence in `session/persistence.rs` and read-only media cache lookup in `messaging/stickers.rs`. All SQLite queries, migrations, and `threads_cache.json` writes belong in `src/storage/`.
 2. **All service hosts live only in `src/protocol/endpoints.rs`.** Outbound HTTP endpoints should be declared in `src/protocol/registry/` and dispatched via `Session::api_get` or `Session::api_post`.
@@ -49,3 +52,19 @@ Decompose the protocol and persistence layers into cohesive single-responsibilit
 4. **No duplicate wire or JSON helpers.** Reuse `crate::protocol::wire::*` (including `strip_vn_diacritics`), `crate::clock::now_ms`, and `crate::crypto::md5_hex_bytes` instead of reimplementing ad-hoc parsers.
 5. **Clean cutover over shims.** Do not re-add deprecated wildcard re-exports; update callers directly to canonical domain paths.
 6. **Integration fixtures vs. unit tests.** Keep focused unit tests inline under `#[cfg(test)] mod tests`; place multi-module integration and large binary or JSON fixture tests under `tests/protocol_*.rs`.
+
+## Positive Consequences
+
+- Isolates pure protocol parsing and crypto (`src/protocol/`) from SQLite and cache I/O (`src/storage/`), enabling offline unit tests without database setup (`INV-5`).
+- Eliminates duplicated JSON coercion, `group_` stripping, and control-flattening helpers across `wire.rs` and domain submodules.
+- Enforces typed return structs (`SendMessageReceipt`, `PollBatch`, `MuteSnapshot`) across `protocol/` boundaries.
+
+## Negative Consequences / Risks
+
+- Moving types out of monolithic files requires updating import paths across `core/`, `mcp/`, and integration tests in one wave.
+- `CoreEngine` must coordinate fetch-then-persist pipelines explicitly rather than calling a single combined sync helper.
+
+## Explicit Tradeoffs
+
+- **Clean cutover vs. wildcard re-export shims.** Accept updating all callers directly to canonical domain paths rather than keeping legacy `pub use` shims to prevent split ownership and stale imports.
+- **Strict `protocol/` vs. `storage/` split vs. convenience SQLite helpers.** Accept passing parsed batches through `CoreEngine` instead of letting `protocol/sync/` open `MessageStore` directly so protocol codecs remain pure and testable without SQLite.

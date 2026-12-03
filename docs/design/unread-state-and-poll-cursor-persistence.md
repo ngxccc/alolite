@@ -11,7 +11,7 @@ version: "1.0.0"
 
 Formal specification for GitHub Issue [#74](https://github.com/ngxccc/alolite/issues/74): persisting read/unread state (`UnreadState`) and long-poll cursors (`PollState`) in SQLite so restarting `AloLite` preserves `unread_count = 0` and loads history from `MessageStore` instead of replaying from scratch.
 
-## Overview and context
+## Overview & Context
 
 ### Problem statement
 
@@ -54,7 +54,7 @@ flowchart LR
 - **Sync cursor table (`sync_state`).** A key-value table `(key, value)` stores serialized `PollState` under `poll_state` inside the same SQLite database.
 - **Account-scoped fast-paint cache.** `load_threads_cache` and `save_threads_cache` in `crates/alolite-core/src/storage/thread_cache.rs` scope to `accounts/{uin}_threads.json` when `uin` is present so badges do not bleed across accounts.
 
-## Operational flow
+## Operational Flow
 
 ```mermaid
 sequenceDiagram
@@ -93,14 +93,14 @@ sequenceDiagram
 - **Conditional history fetch.** `poll_new_messages` in `crates/alolite-core/src/protocol/messaging/polling/fetch.rs` drops the unconditional per-group `get_cloud_messages(..., "0", false, 50)` loop on startup and refresh. It fetches `get_cloud_messages` only when a thread has zero local messages or when `PollBatch::has_reset` is true and `get_last_msgs` reports a newer `last_message_id` than SQLite.
 - **First-sync baseline anchor.** After initial bootstrap (`merge_read_points` included), if a thread has messages in SQLite and `unread.last_seen_id` is still `None`, `last_seen_id` is anchored to the thread's newest numeric `msg_id`. Historical messages do not trigger `99+`, and subsequent incoming messages are counted by `observe_for_account`.
 
-## Security and reliability
+## Security & Reliability
 
 - **Atomic commit boundary.** `PollState` (`sync_state`) is written in the same SQLite transaction as `persist_threads`. A crash mid-sync rolls back both `messages`/`UnreadState` and `PollState` so the cursor never advances without persisted messages.
 - **Offline and network-failure resilience.** `CoreEngine::send_seen` and `CoreEngine::mark_thread_unread` persist `UnreadState` locally regardless of HTTP `send_seen_v2` or `set_unread_mark` outcome. If the server request fails, the local badge stays cleared. If a newer `read_point` later arrives from another device, `advance_seen` moves forward monotonically.
 - **Long-poll `has_reset` recovery.** When the server expires old queue state (`PollBatch::has_reset == true`), `CoreEngine` logs a structured warning, runs `get_last_msgs` across known threads to patch preview gaps, and fetches `get_cloud_messages` only for threads with a newer server `last_message_id`.
 - **Privacy and credential boundary.** `sync_state` stores only `PollState` (`last_action_id` and queue IDs). No `session.json` tokens, cookies, `zpw_sek`, or `zpw_enk` are written to SQLite (`INV-2`).
 
-## Domain invariant taxonomy
+## Domain Invariant Taxonomy
 
 ### Invariants (`INV-1..6`)
 

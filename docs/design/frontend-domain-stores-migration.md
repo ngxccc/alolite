@@ -9,7 +9,7 @@ version: "1.0.0"
 
 # Frontend domain stores and media cache migration
 
-## Overview and context
+## Overview & Context
 
 `apps/desktop/src/` currently has a split state layer. `useAppStore` in `apps/desktop/src/app/store/use-app-store.ts` runs `appReducer` over `AppState`, then calls `syncDomainStores(next)` to overwrite `useAuthStore`, `useUIStore`, `useChatStore`, and `useContactsStore` under `apps/desktop/src/stores/`. Feature components subscribe to `useAppStore()` and `useChatStore()` without selectors. That causes whole-tree re-renders on every `CoreEventDto` and resets domain-local fields (`devDiagnostics`, `sendingMsgIds`, `syncProgress`, `lastSyncStats`). `mediaCache` in `apps/desktop/src/app/store/coreEvents/media.ts` also grows unbounded in the JS heap.
 
@@ -86,7 +86,7 @@ flowchart LR
 
 ---
 
-## Operational flow
+## Operational Flow
 
 ```mermaid
 sequenceDiagram
@@ -125,7 +125,7 @@ sequenceDiagram
 
 ---
 
-## Security and reliability
+## Security & Reliability
 
 - **UI thread non-blocking (`INV-3`).** Network, SQLite, and image decoding stay inside `CoreEngine`. Store actions and selectors run synchronous in-memory updates only.
 - **Account isolation on switch or wipe.** Resetting `useChatStore`, `useContactsStore`, and `useMediaCacheStore` on `LoggedOut`, `AccountSwitched`, and `LocalDataWiped` prevents cross-account data exposure in the WebView.
@@ -135,7 +135,7 @@ sequenceDiagram
 
 ---
 
-## Domain invariant taxonomy
+## Domain Invariant Taxonomy
 
 | ID           | Invariant                                                                                                                                               | Verification mapping                                                                               |
 | :----------- | :------------------------------------------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------- |

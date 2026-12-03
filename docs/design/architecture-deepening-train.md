@@ -3,13 +3,13 @@ title: "Architecture Deepening Train (6-PR Refactor Sequence)"
 docType: "infrastructure-workflow"
 status: "approved"
 date: 2026-12-01
-author: "ngxc"
+author: "ngxccc"
 version: "1.0.0"
 ---
 
 # Architecture deepening train
 
-## Overview and context
+## Overview & Context
 
 `alolite` has accumulated shallow module boundaries and split ownership across its three runtimes (`alolite-core`, `alolite-desktop`, and `apps/desktop`). These issues concentrate in `crates/alolite-core/src/core/engine/call.rs` (3,658 lines), 14 ad-hoc `MessageStore::open` call sites, process-global `static` sync flags, 61 shallow Tauri command wrappers, scattered frontend `ipc.*` imports, and split Bun lockfiles. Putting all six refactors on one branch violates issue atomicity and creates collisions across shared boundaries.
 
@@ -49,7 +49,7 @@ Each PR deepens one module and narrows its external boundary without crossing `A
 | **`CoreCommand` dispatch**                | `crates/alolite-core/src/core/ipc.rs`   | Single Specta-typed action dispatch + sync precondition `CoreErrorDto`                                      | Tauri `dispatch_command`, `bootstrap_state`, `get_dev_diagnostics` | Delete 61 shallow pass-through wrappers in `commands.rs`                       |
 | **`IpcClient` & `useSettingsStore`**      | `apps/desktop/src/stores/`              | Outbound store actions, optimistic settings + rollback, `CoreEventDto` routing                              | `IpcClient` (Tauri adapter / test fake)                            | `oxlint` `no-restricted-imports` banning `shared/api/ipc` inside `features/`   |
 
-## Operational flow
+## Operational Flow
 
 ### 1. Epoch-guarded `StoreHandle` and `MessageSyncPipeline` (`INV-6`)
 
@@ -99,14 +99,14 @@ sequenceDiagram
   end
 ```
 
-## Security and reliability
+## Security & Reliability
 
 - **Cross-account isolation (`StoreHandle` epoch guard).** `switch_account` and `wipe_local_data` increment `StoreHandle::epoch` atomically before changing `db_path` or unlinking `.db` files. That prevents in-flight `spawn_blocking` tasks from writing Account A's `Poll cursor` or `Message`s into Account B's `Store`.
 - **Instance-owned sync and socket state.** Moving `PHONE_SYNC_RUNNING`, `CURRENT_SYNC_KEYS`, `FILE_DONE_REGISTRY`, and `WS_OUTBOUND_TX` from process-global `static`s into `CoreEngine` or `Session` eliminates cross-test pollution and multi-account key leakage (`INV-2`).
 - **Fail-fast command preconditions.** `dispatch_command` validates synchronous invariants (`NotLoggedIn`, `CallAlreadyActive` per `INV-7`) before spawning background work and returns `Err(CoreErrorDto)` directly to `IpcClient`.
 - **Call engine isolation (`INV-8`, `INV-9`).** `CallMediaEngine` operates over injected `MediaTransport` and `AudioBackend` ports without holding `CoreEngine::session` locks or logging raw SRTP keys, peer IPs, or PCM audio.
 
-## Domain invariant taxonomy
+## Domain Invariant Taxonomy
 
 | Invariant | Rule                                                                                   | Enforced by                                            | Verification mapping                                                           |
 | :-------- | :------------------------------------------------------------------------------------- | :----------------------------------------------------- | :----------------------------------------------------------------------------- |

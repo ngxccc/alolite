@@ -14,9 +14,9 @@ deciders: ngxccc
 - `apps/desktop/` has no `components.json`. That blocks `shadcn` CLI upgrades or additions and causes drift across shared UI components.
 - Radix `asChild` composition creates nested trigger wrappers (such as `TooltipTrigger asChild` wrapping `DropdownMenuPrimitive.Trigger asChild` wrapping `<button>` in `nav-rail.tsx`), while hardcoded Zalo hex colors (`#005ae0`, `#e5f1ff`, `#1f344d`, `#00378a`) are scattered across feature components.
 
-- **Target module.** `apps/desktop/components.json`, `apps/desktop/src/shared/ui/`, `apps/desktop/src/app/styles/globals.css`, `apps/desktop/src/features/`
-- **Spec reference.** `docs/design/shadcn-base-ui-zinc-migration.md`
-- **Supersedes (partial).** `docs/adr/0003-tauri-feature-ui-architecture.md` (Section 2.3 UI component library and color theme tokens)
+- **Target Module**: `apps/desktop/components.json`, `apps/desktop/src/shared/ui/`, `apps/desktop/src/app/styles/globals.css`, `apps/desktop/src/features/`
+- **Spec Reference**: `docs/design/shadcn-base-ui-zinc-migration.md`
+- **Supersedes (partial)**: `docs/adr/0003-tauri-feature-ui-architecture.md` (Section 2.3 UI component library and color theme tokens)
 
 ## Decision
 
@@ -27,19 +27,19 @@ Migrate `apps/desktop/` UI components to a single-stack shadcn/ui Base UI (`@bas
 3. **3-layer Zinc token normalization.** Preserve the 3-layer CSS variable schema in `apps/desktop/src/app/styles/globals.css` (`--rail`, `--sidebar`, `--canvas`, shadcn core tokens, `--bubble-in`, `--bubble-out`, `--online`, `--warning`) mapped to the Zinc palette (`#FFFFFF`, `#18181B`, and `#E4E4E7` in Light; `#09090B`, `#FAFAFA`, and `#27272A` in Dark), without introducing Material 3 token names. Remove all hardcoded Zalo hex colors from feature components.
 4. **Offline `Inter` typography and motion.** Bundle `@fontsource-variable/inter` locally for deterministic Linux `webkit2gtk-4.1` rendering with `tabular-nums`, and constrain UI transition durations to `<= 220ms` with `prefers-reduced-motion` support.
 
-## Positive consequences
+## Positive Consequences
 
 - Eliminates 9 separate `@radix-ui/react-*` dependencies and `Slot` or `asChild` indirection in favor of one `@base-ui/react` component model using the `render` prop.
 - Replaces duplicated raw HTML controls (`<select>`, `<button>`, `<input>`, ad-hoc confirm modals, settings cards) across `features/` with accessible, keyboard-navigable Base UI components.
 - Unifies Light and Dark themes under a high-contrast Zinc palette with zero external font or CDN network calls.
 
-## Negative consequences and risks
+## Negative Consequences / Risks
 
 - **Breaking selector and composition changes.** Base UI uses `data-checked` and `data-unchecked` instead of Radix's `data-[state=checked]` and `data-[state=unchecked]`, and `render` instead of `asChild`. Missing any call site (such as `SwitchRow` in `primitives.tsx` or nested triggers in `nav-rail.tsx`) causes silent visual or focus regressions.
 - **WebKitGTK runtime verification.** Verify portals, focus trapping, and positioning in `@base-ui/react` inside the live `alolite-desktop` (`webkit2gtk-4.1`) binary in addition to running `bun test`.
 - **Bundle footprint.** Bundling `@fontsource-variable/inter` adds ~300 KB to `apps/desktop/dist`.
 
-## Explicit tradeoffs
+## Explicit Tradeoffs
 
 - **Single-stack component swap vs. dual-stack incremental migration.** Accept updating all `asChild` call sites in one coordinated migration instead of running `@radix-ui/*` and `@base-ui/react` simultaneously to avoid competing portal or focus-trap stacks and double bundle weight.
 - **Demand-driven registry audit vs. full shadcn dump.** Install only components with concrete feature demand (`Select`, `AlertDialog`, `Card`, `Textarea`, `Label`) instead of adding all ~50+ registry components to avoid unused dependencies (`recharts`, `react-day-picker`, `embla-carousel-react`) and unnecessary `oxlint` or `tsc` overhead.

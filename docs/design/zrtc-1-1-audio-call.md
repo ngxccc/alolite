@@ -11,7 +11,7 @@ version: "1.0.0"
 
 Formal specification for implementing 1-1 voice calls in `alolite` (`alolite-core` and `apps/desktop`) over Zalo's custom ZRTC UDP/ZRTP/SRTP protocol, per [ADR-0008](../adr/0008-pure-rust-zrtc-audio-call-engine.md) and [GLOSSARY.md](../../GLOSSARY.md).
 
-## Overview and context
+## Overview & Context
 
 ### Goals
 
@@ -28,7 +28,7 @@ Formal specification for implementing 1-1 voice calls in `alolite` (`alolite-cor
 
 ---
 
-## Architecture and module boundaries
+## Architecture
 
 ```mermaid
 flowchart LR
@@ -50,7 +50,7 @@ flowchart LR
 
 ---
 
-## Operational flow
+## Operational Flow
 
 ### `CallSession` state machine (`INV-7`)
 
@@ -98,7 +98,7 @@ stateDiagram-v2
 
 ---
 
-## Security and reliability
+## Security & Reliability
 
 ### Invariants (`INV-7..INV-9`)
 

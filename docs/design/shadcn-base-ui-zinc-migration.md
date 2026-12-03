@@ -9,7 +9,7 @@ version: "1.0.0"
 
 # shadcn/ui Base UI migration and Zinc design system
 
-## Overview and context
+## Overview & Context
 
 `apps/desktop` implements 14 UI components in `apps/desktop/src/shared/ui/` on top of 9 `@radix-ui/react-*` packages without a `components.json` manifest. Feature modules (`settings/`, `contacts/`, `threads/`, `chat/`, `devtools/`, `navigation/`) still contain raw `<select>`, `<button>`, `<input>`, ad-hoc modal and card markup, and hardcoded Zalo Blue hex values.
 
@@ -57,7 +57,7 @@ flowchart TD
 | **Domain wrappers** | `src/shared/ui/chat/*`, `image-viewer-modal.tsx`, `settings/components/primitives.tsx` | Feature/App maintained           | Compose `shared/ui/` components (`SwitchRow`, `SelectRow`, `SettingCard`).                                                                 |
 | **Feature views**   | `apps/desktop/src/features/*`                                                          | Feature slices                   | No raw `<select>`, no ad-hoc confirm modals, no hardcoded theme hexes.                                                                     |
 
-## Operational flow
+## Operational Flow
 
 Migration proceeds in strict dependency order so `tsc --noEmit`, `oxlint --type-aware`, and `vite build` remain verifiable at completion.
 
@@ -84,14 +84,14 @@ sequenceDiagram
 - **Stateful CSS selectors (`data-[state=*]` to `data-*`).** Base UI exposes `data-checked`, `data-unchecked`, `data-open`, `data-closed`, and `data-disabled` directly. All custom overrides, including `SwitchRow` in `apps/desktop/src/features/settings/components/primitives.tsx` and `utilities-tab.tsx`, must migrate off `data-[state=checked]`.
 - **High-contrast outgoing bubbles.** In Light mode, `--canvas` (`#FAFAFA`), `--bubble-in` (`#FFFFFF` with `#E4E4E7` border), and `--bubble-out` (`#18181B` with `#FAFAFA` text) keep visual separation while `--rail` uses `#18181B` in Light mode and `#09090B` in Dark mode.
 
-## Security and reliability
+## Security & Reliability
 
 - **Zero external font or asset requests.** Bundling `@fontsource-variable/inter` via Vite removes external CDN calls (`fonts.googleapis.com`), keeps offline rendering intact, and prevents network metadata leakage.
 - **No protocol or store coupling.** UI components in `src/shared/ui/` remain stateless presentation and interaction wrappers. `CoreEngine` IPC (`apps/desktop/src/shared/api/ipc.ts`) and Zustand selectors (`ADR-0006`) stay unchanged.
 - **Destructive action guardrails.** `WipeConfirmModal` (`apps/desktop/src/features/settings/components/wipe-confirm-modal.tsx`) migrates to Base UI `AlertDialog` so accidental `Escape`, backdrop clicks, or focus loss cannot trigger `ipc.wipeLocalData()`.
 - **Reduced motion compliance.** All transition utilities respect `@media (prefers-reduced-motion: reduce)` and cap durations at `120ms` to `220ms` to avoid frame drops on `webkit2gtk-4.1`.
 
-## Domain invariant taxonomy
+## Domain Invariant Taxonomy
 
 | Invariant ID | Rule                                                                                                                                                                                     | Enforcement mechanism                                                                                           | Verification                                                                                                                                       |
 | :----------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------- |

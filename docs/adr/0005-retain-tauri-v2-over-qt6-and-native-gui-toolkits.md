@@ -1,19 +1,22 @@
-# ADR-0005: retain Tauri v2 over Qt6 and native Rust GUI toolkits
+---
+status: Accepted
+date: 2026-11-11
+deciders: ngxccc
+---
 
-- **Status.** Accepted
-- **Date.** 2026-11-11
-- **Author.** ngxc
-- **Deciders.** AloLite Core Engineering
+# 5. Retain Tauri v2 over Qt6 and native Rust GUI toolkits
 
-## 1. Context
+## Context
 
 Following the migration from legacy `egui` (`ce798e6`) and the Cargo workspace separation in [ADR-0003](./0003-tauri-feature-ui-architecture.md) and [ADR-0004](./0004-cargo-workspace-and-desktop-separation.md), `alolite-desktop` runs as a Tauri v2 host over `alolite-core` (`CoreEngine`) with a feature-based React 19 and TypeScript UI (`apps/desktop/`).
 
 Because `alolite-desktop` dynamically links against the system WebView (`webkit2gtk-4.1` on Linux, `WebView2` on Windows) and spawns three processes totaling ~374 MiB `PSS` (`alolite-desktop`, `WebKitNetworkProcess`, and `WebKitWebProcess`), we evaluated whether to replace Tauri v2 with Qt6 (`cxx-qt` or C++ `QtWidgets`) or an alternative native GUI toolkit (GPUI, Iced, Slint, or GTK4/Relm4) to reduce RAM usage and eliminate system WebView runtime dependencies.
 
-## 2. Evaluation of alternatives
+- **Target Module**: `crates/alolite-desktop/`, `apps/desktop/`
 
-### 2.1 Why pure Rust GPU toolkits (`GPUI`, `egui`, `Iced`) fail for rich messaging
+### Evaluation of alternatives
+
+#### Why pure Rust GPU toolkits (`GPUI`, `egui`, `Iced`) fail for rich messaging
 
 A messaging client like `AloLite` requires a rich document, internationalized text input, and multimedia layout engine:
 
@@ -24,7 +27,7 @@ A messaging client like `AloLite` requires a rich document, internationalized te
 3. **Multimedia decoding, caching, and VRAM management.**
    - System WebViews natively handle `<img loading="lazy">`, HTTP/2 media caching, animated WebP/GIF playback, and hardware-accelerated `<video>` pipelines. In `GPUI` or `egui`, the application must manually decode animation frames, manage GPU texture atlases, and evict textures to prevent VRAM exhaustion during fast timeline scrolling.
 
-### 2.2 Why Qt6 (`cxx-qt` / QML or C++ `QtWidgets`) is not viable for `AloLite`
+#### Why Qt6 (`cxx-qt` / QML or C++ `QtWidgets`) is not viable for `AloLite`
 
 1. **Linux distribution ABI skew.**
    - Dynamically linking Qt6 (`libQt6Core.so.6`, `libQt6Gui.so.6`, `libQt6Quick.so.6`, `libQt6WaylandClient.so.6`) shifts the dependency problem from `webkit2gtk-4.1` to Qt6 minor-version symbol mismatches across Linux distributions. Ubuntu 22.04 ships Qt 6.2, Debian 12 ships Qt 6.4, and Rolling/Arch ships Qt 6.7 to 6.8, so binaries compiled against `Qt_6.7` symbols fail at dynamic link time on older distros.
@@ -35,7 +38,7 @@ A messaging client like `AloLite` requires a rich document, internationalized te
 4. **Full C++ `QtWidgets` rewrite cost.**
    - Achieving Telegram Desktop's memory profile (~60 to 100 MiB RAM) requires writing custom C++ `QPainter` delegates for every chat bubble, media grid, sticker picker, and modal from scratch and bridging `alolite-core` over a C ABI (`cbindgen`), halting feature development for months.
 
-### 2.3 Comparative matrix
+#### Comparative matrix
 
 | Dimension                        | Tauri v2 + React 19 (Current)             | Qt6 + Rust (`cxx-qt` / QML)                   | Qt6 C++ (`QtWidgets`)                | Pure Rust GPU (`GPUI` / `Iced` / `egui`) | Slint (Rust + DSL)       | GTK4 / Libadwaita (`relm4`)         |
 | :------------------------------- | :---------------------------------------- | :-------------------------------------------- | :----------------------------------- | :--------------------------------------- | :----------------------- | :---------------------------------- |
@@ -48,7 +51,7 @@ A messaging client like `AloLite` requires a rich document, internationalized te
 | **Cross-Platform Fidelity**      | **Identical** (Linux / Win / macOS)       | High                                          | High                                 | High                                     | High                     | **Poor on Windows/macOS**           |
 | **Single-Maintainer Velocity**   | **Very High** (Tailwind v4 + Radix UI)    | Low (FFI + `QAbstractListModel` boilerplate)  | Very Low (100% C++ UI rewrite)       | Low (custom widgets from scratch)        | Medium                   | Medium                              |
 
-## 3. Decision
+## Decision
 
 1. **Retain Tauri v2 and React 19 (`crates/alolite-desktop` and `apps/desktop`) as the desktop UI architecture.**
    - Do not migrate to Qt6, GPUI, Iced, Slint, or GTK4. The `CoreEngine` (`crates/alolite-core/src/core/`) boundary remains UI-independent (`INV-3`), while `apps/desktop/` uses the browser engine for text shaping, Vietnamese IME, variable-height virtualization, and media rendering.
@@ -57,13 +60,19 @@ A messaging client like `AloLite` requires a rich document, internationalized te
    - **Prune legacy `egui`-era IPC commands.** Remove unused IPC commands (`persist_threads`, `set_known_threads`, `fetch_media_data`) that previously allowed full-thread-list round-trips or redundant PNG Base64 polling.
    - **Compact binary attachment state (`PendingUpload`).** Keep pasted or dropped file buffers as typed `Uint8Array` in React state (`apps/desktop/src/features/chat/components/composer.tsx`) rather than boxing every byte into a 64-bit JavaScript `number[]` on `paste` or `drop`.
 
-## 4. Consequences
+## Positive Consequences
 
-- **Positive.**
-  - Zero feature freeze or multi-month UI rewrite; retains the React 19 Compiler, Tailwind CSS v4, Radix UI, and TanStack Virtual stack.
-  - Eliminates multi-megabyte `Thread[]` JSON serialization from `WebKitWebProcess` to `alolite-desktop` during phone sync.
-  - Reduces JavaScript heap allocation by ~8x while composing messages with pasted or dropped attachments.
-  - Preserves a pure-Rust Cargo workspace without C++, CMake, `moc`, or LGPLv3 static-linking constraints.
-- **Negative and accepted trade-offs.**
-  - `alolite-desktop` continues to require the host WebView (`webkit2gtk-4.1` on Linux, `WebView2` on Windows), which consumes ~150 to 250 MiB more `PSS` than a custom-painted C++ `QtWidgets` client.
-  - Headless and low-memory environments (<15 MiB RAM, zero GUI libs) remain served by `alolite --mcp` and `alolite --api-only`.
+- Zero feature freeze or multi-month UI rewrite; retains the React 19 Compiler, Tailwind CSS v4, Radix UI, and TanStack Virtual stack.
+- Eliminates multi-megabyte `Thread[]` JSON serialization from `WebKitWebProcess` to `alolite-desktop` during phone sync.
+- Reduces JavaScript heap allocation by ~8x while composing messages with pasted or dropped attachments.
+- Preserves a pure-Rust Cargo workspace without C++, CMake, `moc`, or LGPLv3 static-linking constraints.
+
+## Negative Consequences / Risks
+
+- `alolite-desktop` continues to require the host WebView (`webkit2gtk-4.1` on Linux, `WebView2` on Windows), which consumes ~150 to 250 MiB more `PSS` than a custom-painted C++ `QtWidgets` client.
+- Headless and low-memory environments (<15 MiB RAM, zero GUI libs) remain served by `alolite --mcp` and `alolite --api-only`.
+
+## Explicit Tradeoffs
+
+- **WebView `PSS` overhead (~250 to 370 MiB) vs. Qt6 or pure-Rust GPU rewrite.** Accept higher baseline memory usage from `webkit2gtk-4.1` / `WebView2` in exchange for native Vietnamese IME reliability (`fcitx5`/`ibus`), built-in `Flexbox`/`Grid` chat layout, and a single-language Rust + TypeScript toolchain.
+- **Typed `Uint8Array` and Rust-side `sync_phone_messages` vs. toolkit replacement.** Fix memory and IPC serialization waste inside the existing Tauri v2 architecture instead of halting feature delivery for a C++ or custom GPU rewrite.
