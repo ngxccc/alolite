@@ -19,10 +19,11 @@ Issues, specs, and tickets live in GitHub Issues for `ngxccc/alolite`. Use the `
 
 State lives in the issue itself (`open`/`closed`), PR links (`Fixes #<id>`) and GitHub Projects. Do not maintain `in-progress` / `needs-review` labels.
 
-| Label            | Meaning                                                                                      |
-| :--------------- | :------------------------------------------------------------------------------------------- |
-| `status:blocked` | Waiting on an external dependency, credentials, upstream protocol evidence or another issue. |
-| `wontfix`        | Closed as out of scope, superseded or rejected.                                              |
+| Label                | Meaning                                                                                                   |
+| :------------------- | :-------------------------------------------------------------------------------------------------------- |
+| `status:blocked`     | Waiting on an external dependency, credentials, upstream protocol evidence or another issue.              |
+| `status:needs-split` | Issue or PR bundles multiple outcomes/concerns and must be split into atomic items before implementation. |
+| `wontfix`            | Closed as out of scope, superseded or rejected.                                                           |
 
 ### Type labels for Conventional Commits
 

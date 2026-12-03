@@ -65,10 +65,10 @@ Operating guide for AI agents and humans working in this repository.
 
 Issues and specifications live in **GitHub Issues** (`ngxccc/alolite`). Use the `gh` CLI. See `docs/standards/issue-tracker.md` and `.github/PULL_REQUEST_TEMPLATE.md`.
 
-Every issue is atomic: one outcome, one boundary, one transaction or contract. Deferred bundles carry `needs-split` and are listed only in the split tracking issue. Query the register before planning or starting work on a bundle:
+Every issue is atomic: one outcome, one boundary, one transaction or contract. Deferred bundles carry `status:needs-split` and are listed only in the split tracking issue. Query the register before planning or starting work on a bundle:
 
 ```bash
-gh issue list --state open --label needs-split --limit 100 \
+gh issue list --state open --label status:needs-split --limit 100 \
   --json number,title --jq '.[] | "#\(.number) \(.title)"'
 ```
 
