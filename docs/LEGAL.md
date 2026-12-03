@@ -35,7 +35,7 @@ To prevent consumer confusion and comply with trademark law:
 
 1. **Product name.** The application is branded as AloLite. Binary packages, desktop entries, and public distribution metadata must use `alolite` or `alolite-desktop`.
 2. **Internal module structure.** Protocol implementation layers use neutral technical names (`src/protocol/`) rather than trademarked commercial brands.
-3. **Application artwork.** All icons, branding assets, and UI elements must be original works authored for AloLite or sourced under permissive open-source licenses (such as Lucide icons and SIL OFL fonts). Official brand logos, including the Zalo rounded square "Z" logo, are prohibited.
+3. **Application artwork.** All icons, branding assets, and UI elements must be original works authored for AloLite or sourced under permissive open-source licenses, such as Lucide icons and SIL OFL fonts. Official brand logos, including the Zalo rounded square "Z" logo, are prohibited.
 
 ---
 

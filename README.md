@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src=".github/assets/logo.svg" alt="AloLite - Lightweight Native Messaging Client for Linux" width="180" />
+<img src=".github/assets/logo.svg" alt="AloLite, lightweight native desktop messaging client" width="180" />
 
 # AloLite
 
@@ -21,7 +21,7 @@ _No Node.js at runtime • No Electron • No Chromium bloat_
 
 </div>
 
-AloLite is a desktop messaging client written in Rust and Tauri v2. It connects directly to upstream messaging endpoints without intermediate proxies. Protocol state machines, cryptographic operations, and SQLite caches live in a UI-independent Rust core, keeping base memory usage under 40 MB.
+AloLite is a desktop messaging client written in Rust and Tauri v2. It connects directly to upstream messaging endpoints without intermediate proxies. Protocol state machines, cryptographic operations, and SQLite caches live in a UI-independent Rust core. Base memory usage stays under 40 MB.
 
 > [!WARNING]
 > **Legal notice and trademark disclaimer**  
@@ -52,14 +52,14 @@ AloLite is a desktop messaging client written in Rust and Tauri v2. It connects 
 
 **Integration and automation**
 
-- Headless MCP stdio server (`alolite-mcp`) for AI agents, exposing `zalo_status`, `zalo_list_threads`, `zalo_get_messages`, `zalo_search_messages`, `zalo_send_message`, and `zalo_configure_autoreply`.
-- Optional embedded local REST + MCP HTTP server when launching desktop (`alolite-desktop --api-port <PORT>`).
-- 1-1 ZRTC voice calls are currently supported on Linux (`libopus` + PulseAudio/PipeWire) and gracefully disabled in the Windows Desktop MVP.
+- Headless MCP stdio server (`alolite-mcp`) for AI agents. It exposes `zalo_status`, `zalo_list_threads`, `zalo_get_messages`, `zalo_search_messages`, `zalo_send_message`, and `zalo_configure_autoreply`.
+- Optional embedded local REST and MCP HTTP server when launching desktop (`alolite-desktop --api-port <PORT>`).
+- 1-1 ZRTC voice calls are supported on Linux via `libopus` and PulseAudio or PipeWire, and are disabled in the Windows Desktop MVP.
 - Rule-based auto-reply, light/dark/system themes, and update checks against GitHub Releases.
 
 **Security**
 
-- Every outbound request goes through one path: params → `ParamCipher v2` → `signkey` → session cookies.
+- Every outbound request goes through one path: params, then `ParamCipher v2`, then `signkey`, and finally session cookies.
 - A Privacy Guard keeps session keys, cookies, IMEI, and sensitive content out of logs.
 
 ---
@@ -95,7 +95,7 @@ AloLite renders its interface through the system WebKitGTK 4.1 WebView instead o
 | Fedora / RHEL / Rocky                  | `sudo dnf install gtk3 webkit2gtk4.1 libsoup3`                  |
 | Arch / Manjaro / EndeavourOS           | `sudo pacman -S gtk3 webkit2gtk-4.1 libsoup3`                   |
 
-> **Note:** Installing the official `.deb` or `.rpm` release package pulls these dependencies automatically.
+> **Note.** Installing the official `.deb` or `.rpm` release package pulls these dependencies automatically.
 
 ### 2. Video playback (GStreamer)
 
@@ -133,7 +133,7 @@ These match the `Recommends` of the `.deb`/`.rpm` packages.
 
 Download `alolite-<version>-setup-windows-x86_64.exe` from [GitHub Releases](https://github.com/ngxccc/alolite/releases). The NSIS installer installs per-user into `%LOCALAPPDATA%` (no administrator UAC prompt required) and renders the UI via the system Microsoft Edge WebView2 runtime.
 
-> **Note:** Voice calls are not yet enabled in the Windows MVP; chat, media, history sync, and settings work natively.
+> **Note.** Voice calls are not yet enabled in the Windows MVP; chat, media, history sync, and settings work natively.
 
 ---
 
@@ -201,14 +201,14 @@ docs/                     Engineering standards, ADRs, design, legal
 packaging/                Linux (.deb, .rpm, .AppImage, .tar.gz) and Windows (NSIS installer) packaging
 ```
 
-Boundaries are enforced strictly:
+The workspace enforces these boundaries:
 
-- `protocol/` is the pure protocol layer (HTTP, WebSocket, crypto); it knows nothing about SQLite or `MessageStore`.
-- `storage/` only deals with SQLite and `threads_cache.json`; it never touches the network.
-- `CoreEngine` composes the two; the UI only invokes Tauri commands and renders `CoreEventDto`s, keeping blocking work off the UI thread.
-- All hosts live in `protocol/endpoints.rs`; all HTTP command IDs live in `protocol/registry/`.
+- `protocol/` is the pure protocol layer (HTTP, WebSocket, crypto). It knows nothing about SQLite or `MessageStore`.
+- `storage/` handles only SQLite and `threads_cache.json`. It never touches the network.
+- `CoreEngine` composes `protocol/` and `storage/`. The UI only invokes Tauri commands and renders `CoreEventDto`s, so blocking work never runs on the UI thread.
+- All hosts live in `protocol/endpoints.rs`, and all HTTP command IDs live in `protocol/registry/`.
 
-Details: [`docs/adr/`](docs/adr/) and [`docs/standards/`](docs/standards/).
+See [`docs/adr/`](docs/adr/) and [`docs/standards/`](docs/standards/) for details.
 
 ---
 
@@ -227,7 +227,7 @@ Details: [`docs/adr/`](docs/adr/) and [`docs/standards/`](docs/standards/).
 
 ## Contributing
 
-Read [`CONTRIBUTING.md`](CONTRIBUTING.md), [`AGENTS.md`](AGENTS.md), and [`docs/standards/git-flow-and-pr-matrix.md`](docs/standards/git-flow-and-pr-matrix.md) before opening a PR: prefixed branches (`feature/`, `fix/`, `core/`, ...), Conventional Commits, and never commit `session.json`, `*.db`, cookies, `zpw_sek`, `zpw_enk`, IMEI, or capture dumps.
+Read [`CONTRIBUTING.md`](CONTRIBUTING.md), [`AGENTS.md`](AGENTS.md), and [`docs/standards/git-flow-and-pr-matrix.md`](docs/standards/git-flow-and-pr-matrix.md) before opening a PR. Use prefixed branches (`feature/`, `fix/`, `core/`), follow Conventional Commits, and never commit `session.json`, `*.db`, cookies, `zpw_sek`, `zpw_enk`, IMEI, or capture dumps.
 
 Any change to protocol parameters, signatures, frame IDs, or the cipher flow needs evidence (a capture or note) plus a test or a documented manual verification.
 
@@ -235,7 +235,7 @@ Any change to protocol parameters, signatures, frame IDs, or the cipher flow nee
 
 ## Legal and acceptable use
 
-- Clean-room project: no third-party source code, artwork, icons, stickers, or fonts are shipped in this repository. See [`docs/LEGAL.md`](docs/LEGAL.md).
+- This is a clean-room project. No third-party source code, artwork, icons, stickers, or fonts are shipped in this repository. See [`docs/LEGAL.md`](docs/LEGAL.md).
 - Use it only with your own lawful account. Automated spam, harassment, scraping other users' data, or circumventing the service's rate limits is prohibited.
 - No ads, no telemetry, no monetization.
 
