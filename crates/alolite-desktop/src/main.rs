@@ -15,9 +15,10 @@ use tauri::Manager;
 async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let paths = data_dir::initialize(&args)?;
+    logger::install_panic_hook(paths.crash_log_file());
 
     let (dump, dump_raw) = logger::parse_http_dump_flags(&args);
-    let _log_guard = logger::init_cli_logging(&args, &paths)?;
+    let _log_guard = logger::init_desktop_logging(&args, &paths)?;
 
     let call_log_path = paths.call_debug_log_file();
     if logger::enable_call_log_from_env(&call_log_path) {

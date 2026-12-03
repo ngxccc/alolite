@@ -450,12 +450,16 @@ pub fn parse_log_file_flag(args: &[String]) -> Result<Option<String>> {
     Ok(result)
 }
 
-pub fn resolve_log_file_path(
+pub fn resolve_log_file_path_with_default(
     cli_value: Option<&str>,
     env_value: Option<&str>,
     paths: &AppPaths,
+    default_auto: bool,
 ) -> Option<PathBuf> {
-    let raw = cli_value.or(env_value)?.trim();
+    let Some(raw_opt) = cli_value.or(env_value) else {
+        return default_auto.then(|| paths.app_log_file());
+    };
+    let raw = raw_opt.trim();
     if raw.is_empty()
         || raw == "0"
         || raw.eq_ignore_ascii_case("false")
@@ -469,10 +473,31 @@ pub fn resolve_log_file_path(
     Some(PathBuf::from(raw))
 }
 
+pub fn resolve_log_file_path(
+    cli_value: Option<&str>,
+    env_value: Option<&str>,
+    paths: &AppPaths,
+) -> Option<PathBuf> {
+    resolve_log_file_path_with_default(cli_value, env_value, paths, false)
+}
+
 pub fn init_log_file_from_cli(args: &[String], paths: &AppPaths) -> Result<Option<PathBuf>> {
+    init_log_file_from_cli_with_default(args, paths, false)
+}
+
+fn init_log_file_from_cli_with_default(
+    args: &[String],
+    paths: &AppPaths,
+    default_auto: bool,
+) -> Result<Option<PathBuf>> {
     let cli_val = parse_log_file_flag(args)?;
     let env_val = std::env::var("ALOLITE_LOG_FILE").ok();
-    let Some(target) = resolve_log_file_path(cli_val.as_deref(), env_val.as_deref(), paths) else {
+    let Some(target) = resolve_log_file_path_with_default(
+        cli_val.as_deref(),
+        env_val.as_deref(),
+        paths,
+        default_auto,
+    ) else {
         return Ok(None);
     };
     let sink = LogFileSink::open(
@@ -495,7 +520,11 @@ impl Drop for LogFlushGuard {
     }
 }
 
-pub fn init_cli_logging(args: &[String], paths: &AppPaths) -> Result<LogFlushGuard> {
+fn init_cli_logging_with_default(
+    args: &[String],
+    paths: &AppPaths,
+    default_auto_log_file: bool,
+) -> Result<LogFlushGuard> {
     let dev_mode = args.iter().any(|a| a == "--dev");
     let verbose = args.iter().any(|a| a == "-v" || a == "--verbose");
     let (_, dump_raw) = parse_http_dump_flags(args);
@@ -506,8 +535,47 @@ pub fn init_cli_logging(args: &[String], paths: &AppPaths) -> Result<LogFlushGua
         .and_then(|i| args.get(i + 1))
         .map(String::as_str);
     init_from_cli(dev_mode, verbose, log_flag);
-    init_log_file_from_cli(args, paths)?;
+    init_log_file_from_cli_with_default(args, paths, default_auto_log_file)?;
     Ok(LogFlushGuard)
+}
+
+pub fn init_cli_logging(args: &[String], paths: &AppPaths) -> Result<LogFlushGuard> {
+    init_cli_logging_with_default(args, paths, false)
+}
+
+pub fn init_desktop_logging(args: &[String], paths: &AppPaths) -> Result<LogFlushGuard> {
+    init_cli_logging_with_default(args, paths, true)
+}
+
+pub fn format_panic_log_line(unix_secs: i64, info_text: &str) -> String {
+    let safe = scrub_sensitive_log_text(info_text);
+    format!(
+        "{}\n",
+        format_utc_log_line(unix_secs, "panic", LogLevel::Error, &safe)
+    )
+}
+
+#[allow(
+    clippy::print_stderr,
+    reason = "fatal panic hook writes to stderr and crash.log"
+)]
+pub fn install_panic_hook(crash_log: PathBuf) {
+    std::panic::set_hook(Box::new(move |info| {
+        let line = format_panic_log_line(crate::clock::unix_now(), &info.to_string());
+        let _ = std::io::stderr().write_all(line.as_bytes());
+        if crate::common::data_dir::ensure_parent_dir(&crash_log).is_ok() {
+            let mut opts = std::fs::OpenOptions::new();
+            opts.create(true).append(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            if let Ok(mut f) = opts.open(&crash_log) {
+                let _ = f.write_all(line.as_bytes());
+            }
+        }
+    }));
 }
 
 pub fn flush_log_file() {
@@ -1053,5 +1121,39 @@ mod tests {
 
         let benign = "sync completed: 42 threads";
         assert!(matches!(scrub_sensitive_log_text(benign), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn test_resolve_log_file_path_with_default_auto_and_opt_out() {
+        let paths = AppPaths::new("/tmp/alolite-data");
+        assert_eq!(
+            resolve_log_file_path_with_default(None, None, &paths, true),
+            Some(paths.app_log_file())
+        );
+        assert_eq!(
+            resolve_log_file_path_with_default(Some("off"), None, &paths, true),
+            None
+        );
+        assert_eq!(
+            resolve_log_file_path_with_default(None, Some("0"), &paths, true),
+            None
+        );
+        assert_eq!(
+            resolve_log_file_path_with_default(Some("/tmp/custom.log"), None, &paths, true),
+            Some(PathBuf::from("/tmp/custom.log"))
+        );
+    }
+
+    #[test]
+    fn test_format_panic_log_line_scrubs_secrets() {
+        let line = format_panic_log_line(
+            1_793_467_800,
+            "panicked on https://chat.zalo.me/api?zpw_sek=TOPSECRET&imei=MYIMEI",
+        );
+        assert!(line.contains("[2026-10-31T17:30:00Z] [E/panic]"));
+        assert!(!line.contains("TOPSECRET"));
+        assert!(!line.contains("MYIMEI"));
+        assert!(line.contains("zpw_sek=<redacted>"));
+        assert!(line.ends_with('\n'));
     }
 }

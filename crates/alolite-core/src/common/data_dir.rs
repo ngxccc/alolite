@@ -120,6 +120,11 @@ impl AppPaths {
     }
 
     #[must_use]
+    pub fn diagnostics_dir(&self) -> PathBuf {
+        self.data_dir.join("diagnostics")
+    }
+
+    #[must_use]
     pub fn rotated_log_file(path: &Path) -> PathBuf {
         let mut os = path.as_os_str().to_os_string();
         os.push(".1");

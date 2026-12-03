@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use alolite_core::session::Session;
 use alolite_core::{core, data_dir, logger, mcp};
 use anyhow::Result;
@@ -23,7 +21,7 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
-    setup_panic_hook(paths.crash_log_file());
+    logger::install_panic_hook(paths.crash_log_file());
 
     let (dump, dump_raw) = logger::parse_http_dump_flags(&args);
     let _log_guard = logger::init_cli_logging(&args, &paths)?;
@@ -89,23 +87,4 @@ BIẾN MÔI TRƯỜNG:\n\
     ALOLITE_LOG_FILE=<PATH|auto|1|0> Ghi log ra tệp ('auto'/'1' -> <data_dir>/alolite.log; '0' tắt)"
     );
     write_cli_stdout(&help);
-}
-
-fn setup_panic_hook(crash_log: PathBuf) {
-    std::panic::set_hook(Box::new(move |info| {
-        use std::io::Write;
-        let ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        let msg = format!("[{ts}] PANIC: {info}\n");
-        let _ = std::io::stderr().write_all(msg.as_bytes());
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&crash_log)
-        {
-            let _ = f.write_all(msg.as_bytes());
-        }
-    }));
 }
