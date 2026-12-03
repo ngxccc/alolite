@@ -30,6 +30,7 @@ async fn compose_import_mobile_backup(
     s: &Session,
     sync_state: &SyncState,
     store: &StoreHandle,
+    epoch: u64,
     url: &str,
     encrypted_key: &str,
     raw_uid: Option<i64>,
@@ -48,7 +49,6 @@ async fn compose_import_mobile_backup(
         .as_ref()
         .map(|l| l.display_name.clone())
         .unwrap_or_else(|| "Tôi".into());
-    let epoch = store.current_epoch();
     let (total_imported, mut hydrated_threads) = store
         .commit_mobile_backup_for(
             &uin,
@@ -62,11 +62,13 @@ async fn compose_import_mobile_backup(
         .await?;
     resolve_thread_names(s, &mut hydrated_threads).await;
     store
-        .persist_resolved_names_for(&uin, hydrated_threads)
-        .await;
+        .persist_resolved_names_for(&uin, epoch, hydrated_threads)
+        .await?;
     let _ = clean_sync(s, &downloaded.pub_key_b64).await;
-    sync_state.set_latest_mobile_temp_key("");
-    sync_state.clear_sync_keys();
+    if store.matches_account_epoch(&uin, epoch) {
+        sync_state.set_latest_mobile_temp_key("");
+        sync_state.clear_sync_keys();
+    }
     Ok(total_imported)
 }
 
@@ -74,6 +76,7 @@ async fn compose_import_sync_v2_messages(
     s: &Session,
     sync_state: &SyncState,
     store: &StoreHandle,
+    epoch: u64,
     url: &str,
 ) -> Result<usize> {
     let partitions = fetch_sync_v2_messages(s, url).await?;
@@ -83,12 +86,13 @@ async fn compose_import_sync_v2_messages(
         .as_ref()
         .map(|l| l.display_name.clone())
         .unwrap_or_else(|| "Tôi".into());
-    let epoch = store.current_epoch();
     let count = store
         .commit_sync_v2_messages_for(&uin, epoch, my_name, partitions)
         .await?;
-    if let Some(pub_k) = sync_state.get_sync_public_key() {
-        let _ = clean_sync(s, &pub_k).await;
+    if store.matches_account_epoch(&uin, epoch) {
+        if let Some(pub_k) = sync_state.get_sync_public_key() {
+            let _ = clean_sync(s, &pub_k).await;
+        }
     }
     Ok(count)
 }
@@ -150,6 +154,8 @@ impl CoreEngine {
                     tokio::sync::mpsc::UnboundedReceiver<crate::socket::WsEvent>,
                 > = None;
                 let mut ws_sek = String::new();
+                let mut ws_epoch = 0u64;
+                let mut ws_session: Option<Session> = None;
                 loop {
                     let s_snap = engine.session.lock().await.clone();
                     // The socket authenticates with the same cookie, so it must not be opened
@@ -157,25 +163,49 @@ impl CoreEngine {
                     // `zpw_sek` otherwise produces a rejected handshake on every reconnect.
                     if s_snap.has_live_credentials() && engine.is_session_verified() {
                         let cur_sek = s_snap.zpw_sek.clone().unwrap_or_default();
-                        if !cur_sek.is_empty() && (ws_rx.is_none() || ws_sek != cur_sek) {
-                            ws_sek = cur_sek;
+                        let cur_epoch = engine.store.current_epoch();
+                        if !cur_sek.is_empty()
+                            && (ws_rx.is_none() || ws_sek != cur_sek || ws_epoch != cur_epoch)
+                        {
                             let uin = s_snap
                                 .login
                                 .as_ref()
                                 .map(|l| l.uin.clone())
                                 .unwrap_or_default();
-                            let initial_ws = engine.store.load_ws_queue_state_for(&uin).await;
-                            let ws_state = Arc::new(std::sync::Mutex::new(initial_ws));
-                            ws_rx = Some(crate::socket::spawn(s_snap.clone(), ws_state));
+                            if engine.store.matches_account_epoch(&uin, cur_epoch) {
+                                ws_sek = cur_sek;
+                                ws_epoch = cur_epoch;
+                                ws_session = Some(s_snap.clone());
+                                let initial_ws = engine.store.load_ws_queue_state_for(&uin).await;
+                                let ws_state = Arc::new(std::sync::Mutex::new(initial_ws));
+                                ws_rx = Some(crate::socket::spawn(s_snap.clone(), ws_state));
+                            } else {
+                                ws_rx = None;
+                                ws_sek.clear();
+                                ws_session = None;
+                                ws_epoch = 0;
+                            }
                         }
                         if let Some(rx) = ws_rx.as_mut() {
                             match tokio::time::timeout(Duration::from_millis(1500), rx.recv()).await
                             {
                                 Ok(Some(ev)) => {
-                                    engine.handle_ws_event(&s_snap, ev).await;
+                                    if engine.store.current_epoch() != ws_epoch {
+                                        ws_rx = None;
+                                        ws_sek.clear();
+                                        ws_session = None;
+                                        ws_epoch = 0;
+                                        continue;
+                                    }
+                                    if let Some(ref ws_sess) = ws_session {
+                                        engine
+                                            .handle_ws_event_at_epoch(ws_sess, ws_epoch, ev)
+                                            .await;
+                                    }
                                 }
                                 Ok(None) => {
                                     ws_rx = None;
+                                    ws_session = None;
                                     tokio::time::sleep(Duration::from_secs(2)).await;
                                 }
                                 Err(_) => {}
@@ -186,6 +216,8 @@ impl CoreEngine {
                     } else {
                         ws_rx = None;
                         ws_sek.clear();
+                        ws_session = None;
+                        ws_epoch = 0;
                         tokio::time::sleep(Duration::from_secs(3)).await;
                     }
                 }
@@ -209,11 +241,30 @@ impl CoreEngine {
         }
     }
 
+    #[cfg(test)]
     pub(super) async fn handle_ws_event(
         self: &Arc<Self>,
         s_snap: &Session,
         ev: crate::socket::WsEvent,
     ) {
+        let epoch = self.store.current_epoch();
+        self.handle_ws_event_at_epoch(s_snap, epoch, ev).await;
+    }
+
+    pub(super) async fn handle_ws_event_at_epoch(
+        self: &Arc<Self>,
+        s_snap: &Session,
+        expected_epoch: u64,
+        ev: crate::socket::WsEvent,
+    ) {
+        let uin = s_snap
+            .login
+            .as_ref()
+            .map(|l| l.uin.clone())
+            .unwrap_or_default();
+        if !self.store.matches_account_epoch(&uin, expected_epoch) {
+            return;
+        }
         let data_node = ev.payload.get("data").unwrap_or(&ev.payload);
         dispatch_file_done_controls(s_snap, data_node);
 
@@ -226,11 +277,6 @@ impl CoreEngine {
             }
         }
 
-        let uin = s_snap
-            .login
-            .as_ref()
-            .map(|l| l.uin.clone())
-            .unwrap_or_default();
         let send2me_id = s_snap
             .login
             .as_ref()
@@ -242,24 +288,30 @@ impl CoreEngine {
             &self.store,
             &self.known_threads,
             &uin,
+            expected_epoch,
             &send2me_id,
             &ev,
             unix_now(),
         )
         .await;
 
-        if outcome.stale_epoch {
+        if outcome.stale_epoch || !self.store.matches_account_epoch(&uin, expected_epoch) {
             return;
         }
         if !outcome.mute_events.is_empty() {
             self.emit(CoreEvent::MuteEventsReceived(outcome.mute_events));
         }
         for sync_ev in outcome.sync_controls {
+            if !self.store.matches_account_epoch(&uin, expected_epoch) {
+                return;
+            }
             self.handle_sync_control_event(s_snap, sync_ev).await;
         }
-        if !outcome.threads.is_empty() {
+        if !outcome.threads.is_empty() && self.store.matches_account_epoch(&uin, expected_epoch) {
             self.dispatch_autoreplies(s_snap, &outcome.threads).await;
-            self.emit(CoreEvent::ThreadsUpdated(outcome.threads));
+            if self.store.matches_account_epoch(&uin, expected_epoch) {
+                self.emit(CoreEvent::ThreadsUpdated(outcome.threads));
+            }
         }
     }
 
@@ -351,8 +403,17 @@ impl CoreEngine {
                 ..
             } => {
                 let s_sync = s_snap.clone();
+                let uin = s_sync
+                    .login
+                    .as_ref()
+                    .map(|l| l.uin.clone())
+                    .unwrap_or_default();
+                let epoch = self.store.current_epoch();
                 let engine = Arc::clone(self);
                 tokio::spawn(async move {
+                    if !engine.store.matches_account_epoch(&uin, epoch) {
+                        return;
+                    }
                     let status_dl =
                         format!("Đang tải và giải mã gói đồng bộ tin nhắn ({file_name})…");
                     engine
@@ -364,6 +425,7 @@ impl CoreEngine {
                         &s_sync,
                         &engine.sync_state,
                         &engine.store,
+                        epoch,
                         &url,
                         &encrypted_key,
                         raw_uid,
@@ -371,6 +433,9 @@ impl CoreEngine {
                     .await
                     {
                         Ok(count) => {
+                            if !engine.store.matches_account_epoch(&uin, epoch) {
+                                return;
+                            }
                             engine.sync_state.add_mobile_imported_count(count);
                             let note =
                                 format!("Đã đồng bộ thành công {count} tin nhắn từ điện thoại");
@@ -378,11 +443,15 @@ impl CoreEngine {
                                 .sync_state
                                 .set_last_mobile_sync_status(Some(note.clone()));
                             engine.emit(CoreEvent::StatusUpdate(note));
-                            engine.emit(CoreEvent::ThreadsUpdated(
-                                engine.store.load_cached_threads().await,
-                            ));
+                            let threads = engine.store.load_cached_threads_for(&uin).await;
+                            if engine.store.matches_account_epoch(&uin, epoch) {
+                                engine.emit(CoreEvent::ThreadsUpdated(threads));
+                            }
                         }
                         Err(e) => {
+                            if !engine.store.matches_account_epoch(&uin, epoch) {
+                                return;
+                            }
                             let err_note =
                                 format!("Không thể giải mã gói đồng bộ ({file_name}): {e}");
                             engine
@@ -400,8 +469,17 @@ impl CoreEngine {
                 ..
             } => {
                 let s_sync = s_snap.clone();
+                let uin = s_sync
+                    .login
+                    .as_ref()
+                    .map(|l| l.uin.clone())
+                    .unwrap_or_default();
+                let epoch = self.store.current_epoch();
                 let engine = Arc::clone(self);
                 tokio::spawn(async move {
+                    if !engine.store.matches_account_epoch(&uin, epoch) {
+                        return;
+                    }
                     if batch_type == 2 {
                         let note =
                             "Đang giải mã thông tin phiên đồng bộ từ điện thoại…".to_string();
@@ -421,11 +499,15 @@ impl CoreEngine {
                             &s_sync,
                             &engine.sync_state,
                             &engine.store,
+                            epoch,
                             &url,
                         )
                         .await
                         {
                             Ok(count) => {
+                                if !engine.store.matches_account_epoch(&uin, epoch) {
+                                    return;
+                                }
                                 engine.sync_state.add_mobile_imported_count(count);
                                 let fin =
                                     format!("Đã đồng bộ thành công {count} tin nhắn từ điện thoại");
@@ -433,11 +515,15 @@ impl CoreEngine {
                                     .sync_state
                                     .set_last_mobile_sync_status(Some(fin.clone()));
                                 engine.emit(CoreEvent::StatusUpdate(fin));
-                                engine.emit(CoreEvent::ThreadsUpdated(
-                                    engine.store.load_cached_threads().await,
-                                ));
+                                let threads = engine.store.load_cached_threads_for(&uin).await;
+                                if engine.store.matches_account_epoch(&uin, epoch) {
+                                    engine.emit(CoreEvent::ThreadsUpdated(threads));
+                                }
                             }
                             Err(e) => {
+                                if !engine.store.matches_account_epoch(&uin, epoch) {
+                                    return;
+                                }
                                 let err = format!("Lỗi giải mã tin nhắn Sync v2 ({sync_id}): {e}");
                                 engine
                                     .sync_state

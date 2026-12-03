@@ -109,7 +109,9 @@ impl CoreEngine {
             (logged_in, uin, display_name, avatar, send2me_id)
         };
         if logged_in && avatar.is_none() {
+            let start_epoch = self.store.current_epoch();
             let mut s_probe = self.session.lock().await.clone();
+            let start_sek = s_probe.zpw_sek.clone();
             if let Some((uid, name)) = s_probe.sync_profile_me().await {
                 let synced_avatar = s_probe
                     .login
@@ -117,22 +119,37 @@ impl CoreEngine {
                     .map(|l| l.avatar.clone())
                     .filter(|a| !a.is_empty());
                 if let Some(ava) = synced_avatar.as_deref() {
+                    let mut updated_snapshot = false;
                     let updated_ava = {
                         let mut sl = self.session.lock().await;
-                        let out =
-                            super::threads::apply_synced_profile(&mut sl, &uid, &name, Some(ava));
-                        let _ = sl.save_to_file(self.paths.session_file());
-                        out
+                        if sl.zpw_sek == start_sek
+                            && self.store.matches_account_epoch(&uin, start_epoch)
+                            && (uid == uin || uin.is_empty())
+                        {
+                            let out = super::threads::apply_synced_profile(
+                                &mut sl,
+                                &uid,
+                                &name,
+                                Some(ava),
+                            );
+                            let _ = sl.save_to_file(self.paths.session_file());
+                            updated_snapshot = true;
+                            out
+                        } else {
+                            None
+                        }
                     };
-                    let _ = crate::services::account_manager::save_current_account_snapshot(
-                        &self.paths,
-                        &uid,
-                    );
-                    if updated_ava.is_some() {
-                        avatar = updated_ava;
-                    }
-                    if display_name.is_empty() && !name.is_empty() {
-                        display_name = name;
+                    if updated_snapshot {
+                        let _ = crate::services::account_manager::save_current_account_snapshot(
+                            &self.paths,
+                            &uid,
+                        );
+                        if updated_ava.is_some() {
+                            avatar = updated_ava;
+                        }
+                        if display_name.is_empty() && !name.is_empty() {
+                            display_name = name;
+                        }
                     }
                 }
             }

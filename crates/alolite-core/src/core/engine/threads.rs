@@ -48,12 +48,17 @@ async fn compose_sync_thread(
     s: &Session,
     sync_state: &SyncState,
     store: &StoreHandle,
+    epoch: u64,
     t: &mut Thread,
 ) -> Result<usize> {
     let id = t.id.clone();
     let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
+    if !store.matches_account_epoch(&uin, epoch) {
+        return Err(anyhow::Error::from(
+            super::store_handle::StoreError::StaleEpoch,
+        ));
+    }
     let cursor = store.oldest_message_id_for(&uin, &id).await?;
-    let epoch = store.current_epoch();
     fetch_thread_history(s, sync_state, t, &cursor, move |snapshot| {
         let store_p = store.clone();
         let uin_p = uin.clone();
@@ -380,38 +385,53 @@ impl CoreEngine {
 
     pub async fn refresh_threads(self: &Arc<Self>, manual: bool) {
         let mut s = self.session.lock().await.clone();
+        let start_epoch = self.store.current_epoch();
+        let start_sek = s.zpw_sek.clone();
+        let start_uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
         // Skip the probe entirely when there is nothing usable: no `login`, or a session
         // the server already refused in a previous run (`expired_at`). `clear_expired()`
         // resets that marker on every successful login, so this never hides a recovery.
-        if s.login.is_none() || s.is_expired_marked() {
+        if s.login.is_none()
+            || s.is_expired_marked()
+            || !self.store.matches_account_epoch(&start_uin, start_epoch)
+        {
             return;
         }
         match s.session_status().await {
             SessionStatus::Valid => {
+                if !self.store.matches_account_epoch(&start_uin, start_epoch) {
+                    return;
+                }
                 let uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or_default();
                 if self.poll_state.lock().await.last_action_id == "1" {
                     if let Some(saved_ps) = self.store.load_poll_state_for(uin).await {
+                        if !self.store.matches_account_epoch(&start_uin, start_epoch) {
+                            return;
+                        }
                         *self.poll_state.lock().await = saved_ps;
                     }
                 }
                 self.set_session_verified(true);
             }
             SessionStatus::Expired => {
-                self.set_session_verified(false);
-                self.handle_expired_session(
-                    "Phiên đăng nhập (zpw_sek) đã hết hạn trên máy chủ Zalo",
-                )
-                .await;
+                if self.store.matches_account_epoch(&start_uin, start_epoch) {
+                    self.handle_expired_session(
+                        "Phiên đăng nhập (zpw_sek) đã hết hạn trên máy chủ Zalo",
+                    )
+                    .await;
+                }
                 return;
             }
             SessionStatus::Unreachable => {
-                crate::logger::log_error(
-                    "core::refresh_threads",
-                    "không kết nối được máy chủ Zalo",
-                );
-                self.emit(CoreEvent::SessionUnreachable(
-                    "Không kết nối được máy chủ Zalo".into(),
-                ));
+                if self.store.matches_account_epoch(&start_uin, start_epoch) {
+                    crate::logger::log_error(
+                        "core::refresh_threads",
+                        "không kết nối được máy chủ Zalo",
+                    );
+                    self.emit(CoreEvent::SessionUnreachable(
+                        "Không kết nối được máy chủ Zalo".into(),
+                    ));
+                }
                 return;
             }
         }
@@ -421,22 +441,37 @@ impl CoreEngine {
                 .as_ref()
                 .map(|l| l.avatar.clone())
                 .filter(|a| !a.is_empty());
-            let u_ava = {
+            let mut should_emit_login = false;
+            let mut u_ava = None;
+            {
                 let mut sl = self.session.lock().await;
-                let resolved_ava =
-                    apply_synced_profile(&mut sl, &uid, &name, synced_avatar.as_deref());
-                let _ = sl.save_to_file(self.paths.session_file());
-                resolved_ava
-            };
-            let _ =
-                crate::services::account_manager::save_current_account_snapshot(&self.paths, &uid);
-            self.emit(CoreEvent::LoginSuccess {
-                name,
-                uin: uid,
-                avatar: u_ava,
-            });
+                if sl.zpw_sek != start_sek
+                    || !self.store.matches_account_epoch(&start_uin, start_epoch)
+                {
+                    return;
+                }
+                if uid == start_uin || start_uin.is_empty() {
+                    u_ava = apply_synced_profile(&mut sl, &uid, &name, synced_avatar.as_deref());
+                    let _ = sl.save_to_file(self.paths.session_file());
+                    should_emit_login = true;
+                }
+            }
+            if should_emit_login {
+                let _ = crate::services::account_manager::save_current_account_snapshot(
+                    &self.paths,
+                    &uid,
+                );
+                self.emit(CoreEvent::LoginSuccess {
+                    name,
+                    uin: uid,
+                    avatar: u_ava,
+                });
+            }
         }
 
+        if !self.store.matches_account_epoch(&start_uin, start_epoch) {
+            return;
+        }
         let uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or_default();
         let send2me_id = s
             .login
@@ -455,10 +490,14 @@ impl CoreEngine {
                 now_unix: unix_now(),
                 reload_poll_state_always: false,
             },
-            |msg| self.emit(CoreEvent::StatusUpdate(msg.to_string())),
+            |msg| {
+                if self.store.matches_account_epoch(&start_uin, start_epoch) {
+                    self.emit(CoreEvent::StatusUpdate(msg.to_string()));
+                }
+            },
         )
         .await;
-        if outcome.stale_epoch {
+        if outcome.stale_epoch || !self.store.matches_account_epoch(&start_uin, start_epoch) {
             return;
         }
         if let Some(mutes) = outcome.mutes {
@@ -469,9 +508,15 @@ impl CoreEngine {
             self.emit(CoreEvent::MuteEventsReceived(outcome.mute_events));
         }
         for sync_ev in outcome.sync_controls {
+            if !self.store.matches_account_epoch(&start_uin, start_epoch) {
+                return;
+            }
             self.handle_sync_control_event(&s, sync_ev).await;
         }
 
+        if !self.store.matches_account_epoch(&start_uin, start_epoch) {
+            return;
+        }
         let total_msgs: usize = outcome.threads.iter().map(|t| t.messages.len()).sum();
         let n_threads = outcome.threads.len();
         self.emit(CoreEvent::ThreadsUpdated(outcome.threads));
@@ -488,52 +533,66 @@ impl CoreEngine {
             return;
         }
         let s = self.session.lock().await.clone();
+        let start_epoch = self.store.current_epoch();
         if s.has_live_credentials() && self.is_session_verified() {
             let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
-            let transport = SessionSyncTransport(&s);
-            let now_secs = unix_now().max(0) as u64;
-            let outcome = MessageSyncPipeline::poll_tick(
-                &transport,
-                SyncPollContext {
-                    store: &self.store,
-                    poll_state: &self.poll_state,
-                    poll_failures: &self.poll_failures,
-                    poll_paused_until: &self.poll_paused_until,
-                    uin: &uin,
-                    known_threads: &self.known_threads,
-                    now_secs,
-                },
-            )
-            .await;
+            if self.store.matches_account_epoch(&uin, start_epoch) {
+                let transport = SessionSyncTransport(&s);
+                let now_secs = unix_now().max(0) as u64;
+                let outcome = MessageSyncPipeline::poll_tick(
+                    &transport,
+                    SyncPollContext {
+                        store: &self.store,
+                        poll_state: &self.poll_state,
+                        poll_failures: &self.poll_failures,
+                        poll_paused_until: &self.poll_paused_until,
+                        uin: &uin,
+                        known_threads: &self.known_threads,
+                        now_secs,
+                    },
+                )
+                .await;
 
-            match outcome {
-                PollTickOutcome::Paused | PollTickOutcome::StaleEpoch => {}
-                PollTickOutcome::SessionExpired => {
-                    self.handle_expired_session("Phiên đăng nhập (zpw_sek) đã hết hạn")
-                        .await;
-                }
-                PollTickOutcome::TransientError {
-                    message,
-                    first_failure,
-                } => {
-                    if first_failure {
-                        self.emit(CoreEvent::SessionUnreachable(message));
-                    }
-                }
-                PollTickOutcome::Updated {
-                    threads,
-                    mute_events,
-                    sync_controls,
-                } => {
-                    for sync_ev in sync_controls {
-                        self.handle_sync_control_event(&s, sync_ev).await;
-                    }
-                    if !mute_events.is_empty() {
-                        self.emit(CoreEvent::MuteEventsReceived(mute_events));
-                    }
-                    if !threads.is_empty() {
-                        self.dispatch_autoreplies(&s, &threads).await;
-                        self.emit(CoreEvent::ThreadsUpdated(threads));
+                if self.store.matches_account_epoch(&uin, start_epoch) {
+                    match outcome {
+                        PollTickOutcome::Paused | PollTickOutcome::StaleEpoch => {}
+                        PollTickOutcome::SessionExpired => {
+                            self.handle_expired_session("Phiên đăng nhập (zpw_sek) đã hết hạn")
+                                .await;
+                        }
+                        PollTickOutcome::TransientError {
+                            message,
+                            first_failure,
+                        } => {
+                            if first_failure {
+                                self.emit(CoreEvent::SessionUnreachable(message));
+                            }
+                        }
+                        PollTickOutcome::Updated {
+                            threads,
+                            mute_events,
+                            sync_controls,
+                        } => {
+                            for sync_ev in sync_controls {
+                                if !self.store.matches_account_epoch(&uin, start_epoch) {
+                                    break;
+                                }
+                                self.handle_sync_control_event(&s, sync_ev).await;
+                            }
+                            if !self.store.matches_account_epoch(&uin, start_epoch) {
+                                self.is_polling.store(false, Ordering::SeqCst);
+                                return;
+                            }
+                            if !mute_events.is_empty() {
+                                self.emit(CoreEvent::MuteEventsReceived(mute_events));
+                            }
+                            if !threads.is_empty() {
+                                self.dispatch_autoreplies(&s, &threads).await;
+                                if self.store.matches_account_epoch(&uin, start_epoch) {
+                                    self.emit(CoreEvent::ThreadsUpdated(threads));
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -550,11 +609,15 @@ impl CoreEngine {
         }
         self.sync_state.cloud_cancel.store(false, Ordering::Relaxed);
         let s = self.session.lock().await.clone();
+        let start_epoch = self.store.current_epoch();
+        let start_uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
         let total = threads.len();
         let mut added = 0;
         let mut errors = Vec::new();
         for (i, (id, name, is_group)) in threads.into_iter().enumerate() {
-            if self.sync_state.cloud_cancel.load(Ordering::Relaxed) {
+            if self.sync_state.cloud_cancel.load(Ordering::Relaxed)
+                || !self.store.matches_account_epoch(&start_uin, start_epoch)
+            {
                 break;
             }
             self.emit(CoreEvent::StatusUpdate(format!(
@@ -567,16 +630,19 @@ impl CoreEngine {
                 is_group,
                 ..Default::default()
             };
-            match compose_sync_thread(&s, &self.sync_state, &self.store, &mut t).await {
+            match compose_sync_thread(&s, &self.sync_state, &self.store, start_epoch, &mut t).await
+            {
                 Ok(n) => added += n,
                 Err(e) => errors.push(format!("{}: {e}", t.name)),
             }
         }
-        self.emit(CoreEvent::SyncFinished {
-            added,
-            errors,
-            cancelled: self.sync_state.cloud_cancel.load(Ordering::Relaxed),
-        });
+        if self.store.matches_account_epoch(&start_uin, start_epoch) {
+            self.emit(CoreEvent::SyncFinished {
+                added,
+                errors,
+                cancelled: self.sync_state.cloud_cancel.load(Ordering::Relaxed),
+            });
+        }
         self.sync_state.cloud_running.store(false, Ordering::SeqCst);
     }
 
@@ -591,12 +657,16 @@ impl CoreEngine {
         if s.login.is_none() {
             return;
         }
+        let epoch = self.store.current_epoch();
         let is_send2me = s
             .login
             .as_ref()
             .map(|l| !l.send2me_id.is_empty() && l.send2me_id == group_id)
             .unwrap_or(false);
         let uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or_default();
+        if !self.store.matches_account_epoch(uin, epoch) {
+            return;
+        }
         let mut t_opt = self
             .store
             .load_group_history_for(
@@ -701,11 +771,24 @@ impl CoreEngine {
             }
         }
         let cnt = t.messages.len();
+        if !self.store.matches_account_epoch(uin, epoch) {
+            return;
+        }
         if !t.messages.is_empty() || !t.name.is_empty() || !t.pinned_messages.is_empty() {
-            self.store.persist_single_thread_for(uin, t.clone()).await;
+            if self
+                .store
+                .persist_single_thread_for(uin, epoch, t.clone())
+                .await
+                .is_err()
+            {
+                return;
+            }
+            if !self.store.matches_account_epoch(uin, epoch) {
+                return;
+            }
             self.emit(CoreEvent::ThreadsUpdated(vec![t]));
         }
-        if fetch_older_cloud {
+        if fetch_older_cloud && self.store.matches_account_epoch(uin, epoch) {
             if cnt <= have {
                 self.emit(CoreEvent::HistoryReachedStart(group_id));
             } else {
@@ -737,8 +820,12 @@ impl CoreEngine {
         self.sync_state.reset_mobile_imported_count();
         self.sync_state.phone_cancel.store(false, Ordering::Relaxed);
         let s = self.session.lock().await.clone();
+        let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
+        let epoch = self.store.current_epoch();
         let sink = Arc::clone(&self.sink);
         let sink_progress = Arc::clone(&sink);
+        let store_progress = self.store.clone();
+        let uin_progress = uin.clone();
         let fetch_res = fetch_phone_messages(
             &s,
             &self.sync_state,
@@ -746,59 +833,76 @@ impl CoreEngine {
             &mut threads,
             send_phone_prompt,
             move |progress, status| {
-                sink_progress.emit(CoreEvent::PhoneSyncProgress { progress, status });
+                if store_progress.matches_account_epoch(&uin_progress, epoch) {
+                    sink_progress.emit(CoreEvent::PhoneSyncProgress { progress, status });
+                }
             },
         )
         .await;
 
-        let res = match fetch_res {
-            Ok(outcome) if outcome.cancelled => Ok((Vec::new(), 0, 0)),
-            Ok(_outcome) => {
-                let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
-                let epoch = self.store.current_epoch();
-                match self.store.commit_phone_sync_for(&uin, epoch, threads).await {
-                    Ok((added, hydrated_threads)) => {
-                        let total_added =
-                            added.saturating_add(self.sync_state.take_mobile_imported_count());
-                        let active_threads = hydrated_threads
-                            .iter()
-                            .filter(|t| !t.messages.is_empty())
-                            .count();
-                        let final_msg = format_phone_sync_final_message(
-                            &self.sync_state,
-                            total_added,
-                            active_threads,
-                        );
-                        sink.emit(CoreEvent::PhoneSyncProgress {
-                            progress: 1.0,
-                            status: final_msg,
-                        });
-                        Ok((hydrated_threads, total_added, active_threads))
+        let mut stale_epoch = !self.store.matches_account_epoch(&uin, epoch);
+        let res = if stale_epoch {
+            Err(anyhow::Error::from(
+                super::store_handle::StoreError::StaleEpoch,
+            ))
+        } else {
+            match fetch_res {
+                Ok(outcome) if outcome.cancelled => Ok((Vec::new(), 0, 0)),
+                Ok(_outcome) => {
+                    match self.store.commit_phone_sync_for(&uin, epoch, threads).await {
+                        Ok((added, hydrated_threads)) => {
+                            let total_added =
+                                added.saturating_add(self.sync_state.take_mobile_imported_count());
+                            let active_threads = hydrated_threads
+                                .iter()
+                                .filter(|t| !t.messages.is_empty())
+                                .count();
+                            let final_msg = format_phone_sync_final_message(
+                                &self.sync_state,
+                                total_added,
+                                active_threads,
+                            );
+                            if self.store.matches_account_epoch(&uin, epoch) {
+                                sink.emit(CoreEvent::PhoneSyncProgress {
+                                    progress: 1.0,
+                                    status: final_msg,
+                                });
+                            }
+                            Ok((hydrated_threads, total_added, active_threads))
+                        }
+                        Err(super::store_handle::StoreError::StaleEpoch) => {
+                            stale_epoch = true;
+                            Err(anyhow::Error::from(
+                                super::store_handle::StoreError::StaleEpoch,
+                            ))
+                        }
+                        Err(e) => Err(anyhow::Error::from(e)),
                     }
-                    Err(e) => Err(anyhow::Error::from(e)),
                 }
+                Err(e) => Err(e),
             }
-            Err(e) => Err(e),
         };
         let cancelled = self.sync_state.phone_cancel.load(Ordering::Relaxed);
-        match res {
-            Ok((hydrated_threads, added, active_threads)) => {
-                self.emit(CoreEvent::PhoneSyncFinished {
-                    threads: hydrated_threads,
-                    added,
-                    active_threads,
-                    cancelled,
-                    error: None,
-                });
-            }
-            Err(e) => {
-                self.emit(CoreEvent::PhoneSyncFinished {
-                    threads: Vec::new(),
-                    added: 0,
-                    active_threads: 0,
-                    cancelled,
-                    error: Some(e.to_string()),
-                });
+        if !stale_epoch && self.store.matches_account_epoch(&uin, epoch) {
+            match res {
+                Ok((hydrated_threads, added, active_threads)) => {
+                    self.emit(CoreEvent::PhoneSyncFinished {
+                        threads: hydrated_threads,
+                        added,
+                        active_threads,
+                        cancelled,
+                        error: None,
+                    });
+                }
+                Err(e) => {
+                    self.emit(CoreEvent::PhoneSyncFinished {
+                        threads: Vec::new(),
+                        added: 0,
+                        active_threads: 0,
+                        cancelled,
+                        error: Some(e.to_string()),
+                    });
+                }
             }
         }
         self.sync_state.phone_running.store(false, Ordering::SeqCst);

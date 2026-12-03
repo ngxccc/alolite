@@ -754,3 +754,194 @@ async fn export_diagnostic_report_collects_scrubbed_logs_and_excludes_secrets() 
     assert!(!content.contains("DO_NOT_EXPORT_SESSION"));
     assert!(!content.contains("DO_NOT_EXPORT_HISTORY_DB"));
 }
+
+#[tokio::test]
+async fn switch_account_isolates_threads_db_cookies_and_drops_stale_ws_events() {
+    use std::sync::{Arc, Mutex as StdMutex};
+
+    use reqwest::cookie::CookieStore;
+    use serde_json::json;
+
+    use crate::common::data_dir::AppPaths;
+    use crate::core::events::{CoreEvent, CoreEventSink};
+    use crate::protocol::messaging::Thread;
+    use crate::protocol::registry::ws;
+    use crate::protocol::session::LoginInfo;
+    use crate::protocol::socket::WsEvent;
+    use crate::storage::{save_threads_cache, MessageStore, StoredMessage, StoredThread};
+
+    struct CollectSink(Arc<StdMutex<Vec<CoreEvent>>>);
+    impl CoreEventSink for CollectSink {
+        fn emit(&self, ev: CoreEvent) {
+            self.0.lock().unwrap().push(ev);
+        }
+        fn is_headless(&self) -> bool {
+            false
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(dir.path());
+    std::fs::create_dir_all(paths.accounts_dir()).unwrap();
+
+    // Seed Account A (live) and Account B (saved) in the same AppPaths.
+    let mut sess_a = Session::new(paths.clone(), false, false).unwrap();
+    sess_a.zpw_sek = Some("sek_a".into());
+    sess_a.secret_key = Some(vec![1u8; 32]);
+    sess_a.login = Some(LoginInfo {
+        uin: "1001".into(),
+        display_name: "Account A".into(),
+        zpw_sek: "sek_a".into(),
+        ..Default::default()
+    });
+    sess_a.set_zpw_sek("sek_a".into());
+    let chat_url = reqwest::Url::parse("https://tt-chat-wpa.zaloapp.com").unwrap();
+    sess_a
+        .jar
+        .add_cookie_str("zpsid=acc_a_sid; Path=/", &chat_url);
+    sess_a.save_to_file(paths.session_file()).unwrap();
+    sess_a
+        .save_to_file(paths.account_session_file("1001"))
+        .unwrap();
+
+    // Leave secret_key = None on Account B so switch_account never hits the live network.
+    let mut sess_b = Session::new(paths.clone(), false, false).unwrap();
+    sess_b.zpw_sek = Some("sek_b".into());
+    sess_b.login = Some(LoginInfo {
+        uin: "2002".into(),
+        display_name: "Account B".into(),
+        zpw_sek: "sek_b".into(),
+        ..Default::default()
+    });
+    sess_b
+        .save_to_file(paths.account_session_file("2002"))
+        .unwrap();
+
+    let seed_account_data = |uin: &str, tid: &str, tname: &str, msg_id: &str, body: &str| {
+        save_threads_cache(
+            &paths,
+            uin,
+            &[Thread {
+                id: tid.into(),
+                name: tname.into(),
+                ..Default::default()
+            }],
+        );
+        let db_path = crate::storage::db_path_for_account(&paths, uin);
+        let mut store = MessageStore::open(&db_path).unwrap();
+        store
+            .upsert_thread(&StoredThread {
+                thread_id: tid.into(),
+                name: tname.into(),
+                is_group: false,
+                last_ts: 1_700_000_000_000,
+            })
+            .unwrap();
+        store
+            .upsert_message(&StoredMessage {
+                msg_id: msg_id.into(),
+                thread_id: tid.into(),
+                sender_id: tid.into(),
+                sender_name: tname.into(),
+                text: body.into(),
+                msg_type: "chat.text".into(),
+                ts: 1_700_000_000_000,
+                is_outgoing: false,
+                raw_json: String::new(),
+            })
+            .unwrap();
+    };
+    seed_account_data("1001", "thread_a", "Alice A", "m_a_1", "Hello A");
+    seed_account_data("2002", "thread_b", "Bob B", "m_b_1", "Hello B");
+
+    // Decoy legacy globals holding Account A data must never leak into Account B.
+    std::fs::copy(
+        paths.account_threads_cache_file("1001"),
+        paths.threads_cache_file(),
+    )
+    .unwrap();
+    std::fs::copy(paths.account_history_db("1001"), paths.legacy_history_db()).unwrap();
+
+    let events = Arc::new(StdMutex::new(Vec::new()));
+    let sink = Arc::new(CollectSink(Arc::clone(&events)));
+    let engine = CoreEngine::builder(sess_a.clone())
+        .sink(sink)
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
+    let epoch_a = engine.store.current_epoch();
+
+    engine.switch_account("2002").await;
+
+    // 1. AccountSwitched event contains ONLY Account B's threads.
+    let switched_threads = events
+        .lock()
+        .unwrap()
+        .iter()
+        .find_map(|ev| match ev {
+            CoreEvent::AccountSwitched { uin, threads, .. } if uin == "2002" => {
+                Some(threads.clone())
+            }
+            _ => None,
+        })
+        .expect("AccountSwitched for 2002 emitted");
+    assert_eq!(switched_threads.len(), 1);
+    assert_eq!(switched_threads[0].id, "thread_b");
+    assert_eq!(switched_threads[0].messages.len(), 1);
+    assert_eq!(switched_threads[0].messages[0].text, "Hello B");
+
+    // 2. Session cookies and secret_key from Account A are gone.
+    {
+        let s_now = engine.session_arc().lock().await;
+        assert_eq!(s_now.secret_key, None);
+        let cookies = s_now
+            .jar
+            .cookies(&chat_url)
+            .and_then(|v| v.to_str().ok().map(str::to_string))
+            .unwrap_or_default();
+        assert!(cookies.contains("zpw_sek=sek_b"));
+        assert!(!cookies.contains("acc_a_sid"));
+        assert!(!cookies.contains("sek_a"));
+    }
+
+    // 3. Stale Account A WS event at epoch_a is dropped without touching Account B DB or UI.
+    let ev_count_before = events.lock().unwrap().len();
+    let stale_ws = WsEvent {
+        cmd: ws::PUSH_MSG_1_1,
+        sub_cmd: 0,
+        version: 1,
+        payload: json!({
+            "data": {
+                "msgs": [{
+                    "msgId": "m_a_stale",
+                    "uidFrom": "thread_a",
+                    "idTo": "thread_a",
+                    "content": "Stale A message",
+                    "msgType": "webchat",
+                    "ts": "1700000009000",
+                    "dName": "Alice A"
+                }]
+            }
+        }),
+        ws_cursor_snapshot: None,
+    };
+    engine
+        .handle_ws_event_at_epoch(&sess_a, epoch_a, stale_ws)
+        .await;
+
+    assert_eq!(events.lock().unwrap().len(), ev_count_before);
+    assert!(engine
+        .get_messages("thread_a", 10)
+        .await
+        .unwrap()
+        .is_empty());
+    let b_msgs = engine.get_messages("thread_b", 10).await.unwrap();
+    assert_eq!(b_msgs.len(), 1);
+    assert_eq!(b_msgs[0].msg_id, "m_b_1");
+
+    // 4. Account A's own DB remains intact.
+    let db_a = MessageStore::open(paths.account_history_db("1001")).unwrap();
+    let a_msgs = db_a.messages_for("thread_a", 10).unwrap();
+    assert_eq!(a_msgs.len(), 1);
+    assert_eq!(a_msgs[0].msg_id, "m_a_1");
+}

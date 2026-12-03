@@ -264,6 +264,9 @@ impl MessageSyncPipeline {
         }
 
         let epoch = store.current_epoch();
+        if !store.matches_account_epoch(uin, epoch) {
+            return PollTickOutcome::StaleEpoch;
+        }
         let stored_unreads = store.load_thread_unreads_for(uin).await;
         let mut temp_threads =
             seed_threads_from_known(snapshot_known_threads(known_threads), &stored_unreads, "");
@@ -358,18 +361,31 @@ impl MessageSyncPipeline {
         }
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "forwards WS ingest epoch, store, and transport state without bundling"
+    )]
     pub(super) async fn ingest_ws_event<T: SyncTransport>(
         transport: &T,
         store: &StoreHandle,
         known_threads: &StdMutex<Vec<(String, String, bool)>>,
         uin: &str,
+        expected_epoch: u64,
         send2me_id: &str,
         ev: &WsEvent,
         now_unix: i64,
     ) -> WsIngestOutcome {
+        if !store.matches_account_epoch(uin, expected_epoch) {
+            return WsIngestOutcome {
+                threads: Vec::new(),
+                mute_events: Vec::new(),
+                sync_controls: Vec::new(),
+                stale_epoch: true,
+            };
+        }
         let batch = PollBatch::from_wire(ev.payload.clone(), now_unix);
         let has_more = batch.more;
-        let epoch = store.current_epoch();
+        let epoch = expected_epoch;
         let mut temp_threads = Vec::new();
 
         if ev.is_chat_ish() {
@@ -466,8 +482,18 @@ impl MessageSyncPipeline {
             reload_poll_state_always,
         } = ctx;
         let epoch = store.current_epoch();
+        if !store.matches_account_epoch(uin, epoch) {
+            return RefreshOutcome {
+                threads: Vec::new(),
+                errors: Vec::new(),
+                mutes: None,
+                mute_events: Vec::new(),
+                sync_controls: Vec::new(),
+                stale_epoch: true,
+            };
+        }
         on_progress("⏳ Đang làm mới danh bạ & nhóm từ máy chủ Zalo (1/3)…");
-        let mut list = store.load_cached_threads().await;
+        let mut list = store.load_cached_threads_for(uin).await;
         let mut errors = Vec::new();
 
         match transport.get_friends().await {
@@ -1056,11 +1082,13 @@ mod tests {
             ws_cursor_snapshot: Some(ws_cursor.clone()),
         };
 
+        let epoch = store.current_epoch();
         let outcome = MessageSyncPipeline::ingest_ws_event(
             &transport,
             &store,
             &known_threads,
             "uin_ws",
+            epoch,
             "",
             &ev,
             100,
@@ -1303,5 +1331,39 @@ mod tests {
         .await;
         assert!(matches!(stale_outcome, PollTickOutcome::StaleEpoch)); // (INV-3)
         assert!(known_threads.lock().unwrap().is_empty());
+
+        // Stale-account WS ingest at an outdated epoch or mismatched UIN must drop silently.
+        let stale_ws_epoch = store.current_epoch();
+        store.switch_account("uin_d");
+        let stale_ws_ev = WsEvent {
+            cmd: crate::protocol::registry::ws::PUSH_MSG_1_1,
+            sub_cmd: 0,
+            version: 1,
+            payload: json!({
+                "data": {
+                    "msgs": [wire_msg("4001", "peer_leak", "peer_leak", 1_700_000_010_000)]
+                }
+            }),
+            ws_cursor_snapshot: None,
+        };
+        let ws_outcome = MessageSyncPipeline::ingest_ws_event(
+            &transport,
+            &store,
+            &known_threads,
+            "uin_c",
+            stale_ws_epoch,
+            "",
+            &stale_ws_ev,
+            130,
+        )
+        .await;
+        assert!(ws_outcome.stale_epoch);
+        assert!(ws_outcome.threads.is_empty());
+        assert!(known_threads.lock().unwrap().is_empty());
+        assert!(store
+            .messages_for("peer_leak", 10)
+            .await
+            .unwrap()
+            .is_empty());
     }
 }

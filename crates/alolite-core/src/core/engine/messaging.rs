@@ -55,6 +55,7 @@ impl CoreEngine {
         is_group: bool,
     ) {
         let s = self.session.lock().await.clone();
+        let start_epoch = self.store.current_epoch();
         let client_id = next_client_message_id();
         if let Some(found_url) = extract_first_url(&text) {
             let meta = parse_link_metadata(&s, &found_url)
@@ -66,10 +67,17 @@ impl CoreEngine {
                     thumb: String::new(),
                     src: "Liên kết".into(),
                 });
+            if self.store.current_epoch() != start_epoch {
+                return;
+            }
             self.emit(CoreEvent::LinkPreviewReady(meta.clone()));
-            match send_link_message_with_client_id(&s, &to_id, &text, &meta, is_group, client_id)
-                .await
-            {
+            let res =
+                send_link_message_with_client_id(&s, &to_id, &text, &meta, is_group, client_id)
+                    .await;
+            if self.store.current_epoch() != start_epoch {
+                return;
+            }
+            match res {
                 Ok(receipt) => {
                     let final_id = if receipt.msg_id.is_empty() {
                         format!("out_{client_id}")
@@ -115,6 +123,9 @@ impl CoreEngine {
         } else {
             send_message_with_client_id(&s, &to_id, &text, client_id).await
         };
+        if self.store.current_epoch() != start_epoch {
+            return;
+        }
         match res {
             Ok(receipt) => {
                 self.emit(CoreEvent::MessageSent {
@@ -148,10 +159,15 @@ impl CoreEngine {
         is_group: bool,
     ) {
         let s = self.session.lock().await.clone();
+        let start_epoch = self.store.current_epoch();
         let client_id = next_client_message_id();
-        match send_quote_message_with_client_id(&s, &to_id, &text, &quoted, is_group, client_id)
-            .await
-        {
+        let res =
+            send_quote_message_with_client_id(&s, &to_id, &text, &quoted, is_group, client_id)
+                .await;
+        if self.store.current_epoch() != start_epoch {
+            return;
+        }
+        match res {
             Ok(receipt) => {
                 self.emit(CoreEvent::QuoteSent {
                     client_message_id: client_id.to_string(),
@@ -180,9 +196,14 @@ impl CoreEngine {
         msg: ChatMessage,
     ) {
         let s = self.session.lock().await.clone();
+        let start_epoch = self.store.current_epoch();
         let client_id = next_client_message_id();
-        match forward_message_with_client_id(&s, &target_id, target_is_group, &msg, client_id).await
-        {
+        let res =
+            forward_message_with_client_id(&s, &target_id, target_is_group, &msg, client_id).await;
+        if self.store.current_epoch() != start_epoch {
+            return;
+        }
+        match res {
             Ok(receipt) if receipt.is_ok() => {
                 if let Some(sid) = msg.sticker_id.filter(|v| *v > 0) {
                     self.emit(CoreEvent::StickerSent {
@@ -221,7 +242,12 @@ impl CoreEngine {
 
     pub async fn react(&self, to_id: String, is_group: bool, msg: ChatMessage, reaction: String) {
         let s = self.session.lock().await.clone();
-        match send_reaction(&s, &to_id, is_group, &msg, &reaction).await {
+        let start_epoch = self.store.current_epoch();
+        let res = send_reaction(&s, &to_id, is_group, &msg, &reaction).await;
+        if self.store.current_epoch() != start_epoch {
+            return;
+        }
+        match res {
             Ok(ack) if ack.is_ok() => {
                 self.store.record_reaction(&to_id, &msg.id, &reaction).await;
 
@@ -262,6 +288,7 @@ impl CoreEngine {
 
     pub async fn delete_for_me(&self, to_id: String, is_group: bool, msg: ChatMessage) {
         let s = self.session.lock().await.clone();
+        let start_epoch = self.store.current_epoch();
         let local_only =
             msg.id.is_empty() || msg.id.starts_with("out_") || msg.id.starts_with("local_");
         let res = if local_only {
@@ -269,6 +296,9 @@ impl CoreEngine {
         } else {
             delete_message_for_me(&s, &to_id, is_group, &msg).await
         };
+        if self.store.current_epoch() != start_epoch {
+            return;
+        }
         match res {
             Ok(ack) if ack.is_ok() => {
                 self.store.delete_message(&to_id, &msg.id, msg.ts).await;
@@ -296,6 +326,7 @@ impl CoreEngine {
 
     pub async fn recall_message(&self, to_id: String, is_group: bool, msg: ChatMessage) {
         let s = self.session.lock().await.clone();
+        let start_epoch = self.store.current_epoch();
         let local_only =
             msg.id.is_empty() || msg.id.starts_with("out_") || msg.id.starts_with("local_");
         let res = if local_only {
@@ -303,6 +334,9 @@ impl CoreEngine {
         } else {
             recall_message(&s, &to_id, is_group, &msg).await
         };
+        if self.store.current_epoch() != start_epoch {
+            return;
+        }
         match res {
             Ok(ack) if ack.is_ok() => {
                 self.emit(CoreEvent::MessageRecalled {
@@ -336,8 +370,9 @@ impl CoreEngine {
         is_group: bool,
     ) {
         let s = self.session.lock().await.clone();
+        let start_epoch = self.store.current_epoch();
         let client_id = next_client_message_id();
-        match send_sticker_with_client_id(
+        let res = send_sticker_with_client_id(
             &s,
             &to_id,
             sticker_id,
@@ -346,8 +381,11 @@ impl CoreEngine {
             is_group,
             client_id,
         )
-        .await
-        {
+        .await;
+        if self.store.current_epoch() != start_epoch {
+            return;
+        }
+        match res {
             Ok(receipt) => {
                 self.emit(CoreEvent::StickerSent {
                     client_message_id: client_id.to_string(),
@@ -383,6 +421,7 @@ impl CoreEngine {
         path: PathBuf,
         caption: String,
     ) {
+        let start_epoch = self.store.current_epoch();
         let fname = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -392,7 +431,11 @@ impl CoreEngine {
             "⏳ Đang tải lên và gửi '{fname}'…"
         )));
         let s = self.session.lock().await.clone();
-        match send_attachment(&s, &to_id, is_group, &path, &caption).await {
+        let res = send_attachment(&s, &to_id, is_group, &path, &caption).await;
+        if self.store.current_epoch() != start_epoch {
+            return;
+        }
+        match res {
             Ok(cm) => {
                 self.emit(CoreEvent::AttachmentSent {
                     thread_id: to_id,

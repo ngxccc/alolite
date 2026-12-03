@@ -123,6 +123,19 @@ impl StoreHandle {
         self.inner.lock().expect("store location lock").epoch
     }
 
+    pub fn active_uin(&self) -> String {
+        self.inner
+            .lock()
+            .expect("store location lock")
+            .active_uin
+            .clone()
+    }
+
+    pub fn matches_account_epoch(&self, uin: &str, expected_epoch: u64) -> bool {
+        let g = self.inner.lock().expect("store location lock");
+        g.epoch == expected_epoch && g.active_uin == uin
+    }
+
     fn is_in_memory(&self) -> bool {
         self.inner
             .lock()
@@ -160,6 +173,14 @@ impl StoreHandle {
     pub async fn load_cached_threads(&self) -> Vec<Thread> {
         let (paths, uin) = self.paths_and_uin();
         tokio::task::spawn_blocking(move || load_threads_cache(&paths, &uin))
+            .await
+            .unwrap_or_default()
+    }
+
+    pub async fn load_cached_threads_for(&self, uin: &str) -> Vec<Thread> {
+        let (paths, _) = self.paths_and_uin();
+        let uin_owned = uin.to_string();
+        tokio::task::spawn_blocking(move || load_threads_cache(&paths, &uin_owned))
             .await
             .unwrap_or_default()
     }
@@ -357,14 +378,15 @@ impl StoreHandle {
         R: Send + 'static,
         F: FnOnce(AppPaths, PathBuf) -> Result<R, StoreError> + Send + 'static,
     {
-        if self.current_epoch() != expected_epoch {
+        if !self.matches_account_epoch(uin, expected_epoch) {
             return Err(StoreError::StaleEpoch);
         }
         let (paths, _) = self.paths_and_uin();
         let db_path = self.db_path_for_uin(uin);
+        let uin_owned = uin.to_string();
         let handle = self.clone();
         tokio::task::spawn_blocking(move || {
-            if handle.current_epoch() != expected_epoch {
+            if !handle.matches_account_epoch(&uin_owned, expected_epoch) {
                 return Err(StoreError::StaleEpoch);
             }
             op(paths, db_path)
@@ -498,12 +520,15 @@ impl StoreHandle {
         .await
     }
 
-    pub async fn persist_resolved_names_for(&self, uin: &str, threads: Vec<Thread>) {
-        let (paths, _) = self.paths_and_uin();
-        let db_path = self.db_path_for_uin(uin);
+    pub async fn persist_resolved_names_for(
+        &self,
+        uin: &str,
+        expected_epoch: u64,
+        threads: Vec<Thread>,
+    ) -> Result<(), StoreError> {
         let in_memory = self.is_in_memory();
         let uin_owned = uin.to_string();
-        let _ = tokio::task::spawn_blocking(move || {
+        self.run_epoch_guarded(uin, expected_epoch, move |paths, db_path| {
             if in_memory {
                 if let Ok(mut store) = MessageStore::open(&db_path) {
                     let _ = persist_resolved_thread_names_in_store(&mut store, &threads);
@@ -511,8 +536,9 @@ impl StoreHandle {
             } else {
                 let _ = persist_resolved_thread_names(&paths, &uin_owned, &db_path, &threads);
             }
+            Ok(())
         })
-        .await;
+        .await
     }
 
     pub async fn preload_account_history_for(
@@ -602,14 +628,19 @@ impl StoreHandle {
         .flatten()
     }
 
-    pub async fn persist_single_thread_for(&self, uin: &str, t_save: Thread) {
-        let db_path = self.db_path_for_uin(uin);
-        let _ = tokio::task::spawn_blocking(move || {
+    pub async fn persist_single_thread_for(
+        &self,
+        uin: &str,
+        expected_epoch: u64,
+        t_save: Thread,
+    ) -> Result<(), StoreError> {
+        self.run_epoch_guarded(uin, expected_epoch, move |_paths, db_path| {
             if let Ok(mut store) = MessageStore::open(&db_path) {
                 let _ = storage_persist_threads(&mut store, std::slice::from_ref(&t_save));
             }
+            Ok(())
         })
-        .await;
+        .await
     }
 
     pub async fn messages_for(
@@ -871,11 +902,37 @@ mod tests {
             .await
             .unwrap();
         store
-            .persist_resolved_names_for("uin_mem", vec![thread])
-            .await;
+            .persist_resolved_names_for("uin_mem", epoch, vec![thread])
+            .await
+            .unwrap();
         store.wipe_local_data().await;
 
         assert!(!paths.threads_cache_file().exists());
         assert!(!paths.account_threads_cache_file("uin_mem").exists());
+    }
+
+    #[tokio::test]
+    async fn run_epoch_guarded_rejects_mismatched_uin_even_with_current_epoch() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path());
+        let store = StoreHandle::new(paths.clone(), Some(":memory:".into()), "uin_a");
+        let epoch_a = store.current_epoch();
+
+        let res = store
+            .persist_poll_batch_for(
+                "uin_b",
+                epoch_a,
+                vec![Thread {
+                    id: "t1".into(),
+                    name: "Leak".into(),
+                    ..Default::default()
+                }],
+                PollState::default(),
+            )
+            .await;
+
+        assert!(matches!(res, Err(StoreError::StaleEpoch))); // (INV-3)
+        assert!(!store.matches_account_epoch("uin_b", epoch_a));
+        assert!(store.matches_account_epoch("uin_a", epoch_a));
     }
 }

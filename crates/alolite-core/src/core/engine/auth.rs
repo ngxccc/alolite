@@ -106,11 +106,27 @@ impl CoreEngine {
             .await;
     }
 
+    fn reset_runtime_sync_state(&self) {
+        use std::sync::atomic::Ordering;
+        self.sync_state.disarm_auto_phone_sync();
+        self.sync_state.cloud_cancel.store(true, Ordering::Relaxed);
+        self.sync_state.phone_cancel.store(true, Ordering::Relaxed);
+        self.sync_state.set_latest_mobile_temp_key("");
+        self.sync_state.clear_sync_keys();
+        self.poll_failures.store(0, Ordering::Relaxed);
+        self.poll_paused_until.store(0, Ordering::Relaxed);
+        self.set_known_threads(Vec::new());
+    }
+
     pub(super) async fn handle_expired_session(self: &Arc<Self>, message: &str) {
         self.set_session_verified(false);
-        self.sync_state.disarm_auto_phone_sync();
+        self.reset_runtime_sync_state();
         self.store.switch_account("");
-        self.set_known_threads(Vec::new());
+        {
+            let mut ps = self.poll_state.lock().await;
+            *ps = PollState::default();
+        }
+        let _ = std::fs::remove_file(self.paths.threads_cache_file());
         {
             let mut sl = self.session.lock().await;
             sl.mark_expired();
@@ -370,8 +386,12 @@ impl CoreEngine {
             .as_ref()
             .map(|l| l.send2me_id.clone())
             .unwrap_or_default();
-        self.store.switch_account(&uin);
+        self.reset_runtime_sync_state();
+        let bootstrap_epoch = self.store.switch_account(&uin);
         let persisted_ps = self.store.load_poll_state_for(&uin).await;
+        if !self.store.matches_account_epoch(&uin, bootstrap_epoch) {
+            return;
+        }
         {
             let mut ps = self.poll_state.lock().await;
             *ps = persisted_ps.unwrap_or_default();
@@ -410,7 +430,7 @@ impl CoreEngine {
             |_| {},
         )
         .await;
-        if !outcome.stale_epoch {
+        if !outcome.stale_epoch && self.store.matches_account_epoch(&uin, bootstrap_epoch) {
             if let Some(mutes) = outcome.mutes {
                 let normalized = self.sync_mute_snapshot_into_settings(mutes);
                 self.emit(CoreEvent::MuteSnapshotSynced(normalized));
@@ -419,9 +439,14 @@ impl CoreEngine {
                 self.emit(CoreEvent::MuteEventsReceived(outcome.mute_events));
             }
             for sync_ev in outcome.sync_controls {
+                if !self.store.matches_account_epoch(&uin, bootstrap_epoch) {
+                    return;
+                }
                 self.handle_sync_control_event(&s, sync_ev).await;
             }
-            self.emit(CoreEvent::ThreadsUpdated(outcome.threads));
+            if self.store.matches_account_epoch(&uin, bootstrap_epoch) {
+                self.emit(CoreEvent::ThreadsUpdated(outcome.threads));
+            }
         }
 
         let engine_kw = Arc::clone(self);
@@ -436,9 +461,8 @@ impl CoreEngine {
 
     pub async fn logout(&self) {
         self.set_session_verified(false);
-        self.sync_state.disarm_auto_phone_sync();
+        self.reset_runtime_sync_state();
         self.store.switch_account("");
-        self.set_known_threads(Vec::new());
         let cur_uin = {
             let s = self.session.lock().await;
             s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default()
@@ -467,17 +491,61 @@ impl CoreEngine {
         self.emit(CoreEvent::LoggedOut);
     }
 
-    pub async fn switch_account(&self, target_uin: &str) {
+    pub async fn switch_account(self: &Arc<Self>, target_uin: &str) {
+        let valid_target = match crate::common::data_dir::validate_account_id(target_uin) {
+            Ok(id) => id,
+            Err(e) => {
+                self.emit(CoreEvent::StatusUpdate(format!(
+                    "Lỗi chuyển tài khoản: {e}"
+                )));
+                return;
+            }
+        };
+        if !self.paths.account_session_file(valid_target).exists() {
+            self.emit(CoreEvent::StatusUpdate(format!(
+                "Lỗi chuyển tài khoản: Không tìm thấy dữ liệu phiên của tài khoản {valid_target}"
+            )));
+            return;
+        }
+        {
+            let mut guard = self.current_qr_task.lock().await;
+            if let Some(task) = guard.take() {
+                task.abort();
+            }
+        }
+        self.set_session_verified(false);
+        self.reset_runtime_sync_state();
+        {
+            let mut ps = self.poll_state.lock().await;
+            *ps = PollState::default();
+        }
+        self.store.switch_account("");
+
         let cur_uin = {
             let s = self.session.lock().await;
             s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default()
         };
-        if let Err(e) = switch_to_account(&self.paths, &cur_uin, target_uin) {
-            self.emit(CoreEvent::StatusUpdate(format!(
-                "Lỗi chuyển tài khoản: {e}"
-            )));
-            return;
+        let paths = self.paths.clone();
+        let target_owned = valid_target.to_string();
+        let switch_res =
+            tokio::task::spawn_blocking(move || switch_to_account(&paths, &cur_uin, &target_owned))
+                .await;
+        match switch_res {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                self.emit(CoreEvent::StatusUpdate(format!(
+                    "Lỗi chuyển tài khoản: {e}"
+                )));
+                return;
+            }
+            Err(e) => {
+                self.emit(CoreEvent::StatusUpdate(format!(
+                    "Lỗi chuyển tài khoản: {e}"
+                )));
+                return;
+            }
         }
+
         let (loaded, uin, name, avatar) = {
             let mut s = self.session.lock().await;
             if s.load_from_file(self.paths.session_file()).is_ok() {
@@ -496,14 +564,19 @@ impl CoreEngine {
                 (false, String::new(), String::new(), None)
             }
         };
-        if loaded {
-            self.store.switch_account(&uin);
-            self.set_session_verified(false);
+        if loaded && !uin.is_empty() {
+            let switch_epoch = self.store.switch_account(&uin);
             let snapshot = self.session.lock().await.clone();
             let verified =
                 snapshot.has_live_credentials() && snapshot.session_status().await.is_valid();
+            if !self.store.matches_account_epoch(&uin, switch_epoch) {
+                return;
+            }
             self.set_session_verified(verified);
             let (threads, saved_ps) = self.store.hydrate_account_threads(&uin, 50).await;
+            if !self.store.matches_account_epoch(&uin, switch_epoch) {
+                return;
+            }
             {
                 let mut ps = self.poll_state.lock().await;
                 *ps = saved_ps.unwrap_or_default();
@@ -515,6 +588,12 @@ impl CoreEngine {
                 avatar,
                 threads,
             });
+            if verified {
+                let engine = Arc::clone(self);
+                tokio::spawn(async move {
+                    engine.refresh_threads(false).await;
+                });
+            }
         }
     }
 
