@@ -8,6 +8,7 @@
   ],
   "scripts": {
     "release": "bun scripts/release.ts",
+    "clear:data": "bun scripts/clear-data.ts",
     "version:bump": "bun scripts/version.ts bump",
     "version:check": "bun scripts/version.ts check",
     "test:scripts": "bun test scripts/",
