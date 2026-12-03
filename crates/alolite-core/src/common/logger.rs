@@ -390,9 +390,7 @@ pub fn scrub_sensitive_log_text(msg: &str) -> Cow<'_, str> {
                 key_start -= 1;
             }
             let key_lower = msg[key_start..i].to_ascii_lowercase();
-            if !key_lower.is_empty()
-                && SENSITIVE_PARAM_KEYS.iter().any(|s| key_lower.contains(s))
-            {
+            if !key_lower.is_empty() && SENSITIVE_PARAM_KEYS.iter().any(|s| key_lower.contains(s)) {
                 let mut val_end = i + 1;
                 while val_end < bytes.len() && !is_value_terminator(bytes[val_end]) {
                     val_end += 1;
