@@ -18,7 +18,10 @@ Startup conversation population uses two distinct HTTP paths rather than a singl
 |    `10053` | `GET /api/preloadconvers/get-last-msgs` | `conversation`              | Preload recent preview messages (`{ threadIdLocalMsgId, imei }` AES-encrypted) |
 |    `12009` | `GET /api/preloadconvers/get-last-seen` | `chat`                      | Last-seen cursors across threads                                               |
 |    `12120` | `GET /api/pinconvers/list`              | `conversation`              | Pinned threads                                                                 |
-|    `10048` | `GET /api/hiddenconvers/get-all`        | `conversation`              | Hidden threads                                                                 |
+|    `10048` | `GET /api/hiddenconvers/get-all`        | `conversation`              | Hidden threads + MD5 PIN hash (`{ pin, threads }`)                             |
+|    `10049` | `POST /api/hiddenconvers/add-remove`    | `conversation`              | Hide/unhide threads (`add_threads`, `del_threads`, `imei`)                     |
+|    `10050` | `GET /api/hiddenconvers/update-pin`     | `conversation`              | Set/update hidden-chat PIN (`new_pin` = lowercase MD5 hex, `imei`)             |
+|    `10051` | `GET /api/hiddenconvers/reset`          | `conversation`              | Reset/delete hidden-chat PIN (`imei`)                                          |
 |    `12076` | `GET /api/archivedchat/list`            | `conversation`              | Archived threads                                                               |
 |    `11137` | `GET /api/social/friend/getfriends`     | `profile` / `friend`        | Friend roster                                                                  |
 |    `11440` | `GET /api/friend/profile/multiget`      | `friend`                    | Batch friend profiles                                                          |
