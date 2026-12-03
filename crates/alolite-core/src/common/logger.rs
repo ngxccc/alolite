@@ -1,4 +1,6 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -311,6 +313,112 @@ fn run_log_writer(
 
 static APP_LOG_SINK: LazyLock<Mutex<Option<LogFileSink>>> = LazyLock::new(|| Mutex::new(None));
 static APP_LOG_ENABLED: AtomicBool = AtomicBool::new(false);
+static DUMP_RAW_ENABLED: AtomicBool = AtomicBool::new(false);
+
+const SENSITIVE_PARAM_KEYS: &[&str] = &[
+    "password", "passw", "zpw_sek", "zpw_enk", "cookie", "token", "signkey", "params", "imei",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RedactedUrl(String);
+
+impl RedactedUrl {
+    #[must_use]
+    pub fn redact(url: &str) -> Self {
+        let Some((base, query)) = url.split_once('?') else {
+            return Self(url.to_string());
+        };
+        let cleaned: Vec<String> = query
+            .split('&')
+            .map(|kv| {
+                let raw_key = kv.split('=').next().unwrap_or("");
+                let key_lower = raw_key.to_ascii_lowercase();
+                if SENSITIVE_PARAM_KEYS.iter().any(|s| key_lower.contains(s)) {
+                    format!("{raw_key}=<redacted>")
+                } else {
+                    kv.to_string()
+                }
+            })
+            .collect();
+        Self(format!("{base}?{}", cleaned.join("&")))
+    }
+
+    #[must_use]
+    pub fn raw_for_dump(url: &str) -> Self {
+        Self(url.to_string())
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for RedactedUrl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+fn is_key_boundary(byte: u8) -> bool {
+    matches!(
+        byte,
+        b'?' | b'&' | b';' | b' ' | b'	' | b'(' | b'[' | b'"' | b''' | b',' | b'
+'
+    )
+}
+
+fn is_value_terminator(byte: u8) -> bool {
+    matches!(
+        byte,
+        b'&' | b';' | b' ' | b'	' | b')' | b']' | b'"' | b''' | b',' | b'
+' | b''
+    )
+}
+
+pub fn scrub_sensitive_log_text(msg: &str) -> Cow<'_, str> {
+    if !msg.contains('=') {
+        return Cow::Borrowed(msg);
+    }
+    let bytes = msg.as_bytes();
+    let mut out = String::new();
+    let mut cursor = 0;
+    let mut i = 0;
+
+    while i < bytes.len() {
+        if bytes[i] == b'=' {
+            let mut key_start = i;
+            while key_start > cursor && !is_key_boundary(bytes[key_start - 1]) {
+                key_start -= 1;
+            }
+            let key_lower = msg[key_start..i].to_ascii_lowercase();
+            if !key_lower.is_empty()
+                && SENSITIVE_PARAM_KEYS.iter().any(|s| key_lower.contains(s))
+            {
+                let mut val_end = i + 1;
+                while val_end < bytes.len() && !is_value_terminator(bytes[val_end]) {
+                    val_end += 1;
+                }
+                if out.is_empty() {
+                    out.reserve(msg.len());
+                }
+                out.push_str(&msg[cursor..=i]);
+                out.push_str("<redacted>");
+                cursor = val_end;
+                i = val_end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+
+    if cursor == 0 {
+        Cow::Borrowed(msg)
+    } else {
+        out.push_str(&msg[cursor..]);
+        Cow::Owned(out)
+    }
+}
 
 pub fn parse_http_dump_flags(args: &[String]) -> (bool, bool) {
     let dump_http = args
@@ -394,6 +502,8 @@ impl Drop for LogFlushGuard {
 pub fn init_cli_logging(args: &[String], paths: &AppPaths) -> Result<LogFlushGuard> {
     let dev_mode = args.iter().any(|a| a == "--dev");
     let verbose = args.iter().any(|a| a == "-v" || a == "--verbose");
+    let (_, dump_raw) = parse_http_dump_flags(args);
+    DUMP_RAW_ENABLED.store(dump_raw, Ordering::Relaxed);
     let log_flag = args
         .iter()
         .position(|a| a == "--log")
@@ -474,7 +584,12 @@ pub fn emit_tag(tag: &str, level: LogLevel, msg: &str) {
     if APP_LOG_ENABLED.load(Ordering::Relaxed) {
         if let Ok(guard) = APP_LOG_SINK.lock() {
             if let Some(sink) = guard.as_ref() {
-                let line = format_utc_log_line(crate::clock::unix_now(), tag, level, msg);
+                let safe_msg = if DUMP_RAW_ENABLED.load(Ordering::Relaxed) {
+                    Cow::Borrowed(msg)
+                } else {
+                    scrub_sensitive_log_text(msg)
+                };
+                let line = format_utc_log_line(crate::clock::unix_now(), tag, level, &safe_msg);
                 sink.try_log(line, level);
             }
         }
@@ -579,7 +694,7 @@ pub fn is_dev_mode() -> bool {
 
 pub fn log_request(
     method: &str,
-    url: &str,
+    url: &RedactedUrl,
     status: Option<u16>,
     latency_ms: u128,
     payload_preview: &str,
@@ -610,7 +725,7 @@ pub fn log_request(
             id: state.counter,
             timestamp: time_str,
             method: method.to_string(),
-            url: url.to_string(),
+            url: url.as_str().to_string(),
             status,
             latency_ms,
             payload_preview: payload_preview.to_string(),
@@ -920,5 +1035,27 @@ mod tests {
         let content = std::fs::read_to_string(&log_path).unwrap();
         assert!(content.contains("log-file channel overflow: dropped 4 line(s)"));
         assert!(content.contains("after-overflow"));
+    }
+
+    #[test]
+    fn test_redacted_url_and_log_scrubber_strip_secrets() {
+        let raw = "https://chat.zalo.me/api/foo?zpw_ver=694&zpw_sek=SECRET&params=ENC&imei=DEV1";
+        let redacted = RedactedUrl::redact(raw);
+        assert_eq!(
+            redacted.as_str(),
+            "https://chat.zalo.me/api/foo?zpw_ver=694&zpw_sek=<redacted>&params=<redacted>&imei=<redacted>"
+        );
+        assert_eq!(RedactedUrl::raw_for_dump(raw).as_str(), raw);
+
+        let reqwest_err = format!("error sending request for url ({raw}): connection reset");
+        let scrubbed = scrub_sensitive_log_text(&reqwest_err);
+        assert!(!scrubbed.contains("SECRET"));
+        assert!(!scrubbed.contains("ENC"));
+        assert!(!scrubbed.contains("DEV1"));
+        assert!(scrubbed.contains("zpw_ver=694"));
+        assert!(scrubbed.contains("zpw_sek=<redacted>"));
+
+        let benign = "sync completed: 42 threads";
+        assert!(matches!(scrub_sensitive_log_text(benign), Cow::Borrowed(_)));
     }
 }

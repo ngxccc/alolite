@@ -4,12 +4,16 @@ import { type ArchitectureViolation, walkFiles } from "./shared.ts";
 
 const RAW_PRINT_MACRO_RE = /\b(e?println|e?print|dbg)!\s*[([{]/;
 const IS_DEV_MODE_CALL_RE = /\bis_dev_mode\s*\(/;
+const RAW_FOR_DUMP_CALL_RE = /\bRedactedUrl::raw_for_dump\s*\(/;
+const LOG_CALL_RE = /\b(?:log_tag|emit_tag|log_error)\s*\(/;
+const SECRET_IDENT_RE = /\b(?:zpw_sek|zpw_enk|session_key|companion_priv|secret_key)\b/;
 const ALLOW_ATTR_RE = /#\[allow\(([\s\S]*?)\)\]/g;
 const ALLOW_WINDOW_LINES = 6;
 
 export interface LoggingHygieneOptions {
   readonly allowRawPrint?: boolean;
   readonly allowDevMode?: boolean;
+  readonly allowRawForDump?: boolean;
 }
 
 function stripStringsAndLineComments(line: string): string {
@@ -120,6 +124,28 @@ export function evaluateLoggingHygiene(
           "`is_dev_mode()` is reserved for DevTools UI state (`logger.rs` / `maintenance.rs`); gate diagnostic logs via `logger::log_tag` or `logger::log_enabled`",
       });
     }
+
+    if (!options?.allowRawForDump && RAW_FOR_DUMP_CALL_RE.test(codeLine)) {
+      violations.push({
+        rule: "logging-hygiene",
+        location: `${normalizedPath}:${i + 1}`,
+        message:
+          "`RedactedUrl::raw_for_dump` is restricted to `transport.rs` / `logger.rs`; use `RedactedUrl::redact`",
+      });
+    }
+
+    if (
+      LOG_CALL_RE.test(codeLine) &&
+      SECRET_IDENT_RE.test(rawLine) &&
+      !codeLine.includes("redact_secret(")
+    ) {
+      violations.push({
+        rule: "logging-hygiene",
+        location: `${normalizedPath}:${i + 1}`,
+        message:
+          "sensitive secret identifier logged directly; redact via `redact_secret(...)` or omit from log lines",
+      });
+    }
   }
 
   return violations;
@@ -141,10 +167,14 @@ export function checkLoggingHygiene(repoRoot: string): ArchitectureViolation[] {
       const allowDevMode =
         rel === "crates/alolite-core/src/common/logger.rs" ||
         rel === "crates/alolite-core/src/core/engine/maintenance.rs";
+      const allowRawForDump =
+        rel === "crates/alolite-core/src/common/logger.rs" ||
+        rel === "crates/alolite-core/src/protocol/session/transport.rs";
       violations.push(
         ...evaluateLoggingHygiene(rel, readFileSync(filePath, "utf8"), {
           allowRawPrint,
           allowDevMode,
+          allowRawForDump,
         }),
       );
     }

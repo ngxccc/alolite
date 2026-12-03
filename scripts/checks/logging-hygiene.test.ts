@@ -121,4 +121,18 @@ describe("logging hygiene guardrails", () => {
       "crates/alolite-desktop/src/commands.rs:1",
     ]);
   });
+
+  it("blocks RedactedUrl::raw_for_dump outside transport.rs and unredacted secret log lines", () => {
+    const sample = [
+      'let u = RedactedUrl::raw_for_dump("https://example.com");',
+      'logger::log_tag("auth", LogLevel::Debug, &format!("sek={zpw_sek}"));',
+      'logger::log_tag("auth", LogLevel::Debug, &format!("sek={}", redact_secret(&zpw_sek)));',
+    ].join("\n");
+
+    const hits = evaluateLoggingHygiene("crates/alolite-core/src/protocol/auth/login.rs", sample);
+    expect(hits.map((h) => h.location)).toEqual([
+      "crates/alolite-core/src/protocol/auth/login.rs:1",
+      "crates/alolite-core/src/protocol/auth/login.rs:2",
+    ]);
+  });
 });

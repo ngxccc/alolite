@@ -6,7 +6,7 @@ use reqwest::header::{HeaderMap, HeaderValue, ORIGIN, REFERER};
 use reqwest::{Client, Method};
 use serde_json::Value;
 
-use super::privacy::{is_url_blocked_by_privacy, redact_url, truncate};
+use super::privacy::{is_url_blocked_by_privacy, truncate};
 use super::status::SessionError;
 use super::{Session, ZALO_UA};
 pub(crate) fn build_http_client(jar: &Arc<Jar>) -> Result<Client> {
@@ -29,11 +29,11 @@ pub(crate) fn build_http_client(jar: &Arc<Jar>) -> Result<Client> {
 }
 
 impl Session {
-    fn logged_url(&self, url: &str) -> String {
+    fn logged_url(&self, url: &str) -> crate::logger::RedactedUrl {
         if self.dump_raw {
-            url.to_string()
+            crate::logger::RedactedUrl::raw_for_dump(url)
         } else {
-            redact_url(url)
+            crate::logger::RedactedUrl::redact(url)
         }
     }
 
@@ -62,7 +62,7 @@ impl Session {
             serde_json::from_str::<Value>(body).unwrap_or_else(|_| Value::String(body.to_string()));
         let doc = serde_json::json!({
             "method": method,
-            "url": self.logged_url(url),
+            "url": self.logged_url(url).as_str(),
             "status": status,
             "body": body_json,
         });
