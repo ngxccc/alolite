@@ -24,6 +24,7 @@ export interface SettingsStoreState {
     untilMs: number | null,
   ) => Promise<void>;
   hideThread: (threadId: string, isGroup: boolean) => Promise<void>;
+  unhideThread: (threadId: string, isGroup: boolean) => Promise<void>;
   syncMuteSnapshot: (mutedThreads: Record<string, number>) => void;
   applyMuteEvents: (events: MuteEventItem[]) => void;
 
@@ -77,6 +78,25 @@ export const useSettingsStore = create<SettingsStoreState>()(
       });
       try {
         await getIpcClient().pinThread(threadId, isGroup, !isPinned);
+      } catch (err) {
+        set((state) => {
+          state.settings = prev;
+        });
+        useUIStore.getState().showToast(formatIpcError(err), "error");
+      }
+    },
+
+    unhideThread: async (threadId, isGroup) => {
+      const prev = get().settings;
+      if (!prev) return;
+      const hidden_threads = prev.hidden_threads.filter((id) => id !== threadId);
+      set((state) => {
+        if (state.settings) {
+          state.settings.hidden_threads = hidden_threads;
+        }
+      });
+      try {
+        await getIpcClient().hideThread(threadId, isGroup, false);
       } catch (err) {
         set((state) => {
           state.settings = prev;

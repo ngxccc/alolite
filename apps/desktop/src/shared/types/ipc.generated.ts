@@ -38,6 +38,7 @@ export type AppSettings = {
 	play_notification_sound: boolean,
 	quick_messages_enabled: boolean,
 	hidden_chat_pin_enabled: boolean,
+	hidden_chat_pin: string | null,
 	split_priority_inbox: boolean,
 	excel_paste_mode: string,
 	show_typing_indicator: boolean,

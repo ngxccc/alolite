@@ -3,6 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   BellOff,
   CheckCheck,
+  Eye,
   EyeOff,
   MailCheck,
   MailOpen,
@@ -15,9 +16,17 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { Thread } from "@/shared/types/ipc.generated";
+import type { AppSettings, Thread } from "@/shared/types/ipc.generated";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/shared/ui/dialog";
 import { Input } from "@/shared/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
@@ -70,6 +79,8 @@ export function ThreadsSidebar() {
   const togglePinThread = useSettingsStore((s) => s.togglePinThread);
   const muteThread = useSettingsStore((s) => s.muteThread);
   const hideThread = useSettingsStore((s) => s.hideThread);
+  const unhideThread = useSettingsStore((s) => s.unhideThread);
+  const updateSettings = useSettingsStore((s) => s.updateSettings);
   const mediaCache = useMediaCacheStore((s) => s.mediaCache);
   const setPhoneLookupOpen = useUIStore((s) => s.setPhoneLookupOpen);
   const setActiveSection = useUIStore((s) => s.setActiveSection);
@@ -81,6 +92,9 @@ export function ThreadsSidebar() {
   const listRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const [pinDialogThread, setPinDialogThread] = useState<Thread | null>(null);
+  const [pinInput, setPinInput] = useState("");
+  const [pinError, setPinError] = useState<string | null>(null);
 
   const isMac =
     typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/i.test(navigator.platform);
@@ -103,21 +117,13 @@ export function ThreadsSidebar() {
   const hiddenSet = new Set(settings?.hidden_threads ?? []);
   const orderedThreads = settings ? sortThreads(threads, settings) : threads;
 
-  const visibleThreads = orderedThreads.filter((t) => {
-    if (hiddenSet.has(t.id) || t.presentation.hidden) return false;
-    if (threadFilter === "direct" && t.is_group) return false;
-    if (threadFilter === "groups" && !t.is_group) return false;
-    if (unreadOnly) {
-      const unread = threadUnreadCount(t);
-      if (unread === 0 && !t.unread.marked_unread) return false;
-    }
-    if (!searchQuery.trim()) return true;
-    return (
-      matchesVnQuery(t.name, searchQuery) ||
-      matchesVnQuery(t.preview, searchQuery) ||
-      t.messages.some((m) => matchesVnQuery(m.text, searchQuery))
-    );
-  });
+  const visibleThreads = filterVisibleThreads(
+    orderedThreads,
+    settings,
+    threadFilter,
+    unreadOnly,
+    searchQuery,
+  );
 
   const virtualizer = useVirtualizer({
     count: visibleThreads.length,
@@ -150,7 +156,38 @@ export function ThreadsSidebar() {
   };
 
   const toggleHide = (thread: Thread) => {
+    const isHidden = hiddenSet.has(thread.id) || thread.presentation.hidden;
+    if (isHidden) {
+      void unhideThread(thread.id, thread.is_group);
+      return;
+    }
+    if (settings?.hidden_chat_pin_enabled) {
+      setPinDialogThread(thread);
+      setPinInput("");
+      setPinError(null);
+      return;
+    }
     void hideThread(thread.id, thread.is_group);
+  };
+
+  const handleConfirmPin = async () => {
+    if (!pinDialogThread) return;
+    const pin = pinInput.trim();
+    if (!/^\d{4}$/.test(pin)) {
+      setPinError("Mã PIN phải gồm đúng 4 chữ số.");
+      return;
+    }
+    if (settings && !settings.hidden_chat_pin) {
+      await updateSettings({ ...settings, hidden_chat_pin: pin });
+    } else if (settings?.hidden_chat_pin && pin !== settings.hidden_chat_pin) {
+      setPinError("Mã PIN không đúng.");
+      return;
+    }
+    const target = pinDialogThread;
+    setPinDialogThread(null);
+    setPinInput("");
+    setPinError(null);
+    void hideThread(target.id, target.is_group);
   };
 
   return (
@@ -467,7 +504,15 @@ export function ThreadsSidebar() {
                       </>
                     )}
                     <ContextMenuItem onClick={() => toggleHide(t)}>
-                      <EyeOff className="h-4 w-4" /> Ẩn trò chuyện
+                      {hiddenSet.has(t.id) || t.presentation.hidden ? (
+                        <>
+                          <Eye className="h-4 w-4" /> Bỏ ẩn trò chuyện
+                        </>
+                      ) : (
+                        <>
+                          <EyeOff className="h-4 w-4" /> Ẩn trò chuyện
+                        </>
+                      )}
                     </ContextMenuItem>
                     <ContextMenuSeparator />
                     <ContextMenuItem
@@ -490,6 +535,98 @@ export function ThreadsSidebar() {
           </div>
         )}
       </div>
+      <Dialog
+        open={Boolean(pinDialogThread)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPinDialogThread(null);
+            setPinInput("");
+            setPinError(null);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>
+              {settings?.hidden_chat_pin ? "Nhập mã PIN ẩn trò chuyện" : "Tạo mã PIN ẩn trò chuyện"}
+            </DialogTitle>
+            <DialogDescription>
+              {settings?.hidden_chat_pin
+                ? "Nhập mã PIN 4 chữ số để ẩn hội thoại này. Bạn có thể nhập lại mã PIN vào ô tìm kiếm để mở lại."
+                : "Thiết lập mã PIN 4 chữ số để bảo vệ các hội thoại đã ẩn."}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-2 py-2">
+            <Input
+              type="password"
+              inputMode="numeric"
+              maxLength={4}
+              placeholder="Nhập 4 chữ số..."
+              value={pinInput}
+              onChange={(e) => {
+                setPinInput(e.target.value.replace(/\D/g, "").slice(0, 4));
+                setPinError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  void handleConfirmPin();
+                }
+              }}
+              autoFocus
+            />
+            {pinError && <p className="text-xs text-destructive">{pinError}</p>}
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setPinDialogThread(null);
+                setPinInput("");
+                setPinError(null);
+              }}
+            >
+              Hủy
+            </Button>
+            <Button onClick={() => void handleConfirmPin()}>Xác nhận</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   );
+}
+
+export function filterVisibleThreads(
+  orderedThreads: Thread[],
+  settings: AppSettings | null,
+  threadFilter: "all" | "direct" | "groups",
+  unreadOnly: boolean,
+  searchQuery: string,
+): Thread[] {
+  const hiddenSet = new Set(settings?.hidden_threads ?? []);
+  const trimmedQuery = searchQuery.trim();
+  const pinMatches = Boolean(
+    settings?.hidden_chat_pin_enabled &&
+    settings.hidden_chat_pin &&
+    trimmedQuery === settings.hidden_chat_pin,
+  );
+
+  return orderedThreads.filter((t) => {
+    const isHidden = hiddenSet.has(t.id) || t.presentation.hidden;
+    if (pinMatches) {
+      return isHidden;
+    }
+    if (isHidden) return false;
+    if (threadFilter === "direct" && t.is_group) return false;
+    if (threadFilter === "groups" && !t.is_group) return false;
+    if (unreadOnly) {
+      const unread = threadUnreadCount(t);
+      if (unread === 0 && !t.unread.marked_unread) return false;
+    }
+    if (!trimmedQuery) return true;
+    return (
+      matchesVnQuery(t.name, searchQuery) ||
+      matchesVnQuery(t.preview, searchQuery) ||
+      t.messages.some((m) => matchesVnQuery(m.text, searchQuery))
+    );
+  });
 }

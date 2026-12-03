@@ -43,6 +43,7 @@ function makeSettings(): AppSettings {
     play_notification_sound: false,
     quick_messages_enabled: true,
     hidden_chat_pin_enabled: true,
+    hidden_chat_pin: null,
     split_priority_inbox: false,
     excel_paste_mode: "ask",
     show_typing_indicator: true,
