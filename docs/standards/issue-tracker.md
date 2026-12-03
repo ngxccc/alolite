@@ -70,7 +70,7 @@ Canonical vocabulary consumed by `/triage`. Do not introduce synonyms.
 
 ## 4. Native sub-issues protocol
 
-1. Create the child with canonical body format:
+1. Create the child following the fields and bullet syntax in `.github/ISSUE_TEMPLATE/task.yml` (the SSOT for task bodies):
 
    ```bash
    gh issue create --title "task(<area>): <summary>" --label "type:task,area:<area>" --body "$(cat <<'EOF'
@@ -81,7 +81,7 @@ Canonical vocabulary consumed by `/triage`. Do not introduce synonyms.
    <Child task context or sub-problem specification.>
 
    ### Acceptance Criteria
-   - [ ] <Specific verifiable condition>
+   - <Specific verifiable condition>
 
    ### Non-goals
    - <Explicit boundaries>
@@ -111,38 +111,29 @@ Canonical vocabulary consumed by `/triage`. Do not introduce synonyms.
 
 ## 6. Ticket quality bar
 
-A ticket is actionable only when it follows the canonical issue body structure (used in `.github/ISSUE_TEMPLATE/` and CLI templates):
+A ticket is actionable only when it follows the matching template under `.github/ISSUE_TEMPLATE/` (the single source of truth for issue body structure):
 
-### A. Canonical body structure
+### A. Canonical template mapping
 
-```markdown
-### Outcome
+| Issue kind                     | Template SSOT                                | Acceptance Criteria format |
+| :----------------------------- | :------------------------------------------- | :------------------------- |
+| Bug report (`type:fix`)        | `.github/ISSUE_TEMPLATE/bug_report.yml`      | `- [ ]` checklist          |
+| Feature request (`type:feat`)  | `.github/ISSUE_TEMPLATE/feature_request.yml` | Plain `- ` bullets         |
+| Task / chore / refactor / docs | `.github/ISSUE_TEMPLATE/task.yml`            | Plain `- ` bullets         |
 
-<One-sentence observable behaviour or state when complete, not file inventory.>
-
-### Context
-
-<Current limitation, background, discrepancy, or reproduction steps.>
-
-### Acceptance Criteria
-
-- [ ] <Specific verifiable condition>
-- [ ] <Verification command or test pass criteria>
-
-### Non-goals
-
-- <Explicit non-goal to prevent scope creep.>
-```
+When creating issues via `gh issue create`, mirror the exact headings and list syntax defined in the matching `.github/ISSUE_TEMPLATE/*.yml` file (do not invent `- [ ]` checkboxes where the template uses plain `- ` bullets).
 
 ### B. Checklist requirements
 
 - [ ] One-sentence outcome (observable behaviour, not file inventory).
-- [ ] Reproduction or acceptance checklist (`- [ ]`).
+- [ ] Measurable acceptance criteria matching the selected template in `.github/ISSUE_TEMPLATE/`.
 - [ ] Affected area label (`area:*`) and type label (`type:*`).
 - [ ] Evidence for protocol changes (capture path, `re-notes/` reference, server `error_code`).
 - [ ] Explicit non-goals when scope is easy to over-read.
 
 ### C. CLI heredoc creation template
+
+Mirror the fields of `.github/ISSUE_TEMPLATE/feature_request.yml` or `.github/ISSUE_TEMPLATE/task.yml` (or `.github/ISSUE_TEMPLATE/bug_report.yml` for bugs):
 
 ```bash
 gh issue create \
@@ -156,7 +147,7 @@ gh issue create \
 ...
 
 ### Acceptance Criteria
-- [ ] ...
+- ...
 
 ### Non-goals
 - ...
