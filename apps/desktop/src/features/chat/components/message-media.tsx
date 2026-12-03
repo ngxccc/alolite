@@ -16,6 +16,7 @@ import type { ChatMessage } from "@/shared/types/ipc.generated";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { cn } from "cn";
+import { MessageText } from "./message-text";
 import { jxlToJpgUrl } from "@/shared/utils/text";
 import {
   type CallCardMeta,
@@ -94,7 +95,11 @@ export function PhotoMessageMedia({
         </div>
       )}
       {!shouldHideMediaCaption(msg) ? (
-        <span className={cn("select-text", flush ? "px-3 pt-1.5" : "pt-1.5")}>{msg.text}</span>
+        <MessageText
+          msg={msg}
+          as="span"
+          className={cn("select-text", flush ? "px-3 pt-1.5" : "pt-1.5")}
+        />
       ) : null}
     </div>
   );
@@ -199,7 +204,7 @@ export function VideoMessageMedia({
         </Button>
       ) : null}
       {!shouldHideMediaCaption(msg) ? (
-        <span className="text-base select-text">{msg.text}</span>
+        <MessageText msg={msg} as="span" className="text-base select-text" />
       ) : null}
       {videoUrl ? (
         <Button

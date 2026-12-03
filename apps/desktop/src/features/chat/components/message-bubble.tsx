@@ -28,6 +28,7 @@ import {
 import { ContextMenu, ContextMenuTrigger } from "@/shared/ui/context-menu";
 import { MessageReactionsChip } from "./message-reactions";
 import { MessageContextMenu } from "./message-actions";
+import { MessageText } from "./message-text";
 import type { ResolvedSender } from "./use-sender-lookup";
 
 interface MessageBubbleProps {
@@ -187,7 +188,7 @@ export function MessageBubble({
             <FileMessageMedia msg={msg} downloadDir={downloadDir} flush={isFlushMedia} />
           ) : (
             <div className="min-w-0">
-              <div className="wrap-anywhere select-text">{msg.text}</div>
+              <MessageText msg={msg} className="wrap-anywhere select-text" />
               <LinkPreviewCard msg={msg} />
             </div>
           )}
