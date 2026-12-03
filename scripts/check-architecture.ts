@@ -2,10 +2,11 @@
 import path from "node:path";
 import { checkCommentHygiene } from "./checks/comment-hygiene.ts";
 import {
-  checkBunWorkspaceHygiene,
   checkCrossFeatureComponentImports,
+  checkBunWorkspaceHygiene,
   checkIpcStrictDispatchContract,
 } from "./checks/frontend-hygiene.ts";
+import { checkLoggingHygiene } from "./checks/logging-hygiene.ts";
 import { checkReNotesCleanRoom } from "./checks/re-notes.ts";
 import {
   checkAgentsDocPointers,
@@ -36,6 +37,7 @@ export function runAllArchitectureChecks(repoRoot: string): ArchitectureViolatio
     ...checkAgentsDocPointers(repoRoot),
     ...checkReNotesCleanRoom(repoRoot),
     ...checkCommentHygiene(repoRoot),
+    ...checkLoggingHygiene(repoRoot),
   ];
 }
 
@@ -48,5 +50,5 @@ if (import.meta.main) {
     }
     process.exit(1);
   }
-  console.log("✓ Architecture guardrails passed (12 rules verified).");
+  console.log("✓ Architecture guardrails passed (13 rules verified).");
 }

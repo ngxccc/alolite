@@ -1,3 +1,8 @@
+#![allow(
+    clippy::print_stdout,
+    reason = "Cargo build script directives must be printed to stdout"
+)]
+
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(alolite_call_native)");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_CALL");

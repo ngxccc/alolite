@@ -26,3 +26,6 @@ debug = 0
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "warn"
 allow_attributes_without_reason = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+dbg_macro = "warn"
