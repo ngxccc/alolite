@@ -15,6 +15,7 @@ import {
   useChatStore,
   useContactsStore,
   useMediaCacheStore,
+  useUIStore,
 } from "./index";
 
 function makeSettings(): AppSettings {
@@ -508,5 +509,31 @@ describe("coreEventRouter + feature domain invariants", () => {
     );
     expect(normalizeAvatarUrl("https://s120-ava-talk.zadn.vn/default")).toBe("");
     expect(normalizeAvatarUrl("   ")).toBe("");
+  });
+
+  it("formats PhoneSyncFinished toast cleanly without showing +0 messages", () => {
+    dispatchCoreEvent({
+      type: "PhoneSyncFinished",
+      payload: {
+        threads: [],
+        added: 0,
+        active_threads: 33,
+        cancelled: false,
+        error: null,
+      },
+    });
+    expect(useUIStore.getState().toast?.message).toBe("Đồng bộ hoàn tất (33 hội thoại)");
+
+    dispatchCoreEvent({
+      type: "PhoneSyncFinished",
+      payload: {
+        threads: [],
+        added: 120,
+        active_threads: 33,
+        cancelled: false,
+        error: null,
+      },
+    });
+    expect(useUIStore.getState().toast?.message).toBe("Đã đồng bộ 120 tin nhắn (33 hội thoại)");
   });
 });

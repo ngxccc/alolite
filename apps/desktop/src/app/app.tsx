@@ -14,6 +14,7 @@ import { ChatArea } from "@/features/chat/components/chat-area";
 import { ForwardModal } from "@/features/chat/components/forward-modal";
 import { ContactsView } from "@/features/contacts/components/contacts-view";
 import { PhoneLookupModal } from "@/features/contacts/components/phone-lookup-modal";
+import { PhoneSyncBar } from "@/features/sync/components/phone-sync-bar";
 import { PhoneSyncModal } from "@/features/sync/components/phone-sync-modal";
 import { SettingsModal } from "@/features/settings/components/settings-modal";
 import { WipeConfirmModal } from "@/features/settings/components/wipe-confirm-modal";
@@ -165,6 +166,7 @@ export function App() {
       <SettingsModal />
       <PhoneLookupModal />
       <PhoneSyncModal />
+      <PhoneSyncBar />
       <ForwardModal />
       <WipeConfirmModal />
       <DevToolsModal />

@@ -338,8 +338,12 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       const msg = event.payload.error
         ? `Đồng bộ điện thoại lỗi: ${event.payload.error}`
         : event.payload.cancelled
-          ? `Đã dừng đồng bộ điện thoại (+${event.payload.added} tin nhắn)`
-          : `Đồng bộ điện thoại hoàn tất (+${event.payload.added} tin nhắn từ ${event.payload.active_threads} hội thoại)`;
+          ? event.payload.added > 0
+            ? `Đã dừng đồng bộ (${event.payload.added} tin nhắn)`
+            : "Đã dừng đồng bộ điện thoại"
+          : event.payload.added > 0
+            ? `Đã đồng bộ ${event.payload.added} tin nhắn (${event.payload.active_threads} hội thoại)`
+            : `Đồng bộ hoàn tất (${event.payload.active_threads} hội thoại)`;
       const currentSettings = useSettingsStore.getState().settings;
       const sorted = currentSettings
         ? sortThreads(event.payload.threads, currentSettings)
