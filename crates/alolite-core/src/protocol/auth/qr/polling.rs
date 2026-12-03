@@ -221,7 +221,7 @@ where
                         if let Ok(mut next_q) = QrLogin::from_data(data) {
                             next_q.companion_state = q.companion_state.take();
                             if next_q.chk_wait_scan.is_empty() {
-                                next_q.chk_wait_scan = q.chk_wait_scan.clone();
+                                bail!("QR token rotated without a new chk_wait_scan URL");
                             }
                             *q = next_q;
                             url = format!("{}&lang=vi", q.chk_wait_scan);
