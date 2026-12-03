@@ -10,6 +10,7 @@ import { CornerUpLeft, Image, Info, Paperclip, Send, Smile, ThumbsUp, X } from "
 import {
   fetchStickerPack,
   fetchStickerStore,
+  loadGroupHistory,
   parseLinkPreview,
   pickAndSendAttachment,
   searchStickers,
@@ -32,7 +33,18 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { cn } from "cn";
 import { extractFirstUrl } from "@/shared/utils/text";
 import { stickerThumbnailUrl } from "@/features/chat/utils/messages";
-import { useChatStore, useMediaCacheStore, useSettingsStore } from "@/stores";
+import { useAuthStore, useChatStore, useMediaCacheStore, useSettingsStore } from "@/stores";
+import {
+  applyMentionSelection,
+  buildMentionCandidates,
+  findActiveMentionTrigger,
+  reconcilePendingMentions,
+  toOutgoingMentions,
+  type ActiveMentionTrigger,
+  type MentionCandidate,
+  type PendingComposerMention,
+} from "@/features/chat/utils/composer-mentions";
+import { MentionSuggestionsPopup } from "./mention-suggestions-popup";
 
 interface ComposerProps {
   thread: Thread;
@@ -64,6 +76,8 @@ function StickerThumb({ item, onPick }: { item: StickerItem; onPick: () => void 
 
 export function Composer({ thread }: ComposerProps) {
   const settings = useSettingsStore((s) => s.settings);
+  const currentUserUin = useAuthStore((s) => s.uin);
+  const mediaCache = useMediaCacheStore((s) => s.mediaCache);
   const replyingTo = useChatStore((s) => s.replyingTo);
   const setReplyingTo = useChatStore((s) => s.setReplyingTo);
   const pinnedPacks = useChatStore((s) => s.pinnedPacks);
@@ -78,6 +92,12 @@ export function Composer({ thread }: ComposerProps) {
   const setStickerStoreLoading = useMediaCacheStore((s) => s.setStickerStoreLoading);
   const setStickerSearchLoading = useMediaCacheStore((s) => s.setStickerSearchLoading);
   const [text, setText] = useState("");
+  const [pendingMentions, setPendingMentions] = useState<readonly PendingComposerMention[]>([]);
+  const [mentionTrigger, setMentionTrigger] = useState<ActiveMentionTrigger | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [dismissedTriggerStart, setDismissedTriggerStart] = useState<number | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const requestedRosterRef = useRef<Set<string>>(new Set());
   const [stickerOpen, setStickerOpen] = useState(false);
   const [stickerTab, setStickerTab] = useState<StickerTabId>("popular");
   const [stickerQuery, setStickerQuery] = useState("");
@@ -94,6 +114,40 @@ export function Composer({ thread }: ComposerProps) {
     (thread.preview === "Only owner/admins can send messages" ||
       thread.preview === "Chỉ trưởng/phó nhóm mới được gửi tin nhắn" ||
       ("is_locked" in thread && Boolean(thread.is_locked)));
+  const canSuggestMentions = thread.is_group && (settings?.suggest_mentions ?? true);
+  const mentionCandidates =
+    canSuggestMentions && mentionTrigger && dismissedTriggerStart !== mentionTrigger.start
+      ? buildMentionCandidates(thread.presentation.members, currentUserUin, mentionTrigger.query)
+      : [];
+  const isMentionPopupOpen = mentionCandidates.length > 0;
+  const activeMentionIndex =
+    mentionCandidates.length > 0 ? Math.min(mentionIndex, mentionCandidates.length - 1) : 0;
+
+  useEffect(() => {
+    setPendingMentions([]);
+    setMentionTrigger(null);
+    setMentionIndex(0);
+    setDismissedTriggerStart(null);
+  }, [thread.id]);
+
+  useEffect(() => {
+    if (
+      canSuggestMentions &&
+      mentionTrigger &&
+      thread.presentation.members.length === 0 &&
+      !requestedRosterRef.current.has(thread.id)
+    ) {
+      requestedRosterRef.current.add(thread.id);
+      void loadGroupHistory(thread.id, true, thread.messages.length, false);
+    }
+  }, [
+    canSuggestMentions,
+    mentionTrigger,
+    thread.id,
+    thread.messages.length,
+    thread.presentation.members.length,
+  ]);
+
   const firstUrl = extractFirstUrl(text);
   const linkPreview =
     firstUrl && firstUrl !== dismissedLinkFor ? linkMetadataCache[firstUrl] : undefined;
@@ -139,17 +193,81 @@ export function Composer({ thread }: ComposerProps) {
     }
     const clean = text.trim();
     if (!clean) return;
+    const outgoingMentions = thread.is_group ? toOutgoingMentions(text, pendingMentions) : [];
     setText("");
+    setPendingMentions([]);
+    setMentionTrigger(null);
+    setMentionIndex(0);
+    setDismissedTriggerStart(null);
     if (replyingTo) {
       const quoted = replyingTo;
       setReplyingTo(null);
-      await sendQuote(thread.id, clean, quoted, thread.is_group);
+      await sendQuote(thread.id, clean, quoted, thread.is_group, outgoingMentions);
     } else {
-      await sendMessage(thread.id, clean, thread.is_group);
+      await sendMessage(thread.id, clean, thread.is_group, outgoingMentions);
     }
   };
 
+  const syncMentionTrigger = (val: string, caret: number) => {
+    if (!canSuggestMentions) {
+      setMentionTrigger(null);
+      return;
+    }
+    const nextTrigger = findActiveMentionTrigger(val, caret);
+    setMentionTrigger(nextTrigger);
+    setMentionIndex(0);
+    if (!nextTrigger || nextTrigger.start !== dismissedTriggerStart) {
+      setDismissedTriggerStart(null);
+    }
+  };
+
+  const handleSelectMention = (candidate: MentionCandidate) => {
+    if (!mentionTrigger) return;
+    const result = applyMentionSelection(text, mentionTrigger, candidate, pendingMentions);
+    setText(result.text);
+    setPendingMentions(result.mentions);
+    setMentionTrigger(null);
+    setMentionIndex(0);
+    setDismissedTriggerStart(null);
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(result.caret, result.caret);
+      }
+    });
+  };
+
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isMentionPopupOpen) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setMentionIndex((prev) => (prev + 1) % mentionCandidates.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setMentionIndex((prev) => (prev - 1 + mentionCandidates.length) % mentionCandidates.length);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        const chosen = mentionCandidates[activeMentionIndex];
+        if (chosen) {
+          e.preventDefault();
+          handleSelectMention(chosen);
+          return;
+        }
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (mentionTrigger) {
+          setDismissedTriggerStart(mentionTrigger.start);
+        }
+        setMentionTrigger(null);
+        return;
+      }
+    }
+
     const cmdEnterOnly = settings?.send_message_key === "cmd_enter";
     if (e.key === "Enter") {
       if (cmdEnterOnly && (e.ctrlKey || e.metaKey)) {
@@ -162,8 +280,10 @@ export function Composer({ thread }: ComposerProps) {
     }
   };
 
-  const handleTextChange = (val: string) => {
+  const handleTextChange = (val: string, caret: number) => {
+    setPendingMentions((prev) => reconcilePendingMentions(text, val, prev));
     setText(val);
+    syncMentionTrigger(val, caret);
     if (settings?.show_typing_indicator && !settings.block_typing) {
       const now = Date.now();
       if (now - lastTypingAt.current > 3500 && val.trim().length > 0) {
@@ -240,6 +360,15 @@ export function Composer({ thread }: ComposerProps) {
       onDrop={(e) => void handleDrop(e)}
       className="relative flex shrink-0 flex-col border-t border-border bg-sidebar px-4 py-1.5 dark:border-[rgba(255,255,255,0.1)]"
     >
+      {isMentionPopupOpen ? (
+        <MentionSuggestionsPopup
+          candidates={mentionCandidates}
+          activeIndex={activeMentionIndex}
+          mediaCache={mediaCache}
+          onHoverIndex={setMentionIndex}
+          onSelect={handleSelectMention}
+        />
+      ) : null}
       {composerStickerSuggestions.length > 0 && text.trim().length >= 2 ? (
         <div className="flex gap-1.5 overflow-x-auto pb-1">
           {composerStickerSuggestions.slice(0, 8).map((item) => (
@@ -492,12 +621,28 @@ export function Composer({ thread }: ComposerProps) {
 
       <div className="flex items-center gap-2 pt-0.5">
         <Textarea
+          ref={textareaRef}
           rows={1}
           value={text}
-          onChange={(e) => handleTextChange(e.target.value)}
+          onChange={(e) => handleTextChange(e.target.value, e.target.selectionStart)}
+          onClick={(e) => syncMentionTrigger(text, e.currentTarget.selectionStart)}
+          onKeyUp={(e) => {
+            if (
+              e.key === "ArrowLeft" ||
+              e.key === "ArrowRight" ||
+              e.key === "Home" ||
+              e.key === "End"
+            ) {
+              syncMentionTrigger(text, e.currentTarget.selectionStart);
+            }
+          }}
           onKeyDown={handleKeyDown}
           onPaste={(e) => void handlePaste(e)}
-          placeholder={`@, Nhập tin nhắn tới ${thread.name || thread.id}`}
+          placeholder={
+            thread.is_group
+              ? `@, Nhập tin nhắn tới ${thread.name || thread.id}`
+              : `Nhập tin nhắn tới ${thread.name || thread.id}`
+          }
           className="max-h-28 min-h-9.5 flex-1 resize-none border-0 bg-transparent px-2 py-1.5 text-base text-foreground shadow-none select-text placeholder:text-muted-foreground/60 focus-visible:ring-0 dark:bg-transparent"
         />
         <div className="flex shrink-0 items-center gap-1 pr-1">
