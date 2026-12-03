@@ -13,14 +13,6 @@ on:
       - ".github/assets/**"
   pull_request:
     branches: [main]
-    paths-ignore:
-      - "**/*.md"
-      - "docs/**"
-      - ".gitignore"
-      - "LICENSE"
-      - ".vscode/**"
-      - "assets/**"
-      - ".github/assets/**"
   workflow_dispatch:
   workflow_call:
 
@@ -37,9 +29,85 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  changes:
+    name: Detect Scope
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    outputs:
+      run_all: ${{ steps.scope.outputs.run_all }}
+      repo_checks: ${{ steps.scope.outputs.repo_checks }}
+      version_check: ${{ steps.scope.outputs.version_check }}
+      arch_check: ${{ steps.scope.outputs.arch_check }}
+      scripts_check: ${{ steps.scope.outputs.scripts_check }}
+      format_check: ${{ steps.scope.outputs.format_check }}
+      core_mcp: ${{ steps.scope.outputs.core_mcp }}
+      frontend: ${{ steps.scope.outputs.frontend }}
+      desktop_check: ${{ steps.scope.outputs.desktop_check }}
+      windows_check: ${{ steps.scope.outputs.windows_check }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Bun
+        uses: ./.github/actions/setup-bun
+        with:
+          cache: "false"
+
+      - name: Compute CI Scope
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "${EVENT_NAME}" = "pull_request" ] && [ -n "${BASE_SHA}" ]; then
+            git fetch --no-tags --depth=1 origin "${BASE_SHA}"
+            bun scripts/ci-scope.ts --base "${BASE_SHA}" --head HEAD >> "${GITHUB_OUTPUT}"
+          else
+            bun scripts/ci-scope.ts --all >> "${GITHUB_OUTPUT}"
+          fi
+
+  repo-checks:
+    name: Repo Guardrails & Scripts
+    needs: changes
+    if: needs.changes.outputs.repo_checks == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Bun
+        uses: ./.github/actions/setup-bun
+
+      - name: Install Dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Check Workspace Versions
+        if: needs.changes.outputs.version_check == 'true'
+        run: bun scripts/version.ts check
+
+      - name: Check Architecture Guardrails
+        if: needs.changes.outputs.arch_check == 'true'
+        run: bun run check:arch
+
+      - name: Lint Repository Scripts
+        if: needs.changes.outputs.scripts_check == 'true'
+        run: bun run lint:scripts
+
+      - name: Test Repository Scripts
+        if: needs.changes.outputs.scripts_check == 'true'
+        run: bun run test:scripts
+
+      - name: Check Formatting
+        if: needs.changes.outputs.format_check == 'true'
+        run: bun run format:check
+
   core-mcp:
     name: Rust Core & MCP
+    needs: changes
+    if: needs.changes.outputs.core_mcp == 'true'
     runs-on: ubuntu-22.04
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -69,7 +137,10 @@ jobs:
 
   frontend:
     name: Frontend Desktop UI
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-22.04
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -79,14 +150,6 @@ jobs:
 
       - name: Install Dependencies
         run: bun install --frozen-lockfile
-
-      - name: Check Root Scripts & Versions
-        run: |
-          bun scripts/version.ts check
-          bun run check:arch
-          bun run lint:scripts
-          bun run test:scripts
-          bun run format:check
 
       - name: Check & Build Frontend
         working-directory: apps/desktop
@@ -104,8 +167,15 @@ jobs:
 
   desktop-check:
     name: Desktop Tauri Check
-    needs: [frontend]
+    needs: [changes, frontend]
+    if: >-
+      always() &&
+      needs.changes.result == 'success' &&
+      needs.changes.outputs.desktop_check == 'true' &&
+      needs.frontend.result != 'failure' &&
+      needs.frontend.result != 'cancelled'
     runs-on: ubuntu-22.04
+    timeout-minutes: 25
     container:
       image: ghcr.io/${{ github.repository }}-ci:latest
       credentials:
@@ -116,10 +186,18 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download Frontend Artifact
+        if: needs.frontend.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: desktop-dist
           path: apps/desktop/dist
+
+      - name: Prepare Placeholder Frontend Dist
+        if: needs.frontend.result != 'success'
+        shell: bash
+        run: |
+          mkdir -p apps/desktop/dist
+          printf '<!doctype html><html><body></body></html>\n' > apps/desktop/dist/index.html
 
       - name: Setup Rust & GUI Dependencies
         uses: ./.github/actions/setup-rust
@@ -139,17 +217,32 @@ jobs:
 
   windows-check:
     name: Windows Desktop Check
-    needs: [frontend]
+    needs: [changes, frontend]
+    if: >-
+      always() &&
+      needs.changes.result == 'success' &&
+      needs.changes.outputs.windows_check == 'true' &&
+      needs.frontend.result != 'failure' &&
+      needs.frontend.result != 'cancelled'
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download Frontend Artifact
+        if: needs.frontend.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: desktop-dist
           path: apps/desktop/dist
+
+      - name: Prepare Placeholder Frontend Dist
+        if: needs.frontend.result != 'success'
+        shell: bash
+        run: |
+          mkdir -p apps/desktop/dist
+          printf '<!doctype html><html><body></body></html>\n' > apps/desktop/dist/index.html
 
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
@@ -160,6 +253,7 @@ jobs:
           gui-dependencies: "false"
 
       - name: Core Tests
+        if: needs.changes.outputs.core_mcp == 'true'
         run: cargo test -p alolite-core --locked
 
       - name: Desktop Release Check
@@ -169,3 +263,42 @@ jobs:
         if: always()
         shell: bash
         run: sccache --show-stats || true
+
+  quality-gate:
+    name: Quality Gate
+    needs: [changes, repo-checks, core-mcp, frontend, desktop-check, windows-check]
+    if: always()
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - name: Confirm Every Gate Passed
+        shell: bash
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          REPO_CHECKS: ${{ needs.repo-checks.result }}
+          CORE_MCP: ${{ needs.core-mcp.result }}
+          FRONTEND: ${{ needs.frontend.result }}
+          DESKTOP_CHECK: ${{ needs.desktop-check.result }}
+          WINDOWS_CHECK: ${{ needs.windows-check.result }}
+        run: |
+          failed=0
+          echo "changes: ${CHANGES}"
+          if [ "${CHANGES}" != "success" ]; then
+            echo "::error::changes did not succeed (${CHANGES})"
+            failed=1
+          fi
+          for entry in \
+            "repo-checks:${REPO_CHECKS}" \
+            "core-mcp:${CORE_MCP}" \
+            "frontend:${FRONTEND}" \
+            "desktop-check:${DESKTOP_CHECK}" \
+            "windows-check:${WINDOWS_CHECK}"; do
+            name="${entry%%:*}"
+            result="${entry#*:}"
+            echo "${name}: ${result}"
+            if [ "${result}" != "success" ] && [ "${result}" != "skipped" ]; then
+              echo "::error::${name} did not succeed (${result})"
+              failed=1
+            fi
+          done
+          exit "${failed}"
