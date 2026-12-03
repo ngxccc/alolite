@@ -1,7 +1,7 @@
 # Messaging, Social Graph, Reactions & Feed Boundaries
 
 Domain: `messaging-social`
-Last verified: 2026-12-02
+Last verified: 2026-12-03
 Status: Ground-Truth Verified
 Evidence tags: **[O]** Observed directly from official protocol behavior and live traffic, **[V]** Cross-verified against `alolite-core` messaging modules and integration tests.
 
@@ -53,6 +53,11 @@ Standard response envelope: `{"error_code": 0, "error_message": "...", "data": .
   - Group (`GET /api/board/pin/list`, `12001`, `group_board`): `{ "groupId": "<clean_gid>", "boardVersion": 0, "imei": "<imei>" }` (`g` prefix stripped) -> `{ "items": [...], "boardVersion": N, "pinLimit": M }` (also accepts `topics`).
   - 1:1 (`GET /api/friendboard/list`, `12065`, `friend_board`): `{ "conversationId": "<uid>", "version": 0 }` -> `{ "data": [...], "version": N }`.
   - Topic entry shape: `id`, `type`, `createTime` / `ts`, and `params` (JSON object or JSON string) containing `globalMsgId` / `msgId` / `cliMsgId`, `title` / `content` / `msg`, `senderName` / `dName`, `senderId` / `fromUid`, `ts` / `time`, `thumb`, `href`.
+- **Delete Conversation (`POST /api/message/deleteconver` `11778` `chat`, `POST /api/group/deleteconver` `11835` `group`)**:
+  - 1:1 Request: `{ "toid": "<uid>", "cliMsgId": "<fresh_req_cli_msg_id>", "conver": { "ownerId": "<sender_uid_or_self_uin>", "cliMsgId": "<last_msg_cli_id>", "globalMsgId": "<last_msg_server_id>" }, "onlyMe": 1, "imei": "<imei>" }`.
+  - Group Request: same shape with `"grid": "<clean_gid>"` (without `group_` prefix) instead of `"toid"`.
+  - E2EE variants: `POST /api/e2ee/pc/message/deleteconver` (`16010`, adds `"destType": 3`) and `POST /api/e2ee/pc/group/deleteConv` (`16110`).
+  - Client invariant: `cliMsgId` at the top level is a fresh monotonic client request ID, while `conver` anchors the last valid server message (`ownerId`, `cliMsgId`, `globalMsgId`). If no valid server message anchor exists, clients delete locally without calling `deleteconver`.
 
 ---
 
