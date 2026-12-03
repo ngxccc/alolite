@@ -302,16 +302,16 @@ impl Session {
     pub fn load_from_file(&mut self, path: impl AsRef<Path>) -> Result<()> {
         use base64::Engine;
         let text = std::fs::read_to_string(path.as_ref())?;
-        let saved: SavedSession = serde_json::from_str(&text)?;
+        let mut saved: SavedSession = serde_json::from_str(&text)?;
         self.reset_account_state()?;
 
         self.imei = if saved.imei.len() == 69 {
-            saved.imei
+            std::mem::take(&mut saved.imei)
         } else {
             official_imei()
         };
-        self.computer_name = saved.computer_name;
-        self.domains = saved.domains;
+        self.computer_name = std::mem::take(&mut saved.computer_name);
+        self.domains = std::mem::take(&mut saved.domains);
         if self.domains.chat.contains("-msg-chat.") && self.domains.lp_chat.is_empty() {
             self.domains.lp_chat = self.domains.chat.clone();
         }
@@ -328,27 +328,29 @@ impl Session {
         if self.domains.ws.is_empty() {
             self.domains.ws = default_ws();
         }
-        self.session_key = saved.session_key;
+        self.session_key = saved.session_key.take();
         self.expired_at = saved.expired_at;
         let sek = saved
             .zpw_sek
+            .take()
             .filter(|s| !s.is_empty())
             .or_else(|| saved.login.as_ref().map(|l| l.zpw_sek.clone()))
             .filter(|s| !s.is_empty());
 
-        if let Some(b64) = saved.secret_key_b64 {
-            if let Ok(raw) = base64::engine::general_purpose::STANDARD.decode(b64) {
+        if let Some(mut b64) = saved.secret_key_b64.take() {
+            if let Ok(raw) = base64::engine::general_purpose::STANDARD.decode(&b64) {
                 self.secret_key = Some(raw);
             }
+            b64.zeroize();
         }
 
-        for uid in saved.known_uids {
+        for uid in std::mem::take(&mut saved.known_uids) {
             self.record_known_uid(&uid);
         }
         if let Some(li) = &saved.login {
             self.record_known_uid(&li.uin);
         }
-        self.login = saved.login;
+        self.login = saved.login.take();
 
         if let Some(s) = sek {
             self.set_zpw_sek(s);
@@ -356,13 +358,17 @@ impl Session {
             self.login = None;
             anyhow::bail!("session.json thiếu mã xác thực zpw_sek");
         }
-        self.companion_ik = saved
-            .companion_ik
-            .and_then(|b64| base64::engine::general_purpose::STANDARD.decode(b64).ok());
-        self.companion_priv = saved
-            .companion_priv
-            .and_then(|b64| base64::engine::general_purpose::STANDARD.decode(b64).ok());
-        self.companion_master_id = saved.companion_master_id;
+        self.companion_ik = saved.companion_ik.take().and_then(|mut b64| {
+            let decoded = base64::engine::general_purpose::STANDARD.decode(&b64).ok();
+            b64.zeroize();
+            decoded
+        });
+        self.companion_priv = saved.companion_priv.take().and_then(|mut b64| {
+            let decoded = base64::engine::general_purpose::STANDARD.decode(&b64).ok();
+            b64.zeroize();
+            decoded
+        });
+        self.companion_master_id = saved.companion_master_id.take();
         self.companion_link_id = saved.companion_link_id;
 
         Ok(())
