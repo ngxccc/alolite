@@ -530,6 +530,7 @@ export type IncomingFriendRequest = {
 	avatar: string,
 	message: string,
 	created_at: number,
+	recomm_type?: number,
 };
 
 export type LinkMetadata = {

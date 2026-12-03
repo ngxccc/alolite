@@ -42,6 +42,8 @@ pub struct IncomingFriendRequest {
     pub avatar: String,
     pub message: String,
     pub created_at: i64,
+    #[serde(default)]
+    pub recomm_type: i64,
 }
 
 /// Ordered alias lookup over optional wire fields, mirroring [`crate::protocol::wire::pick_str`] semantics.
@@ -436,7 +438,8 @@ pub async fn reject_friend_request(s: &Session, fid: &str) -> Result<ActionAck> 
 
 fn parse_incoming_friend_request(v: &Value) -> Option<IncomingFriendRequest> {
     let info = v.get("dataInfo").unwrap_or(v);
-    if info.get("recommType").and_then(Value::as_i64) != Some(2) {
+    let recomm_type = info.get("recommType").and_then(Value::as_i64).unwrap_or(0);
+    if recomm_type != 1 && recomm_type != 2 {
         return None;
     }
     let user_id = crate::protocol::wire::pick_str(info, &["userId", "uid", "fromUid", "id"])?;
@@ -479,6 +482,7 @@ fn parse_incoming_friend_request(v: &Value) -> Option<IncomingFriendRequest> {
         avatar,
         message,
         created_at,
+        recomm_type,
     })
 }
 

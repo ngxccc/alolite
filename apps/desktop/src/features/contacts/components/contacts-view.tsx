@@ -410,21 +410,42 @@ interface FriendRequestsPanelProps {
 }
 
 function FriendRequestsPanel({ items, mediaCache }: FriendRequestsPanelProps) {
+  const incoming = items.filter((r) => r.recomm_type !== 1);
+  const recommendations = items.filter((r) => r.recomm_type === 1);
+
   return (
     <>
       <div className="mb-3 text-sm font-medium text-foreground">
-        Yêu cầu nhận được ({items.length})
+        Yêu cầu nhận được ({incoming.length})
       </div>
-      {items.length === 0 ? (
+      {incoming.length === 0 ? (
         <div className="rounded-lg bg-card px-4 py-8 text-center text-sm text-muted-foreground">
           Không có lời mời kết bạn nào
         </div>
       ) : (
         <div className="flex flex-col gap-3">
-          {items.map((r) => (
+          {incoming.map((r) => (
             <FriendRequestCard key={r.user_id} request={r} mediaCache={mediaCache} />
           ))}
         </div>
+      )}
+
+      {recommendations.length > 0 && (
+        <>
+          <div className="mt-6 mb-3 text-sm font-medium text-foreground">
+            Gợi ý kết bạn ({recommendations.length})
+          </div>
+          <div className="flex flex-col gap-3">
+            {recommendations.map((r) => (
+              <FriendRequestCard
+                key={r.user_id}
+                request={r}
+                mediaCache={mediaCache}
+                isRecommendation
+              />
+            ))}
+          </div>
+        </>
       )}
     </>
   );
@@ -433,6 +454,7 @@ function FriendRequestsPanel({ items, mediaCache }: FriendRequestsPanelProps) {
 interface FriendRequestCardProps {
   request: IncomingFriendRequest;
   mediaCache: Record<string, string | undefined>;
+  isRecommendation?: boolean;
 }
 
 function formatRequestTime(createdAt: number): string {
@@ -441,11 +463,14 @@ function formatRequestTime(createdAt: number): string {
   return new Date(ms).toLocaleDateString("vi-VN");
 }
 
-function FriendRequestCard({ request, mediaCache }: FriendRequestCardProps) {
+function FriendRequestCard({ request, mediaCache, isRecommendation }: FriendRequestCardProps) {
   const displayName = request.display_name || request.zalo_name || request.user_id;
   const timeLabel = formatRequestTime(request.created_at);
   const message =
-    request.message.trim() || `Xin chào, mình là ${displayName}. Kết bạn với mình nhé!`;
+    request.message.trim() ||
+    (isRecommendation
+      ? "Có thể bạn quen"
+      : `Xin chào, mình là ${displayName}. Kết bạn với mình nhé!`);
 
   return (
     <Card className="w-99.25 gap-0 p-3">
@@ -469,20 +494,32 @@ function FriendRequestCard({ request, mediaCache }: FriendRequestCardProps) {
       </div>
 
       <div className="flex gap-2">
-        <Button
-          variant="secondary"
-          className="h-8 flex-1"
-          onClick={() => void rejectFriend(request.user_id, displayName)}
-        >
-          Từ chối
-        </Button>
-        <Button
-          variant="default"
-          className="h-8 flex-1"
-          onClick={() => void acceptFriend(request.user_id, displayName)}
-        >
-          Đồng ý
-        </Button>
+        {isRecommendation ? (
+          <Button
+            variant="default"
+            className="h-8 flex-1"
+            onClick={() => void ipc.addFriend(request.user_id, displayName)}
+          >
+            Kết bạn
+          </Button>
+        ) : (
+          <>
+            <Button
+              variant="secondary"
+              className="h-8 flex-1"
+              onClick={() => void rejectFriend(request.user_id, displayName)}
+            >
+              Từ chối
+            </Button>
+            <Button
+              variant="default"
+              className="h-8 flex-1"
+              onClick={() => void acceptFriend(request.user_id, displayName)}
+            >
+              Đồng ý
+            </Button>
+          </>
+        )}
       </div>
     </Card>
   );
