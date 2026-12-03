@@ -154,12 +154,12 @@ Tier 3 PRs additionally require: an ADR link under `## Summary`, protocol captur
 ## 6. Code Style & Comment Taxonomy
 
 - **Language Policy**:
-  - **Source Code Comments**: English only (`///` contracts, `//` rationale).
+  - **Source Code Comments**: English only (`// SAFETY:`, minimal `///` invariants, `//` rationale).
   - **User-Facing UI Strings**: Vietnamese (UI labels, error toasts, desktop dialogs).
 - **Comment Taxonomy**:
-  - `///` Rustdoc Contracts: Mandatory for every `pub` function, struct, and module (`# Errors`, `# Panics`, `# Invariants`).
   - `// SAFETY:`: Mandatory above every `unsafe` block explaining sound reasoning.
-  - `// TODO(context-or-issue)`: Always associate TODO comments with an issue number or stable context token.
-  - **Banned**: Obvious code echoes (`// increment counter`), commented-out dead code, or banner decorations.
+  - `///` Contracts (opt-in, 1–3 lines, max 6): Only where types/names cannot express an invariant (`INV-N`), wire quirk, or panic rule on `pub` items; never on private items or with wire examples.
+  - `// TODO(context-or-issue):`: Tracked debt only (`#id` or scope token).
+  - **Banned**: Echoing comments, rustdoc dumps/fences, commented-out code, banners, bare `TODO`/`FIXME`/`HACK`/`XXX`, RE bundle hashes/offsets, and unreasoned lint suppressions.
 
 Detailed guidelines: [`docs/standards/code-comment-taxonomy.md`](docs/standards/code-comment-taxonomy.md).

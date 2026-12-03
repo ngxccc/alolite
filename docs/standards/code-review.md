@@ -24,12 +24,13 @@ Repo-specific overrides and structural invariants for `/code-review` (complement
 
 ## Rule to Enforcer map
 
-| Rule / invariant                                                                                      | Automated enforcer                                                             |
-| :---------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------- |
-| `StoreHandle` persistence boundary, `protocol/` ↔ `storage/` purity, Tauri command non-blocking reads | `bun run check:arch` (`scripts/check-architecture.ts`)                         |
-| UI cross-feature boundary, Bun workspace lockfile hygiene, strict IPC dispatch coverage               | `bun run check:arch` (`scripts/check-architecture.ts`)                         |
-| `.github` YAML syntax, `labeler.yml` glob safety, `RUNNER_OS` guards for `GITHUB_ENV` paths           | `bun run check:arch` (`github-yaml-hygiene`)                                   |
-| Cross-platform `package.json` lifecycle hooks (no POSIX `./*.sh`) and valid `AGENTS.md` doc links     | `bun run check:arch` (`cross-platform-package-scripts`, `agents-doc-pointers`) |
-| Clean-room `re-notes/` specs (IP boundary, canonical headers, zero secrets/PII, valid repo pointers)  | `bun run check:arch` (`re-notes-clean-room`)                                   |
-| Cross-OS LF line endings                                                                              | `.gitattributes` + Rust `ipc_types_sync` test                                  |
-| Script lint, unit tests, Rust/UI formatting & guardrails on commit                                    | `.githooks/pre-commit`                                                         |
+| Rule / invariant                                                                                        | Automated enforcer                                                                     |
+| :------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------- |
+| `StoreHandle` persistence boundary, `protocol/` ↔ `storage/` purity, Tauri command non-blocking reads   | `bun run check:arch` (`scripts/check-architecture.ts`)                                 |
+| UI cross-feature boundary, Bun workspace lockfile hygiene, strict IPC dispatch coverage                 | `bun run check:arch` (`scripts/check-architecture.ts`)                                 |
+| `.github` YAML syntax, `labeler.yml` glob safety, `RUNNER_OS` guards for `GITHUB_ENV` paths             | `bun run check:arch` (`github-yaml-hygiene`)                                           |
+| Cross-platform `package.json` lifecycle hooks (no POSIX `./*.sh`) and valid `AGENTS.md` doc links       | `bun run check:arch` (`cross-platform-package-scripts`, `agents-doc-pointers`)         |
+| Clean-room `re-notes/` specs (IP boundary, canonical headers, zero secrets/PII, valid repo pointers)    | `bun run check:arch` (`re-notes-clean-room`)                                           |
+| Comment & suppression hygiene (banners, bare TODOs, VN prose, RE leaks, rustdoc bloat, TS suppressions) | `bun run check:arch` (`comment-hygiene`), `[workspace.lints.clippy]`, `.oxlintrc.json` |
+| Cross-OS LF line endings                                                                                | `.gitattributes` + Rust `ipc_types_sync` test                                          |
+| Script lint, unit tests, Rust/UI formatting & guardrails on commit                                      | `.githooks/pre-commit`                                                                 |
