@@ -1,4 +1,35 @@
-import type { CoreErrorCode } from "@/shared/types/ipc.generated";
+import type { AuthFailureReason, CoreErrorCode } from "@/shared/types/ipc.generated";
+
+export const VI_AUTH_ERRORS: Record<AuthFailureReason, { title: string; detail: string }> = {
+  rejected: {
+    title: "Đã từ chối đăng nhập",
+    detail: "Bạn đã từ chối xác nhận trên điện thoại. Nhấn Thử lại để tạo mã QR mới.",
+  },
+  expired: {
+    title: "Mã QR đã hết hạn",
+    detail: "Mã QR đã hết hiệu lực. Nhấn Thử lại để tạo mã QR mới.",
+  },
+  invalid_credentials: {
+    title: "Sai thông tin đăng nhập",
+    detail: "Số điện thoại hoặc mật khẩu không đúng.",
+  },
+  captcha_required: {
+    title: "Cần xác thực Captcha",
+    detail: "Vui lòng nhập mã Captcha để tiếp tục.",
+  },
+  network: {
+    title: "Lỗi kết nối mạng",
+    detail: "Không thể kết nối tới máy chủ Zalo. Vui lòng kiểm tra mạng và thử lại.",
+  },
+  protocol: {
+    title: "Lỗi máy chủ",
+    detail: "Máy chủ trả về lỗi không mong muốn. Vui lòng thử lại sau.",
+  },
+  unknown: {
+    title: "Đăng nhập thất bại",
+    detail: "Đã xảy ra lỗi khi đăng nhập. Vui lòng thử lại.",
+  },
+};
 
 export type PhoneSyncStage =
   | "waiting_confirmation"

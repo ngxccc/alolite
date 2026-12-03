@@ -133,6 +133,7 @@ pub enum CoreEventDto {
     },
     QrExpired {
         message: String,
+        reason: crate::core::events::AuthFailureReason,
     },
     LoginSuccess {
         name: String,
@@ -141,6 +142,7 @@ pub enum CoreEventDto {
     },
     LoginFailed {
         message: String,
+        reason: crate::core::events::AuthFailureReason,
     },
     CaptchaRequired(CaptchaChallenge),
     ThreadsUpdated {
@@ -358,11 +360,17 @@ impl From<CoreEvent> for CoreEventDto {
                 qr_data_url: qr_image.to_png_data_url().unwrap_or_default(),
             },
             CoreEvent::QrScanned { name, avatar } => Self::QrScanned { name, avatar },
-            CoreEvent::QrExpired(message) => Self::QrExpired { message },
+            CoreEvent::QrExpired(message) => {
+                let reason = crate::core::events::AuthFailureReason::classify(&message);
+                Self::QrExpired { message, reason }
+            }
             CoreEvent::LoginSuccess { name, uin, avatar } => {
                 Self::LoginSuccess { name, uin, avatar }
             }
-            CoreEvent::LoginFailed(message) => Self::LoginFailed { message },
+            CoreEvent::LoginFailed(message) => {
+                let reason = crate::core::events::AuthFailureReason::classify(&message);
+                Self::LoginFailed { message, reason }
+            }
             CoreEvent::CaptchaRequired(challenge) => Self::CaptchaRequired(challenge),
             CoreEvent::ThreadsUpdated(threads) => Self::ThreadsUpdated { threads },
             CoreEvent::MessageSent {

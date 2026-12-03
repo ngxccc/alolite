@@ -11,6 +11,42 @@ use crate::protocol::social::{FriendshipStatus, IncomingFriendRequest, PhoneLook
 use crate::services::native_notifications::{AuthorizationStatus, NotificationError};
 use crate::services::updater::UpdateCheckResult;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthFailureReason {
+    Rejected,
+    Expired,
+    InvalidCredentials,
+    CaptchaRequired,
+    Network,
+    Protocol,
+    Unknown,
+}
+
+impl AuthFailureReason {
+    pub fn classify(msg: &str) -> Self {
+        let lower = msg.to_ascii_lowercase();
+        if lower.contains("từ chối") || lower.contains("18010") || lower.contains("-13") {
+            Self::Rejected
+        } else if lower.contains("hết hạn") || lower.contains("expired") {
+            Self::Expired
+        } else if lower.contains("captcha") {
+            Self::CaptchaRequired
+        } else if lower.contains("mật khẩu") || lower.contains("password") {
+            Self::InvalidCredentials
+        } else if lower.contains("network")
+            || lower.contains("timeout")
+            || lower.contains("kết nối")
+        {
+            Self::Network
+        } else if lower.contains("server error") || lower.contains("http ") {
+            Self::Protocol
+        } else {
+            Self::Unknown
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct CoreImageData {
     pub width: u32,

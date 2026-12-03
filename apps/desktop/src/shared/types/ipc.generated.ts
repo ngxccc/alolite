@@ -80,6 +80,8 @@ export type AudioDeviceList = {
 	outputs: AudioDeviceInfo[],
 };
 
+export type AuthFailureReason = "rejected" | "expired" | "invalid_credentials" | "captcha_required" | "network" | "protocol" | "unknown";
+
 export type AutoReplyRule = {
 	id: string,
 	keyword: string,
@@ -342,12 +344,14 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	avatar: string | null,
 } } | { type: "QrExpired"; payload: {
 	message: string,
+	reason: AuthFailureReason,
 } } | { type: "LoginSuccess"; payload: {
 	name: string,
 	uin: string,
 	avatar: string | null,
 } } | { type: "LoginFailed"; payload: {
 	message: string,
+	reason: AuthFailureReason,
 } } | { type: "CaptchaRequired"; payload: CaptchaChallenge } | { type: "ThreadsUpdated"; payload: {
 	threads: Thread[],
 } } | { type: "MessageSent"; payload: {
