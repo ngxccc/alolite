@@ -510,12 +510,16 @@ pub fn apply_login_config(s: &mut Session, typed: &LoginConfigWireData) {
         let raw = crate::crypto::parse_secret_key(&new_enk);
         s.secret_key = Some(raw);
     }
-    if s.verbose {
-        eprintln!(
-            "[login] config: dkey={} ký tự, zpw_enk={} ký tự, zpw_sek={} ký tự",
-            new_dkey.len(),
-            new_enk.len(),
-            new_sek.len()
+    if crate::logger::log_enabled("auth", crate::logger::LogLevel::Debug) {
+        crate::logger::log_tag(
+            "auth",
+            crate::logger::LogLevel::Debug,
+            &format!(
+                "config: dkey={} ký tự, zpw_enk={} ký tự, zpw_sek={} ký tự",
+                new_dkey.len(),
+                new_enk.len(),
+                new_sek.len()
+            ),
         );
     }
     if !new_sek.is_empty() {

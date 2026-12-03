@@ -63,12 +63,13 @@ const UA: &str = crate::protocol::session::ZALO_UA;
 const PING_SECS: u64 = 15;
 
 fn trace_on() -> bool {
-    std::env::var("ZCALL_WS_TRACE").ok().as_deref() == Some("1")
+    crate::logger::log_enabled("ws", crate::logger::LogLevel::Trace)
+        || std::env::var("ZCALL_WS_TRACE").ok().as_deref() == Some("1")
 }
 
 fn trace(msg: impl std::fmt::Display) {
     if trace_on() {
-        eprintln!("[ws] {msg}");
+        crate::logger::emit_tag("ws", crate::logger::LogLevel::Trace, &msg.to_string());
     }
 }
 

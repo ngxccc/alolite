@@ -32,7 +32,11 @@ impl Session {
     pub(crate) fn dump_exchange(&self, method: &str, url: &str, status: u16, body: &str) {
         let dir = self.paths.dump_dir();
         if let Err(e) = std::fs::create_dir_all(&dir) {
-            eprintln!("! dump dir: {e}");
+            crate::logger::log_tag(
+                "http",
+                crate::logger::LogLevel::Warn,
+                &format!("dump dir: {e}"),
+            );
             return;
         }
         let n = std::fs::read_dir(&dir).map(|d| d.count()).unwrap_or(0) + 1;
@@ -56,9 +60,17 @@ impl Session {
         });
         let text = serde_json::to_string_pretty(&doc).unwrap_or_default();
         if let Err(e) = std::fs::write(&path, text) {
-            eprintln!("! dump write: {e}");
+            crate::logger::log_tag(
+                "http",
+                crate::logger::LogLevel::Warn,
+                &format!("dump write: {e}"),
+            );
         } else {
-            eprintln!("  dumped → {}", path.display());
+            crate::logger::log_tag(
+                "http",
+                crate::logger::LogLevel::Debug,
+                &format!("dumped → {}", path.display()),
+            );
         }
     }
 
@@ -156,18 +168,26 @@ impl Session {
                 "data": {}
             }));
         }
-        if self.verbose {
-            eprintln!(
-                "→ {} {}",
-                m,
-                if self.dump_raw {
-                    url.to_string()
-                } else {
-                    redact_url(url)
-                }
+        if crate::logger::log_enabled("http", crate::logger::LogLevel::Debug) {
+            crate::logger::log_tag(
+                "http",
+                crate::logger::LogLevel::Debug,
+                &format!(
+                    "→ {} {}",
+                    m,
+                    if self.dump_raw {
+                        url.to_string()
+                    } else {
+                        redact_url(url)
+                    }
+                ),
             );
             if let Some(b) = &body {
-                eprintln!("  body: {}", truncate(b, 400));
+                crate::logger::log_tag(
+                    "http",
+                    crate::logger::LogLevel::Debug,
+                    &format!("body: {}", truncate(b, 400)),
+                );
             }
             // Cookie *names* only: values are credentials and never belong in a log.
             if let Ok(parsed) = reqwest::Url::parse(url) {
@@ -178,7 +198,11 @@ impl Session {
                         .split(';')
                         .filter_map(|pair| pair.split_once('=').map(|(name, _)| name.trim()))
                         .collect();
-                    eprintln!("  cookies: {}", names.join(", "));
+                    crate::logger::log_tag(
+                        "http",
+                        crate::logger::LogLevel::Debug,
+                        &format!("cookies: {}", names.join(", ")),
+                    );
                 }
             }
         }
@@ -230,8 +254,12 @@ impl Session {
             self.stash_server_zpw_sek(sek);
         }
         let text = resp.text().await?;
-        if self.verbose {
-            eprintln!("← {status} {}", truncate(&text, 400));
+        if crate::logger::log_enabled("http", crate::logger::LogLevel::Debug) {
+            crate::logger::log_tag(
+                "http",
+                crate::logger::LogLevel::Debug,
+                &format!("← {status} {}", truncate(&text, 400)),
+            );
         }
         if self.dump {
             self.dump_exchange(&method, url, status.as_u16(), &text);

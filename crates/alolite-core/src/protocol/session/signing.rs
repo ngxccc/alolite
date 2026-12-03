@@ -42,25 +42,28 @@ impl Session {
         match crate::crypto::decode_aes(key, b64) {
             Ok(pt) => match serde_json::from_str::<Value>(&pt) {
                 Ok(inner) => {
-                    if self.verbose {
-                        eprintln!("  data decrypted ({} bytes)", pt.len());
-                    }
+                    crate::logger::log_tag(
+                        "crypto",
+                        crate::logger::LogLevel::Debug,
+                        &format!("data decrypted ({} bytes)", pt.len()),
+                    );
                     inner
                 }
                 Err(e) => {
-                    if self.verbose {
-                        eprintln!(
-                            "  data decrypted but not JSON: {e} / {}",
-                            truncate(&pt, 200)
-                        );
-                    }
+                    crate::logger::log_tag(
+                        "crypto",
+                        crate::logger::LogLevel::Warn,
+                        &format!("data decrypted but not JSON: {e} / {}", truncate(&pt, 200)),
+                    );
                     v
                 }
             },
             Err(e) => {
-                if self.verbose {
-                    eprintln!("  data decrypt failed: {e}");
-                }
+                crate::logger::log_tag(
+                    "crypto",
+                    crate::logger::LogLevel::Warn,
+                    &format!("data decrypt failed: {e}"),
+                );
                 v
             }
         }

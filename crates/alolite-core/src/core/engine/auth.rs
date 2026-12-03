@@ -77,7 +77,11 @@ impl CoreEngine {
                     s.load_or_init_device_identity(paths.device_file());
                     if let Err(e) = s.load_from_file(paths.session_file()) {
                         if paths.session_file().exists() {
-                            eprintln!("! nạp session.json thất bại: {e}");
+                            crate::logger::log_tag(
+                                "auth",
+                                crate::logger::LogLevel::Warn,
+                                &format!("nạp session.json thất bại: {e}"),
+                            );
                         }
                     }
                     s
@@ -339,12 +343,16 @@ impl CoreEngine {
             ));
             return;
         }
-        if s.verbose {
-            eprintln!(
-                "[login] zpw_sek={} ký tự, secret_key={} byte, uin={}",
-                s.zpw_sek.as_ref().map_or(0, |v| v.len()),
-                s.secret_key.as_ref().map_or(0, |v| v.len()),
-                s.login.as_ref().map_or("", |l| l.uin.as_str())
+        if crate::logger::log_enabled("auth", crate::logger::LogLevel::Debug) {
+            crate::logger::log_tag(
+                "auth",
+                crate::logger::LogLevel::Debug,
+                &format!(
+                    "zpw_sek={} ký tự, secret_key={} byte, uin={}",
+                    s.zpw_sek.as_ref().map_or(0, |v| v.len()),
+                    s.secret_key.as_ref().map_or(0, |v| v.len()),
+                    s.login.as_ref().map_or("", |l| l.uin.as_str())
+                ),
             );
         }
         // Verify before touching the API. A token the edge refuses would otherwise fire the

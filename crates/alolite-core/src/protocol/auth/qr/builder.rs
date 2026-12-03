@@ -148,11 +148,11 @@ pub async fn request_qr(s: &Session, language: &str) -> Result<QrLogin> {
     match request_qr_trusted(s, language).await {
         Ok(q) => Ok(q),
         Err(e) => {
-            if s.verbose {
-                eprintln!(
-                    "[QR] Liên kết thiết bị tin cậy thất bại ({e}), chuyển sang QR trực tiếp"
-                );
-            }
+            crate::logger::log_tag(
+                "auth",
+                crate::logger::LogLevel::Debug,
+                &format!("Liên kết thiết bị tin cậy thất bại ({e}), chuyển sang QR trực tiếp"),
+            );
             request_qr_plain(s, language).await
         }
     }

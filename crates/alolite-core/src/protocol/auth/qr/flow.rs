@@ -6,6 +6,11 @@ use super::polling::{confirm, wait_for_scan};
 use super::render::{render_terminal, save_png};
 use crate::session::Session;
 
+#[allow(clippy::print_stdout, reason = "interactive terminal QR art output")]
+fn print_terminal_qr(art: &str) {
+    println!("{art}");
+}
+
 pub async fn login_via_qr(
     s: &mut Session,
     language: &str,
@@ -13,46 +18,84 @@ pub async fn login_via_qr(
     let mut q = request_qr(s, language).await?;
 
     match render_terminal(&q) {
-        Ok(art) => println!("{art}"),
+        Ok(art) => print_terminal_qr(&art),
         Err(e) => {
-            eprintln!("! không vẽ được QR trong terminal: {e}");
+            crate::logger::log_tag(
+                "auth",
+                crate::logger::LogLevel::Warn,
+                &format!("không vẽ được QR trong terminal: {e}"),
+            );
             let path = s.paths.qr_image_file();
             save_png(&q, &path)?;
-            println!("  ảnh QR đã lưu: {}", path.display());
+            crate::logger::log_tag(
+                "auth",
+                crate::logger::LogLevel::Info,
+                &format!("ảnh QR đã lưu: {}", path.display()),
+            );
         }
     }
     if q.companion_state.is_some() {
-        println!(
-            "Quét mã QR bằng Zalo trên điện thoại (Yêu cầu xác thực sinh trắc học FaceID/Vân tay)…"
+        crate::logger::log_tag(
+            "auth",
+            crate::logger::LogLevel::Info,
+            "Quét mã QR bằng Zalo trên điện thoại (Yêu cầu xác thực sinh trắc học FaceID/Vân tay)…",
         );
     } else {
-        println!("Quét mã bằng Zalo trên điện thoại…");
+        crate::logger::log_tag(
+            "auth",
+            crate::logger::LogLevel::Info,
+            "Quét mã bằng Zalo trên điện thoại…",
+        );
     }
 
     let scanned = wait_for_scan(s, &mut q).await?;
     if !scanned.display_name.is_empty() {
-        println!("✓ Đã quét: {}", scanned.display_name);
+        crate::logger::log_tag(
+            "auth",
+            crate::logger::LogLevel::Info,
+            &format!("Đã quét: {}", scanned.display_name),
+        );
     }
 
     let confirmed = confirm(s, &q).await?;
     confirmed.apply_to_session(s, &q);
     if let Some(cs) = &q.companion_state {
         if let Some(proof) = &cs.proof {
-            println!(
-                "✓ Đã xác thực sinh trắc học & hoàn tất liên kết thiết bị tin cậy! (Master UID: {}, Link ID: {})",
-                proof.master_id, proof.link_id
+            crate::logger::log_tag(
+                "auth",
+                crate::logger::LogLevel::Info,
+                &format!(
+                    "Đã xác thực sinh trắc học & hoàn tất liên kết thiết bị tin cậy! (Master UID: {}, Link ID: {})",
+                    proof.master_id, proof.link_id
+                ),
             );
         }
     }
-    println!("✓ Đăng nhập thành công trên điện thoại! Đang đồng bộ khoá phiên…");
+    crate::logger::log_tag(
+        "auth",
+        crate::logger::LogLevel::Info,
+        "Đăng nhập thành công trên điện thoại! Đang đồng bộ khoá phiên…",
+    );
     login::fetch_and_apply_login_info(s).await?;
-    println!("✓ Đã nạp khoá phiên zpw_enk và cập nhật endpoints!");
+    crate::logger::log_tag(
+        "auth",
+        crate::logger::LogLevel::Info,
+        "Đã nạp khoá phiên zpw_enk và cập nhật endpoints!",
+    );
     if let Err(e) = s.save_to_file(s.paths.session_file()) {
-        eprintln!("! Lỗi lưu session.json: {e}");
+        crate::logger::log_tag(
+            "auth",
+            crate::logger::LogLevel::Warn,
+            &format!("Lỗi lưu session.json: {e}"),
+        );
     } else {
-        println!(
-            "✓ Đã lưu phiên vào {} (tự động khôi phục cho các lần chạy sau)",
-            s.paths.session_file().display()
+        crate::logger::log_tag(
+            "auth",
+            crate::logger::LogLevel::Info,
+            &format!(
+                "Đã lưu phiên vào {} (tự động khôi phục cho các lần chạy sau)",
+                s.paths.session_file().display()
+            ),
         );
     }
 

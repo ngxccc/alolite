@@ -77,13 +77,21 @@ where
             }
             match request_phone_sync_with_temp_key(s, &pub_key, &temp_key).await {
                 Ok(ack) => {
-                    eprintln!(
-                        "[sync] pull_mobile_msg response: temp_key_present={}, error_code={:?}",
-                        !temp_key.is_empty(),
-                        ack.error_code
+                    crate::logger::log_tag(
+                        "sync",
+                        crate::logger::LogLevel::Debug,
+                        &format!(
+                            "pull_mobile_msg response: temp_key_present={}, error_code={:?}",
+                            !temp_key.is_empty(),
+                            ack.error_code
+                        ),
                     );
                     if let Err(e) = validate_phone_sync_ack(&ack) {
-                        eprintln!("[sync] pull_mobile_msg failed: {e}");
+                        crate::logger::log_tag(
+                            "sync",
+                            crate::logger::LogLevel::Warn,
+                            &format!("pull_mobile_msg failed: {e}"),
+                        );
                         on_progress(
                             1.0,
                             "Không thể gửi yêu cầu đồng bộ tới điện thoại. Vui lòng thử lại hoặc kiểm tra phiên đăng nhập.".to_string(),
@@ -92,7 +100,11 @@ where
                     }
                 }
                 Err(e) => {
-                    eprintln!("[sync] pull_mobile_msg failed: {e}");
+                    crate::logger::log_tag(
+                        "sync",
+                        crate::logger::LogLevel::Warn,
+                        &format!("pull_mobile_msg failed: {e}"),
+                    );
                     on_progress(
                         1.0,
                         "Không thể gửi yêu cầu đồng bộ tới điện thoại. Vui lòng thử lại hoặc kiểm tra phiên đăng nhập.".to_string(),
@@ -130,8 +142,10 @@ where
                         &temp_key,
                         retried_empty_temp_key,
                     ) {
-                        eprintln!(
-                            "[sync] stale temp_key rejected by phone, retrying pull_mobile_msg with empty temp_key"
+                        crate::logger::log_tag(
+                            "sync",
+                            crate::logger::LogLevel::Warn,
+                            "stale temp_key rejected by phone, retrying pull_mobile_msg with empty temp_key",
                         );
                         retried_empty_temp_key = true;
                         temp_key.clear();

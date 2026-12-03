@@ -280,8 +280,12 @@ impl CoreEngine {
                             engine.sync_phone_messages(threads, true).await;
                         });
                     }
-                } else if crate::logger::is_dev_mode() {
-                    eprintln!("[sync] ignored transfer_after_login for different device imei");
+                } else {
+                    crate::logger::log_tag(
+                        "sync",
+                        crate::logger::LogLevel::Debug,
+                        "ignored transfer_after_login for different device imei",
+                    );
                 }
             }
             MobileSyncControlEvent::TransferError {

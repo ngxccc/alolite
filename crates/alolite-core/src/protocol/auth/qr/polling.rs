@@ -200,9 +200,11 @@ where
                     if let Some(data) = v.get("data").filter(|d| !d.is_null()) {
                         if let Some(cs) = &mut q.companion_state {
                             if let Err(e) = process_companion_link_data(cs, data) {
-                                if s.verbose {
-                                    eprintln!("[QR] Lỗi xử lý chứng thực liên kết companion: {e}");
-                                }
+                                crate::logger::log_tag(
+                                    "auth",
+                                    crate::logger::LogLevel::Warn,
+                                    &format!("Lỗi xử lý chứng thực liên kết companion: {e}"),
+                                );
                             }
                         }
                         let scanned = QrScannedUserWireData::from_value(data);
@@ -330,11 +332,17 @@ pub async fn confirm(s: &Session, q: &QrLogin) -> Result<QrConfirmResult> {
     }
     let deadline = std::time::Instant::now() + Duration::from_secs(q.qr_timeout.max(60));
     if q.companion_state.is_some() {
-        println!(
-            "Đã quét mã QR! Vui lòng xác thực sinh trắc học (FaceID/Vân tay) trên điện thoại…"
+        crate::logger::log_tag(
+            "auth",
+            crate::logger::LogLevel::Info,
+            "Đã quét mã QR! Vui lòng xác thực sinh trắc học (FaceID/Vân tay) trên điện thoại…",
         );
     } else {
-        println!("Đã quét mã QR! Vui lòng bấm 'Đăng nhập' trên điện thoại…");
+        crate::logger::log_tag(
+            "auth",
+            crate::logger::LogLevel::Info,
+            "Đã quét mã QR! Vui lòng bấm 'Đăng nhập' trên điện thoại…",
+        );
     }
     loop {
         if std::time::Instant::now() >= deadline {
@@ -384,13 +392,25 @@ pub(crate) async fn get_raw(s: &Session, url: &str) -> Result<(u16, String, Opti
     }
 
     let text = resp.text().await?;
-    if s.verbose {
-        eprintln!("→ GET {}", crate::session::redact_url(url));
-        eprintln!("← {status} {}", crate::session::truncate(&text, 200));
+    if crate::logger::log_enabled("http", crate::logger::LogLevel::Debug) {
+        crate::logger::log_tag(
+            "http",
+            crate::logger::LogLevel::Debug,
+            &format!("→ GET {}", crate::session::redact_url(url)),
+        );
+        crate::logger::log_tag(
+            "http",
+            crate::logger::LogLevel::Debug,
+            &format!("← {status} {}", crate::session::truncate(&text, 200)),
+        );
         if let Some(ref k) = sek {
-            eprintln!(
-                "  Captured zpw_sek cookie: {}",
-                crate::session::redact_secret(k)
+            crate::logger::log_tag(
+                "http",
+                crate::logger::LogLevel::Debug,
+                &format!(
+                    "Captured zpw_sek cookie: {}",
+                    crate::session::redact_secret(k)
+                ),
             );
         }
     }
