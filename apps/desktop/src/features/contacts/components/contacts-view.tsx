@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
 import { Search, UserPlus, Users, UserCheck, ArrowUpDown } from "lucide-react";
-import { acceptFriend, rejectFriend } from "@/shared/commands";
+import {
+  acceptFriend,
+  addFriend,
+  dismissRecommendation,
+  getFriendRequests,
+  rejectFriend,
+  undoFriend,
+} from "@/shared/commands/contacts";
 import { Button } from "@/shared/ui/button";
 import { Card } from "@/shared/ui/card";
 import { Input } from "@/shared/ui/input";
@@ -11,7 +18,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { cn } from "cn";
 import { foldVnSearch, matchesVnQuery } from "@/shared/utils/text";
-import { ipc } from "@/shared/api/ipc";
 import type { IncomingFriendRequest, Thread } from "@/shared/types/ipc.generated";
 import {
   useChatStore,
@@ -60,7 +66,7 @@ export function ContactsView() {
 
   useEffect(() => {
     if (sub === "friend_requests") {
-      void ipc.getFriendRequests();
+      void getFriendRequests();
     }
   }, [sub]);
   const setContactsSubTab = useContactsStore((s) => s.setContactsSubTab);
@@ -530,14 +536,14 @@ function FriendRequestCard({ request, mediaCache, kind }: FriendRequestCardProps
             <Button
               variant="secondary"
               className="h-8 flex-1"
-              onClick={() => void ipc.dismissRecommendation(request.user_id)}
+              onClick={() => void dismissRecommendation(request.user_id)}
             >
               Bỏ qua
             </Button>
             <Button
               variant="default"
               className="h-8 flex-1"
-              onClick={() => void ipc.addFriend(request.user_id, displayName)}
+              onClick={() => void addFriend(request.user_id, displayName)}
             >
               Kết bạn
             </Button>
@@ -546,7 +552,7 @@ function FriendRequestCard({ request, mediaCache, kind }: FriendRequestCardProps
           <Button
             variant="secondary"
             className="h-8 flex-1"
-            onClick={() => void ipc.undoFriend(request.user_id, displayName)}
+            onClick={() => void undoFriend(request.user_id, displayName)}
           >
             Thu hồi
           </Button>

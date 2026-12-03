@@ -18,6 +18,14 @@ export function acceptFriend(userId: string, userName: string): Promise<void> {
   return getIpcClient().acceptFriend(userId, userName);
 }
 
+export function getFriendRequests(): Promise<void> {
+  return getIpcClient().getFriendRequests();
+}
+
+export function dismissRecommendation(userId: string): Promise<void> {
+  return getIpcClient().dismissRecommendation(userId);
+}
+
 export function rejectFriend(userId: string, userName: string): Promise<void> {
   return getIpcClient().rejectFriend(userId, userName);
 }
