@@ -198,6 +198,10 @@ describe("MessageText renderer", () => {
     expect(incomingAll).not.toBe(outgoingAll);
     expect(incomingUser).toContain("dark:");
     expect(incomingAll).toContain("dark:");
+    expect(incomingUser).not.toContain("bg-");
+    expect(outgoingUser).not.toContain("bg-");
+    expect(incomingAll).not.toContain("bg-");
+    expect(outgoingAll).not.toContain("bg-");
 
     const html = renderToStaticMarkup(
       <MessageText

@@ -3,15 +3,12 @@ import type { ChatMessage } from "@/shared/types/ipc.generated";
 import { parseMessageMentions } from "@/features/chat/utils/mentions";
 
 export function getMentionClassName(isOutgoing: boolean, isAll: boolean): string {
+  const weight = isAll ? "font-semibold" : "font-medium";
   if (isOutgoing) {
-    return isAll
-      ? "rounded-sm bg-amber-400/20 px-1 font-semibold text-amber-200"
-      : "rounded-sm bg-white/15 px-1 font-semibold text-sky-300";
+    return `${weight} text-blue-400`;
   }
 
-  return isAll
-    ? "rounded-sm bg-amber-500/15 px-1 font-semibold text-amber-700 dark:bg-amber-400/20 dark:text-amber-300"
-    : "rounded-sm bg-sky-500/15 px-1 font-semibold text-sky-700 dark:bg-sky-400/20 dark:text-sky-300";
+  return `${weight} text-blue-600 dark:text-blue-400`;
 }
 
 interface MessageTextProps {
