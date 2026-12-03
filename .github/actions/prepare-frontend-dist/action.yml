@@ -1,0 +1,35 @@
+name: "Prepare Frontend Dist"
+description: "Downloads built desktop-dist artifact or creates a minimal placeholder for Tauri compilation"
+
+inputs:
+  from-artifact:
+    description: "Set to 'true' to download the desktop-dist artifact from the frontend job"
+    required: false
+    default: "false"
+  artifact-name:
+    description: "Artifact name to download when from-artifact is 'true'"
+    required: false
+    default: "desktop-dist"
+  path:
+    description: "Target directory for frontend dist files"
+    required: false
+    default: "apps/desktop/dist"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Download Frontend Artifact
+      if: inputs.from-artifact == 'true'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ inputs.path }}
+
+    - name: Create Placeholder Frontend Dist
+      if: inputs.from-artifact != 'true'
+      shell: bash
+      env:
+        DIST_PATH: ${{ inputs.path }}
+      run: |
+        mkdir -p "${DIST_PATH}"
+        printf '<!doctype html><html><body></body></html>\n' > "${DIST_PATH}/index.html"

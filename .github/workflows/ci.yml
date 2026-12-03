@@ -185,19 +185,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Download Frontend Artifact
-        if: needs.frontend.result == 'success'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - name: Prepare Frontend Dist
+        uses: ./.github/actions/prepare-frontend-dist
         with:
-          name: desktop-dist
-          path: apps/desktop/dist
-
-      - name: Prepare Placeholder Frontend Dist
-        if: needs.frontend.result != 'success'
-        shell: bash
-        run: |
-          mkdir -p apps/desktop/dist
-          printf '<!doctype html><html><body></body></html>\n' > apps/desktop/dist/index.html
+          from-artifact: ${{ needs.frontend.result == 'success' }}
 
       - name: Setup Rust & GUI Dependencies
         uses: ./.github/actions/setup-rust
@@ -230,19 +221,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Download Frontend Artifact
-        if: needs.frontend.result == 'success'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - name: Prepare Frontend Dist
+        uses: ./.github/actions/prepare-frontend-dist
         with:
-          name: desktop-dist
-          path: apps/desktop/dist
-
-      - name: Prepare Placeholder Frontend Dist
-        if: needs.frontend.result != 'success'
-        shell: bash
-        run: |
-          mkdir -p apps/desktop/dist
-          printf '<!doctype html><html><body></body></html>\n' > apps/desktop/dist/index.html
+          from-artifact: ${{ needs.frontend.result == 'success' }}
 
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
