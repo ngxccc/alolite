@@ -1,15 +1,32 @@
 import { ArrowDown } from "lucide-react";
 import { Button } from "@/shared/ui/button";
+import { isNearBottom } from "@/features/chat/utils/scroll";
 import { cn } from "cn";
 import { forwardRef, useCallback, useEffect, useRef, useState } from "react";
 
 export interface ChatMessageListProps extends React.HTMLAttributes<HTMLDivElement> {
   smooth?: boolean;
   showScrollToBottom?: boolean;
+  stickToBottomSignal?: number;
+  newMessagesCount?: number;
+  onScrollToBottom?: () => void;
 }
 
 export const ChatMessageList = forwardRef<HTMLDivElement, ChatMessageListProps>(
-  ({ className, children, smooth = false, showScrollToBottom = true, ...props }, ref) => {
+  (
+    {
+      className,
+      children,
+      smooth = false,
+      showScrollToBottom = true,
+      stickToBottomSignal = 0,
+      newMessagesCount = 0,
+      onScrollToBottom,
+      onScroll,
+      ...props
+    },
+    ref,
+  ) => {
     const scrollElRef = useRef<HTMLDivElement | null>(null);
     const contentRef = useRef<HTMLDivElement | null>(null);
     const isAtBottomRef = useRef(true);
@@ -28,12 +45,22 @@ export const ChatMessageList = forwardRef<HTMLDivElement, ChatMessageListProps>(
     );
 
     const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
-      props.onScroll?.(e);
+      onScroll?.(e);
       const target = e.currentTarget;
-      const atBottom = target.scrollHeight - target.scrollTop - target.clientHeight < 48;
+      const atBottom = isNearBottom(target.scrollHeight, target.scrollTop, target.clientHeight);
       isAtBottomRef.current = atBottom;
       setIsAtBottom(atBottom);
     };
+
+    useEffect(() => {
+      if (stickToBottomSignal <= 0) return;
+      isAtBottomRef.current = true;
+      setIsAtBottom(true);
+      const scroller = scrollElRef.current;
+      if (scroller) {
+        scroller.scrollTop = scroller.scrollHeight;
+      }
+    }, [stickToBottomSignal]);
 
     useEffect(() => {
       const content = contentRef.current;
@@ -54,6 +81,7 @@ export const ChatMessageList = forwardRef<HTMLDivElement, ChatMessageListProps>(
       if (container) {
         isAtBottomRef.current = true;
         setIsAtBottom(true);
+        onScrollToBottom?.();
         container.scrollTo({
           top: container.scrollHeight,
           behavior: smooth ? "smooth" : "auto",
@@ -80,15 +108,27 @@ export const ChatMessageList = forwardRef<HTMLDivElement, ChatMessageListProps>(
         {showScrollToBottom ? (
           <Button
             onClick={scrollToBottom}
-            size="icon"
-            variant="outline"
+            size={newMessagesCount > 0 ? "sm" : "icon"}
+            variant={newMessagesCount > 0 ? "default" : "outline"}
             className={cn(
-              "absolute right-6 bottom-3 z-30 h-8 w-8 rounded-full border-border bg-popover/90 text-foreground shadow-md backdrop-blur-xs transition-all duration-150 hover:bg-popover",
+              "absolute right-6 bottom-3 z-30 rounded-full shadow-md transition-all duration-150",
+              newMessagesCount > 0
+                ? "h-8 gap-1.5 px-3 text-xs font-medium"
+                : "h-8 w-8 border-border bg-popover/90 text-foreground backdrop-blur-xs hover:bg-popover",
               isAtBottom ? "pointer-events-none translate-y-1 opacity-0" : "opacity-100",
             )}
-            aria-label="Cuộn xuống cuối"
+            aria-label={
+              newMessagesCount > 0
+                ? `Cuộn xuống ${newMessagesCount} tin nhắn mới`
+                : "Cuộn xuống cuối"
+            }
           >
-            <ArrowDown className="h-4 w-4" />
+            <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+            {newMessagesCount > 0 ? (
+              <span className="tabular-nums">
+                {newMessagesCount === 1 ? "Tin nhắn mới" : `${newMessagesCount} tin nhắn mới`}
+              </span>
+            ) : null}
           </Button>
         ) : null}
       </div>

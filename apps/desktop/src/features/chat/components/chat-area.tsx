@@ -64,9 +64,17 @@ export function ChatArea() {
     }
   }, [thread, friendStatusByUid]);
 
-  const { scrollRef, msgRefs, jumpToQuoted } = useChatScroll({
+  const {
+    scrollRef,
+    msgRefs,
+    jumpToQuoted,
+    handleScroll,
+    stickToBottomSignal,
+    newMessagesBelowCount,
+    clearNewMessagesBelow,
+  } = useChatScroll({
     thread,
-    visibleMessagesCount: visibleMessages.length,
+    visibleMessages,
     quoteHighlightId,
   });
 
@@ -100,7 +108,13 @@ export function ChatArea() {
         onToggleInfoDrawer={toggleInfoDrawer}
       />
 
-      <ChatMessageList ref={scrollRef}>
+      <ChatMessageList
+        ref={scrollRef}
+        onScroll={handleScroll}
+        stickToBottomSignal={stickToBottomSignal}
+        newMessagesCount={newMessagesBelowCount}
+        onScrollToBottom={clearNewMessagesBelow}
+      >
         <ChatHistoryBanners
           thread={thread}
           canShowMoreLocal={canShowMoreLocal}
