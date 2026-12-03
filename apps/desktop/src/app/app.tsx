@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { toast as sonnerToast } from "sonner";
 import { getIpcClient, setIpcErrorHandler } from "@/shared/api/ipc";
 import { checkForUpdates, downloadFile } from "@/shared/commands";
+import { shouldAllowNativeContextMenu } from "@/shared/lib/context-menu-guard";
 import { Card } from "@/shared/ui/card";
 import { ImageViewerModal } from "@/shared/ui/image-viewer-modal";
 import { Toaster } from "@/shared/ui/sonner";
@@ -124,6 +125,17 @@ export function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [setSettingsOpen]);
+
+  useEffect(() => {
+    const onContextMenu = (e: MouseEvent) => {
+      const selectionText = window.getSelection()?.toString() ?? "";
+      if (!shouldAllowNativeContextMenu(e, selectionText)) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("contextmenu", onContextMenu);
+    return () => window.removeEventListener("contextmenu", onContextMenu);
+  }, []);
 
   if (bootError) {
     return (
