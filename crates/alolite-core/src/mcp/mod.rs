@@ -48,7 +48,6 @@ mod tests {
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
             false,
             false,
-            false,
         )
         .unwrap();
         let engine = CoreEngine::builder(session)

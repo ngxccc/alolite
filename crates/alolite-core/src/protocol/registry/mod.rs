@@ -677,7 +677,6 @@ mod tests {
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
             false,
             false,
-            false,
         )
         .unwrap();
         s.secret_key = Some(vec![0x42; 32]);
@@ -693,7 +692,6 @@ mod tests {
     fn session_candidates_resolve_for_every_registered_command_and_dynamic_service_map() {
         let mut s = Session::new(
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-            false,
             false,
             false,
         )

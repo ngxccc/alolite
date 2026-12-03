@@ -107,7 +107,6 @@ fn params_carry_the_documented_fields() {
         crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
         false,
         false,
-        false,
     )
     .unwrap();
     let p = req_qr_params(&s, "vi", 1);

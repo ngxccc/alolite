@@ -1714,7 +1714,6 @@ mod tests {
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
             false,
             false,
-            false,
         )
         .unwrap();
         let engine = CoreEngine::builder(session)
@@ -1738,7 +1737,6 @@ mod tests {
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
         let session = Session::new(
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-            false,
             false,
             false,
         )
@@ -1788,7 +1786,6 @@ mod tests {
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
             false,
             false,
-            false,
         )
         .unwrap();
         let engine = CoreEngine::builder(session)
@@ -1827,7 +1824,6 @@ mod tests {
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
         let session = Session::new(
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-            false,
             false,
             false,
         )
@@ -1870,7 +1866,6 @@ mod tests {
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
             false,
             false,
-            false,
         )
         .unwrap();
         let engine = CoreEngine::builder(session)
@@ -1906,7 +1901,6 @@ mod tests {
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
         let session = Session::new(
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-            false,
             false,
             false,
         )
@@ -2007,7 +2001,6 @@ mod tests {
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
             false,
             false,
-            false,
         )
         .unwrap();
         let engine = CoreEngine::builder(session)
@@ -2074,7 +2067,6 @@ mod tests {
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
             false,
             false,
-            false,
         )
         .unwrap();
         let engine = CoreEngine::builder(session)
@@ -2139,7 +2131,6 @@ mod tests {
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
         let session = Session::new(
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-            false,
             false,
             false,
         )
@@ -2216,7 +2207,6 @@ mod tests {
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
         let session = Session::new(
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-            false,
             false,
             false,
         )
@@ -2342,7 +2332,6 @@ mod tests {
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
             false,
             false,
-            false,
         )
         .unwrap();
         let engine = CoreEngine::builder(session)
@@ -2424,7 +2413,6 @@ mod tests {
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
         let session = Session::new(
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-            false,
             false,
             false,
         )
@@ -2564,7 +2552,6 @@ mod tests {
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
             false,
             false,
-            false,
         )
         .unwrap();
         let engine = CoreEngine::builder(session)
@@ -2628,7 +2615,6 @@ mod tests {
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
             false,
             false,
-            false,
         )
         .unwrap();
         let engine = CoreEngine::builder(session)
@@ -2679,7 +2665,6 @@ mod tests {
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
         let session = Session::new(
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-            false,
             false,
             false,
         )

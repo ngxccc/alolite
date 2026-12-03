@@ -68,7 +68,7 @@ fn build_test_engine_with_message(dir: &Path) -> Arc<CoreEngine> {
             .unwrap();
     }
 
-    let session = Session::new(paths.clone(), false, false, false).unwrap();
+    let session = Session::new(paths.clone(), false, false).unwrap();
     CoreEngine::builder(session)
         .paths(paths)
         .db_path(db_str)

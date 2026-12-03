@@ -579,7 +579,6 @@ mod tests {
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
             false,
             false,
-            false,
         )
         .unwrap();
         let cfg = LoginConfigWireData::from_value(&serde_json::json!({
@@ -599,7 +598,6 @@ mod tests {
     fn apply_login_config_clears_the_expired_marker() {
         let mut s = Session::new(
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-            false,
             false,
             false,
         )
@@ -623,7 +621,6 @@ mod tests {
     fn apply_login_config_captures_nested_account_zpw_sek() {
         let mut s = Session::new(
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-            false,
             false,
             false,
         )
@@ -738,7 +735,6 @@ mod tests {
 
         let mut s = Session::new(
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-            false,
             false,
             false,
         )

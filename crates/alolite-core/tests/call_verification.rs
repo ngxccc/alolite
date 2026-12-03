@@ -38,7 +38,6 @@ async fn concurrent_incoming_401_invites_enforce_single_call_invariant() {
         alolite_core::AppPaths::new(std::env::temp_dir()),
         false,
         false,
-        false,
     )
     .unwrap();
     let engine = CoreEngine::builder(session)
@@ -98,7 +97,6 @@ async fn duplicate_401_delivery_deduplicates_without_resetting_ring_state() {
         alolite_core::AppPaths::new(std::env::temp_dir()),
         false,
         false,
-        false,
     )
     .unwrap();
     let engine = CoreEngine::builder(session)
@@ -148,7 +146,6 @@ async fn start_call_while_call_active_is_rejected_by_inv7() {
         alolite_core::AppPaths::new(std::env::temp_dir()),
         false,
         false,
-        false,
     )
     .unwrap();
     let engine = CoreEngine::builder(session)
@@ -185,7 +182,6 @@ async fn simultaneous_local_end_and_peer_409_teardown_is_idempotent() {
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
         alolite_core::AppPaths::new(std::env::temp_dir()),
-        false,
         false,
         false,
     )
@@ -252,7 +248,6 @@ async fn active_call_media_loop_never_blocks_session_mutex() {
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
         alolite_core::AppPaths::new(std::env::temp_dir()),
-        false,
         false,
         false,
     )
@@ -349,7 +344,6 @@ async fn active_call_media_loop_never_blocks_session_mutex() {
 async fn headless_mode_ignores_incoming_401_and_rejects_answer() {
     let session = Session::new(
         alolite_core::AppPaths::new(std::env::temp_dir()),
-        false,
         false,
         false,
     )
@@ -545,7 +539,6 @@ async fn media_loop_drops_malformed_udp_and_invalid_srtp_without_mutating_call_s
         alolite_core::AppPaths::new(std::env::temp_dir()),
         false,
         false,
-        false,
     )
     .unwrap();
     let engine = CoreEngine::builder(session)
@@ -667,7 +660,6 @@ async fn malformed_json_signaling_and_extend_data_fail_safely_without_panic() {
         alolite_core::AppPaths::new(std::env::temp_dir()),
         false,
         false,
-        false,
     )
     .unwrap();
     let engine = CoreEngine::builder(session)
@@ -765,7 +757,6 @@ async fn call_lifecycle_logs_contain_zero_raw_srtp_keys_or_unredacted_ips() {
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
         alolite_core::AppPaths::new(std::env::temp_dir()),
-        false,
         false,
         false,
     )

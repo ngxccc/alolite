@@ -53,7 +53,6 @@ pub struct Session {
     /// formatting. Shared across clones so a response handler can hand it to the state owner.
     pub(crate) server_zpw_sek: Arc<StdMutex<Option<String>>>,
     pub login: Option<LoginInfo>,
-    pub verbose: bool,
     pub dump: bool,
     /// Skip URL redaction in dumps (needed to reproduce signature failures).
     pub dump_raw: bool,
@@ -73,7 +72,7 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(paths: AppPaths, verbose: bool, dump: bool, dump_raw: bool) -> Result<Self> {
+    pub fn new(paths: AppPaths, dump: bool, dump_raw: bool) -> Result<Self> {
         let jar = Arc::new(Jar::default());
         let http = build_http_client(&jar)?;
         Ok(Self {
@@ -88,7 +87,6 @@ impl Session {
             zpw_sek: None,
             server_zpw_sek: Arc::new(StdMutex::new(None)),
             login: None,
-            verbose,
             dump,
             dump_raw,
             expired_at: None,

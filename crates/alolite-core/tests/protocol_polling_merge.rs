@@ -20,7 +20,6 @@ async fn unauthenticated_calls_fail_cleanly() {
         alolite_core::AppPaths::new(std::env::temp_dir()),
         false,
         false,
-        false,
     )
     .unwrap();
     for res in [

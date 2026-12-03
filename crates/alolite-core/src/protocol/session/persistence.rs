@@ -307,7 +307,6 @@ mod tests {
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
             false,
             false,
-            false,
         )
         .unwrap();
         source.computer_name = "fixture-device".into();
@@ -321,7 +320,6 @@ mod tests {
         assert_eq!(saved.session_key.as_deref(), Some("fixture-session-key"));
         let mut restored = Session::new(
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-            false,
             false,
             false,
         )
@@ -365,7 +363,6 @@ mod tests {
 
         let mut s = Session::new(
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-            false,
             false,
             false,
         )
@@ -412,7 +409,6 @@ mod tests {
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
             false,
             false,
-            false,
         )
         .unwrap();
         s1.load_or_init_device_identity(dev_str);
@@ -428,7 +424,6 @@ mod tests {
 
         let mut s2 = Session::new(
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-            false,
             false,
             false,
         )

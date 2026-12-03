@@ -17,15 +17,23 @@ async fn main() -> anyhow::Result<()> {
     let paths = data_dir::initialize(&args)?;
     let call_log_path = paths.call_debug_log_file();
     if logger::enable_call_log_from_env(&call_log_path) {
-        eprintln!("[alolite] call debug log: {}", call_log_path.display());
+        logger::log_tag(
+            "call",
+            logger::LogLevel::Info,
+            &format!("call debug log: {}", call_log_path.display()),
+        );
     }
 
-    let dev_mode = args
-        .iter()
-        .any(|a| a == "--dev" || a == "-v" || a == "--verbose");
+    let dev_mode = args.iter().any(|a| a == "--dev");
+    let verbose = args.iter().any(|a| a == "-v" || a == "--verbose");
     let dump = args.iter().any(|a| a == "-d" || a == "--dump");
     let dump_raw = args.iter().any(|a| a == "--dump-raw");
-    logger::init(dev_mode);
+    let log_flag = args
+        .iter()
+        .position(|a| a == "--log")
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str);
+    logger::init_from_cli(dev_mode, verbose, log_flag);
 
     let api_port = args
         .iter()
@@ -38,7 +46,7 @@ async fn main() -> anyhow::Result<()> {
                 .and_then(|v| v.parse::<u16>().ok())
         });
 
-    let session = Session::new(paths, dev_mode, dump, dump_raw)?;
+    let session = Session::new(paths, dump, dump_raw)?;
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

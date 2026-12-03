@@ -37,7 +37,6 @@ async fn core_engine_runs_ui_free_and_queries_sqlite_store() {
         crate::common::data_dir::AppPaths::new(dir.path()),
         false,
         false,
-        false,
     )
     .unwrap();
     let engine = CoreEngine::builder(session)
@@ -75,7 +74,6 @@ async fn sync_phone_messages_emits_finished_error_when_already_running() {
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
         crate::common::data_dir::AppPaths::new(dir.path()),
-        false,
         false,
         false,
     )
@@ -138,7 +136,6 @@ async fn handle_ws_event_routes_through_pipeline_for_inv6_unreads_and_known_thre
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let mut session = Session::new(
         crate::common::data_dir::AppPaths::new(dir.path()),
-        false,
         false,
         false,
     )
@@ -216,7 +213,7 @@ async fn bootstrap_snapshot_syncs_pin_mute_hide_from_engine_settings() {
 
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::new(dir.path());
-    let mut session = Session::new(paths.clone(), false, false, false).unwrap();
+    let mut session = Session::new(paths.clone(), false, false).unwrap();
     session.zpw_sek = Some("sek_bootstrap_test".into());
     session.secret_key = Some(vec![7u8; 32]);
     session.login = Some(LoginInfo {
@@ -300,7 +297,7 @@ async fn load_startup_session_and_bootstrap_snapshot_hydrate_session_and_threads
     let paths = AppPaths::new(dir.path());
 
     {
-        let mut seed = Session::new(paths.clone(), false, false, false).unwrap();
+        let mut seed = Session::new(paths.clone(), false, false).unwrap();
         seed.imei = "a".repeat(69);
         seed.zpw_sek = Some("sek_startup_test".into());
         seed.session_key = Some("skey_startup_test".into());
@@ -348,7 +345,7 @@ async fn load_startup_session_and_bootstrap_snapshot_hydrate_session_and_threads
             .unwrap();
     }
 
-    let fresh_session = Session::new(paths.clone(), false, false, false).unwrap();
+    let fresh_session = Session::new(paths.clone(), false, false).unwrap();
     let engine = CoreEngine::builder(fresh_session)
         .sink(Arc::new(DesktopTestSink))
         .build();
@@ -374,7 +371,7 @@ async fn export_custom_stickers_template_runs_inside_core_engine() {
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::new(dir.path());
 
-    let session = Session::new(paths.clone(), false, false, false).unwrap();
+    let session = Session::new(paths.clone(), false, false).unwrap();
     let engine = CoreEngine::builder(session)
         .db_path(":memory:")
         .call_audio_mode(crate::core::CallAudioMode::Null)
@@ -407,7 +404,7 @@ async fn persist_call_audio_settings_serializes_without_blocking_or_session_lock
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::new(dir.path());
 
-    let session = Session::new(paths.clone(), false, false, false).unwrap();
+    let session = Session::new(paths.clone(), false, false).unwrap();
     let engine = CoreEngine::builder(session)
         .sink(Arc::new(DesktopTestSink))
         .build();
@@ -498,7 +495,7 @@ async fn builder_respects_explicit_app_paths_and_call_audio_mode() {
     let explicit_dir = tempfile::tempdir().unwrap();
     let session_paths = AppPaths::new(session_dir.path());
     let explicit_paths = AppPaths::new(explicit_dir.path());
-    let session = Session::new(session_paths, false, false, false).unwrap();
+    let session = Session::new(session_paths, false, false).unwrap();
 
     let null_engine = CoreEngine::builder(session.clone())
         .paths(explicit_paths.clone())
@@ -535,7 +532,7 @@ async fn engine_autoreply_add_and_clear_allocate_monotonic_ids_and_persist() {
 
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::new(dir.path());
-    let session = Session::new(paths.clone(), false, false, false).unwrap();
+    let session = Session::new(paths.clone(), false, false).unwrap();
     let engine = CoreEngine::builder(session)
         .paths(paths.clone())
         .db_path(":memory:")
@@ -598,7 +595,6 @@ async fn transfer_after_login_triggers_auto_sync_only_when_armed_and_matching_im
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let mut session = Session::new(
         crate::common::data_dir::AppPaths::new(dir.path()),
-        false,
         false,
         false,
     )

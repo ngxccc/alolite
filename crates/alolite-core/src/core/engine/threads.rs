@@ -825,7 +825,6 @@ mod tests {
             crate::common::data_dir::AppPaths::new(dir.path()),
             false,
             false,
-            false,
         )
         .unwrap();
         s.login = Some(LoginInfo {
@@ -941,7 +940,6 @@ mod tests {
             crate::common::data_dir::AppPaths::new(dir.path()),
             false,
             false,
-            false,
         )
         .unwrap();
         session.login = Some(LoginInfo {
@@ -1029,7 +1027,6 @@ mod tests {
             crate::common::data_dir::AppPaths::new(dir.path()),
             false,
             false,
-            false,
         )
         .unwrap();
         let engine = CoreEngine::builder(session)
@@ -1079,7 +1076,6 @@ mod tests {
         let sink = Arc::new(CollectSink(Arc::clone(&events)));
         let session = Session::new(
             crate::common::data_dir::AppPaths::new(dir.path()),
-            false,
             false,
             false,
         )

@@ -6,7 +6,6 @@ fn session_new_initializes_zpw_sek_and_headers() {
         crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
         false,
         false,
-        false,
     )
     .unwrap();
     assert!(s.zpw_sek.is_none());
@@ -17,7 +16,6 @@ fn session_new_initializes_zpw_sek_and_headers() {
 fn apply_server_info_reads_trusted_device_qr_flag() {
     let mut s = Session::new(
         crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-        false,
         false,
         false,
     )
@@ -45,7 +43,6 @@ fn session_set_zpw_sek_updates_fields() {
         crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
         false,
         false,
-        false,
     )
     .unwrap();
     s.login = Some(LoginInfo::default());
@@ -58,7 +55,6 @@ fn session_set_zpw_sek_updates_fields() {
 fn has_live_credentials_requires_login_cookie_and_secret_key() {
     let mut s = Session::new(
         crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-        false,
         false,
         false,
     )
@@ -84,7 +80,6 @@ fn apply_server_info_takes_long_polling_hosts_from_the_server() {
         crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
         false,
         false,
-        false,
     )
     .unwrap();
     s.apply_server_info(&serde_json::json!({
@@ -108,7 +103,6 @@ fn apply_server_info_takes_long_polling_hosts_from_the_server() {
 async fn request_with_candidates_fails_over_on_404_and_remembers_winner() {
     let mut s = Session::new(
         crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-        false,
         false,
         false,
     )
@@ -166,7 +160,6 @@ async fn request_with_candidates_does_not_failover_on_auth_errors() {
         crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
         false,
         false,
-        false,
     )
     .unwrap();
     s.domains.apply_service_map(&serde_json::json!({
@@ -194,7 +187,6 @@ async fn request_with_candidates_does_not_failover_on_auth_errors() {
 async fn maybe_decrypt_unwraps_inner_decrypted_envelope() {
     let s = Session::new(
         crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-        false,
         false,
         false,
     )
@@ -234,7 +226,6 @@ fn set_zpw_sek_reaches_every_chat_subdomain() {
         crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
         false,
         false,
-        false,
     )
     .unwrap();
     s.set_zpw_sek("sek123".into());
@@ -269,7 +260,6 @@ fn rotated_cookie_replaces_the_seeded_wildcard() {
     use reqwest::cookie::CookieStore;
     let mut s = Session::new(
         crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-        false,
         false,
         false,
     )
@@ -400,7 +390,6 @@ async fn api_get_with_query_fails_over_on_404_appends_query_and_decrypts() {
         crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
         false,
         false,
-        false,
     )
     .unwrap();
     s.secret_key = Some(key.clone());
@@ -456,7 +445,6 @@ async fn api_get_with_plain_fallback_uses_plain_when_key_missing_and_encrypts_wh
 
     let mut s = Session::new(
         crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-        false,
         false,
         false,
     )
@@ -522,7 +510,6 @@ async fn api_post_fails_over_on_404_and_decrypts_form_response() {
         crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
         false,
         false,
-        false,
     )
     .unwrap();
     s.secret_key = Some(key.clone());
@@ -564,7 +551,7 @@ fn dump_exchange_writes_into_injected_app_paths_dump_dir() {
     let root =
         std::env::temp_dir().join(format!("alolite-dump-test-{}-{nonce}", std::process::id()));
     let paths = crate::common::data_dir::AppPaths::new(&root);
-    let s = Session::new(paths.clone(), false, true, false).unwrap();
+    let s = Session::new(paths.clone(), true, false).unwrap();
 
     s.dump_exchange(
         "GET",

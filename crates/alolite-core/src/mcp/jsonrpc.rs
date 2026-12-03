@@ -458,7 +458,7 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let dir = tempfile::tempdir().unwrap();
-        let session = Session::new(AppPaths::new(dir.path()), false, false, false).unwrap();
+        let session = Session::new(AppPaths::new(dir.path()), false, false).unwrap();
         let engine = CoreEngine::builder(session)
             .db_path(":memory:")
             .call_audio_mode(CallAudioMode::Null)

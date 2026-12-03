@@ -621,7 +621,6 @@ mod tests {
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
             false,
             false,
-            false,
         )
         .unwrap();
         session.login = Some(crate::session::LoginInfo::default());
@@ -774,7 +773,6 @@ mod tests {
 
         let mut s = Session::new(
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-            false,
             false,
             false,
         )

@@ -87,7 +87,7 @@ async fn concurrent_engines_isolate_sessions_settings_caches_and_stores_without_
                         uin: &'static str,
                         name: &'static str,
                         keyword: &'static str| async move {
-        let mut session = Session::new(paths.clone(), false, false, false).unwrap();
+        let mut session = Session::new(paths.clone(), false, false).unwrap();
         session.load_or_init_device_identity(paths.device_file());
         session.zpw_sek = Some(format!("sek-{uin}"));
         session.session_key = Some(format!("key-{uin}"));
