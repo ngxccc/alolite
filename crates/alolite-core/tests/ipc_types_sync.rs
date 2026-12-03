@@ -12,7 +12,7 @@ use alolite_core::core::ipc::{
 use alolite_core::core::settings::AppSettings;
 use alolite_core::protocol::messaging::links::LinkMetadata;
 use alolite_core::protocol::messaging::model::{
-    DeliveryState, MessageKind, UnreadPolicy, WireMessageRef,
+    DeliveryState, MessageKind, OutgoingMention, UnreadPolicy, WireMessageRef,
 };
 use alolite_core::protocol::messaging::reactions::{
     ReactionEvent, ReactionSnapshotProvenance, ReactionSummary, ReactionVersion,
@@ -167,6 +167,7 @@ pub fn generate_ipc_typescript() -> String {
         .register::<SidebarPresentation>()
         .register::<Thread>()
         .register::<ChatMessage>()
+        .register::<OutgoingMention>()
         .register::<AudioDeviceKind>()
         .register::<AudioDeviceInfo>()
         .register::<AudioDeviceList>()

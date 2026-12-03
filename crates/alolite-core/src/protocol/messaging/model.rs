@@ -344,3 +344,34 @@ mod archive_code_tests {
         assert_ne!(MessageKind::from_archive_code(33), MessageKind::Recall);
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct OutgoingMention {
+    pub pos: u32,
+    pub len: u32,
+    pub uid: String,
+    #[serde(rename = "type")]
+    pub mention_type: u8,
+}
+
+pub fn serialize_mention_info(mentions: &[OutgoingMention]) -> Option<String> {
+    let valid: Vec<&OutgoingMention> = mentions
+        .iter()
+        .filter(|m| m.len > 0 && !m.uid.trim().is_empty())
+        .collect();
+    if valid.is_empty() {
+        return None;
+    }
+    serde_json::to_string(&valid).ok()
+}
+
+pub fn mentions_to_wire_value(mentions: &[OutgoingMention]) -> Option<Value> {
+    let valid: Vec<&OutgoingMention> = mentions
+        .iter()
+        .filter(|m| m.len > 0 && !m.uid.trim().is_empty())
+        .collect();
+    if valid.is_empty() {
+        return None;
+    }
+    serde_json::to_value(&valid).ok()
+}

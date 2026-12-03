@@ -1,9 +1,14 @@
 import { getIpcClient } from "@/shared/api/ipc";
 import { useUIStore } from "@/stores";
-import type { ChatMessage } from "@/shared/types/ipc.generated";
+import type { ChatMessage, OutgoingMention } from "@/shared/types/ipc.generated";
 
-export function sendMessage(toId: string, text: string, isGroup: boolean): Promise<void> {
-  return getIpcClient().sendMessage(toId, text, isGroup);
+export function sendMessage(
+  toId: string,
+  text: string,
+  isGroup: boolean,
+  mentions?: OutgoingMention[],
+): Promise<void> {
+  return getIpcClient().sendMessage(toId, text, isGroup, mentions);
 }
 
 export function sendQuote(
@@ -11,8 +16,9 @@ export function sendQuote(
   text: string,
   quoted: ChatMessage,
   isGroup: boolean,
+  mentions?: OutgoingMention[],
 ): Promise<void> {
-  return getIpcClient().sendQuote(toId, text, quoted, isGroup);
+  return getIpcClient().sendQuote(toId, text, quoted, isGroup, mentions);
 }
 
 export function sendAttachmentFile(

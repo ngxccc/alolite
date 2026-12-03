@@ -8,17 +8,18 @@ use crate::clock::unix_now;
 use crate::core::events::CoreEvent;
 use crate::protocol::messaging::attachments::send_attachment;
 use crate::protocol::messaging::links::{
-    extract_first_url, parse_link_metadata, send_link_message_with_client_id,
+    extract_first_url, parse_link_metadata, send_link_message_with_mentions,
 };
+use crate::protocol::messaging::model::mentions_to_wire_value;
 use crate::protocol::messaging::reactions::send_reaction;
 use crate::protocol::messaging::send::{
     delete_message_for_me, forward_message_with_client_id, recall_message,
-    send_group_message_with_client_id, send_message_with_client_id,
-    send_quote_message_with_client_id, send_typing_indicator,
+    send_group_message_with_client_id, send_group_message_with_mentions,
+    send_message_with_client_id, send_quote_message_with_mentions, send_typing_indicator,
 };
 use crate::protocol::messaging::stickers::send_sticker_with_client_id;
 use crate::protocol::messaging::unread::send_seen_v2;
-use crate::protocol::messaging::{ChatMessage, LinkMetadata};
+use crate::protocol::messaging::{ChatMessage, LinkMetadata, OutgoingMention, WireMessageRef};
 use crate::protocol::session::SessionStatus;
 use crate::protocol::wire::{next_client_message_id, SendMessageReceipt};
 use crate::protocol::ActionAck;
@@ -53,6 +54,7 @@ impl CoreEngine {
         to_id: String,
         text: String,
         is_group: bool,
+        mentions: Vec<OutgoingMention>,
     ) {
         let s = self.session.lock().await.clone();
         let start_epoch = self.store.current_epoch();
@@ -71,9 +73,10 @@ impl CoreEngine {
                 return;
             }
             self.emit(CoreEvent::LinkPreviewReady(meta.clone()));
-            let res =
-                send_link_message_with_client_id(&s, &to_id, &text, &meta, is_group, client_id)
-                    .await;
+            let res = send_link_message_with_mentions(
+                &s, &to_id, &text, &meta, is_group, &mentions, client_id,
+            )
+            .await;
             if self.store.current_epoch() != start_epoch {
                 return;
             }
@@ -84,9 +87,16 @@ impl CoreEngine {
                     } else {
                         receipt.msg_id
                     };
+                    let mut wire_ref = WireMessageRef::default();
+                    if is_group {
+                        if let Some(m_val) = mentions_to_wire_value(&mentions) {
+                            wire_ref.fields.insert("mentions".into(), m_val);
+                        }
+                    }
                     let msg = ChatMessage {
                         id: final_id,
                         client_message_id: client_id.to_string(),
+                        wire_ref,
                         sender: "Tôi".into(),
                         text,
                         time: crate::clock::now_clock(),
@@ -119,7 +129,7 @@ impl CoreEngine {
         }
 
         let res = if is_group {
-            send_group_message_with_client_id(&s, &to_id, &text, client_id).await
+            send_group_message_with_mentions(&s, &to_id, &text, &mentions, client_id).await
         } else {
             send_message_with_client_id(&s, &to_id, &text, client_id).await
         };
@@ -157,13 +167,15 @@ impl CoreEngine {
         text: String,
         quoted: ChatMessage,
         is_group: bool,
+        mentions: Vec<OutgoingMention>,
     ) {
         let s = self.session.lock().await.clone();
         let start_epoch = self.store.current_epoch();
         let client_id = next_client_message_id();
-        let res =
-            send_quote_message_with_client_id(&s, &to_id, &text, &quoted, is_group, client_id)
-                .await;
+        let res = send_quote_message_with_mentions(
+            &s, &to_id, &text, &quoted, is_group, &mentions, client_id,
+        )
+        .await;
         if self.store.current_epoch() != start_epoch {
             return;
         }

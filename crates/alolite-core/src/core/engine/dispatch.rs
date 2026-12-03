@@ -65,18 +65,22 @@ impl CoreEngine {
                 to_id,
                 text,
                 is_group,
+                mentions,
             } => {
                 self.require_authenticated().await?;
-                self.send_message_or_link(to_id, text, is_group).await;
+                self.send_message_or_link(to_id, text, is_group, mentions)
+                    .await;
             }
             CoreCommand::SendQuote {
                 to_id,
                 text,
                 quoted,
                 is_group,
+                mentions,
             } => {
                 self.require_authenticated().await?;
-                self.send_quote(to_id, text, quoted, is_group).await;
+                self.send_quote(to_id, text, quoted, is_group, mentions)
+                    .await;
             }
             CoreCommand::ForwardMessage {
                 target_id,
@@ -364,6 +368,7 @@ mod tests {
                 to_id: "peer_1".into(),
                 text: "hello".into(),
                 is_group: false,
+                mentions: Vec::new(),
             })
             .await
             .unwrap_err();

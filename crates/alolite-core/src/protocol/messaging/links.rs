@@ -6,7 +6,8 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::send::{send_group_message_with_client_id, send_message_with_client_id};
+use super::model::{serialize_mention_info, OutgoingMention};
+use super::send::{send_group_message_with_mentions, send_message_with_client_id};
 use crate::protocol::registry;
 use crate::protocol::session::Session;
 
@@ -351,6 +352,18 @@ pub async fn send_link_message_with_client_id(
     is_group: bool,
     now: u64,
 ) -> Result<SendMessageReceipt> {
+    send_link_message_with_mentions(s, to_id, text, meta, is_group, &[], now).await
+}
+
+pub async fn send_link_message_with_mentions(
+    s: &Session,
+    to_id: &str,
+    text: &str,
+    meta: &LinkMetadata,
+    is_group: bool,
+    mentions: &[OutgoingMention],
+    now: u64,
+) -> Result<SendMessageReceipt> {
     require_login(s)?;
     let msg_str = if text.trim().is_empty() {
         meta.url.as_str()
@@ -386,7 +399,10 @@ pub async fn send_link_message_with_client_id(
                 ("type", json!(0)),
                 ("media", json!(media_json)),
                 ("clientId", json!(now)),
-                ("mentionInfo", json!("[]")),
+                (
+                    "mentionInfo",
+                    json!(serialize_mention_info(mentions).unwrap_or_else(|| "[]".to_string())),
+                ),
                 ("language", json!("vi")),
                 ("ttl", json!(0)),
                 ("imei", json!(s.imei)),
@@ -426,7 +442,7 @@ pub async fn send_link_message_with_client_id(
         Ok(v) => Ok(SendMessageReceipt::from_wire(&v)),
         Err(_) => {
             if is_group {
-                send_group_message_with_client_id(s, to_id, msg_str, now).await
+                send_group_message_with_mentions(s, to_id, msg_str, mentions, now).await
             } else {
                 send_message_with_client_id(s, to_id, msg_str, now).await
             }

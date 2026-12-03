@@ -189,11 +189,13 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	to_id: string,
 	text: string,
 	is_group: boolean,
+	mentions?: OutgoingMention[],
 } } | { type: "SendQuote"; payload: {
 	to_id: string,
 	text: string,
 	quoted: ChatMessage,
 	is_group: boolean,
+	mentions?: OutgoingMention[],
 } } | { type: "ForwardMessage"; payload: {
 	target_id: string,
 	target_is_group: boolean,
@@ -578,6 +580,13 @@ export type MuteControlEvent = {
 	muted: boolean,
 	muted_until: number | null,
 	settings_until: number | null,
+};
+
+export type OutgoingMention = {
+	pos: number,
+	len: number,
+	uid: string,
+	type: number,
 };
 
 export type PhoneLookupResult = {

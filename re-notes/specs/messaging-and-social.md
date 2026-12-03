@@ -143,6 +143,14 @@ Implemented in `crates/alolite-core/src/protocol/messaging/` and tested in `crat
 
 ---
 
-## 6. Open Questions [U]
+## 6. Outbound Group Mentions (`mentionInfo`) [O]
+
+- **Text with mentions (`POST /api/group/mention`, `commandId = 11198`, `ApiDomain::Group`)**: Non-E2EE group text messages carrying at least one mention route to `/api/group/mention` instead of `/api/group/sendmsg` (`11163`). Encrypted `params` JSON carries `grid` (numeric group ID without prefix), `message`, `clientId`, `mentionInfo`, `language` (`"vi"`), `visibility` (`0`), `imei`, and optional `textProperties`.
+- **`mentionInfo` wire format**: JSON-encoded string of an array of objects `{ "pos": <u32>, "len": <u32>, "uid": <string>, "type": <u8> }`, where `pos` and `len` are UTF-16 code-unit offsets into `message`, `type = 0` denotes an individual member UID, and `type = 1` with `uid = "-1"` denotes `@all`.
+- **Quote and link mentions**: `/api/group/quote` (`11197`) and `/api/group/sendlink` (`11193`) accept the same JSON-encoded `mentionInfo` string inside `params` for group threads.
+
+---
+
+## 7. Open Questions [U]
 
 - Complete per-field schemas for infrequently called `Group` (`57` endpoints) and `File` (`43` endpoints) families remain partially mapped and should be documented on demand as each command is exercised.

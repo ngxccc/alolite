@@ -71,6 +71,20 @@ describe("shared/commands stateless IPC dispatchers", () => {
     ]);
   });
 
+  it("forwards optional outbound group mentions on sendMessage", async () => {
+    let captured: unknown = null;
+    setIpcClient({
+      ...getIpcClient(),
+      sendMessage: (_toId, _text, _isGroup, mentions) => {
+        captured = mentions;
+        return Promise.resolve();
+      },
+    });
+    const mentions = [{ pos: 0, len: 4, uid: "-1", type: 1 }];
+    await sendMessage("g1", "@all hello", true, mentions);
+    expect(captured).toEqual(mentions);
+  });
+
   it("pickAndSendAttachment returns false when dialog is cancelled and sends file when selected", async () => {
     const sent: string[] = [];
     let pickedValue: string | null = null;

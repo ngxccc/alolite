@@ -13,6 +13,7 @@ import type {
   CoreEventDto,
   DevDiagnosticsSnapshot,
   ImportSummaryDto,
+  OutgoingMention,
 } from "@/shared/types/ipc.generated";
 
 declare global {
@@ -114,15 +115,32 @@ export const ipc = {
       payload: { send_phone_prompt: sendPhonePrompt },
     }),
   cancelPhoneSync: () => dispatch({ type: "CancelPhoneSync" }),
-  sendMessage: (toId: string, text: string, isGroup: boolean) =>
+  sendMessage: (toId: string, text: string, isGroup: boolean, mentions?: OutgoingMention[]) =>
     dispatch({
       type: "SendMessage",
-      payload: { to_id: toId, text, is_group: isGroup },
+      payload: {
+        to_id: toId,
+        text,
+        is_group: isGroup,
+        ...(mentions && mentions.length > 0 ? { mentions } : {}),
+      },
     }),
-  sendQuote: (toId: string, text: string, quoted: ChatMessage, isGroup: boolean) =>
+  sendQuote: (
+    toId: string,
+    text: string,
+    quoted: ChatMessage,
+    isGroup: boolean,
+    mentions?: OutgoingMention[],
+  ) =>
     dispatch({
       type: "SendQuote",
-      payload: { to_id: toId, text, quoted, is_group: isGroup },
+      payload: {
+        to_id: toId,
+        text,
+        quoted,
+        is_group: isGroup,
+        ...(mentions && mentions.length > 0 ? { mentions } : {}),
+      },
     }),
   forwardMessage: (targetId: string, targetIsGroup: boolean, msg: ChatMessage) =>
     dispatch({

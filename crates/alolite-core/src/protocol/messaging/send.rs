@@ -6,6 +6,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::model::{serialize_mention_info, OutgoingMention};
 use super::stickers::send_sticker_with_client_id;
 use super::threads::ChatMessage;
 use crate::clock::now_ms;
@@ -267,6 +268,37 @@ pub async fn send_group_message_with_client_id(
     Ok(SendMessageReceipt::from_wire(&resp))
 }
 
+/// Route group text with mentions to `/api/group/mention` (`11198`), or plain `SEND_MSG` when empty.
+pub async fn send_group_message_with_mentions(
+    s: &Session,
+    grid: &str,
+    text: &str,
+    mentions: &[OutgoingMention],
+    now: u64,
+) -> Result<SendMessageReceipt> {
+    let Some(mention_info) = serialize_mention_info(mentions) else {
+        return send_group_message_with_client_id(s, grid, text, now).await;
+    };
+    require_login(s)?;
+    let clean_grid = strip_group_prefix(grid);
+    let (clean_text, text_props_opt) = extract_zalo_rtf_text_properties(text);
+    let mut body = obj(&[
+        ("grid", json!(clean_grid)),
+        ("message", json!(clean_text)),
+        ("clientId", json!(now)),
+        ("mentionInfo", json!(mention_info)),
+        ("language", json!("vi")),
+        ("visibility", json!(0)),
+        ("imei", json!(s.imei)),
+    ]);
+    if let (Some(tp), Some(map)) = (text_props_opt, body.as_object_mut()) {
+        map.insert("textProperties".into(), json!(tp));
+    }
+    let resp = s.api_post(registry::group::MENTION, Some(&body)).await?;
+    check_session_error(&resp)?;
+    Ok(SendMessageReceipt::from_wire(&resp))
+}
+
 /// Send a quote/reply message, falling back to plain text if the quote is rejected.
 pub async fn send_quote_message(
     s: &Session,
@@ -286,6 +318,19 @@ pub async fn send_quote_message_with_client_id(
     text: &str,
     quoted: &ChatMessage,
     is_group: bool,
+    now: u64,
+) -> Result<SendMessageReceipt> {
+    send_quote_message_with_mentions(s, to_id, text, quoted, is_group, &[], now).await
+}
+
+/// Send a quote/reply message with optional group `mentionInfo`, preserving mentions on fallback.
+pub async fn send_quote_message_with_mentions(
+    s: &Session,
+    to_id: &str,
+    text: &str,
+    quoted: &ChatMessage,
+    is_group: bool,
+    mentions: &[OutgoingMention],
     now: u64,
 ) -> Result<SendMessageReceipt> {
     let login = require_login(s)?;
@@ -335,6 +380,11 @@ pub async fn send_quote_message_with_client_id(
             if let (Some(tp), Some(map)) = (text_props_opt, body.as_object_mut()) {
                 map.insert("textProperties".into(), json!(tp));
             }
+            if let (Some(mention_info), Some(map)) =
+                (serialize_mention_info(mentions), body.as_object_mut())
+            {
+                map.insert("mentionInfo".into(), json!(mention_info));
+            }
             let resp = s.api_post(registry::group::QUOTE, Some(&body)).await?;
             if crate::protocol::wire::ErrorEnvelopeWireData::parse(&resp).code() != 0 {
                 anyhow::bail!("quote error");
@@ -371,7 +421,7 @@ pub async fn send_quote_message_with_client_id(
         Ok(r) => Ok(SendMessageReceipt::from_wire(&r)),
         Err(_) => {
             if is_group {
-                send_group_message_with_client_id(s, to_id, text, now).await
+                send_group_message_with_mentions(s, to_id, text, mentions, now).await
             } else {
                 send_message_with_client_id(s, to_id, text, now).await
             }
@@ -820,5 +870,150 @@ mod tests {
         let _ = bad_gh.join().unwrap();
         assert_eq!(good_ch.join().unwrap().len(), 3);
         assert_eq!(good_gh.join().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn group_mentions_route_to_mention_endpoint_and_attach_to_quote_and_link() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        use super::super::links::send_link_message_with_mentions;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        let fixture = std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            for _ in 0..3 {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut headers = Vec::new();
+                while !headers.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    stream.read_exact(&mut byte).unwrap();
+                    headers.push(byte[0]);
+                }
+                let headers = String::from_utf8(headers).unwrap();
+                let size: usize = headers
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse().unwrap())
+                    })
+                    .unwrap();
+                let mut body = vec![0; size];
+                stream.read_exact(&mut body).unwrap();
+                let query = reqwest::Url::parse(&format!(
+                    "http://fixture.invalid/?{}",
+                    String::from_utf8(body).unwrap()
+                ))
+                .unwrap();
+                let encrypted = query
+                    .query_pairs()
+                    .find(|(key, _)| key == "params")
+                    .unwrap()
+                    .1
+                    .into_owned();
+                let body: Value =
+                    serde_json::from_str(&crate::crypto::decode_aes(&[7; 32], &encrypted).unwrap())
+                        .unwrap();
+                let path = headers
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap()
+                    .to_string();
+                requests.push((path, body));
+                let response = r#"{"error_code":0,"data":{"msgId":"server-m1"}}"#;
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                    response.len(),
+                    response
+                )
+                .unwrap();
+            }
+            requests
+        });
+
+        let mut session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+        )
+        .unwrap();
+        session.login = Some(crate::session::LoginInfo::default());
+        session.secret_key = Some(vec![7; 32]);
+        session.domains.group = host.clone();
+        session.domains.chat = host;
+
+        let mentions = vec![
+            OutgoingMention {
+                pos: 0,
+                len: 4,
+                uid: "-1".into(),
+                mention_type: 1,
+            },
+            OutgoingMention {
+                pos: 5,
+                len: 3,
+                uid: "200002".into(),
+                mention_type: 0,
+            },
+        ];
+
+        send_group_message_with_mentions(&session, "group_99", "@all @An hop", &mentions, 5001)
+            .await
+            .unwrap();
+        send_quote_message_with_mentions(
+            &session,
+            "group_99",
+            "@all @An ok",
+            &ChatMessage {
+                id: "9001".into(),
+                sender: "200002".into(),
+                text: "orig".into(),
+                ts: 1_700_000_000_000,
+                ..Default::default()
+            },
+            true,
+            &mentions,
+            5002,
+        )
+        .await
+        .unwrap();
+        send_link_message_with_mentions(
+            &session,
+            "group_99",
+            "@all @An https://example.com",
+            &LinkMetadata {
+                url: "https://example.com".into(),
+                title: "Example".into(),
+                desc: String::new(),
+                thumb: String::new(),
+                src: "example.com".into(),
+            },
+            true,
+            &mentions,
+            5003,
+        )
+        .await
+        .unwrap();
+
+        let requests = fixture.join().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(requests[0].0.starts_with("/api/group/mention?"));
+        assert!(requests[1].0.starts_with("/api/group/quote?"));
+        assert!(requests[2].0.starts_with("/api/group/sendlink?"));
+        let expected_info = serde_json::to_string(&mentions).unwrap();
+        for (_, body) in &requests {
+            assert_eq!(body["mentionInfo"], json!(expected_info));
+            assert_eq!(body["grid"], json!("99"));
+        }
     }
 }

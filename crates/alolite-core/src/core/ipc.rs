@@ -8,7 +8,9 @@ use super::settings::AppSettings;
 use crate::common::logger::{LogEntry, ScanFinding};
 use crate::protocol::auth::login::CaptchaChallenge;
 use crate::protocol::messaging::unread::MuteControlEvent;
-use crate::protocol::messaging::{ChatMessage, LinkMetadata, StickerItem, StickerPackInfo, Thread};
+use crate::protocol::messaging::{
+    ChatMessage, LinkMetadata, OutgoingMention, StickerItem, StickerPackInfo, Thread,
+};
 use crate::protocol::social::{FriendshipStatus, IncomingFriendRequest, PhoneLookupResult};
 use crate::services::account_manager::AccountProfile;
 use crate::services::updater::UpdateCheckResult;
@@ -905,12 +907,16 @@ pub enum CoreCommand {
         to_id: String,
         text: String,
         is_group: bool,
+        #[serde(default)]
+        mentions: Vec<OutgoingMention>,
     },
     SendQuote {
         to_id: String,
         text: String,
         quoted: ChatMessage,
         is_group: bool,
+        #[serde(default)]
+        mentions: Vec<OutgoingMention>,
     },
     ForwardMessage {
         target_id: String,
