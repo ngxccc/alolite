@@ -297,18 +297,27 @@ impl CoreEngine {
                 };
                 self.sync_state
                     .set_last_mobile_sync_status(Some(note.clone()));
+                self.sync_state.set_last_mobile_sync_stage(Some(
+                    crate::protocol::sync::PhoneSyncStage::Failed,
+                ));
                 self.emit(CoreEvent::StatusUpdate(note));
             }
             MobileSyncControlEvent::WaitingConfirmOnPhone { .. } => {
                 let note = "Đang chờ bạn bấm 'Đồng bộ' trên màn hình Zalo điện thoại…".to_string();
                 self.sync_state
                     .set_last_mobile_sync_status(Some(note.clone()));
+                self.sync_state.set_last_mobile_sync_stage(Some(
+                    crate::protocol::sync::PhoneSyncStage::WaitingConfirmation,
+                ));
                 self.emit(CoreEvent::StatusUpdate(note));
             }
             MobileSyncControlEvent::MobileBusyRestoring => {
                 let note = "Điện thoại đang bận sao lưu/khôi phục phiên trước — hãy mở Zalo trên điện thoại xác nhận hoặc thử lại sau ít phút".to_string();
                 self.sync_state
                     .set_last_mobile_sync_status(Some(note.clone()));
+                self.sync_state.set_last_mobile_sync_stage(Some(
+                    crate::protocol::sync::PhoneSyncStage::WaitingConfirmation,
+                ));
                 self.emit(CoreEvent::StatusUpdate(note));
             }
             MobileSyncControlEvent::UserConfirmed => {
@@ -316,12 +325,18 @@ impl CoreEngine {
                     "Điện thoại đã xác nhận đồng bộ — đang nén và đóng gói tin nhắn…".to_string();
                 self.sync_state
                     .set_last_mobile_sync_status(Some(note.clone()));
+                self.sync_state.set_last_mobile_sync_stage(Some(
+                    crate::protocol::sync::PhoneSyncStage::Confirmed,
+                ));
                 self.emit(CoreEvent::StatusUpdate(note));
             }
             MobileSyncControlEvent::UserRejected => {
                 let note = "Bạn đã từ chối yêu cầu đồng bộ tin nhắn trên điện thoại".to_string();
                 self.sync_state
                     .set_last_mobile_sync_status(Some(note.clone()));
+                self.sync_state.set_last_mobile_sync_stage(Some(
+                    crate::protocol::sync::PhoneSyncStage::Rejected,
+                ));
                 self.emit(CoreEvent::StatusUpdate(note));
             }
             MobileSyncControlEvent::BackupReady {
