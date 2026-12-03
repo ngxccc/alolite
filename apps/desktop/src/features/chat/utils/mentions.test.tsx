@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ChatMessage } from "@/shared/types/ipc.generated";
 import { getMentionClassName, MessageText } from "@/features/chat/components/message-text";
-import { MENTION_ALL_ID, parseMessageMentions } from "./mentions";
+import { collectThreadMentionNames, MENTION_ALL_ID, parseMessageMentions } from "./mentions";
 
 function sampleMessage(patch: Partial<ChatMessage>): ChatMessage {
   return {
@@ -212,4 +212,61 @@ describe("MessageText renderer", () => {
     expect(html.startsWith("<span>")).toBe(true);
     expect(html).toContain('data-mention="all"');
   });
+});
+
+describe("thread member fallback mentions", () => {
+  it("highlights cached or optimistic @member mentions using thread member names longest-first", () => {
+    const segments = parseMessageMentions(
+      sampleMessage({
+        text: "@Nguyễn Quốc Đương nộp báo cáo chua m, hỏi @Nguyễn luôn nhé",
+      }),
+      ["Nguyễn Quốc Đương", "Nguyễn"],
+    );
+
+    expect(segments).toEqual([
+      { kind: "mention", text: "@Nguyễn Quốc Đương", uid: undefined, isAll: false },
+      { kind: "text", text: " nộp báo cáo chua m, hỏi " },
+      { kind: "mention", text: "@Nguyễn", uid: undefined, isAll: false },
+      { kind: "text", text: " luôn nhé" },
+    ]);
+  });
+
+  it("does not match partial name prefixes or email addresses in fallback mode", () => {
+    const segments = parseMessageMentions(
+      sampleMessage({
+        text: "Gửi @Anh và mail@An.vn nhưng tag @An nhé",
+      }),
+      ["An"],
+    );
+
+    expect(segments).toEqual([
+      { kind: "text", text: "Gửi @Anh và mail@An.vn nhưng tag " },
+      { kind: "mention", text: "@An", uid: undefined, isAll: false },
+      { kind: "text", text: " nhé" },
+    ]);
+  });
+});
+
+it("collects unique non-numeric mention names from thread members, senders, and current user sorted longest-first", () => {
+  const names = collectThreadMentionNames(
+    {
+      is_group: true,
+      name: "Nhóm dự án",
+      presentation: {
+        members: [
+          { id: "100001", name: "Ngọc", avatar: null },
+          { id: "100002", name: "Nguyễn Quốc Đương", avatar: null },
+          { id: "100003", name: "99999999", avatar: null },
+        ],
+      } as Parameters<typeof collectThreadMentionNames>[0]["presentation"],
+      messages: [
+        sampleMessage({ sender: "Duy Lam" }),
+        sampleMessage({ sender: "Tôi" }),
+        sampleMessage({ sender: "duy lam" }),
+      ],
+    },
+    "Trần Văn Ngọc",
+  );
+
+  expect(names).toEqual(["Nguyễn Quốc Đương", "Trần Văn Ngọc", "Duy Lam", "Ngọc"]);
 });

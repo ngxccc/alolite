@@ -42,10 +42,12 @@ export function StickerMessageMedia({ msg }: { msg: ChatMessage }) {
 
 export function PhotoMessageMedia({
   msg,
+  mentionNames,
   flush = false,
   onOpenViewer,
 }: {
   msg: ChatMessage;
+  mentionNames?: readonly string[];
   flush?: boolean;
   onOpenViewer: (texKey: string, fullUrl: string) => void;
 }) {
@@ -97,6 +99,7 @@ export function PhotoMessageMedia({
       {!shouldHideMediaCaption(msg) ? (
         <MessageText
           msg={msg}
+          mentionNames={mentionNames}
           as="span"
           className={cn("select-text", flush ? "px-3 pt-1.5" : "pt-1.5")}
         />
@@ -107,12 +110,14 @@ export function PhotoMessageMedia({
 
 export function VideoMessageMedia({
   msg,
+  mentionNames,
   downloadDir,
   inlineVideoSupported,
   inlineVideoReason,
   onNotify,
 }: {
   msg: ChatMessage;
+  mentionNames?: readonly string[];
   downloadDir: string;
   inlineVideoSupported: boolean;
   inlineVideoReason: string | null;
@@ -204,7 +209,12 @@ export function VideoMessageMedia({
         </Button>
       ) : null}
       {!shouldHideMediaCaption(msg) ? (
-        <MessageText msg={msg} as="span" className="text-base select-text" />
+        <MessageText
+          msg={msg}
+          mentionNames={mentionNames}
+          as="span"
+          className="text-base select-text"
+        />
       ) : null}
       {videoUrl ? (
         <Button

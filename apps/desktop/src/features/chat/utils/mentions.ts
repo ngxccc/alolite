@@ -1,4 +1,4 @@
-import type { ChatMessage } from "@/shared/types/ipc.generated";
+import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
 
 export const MENTION_ALL_ID = "-1";
 
@@ -16,13 +16,17 @@ export type MessageTextSegment =
 
 export type MentionSourceMessage = Pick<ChatMessage, "text" | "wire_ref" | "history_source">;
 
+export type MentionThreadContext = Pick<Thread, "is_group" | "name" | "presentation" | "messages">;
+
 interface MentionRange {
   readonly start: number;
   readonly end: number;
   readonly uid?: string;
 }
 
+const NUMERIC_UID_REGEX = /^\d{6,}$/;
 const FALLBACK_ALL_REGEX = /(^|[\s([{"'“‘])(@all)(?=$|[\s.,!?;:)\]}"'”’])/gi;
+const IGNORED_SENDER_NAMES = new Set(["tôi", "bạn", "thành viên"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -35,6 +39,10 @@ function toUnknownArray(value: unknown): readonly unknown[] | null {
     items.push(item);
   }
   return items;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function parseNonNegativeInt(value: unknown): number | null {
@@ -85,18 +93,22 @@ function parseRawMentionArray(raw: unknown): readonly unknown[] | null {
 function collectRawMentions(msg: MentionSourceMessage): readonly unknown[] {
   const fields = msg.wire_ref?.fields;
   if (isRecord(fields)) {
-    const fromMentions = parseRawMentionArray(fields.mentions);
-    if (fromMentions && fromMentions.length > 0) {
-      return fromMentions;
-    }
-    const fromMentionInfo = parseRawMentionArray(fields.mentionInfo);
-    if (fromMentionInfo && fromMentionInfo.length > 0) {
-      return fromMentionInfo;
+    for (const key of ["mentions", "mentionInfo", "mentionsList"] as const) {
+      const candidate = parseRawMentionArray(fields[key]);
+      if (candidate && candidate.length > 0) {
+        return candidate;
+      }
     }
   }
 
-  if (isRecord(msg.history_source) && isRecord(msg.history_source.meta)) {
-    const fromHistory = parseRawMentionArray(msg.history_source.meta.mentionsList);
+  if (isRecord(msg.history_source)) {
+    if (isRecord(msg.history_source.meta)) {
+      const fromMeta = parseRawMentionArray(msg.history_source.meta.mentionsList);
+      if (fromMeta && fromMeta.length > 0) {
+        return fromMeta;
+      }
+    }
+    const fromHistory = parseRawMentionArray(msg.history_source.mentions);
     if (fromHistory && fromHistory.length > 0) {
       return fromHistory;
     }
@@ -143,12 +155,71 @@ function normalizeRanges(ranges: readonly MentionRange[]): MentionRange[] {
   return nonOverlapping;
 }
 
-function appendFallbackAllSegments(text: string, out: MessageTextSegment[]): void {
+export function collectThreadMentionNames(
+  thread: MentionThreadContext,
+  currentUserName?: string | null,
+): readonly string[] {
+  const deduped = new Map<string, string>();
+
+  const register = (raw?: string | null): void => {
+    if (!raw) return;
+    const normalized = raw.normalize("NFC").trim();
+    if (!normalized || NUMERIC_UID_REGEX.test(normalized)) return;
+    const key = normalized.toLocaleLowerCase("vi");
+    if (IGNORED_SENDER_NAMES.has(key) || key === "all") return;
+    if (!deduped.has(key)) {
+      deduped.set(key, normalized);
+    }
+  };
+
+  for (const member of thread.presentation.members) {
+    register(member.name);
+  }
+  for (const message of thread.messages) {
+    register(message.sender);
+  }
+  if (!thread.is_group) {
+    register(thread.name);
+  }
+  register(currentUserName);
+
+  return [...deduped.values()].sort((a, b) => b.length - a.length);
+}
+
+function buildFallbackRegex(mentionNames?: readonly string[]): RegExp {
+  if (!mentionNames || mentionNames.length === 0) {
+    return FALLBACK_ALL_REGEX;
+  }
+
+  const tokens = new Map<string, string>([["@all", "@all"]]);
+  for (const rawName of mentionNames) {
+    const trimmed = rawName.trim();
+    if (!trimmed) continue;
+    const token = `@${trimmed}`;
+    const key = token.toLocaleLowerCase("vi");
+    if (!tokens.has(key)) {
+      tokens.set(key, token);
+    }
+  }
+
+  const alternation = [...tokens.values()]
+    .sort((a, b) => b.length - a.length)
+    .map(escapeRegExp)
+    .join("|");
+
+  return new RegExp(`(^|[\\s([{"'“‘])(${alternation})(?=$|[\\s.,!?;:)\\]}"'”’])`, "gi");
+}
+
+function appendFallbackMentionSegments(
+  text: string,
+  fallbackRegex: RegExp,
+  out: MessageTextSegment[],
+): void {
   if (!text) return;
 
-  FALLBACK_ALL_REGEX.lastIndex = 0;
+  fallbackRegex.lastIndex = 0;
   let cursor = 0;
-  let match = FALLBACK_ALL_REGEX.exec(text);
+  let match = fallbackRegex.exec(text);
 
   while (match !== null) {
     const prefix = match[1] ?? "";
@@ -159,14 +230,16 @@ function appendFallbackAllSegments(text: string, out: MessageTextSegment[]): voi
     if (tokenStart > cursor) {
       out.push({ kind: "text", text: text.slice(cursor, tokenStart) });
     }
+    const matchedText = text.slice(tokenStart, tokenEnd);
+    const isAll = matchedText.toLowerCase() === "@all";
     out.push({
       kind: "mention",
-      text: text.slice(tokenStart, tokenEnd),
-      uid: MENTION_ALL_ID,
-      isAll: true,
+      text: matchedText,
+      uid: isAll ? MENTION_ALL_ID : undefined,
+      isAll,
     });
     cursor = tokenEnd;
-    match = FALLBACK_ALL_REGEX.exec(text);
+    match = fallbackRegex.exec(text);
   }
 
   if (cursor < text.length) {
@@ -174,16 +247,20 @@ function appendFallbackAllSegments(text: string, out: MessageTextSegment[]): voi
   }
 }
 
-export function parseMessageMentions(msg: MentionSourceMessage): readonly MessageTextSegment[] {
+export function parseMessageMentions(
+  msg: MentionSourceMessage,
+  mentionNames?: readonly string[],
+): readonly MessageTextSegment[] {
   const { text } = msg;
   if (!text) return [];
 
   const rawMentions = collectRawMentions(msg);
   const ranges = normalizeRanges(extractStructuredRanges(text, rawMentions));
+  const fallbackRegex = buildFallbackRegex(mentionNames);
 
   if (ranges.length === 0) {
     const fallback: MessageTextSegment[] = [];
-    appendFallbackAllSegments(text, fallback);
+    appendFallbackMentionSegments(text, fallbackRegex, fallback);
     return fallback;
   }
 
@@ -192,7 +269,7 @@ export function parseMessageMentions(msg: MentionSourceMessage): readonly Messag
 
   for (const range of ranges) {
     if (range.start > cursor) {
-      appendFallbackAllSegments(text.slice(cursor, range.start), segments);
+      appendFallbackMentionSegments(text.slice(cursor, range.start), fallbackRegex, segments);
     }
     const mentionText = text.slice(range.start, range.end);
     segments.push({
@@ -205,7 +282,7 @@ export function parseMessageMentions(msg: MentionSourceMessage): readonly Messag
   }
 
   if (cursor < text.length) {
-    appendFallbackAllSegments(text.slice(cursor), segments);
+    appendFallbackMentionSegments(text.slice(cursor), fallbackRegex, segments);
   }
 
   return segments;

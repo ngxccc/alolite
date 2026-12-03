@@ -16,12 +16,13 @@ export function getMentionClassName(isOutgoing: boolean, isAll: boolean): string
 
 interface MessageTextProps {
   msg: Pick<ChatMessage, "text" | "is_outgoing" | "wire_ref" | "history_source">;
+  mentionNames?: readonly string[];
   className?: string;
   as?: "div" | "span";
 }
 
-export function MessageText({ msg, className, as = "div" }: MessageTextProps) {
-  const segments = parseMessageMentions(msg);
+export function MessageText({ msg, mentionNames, className, as = "div" }: MessageTextProps) {
+  const segments = parseMessageMentions(msg, mentionNames);
   const content = segments.map((segment, index) => {
     switch (segment.kind) {
       case "text":

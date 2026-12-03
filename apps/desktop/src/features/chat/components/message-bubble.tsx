@@ -37,6 +37,7 @@ interface MessageBubbleProps {
   isGroupedWithPrev: boolean;
   highlighted: boolean;
   senderInfo: ResolvedSender | null;
+  mentionNames?: readonly string[];
   jumpToQuoted: (msg: ChatMessage) => void;
   resolveReplySenderName: (raw?: string | null) => string;
   setRef: (el: HTMLDivElement | null) => void;
@@ -48,6 +49,7 @@ export function MessageBubble({
   isGroupedWithPrev,
   highlighted,
   senderInfo,
+  mentionNames,
   jumpToQuoted,
   resolveReplySenderName,
   setRef,
@@ -165,6 +167,7 @@ export function MessageBubble({
           ) : isVideoMessage(msg) && msg.link_url ? (
             <VideoMessageMedia
               msg={msg}
+              mentionNames={mentionNames}
               downloadDir={downloadDir}
               inlineVideoSupported={inlineVideoSupported}
               inlineVideoReason={inlineVideoReason}
@@ -173,6 +176,7 @@ export function MessageBubble({
           ) : isPhotoBubble ? (
             <PhotoMessageMedia
               msg={msg}
+              mentionNames={mentionNames}
               flush={isFlushMedia}
               onOpenViewer={(texKey, fullUrl) =>
                 setImageViewerState({
@@ -188,7 +192,11 @@ export function MessageBubble({
             <FileMessageMedia msg={msg} downloadDir={downloadDir} flush={isFlushMedia} />
           ) : (
             <div className="min-w-0">
-              <MessageText msg={msg} className="wrap-anywhere select-text" />
+              <MessageText
+                msg={msg}
+                mentionNames={mentionNames}
+                className="wrap-anywhere select-text"
+              />
               <LinkPreviewCard msg={msg} />
             </div>
           )}

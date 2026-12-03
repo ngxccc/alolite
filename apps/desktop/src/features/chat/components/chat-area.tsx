@@ -4,12 +4,13 @@ import { cn } from "cn";
 import { dayKey, matchesVnQuery } from "@/shared/utils/text";
 import { checkFriendStatus, loadGroupHistory } from "@/shared/commands";
 import { ChatMessageList } from "@/shared/ui/chat";
-import { useChatStore, useContactsStore, useUIStore } from "@/stores";
+import { useAuthStore, useChatStore, useContactsStore, useUIStore } from "@/stores";
 import { Composer } from "./composer";
 import { ChatHeader } from "./chat-header";
 import { PinnedBar } from "./pinned-bar";
 import { DateDivider } from "./date-divider";
 import { ChatHistoryBanners } from "./chat-history-banners";
+import { collectThreadMentionNames } from "@/features/chat/utils/mentions";
 import { MessageBubble } from "./message-bubble";
 import { useChatScroll } from "./use-chat-scroll";
 import { useSenderLookup } from "./use-sender-lookup";
@@ -33,6 +34,8 @@ export function ChatArea() {
     : (thread?.messages.filter((m) => m.is_pinned) ?? []);
 
   const { resolveSender, resolveReplySenderName } = useSenderLookup();
+  const currentUserName = useAuthStore((s) => s.displayName);
+  const mentionNames = thread ? collectThreadMentionNames(thread, currentUserName) : [];
 
   let visibleMessages = thread?.messages ?? [];
   if (filterStarredOnly) {
@@ -130,6 +133,7 @@ export function ChatArea() {
                 isGroupedWithPrev={isGroupedWithPrev}
                 highlighted={highlighted}
                 senderInfo={senderInfo}
+                mentionNames={mentionNames}
                 jumpToQuoted={jumpToQuoted}
                 resolveReplySenderName={resolveReplySenderName}
                 setRef={(el) => {
