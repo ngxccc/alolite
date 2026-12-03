@@ -1,115 +1,83 @@
 # Security and cryptography standards
 
-Threat model: local desktop client holding a live Zalo session. The main risks are credential leakage, session theft, and protocol misuse.
-
----
+This threat model covers a local desktop client holding a live Zalo session. The main risks are credential leakage, session theft, and protocol misuse.
 
 ## 1. Secret inventory
 
-| Secret                     | Location                   | Rule                                                                             |
-| :------------------------- | :------------------------- | :------------------------------------------------------------------------------- |
-| `zpw_sek` (session cookie) | `session.json`             | Never log, never commit, never send anywhere except Zalo hosts.                  |
-| `zpw_enk` (encryption key) | `session.json`             | Same; derive AES key in memory only.                                             |
-| Cookies / IMEI             | `session.json`             | Same; IMEI is a hardware identifier.                                             |
-| Password                   | memory only                | Never persist, never log.                                                        |
-| Raw captures               | `re-notes/local/`, `dump/` | Keep raw captures gitignored; public specs live clean-room in `re-notes/specs/`. |
-
-`session.json` and `*.db` are gitignored and documented in `SESSION_SECURITY.md`. Both rules are non-negotiable.
-
----
+- `session.json` holds `zpw_sek`, `zpw_enk`, cookies, and IMEI. Keep it gitignored, never log or commit it, never copy it into reports or backups, and never send it outside Zalo hosts. Derive AES keys from `zpw_enk` in memory only.
+- Passwords live in memory only. Never persist or log a password.
+- Local databases and captures (`*.db`, `re-notes/local/`, `dump/`) stay gitignored. Clean-room protocol specifications live in `re-notes/specs/`.
 
 ## 2. Secret handling in code
 
-- Never format a secret into an error, log line, panic message, or UI toast.
+- Never interpolate secrets into errors, logs, panics, or UI toasts:
+
   ```rust
   // Bad
   anyhow!("login failed with cookie {cookie}")
   // Good
   anyhow!("login failed: session cookie rejected (error_code 600)")
   ```
-- Never `Debug`-print a session struct; give it a manual `Debug` that redacts fields.
-- Zeroize derived key material after use where practical (`zeroize` crate) or keep its scope minimal.
-- Compare MACs, hashes, and tokens with a constant-time comparison; never use `==` on secret bytes.
-- Do not add a dependency that phones home; audit new crates for network behaviour.
 
----
+- Never `#[derive(Debug)]` on session structs. Implement a manual `Debug` that redacts secret fields.
+- Zeroize derived key material after use via `zeroize`, or minimize its lifetime.
 
 ## 3. `session.json` lifecycle
 
-1. Write atomically (temp file and rename) with restrictive permissions (`0600` on Unix).
-2. On read failure or corruption, treat as logged out; never fall back to a default key.
-3. On expiry (`600` / `-102`), delete the file and restart QR login.
-4. On explicit logout, delete the file.
-5. Never copy it into logs, crash reports, backups under the repo, or issue trackers.
-
----
+1. Write the file atomically using a temporary file and rename, with `0600` permissions on Unix.
+2. On read error or corruption, treat the session as logged out. Never fall back to a default key.
+3. On session expiry (`600` or `-102`) or explicit logout, delete the file and restart QR login.
 
 ## 4. Cryptography rules
 
-| Primitive                 | Usage                                   | Rule                                                                    |
-| :------------------------ | :-------------------------------------- | :---------------------------------------------------------------------- |
-| AES-CBC + PKCS#7, zero IV | Zalo `params` compatibility             | Must match the observed server contract; do not "improve" it (INV-1).   |
-| AES-GCM                   | Local at-rest payloads where applicable | Fresh random nonce per message; never reuse a nonce.                    |
-| MD5                       | `signkey` only                          | Protocol compatibility only; never for password or integrity decisions. |
-| Random                    | IDs, salts, nonces                      | Use `OsRng` / `rand` CSPRNG; never time-seeded PRNGs.                   |
-
-- Crypto changes require an ADR (`docs/adr/`) and a known-answer test.
-- Constant-time comparison is mandatory for any secret comparison.
-- Do not invent a new cipher flow; the server rejects it (`18060`).
-
----
+- **AES-CBC with PKCS#7 and a zero IV.** Match the Zalo `params` server contract verbatim. Never invent cipher flows (`INV-1`, and the server rejects invalid payloads with `18060`).
+- **AES-GCM.** Use a fresh CSPRNG nonce per local at-rest payload, and never reuse a nonce.
+- **MD5.** Use MD5 only for `signkey` protocol compatibility, never for passwords or integrity checks.
+- **Randomness.** Generate IDs, salts, and nonces from an OS CSPRNG (`getrandom` or `OsRng`), never from time-seeded PRNGs.
+- **Secret comparison.** Compare MACs, hashes, and tokens in constant time with `subtle`, never with `==`.
+- **Crypto changes.** Any cryptography change requires an ADR in `docs/adr/` and a known-answer test.
 
 ## 5. Input and content safety
 
-- **Untrusted content.** Message text, names, sticker payloads, link previews, file names, and raw JSON.
-- Render as text; never interpret remote content as markup, commands, or paths.
-- Validate and bound lengths, counts, nesting depth, and archive entry paths (no path traversal when unpacking stickers or attachments).
-- Treat URLs from messages as untrusted: parse and restrict schemes before opening.
-- File writes go to app-owned directories with sanitized names; never to an attacker-chosen absolute path.
+Treat messages, names, stickers, link previews, filenames, and raw JSON as untrusted:
 
----
+- Render them as text, and never interpret them as markup, commands, or paths.
+- Bound lengths, counts, nesting depth, and archive entry paths to prevent path traversal.
+- Parse and allowlist URL schemes before opening.
+- Write files only under app-owned directories with sanitized names.
 
-## 6. Logging rules
+## 6. Logging and telemetry
 
-- Log identifiers (`thread_id`, `msg_id`) and `error_code`; never cookies, tokens, passwords, phone numbers, or message bodies of others.
-- Truncate raw payloads (`truncate(&text, 200)`) and redact known secret fields before logging.
-- Logs are local only; do not add remote telemetry without an ADR and explicit user consent.
-
----
+- Log only identifiers (`thread_id`, `msg_id`) and `error_code`. Never log secrets, phone numbers, or message bodies.
+- Truncate raw payloads with `truncate(&text, 200)` and redact known secret fields before logging.
+- Keep logs local. Do not add remote telemetry without an ADR and explicit user consent.
 
 ## 7. Dependencies and supply chain
 
-- Run `cargo audit` before a release; no known-vulnerable dependency ships.
-- Prefer `rustls` (already used) over native TLS for reproducibility.
-- Pin versions in `Cargo.lock`; review lockfile diffs in PRs.
-- New crypto, network, or parsing crates need a one-line justification in the PR.
-
----
+- `cargo deny check`, invoked via `make deny` and in CI, must pass with no vulnerable, yanked, banned, or disallowed-license crates.
+- Enforce `rustls` over native TLS (`openssl` and `native-tls` are banned in `deny.toml`).
+- Commit `Cargo.lock` and review lockfile diffs in PRs.
+- Include a one-line justification in the PR for any new crypto, network, or parsing crate, and reject crates that make outbound network requests.
 
 ## 8. Release and distribution
 
-- Release artifacts are built by CI from tagged commits; no local unsigned binary is published.
-- Do not embed credentials, dev tokens, or debug endpoints in release builds.
-- Keep `dump/`, `qr.png`, `call_relay.json`, and `session*.json` out of packaging and artifacts.
-
----
+- Build release artifacts only in CI from tagged commits. Never publish local unsigned binaries.
+- Never embed credentials, dev tokens, or debug endpoints in release builds.
+- Exclude `dump/`, `qr.png`, `call_relay.json`, and `session*.json` from packages and artifacts.
 
 ## 9. Incident response
 
-If a secret leaks (commit, issue, screenshot, or log):
+If a secret leaks in a commit, issue, screenshot, or log:
 
-1. Revoke the session from the Zalo mobile app (Login History / Active Sessions).
+1. Revoke the session in the Zalo mobile app under Login History or Active Sessions.
 2. Delete the exposed file or comment.
-3. Rotate anything derived from it.
-4. Record the incident and the prevention step in an ADR or issue.
-
----
+3. Rotate any derived credentials.
+4. Document the incident and prevention in an ADR or issue.
 
 ## 10. Review checklist
 
-- [ ] No new secret in code, logs, errors or tests.
-- [ ] New file writes are atomic and permission-restricted.
-- [ ] Secret comparisons are constant-time.
-- [ ] No nonce reuse; randomness from a CSPRNG.
-- [ ] Untrusted content is bounded and never interpreted as code/paths.
-- [ ] `cargo audit` clean for the change set.
+- [ ] No secrets appear in code, logs, errors, or tests.
+- [ ] File writes are atomic and permission-restricted (`0600` for secrets).
+- [ ] Secret comparisons run in constant time via `subtle`, and CSPRNG nonces are never reused.
+- [ ] Untrusted inputs are bounded and never interpreted as code or paths.
+- [ ] `cargo deny check` (`make deny`) passes.
