@@ -1,7 +1,7 @@
 use std::io::Cursor;
 use std::path::PathBuf;
 
-use image::{DynamicImage, ExtendedColorType, ImageEncoder as _, ImageFormat};
+use image::{DynamicImage, ExtendedColorType, ImageEncoder as _};
 
 use crate::services::media_resources::MediaError;
 
@@ -46,7 +46,7 @@ pub fn generate_thumbnail_png_sync(
     let encoder = image::codecs::png::PngEncoder::new(Cursor::new(&mut png_bytes));
     encoder
         .write_image(rgba.as_raw(), width, height, ExtendedColorType::Rgba8)
-        .map_err(|_| MediaError::Decoder)?;
+        .map_err(|_err| MediaError::Decoder)?;
     Ok((width, height, png_bytes))
 }
 
@@ -58,7 +58,7 @@ fn decode_and_resize_dynamic(
     if bytes.is_empty() || max_width == 0 || max_height == 0 {
         return Err(MediaError::Decoder);
     }
-    let dyn_img = image::load_from_memory(bytes).map_err(|_| MediaError::Decoder)?;
+    let dyn_img = image::load_from_memory(bytes).map_err(|_err| MediaError::Decoder)?;
     Ok(resize_within_bounds(dyn_img, max_width, max_height))
 }
 
@@ -84,7 +84,7 @@ pub async fn decode_and_resize_thumbnail(
         decode_and_resize_thumbnail_sync(&bytes, max_width, max_height)
     })
     .await
-    .map_err(|_| MediaError::Decoder)?
+    .map_err(|_err| MediaError::Decoder)?
 }
 
 /// Runs thumbnail decode, resize, and PNG encoding off the Tokio async executor via `spawn_blocking`.
@@ -95,7 +95,7 @@ pub async fn generate_thumbnail_png(
 ) -> Result<(u32, u32, Vec<u8>), MediaError> {
     tokio::task::spawn_blocking(move || generate_thumbnail_png_sync(&bytes, max_width, max_height))
         .await
-        .map_err(|_| MediaError::Decoder)?
+        .map_err(|_err| MediaError::Decoder)?
 }
 
 /// Reads an image file from disk and generates a resized RGBA thumbnail on `spawn_blocking`.
@@ -109,7 +109,7 @@ pub async fn generate_thumbnail_from_file(
         decode_and_resize_thumbnail_sync(&bytes, max_width, max_height)
     })
     .await
-    .map_err(|_| MediaError::Decoder)?
+    .map_err(|_err| MediaError::Decoder)?
 }
 
 /// Encodes an RGBA image buffer to PNG bytes (shared test/helper utility).
@@ -117,7 +117,9 @@ pub async fn generate_thumbnail_from_file(
 fn encode_test_png(width: u32, height: u32, color: [u8; 4]) -> Vec<u8> {
     let img = image::RgbaImage::from_pixel(width, height, image::Rgba(color));
     let mut out = Vec::new();
-    drop(DynamicImage::ImageRgba8(img).write_to(&mut Cursor::new(&mut out), ImageFormat::Png));
+    drop(
+        DynamicImage::ImageRgba8(img).write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png),
+    );
     out
 }
 
@@ -148,7 +150,7 @@ mod tests {
         let raw = encode_test_png(600, 300, [40, 200, 80, 255]);
         let (w, h, png) = generate_thumbnail_png(raw, 150, 150).await.unwrap();
         assert_eq!((w, h), (150, 75));
-        let decoded = image::load_from_memory_with_format(&png, ImageFormat::Png).unwrap();
+        let decoded = image::load_from_memory_with_format(&png, image::ImageFormat::Png).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (150, 75));
     }
 
