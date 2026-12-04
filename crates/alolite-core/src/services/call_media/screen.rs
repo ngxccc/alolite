@@ -3,7 +3,9 @@
 //! Supports XDG Desktop Portal (`ashpd::desktop::screencast::Screencast`) on
 //! Wayland/X11, `ffmpeg` `x11grab`/`gdigrab` fallbacks, and `NullScreenCapture` for CI tests.
 
-use anyhow::{bail, Result};
+use anyhow::Result;
+#[cfg(feature = "call")]
+use anyhow::bail;
 
 use super::video::I420Frame;
 
