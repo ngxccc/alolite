@@ -3,7 +3,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 
 use super::zrtp::{
     P2pBody, P2pKind, P2pSignalSubCmd, ReqForwardSubCmd, ZRTPPacket, ZrtpCmd, MSG_AUDIO_RTCP_UP,
-    MSG_AUDIO_RTP_UP,
+    MSG_AUDIO_RTP_UP, MSG_VIDEO_RTP_UP,
 };
 
 pub const RELAY_STREAK_TEARDOWN_THRESHOLD: u32 = 25;
@@ -60,6 +60,8 @@ pub enum P2pRxOutcome {
     Handled,
     AudioMedia(Vec<u8>),
     AudioRtcp(Vec<u8>),
+    VideoMedia(Vec<u8>),
+    VideoRtcp(Vec<u8>),
     /// Rejected by `ADV-3` (`callId` mismatch or `senderRole == ownRole`).
     Drop,
 }
@@ -286,7 +288,8 @@ impl P2pController {
                 (P2pRxOutcome::AudioMedia(bytes), out)
             }
             (P2pKind::AudioRtcp, P2pBody::Media(bytes)) => (P2pRxOutcome::AudioRtcp(bytes), out),
-            (P2pKind::Video | P2pKind::VideoRtcp, _) => (P2pRxOutcome::Handled, out),
+            (P2pKind::Video, P2pBody::Media(bytes)) => (P2pRxOutcome::VideoMedia(bytes), out),
+            (P2pKind::VideoRtcp, P2pBody::Media(bytes)) => (P2pRxOutcome::VideoRtcp(bytes), out),
             _ => (P2pRxOutcome::Handled, out),
         }
     }
@@ -300,6 +303,21 @@ impl P2pController {
         } else {
             P2pOutbound::ToRelay(ZRTPPacket::RelayMediaUp {
                 msg_type: MSG_AUDIO_RTP_UP,
+                server_token: self.server_token,
+                payload: srtp_payload,
+            })
+        }
+    }
+
+    pub fn build_outbound_video(&self, srtp_payload: Vec<u8>) -> P2pOutbound {
+        if let P2pState::Active { peer_addr, .. } = self.state {
+            P2pOutbound::ToPeer(
+                peer_addr,
+                ZRTPPacket::p2p_video(self.own_role, self.call_id, srtp_payload),
+            )
+        } else {
+            P2pOutbound::ToRelay(ZRTPPacket::RelayMediaUp {
+                msg_type: MSG_VIDEO_RTP_UP,
                 server_token: self.server_token,
                 payload: srtp_payload,
             })

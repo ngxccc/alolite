@@ -1210,7 +1210,12 @@ impl CallManager {
                         drop(g);
                         self.emit_snapshot(None);
                     }
-                    CallEffect::CameraChanged(_enabled) => {
+                    CallEffect::CameraChanged(enabled) => {
+                        let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(ref handle) = g.media_handle {
+                            handle.send_cmd(MediaLoopCmd::SetCameraEnabled(enabled));
+                        }
+                        drop(g);
                         self.emit_snapshot(None);
                     }
                     CallEffect::CallFinished { reason, .. } => {

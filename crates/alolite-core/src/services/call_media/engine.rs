@@ -69,6 +69,7 @@ pub enum MediaLoopCmd {
     },
     SetMuted(bool),
     SetHeld(bool),
+    SetCameraEnabled(bool),
     SetDevices {
         mic_id: Option<String>,
         speaker_id: Option<String>,
@@ -425,6 +426,8 @@ impl CallMediaEngine {
 
         let muted_flag = Arc::new(AtomicBool::new(false));
         let held_flag = Arc::new(AtomicBool::new(false));
+        let camera_flag = Arc::new(AtomicBool::new(false));
+        let mut video_assembler = super::video::VideoAssembler::new(false);
         let reopen_mic_flag = Arc::new(AtomicBool::new(false));
         let reopen_spk_flag = Arc::new(AtomicBool::new(false));
         let pending_devices = Arc::new(StdMutex::new((init_mic, init_spk)));
@@ -528,6 +531,9 @@ impl CallMediaEngine {
                         MediaLoopCmd::SetHeld(h) => {
                             held_flag.store(h, Ordering::Relaxed);
                         }
+                        MediaLoopCmd::SetCameraEnabled(enabled) => {
+                            camera_flag.store(enabled, Ordering::Relaxed);
+                        }
                         MediaLoopCmd::SetDevices { mic_id, speaker_id } => {
                             let (mic_changed, spk_changed) = {
                                 let mut dev_g = pending_devices
@@ -621,6 +627,18 @@ impl CallMediaEngine {
                                     rx_decode_ok += 1;
                                     last_rx_at = Instant::now();
                                     p2p.on_relay_audio_received(now_ms());
+                                }
+                            } else if msg_type == crate::protocol::call::zrtp::MSG_VIDEO_DOWN {
+                                if !held_flag.load(Ordering::Relaxed)
+                                    && decode_video_rtp_packet(
+                                        &payload,
+                                        srtp_rx.as_mut(),
+                                        &mut video_assembler,
+                                        &srtp_drop_count,
+                                        now_ms(),
+                                    )
+                                {
+                                    last_rx_at = Instant::now();
                                 }
                             } else {
                                 rx_relay_other += 1;
@@ -830,6 +848,86 @@ async fn select_relay_with_echo<T: MediaTransport>(
         return Some(from);
     }
     None
+}
+
+
+#[must_use]
+pub fn build_video_rtp(
+    seq: u16,
+    ts: u32,
+    pt: u8,
+    marker: bool,
+    ssrc: u32,
+    payload: &[u8],
+) -> Vec<u8> {
+    let mut pkt = Vec::with_capacity(12 + payload.len());
+    pkt.push(0x80);
+    pkt.push((pt & 0x7f) | if marker { 0x80 } else { 0x00 });
+    pkt.extend_from_slice(&seq.to_be_bytes());
+    pkt.extend_from_slice(&ts.to_be_bytes());
+    pkt.extend_from_slice(&ssrc.to_be_bytes());
+    pkt.extend_from_slice(payload);
+    pkt
+}
+
+#[must_use]
+pub fn parse_video_rtp(rtp: &[u8]) -> Option<super::video::VideoRtpPacket> {
+    if rtp.len() < 12 || (rtp[0] >> 6) != 2 {
+        return None;
+    }
+    let cc = usize::from(rtp[0] & 0x0f);
+    let mut off = 12 + cc * 4;
+    let has_ext = (rtp[0] & 0x10) != 0;
+    if has_ext {
+        if rtp.len() < off + 4 {
+            return None;
+        }
+        let ext_words = usize::from(u16::from_be_bytes([rtp[off + 2], rtp[off + 3]]));
+        off += 4 + ext_words * 4;
+    }
+    let mut end = rtp.len();
+    if (rtp[0] & 0x20) != 0 && end > off {
+        let pad = usize::from(rtp[end - 1]);
+        if pad > 0 && end >= off + pad {
+            end -= pad;
+        }
+    }
+    if off > end {
+        return None;
+    }
+    Some(super::video::VideoRtpPacket {
+        ts: u32::from_be_bytes([rtp[4], rtp[5], rtp[6], rtp[7]]),
+        pt: rtp[1] & 0x7f,
+        marker: (rtp[1] & 0x80) != 0,
+        payload: rtp[off..end].to_vec(),
+        seq: u16::from_be_bytes([rtp[2], rtp[3]]),
+        roc: 0,
+    })
+}
+
+fn decode_video_rtp_packet(
+    payload: &[u8],
+    srtp_rx: Option<&mut SrtpContext>,
+    assembler: &mut super::video::VideoAssembler,
+    srtp_drop_count: &AtomicU64,
+    now_ms: u64,
+) -> bool {
+    let rtp_bytes = if let Some(ctx) = srtp_rx {
+        match ctx.unprotect_rtp(payload) {
+            Ok(plain) => plain,
+            Err(_) => {
+                srtp_drop_count.fetch_add(1, Ordering::Relaxed);
+                return false;
+            }
+        }
+    } else {
+        payload.to_vec()
+    };
+    let Some(pkt) = parse_video_rtp(&rtp_bytes) else {
+        return false;
+    };
+    let _assembled = assembler.push(&pkt, now_ms);
+    true
 }
 
 pub fn build_minimal_rtp(seq: u16, ssrc: u32, payload: &[u8]) -> Vec<u8> {
@@ -1574,5 +1672,17 @@ mod tests {
             })
             .unwrap();
         run_task.await.unwrap();
+    }
+
+    #[test]
+    fn build_and_parse_video_rtp_roundtrip() {
+        let payload = vec![0x00, 0x00, 0x00, 0x01, 0x65, 0x88];
+        let rtp = build_video_rtp(42, 90_000, super::super::video::VIDEO_KEY_PT, true, 12345, &payload);
+        let parsed = parse_video_rtp(&rtp).expect("parse video rtp");
+        assert_eq!(parsed.seq, 42);
+        assert_eq!(parsed.ts, 90_000);
+        assert_eq!(parsed.pt, super::super::video::VIDEO_KEY_PT);
+        assert!(parsed.marker);
+        assert_eq!(parsed.payload, payload);
     }
 }

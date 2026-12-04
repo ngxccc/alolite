@@ -406,6 +406,26 @@ impl ZRTPPacket {
         }
     }
 
+    pub fn p2p_video(sender_role: u8, call_id: u32, srtp_payload: Vec<u8>) -> Self {
+        Self::P2p {
+            magic: 0x00,
+            sender_role,
+            call_id,
+            kind: P2pKind::Video,
+            body: P2pBody::Media(srtp_payload),
+        }
+    }
+
+    pub fn p2p_video_rtcp(sender_role: u8, call_id: u32, rtcp_payload: Vec<u8>) -> Self {
+        Self::P2p {
+            magic: 0x00,
+            sender_role,
+            call_id,
+            kind: P2pKind::VideoRtcp,
+            body: P2pBody::Media(rtcp_payload),
+        }
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         match self {
             Self::Control {
