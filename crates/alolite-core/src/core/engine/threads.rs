@@ -12,8 +12,9 @@ use crate::clock::unix_now;
 use crate::core::events::CoreEvent;
 use crate::protocol::messaging::polling::{get_cloud_messages, get_last_msgs};
 use crate::protocol::messaging::threads::{
-    delete_conversation, fetch_pinned_topics, is_generic_thread_name, set_hidden_conversation,
-    update_pinned_conversation, DeleteConversationAnchor,
+    delete_conversation, fetch_pinned_topics, get_hidden_conversations, is_generic_thread_name,
+    set_hidden_conversation, update_pinned_conversation, DeleteConversationAnchor,
+    HiddenChatControlEvent, HiddenChatSnapshot,
 };
 use crate::protocol::messaging::unread::{
     get_mute_snapshot, set_mute_conversation, set_unread_mark, MuteSnapshot,
@@ -684,6 +685,10 @@ impl CoreEngine {
             return;
         }
         self.sync_hidden_conversations(&s).await;
+        if !outcome.hidden_chat_events.is_empty() {
+            self.apply_hidden_chat_controls(outcome.hidden_chat_events)
+                .await;
+        }
         if let Some(mutes) = outcome.mutes {
             let normalized = self.sync_mute_snapshot_into_settings(mutes);
             self.emit(CoreEvent::MuteSnapshotSynced(normalized));
@@ -713,35 +718,125 @@ impl CoreEngine {
     }
 
     pub(super) async fn sync_hidden_conversations(&self, s: &Session) {
-        let Ok((server_pin, server_hidden_threads)) =
-            crate::messaging::threads::mutations::get_hidden_conversations(s).await
-        else {
-            return;
-        };
-        let pin_path = self.paths.data_dir().join("hidden_pin.sha256");
-        let mut next = self.settings();
-        let mut changed = false;
-        if let Some(pin_hash) = server_pin {
-            let _ = std::fs::write(&pin_path, &pin_hash);
-            if !next.hidden_chat_pin_configured {
-                next.hidden_chat_pin_configured = true;
-                changed = true;
+        match get_hidden_conversations(s).await {
+            Ok(snapshot) => self.apply_hidden_chat_snapshot(snapshot).await,
+            Err(e) => {
+                crate::logger::log_error("core::sync_hidden_conversations", &e.to_string());
             }
+        }
+    }
+
+    pub(super) async fn apply_hidden_chat_snapshot(&self, snapshot: HiddenChatSnapshot) {
+        let pin_path = self.paths.data_dir().join("hidden_pin.sha256");
+        let has_pin = if let Some(pin_hash) = snapshot.pin_hash {
+            let _ = std::fs::write(&pin_path, &pin_hash);
+            true
         } else {
             let _ = std::fs::remove_file(&pin_path);
-            if next.hidden_chat_pin_configured {
-                next.hidden_chat_pin_configured = false;
+            false
+        };
+
+        let mut server_set = std::collections::HashSet::with_capacity(snapshot.threads.len());
+        let mut group_flags = std::collections::HashMap::with_capacity(snapshot.threads.len());
+        for item in snapshot.threads {
+            let canonical_id = self.canonical_thread_id(&item.thread_id, item.is_group);
+            group_flags.insert(canonical_id.clone(), item.is_group);
+            server_set.insert(canonical_id);
+        }
+
+        let prev_hidden = self.settings().hidden_threads;
+        for removed in prev_hidden.difference(&server_set) {
+            let is_group = removed.starts_with('g') || removed.starts_with("group_");
+            self.store.set_thread_hidden(removed, is_group, false).await;
+        }
+        for added in server_set.difference(&prev_hidden) {
+            let is_group = group_flags.get(added).copied().unwrap_or(false);
+            self.store.set_thread_hidden(added, is_group, true).await;
+        }
+
+        if let Some(updated) = self.settings.update_if_changed(|settings| {
+            let mut changed = false;
+            if settings.hidden_chat_pin_configured != has_pin {
+                settings.hidden_chat_pin_configured = has_pin;
                 changed = true;
             }
+            if settings.hidden_threads != server_set {
+                settings.hidden_threads = server_set.clone();
+                changed = true;
+            }
+            changed
+        }) {
+            self.emit(CoreEvent::SettingsUpdated(updated));
         }
-        let server_set: std::collections::HashSet<String> =
-            server_hidden_threads.into_iter().collect();
-        if next.hidden_threads != server_set {
-            next.hidden_threads = server_set;
-            changed = true;
+    }
+
+    pub(super) async fn apply_hidden_chat_controls(&self, events: Vec<HiddenChatControlEvent>) {
+        if events.is_empty() {
+            return;
         }
-        if changed {
-            self.save_settings(next);
+        let pin_path = self.paths.data_dir().join("hidden_pin.sha256");
+        let mut pin_configured: Option<bool> = None;
+        let mut hidden_set = self.settings().hidden_threads;
+
+        for ev in events {
+            match ev {
+                HiddenChatControlEvent::AddRemove {
+                    add_items,
+                    del_items,
+                } => {
+                    for item in del_items {
+                        let canonical_id = self.canonical_thread_id(&item.thread_id, item.is_group);
+                        for alias in thread_id_aliases(&item.thread_id, item.is_group) {
+                            hidden_set.remove(&alias);
+                        }
+                        hidden_set.remove(&canonical_id);
+                        self.store
+                            .set_thread_hidden(&canonical_id, item.is_group, false)
+                            .await;
+                    }
+                    for item in add_items {
+                        let canonical_id = self.canonical_thread_id(&item.thread_id, item.is_group);
+                        for alias in thread_id_aliases(&item.thread_id, item.is_group) {
+                            hidden_set.remove(&alias);
+                        }
+                        hidden_set.insert(canonical_id.clone());
+                        self.store
+                            .set_thread_hidden(&canonical_id, item.is_group, true)
+                            .await;
+                    }
+                }
+                HiddenChatControlEvent::ChangePin { pin_hash } => {
+                    let _ = std::fs::write(&pin_path, &pin_hash);
+                    pin_configured = Some(true);
+                }
+                HiddenChatControlEvent::Reset => {
+                    let _ = std::fs::remove_file(&pin_path);
+                    for prev_id in hidden_set.drain() {
+                        let is_group = prev_id.starts_with('g') || prev_id.starts_with("group_");
+                        self.store
+                            .set_thread_hidden(&prev_id, is_group, false)
+                            .await;
+                    }
+                    pin_configured = Some(false);
+                }
+            }
+        }
+
+        if let Some(updated) = self.settings.update_if_changed(|settings| {
+            let mut changed = false;
+            if let Some(cfg) = pin_configured {
+                if settings.hidden_chat_pin_configured != cfg {
+                    settings.hidden_chat_pin_configured = cfg;
+                    changed = true;
+                }
+            }
+            if settings.hidden_threads != hidden_set {
+                settings.hidden_threads = hidden_set.clone();
+                changed = true;
+            }
+            changed
+        }) {
+            self.emit(CoreEvent::SettingsUpdated(updated));
         }
     }
 
@@ -788,7 +883,9 @@ impl CoreEngine {
                         PollTickOutcome::Updated {
                             threads,
                             mute_events,
+                            hidden_chat_events,
                             sync_controls,
+                            has_reset,
                         } => {
                             for sync_ev in sync_controls {
                                 if !self.store.matches_account_epoch(&uin, start_epoch) {
@@ -802,6 +899,12 @@ impl CoreEngine {
                             }
                             if !mute_events.is_empty() {
                                 self.emit(CoreEvent::MuteEventsReceived(mute_events));
+                            }
+                            if has_reset {
+                                self.sync_hidden_conversations(&s).await;
+                            }
+                            if !hidden_chat_events.is_empty() {
+                                self.apply_hidden_chat_controls(hidden_chat_events).await;
                             }
                             if !threads.is_empty() {
                                 self.dispatch_autoreplies(&s, &threads).await;
@@ -1659,5 +1762,187 @@ mod tests {
         assert_eq!(anchor.owner_id, "7849722722307246318");
         assert_eq!(anchor.cli_msg_id, "1796304718676");
         assert_eq!(anchor.global_msg_id, "8558233949971");
+    }
+
+    #[tokio::test]
+    async fn ws_hidden_chat_controls_sync_add_remove_change_pin_and_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::common::data_dir::AppPaths::new(dir.path());
+        let mut session = Session::new(paths, false, false).unwrap();
+        session.login = Some(crate::protocol::session::LoginInfo {
+            uin: "100001".into(),
+            display_name: "Me".into(),
+            ..Default::default()
+        });
+        let events = Arc::new(std::sync::Mutex::new(Vec::<CoreEvent>::new()));
+        let sink: Arc<dyn crate::core::events::CoreEventSink> =
+            Arc::new(CollectSink(Arc::clone(&events)));
+        let engine = CoreEngine::builder(session.clone())
+            .sink(sink)
+            .call_audio_mode(crate::core::CallAudioMode::Null)
+            .persist_settings(false)
+            .build();
+        engine.store.switch_account("100001");
+        engine
+            .known_threads
+            .lock()
+            .unwrap()
+            .push(("20002".into(), "Dev Group".into(), true));
+
+        // 1. Remote Web/Mobile hides 1:1 thread "10001" and group "20002" via WS 601
+        let add_ev = crate::socket::WsEvent {
+            version: 1,
+            cmd: crate::protocol::registry::ws::CTRL_PUSH_CTRL,
+            sub_cmd: 0,
+            payload: serde_json::json!({
+                "data": {
+                    "controls": [{
+                        "content": {
+                            "act_type": "hidden_chat",
+                            "act": "add_remove",
+                            "data": "{\"add_items\":[{\"thread_id\":\"10001\",\"is_group\":0},{\"thread_id\":\"20002\",\"is_group\":1}],\"del_items\":[]}"
+                        }
+                    }]
+                }
+            }),
+            ws_cursor_snapshot: None,
+        };
+        engine.handle_ws_event(&session, add_ev).await;
+
+        let settings = engine.settings();
+        assert!(settings.hidden_threads.contains("10001"));
+        assert!(settings.hidden_threads.contains("20002"));
+        assert!(
+            events.lock().unwrap().iter().any(|e| matches!(
+                e,
+                CoreEvent::SettingsUpdated(s)
+                    if s.hidden_threads.contains("10001") && s.hidden_threads.contains("20002")
+            )),
+            "WS hidden_chat add_remove must emit CoreEvent::SettingsUpdated"
+        );
+
+        // 2. Remote change_pin via WS 602
+        let pin_ev = crate::socket::WsEvent {
+            version: 1,
+            cmd: crate::protocol::registry::ws::CTRL_ACTION,
+            sub_cmd: 0,
+            payload: serde_json::json!({
+                "data": {
+                    "controls": [{
+                        "content": {
+                            "act_type": "hidden_chat",
+                            "act": "change_pin",
+                            "data": { "pin": "81dc9bdb52d04dc20036dbd8313ed055" }
+                        }
+                    }]
+                }
+            }),
+            ws_cursor_snapshot: None,
+        };
+        engine.handle_ws_event(&session, pin_ev).await;
+        assert!(engine.settings().hidden_chat_pin_configured);
+        let pin_disk =
+            std::fs::read_to_string(engine.paths().data_dir().join("hidden_pin.sha256")).unwrap();
+        assert_eq!(pin_disk, "81dc9bdb52d04dc20036dbd8313ed055");
+
+        // 3. Remote unhide of "10001" via WS 603
+        let del_ev = crate::socket::WsEvent {
+            version: 1,
+            cmd: crate::protocol::registry::ws::CTRL_PULL_CTRL,
+            sub_cmd: 0,
+            payload: serde_json::json!({
+                "data": {
+                    "controls": [{
+                        "content": {
+                            "act_type": "hidden_chat",
+                            "act": "add_remove",
+                            "data": {
+                                "add_items": [],
+                                "del_items": [{ "thread_id": "10001", "is_group": 0 }]
+                            }
+                        }
+                    }]
+                }
+            }),
+            ws_cursor_snapshot: None,
+        };
+        engine.handle_ws_event(&session, del_ev).await;
+        assert!(!engine.settings().hidden_threads.contains("10001"));
+        assert!(engine.settings().hidden_threads.contains("20002"));
+
+        // 4. Remote reset clears PIN and all hidden threads
+        let reset_ev = crate::socket::WsEvent {
+            version: 1,
+            cmd: crate::protocol::registry::ws::CTRL_PUSH_CTRL,
+            sub_cmd: 0,
+            payload: serde_json::json!({
+                "data": {
+                    "controls": [{
+                        "content": {
+                            "act_type": "hidden_chat",
+                            "act": "reset",
+                            "data": ""
+                        }
+                    }]
+                }
+            }),
+            ws_cursor_snapshot: None,
+        };
+        engine.handle_ws_event(&session, reset_ev).await;
+        assert!(!engine.settings().hidden_chat_pin_configured);
+        assert!(engine.settings().hidden_threads.is_empty());
+        assert!(!engine.paths().data_dir().join("hidden_pin.sha256").exists());
+    }
+
+    #[tokio::test]
+    async fn apply_hidden_chat_snapshot_syncs_pin_canonical_ids_and_emits_settings_updated() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::common::data_dir::AppPaths::new(dir.path());
+        let session = Session::new(paths, false, false).unwrap();
+        let events = Arc::new(std::sync::Mutex::new(Vec::<CoreEvent>::new()));
+        let sink: Arc<dyn crate::core::events::CoreEventSink> =
+            Arc::new(CollectSink(Arc::clone(&events)));
+        let engine = CoreEngine::builder(session)
+            .sink(sink)
+            .call_audio_mode(crate::core::CallAudioMode::Null)
+            .persist_settings(false)
+            .build();
+        engine.store.switch_account("100001");
+        engine
+            .known_threads
+            .lock()
+            .unwrap()
+            .push(("g555".into(), "Team".into(), true));
+
+        engine
+            .apply_hidden_chat_snapshot(HiddenChatSnapshot {
+                pin_hash: Some("d93591bdf7860e1e4ee2fca799911215".into()),
+                threads: vec![
+                    crate::protocol::messaging::threads::HiddenChatThreadRef {
+                        thread_id: "555".into(),
+                        is_group: true,
+                    },
+                    crate::protocol::messaging::threads::HiddenChatThreadRef {
+                        thread_id: "900".into(),
+                        is_group: false,
+                    },
+                ],
+            })
+            .await;
+
+        let settings = engine.settings();
+        assert!(settings.hidden_chat_pin_configured);
+        assert!(settings.hidden_threads.contains("g555"));
+        assert!(settings.hidden_threads.contains("900"));
+        assert!(
+            events.lock().unwrap().iter().any(|e| matches!(
+                e,
+                CoreEvent::SettingsUpdated(s)
+                    if s.hidden_chat_pin_configured
+                        && s.hidden_threads.contains("g555")
+                        && s.hidden_threads.contains("900")
+            )),
+            "apply_hidden_chat_snapshot must emit CoreEvent::SettingsUpdated"
+        );
     }
 }

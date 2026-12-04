@@ -12,7 +12,7 @@ use crate::protocol::messaging::polling::{
     get_chat_from_polling, get_cloud_messages, get_last_msgs, snapshot_newest_numeric_ids,
     CloudMessagesPage, PollBatch, PollState,
 };
-use crate::protocol::messaging::threads::is_generic_thread_name;
+use crate::protocol::messaging::threads::{is_generic_thread_name, HiddenChatControlEvent};
 use crate::protocol::messaging::unread::{
     get_mute_snapshot, MuteControlEvent, MuteSnapshot, UnreadState,
 };
@@ -113,13 +113,16 @@ pub(super) enum PollTickOutcome {
     Updated {
         threads: Vec<Thread>,
         mute_events: Vec<MuteControlEvent>,
+        hidden_chat_events: Vec<HiddenChatControlEvent>,
         sync_controls: Vec<MobileSyncControlEvent>,
+        has_reset: bool,
     },
 }
 
 pub(super) struct WsIngestOutcome {
     pub(super) threads: Vec<Thread>,
     pub(super) mute_events: Vec<MuteControlEvent>,
+    pub(super) hidden_chat_events: Vec<HiddenChatControlEvent>,
     pub(super) sync_controls: Vec<MobileSyncControlEvent>,
     pub(super) stale_epoch: bool,
 }
@@ -129,6 +132,7 @@ pub(super) struct RefreshOutcome {
     pub(super) errors: Vec<String>,
     pub(super) mutes: Option<HashMap<String, i64>>,
     pub(super) mute_events: Vec<MuteControlEvent>,
+    pub(super) hidden_chat_events: Vec<HiddenChatControlEvent>,
     pub(super) sync_controls: Vec<MobileSyncControlEvent>,
     pub(super) stale_epoch: bool,
 }
@@ -275,6 +279,7 @@ impl MessageSyncPipeline {
         let mut saw_reset = false;
         let mut sync_controls = Vec::new();
         let mut mute_events = Vec::new();
+        let mut hidden_chat_events = Vec::new();
 
         for _ in 0..3 {
             let mut ps_local = poll_state.lock().await.clone();
@@ -296,6 +301,7 @@ impl MessageSyncPipeline {
                     }
                     sync_controls.extend(batch.sync_controls);
                     mute_events.extend(batch.mute_events);
+                    hidden_chat_events.extend(batch.hidden_chat_events);
                     if !batch.more && !batch.has_reset {
                         break;
                     }
@@ -355,7 +361,9 @@ impl MessageSyncPipeline {
                 PollTickOutcome::Updated {
                     threads: temp_threads,
                     mute_events,
+                    hidden_chat_events,
                     sync_controls,
+                    has_reset: saw_reset,
                 }
             }
         }
@@ -379,6 +387,7 @@ impl MessageSyncPipeline {
             return WsIngestOutcome {
                 threads: Vec::new(),
                 mute_events: Vec::new(),
+                hidden_chat_events: Vec::new(),
                 sync_controls: Vec::new(),
                 stale_epoch: true,
             };
@@ -416,6 +425,7 @@ impl MessageSyncPipeline {
                     return WsIngestOutcome {
                         threads: Vec::new(),
                         mute_events: Vec::new(),
+                        hidden_chat_events: Vec::new(),
                         sync_controls: Vec::new(),
                         stale_epoch: true,
                     };
@@ -438,6 +448,7 @@ impl MessageSyncPipeline {
                 return WsIngestOutcome {
                     threads: Vec::new(),
                     mute_events: Vec::new(),
+                    hidden_chat_events: Vec::new(),
                     sync_controls: Vec::new(),
                     stale_epoch: true,
                 };
@@ -454,6 +465,7 @@ impl MessageSyncPipeline {
             return WsIngestOutcome {
                 threads: Vec::new(),
                 mute_events: Vec::new(),
+                hidden_chat_events: Vec::new(),
                 sync_controls: Vec::new(),
                 stale_epoch: true,
             };
@@ -462,6 +474,7 @@ impl MessageSyncPipeline {
         WsIngestOutcome {
             threads: temp_threads,
             mute_events: batch.mute_events,
+            hidden_chat_events: batch.hidden_chat_events,
             sync_controls: batch.sync_controls,
             stale_epoch: false,
         }
@@ -488,6 +501,7 @@ impl MessageSyncPipeline {
                 errors: Vec::new(),
                 mutes: None,
                 mute_events: Vec::new(),
+                hidden_chat_events: Vec::new(),
                 sync_controls: Vec::new(),
                 stale_epoch: true,
             };
@@ -537,6 +551,7 @@ impl MessageSyncPipeline {
         let mut saw_reset = false;
         let mut poll_err: Option<anyhow::Error> = None;
         let mut mute_events = Vec::new();
+        let mut hidden_chat_events = Vec::new();
         let mut sync_controls = Vec::new();
         for _ in 0..3 {
             let mut ps_local = fresh_ps.clone();
@@ -554,6 +569,7 @@ impl MessageSyncPipeline {
                     }
                     sync_controls.extend(batch.sync_controls);
                     mute_events.extend(batch.mute_events);
+                    hidden_chat_events.extend(batch.hidden_chat_events);
                     if !batch.more && !batch.has_reset {
                         break;
                     }
@@ -638,6 +654,7 @@ impl MessageSyncPipeline {
                 errors,
                 mutes: None,
                 mute_events: Vec::new(),
+                hidden_chat_events: Vec::new(),
                 sync_controls: Vec::new(),
                 stale_epoch: true,
             };
@@ -651,6 +668,7 @@ impl MessageSyncPipeline {
             errors,
             mutes,
             mute_events,
+            hidden_chat_events,
             sync_controls,
             stale_epoch: false,
         }

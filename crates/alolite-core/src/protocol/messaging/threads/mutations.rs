@@ -7,8 +7,8 @@ use crate::protocol::messaging::threads::ChatMessage;
 use crate::protocol::registry;
 use crate::protocol::session::Session;
 use crate::protocol::wire::{
-    field_str, next_client_message_id, obj, require_login, strip_group_prefix, unwrap_data,
-    ActionAck, WireData,
+    ensure_ok_code, field_str, iter_control_items, next_client_message_id, obj, parse_control_data,
+    require_login, strip_group_prefix, unwrap_data, ActionAck, WireData,
 };
 
 /// Accepts either a wrapped `conversations` array or a bare array root.
@@ -240,16 +240,97 @@ pub async fn update_hidden_pin(s: &Session, pin: &str) -> Result<ActionAck> {
 
 pub async fn reset_hidden_pin(s: &Session) -> Result<ActionAck> {
     require_login(s)?;
-    let params = json!({
-        "imei": s.imei,
-    });
-    let dec = s
-        .api_get(registry::conv::HIDDEN_RESET_PIN, Some(&params))
-        .await?;
+    let dec = s.api_get(registry::conv::HIDDEN_RESET_PIN, None).await?;
     Ok(ActionAck::from_wire(&dec))
 }
 
-pub async fn get_hidden_conversations(s: &Session) -> Result<(Option<String>, Vec<String>)> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HiddenChatThreadRef {
+    pub thread_id: String,
+    pub is_group: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HiddenChatSnapshot {
+    pub pin_hash: Option<String>,
+    pub threads: Vec<HiddenChatThreadRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HiddenChatControlEvent {
+    AddRemove {
+        add_items: Vec<HiddenChatThreadRef>,
+        del_items: Vec<HiddenChatThreadRef>,
+    },
+    ChangePin {
+        pin_hash: String,
+    },
+    Reset,
+}
+
+fn parse_hidden_chat_is_group(v: Option<&Value>, raw_id: &str) -> bool {
+    v.and_then(|g| {
+        g.as_bool()
+            .or_else(|| g.as_i64().map(|n| n != 0))
+            .or_else(|| {
+                g.as_str()
+                    .map(|s| s == "1" || s.eq_ignore_ascii_case("true"))
+            })
+    })
+    .unwrap_or_else(|| raw_id.starts_with("group_") || raw_id.starts_with('g'))
+}
+
+fn parse_hidden_chat_thread_ref(item: &Value) -> Option<HiddenChatThreadRef> {
+    if let Some(raw) = item.as_str() {
+        let trimmed = raw.trim();
+        let is_group = trimmed.starts_with("group_") || trimmed.starts_with('g');
+        let clean = strip_group_prefix(trimmed).trim();
+        if clean.is_empty() || clean == "0" {
+            return None;
+        }
+        return Some(HiddenChatThreadRef {
+            thread_id: clean.to_string(),
+            is_group,
+        });
+    }
+    let raw_id = field_str(item.get("thread_id")).or_else(|| field_str(item.get("id")))?;
+    let trimmed = raw_id.trim();
+    let is_group = parse_hidden_chat_is_group(
+        item.get("is_group").or_else(|| item.get("isGroup")),
+        trimmed,
+    );
+    let clean = strip_group_prefix(trimmed).trim();
+    if clean.is_empty() || clean == "0" {
+        return None;
+    }
+    Some(HiddenChatThreadRef {
+        thread_id: clean.to_string(),
+        is_group,
+    })
+}
+
+pub fn parse_hidden_conversations_response(dec: &Value) -> Result<HiddenChatSnapshot> {
+    ensure_ok_code(dec, "get_hidden_conversations")?;
+    let data = unwrap_data(dec);
+    let pin_hash = data
+        .get("pin")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let threads = data
+        .get("threads")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(parse_hidden_chat_thread_ref)
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(HiddenChatSnapshot { pin_hash, threads })
+}
+
+pub async fn get_hidden_conversations(s: &Session) -> Result<HiddenChatSnapshot> {
     require_login(s)?;
     let params = json!({
         "imei": s.imei,
@@ -257,29 +338,69 @@ pub async fn get_hidden_conversations(s: &Session) -> Result<(Option<String>, Ve
     let dec = s
         .api_get(registry::conv::HIDDEN_GET_ALL, Some(&params))
         .await?;
-    let data = dec.get("data").unwrap_or(&dec);
-    let pin = data
-        .get("pin")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    let threads = data
-        .get("threads")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|item| {
-                    item.get("thread_id")
-                        .or_else(|| item.get("id"))
-                        .and_then(|v| v.as_str())
-                        .map(str::to_string)
-                        .or_else(|| item.as_str().map(str::to_string))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    Ok((pin, threads))
+    parse_hidden_conversations_response(&dec)
+}
+
+/// Extracts `act_type == "hidden_chat"` control events pushed via WS (`601`/`602`/`603`)
+/// or long-polling (`add_remove`, `change_pin`, `reset`).
+pub fn extract_hidden_chat_controls(data_node: &Value) -> Vec<HiddenChatControlEvent> {
+    let mut out = Vec::new();
+    for c in iter_control_items(data_node) {
+        if c.get("act_type")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            != "hidden_chat"
+        {
+            continue;
+        }
+        let act = c.get("act").and_then(Value::as_str).unwrap_or_default();
+        let d = parse_control_data(c.get("data"));
+        match act {
+            "add_remove" => {
+                let add_items = d
+                    .get("add_items")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(parse_hidden_chat_thread_ref)
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                let del_items = d
+                    .get("del_items")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(parse_hidden_chat_thread_ref)
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                if !add_items.is_empty() || !del_items.is_empty() {
+                    out.push(HiddenChatControlEvent::AddRemove {
+                        add_items,
+                        del_items,
+                    });
+                }
+            }
+            "change_pin" => {
+                if let Some(pin_hash) = d
+                    .get("pin")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    out.push(HiddenChatControlEvent::ChangePin {
+                        pin_hash: pin_hash.to_string(),
+                    });
+                }
+            }
+            "reset" => {
+                out.push(HiddenChatControlEvent::Reset);
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 pub async fn delete_conversation(
@@ -478,5 +599,111 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("ownerId"));
+    }
+
+    #[test]
+    fn parse_hidden_conversations_response_handles_nested_data_and_types() {
+        let payload = json!({
+            "error_code": 0,
+            "data": {
+                "pin": "81dc9bdb52d04dc20036dbd8313ed055",
+                "threads": [
+                    { "thread_id": "10001", "is_group": 0 },
+                    { "thread_id": 20002, "is_group": 1 },
+                    { "thread_id": "group_30003", "is_group": true },
+                    { "thread_id": "0", "is_group": 0 }
+                ]
+            }
+        });
+        let snap = parse_hidden_conversations_response(&payload).unwrap();
+        assert_eq!(
+            snap.pin_hash.as_deref(),
+            Some("81dc9bdb52d04dc20036dbd8313ed055")
+        );
+        assert_eq!(
+            snap.threads,
+            vec![
+                HiddenChatThreadRef {
+                    thread_id: "10001".into(),
+                    is_group: false,
+                },
+                HiddenChatThreadRef {
+                    thread_id: "20002".into(),
+                    is_group: true,
+                },
+                HiddenChatThreadRef {
+                    thread_id: "30003".into(),
+                    is_group: true,
+                },
+            ]
+        );
+
+        let err_payload = json!({
+            "error_code": 112,
+            "error_message": "rate limit"
+        });
+        assert!(parse_hidden_conversations_response(&err_payload).is_err());
+    }
+
+    #[test]
+    fn extract_hidden_chat_controls_parses_add_remove_change_pin_and_reset() {
+        let payload = json!({
+            "controls": [
+                {
+                    "content": {
+                        "act_type": "mute",
+                        "act": "set",
+                        "data": "{}"
+                    }
+                },
+                {
+                    "content": {
+                        "act_type": "hidden_chat",
+                        "act": "add_remove",
+                        "data": "{\"add_items\":[{\"thread_id\":\"1001\",\"is_group\":0},{\"thread_id\":\"2002\",\"is_group\":1}],\"del_items\":[{\"thread_id\":\"3003\",\"is_group\":0}]}"
+                    }
+                },
+                {
+                    "content": {
+                        "act_type": "hidden_chat",
+                        "act": "change_pin",
+                        "data": { "pin": "d93591bdf7860e1e4ee2fca799911215" }
+                    }
+                },
+                {
+                    "content": {
+                        "act_type": "hidden_chat",
+                        "act": "reset",
+                        "data": ""
+                    }
+                }
+            ]
+        });
+        let events = extract_hidden_chat_controls(&payload);
+        assert_eq!(
+            events,
+            vec![
+                HiddenChatControlEvent::AddRemove {
+                    add_items: vec![
+                        HiddenChatThreadRef {
+                            thread_id: "1001".into(),
+                            is_group: false,
+                        },
+                        HiddenChatThreadRef {
+                            thread_id: "2002".into(),
+                            is_group: true,
+                        },
+                    ],
+                    del_items: vec![HiddenChatThreadRef {
+                        thread_id: "3003".into(),
+                        is_group: false,
+                    }],
+                },
+                HiddenChatControlEvent::ChangePin {
+                    pin_hash: "d93591bdf7860e1e4ee2fca799911215".into(),
+                },
+                HiddenChatControlEvent::Reset,
+            ]
+        );
     }
 }

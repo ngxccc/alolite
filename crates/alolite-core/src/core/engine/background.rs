@@ -299,14 +299,6 @@ impl CoreEngine {
             }
         }
 
-        if matches!(
-            ev.cmd,
-            crate::protocol::registry::ws::CTRL_PUSH_CTRL
-                | crate::protocol::registry::ws::CLOUD_NEED_VERIFY
-        ) {
-            self.sync_hidden_conversations(s_snap).await;
-        }
-
         let uin = s_snap
             .login
             .as_ref()
@@ -335,6 +327,10 @@ impl CoreEngine {
         }
         if !outcome.mute_events.is_empty() {
             self.emit(CoreEvent::MuteEventsReceived(outcome.mute_events));
+        }
+        if !outcome.hidden_chat_events.is_empty() {
+            self.apply_hidden_chat_controls(outcome.hidden_chat_events)
+                .await;
         }
         for sync_ev in outcome.sync_controls {
             if !self.store.matches_account_epoch(&uin, expected_epoch) {

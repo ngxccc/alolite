@@ -479,6 +479,11 @@ impl CoreEngine {
         )
         .await;
         if !outcome.stale_epoch && self.store.matches_account_epoch(&uin, bootstrap_epoch) {
+            self.sync_hidden_conversations(&s).await;
+            if !outcome.hidden_chat_events.is_empty() {
+                self.apply_hidden_chat_controls(outcome.hidden_chat_events)
+                    .await;
+            }
             if let Some(mutes) = outcome.mutes {
                 let normalized = self.sync_mute_snapshot_into_settings(mutes);
                 self.emit(CoreEvent::MuteSnapshotSynced(normalized));
