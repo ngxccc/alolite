@@ -9,7 +9,6 @@ Each workflow under `.github/workflows/` owns one responsibility. A check runs i
 | `ci.yml`        | Rust core and MCP format, clippy, and unit or integration tests; Desktop UI checks and build; Linux and Windows (`windows-check`) Tauri release checks. |
 | `build.yml`     | Linux `.deb`, `.rpm`, `.AppImage`, `.tar.gz` and Windows NSIS installer package builds in `packaging/`.                                                 |
 | `docker-ci.yml` | GHCR CI container image build in `packaging/docker/**` for `desktop-check` and `build`.                                                                 |
-| `docs.yml`      | `mdbook` build and GitHub Pages deployment for `docs/`.                                                                                                 |
 | `security.yml`  | Trivy filesystem scan, CodeQL, and `cargo-deny` dependency policy checks for advisories, licenses, bans, and sources.                                   |
 | `release.yml`   | Tag detection (`v*`), binary and package verification, and GitHub Release publishing.                                                                   |
 | `labels.yml`    | PR `area:*` labels from `.github/labeler.yml`, `type:*` labels from Conventional Commit titles, and `breaking-change` on `!:`.                          |
@@ -34,7 +33,6 @@ Each workflow under `.github/workflows/` owns one responsibility. A check runs i
 | `desktop-check` | Downloads `desktop-dist` and runs `cargo check --release --all-targets` inside the GHCR CI container                                                             |
 | `windows-check` | Runs on `windows-latest`, downloads `desktop-dist`, and runs `cargo test -p alolite-core --locked` plus `cargo check --release -p alolite-desktop --all-targets` |
 
-- `docs.yml` triggers separately on `docs/**` changes so documentation PRs build `mdbook` without waiting for full Rust and Tauri builds.
 - `build.yml` triggers on packaging, Tauri config, and manifest changes (`packaging/**`, `Cargo.toml`, `Cargo.lock`, `apps/desktop/package.json`).
 
 ## 4. Required checks and branch protection

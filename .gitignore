@@ -32,7 +32,6 @@ theme.json
 test_lab/
 
 # Documentation build artifacts
-book/
 
 # Local agent, IDE & environment configs
 .claude/
