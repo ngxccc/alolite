@@ -4,11 +4,16 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   checkAppPathsBoundary,
+  checkCoreEngineAsyncBlockingFs,
   checkDropCallErrorSwallowing,
   checkStoreHandleBoundary,
   checkTauriCommandBlockingReads,
+  evaluateAppPathsRules,
+  evaluateCoreAsyncBlockingFs,
+  evaluateDropCallSwallowing,
   evaluateRustLineRules,
 } from "./rust-boundaries.ts";
+import { stripCfgTestItems } from "./shared.ts";
 
 const tempRepos: string[] = [];
 
@@ -238,9 +243,8 @@ describe("rust boundary guardrails", () => {
         "}",
       ].join("\n"),
     );
-    const { checkCoreEngineAsyncBlockingFs } = require("./rust-boundaries.ts");
     const hits = checkCoreEngineAsyncBlockingFs(fakeRepo);
-    expect(hits.map((h: { location: string }) => h.location)).toEqual([
+    expect(hits.map((h) => h.location)).toEqual([
       "crates/alolite-core/src/core/engine/sample.rs:2",
     ]);
   });
@@ -280,5 +284,114 @@ describe("rust boundary guardrails", () => {
       "crates/alolite-core/src/sample.rs:7",
       "crates/alolite-desktop/src/win.rs:1",
     ]);
+  });
+
+  it("scans production code after inline #[cfg(test)] mod, fn, use, static, field, and block items with exact line numbers", () => {
+    const sample = [
+      "#[cfg(test)]", // 1
+      "mod tests;", // 2
+      "#[cfg(test)]", // 3
+      "use crate::storage::{MessageStore, db_path_for_account};", // 4
+      "#[cfg(test)]", // 5
+      '#[allow(clippy::expect_used, reason = "unit test helper")]', // 6
+      "mod inline_tests {", // 7
+      '  const TRICKY: &str = "} not end of block";', // 8
+      '  const RAW: &str = r#"} still not end"#;', // 9
+      "  const CH: char = '}';", // 10
+      "  /* nested /* } */ comment */", // 11
+      "  fn helper() {", // 12
+      '    let _ = MessageStore::open(":memory:");', // 13
+      "  }", // 14
+      "}", // 15
+      "#[cfg(test)]", // 16
+      "pub(super) fn test_only_fn<A, B>(a: A, b: B) {", // 17
+      '  let _ = MessageStore::open(":memory:");', // 18
+      "}", // 19
+      "pub struct Holder {", // 20
+      "  #[cfg(test)]", // 21
+      "  #[serde(skip)]", // 22
+      "  pub(crate) skip_builtin: bool,", // 23
+      "  pub live: bool,", // 24
+      "}", // 25
+      "pub fn prod_after_tests(uin: &str) {", // 26
+      "  #[cfg(test)]", // 27
+      "  {", // 28
+      '    let _ = MessageStore::open(":memory:");', // 29
+      "  }", // 30
+      "  let db = db_path_for_account(uin);", // 31
+      "  let _ = MessageStore::open(&db);", // 32
+      "}", // 33
+    ].join("\n");
+
+    const stripped = stripCfgTestItems(sample);
+    expect(stripped.split("\n").length).toBe(sample.split("\n").length);
+
+    const hits = evaluateRustLineRules("store-handle-boundary", "engine/mod.rs", sample, [
+      { pattern: "db_path_for_account", message: "use StoreHandle" },
+      { pattern: "MessageStore::open", message: "use StoreHandle" },
+    ]);
+    expect(hits.map((h) => h.location)).toEqual(["engine/mod.rs:31", "engine/mod.rs:32"]);
+  });
+
+  it("scans production code after #[cfg(test)] items across AppPaths, async blocking fs, and drop-call scanners", () => {
+    const appPathsSample = [
+      "#[cfg(test)]", // 1
+      "mod tests {", // 2
+      '  fn ok() { let _ = std::fs::read_to_string("session.json"); }', // 3
+      "}", // 4
+      "pub fn prod() {", // 5
+      '  let _ = std::fs::read_to_string("session.json");', // 6
+      "}", // 7
+    ].join("\n");
+    expect(
+      evaluateAppPathsRules("common/keyring_store.rs", appPathsSample, false).map(
+        (h) => h.location,
+      ),
+    ).toEqual(["common/keyring_store.rs:6"]);
+
+    const asyncFsSample = [
+      "impl Engine {", // 1
+      "  #[cfg(test)]", // 2
+      "  pub(super) async fn test_helper(p: &std::path::Path) {", // 3
+      "    let _ = std::fs::remove_file(p);", // 4
+      "  }", // 5
+      "  pub async fn prod_handler(p: &std::path::Path) {", // 6
+      "    let _ = std::fs::remove_file(p);", // 7
+      "  }", // 8
+      "}", // 9
+    ].join("\n");
+    expect(
+      evaluateCoreAsyncBlockingFs("core/engine/background.rs", asyncFsSample).map(
+        (h) => h.location,
+      ),
+    ).toEqual(["core/engine/background.rs:7"]);
+
+    const dropSample = [
+      "#[cfg(test)]", // 1
+      "mod tests;", // 2
+      "#[cfg(test)]", // 3
+      "fn test_cleanup() {", // 4
+      "  drop(std::fs::remove_file(&p));", // 5
+      "}", // 6
+      "pub fn prod_cleanup() {", // 7
+      "  drop(std::fs::remove_file(&p));", // 8
+      "}", // 9
+    ].join("\n");
+    expect(
+      evaluateDropCallSwallowing("core/engine/mod.rs", dropSample).map((h) => h.location),
+    ).toEqual(["core/engine/mod.rs:8"]);
+  });
+
+  it("does not treat #[cfg(test)] inside comments or string literals as a test-item mask", () => {
+    const sample = [
+      "// #[cfg(test)] in a comment must not mask production code", // 1
+      'const DOC: &str = "#[cfg(test)]";', // 2
+      "let _ = MessageStore::open(&db);", // 3
+    ].join("\n");
+
+    const hits = evaluateRustLineRules("store-handle-boundary", "engine/mod.rs", sample, [
+      { pattern: "MessageStore::open", message: "use StoreHandle" },
+    ]);
+    expect(hits.map((h) => h.location)).toEqual(["engine/mod.rs:3"]);
   });
 });

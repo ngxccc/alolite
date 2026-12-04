@@ -1,6 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { type ArchitectureViolation, type RustLineRule, walkFiles } from "./shared.ts";
+import {
+  type ArchitectureViolation,
+  type RustLineRule,
+  stripCfgTestItems,
+  walkFiles,
+} from "./shared.ts";
 
 const STORE_HANDLE_BYPASS_RULES: readonly RustLineRule[] = [
   "MessageStore::open",
@@ -92,14 +97,11 @@ export function evaluateRustLineRules(
   rules: readonly RustLineRule[],
 ): ArchitectureViolation[] {
   const violations: ArchitectureViolation[] = [];
-  const lines = source.split("\n");
+  const lines = stripCfgTestItems(source).split("\n");
   for (let i = 0; i < lines.length; i += 1) {
     const trimmed = (lines[i] ?? "").trim();
     if (trimmed.startsWith("//")) {
       continue;
-    }
-    if (trimmed.startsWith("#[cfg(test)]")) {
-      break;
     }
     for (const r of rules) {
       const matched = r.regex ? r.regex.test(trimmed) : trimmed.includes(r.pattern);
@@ -121,14 +123,11 @@ export function evaluateAppPathsRules(
   allowRelativeStorageLiterals: boolean,
 ): ArchitectureViolation[] {
   const violations: ArchitectureViolation[] = [];
-  const lines = source.split("\n");
+  const lines = stripCfgTestItems(source).split("\n");
   for (let i = 0; i < lines.length; i += 1) {
     const trimmed = (lines[i] ?? "").trim();
     if (trimmed.startsWith("//")) {
       continue;
-    }
-    if (trimmed.startsWith("#[cfg(test)]")) {
-      break;
     }
     if (trimmed.includes("set_current_dir")) {
       violations.push({
@@ -278,7 +277,7 @@ export function evaluateCoreAsyncBlockingFs(
   source: string,
 ): ArchitectureViolation[] {
   const violations: ArchitectureViolation[] = [];
-  const lines = source.split("\n");
+  const lines = stripCfgTestItems(source).split("\n");
   let braceDepth = 0;
   let asyncFnDepth: number | null = null;
   let spawnBlockingDepth: number | null = null;
@@ -288,9 +287,6 @@ export function evaluateCoreAsyncBlockingFs(
     const trimmed = (lines[i] ?? "").trim();
     if (trimmed.startsWith("//")) {
       continue;
-    }
-    if (trimmed.startsWith("#[cfg(test)]")) {
-      break;
     }
     if (/\basync\s+fn\b/.test(trimmed)) {
       pendingAsyncFn = true;
@@ -356,15 +352,12 @@ export function evaluateDropCallSwallowing(
   source: string,
 ): ArchitectureViolation[] {
   const violations: ArchitectureViolation[] = [];
-  const lines = source.split("\n");
+  const lines = stripCfgTestItems(source).split("\n");
 
   for (let i = 0; i < lines.length; i += 1) {
     const trimmed = (lines[i] ?? "").trim();
     if (trimmed.startsWith("//")) {
       continue;
-    }
-    if (trimmed.startsWith("#[cfg(test)]")) {
-      break;
     }
 
     const match = /\bdrop\s*\(/.exec(trimmed);

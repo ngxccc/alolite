@@ -189,12 +189,16 @@ impl SettingsOwner {
             };
             let path_clone = path.clone();
             let writer_clone = Arc::clone(&writer);
-            drop(
-                tokio::task::spawn_blocking(move || {
-                    writer_clone(&next, &path_clone);
-                })
-                .await,
-            );
+            if let Err(err) = tokio::task::spawn_blocking(move || {
+                writer_clone(&next, &path_clone);
+            })
+            .await
+            {
+                crate::common::logger::log_error(
+                    "settings",
+                    &format!("settings writer task failed: {err}"),
+                );
+            }
         }
     }
 

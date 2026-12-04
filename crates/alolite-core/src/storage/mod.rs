@@ -569,7 +569,11 @@ fn migrate_v2(conn: &Connection) -> Result<()> {
     if res.is_ok() {
         conn.execute_batch("COMMIT")?;
     } else {
-        drop(conn.execute_batch("ROLLBACK"));
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort rollback must not mask migration error"
+        )]
+        let _ = conn.execute_batch("ROLLBACK");
     }
     res
 }
