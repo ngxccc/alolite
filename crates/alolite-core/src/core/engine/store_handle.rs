@@ -144,6 +144,11 @@ impl StoreHandle {
         }
     }
 
+    pub(super) fn invalidate_pool_for_uin(&self, uin: &str) {
+        let db_path = self.db_path_for_uin(uin);
+        self.invalidate_pool(&db_path);
+    }
+
     pub async fn migrate_all_history_dbs(&self) -> anyhow::Result<usize> {
         let key_store = self.key_store.clone();
         if self.is_in_memory() {

@@ -186,6 +186,7 @@ async fn concurrent_engines_isolate_sessions_settings_caches_and_stores_without_
             .unwrap();
         assert_eq!(stored_msgs.len(), 1);
         assert_eq!(stored_msgs[0].text, format!("hello from {uin}"));
+        drop(engine);
 
         assert!(paths.account_history_db(uin).exists());
         switch_to_account(&paths, uin, uin).unwrap();

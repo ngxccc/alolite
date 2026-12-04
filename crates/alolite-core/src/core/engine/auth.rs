@@ -805,6 +805,7 @@ impl CoreEngine {
     }
 
     pub fn delete_saved_account(&self, uin: &str) -> Result<(), String> {
+        self.store.invalidate_pool_for_uin(uin);
         svc_delete_saved_account(&self.paths, uin).map_err(|e| e.to_string())
     }
 }
