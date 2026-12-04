@@ -12,7 +12,10 @@ use crate::protocol::messaging::polling::{
     get_chat_from_polling, get_cloud_messages, get_last_msgs, snapshot_newest_numeric_ids,
     CloudMessagesPage, PollBatch, PollState,
 };
-use crate::protocol::messaging::threads::{is_generic_thread_name, HiddenChatControlEvent};
+use crate::protocol::messaging::threads::{
+    get_pinned_refs, is_generic_thread_name, HiddenChatControlEvent, PinnedControlEvent,
+    PinnedThreadRef,
+};
 use crate::protocol::messaging::unread::{
     get_mute_snapshot, MuteControlEvent, MuteSnapshot, UnreadState,
 };
@@ -53,6 +56,8 @@ pub(super) trait SyncTransport: Send + Sync {
         &self,
         now_unix: i64,
     ) -> impl Future<Output = anyhow::Result<MuteSnapshot>> + Send;
+
+    fn get_pinned_refs(&self) -> impl Future<Output = anyhow::Result<Vec<PinnedThreadRef>>> + Send;
 }
 
 pub(super) struct SessionSyncTransport<'a>(pub(super) &'a Session);
@@ -100,6 +105,10 @@ impl SyncTransport for SessionSyncTransport<'_> {
     ) -> impl Future<Output = anyhow::Result<MuteSnapshot>> + Send {
         get_mute_snapshot(self.0, now_unix)
     }
+
+    fn get_pinned_refs(&self) -> impl Future<Output = anyhow::Result<Vec<PinnedThreadRef>>> + Send {
+        get_pinned_refs(self.0)
+    }
 }
 
 pub(super) enum PollTickOutcome {
@@ -114,6 +123,7 @@ pub(super) enum PollTickOutcome {
         threads: Vec<Thread>,
         mute_events: Vec<MuteControlEvent>,
         hidden_chat_events: Vec<HiddenChatControlEvent>,
+        pinned_events: Vec<PinnedControlEvent>,
         sync_controls: Vec<MobileSyncControlEvent>,
         has_reset: bool,
     },
@@ -123,6 +133,7 @@ pub(super) struct WsIngestOutcome {
     pub(super) threads: Vec<Thread>,
     pub(super) mute_events: Vec<MuteControlEvent>,
     pub(super) hidden_chat_events: Vec<HiddenChatControlEvent>,
+    pub(super) pinned_events: Vec<PinnedControlEvent>,
     pub(super) sync_controls: Vec<MobileSyncControlEvent>,
     pub(super) stale_epoch: bool,
 }
@@ -131,10 +142,25 @@ pub(super) struct RefreshOutcome {
     pub(super) threads: Vec<Thread>,
     pub(super) errors: Vec<String>,
     pub(super) mutes: Option<HashMap<String, i64>>,
+    pub(super) pinned: Option<Vec<PinnedThreadRef>>,
     pub(super) mute_events: Vec<MuteControlEvent>,
     pub(super) hidden_chat_events: Vec<HiddenChatControlEvent>,
+    pub(super) pinned_events: Vec<PinnedControlEvent>,
     pub(super) sync_controls: Vec<MobileSyncControlEvent>,
     pub(super) stale_epoch: bool,
+}
+
+pub(super) fn apply_pinned_refs_to_threads(pinned: &[PinnedThreadRef], threads: &mut [Thread]) {
+    let mut pinned_aliases = std::collections::HashSet::with_capacity(pinned.len() * 2);
+    for p in pinned {
+        for alias in super::threads::thread_id_aliases(&p.thread_id, p.is_group) {
+            pinned_aliases.insert(alias);
+        }
+    }
+    for t in threads.iter_mut() {
+        let aliases = super::threads::thread_id_aliases(&t.id, t.is_group);
+        t.presentation.pinned = aliases.iter().any(|a| pinned_aliases.contains(a));
+    }
 }
 
 pub(super) fn snapshot_known_threads(
@@ -280,6 +306,7 @@ impl MessageSyncPipeline {
         let mut sync_controls = Vec::new();
         let mut mute_events = Vec::new();
         let mut hidden_chat_events = Vec::new();
+        let mut pinned_events = Vec::new();
 
         for _ in 0..3 {
             let mut ps_local = poll_state.lock().await.clone();
@@ -302,6 +329,7 @@ impl MessageSyncPipeline {
                     sync_controls.extend(batch.sync_controls);
                     mute_events.extend(batch.mute_events);
                     hidden_chat_events.extend(batch.hidden_chat_events);
+                    pinned_events.extend(batch.pinned_events);
                     if !batch.more && !batch.has_reset {
                         break;
                     }
@@ -362,6 +390,7 @@ impl MessageSyncPipeline {
                     threads: temp_threads,
                     mute_events,
                     hidden_chat_events,
+                    pinned_events,
                     sync_controls,
                     has_reset: saw_reset,
                 }
@@ -388,6 +417,7 @@ impl MessageSyncPipeline {
                 threads: Vec::new(),
                 mute_events: Vec::new(),
                 hidden_chat_events: Vec::new(),
+                pinned_events: Vec::new(),
                 sync_controls: Vec::new(),
                 stale_epoch: true,
             };
@@ -426,6 +456,7 @@ impl MessageSyncPipeline {
                         threads: Vec::new(),
                         mute_events: Vec::new(),
                         hidden_chat_events: Vec::new(),
+                        pinned_events: Vec::new(),
                         sync_controls: Vec::new(),
                         stale_epoch: true,
                     };
@@ -449,6 +480,7 @@ impl MessageSyncPipeline {
                     threads: Vec::new(),
                     mute_events: Vec::new(),
                     hidden_chat_events: Vec::new(),
+                    pinned_events: Vec::new(),
                     sync_controls: Vec::new(),
                     stale_epoch: true,
                 };
@@ -466,6 +498,7 @@ impl MessageSyncPipeline {
                 threads: Vec::new(),
                 mute_events: Vec::new(),
                 hidden_chat_events: Vec::new(),
+                pinned_events: Vec::new(),
                 sync_controls: Vec::new(),
                 stale_epoch: true,
             };
@@ -475,6 +508,7 @@ impl MessageSyncPipeline {
             threads: temp_threads,
             mute_events: batch.mute_events,
             hidden_chat_events: batch.hidden_chat_events,
+            pinned_events: batch.pinned_events,
             sync_controls: batch.sync_controls,
             stale_epoch: false,
         }
@@ -500,8 +534,10 @@ impl MessageSyncPipeline {
                 threads: Vec::new(),
                 errors: Vec::new(),
                 mutes: None,
+                pinned: None,
                 mute_events: Vec::new(),
                 hidden_chat_events: Vec::new(),
+                pinned_events: Vec::new(),
                 sync_controls: Vec::new(),
                 stale_epoch: true,
             };
@@ -552,6 +588,7 @@ impl MessageSyncPipeline {
         let mut poll_err: Option<anyhow::Error> = None;
         let mut mute_events = Vec::new();
         let mut hidden_chat_events = Vec::new();
+        let mut pinned_events = Vec::new();
         let mut sync_controls = Vec::new();
         for _ in 0..3 {
             let mut ps_local = fresh_ps.clone();
@@ -570,6 +607,7 @@ impl MessageSyncPipeline {
                     sync_controls.extend(batch.sync_controls);
                     mute_events.extend(batch.mute_events);
                     hidden_chat_events.extend(batch.hidden_chat_events);
+                    pinned_events.extend(batch.pinned_events);
                     if !batch.more && !batch.has_reset {
                         break;
                     }
@@ -636,6 +674,13 @@ impl MessageSyncPipeline {
             }
             Err(_) => None,
         };
+        let pinned = match transport.get_pinned_refs().await {
+            Ok(pinned_refs) => {
+                apply_pinned_refs_to_threads(&pinned_refs, &mut list);
+                Some(pinned_refs)
+            }
+            Err(_) => None,
+        };
 
         let deleted_in_flight = store.deleted_aliases_since(start_delete_seq);
         if !deleted_in_flight.is_empty() {
@@ -653,8 +698,10 @@ impl MessageSyncPipeline {
                 threads: Vec::new(),
                 errors,
                 mutes: None,
+                pinned: None,
                 mute_events: Vec::new(),
                 hidden_chat_events: Vec::new(),
+                pinned_events: Vec::new(),
                 sync_controls: Vec::new(),
                 stale_epoch: true,
             };
@@ -667,8 +714,10 @@ impl MessageSyncPipeline {
             threads: list,
             errors,
             mutes,
+            pinned,
             mute_events,
             hidden_chat_events,
+            pinned_events,
             sync_controls,
             stale_epoch: false,
         }
@@ -703,6 +752,7 @@ mod tests {
         groups_result: StdMutex<Option<anyhow::Result<Vec<Thread>>>>,
         cloud_results: StdMutex<HashMap<String, CloudMessagesPage>>,
         mute_result: StdMutex<Option<anyhow::Result<MuteSnapshot>>>,
+        pinned_result: StdMutex<Option<anyhow::Result<Vec<PinnedThreadRef>>>>,
         on_poll: StdMutex<Option<Box<dyn FnMut() + Send>>>,
     }
 
@@ -720,6 +770,7 @@ mod tests {
                 groups_result: StdMutex::new(None),
                 cloud_results: StdMutex::new(HashMap::new()),
                 mute_result: StdMutex::new(None),
+                pinned_result: StdMutex::new(None),
                 on_poll: StdMutex::new(None),
             }
         }
@@ -797,6 +848,14 @@ mod tests {
                 .unwrap()
                 .take()
                 .unwrap_or_else(|| Ok(MuteSnapshot::from_wire(json!({}), now_unix)))
+        }
+
+        async fn get_pinned_refs(&self) -> anyhow::Result<Vec<PinnedThreadRef>> {
+            self.pinned_result
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap_or_else(|| Ok(Vec::new()))
         }
     }
 
@@ -1389,5 +1448,98 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
+    }
+
+    #[tokio::test]
+    async fn refresh_threads_syncs_server_pinned_and_clears_unpinned_threads() {
+        let (_dir, _db, store) = test_store("pin_sync", "me");
+        let poll_state = Mutex::new(PollState::default());
+        let known = StdMutex::new(Vec::new());
+
+        let mut prev_pinned = Thread {
+            id: "u_old_pin".into(),
+            name: "Was Pinned".into(),
+            ..Default::default()
+        };
+        prev_pinned.presentation.pinned = true;
+        let mut peer_new_pin = Thread {
+            id: "u_new_pin".into(),
+            name: "Now Pinned".into(),
+            ..Default::default()
+        };
+        peer_new_pin.presentation.pinned = false;
+        let grp_pin = Thread {
+            id: "g555".into(),
+            name: "Pinned Group".into(),
+            is_group: true,
+            ..Default::default()
+        };
+        store
+            .persist_refresh_for(
+                "me",
+                store.current_epoch(),
+                vec![prev_pinned, peer_new_pin, grp_pin],
+                None,
+            )
+            .await
+            .unwrap();
+
+        let transport = FakeSyncTransport {
+            friends_result: StdMutex::new(Some(Ok(vec![
+                Thread {
+                    id: "u_old_pin".into(),
+                    name: "Was Pinned".into(),
+                    ..Default::default()
+                },
+                Thread {
+                    id: "u_new_pin".into(),
+                    name: "Now Pinned".into(),
+                    ..Default::default()
+                },
+            ]))),
+            groups_result: StdMutex::new(Some(Ok(vec![Thread {
+                id: "g555".into(),
+                name: "Pinned Group".into(),
+                is_group: true,
+                ..Default::default()
+            }]))),
+            pinned_result: StdMutex::new(Some(Ok(vec![
+                PinnedThreadRef {
+                    thread_id: "u_new_pin".into(),
+                    is_group: false,
+                },
+                PinnedThreadRef {
+                    thread_id: "555".into(),
+                    is_group: true,
+                },
+            ]))),
+            ..FakeSyncTransport::new(Vec::new(), Vec::new())
+        };
+
+        let outcome = MessageSyncPipeline::refresh_threads(
+            &transport,
+            SyncRefreshContext {
+                store: &store,
+                poll_state: &poll_state,
+                known_threads: &known,
+                uin: "me",
+                send2me_id: "",
+                now_unix: 1_700_000_000,
+                reload_poll_state_always: false,
+            },
+            |_| {},
+        )
+        .await;
+
+        assert!(!outcome.stale_epoch);
+        let by_id: HashMap<&str, bool> = outcome
+            .threads
+            .iter()
+            .map(|t| (t.id.as_str(), t.presentation.pinned))
+            .collect();
+        assert_eq!(by_id.get("u_old_pin"), Some(&false));
+        assert_eq!(by_id.get("u_new_pin"), Some(&true));
+        assert_eq!(by_id.get("g555"), Some(&true));
+        assert_eq!(outcome.pinned.as_ref().map(Vec::len), Some(2));
     }
 }

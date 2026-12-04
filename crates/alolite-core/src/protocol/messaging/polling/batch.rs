@@ -11,6 +11,7 @@ pub struct PollBatch {
     pub sync_controls: Vec<crate::protocol::sync::MobileSyncControlEvent>,
     pub mute_events: Vec<crate::protocol::messaging::unread::MuteControlEvent>,
     pub hidden_chat_events: Vec<crate::protocol::messaging::threads::HiddenChatControlEvent>,
+    pub pinned_events: Vec<crate::protocol::messaging::threads::PinnedControlEvent>,
     raw: Value,
 }
 
@@ -25,12 +26,14 @@ impl PollBatch {
             crate::protocol::messaging::unread::extract_mute_controls(data_node, now_unix);
         let hidden_chat_events =
             crate::protocol::messaging::threads::extract_hidden_chat_controls(data_node);
+        let pinned_events = crate::protocol::messaging::threads::extract_pinned_controls(data_node);
         Self {
             more,
             has_reset,
             sync_controls,
             mute_events,
             hidden_chat_events,
+            pinned_events,
             raw,
         }
     }

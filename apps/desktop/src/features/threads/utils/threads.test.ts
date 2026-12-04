@@ -286,4 +286,24 @@ describe("threads domain utils", () => {
     expect(merged.presentation.last_sender).toBe("Alice");
     expect(merged.presentation.last_outgoing).toBe(false);
   });
+
+  it("reflects server unpin in mergeThreadInto instead of staying stuck true", () => {
+    const existing: Thread = {
+      ...thread("u-100", 1000),
+      presentation: {
+        ...thread("u-100", 1000).presentation,
+        pinned: true,
+      },
+    };
+    const incomingUnpinned: Thread = {
+      ...thread("u-100", 2000),
+      presentation: {
+        ...thread("u-100", 2000).presentation,
+        pinned: false,
+      },
+    };
+
+    const merged = mergeThreadInto(existing, incomingUnpinned);
+    expect(merged.presentation.pinned).toBe(false);
+  });
 });

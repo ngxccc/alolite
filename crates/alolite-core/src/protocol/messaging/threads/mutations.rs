@@ -8,7 +8,7 @@ use crate::protocol::registry;
 use crate::protocol::session::Session;
 use crate::protocol::wire::{
     ensure_ok_code, field_str, iter_control_items, next_client_message_id, obj, parse_control_data,
-    require_login, strip_group_prefix, unwrap_data, ActionAck, WireData,
+    require_login, strip_group_prefix, unwrap_data, val_i64, ActionAck, WireData,
 };
 
 /// Accepts either a wrapped `conversations` array or a bare array root.
@@ -47,9 +47,75 @@ impl PinnedConversationWireData {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PinnedThreadRef {
+    pub thread_id: String,
+    pub is_group: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PinnedControlEvent {
+    pub items: Vec<PinnedThreadRef>,
+    pub pin: bool,
+}
+
+pub fn parse_pinned_thread_ref(raw: &str) -> Option<PinnedThreadRef> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "0" || trimmed == "m1" {
+        return None;
+    }
+    let (clean, is_group) =
+        if trimmed.starts_with("group_") || trimmed.starts_with('g') || trimmed.starts_with('G') {
+            (strip_group_prefix(trimmed).trim(), true)
+        } else if let Some(rest) = trimmed
+            .strip_prefix('u')
+            .or_else(|| trimmed.strip_prefix('U'))
+        {
+            (rest.trim(), false)
+        } else {
+            (trimmed, false)
+        };
+    if clean.is_empty() || clean == "0" {
+        return None;
+    }
+    Some(PinnedThreadRef {
+        thread_id: clean.to_string(),
+        is_group,
+    })
+}
+
+/// Parses `GET /api/pinconvers/list` (`12120`) into ordered, deduplicated [`PinnedThreadRef`]s.
+/// Error code `212` means the account has no pinned conversations on the server yet.
+pub fn parse_pinned_conversations_response(resp: &Value) -> Result<Vec<PinnedThreadRef>> {
+    if val_i64(resp.get("error_code")) == Some(212) {
+        return Ok(Vec::new());
+    }
+    ensure_ok_code(resp, "get_pinned")?;
+    let data = unwrap_data(resp);
+    let wire = PinnedConversationsWireData::from_value(data);
+    let mut out = Vec::new();
+    for item in wire.entries(data) {
+        let raw = item
+            .as_str()
+            .map(str::to_string)
+            .or_else(|| PinnedConversationWireData::from_value(&item).thread_id());
+        if let Some(parsed) = raw.as_deref().and_then(parse_pinned_thread_ref) {
+            if !out.contains(&parsed) {
+                out.push(parsed);
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub async fn get_pinned(s: &Session) -> Result<Vec<String>> {
     require_login(s)?;
-    let resp = s.api_get(registry::conv::PIN_LIST, None).await?;
+    let params = json!({ "imei": s.imei });
+    let resp = s.api_get(registry::conv::PIN_LIST, Some(&params)).await?;
+    if val_i64(resp.get("error_code")) == Some(212) {
+        return Ok(Vec::new());
+    }
+    ensure_ok_code(&resp, "get_pinned")?;
     let data = unwrap_data(&resp);
     let wire = PinnedConversationsWireData::from_value(data);
     Ok(wire
@@ -61,6 +127,55 @@ pub async fn get_pinned(s: &Session) -> Result<Vec<String>> {
                 .or_else(|| PinnedConversationWireData::from_value(&item).thread_id())
         })
         .collect())
+}
+
+pub async fn get_pinned_refs(s: &Session) -> Result<Vec<PinnedThreadRef>> {
+    require_login(s)?;
+    let params = json!({ "imei": s.imei });
+    let resp = s.api_get(registry::conv::PIN_LIST, Some(&params)).await?;
+    parse_pinned_conversations_response(&resp)
+}
+
+/// Extracts `act_type == "pinned_convers"` (`act == "update"`) realtime control events
+/// delivered via WS (`601`/`602`/`603`) or long-polling.
+pub fn extract_pinned_controls(data_node: &Value) -> Vec<PinnedControlEvent> {
+    let mut out = Vec::new();
+    for c in iter_control_items(data_node) {
+        if c.get("act_type")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            != "pinned_convers"
+        {
+            continue;
+        }
+        if c.get("act").and_then(Value::as_str).unwrap_or_default() != "update" {
+            continue;
+        }
+        let d = parse_control_data(c.get("data"));
+        let pin = val_i64(d.get("action")).unwrap_or(0) == 1;
+        let items: Vec<PinnedThreadRef> = d
+            .get("pinIds")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                let mut parsed = Vec::new();
+                for v in arr {
+                    if let Some(r) = field_str(Some(v))
+                        .as_deref()
+                        .and_then(parse_pinned_thread_ref)
+                    {
+                        if !parsed.contains(&r) {
+                            parsed.push(r);
+                        }
+                    }
+                }
+                parsed
+            })
+            .unwrap_or_default();
+        if !items.is_empty() {
+            out.push(PinnedControlEvent { items, pin });
+        }
+    }
+    out
 }
 
 fn parse_pin_topic_item(item: &Value) -> Option<ChatMessage> {
@@ -703,6 +818,99 @@ mod tests {
                     pin_hash: "d93591bdf7860e1e4ee2fca799911215".into(),
                 },
                 HiddenChatControlEvent::Reset,
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_pinned_conversations_response_normalizes_prefixes_skips_m1_and_handles_212() {
+        let payload = json!({
+            "error_code": 0,
+            "data": {
+                "version": 4,
+                "conversations": ["m1", "u10001", "g20002", "group_30003", "u10001", "40004"]
+            }
+        });
+        let refs = parse_pinned_conversations_response(&payload).unwrap();
+        assert_eq!(
+            refs,
+            vec![
+                PinnedThreadRef {
+                    thread_id: "10001".into(),
+                    is_group: false,
+                },
+                PinnedThreadRef {
+                    thread_id: "20002".into(),
+                    is_group: true,
+                },
+                PinnedThreadRef {
+                    thread_id: "30003".into(),
+                    is_group: true,
+                },
+                PinnedThreadRef {
+                    thread_id: "40004".into(),
+                    is_group: false,
+                },
+            ]
+        );
+
+        let empty_212 = json!({ "error_code": 212, "error_message": "empty" });
+        assert!(parse_pinned_conversations_response(&empty_212)
+            .unwrap()
+            .is_empty());
+
+        let err_112 = json!({ "error_code": 112, "error_message": "rate limit" });
+        assert!(parse_pinned_conversations_response(&err_112).is_err());
+    }
+
+    #[test]
+    fn extract_pinned_controls_parses_pin_and_unpin_events() {
+        let payload = json!({
+            "controls": [
+                {
+                    "content": {
+                        "act_type": "pinned_convers",
+                        "act": "update",
+                        "data": "{\"pinIds\":[\"u1001\",\"g2002\",\"m1\"],\"action\":1,\"ts\":1731215400000}"
+                    }
+                },
+                {
+                    "content": {
+                        "act_type": "pinned_convers",
+                        "act": "update",
+                        "data": {
+                            "pinIds": ["u1001"],
+                            "action": 2,
+                            "ts": 1_731_215_401_000_i64
+                        }
+                    }
+                }
+            ]
+        });
+        let events = extract_pinned_controls(&payload);
+        assert_eq!(
+            events,
+            vec![
+                PinnedControlEvent {
+                    items: vec![
+                        PinnedThreadRef {
+                            thread_id: "1001".into(),
+                            is_group: false,
+                        },
+                        PinnedThreadRef {
+                            thread_id: "2002".into(),
+                            is_group: true,
+                        },
+                    ],
+                    pin: true,
+                },
+                PinnedControlEvent {
+                    items: vec![PinnedThreadRef {
+                        thread_id: "1001".into(),
+                        is_group: false,
+                    }],
+                    pin: false,
+                },
             ]
         );
     }

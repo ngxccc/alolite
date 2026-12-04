@@ -332,6 +332,9 @@ impl CoreEngine {
             self.apply_hidden_chat_controls(outcome.hidden_chat_events)
                 .await;
         }
+        if !outcome.pinned_events.is_empty() {
+            self.apply_pinned_controls(outcome.pinned_events).await;
+        }
         for sync_ev in outcome.sync_controls {
             if !self.store.matches_account_epoch(&uin, expected_epoch) {
                 return;

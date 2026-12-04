@@ -547,6 +547,12 @@ impl CoreEngine {
                 self.apply_hidden_chat_controls(outcome.hidden_chat_events)
                     .await;
             }
+            if let Some(pinned) = outcome.pinned {
+                self.apply_pinned_snapshot(pinned).await;
+            }
+            if !outcome.pinned_events.is_empty() {
+                self.apply_pinned_controls(outcome.pinned_events).await;
+            }
             if let Some(mutes) = outcome.mutes {
                 let normalized = self.sync_mute_snapshot_into_settings(mutes);
                 self.emit(CoreEvent::MuteSnapshotSynced(normalized));

@@ -13,7 +13,9 @@ pub(super) use merge::MessageIdentityIndex;
 pub use merge::{deduplicate_threads, merge_sent_message, merge_thread_into};
 pub use message::ChatMessage;
 pub use mutations::{
-    delete_conversation, extract_hidden_chat_controls, fetch_pinned_topics,
-    get_hidden_conversations, get_pinned, set_hidden_conversation, update_pinned_conversation,
-    DeleteConversationAnchor, HiddenChatControlEvent, HiddenChatSnapshot, HiddenChatThreadRef,
+    delete_conversation, extract_hidden_chat_controls, extract_pinned_controls,
+    fetch_pinned_topics, get_hidden_conversations, get_pinned, get_pinned_refs,
+    parse_pinned_conversations_response, parse_pinned_thread_ref, set_hidden_conversation,
+    update_pinned_conversation, DeleteConversationAnchor, HiddenChatControlEvent,
+    HiddenChatSnapshot, HiddenChatThreadRef, PinnedControlEvent, PinnedThreadRef,
 };

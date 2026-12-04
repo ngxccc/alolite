@@ -266,7 +266,7 @@ export function mergeThreadInto(existing: Thread, incoming: Thread): Thread {
           ? incoming.presentation.members
           : existing.presentation.members,
       member_count: incoming.presentation.member_count ?? existing.presentation.member_count,
-      pinned: existing.presentation.pinned || incoming.presentation.pinned,
+      pinned: incoming.presentation.pinned,
       muted: existing.presentation.muted || incoming.presentation.muted,
       hidden: existing.presentation.hidden || incoming.presentation.hidden,
     },
