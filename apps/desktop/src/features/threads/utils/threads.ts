@@ -183,6 +183,8 @@ export function mergeThreadInto(existing: Thread, incoming: Thread): Thread {
         seen.delete(matchedKey);
       }
       const incNonNumeric = Boolean(m.sender) && !/^\d{6,}$/.test(m.sender.trim());
+      const replyIncNonNumeric =
+        Boolean(m.reply_to_sender) && !/^\d{6,}$/.test(m.reply_to_sender!.trim());
       const resolvedKind = m.kind && m.kind !== "unknown" ? m.kind : prev.kind;
       seen.set(key, {
         ...prev,
@@ -190,7 +192,9 @@ export function mergeThreadInto(existing: Thread, incoming: Thread): Thread {
         kind: resolvedKind,
         sender: incNonNumeric ? m.sender : prev.sender || m.sender,
         sender_id: m.sender_id ?? prev.sender_id,
-        reply_to_sender: m.reply_to_sender ?? prev.reply_to_sender,
+        reply_to_sender: replyIncNonNumeric
+          ? m.reply_to_sender
+          : (prev.reply_to_sender ?? m.reply_to_sender),
       });
     } else {
       seen.set(key, m);
@@ -246,7 +250,7 @@ export function mergeThreadInto(existing: Thread, incoming: Thread): Thread {
       last_sender:
         useNewestMsg && newest?.sender
           ? newest.sender
-          : incomingPresNewer
+          : incomingPresTs >= existingPresTs
             ? incoming.presentation.last_sender || existing.presentation.last_sender
             : existing.presentation.last_sender || incoming.presentation.last_sender,
       last_outgoing:

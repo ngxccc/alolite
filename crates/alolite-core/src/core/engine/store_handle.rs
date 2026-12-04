@@ -497,6 +497,30 @@ impl StoreHandle {
         .map_err(|e| StoreError::Storage(anyhow::anyhow!("spawn_blocking join failed: {e}")))?
     }
 
+    pub(super) async fn persist_alias_updates_for(
+        &self,
+        uin: &str,
+        expected_epoch: u64,
+        threads_persist: Vec<Thread>,
+    ) -> Result<(), StoreError> {
+        let key_store = self.key_store.clone();
+        let uin_owned = uin.to_string();
+        let in_memory = self.is_in_memory();
+        self.run_epoch_guarded(uin, expected_epoch, move |paths, db_path| {
+            if let Ok(mut store) = MessageStore::open_with_keyring(&db_path, &key_store) {
+                log_store_err(
+                    "persist_alias_updates",
+                    storage_persist_threads(&mut store, &threads_persist),
+                );
+            }
+            if !in_memory {
+                merge_threads_into_cache(&paths, &uin_owned, &threads_persist);
+            }
+            Ok(())
+        })
+        .await
+    }
+
     pub async fn persist_refresh_for(
         &self,
         uin: &str,

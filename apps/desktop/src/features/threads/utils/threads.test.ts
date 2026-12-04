@@ -341,4 +341,55 @@ describe("threads domain utils", () => {
     const merged = mergeThreadInto(existing, incoming);
     expect(merged.messages[0]?.sender).toBe("Anh Minh");
   });
+
+  it("preserves resolved reply_to_sender against numeric UID and updates last_sender on equal ts", () => {
+    const existing: Thread = {
+      ...thread("g_1", 1000),
+      is_group: true,
+      presentation: {
+        ...thread("g_1", 1000).presentation,
+        last_message_ts: 2000,
+        last_sender: "Anh Minh",
+        last_sender_id: "1001",
+      },
+      messages: [
+        {
+          id: "m1",
+          sender: "Anh Minh",
+          sender_id: "1001",
+          reply_to_sender: "Em Lan",
+          text: "hello",
+          time: "10:00",
+          is_outgoing: false,
+          ts: 1000,
+        },
+      ],
+    };
+    const incoming: Thread = {
+      ...thread("g_1", 1000),
+      is_group: true,
+      presentation: {
+        ...thread("g_1", 1000).presentation,
+        last_message_ts: 2000,
+        last_sender: "Nguyen Van A",
+        last_sender_id: "1001",
+      },
+      messages: [
+        {
+          id: "m1",
+          sender: "Nguyen Van A",
+          sender_id: "1001",
+          reply_to_sender: "1002003",
+          text: "hello",
+          time: "10:00",
+          is_outgoing: false,
+          ts: 1000,
+        },
+      ],
+    };
+    const merged = mergeThreadInto(existing, incoming);
+    expect(merged.messages[0]?.sender).toBe("Nguyen Van A");
+    expect(merged.messages[0]?.reply_to_sender).toBe("Em Lan");
+    expect(merged.presentation.last_sender).toBe("Nguyen Van A");
+  });
 });

@@ -80,7 +80,7 @@ pub fn parse_alias_list_page(
     }
     let has_more = data
         .get("hasMore")
-        .and_then(Value::as_bool)
+        .and_then(|v| v.as_bool().or_else(|| v.as_i64().map(|n| n != 0)))
         .unwrap_or(page_size > 0 && raw_count >= page_size);
     (out, has_more, raw_count)
 }
@@ -101,6 +101,13 @@ pub async fn fetch_contact_aliases(s: &Session, src: i32) -> Result<HashMap<Stri
         if !has_more || raw_count == 0 {
             break;
         }
+        if page == MAX_ALIAS_PAGES {
+            crate::logger::log_tag(
+                "alias",
+                crate::logger::LogLevel::Warn,
+                "reached MAX_ALIAS_PAGES while hasMore=true; alias list truncated",
+            );
+        }
     }
     Ok(all)
 }
@@ -118,7 +125,15 @@ fn map_alias_mutation_error(code: i64, fallback_msg: Option<String>, action: &st
 
 pub async fn update_contact_alias(s: &Session, friend_id: &str, alias: &str) -> Result<ActionAck> {
     require_login(s)?;
-    let body = build_alias_update_params(friend_id.trim(), alias.trim(), &s.imei);
+    let fid = friend_id.trim();
+    let trimmed_alias = alias.trim();
+    if fid.is_empty() {
+        anyhow::bail!("Thiếu ID liên hệ");
+    }
+    if trimmed_alias.is_empty() {
+        anyhow::bail!("Biệt danh không được để trống");
+    }
+    let body = build_alias_update_params(fid, trimmed_alias, &s.imei);
     let resp = s
         .api_get(registry::social::ALIAS_UPDATE, Some(&body))
         .await?;
@@ -135,7 +150,11 @@ pub async fn update_contact_alias(s: &Session, friend_id: &str, alias: &str) -> 
 
 pub async fn remove_contact_alias(s: &Session, friend_id: &str) -> Result<ActionAck> {
     require_login(s)?;
-    let body = build_alias_remove_params(friend_id.trim());
+    let fid = friend_id.trim();
+    if fid.is_empty() {
+        anyhow::bail!("Thiếu ID liên hệ");
+    }
+    let body = build_alias_remove_params(fid);
     let resp = s
         .api_get(registry::social::ALIAS_REMOVE, Some(&body))
         .await?;
@@ -197,9 +216,33 @@ pub fn apply_contact_aliases_to_threads(
                 member.name = alias.clone();
             }
         }
-        if !t.presentation.last_sender_id.is_empty() {
-            if let Some(alias) = aliases.get(&t.presentation.last_sender_id) {
+        let resolved_last_sender_id = if !t.presentation.last_sender_id.is_empty() {
+            Some(t.presentation.last_sender_id.clone())
+        } else {
+            t.messages
+                .last()
+                .and_then(|m| m.sender_id.as_deref())
+                .filter(|id| !id.is_empty())
+                .or_else(|| {
+                    (!t.presentation.last_sender.is_empty()
+                        && t.presentation
+                            .last_sender
+                            .chars()
+                            .all(|c| c.is_ascii_digit()))
+                    .then_some(t.presentation.last_sender.as_str())
+                })
+                .or_else(|| {
+                    (!t.is_group && !t.presentation.last_outgoing && !is_cloud)
+                        .then_some(t.id.as_str())
+                })
+                .map(str::to_string)
+        };
+        if let Some(uid) = resolved_last_sender_id {
+            if let Some(alias) = aliases.get(&uid) {
                 t.presentation.last_sender = alias.clone();
+                if t.presentation.last_sender_id.is_empty() {
+                    t.presentation.last_sender_id = uid;
+                }
             }
         }
         let msg_senders: HashMap<String, String> = t
@@ -379,5 +422,77 @@ mod tests {
             threads[2].messages[1].reply_to_sender.as_deref(),
             Some("Anh Minh")
         );
+    }
+
+    #[test]
+    fn maps_alias_mutation_error_codes_and_fallbacks() {
+        assert_eq!(
+            map_alias_mutation_error(237, None, "Cập nhật"),
+            "Danh sách biệt danh đã đạt giới hạn tối đa"
+        );
+        assert_eq!(
+            map_alias_mutation_error(221, None, "Cập nhật"),
+            "Thao tác quá nhanh, vui lòng thử lại sau"
+        );
+        assert_eq!(
+            map_alias_mutation_error(239, None, "Cập nhật"),
+            "Không thể đặt biệt danh cho người lạ"
+        );
+        assert_eq!(
+            map_alias_mutation_error(500, Some("Server busy".into()), "Cập nhật"),
+            "Server busy"
+        );
+        assert_eq!(
+            map_alias_mutation_error(500, None, "Xóa biệt danh"),
+            "Xóa biệt danh thất bại (mã 500)"
+        );
+    }
+
+    #[test]
+    fn parses_stringified_data_and_integer_has_more() {
+        let raw = json!({
+            "error_code": 0,
+            "data": "{\"items\":[{\"userId\":\"1001\",\"alias\":\"Minh\"}],\"hasMore\":1}"
+        });
+        let (map, has_more, raw_count) = parse_alias_list_page(&raw, "999", 100);
+        assert!(has_more);
+        assert_eq!(raw_count, 1);
+        assert_eq!(map.get("1001").map(String::as_str), Some("Minh"));
+
+        let raw_omitted = json!({
+            "error_code": 0,
+            "data": {"items": [{"userId": "1001", "alias": "Minh"}]}
+        });
+        let (_, has_more_omitted, _) = parse_alias_list_page(&raw_omitted, "999", 2);
+        assert!(!has_more_omitted);
+        let (_, has_more_full, _) = parse_alias_list_page(&raw_omitted, "999", 1);
+        assert!(has_more_full);
+    }
+
+    #[test]
+    fn extracts_alias_sync_signal_from_stringified_array_and_case_insensitive_act_type() {
+        assert!(extract_alias_sync_signal(&json!({
+            "alias": "[{\"act_type\":\"ALIAS\"}]"
+        })));
+    }
+
+    #[test]
+    fn applies_alias_to_last_sender_when_last_sender_id_is_empty() {
+        let mut threads = vec![Thread {
+            id: "1001".into(),
+            name: "Nguyen Van A".into(),
+            is_group: false,
+            presentation: SidebarPresentation {
+                last_sender: "Nguyen Van A".into(),
+                last_sender_id: String::new(),
+                last_outgoing: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        }];
+        let aliases = HashMap::from([("1001".to_string(), "Anh Minh".to_string())]);
+        apply_contact_aliases_to_threads(&mut threads, &aliases, "");
+        assert_eq!(threads[0].presentation.last_sender, "Anh Minh");
+        assert_eq!(threads[0].presentation.last_sender_id, "1001");
     }
 }

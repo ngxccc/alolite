@@ -96,7 +96,7 @@ export function ContactsView() {
   const [pendingThreadId, setPendingThreadId] = useState<string | null>(null);
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState<string | null>(null);
-  const [aliasTarget, setAliasTarget] = useState<Thread | null>(null);
+  const [aliasTargetId, setAliasTargetId] = useState<string | null>(null);
 
   const openThread = (threadId: string) => {
     const isHidden = settings?.hidden_threads.includes(threadId);
@@ -160,6 +160,8 @@ export function ContactsView() {
   const filteredRequests = searchQuery
     ? friendRequests.filter((r) => matchesVnQuery(r.display_name || r.zalo_name, searchQuery))
     : friendRequests;
+
+  const aliasTarget = aliasTargetId ? (threads.find((t) => t.id === aliasTargetId) ?? null) : null;
 
   const headerIcon = (() => {
     const tab = CONTACT_TABS.find((t) => t.id === sub);
@@ -257,7 +259,8 @@ export function ContactsView() {
                 sortKey={sortKey}
                 onSort={setUserSortKey}
                 onSelectThread={openThread}
-                onEditAlias={setAliasTarget}
+                friendStatusMap={friendStatusMap}
+                onEditAlias={(t) => setAliasTargetId(t.id)}
               />
             )}
           </div>
@@ -312,7 +315,7 @@ export function ContactsView() {
         <ContactAliasDialog
           open={Boolean(aliasTarget)}
           onOpenChange={(open) => {
-            if (!open) setAliasTarget(null);
+            if (!open) setAliasTargetId(null);
           }}
           friendId={aliasTarget.id}
           displayName={aliasTarget.name || aliasTarget.id}
@@ -332,6 +335,7 @@ interface ContactListPanelProps {
   onSearch: (q: string) => void;
   sortKey: SortKey;
   onSort: (k: SortKey) => void;
+  friendStatusMap: Record<string, string | undefined>;
   onSelectThread: (threadId: string) => void;
   onEditAlias: (thread: Thread) => void;
 }
@@ -344,6 +348,7 @@ function ContactListPanel({
   onSearch,
   sortKey,
   onSort,
+  friendStatusMap,
   onSelectThread,
   onEditAlias,
 }: ContactListPanelProps) {
@@ -446,6 +451,7 @@ function ContactListPanel({
                   key={t.id}
                   thread={t}
                   mediaCache={mediaCache}
+                  canEditAlias={friendStatusMap[t.id] !== "Stranger"}
                   onSelectThread={onSelectThread}
                   onEditAlias={onEditAlias}
                 />
@@ -467,9 +473,10 @@ interface RowProps {
 function FriendRow({
   thread,
   mediaCache,
+  canEditAlias,
   onSelectThread,
   onEditAlias,
-}: RowProps & { onEditAlias: (thread: Thread) => void }) {
+}: RowProps & { canEditAlias: boolean; onEditAlias: (thread: Thread) => void }) {
   return (
     <div className="group flex h-14 w-full items-center gap-1 pr-2 hover:bg-foreground/5">
       <Button
@@ -490,16 +497,18 @@ function FriendRow({
           {thread.name}
         </span>
       </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        aria-label={`Đặt biệt danh cho ${thread.name || thread.id}`}
-        onClick={() => onEditAlias(thread)}
-        className="h-8 w-8 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100"
-      >
-        <Pencil className="h-4 w-4" aria-hidden="true" />
-      </Button>
+      {canEditAlias && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={`Đặt biệt danh cho ${thread.name || thread.id}`}
+          onClick={() => onEditAlias(thread)}
+          className="h-8 w-8 shrink-0 text-muted-foreground opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100"
+        >
+          <Pencil className="h-4 w-4" aria-hidden="true" />
+        </Button>
+      )}
     </div>
   );
 }

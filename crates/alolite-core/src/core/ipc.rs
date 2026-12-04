@@ -367,6 +367,7 @@ pub enum CoreEventDto {
         name: String,
         avatar: Option<String>,
         threads: Vec<Thread>,
+        contact_aliases: HashMap<String, String>,
     },
     CallStateChanged {
         phase: CallPhase,
@@ -732,11 +733,13 @@ impl From<CoreEvent> for CoreEventDto {
                 name,
                 avatar,
                 threads,
+                contact_aliases,
             } => Self::AccountSwitched {
                 uin,
                 name,
                 avatar,
                 threads,
+                contact_aliases,
             },
             CoreEvent::CallStateChanged {
                 phase,

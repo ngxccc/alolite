@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/shared/ui/button";
 import {
   Dialog,
@@ -30,17 +30,29 @@ export function ContactAliasDialog({
   const [value, setValue] = useState(currentAlias);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const errorId = useId();
+  const prevOpenRef = useRef(false);
+  const prevFriendIdRef = useRef(friendId);
 
   useEffect(() => {
-    if (open) {
+    const justOpened = open && !prevOpenRef.current;
+    const friendChanged = open && friendId !== prevFriendIdRef.current;
+    if (justOpened || friendChanged) {
       setValue(currentAlias);
       setError(null);
       setSaving(false);
     }
+    prevOpenRef.current = open;
+    prevFriendIdRef.current = friendId;
   }, [open, currentAlias, friendId]);
 
-  const submitAlias = async (nextAlias: string) => {
+  const submitAlias = async (rawAlias: string) => {
     if (saving) return;
+    const nextAlias = rawAlias.trim();
+    if (nextAlias === currentAlias.trim()) {
+      onOpenChange(false);
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -54,7 +66,12 @@ export function ContactAliasDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!saving) onOpenChange(nextOpen);
+      }}
+    >
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
           <DialogTitle>Đặt biệt danh</DialogTitle>
@@ -65,15 +82,18 @@ export function ContactAliasDialog({
         </DialogHeader>
         <div className="flex flex-col gap-2 py-2">
           <Input
+            aria-label="Biệt danh"
+            aria-invalid={Boolean(error)}
+            aria-describedby={error ? errorId : undefined}
             value={value}
             onChange={(e) => {
               setValue(e.target.value);
               setError(null);
             }}
             onKeyDown={(e) => {
-              if (e.key === "Enter") {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                void submitAlias(value.trim());
+                void submitAlias(value);
               }
             }}
             placeholder="Nhập biệt danh..."
@@ -81,7 +101,11 @@ export function ContactAliasDialog({
             autoFocus
             disabled={saving}
           />
-          {error && <p className="text-xs text-destructive">{error}</p>}
+          {error && (
+            <p id={errorId} role="alert" className="text-xs text-destructive">
+              {error}
+            </p>
+          )}
         </div>
         <DialogFooter>
           {currentAlias && (
@@ -90,7 +114,7 @@ export function ContactAliasDialog({
               variant="outline"
               disabled={saving}
               onClick={() => void submitAlias("")}
-              className="mr-auto text-destructive hover:text-destructive"
+              className="text-destructive hover:text-destructive sm:mr-auto"
             >
               Xóa biệt danh
             </Button>
@@ -103,7 +127,7 @@ export function ContactAliasDialog({
           >
             Hủy
           </Button>
-          <Button type="button" disabled={saving} onClick={() => void submitAlias(value.trim())}>
+          <Button type="button" disabled={saving} onClick={() => void submitAlias(value)}>
             {saving ? "Đang lưu..." : "Lưu"}
           </Button>
         </DialogFooter>

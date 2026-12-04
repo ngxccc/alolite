@@ -149,6 +149,7 @@ use crate::protocol::social::groups::get_mini_profiles;
 fn restore_original_names_for_uids(
     threads: &mut [Thread],
     restored: &HashMap<String, String>,
+    removed_old_aliases: &HashMap<String, String>,
     send2me_id: &str,
 ) {
     if restored.is_empty() {
@@ -166,32 +167,104 @@ fn restore_original_names_for_uids(
                 member.name = name.clone();
             }
         }
-        if !t.presentation.last_sender_id.is_empty() {
-            if let Some(name) = restored.get(&t.presentation.last_sender_id) {
+        let resolved_last_sender_id = if !t.presentation.last_sender_id.is_empty() {
+            Some(t.presentation.last_sender_id.clone())
+        } else {
+            t.messages
+                .last()
+                .and_then(|m| m.sender_id.as_deref())
+                .filter(|id| !id.is_empty())
+                .or_else(|| {
+                    (!t.presentation.last_sender.is_empty()
+                        && t.presentation
+                            .last_sender
+                            .chars()
+                            .all(|c| c.is_ascii_digit()))
+                    .then_some(t.presentation.last_sender.as_str())
+                })
+                .or_else(|| {
+                    (!t.is_group && !t.presentation.last_outgoing && !is_cloud)
+                        .then_some(t.id.as_str())
+                })
+                .map(str::to_string)
+        };
+        if let Some(uid) = resolved_last_sender_id {
+            if let Some(name) = restored.get(&uid) {
                 t.presentation.last_sender = name.clone();
+                if t.presentation.last_sender_id.is_empty() {
+                    t.presentation.last_sender_id = uid;
+                }
             }
         }
         let msg_senders: HashMap<String, String> = t
             .messages
             .iter()
             .filter_map(|m| {
-                let uid = m.sender_id.as_deref()?;
+                let uid = m
+                    .sender_id
+                    .as_deref()
+                    .filter(|id| !id.is_empty())
+                    .or_else(|| {
+                        (!m.sender.is_empty() && m.sender.chars().all(|c| c.is_ascii_digit()))
+                            .then_some(m.sender.as_str())
+                    })?;
                 restored.get(uid).map(|name| (m.id.clone(), name.clone()))
             })
             .collect();
         for msg in &mut t.messages {
-            if let Some(uid) = msg.sender_id.as_deref() {
+            let uid = msg
+                .sender_id
+                .as_deref()
+                .filter(|id| !id.is_empty())
+                .or_else(|| {
+                    (!msg.sender.is_empty() && msg.sender.chars().all(|c| c.is_ascii_digit()))
+                        .then_some(msg.sender.as_str())
+                });
+            if let Some(uid) = uid {
                 if let Some(name) = restored.get(uid) {
                     msg.sender = name.clone();
+                }
+            }
+            if let Some(reply_sender) = msg.reply_to_sender.as_deref() {
+                if !reply_sender.is_empty() && reply_sender.chars().all(|c| c.is_ascii_digit()) {
+                    if let Some(name) = restored.get(reply_sender) {
+                        msg.reply_to_sender = Some(name.clone());
+                        continue;
+                    }
                 }
             }
             if let Some(reply_id) = msg.reply_to_id.as_deref() {
                 if let Some(name) = msg_senders.get(reply_id) {
                     msg.reply_to_sender = Some(name.clone());
+                    continue;
+                }
+            }
+            if let Some(reply_sender) = msg.reply_to_sender.as_deref() {
+                if let Some(uid) = removed_old_aliases.get(reply_sender) {
+                    if let Some(name) = restored.get(uid) {
+                        msg.reply_to_sender = Some(name.clone());
+                    }
                 }
             }
         }
     }
+}
+
+async fn fetch_restored_names_chunked(
+    s: &Session,
+    removed_uids: &[String],
+) -> HashMap<String, String> {
+    let mut restored = HashMap::new();
+    for chunk in removed_uids.chunks(50) {
+        if let Ok(profiles) = get_mini_profiles(s, chunk).await {
+            for (uid, profile) in profiles {
+                if let Some(name) = profile.display_name() {
+                    restored.insert(uid, name);
+                }
+            }
+        }
+    }
+    restored
 }
 
 impl CoreEngine {
@@ -202,6 +275,7 @@ impl CoreEngine {
         expected_epoch: u64,
         src: i32,
     ) {
+        let _alias_guard = self.alias_sync_lock.lock().await;
         let new_aliases = match fetch_contact_aliases(s, src).await {
             Ok(map) => map,
             Err(e) => {
@@ -218,16 +292,15 @@ impl CoreEngine {
             .filter(|uid| !new_aliases.contains_key(*uid))
             .cloned()
             .collect();
+        let removed_old_aliases: HashMap<String, String> = removed_uids
+            .iter()
+            .filter_map(|uid| prev_aliases.get(uid).map(|old| (old.clone(), uid.clone())))
+            .collect();
 
         let restored = if removed_uids.is_empty() {
             HashMap::new()
         } else {
-            get_mini_profiles(s, &removed_uids)
-                .await
-                .unwrap_or_default()
-                .into_iter()
-                .filter_map(|(uid, profile)| profile.display_name().map(|name| (uid, name)))
-                .collect()
+            fetch_restored_names_chunked(s, &removed_uids).await
         };
         if !self.store.matches_account_epoch(uin, expected_epoch) {
             return;
@@ -243,10 +316,17 @@ impl CoreEngine {
         if !self.store.matches_account_epoch(uin, expected_epoch) {
             return;
         }
-        restore_original_names_for_uids(&mut threads, &restored, send2me_id);
+        restore_original_names_for_uids(&mut threads, &restored, &removed_old_aliases, send2me_id);
         apply_contact_aliases_to_threads(&mut threads, &new_aliases, send2me_id);
-        self.store.persist_threads(threads.clone()).await;
-        self.set_known_threads_from_threads(&threads);
+        if self
+            .store
+            .persist_alias_updates_for(uin, expected_epoch, threads.clone())
+            .await
+            .is_err()
+        {
+            return;
+        }
+        super::sync_pipeline::merge_known_threads(&self.known_threads, &threads);
         self.emit(CoreEvent::ContactAliasesSynced(new_aliases));
         self.emit(CoreEvent::ThreadsUpdated(threads));
     }
@@ -257,23 +337,24 @@ impl CoreEngine {
             anyhow::bail!("Thiếu ID liên hệ");
         }
         let trimmed = alias.trim().to_string();
+        let _alias_guard = self.alias_sync_lock.lock().await;
         let s = self.session.lock().await.clone();
         let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
         let send2me_id = s
             .login
             .as_ref()
-            .map(|l| l.send2me_id.clone())
+            .map(|l| l.send2me_id.as_str())
             .unwrap_or_default();
         let epoch = self.store.current_epoch();
 
         let mut restored = HashMap::new();
+        let mut removed_old_aliases = HashMap::new();
         if trimmed.is_empty() {
             remove_contact_alias(&s, &friend_id).await?;
-            if let Ok(profiles) = get_mini_profiles(&s, std::slice::from_ref(&friend_id)).await {
-                if let Some(name) = profiles.get(&friend_id).and_then(|p| p.display_name()) {
-                    restored.insert(friend_id.clone(), name);
-                }
+            if let Some(old_alias) = self.contact_aliases_snapshot().get(&friend_id).cloned() {
+                removed_old_aliases.insert(old_alias, friend_id.clone());
             }
+            restored = fetch_restored_names_chunked(&s, std::slice::from_ref(&friend_id)).await;
         } else {
             update_contact_alias(&s, &friend_id, &trimmed).await?;
         }
@@ -294,12 +375,87 @@ impl CoreEngine {
         if !self.store.matches_account_epoch(&uin, epoch) {
             return Ok(());
         }
-        restore_original_names_for_uids(&mut threads, &restored, &send2me_id);
-        apply_contact_aliases_to_threads(&mut threads, &aliases, &send2me_id);
-        self.store.persist_threads(threads.clone()).await;
-        self.set_known_threads_from_threads(&threads);
+        restore_original_names_for_uids(&mut threads, &restored, &removed_old_aliases, send2me_id);
+        apply_contact_aliases_to_threads(&mut threads, &aliases, send2me_id);
+        if self
+            .store
+            .persist_alias_updates_for(&uin, epoch, threads.clone())
+            .await
+            .is_err()
+        {
+            return Ok(());
+        }
+        super::sync_pipeline::merge_known_threads(&self.known_threads, &threads);
         self.emit(CoreEvent::ContactAliasesSynced(aliases));
         self.emit(CoreEvent::ThreadsUpdated(threads));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::messaging::threads::{ChatMessage, SidebarMember, SidebarPresentation};
+
+    #[test]
+    fn restores_original_names_across_threads_members_last_sender_and_replies() {
+        let mut threads = vec![
+            Thread {
+                id: "1001".into(),
+                name: "Anh Minh".into(),
+                is_group: false,
+                presentation: SidebarPresentation {
+                    last_sender: "Anh Minh".into(),
+                    last_sender_id: String::new(),
+                    last_outgoing: false,
+                    ..Default::default()
+                },
+                messages: vec![ChatMessage {
+                    id: "m1".into(),
+                    sender: "1001".into(),
+                    sender_id: None,
+                    text: "hi".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            Thread {
+                id: "g_200".into(),
+                name: "Team".into(),
+                is_group: true,
+                presentation: SidebarPresentation {
+                    members: vec![SidebarMember {
+                        id: "1001".into(),
+                        name: "Anh Minh".into(),
+                        avatar: None,
+                    }],
+                    last_sender: "Anh Minh".into(),
+                    last_sender_id: "1001".into(),
+                    ..Default::default()
+                },
+                messages: vec![ChatMessage {
+                    id: "m2".into(),
+                    sender: "Em Lan".into(),
+                    sender_id: Some("1002".into()),
+                    reply_to_id: Some("old_msg".into()),
+                    reply_to_sender: Some("Anh Minh".into()),
+                    text: "ok".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        ];
+        let restored = HashMap::from([("1001".to_string(), "Nguyen Van A".to_string())]);
+        let removed_old = HashMap::from([("Anh Minh".to_string(), "1001".to_string())]);
+        restore_original_names_for_uids(&mut threads, &restored, &removed_old, "");
+        assert_eq!(threads[0].name, "Nguyen Van A");
+        assert_eq!(threads[0].presentation.last_sender, "Nguyen Van A");
+        assert_eq!(threads[0].messages[0].sender, "Nguyen Van A");
+        assert_eq!(threads[1].presentation.members[0].name, "Nguyen Van A");
+        assert_eq!(threads[1].presentation.last_sender, "Nguyen Van A");
+        assert_eq!(
+            threads[1].messages[0].reply_to_sender.as_deref(),
+            Some("Nguyen Van A")
+        );
     }
 }

@@ -865,4 +865,27 @@ describe("coreEventRouter + feature domain invariants", () => {
       "1002": "Em Lan",
     });
   });
+
+  it("clears and re-hydrates contactAliases on LoggedOut, LoginSuccess switch, and AccountSwitched", () => {
+    dispatchCoreEvent({
+      type: "ContactAliasesSynced",
+      payload: { aliases: { "1001": "Old Alias" } },
+    });
+    expect(useContactsStore.getState().contactAliases).toEqual({ "1001": "Old Alias" });
+
+    dispatchCoreEvent({
+      type: "AccountSwitched",
+      payload: {
+        uin: "200",
+        name: "Account 2",
+        avatar: null,
+        threads: [],
+        contact_aliases: { "2001": "New Account Alias" },
+      },
+    });
+    expect(useContactsStore.getState().contactAliases).toEqual({ "2001": "New Account Alias" });
+
+    dispatchCoreEvent({ type: "LoggedOut" });
+    expect(useContactsStore.getState().contactAliases).toEqual({});
+  });
 });

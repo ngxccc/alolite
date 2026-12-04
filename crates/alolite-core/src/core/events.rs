@@ -306,6 +306,7 @@ pub enum CoreEvent {
         name: String,
         avatar: Option<String>,
         threads: Vec<Thread>,
+        contact_aliases: HashMap<String, String>,
     },
     CallStateChanged {
         phase: CallPhase,

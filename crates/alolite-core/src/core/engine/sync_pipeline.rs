@@ -695,6 +695,28 @@ impl MessageSyncPipeline {
                 crate::protocol::social::aliases::apply_contact_aliases_to_threads(
                     &mut list, &map, send2me_id,
                 );
+                for t in list.iter_mut() {
+                    let is_cloud = !send2me_id.is_empty() && t.id == send2me_id;
+                    if !t.is_group
+                        && !is_cloud
+                        && !t.name.contains("Cloud của tôi")
+                        && !map.contains_key(&t.id)
+                        && !t.name.is_empty()
+                        && !is_generic_thread_name(&t.name)
+                    {
+                        if !t.presentation.last_outgoing
+                            && (t.presentation.last_sender_id.is_empty()
+                                || t.presentation.last_sender_id == t.id)
+                        {
+                            t.presentation.last_sender = t.name.clone();
+                        }
+                        for msg in &mut t.messages {
+                            if !msg.is_outgoing && msg.sender_id.as_deref() == Some(t.id.as_str()) {
+                                msg.sender = t.name.clone();
+                            }
+                        }
+                    }
+                }
                 Some(map)
             }
             Err(e) => {

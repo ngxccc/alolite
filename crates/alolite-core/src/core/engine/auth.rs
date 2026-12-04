@@ -551,6 +551,10 @@ impl CoreEngine {
             if !self.store.matches_account_epoch(&uin, bootstrap_epoch) {
                 return;
             }
+            if let Some(aliases) = outcome.aliases {
+                self.replace_contact_aliases(aliases.clone());
+                self.emit(CoreEvent::ContactAliasesSynced(aliases));
+            }
             if let Some(pinned) = outcome.pinned {
                 self.apply_pinned_snapshot(&uin, bootstrap_epoch, pinned)
                     .await;
@@ -757,6 +761,7 @@ impl CoreEngine {
                 name,
                 avatar,
                 threads,
+                contact_aliases: self.contact_aliases_snapshot(),
             });
             if verified {
                 let engine = Arc::clone(self);

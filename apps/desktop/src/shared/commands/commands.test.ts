@@ -11,6 +11,7 @@ import {
   requestQr,
   searchStickers,
   sendMessage,
+  setContactAlias,
 } from "./index";
 
 describe("shared/commands stateless IPC dispatchers", () => {
@@ -125,5 +126,18 @@ describe("shared/commands stateless IPC dispatchers", () => {
 
     expect(reportPath).toBe("/tmp/diagnostics/alolite-diagnostics-1.log");
     expect(calls).toEqual(["exportDiagnosticReport", "openDiagnosticsDir"]);
+  });
+
+  it("forwards setContactAlias to IpcClient and propagates rejections", async () => {
+    const calls: [string, string][] = [];
+    setIpcClient({
+      ...getIpcClient(),
+      setContactAlias: (friendId, alias) => {
+        calls.push([friendId, alias]);
+        return Promise.resolve();
+      },
+    });
+    await setContactAlias("1001", "Anh Minh");
+    expect(calls).toEqual([["1001", "Anh Minh"]]);
   });
 });

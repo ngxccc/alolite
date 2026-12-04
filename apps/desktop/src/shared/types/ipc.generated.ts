@@ -547,6 +547,7 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	name: string,
 	avatar: string | null,
 	threads: Thread[],
+	contact_aliases: { [key in string]: string },
 } } | { type: "CallStateChanged"; payload: {
 	phase: CallPhase,
 	call_id: number | null,

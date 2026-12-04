@@ -4,7 +4,7 @@ import {
   resolveMuteDurationSec,
   type MuteDurationPresetId,
 } from "@/features/threads/utils/mute-presets";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Bell,
   BellOff,
@@ -93,6 +93,10 @@ export function InfoDrawer() {
 
   const [membersExpanded, setMembersExpanded] = useState(true);
   const [aliasDialogOpen, setAliasDialogOpen] = useState(false);
+
+  useEffect(() => {
+    setAliasDialogOpen(false);
+  }, [selectedThreadId]);
 
   const thread = threads.find((t) => t.id === selectedThreadId);
   if (!infoDrawerOpen || !thread) return null;
@@ -489,8 +493,9 @@ export function InfoDrawer() {
           Xóa cuộc trò chuyện
         </Button>
       </div>
-      {!thread.is_group && !isCloud && (
+      {!thread.is_group && !isCloud && friendStatus !== "Stranger" && (
         <ContactAliasDialog
+          key={thread.id}
           open={aliasDialogOpen}
           onOpenChange={setAliasDialogOpen}
           friendId={thread.id}

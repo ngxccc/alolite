@@ -163,6 +163,7 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       void auth.refreshSavedAccounts();
       chat.resetChatSession();
       contacts.resetContacts();
+      contacts.setContactAliases(event.payload.contact_aliases);
       media.resetMediaCache();
       useCallStore.getState().resetCall();
       chat.setThreads(sorted);

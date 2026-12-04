@@ -259,6 +259,7 @@ pub struct CoreEngine {
     // Short-critical-section cache of GIF category id -> name for search fallback when server returns 212.
     pub(super) gif_category_names: StdMutex<HashMap<u64, String>>,
     pub(super) contact_aliases: StdMutex<HashMap<String, String>>,
+    pub(super) alias_sync_lock: Mutex<()>,
     pub(super) settings: SettingsOwner,
 }
 
@@ -382,6 +383,7 @@ impl CoreEngineBuilder {
             autoreply_io_lock: Mutex::new(()),
             gif_category_names: StdMutex::new(HashMap::new()),
             contact_aliases: StdMutex::new(HashMap::new()),
+            alias_sync_lock: Mutex::new(()),
             settings: SettingsOwner::new(settings, settings_path, self.persist_settings),
         })
     }

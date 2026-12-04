@@ -305,10 +305,7 @@ impl SendMessageReceipt {
             .get("data")
             .and_then(|d| pick_str(d, &["msgId", "msg_id"]))
             .unwrap_or_default();
-        let error_code = resp
-            .get("error_code")
-            .and_then(Value::as_i64)
-            .filter(|c| *c != 0);
+        let error_code = val_i64(resp.get("error_code")).filter(|c| *c != 0);
         let error_message = resp
             .get("error_message")
             .and_then(Value::as_str)
