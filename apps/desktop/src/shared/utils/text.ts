@@ -133,11 +133,48 @@ export function jxlToJpgUrl(url: string): string {
   return url.replace("/jxl/", "/jpg/").replace(/\.jxl(\?|$)/i, ".jpg$1");
 }
 
+export interface MultiAvatarSlot {
+  name: string;
+  url: string;
+}
+
+export interface MultiAvatarData {
+  totalMembers: number;
+  slots: MultiAvatarSlot[];
+}
+
 export function normalizeAvatarUrl(url: string): string {
   const trimmed = url.trim();
-  if (!trimmed || trimmed.endsWith("/default")) return "";
+  if (!trimmed || trimmed.startsWith("multi:") || trimmed.endsWith("/default")) return "";
   if (trimmed.startsWith("data:") || trimmed.startsWith("blob:")) return trimmed;
   return jxlToJpgUrl(trimmed.replace(/^http:\/\//i, "https://"));
+}
+
+export function parseMultiAvatar(raw?: string | null): MultiAvatarData | null {
+  const trimmed = raw?.trim();
+  if (!trimmed?.startsWith("multi:")) {
+    return null;
+  }
+  const body = trimmed.slice("multi:".length);
+  const parts = body.split(";");
+  const totalRaw = Number.parseInt(parts[0] ?? "", 10);
+  const slots: MultiAvatarSlot[] = [];
+  for (const seg of parts.slice(1)) {
+    if (!seg) continue;
+    const pipeIdx = seg.indexOf("|");
+    if (pipeIdx === -1) continue;
+    const name = seg.slice(0, pipeIdx).trim();
+    const rawUrl = seg.slice(pipeIdx + 1).trim();
+    const url = rawUrl ? normalizeAvatarUrl(rawUrl) : "";
+    if (name || url) {
+      slots.push({ name: name || "Z", url });
+    }
+  }
+  if (slots.length === 0) {
+    return null;
+  }
+  const totalMembers = Number.isFinite(totalRaw) && totalRaw > 0 ? totalRaw : slots.length;
+  return { totalMembers, slots: slots.slice(0, 4) };
 }
 export function avatarColor(name: string): string {
   const palette = ["#2563EB", "#059669", "#D97706", "#7C3AED", "#DB2777", "#0891B2", "#DC2626"];
