@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 use anyhow::Result;
 use rusqlite::Connection;
@@ -355,20 +354,24 @@ pub fn commit_conv_archives_to_store(
     clippy::too_many_arguments,
     reason = "commits unpacked mobile backup archives and updates threads cache"
 )]
-pub fn commit_mobile_backup_to_store(
+pub fn commit_mobile_backup_in_store(
+    store: &mut MessageStore,
     paths: &AppPaths,
-    db_path: impl AsRef<Path>,
     my_uid: &str,
     my_name: &str,
     conv_archives: Vec<ConvArchive>,
     fid_map: &HashMap<i64, String>,
     gid_map: &HashMap<i64, String>,
     raw_uid: Option<i64>,
+    persist_cache: bool,
 ) -> Result<(usize, Vec<Thread>)> {
-    let mut store = MessageStore::open(db_path)?;
-    let mut cached_threads = load_threads_cache(paths, my_uid);
+    let mut cached_threads = if persist_cache {
+        load_threads_cache(paths, my_uid)
+    } else {
+        Vec::new()
+    };
     let imported = commit_conv_archives_to_store(
-        &mut store,
+        store,
         &mut cached_threads,
         conv_archives,
         fid_map,
@@ -377,7 +380,9 @@ pub fn commit_mobile_backup_to_store(
         my_name,
         raw_uid,
     )?;
-    save_threads_cache(paths, my_uid, &cached_threads);
+    if persist_cache {
+        save_threads_cache(paths, my_uid, &cached_threads);
+    }
     Ok((imported, cached_threads))
 }
 
@@ -406,80 +411,90 @@ pub fn persist_resolved_thread_names_in_store(
     Ok(())
 }
 
-pub fn persist_resolved_thread_names(
+/// `INV-4`: batches all Sync V2 partition upserts inside a single `BEGIN IMMEDIATE` transaction.
+pub fn commit_sync_v2_messages_in_store(
+    store: &mut MessageStore,
     paths: &AppPaths,
-    uin: &str,
-    db_path: impl AsRef<Path>,
-    threads: &[Thread],
-) -> Result<()> {
-    let mut store = MessageStore::open(db_path)?;
-    persist_resolved_thread_names_in_store(&mut store, threads)?;
-    save_threads_cache(paths, uin, threads);
-    Ok(())
-}
-
-pub fn commit_sync_v2_messages_to_store(
-    paths: &AppPaths,
-    db_path: impl AsRef<Path>,
     uin: &str,
     my_name: &str,
     partitions: Vec<ParsedProtoPartition>,
+    persist_cache: bool,
 ) -> Result<usize> {
-    let mut store = MessageStore::open(db_path)?;
-    let mut imported = 0;
-    for part in partitions {
-        let thread_id = part.id.clone();
-        for m in part.messages {
-            let is_outgoing = m.sender_id == uin;
-            let sender_name = if is_outgoing {
-                my_name.to_string()
-            } else {
-                String::new()
-            };
-            let msg_id = if !m.global_id.is_empty() && m.global_id != "0" {
-                m.global_id
-            } else {
-                m.client_id.to_string()
-            };
-
-            let raw_json = if m.client_id > 0 {
-                serde_json::json!({
-                    "client_message_id": m.client_id.to_string()
-                })
-                .to_string()
-            } else {
-                String::new()
-            };
-
-            let sm = StoredMessage {
-                msg_id,
-                thread_id: thread_id.clone(),
-                sender_id: if is_outgoing {
-                    uin.to_string()
-                } else if !m.sender_id.is_empty() && m.sender_id != "0" {
-                    m.sender_id.clone()
+    store.conn.execute_batch("BEGIN IMMEDIATE")?;
+    let tx_res = (|| -> Result<usize> {
+        let mut imported = 0usize;
+        for part in partitions {
+            let thread_id = part.id.clone();
+            for m in part.messages {
+                let is_outgoing = m.sender_id == uin;
+                let sender_name = if is_outgoing {
+                    my_name.to_string()
                 } else {
-                    thread_id.clone()
-                },
-                sender_name,
-                text: m.content,
-                msg_type: "webchat".into(),
-                ts: m.timestamp as i64,
-                is_outgoing,
-                raw_json,
-            };
+                    String::new()
+                };
+                let msg_id = if !m.global_id.is_empty() && m.global_id != "0" {
+                    m.global_id
+                } else {
+                    m.client_id.to_string()
+                };
 
-            if store.upsert_message(&sm).unwrap_or(false) {
-                imported += 1;
+                let raw_json = if m.client_id > 0 {
+                    serde_json::json!({
+                        "client_message_id": m.client_id.to_string()
+                    })
+                    .to_string()
+                } else {
+                    String::new()
+                };
+
+                let sm = StoredMessage {
+                    msg_id,
+                    thread_id: thread_id.clone(),
+                    sender_id: if is_outgoing {
+                        uin.to_string()
+                    } else if !m.sender_id.is_empty() && m.sender_id != "0" {
+                        m.sender_id.clone()
+                    } else {
+                        thread_id.clone()
+                    },
+                    sender_name,
+                    text: m.content,
+                    msg_type: "webchat".into(),
+                    ts: m.timestamp as i64,
+                    is_outgoing,
+                    raw_json,
+                };
+
+                if store.upsert_message(&sm)? {
+                    imported += 1;
+                }
             }
         }
-    }
+        Ok(imported)
+    })();
 
-    let mut cached_threads = load_threads_cache(paths, uin);
-    if let Err(err) = store.hydrate_threads(&mut cached_threads, 50) {
-        crate::logger::log_error("storage::sync_ingest", &format!("hydrate_threads: {err}"));
+    let imported = match tx_res {
+        Ok(n) => {
+            store.conn.execute_batch("COMMIT")?;
+            n
+        }
+        Err(e) => {
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort rollback must not mask original sync v2 ingest error"
+            )]
+            let _ = store.conn.execute_batch("ROLLBACK");
+            return Err(e);
+        }
+    };
+
+    if persist_cache {
+        let mut cached_threads = load_threads_cache(paths, uin);
+        if let Err(err) = store.hydrate_threads(&mut cached_threads, 50) {
+            crate::logger::log_error("storage::sync_ingest", &format!("hydrate_threads: {err}"));
+        }
+        save_threads_cache(paths, uin, &cached_threads);
     }
-    save_threads_cache(paths, uin, &cached_threads);
 
     for temp_file in paths.sync_v2_temp_files() {
         #[allow(
@@ -492,31 +507,21 @@ pub fn commit_sync_v2_messages_to_store(
     Ok(imported)
 }
 
-pub fn oldest_message_id(db_path: impl AsRef<Path>, thread_id: &str) -> Option<String> {
-    MessageStore::open(db_path).ok()?.oldest_msg_id(thread_id)
-}
-
-pub fn persist_thread_snapshot(db_path: impl AsRef<Path>, thread: &Thread) -> Result<usize> {
-    let mut store = MessageStore::open(db_path)?;
-    persist_threads(&mut store, std::slice::from_ref(thread))
-}
-
-pub fn commit_phone_sync_to_store(
+pub fn commit_phone_sync_in_store(
+    store: &mut MessageStore,
     paths: &AppPaths,
     uin: &str,
-    db_path: impl AsRef<Path>,
     threads: &[Thread],
     persist_cache: bool,
 ) -> Result<(usize, Vec<Thread>)> {
-    let mut st = MessageStore::open(db_path)?;
-    let n = persist_threads(&mut st, threads)?;
+    let n = persist_threads(store, threads)?;
     let mut merged = if persist_cache {
         load_threads_cache(paths, uin)
     } else {
         Vec::new()
     };
     merge_thread_updates_in_memory(&mut merged, threads);
-    let _ = st.hydrate_threads(&mut merged, MessageStore::PRELOAD_MSGS)?;
+    let _ = store.hydrate_threads(&mut merged, MessageStore::PRELOAD_MSGS)?;
     if persist_cache {
         save_threads_cache(paths, uin, &merged);
     }
@@ -605,8 +610,9 @@ mod tests {
             },
         ];
 
+        let mut store = MessageStore::open(&db_path).unwrap();
         let (added, hydrated) =
-            commit_phone_sync_to_store(&paths, uin, &db_path, &stale_snapshot, true).unwrap();
+            commit_phone_sync_in_store(&mut store, &paths, uin, &stale_snapshot, true).unwrap();
         assert_eq!(added, 1);
 
         let dm = hydrated.iter().find(|t| t.id == "10001").unwrap();
@@ -651,10 +657,15 @@ mod tests {
 
         let mem_dir = tempfile::tempdir().unwrap();
         let mem_paths = AppPaths::new(mem_dir.path());
-        let mem_db = mem_dir.path().join("mem-test.db");
-        let (_, mem_hydrated) =
-            commit_phone_sync_to_store(&mem_paths, "uin-mem", &mem_db, &stale_snapshot, false)
-                .unwrap();
+        let mut mem_store = MessageStore::open_in_memory().unwrap();
+        let (_, mem_hydrated) = commit_phone_sync_in_store(
+            &mut mem_store,
+            &mem_paths,
+            "uin-mem",
+            &stale_snapshot,
+            false,
+        )
+        .unwrap();
         assert_eq!(mem_hydrated.len(), 2);
         assert!(!mem_paths.threads_cache_file().exists());
         assert!(!mem_paths.account_threads_cache_file("uin-mem").exists());
@@ -666,7 +677,7 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let paths = AppPaths::new(dir.path());
-        let db_path = dir.path().join("sync-v2-group.db");
+        let mut store = MessageStore::open_in_memory().unwrap();
         let partitions = vec![ParsedProtoPartition {
             id: "group_555001".into(),
             messages: vec![ParsedProtoMsg {
@@ -680,13 +691,59 @@ mod tests {
         }];
 
         let imported =
-            commit_sync_v2_messages_to_store(&paths, &db_path, "900001", "Me", partitions).unwrap();
+            commit_sync_v2_messages_in_store(&mut store, &paths, "900001", "Me", partitions, true)
+                .unwrap();
         assert_eq!(imported, 1);
-
-        let store = MessageStore::open(&db_path).unwrap();
         let msgs = store.messages_for("group_555001", 10).unwrap();
         assert_eq!(msgs.len(), 1);
         assert_eq!(msgs[0].sender_id, "800042");
         assert!(msgs[0].raw_json.contains("1710000000123"));
+    }
+
+    #[test]
+    fn commit_sync_v2_messages_rolls_back_atomically_on_mid_batch_error() {
+        use crate::protocol::sync::v2_proto::{ParsedProtoMsg, ParsedProtoPartition};
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path());
+        let mut store = MessageStore::open_in_memory().unwrap();
+        store
+            .conn
+            .execute_batch(
+                "CREATE TRIGGER fail_second_msg BEFORE INSERT ON messages
+                 WHEN NEW.msg_id = '9001002'
+                 BEGIN
+                     SELECT RAISE(ABORT, 'injected mid-batch failure');
+                 END;",
+            )
+            .unwrap();
+
+        let partitions = vec![ParsedProtoPartition {
+            id: "10001".into(),
+            messages: vec![
+                ParsedProtoMsg {
+                    client_id: 1,
+                    global_id: "9001001".into(),
+                    sender_id: "10001".into(),
+                    content: "first msg".into(),
+                    timestamp: 1_710_000_000_100,
+                    ..Default::default()
+                },
+                ParsedProtoMsg {
+                    client_id: 2,
+                    global_id: "9001002".into(),
+                    sender_id: "10001".into(),
+                    content: "failing msg".into(),
+                    timestamp: 1_710_000_000_200,
+                    ..Default::default()
+                },
+            ],
+        }];
+
+        let err =
+            commit_sync_v2_messages_in_store(&mut store, &paths, "900001", "Me", partitions, false);
+        assert!(err.is_err()); // (INV-4)
+        assert!(store.is_autocommit());
+        assert!(store.messages_for("10001", 10).unwrap().is_empty()); // (INV-4)
     }
 }

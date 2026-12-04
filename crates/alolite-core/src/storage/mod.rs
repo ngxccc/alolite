@@ -19,16 +19,13 @@ pub use importer::*;
 pub use models::*;
 pub use pool::SqliteStorePool;
 pub use sync_ingest::{
-    commit_conv_archives_to_store, commit_mobile_backup_to_store, commit_phone_sync_to_store,
-    commit_sync_v2_messages_to_store, extract_conv_archives_from_entries, oldest_message_id,
-    persist_resolved_thread_names, persist_resolved_thread_names_in_store, persist_thread_snapshot,
-    ConvArchive, RawArchiveRow,
+    commit_conv_archives_to_store, commit_mobile_backup_in_store, commit_phone_sync_in_store,
+    commit_sync_v2_messages_in_store, extract_conv_archives_from_entries,
+    persist_resolved_thread_names_in_store, ConvArchive, RawArchiveRow,
 };
 pub use thread_cache::{load_threads_cache, save_threads_cache};
 pub use threads::{
-    load_history_into_threads, load_poll_state_for_account, load_ws_queue_state_for_account,
-    persist_account_threads, persist_account_threads_with_poll_state, persist_threads,
-    persist_threads_with_poll_state, persist_threads_with_ws_state, preload_account_history,
+    persist_threads, persist_threads_with_poll_state, persist_threads_with_ws_state,
 };
 
 pub const CURRENT_SCHEMA_VERSION: i64 = 2;
@@ -358,8 +355,13 @@ fn configure_connection_pragmas(conn: &Connection, read_only: bool) -> Result<()
 }
 
 impl MessageStore {
+    #[cfg(test)]
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         Self::open_with_keyring(path, &MasterKeyStore::default())
+    }
+
+    pub fn open_in_memory() -> Result<Self> {
+        Self::init_connection(Connection::open_in_memory()?)
     }
 
     pub fn open_with_keyring(path: impl AsRef<Path>, key_store: &MasterKeyStore) -> Result<Self> {

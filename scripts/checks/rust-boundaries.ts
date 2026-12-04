@@ -64,6 +64,19 @@ const STORAGE_PURITY_RULES: readonly RustLineRule[] = [
   },
 ];
 
+const NO_UNPOOLED_STORE_OPEN_RULES: readonly RustLineRule[] = [
+  {
+    pattern: "MessageStore::open(",
+    message:
+      "`MessageStore::open(` is banned outside `storage/`; route database access through `SqliteStorePool` / `StoreHandle`",
+  },
+  {
+    pattern: "MessageStore::open_with_keyring(",
+    message:
+      "`MessageStore::open_with_keyring(` is banned outside `storage/`; route database access through `SqliteStorePool` / `StoreHandle`",
+  },
+];
+
 const TAURI_COMMAND_BLOCKING_RULES: readonly RustLineRule[] = [
   "load_autoreply_rules",
   "save_autoreply_rules",
@@ -413,6 +426,34 @@ export function evaluateDropCallSwallowing(
     }
   }
 
+  return violations;
+}
+
+export function checkNoUnpooledStoreOpen(repoRoot: string): ArchitectureViolation[] {
+  const violations: ArchitectureViolation[] = [];
+  const srcRoots = [
+    path.join(repoRoot, "crates/alolite-core/src"),
+    path.join(repoRoot, "crates/alolite-desktop/src"),
+  ];
+  for (const srcRoot of srcRoots) {
+    for (const filePath of walkFiles(srcRoot, (p) => p.endsWith(".rs"))) {
+      if (path.basename(filePath) === "tests.rs") {
+        continue;
+      }
+      const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
+      if (rel.startsWith("crates/alolite-core/src/storage/")) {
+        continue;
+      }
+      violations.push(
+        ...evaluateRustLineRules(
+          "no-unpooled-store-open",
+          rel,
+          readFileSync(filePath, "utf8"),
+          NO_UNPOOLED_STORE_OPEN_RULES,
+        ),
+      );
+    }
+  }
   return violations;
 }
 

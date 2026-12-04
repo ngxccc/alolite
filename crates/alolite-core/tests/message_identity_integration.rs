@@ -256,7 +256,7 @@ fn invalid_numeric_wire_ids_do_not_establish_identity() {
 #[test]
 fn legacy_stored_client_id_reconciles_without_changing_canonical_id() {
     use alolite_core::storage::{persist_threads, MessageStore};
-    let mut store = MessageStore::open(":memory:").unwrap();
+    let mut store = MessageStore::open_in_memory().unwrap();
     persist_threads(&mut store, &[thread(vec![message("client-legacy", "")])]).unwrap();
     let mut threads = vec![thread(Vec::new())];
     store.hydrate_threads(&mut threads, 100).unwrap();

@@ -66,7 +66,7 @@ fn parse_bin_net_tlv_and_hydrate_roundtrips_photo_sticker_and_quote() {
     assert_eq!(wire_type, "chat.photo");
     assert_eq!(text, "Ảnh chuyến đi");
 
-    let mut store = MessageStore::open(":memory:").expect("in-memory store");
+    let mut store = MessageStore::open_in_memory().expect("in-memory store");
     store
         .upsert_thread(&StoredThread {
             thread_id: "noised_friend_777".into(),
@@ -267,7 +267,7 @@ fn zdb4_sqlite_archive_ingest_resolves_dynamic_my_uid_and_group_member_senders()
     let mut gid_map = HashMap::new();
     gid_map.insert(333_444, "noised_group_333".into());
 
-    let mut store = MessageStore::open(":memory:").unwrap();
+    let mut store = MessageStore::open_in_memory().unwrap();
     let mut threads = vec![Thread {
         id: "noised_member_555".into(),
         name: "Lan Anh".into(),

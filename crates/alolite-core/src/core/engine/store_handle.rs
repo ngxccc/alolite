@@ -10,15 +10,14 @@ use crate::protocol::messaging::{ChatMessage, Thread};
 use crate::protocol::socket::WsQueueState;
 use crate::protocol::sync::ParsedProtoPartition;
 use crate::storage::{
-    commit_mobile_backup_to_store, commit_phone_sync_to_store, commit_sync_v2_messages_to_store,
+    commit_mobile_backup_in_store, commit_phone_sync_in_store, commit_sync_v2_messages_in_store,
     db_path_for_account, import_history_from_path_with_keyring as storage_import_history,
-    load_threads_cache, persist_resolved_thread_names, persist_resolved_thread_names_in_store,
-    persist_thread_snapshot, persist_threads as storage_persist_threads,
-    persist_threads_with_poll_state, persist_threads_with_ws_state, save_threads_cache,
-    thread_cache::merge_threads_into_cache, thread_cache::remove_cached_message,
-    thread_cache::remove_cached_thread, thread_cache::update_cached_thread_presentation,
-    thread_cache::update_cached_thread_unread, ConvArchive, ImportReport, MessageStore,
-    SqliteStorePool, StoredMessage,
+    load_threads_cache, persist_resolved_thread_names_in_store,
+    persist_threads as storage_persist_threads, persist_threads_with_poll_state,
+    persist_threads_with_ws_state, save_threads_cache, thread_cache::merge_threads_into_cache,
+    thread_cache::remove_cached_message, thread_cache::remove_cached_thread,
+    thread_cache::update_cached_thread_presentation, thread_cache::update_cached_thread_unread,
+    ConvArchive, ImportReport, MessageStore, SqliteStorePool, StoredMessage,
 };
 
 fn log_store_err<T, E: std::fmt::Display>(op: &str, res: Result<T, E>) {
@@ -74,6 +73,7 @@ pub struct StoreHandle {
     inner: Arc<StdMutex<StoreLocation>>,
     key_store: MasterKeyStore,
     // Serializes multi-step SQLite + threads_cache/filesystem mutations inside `spawn_blocking`.
+    // Global lock order: write_lock -> inner -> pools -> SqliteStorePool::{readers, writer} -> CACHE_LOCK.
     write_lock: Arc<StdMutex<()>>,
     pools: Arc<StdMutex<HashMap<PathBuf, Arc<SqliteStorePool>>>>,
 }
@@ -399,54 +399,46 @@ impl StoreHandle {
     }
 
     pub async fn persist_threads(&self, threads_snapshot: Vec<Thread>) {
-        let (paths, uin, db_path, epoch) = self.snapshot_location();
-        let pool = self.pool_for(&db_path);
+        let (_, uin, _, epoch) = self.snapshot_location();
+        let uin_owned = uin.clone();
         let in_memory = self.is_in_memory();
-        let handle = self.clone();
-        log_store_err(
-            "persist_threads join",
-            tokio::task::spawn_blocking(move || {
-                let _write_guard = handle
-                    .write_lock
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if handle.current_epoch() != epoch {
-                    return;
-                }
+        let res = self
+            .run_epoch_guarded(&uin, epoch, move |paths, _db_path, pool| {
                 log_store_err(
                     "persist_threads",
                     pool.write(|store| storage_persist_threads(store, &threads_snapshot)),
                 );
                 if !in_memory {
-                    save_threads_cache(&paths, &uin, &threads_snapshot);
+                    save_threads_cache(&paths, &uin_owned, &threads_snapshot);
                 }
+                Ok(())
             })
-            .await,
-        );
+            .await;
+        if let Err(StoreError::Storage(err)) = res {
+            crate::logger::log_error("core::store", &format!("persist_threads join: {err}"));
+        }
     }
 
     pub async fn mark_thread_unread(&self, thread_id: &str, unread: bool) {
-        let (paths, uin, db_path, epoch) = self.snapshot_location();
-        let pool = self.pool_for(&db_path);
+        let (_, uin, _, epoch) = self.snapshot_location();
+        let uin_owned = uin.clone();
         let in_memory = self.is_in_memory();
         let tid = thread_id.to_string();
-        let handle = self.clone();
-        log_store_err(
-            "mark_thread_unread join",
-            tokio::task::spawn_blocking(move || {
-                if handle.current_epoch() != epoch {
-                    return;
-                }
+        let res = self
+            .run_epoch_guarded(&uin, epoch, move |paths, _db_path, pool| {
                 log_store_err(
                     "mark_thread_unread",
                     pool.write(|store| store.set_thread_marked_unread(&tid, unread)),
                 );
                 if !in_memory {
-                    update_cached_thread_unread(&paths, &uin, &tid, None, Some(unread));
+                    update_cached_thread_unread(&paths, &uin_owned, &tid, None, Some(unread));
                 }
+                Ok(())
             })
-            .await,
-        );
+            .await;
+        if let Err(StoreError::Storage(err)) = res {
+            crate::logger::log_error("core::store", &format!("mark_thread_unread join: {err}"));
+        }
     }
 
     pub async fn set_thread_pinned(&self, thread_id: &str, is_group: bool, pinned: bool) {
@@ -463,31 +455,32 @@ impl StoreHandle {
         is_group: bool,
         pinned: bool,
     ) {
-        if self.is_in_memory() || !self.matches_account_epoch(expected_uin, expected_epoch) {
+        if self.is_in_memory() {
             return;
         }
-        let (paths, _) = self.paths_and_uin();
         let uin = expected_uin.to_string();
         let tid = thread_id.to_string();
-        let handle = self.clone();
-        log_store_err(
-            "set_thread_pinned join",
-            tokio::task::spawn_blocking(move || {
-                if !handle.matches_account_epoch(&uin, expected_epoch) {
-                    return;
-                }
-                update_cached_thread_presentation(
-                    &paths,
-                    &uin,
-                    &tid,
-                    is_group,
-                    Some(pinned),
-                    None,
-                    None,
-                );
-            })
-            .await,
-        );
+        let res = self
+            .run_epoch_guarded(
+                expected_uin,
+                expected_epoch,
+                move |paths, _db_path, _pool| {
+                    update_cached_thread_presentation(
+                        &paths,
+                        &uin,
+                        &tid,
+                        is_group,
+                        Some(pinned),
+                        None,
+                        None,
+                    );
+                    Ok(())
+                },
+            )
+            .await;
+        if let Err(StoreError::Storage(err)) = res {
+            crate::logger::log_error("core::store", &format!("set_thread_pinned join: {err}"));
+        }
     }
 
     pub async fn set_thread_muted(
@@ -497,17 +490,12 @@ impl StoreHandle {
         muted: bool,
         muted_until: Option<i64>,
     ) {
-        let (paths, uin, db_path, epoch) = self.snapshot_location();
-        let pool = self.pool_for(&db_path);
+        let (_, uin, _, epoch) = self.snapshot_location();
+        let uin_owned = uin.clone();
         let in_memory = self.is_in_memory();
         let tid = thread_id.to_string();
-        let handle = self.clone();
-        log_store_err(
-            "set_thread_muted join",
-            tokio::task::spawn_blocking(move || {
-                if handle.current_epoch() != epoch {
-                    return;
-                }
+        let res = self
+            .run_epoch_guarded(&uin, epoch, move |paths, _db_path, pool| {
                 log_store_err(
                     "set_thread_muted",
                     pool.write(|store| store.set_thread_muted(&tid, is_group, muted, muted_until)),
@@ -515,7 +503,7 @@ impl StoreHandle {
                 if !in_memory {
                     update_cached_thread_presentation(
                         &paths,
-                        &uin,
+                        &uin_owned,
                         &tid,
                         is_group,
                         None,
@@ -523,36 +511,38 @@ impl StoreHandle {
                         None,
                     );
                 }
+                Ok(())
             })
-            .await,
-        );
+            .await;
+        if let Err(StoreError::Storage(err)) = res {
+            crate::logger::log_error("core::store", &format!("set_thread_muted join: {err}"));
+        }
     }
 
     pub async fn set_thread_hidden(&self, thread_id: &str, is_group: bool, hidden: bool) {
         if self.is_in_memory() {
             return;
         }
-        let (paths, uin, _, epoch) = self.snapshot_location();
+        let (_, uin, _, epoch) = self.snapshot_location();
+        let uin_owned = uin.clone();
         let tid = thread_id.to_string();
-        let handle = self.clone();
-        log_store_err(
-            "set_thread_hidden join",
-            tokio::task::spawn_blocking(move || {
-                if handle.current_epoch() != epoch {
-                    return;
-                }
+        let res = self
+            .run_epoch_guarded(&uin, epoch, move |paths, _db_path, _pool| {
                 update_cached_thread_presentation(
                     &paths,
-                    &uin,
+                    &uin_owned,
                     &tid,
                     is_group,
                     None,
                     None,
                     Some(hidden),
                 );
+                Ok(())
             })
-            .await,
-        );
+            .await;
+        if let Err(StoreError::Storage(err)) = res {
+            crate::logger::log_error("core::store", &format!("set_thread_hidden join: {err}"));
+        }
     }
 
     pub async fn load_thread_unreads_for(&self, uin: &str) -> HashMap<String, UnreadState> {
@@ -694,8 +684,9 @@ impl StoreHandle {
         expected_epoch: u64,
         snapshot: Thread,
     ) -> Result<usize, StoreError> {
-        self.run_epoch_guarded(uin, expected_epoch, move |_paths, db_path, _pool| {
-            persist_thread_snapshot(&db_path, &snapshot).map_err(StoreError::Storage)
+        self.run_epoch_guarded(uin, expected_epoch, move |_paths, _db_path, pool| {
+            pool.write(|store| storage_persist_threads(store, std::slice::from_ref(&snapshot)))
+                .map_err(StoreError::Storage)
         })
         .await
     }
@@ -708,9 +699,11 @@ impl StoreHandle {
     ) -> Result<(usize, Vec<Thread>), StoreError> {
         let uin_owned = uin.to_string();
         let in_memory = self.is_in_memory();
-        self.run_epoch_guarded(uin, expected_epoch, move |paths, db_path, _pool| {
-            commit_phone_sync_to_store(&paths, &uin_owned, &db_path, &snapshot, !in_memory)
-                .map_err(StoreError::Storage)
+        self.run_epoch_guarded(uin, expected_epoch, move |paths, _db_path, pool| {
+            pool.write(|store| {
+                commit_phone_sync_in_store(store, &paths, &uin_owned, &snapshot, !in_memory)
+            })
+            .map_err(StoreError::Storage)
         })
         .await
     }
@@ -730,17 +723,21 @@ impl StoreHandle {
         raw_uid: Option<i64>,
     ) -> Result<(usize, Vec<Thread>), StoreError> {
         let my_uid = uin.to_string();
-        self.run_epoch_guarded(uin, expected_epoch, move |paths, db_path, _pool| {
-            commit_mobile_backup_to_store(
-                &paths,
-                &db_path,
-                &my_uid,
-                &my_name,
-                conv_archives,
-                &fid_map,
-                &gid_map,
-                raw_uid,
-            )
+        let in_memory = self.is_in_memory();
+        self.run_epoch_guarded(uin, expected_epoch, move |paths, _db_path, pool| {
+            pool.write(|store| {
+                commit_mobile_backup_in_store(
+                    store,
+                    &paths,
+                    &my_uid,
+                    &my_name,
+                    conv_archives,
+                    &fid_map,
+                    &gid_map,
+                    raw_uid,
+                    !in_memory,
+                )
+            })
             .map_err(StoreError::Storage)
         })
         .await
@@ -754,9 +751,14 @@ impl StoreHandle {
         partitions: Vec<ParsedProtoPartition>,
     ) -> Result<usize, StoreError> {
         let my_uid = uin.to_string();
-        self.run_epoch_guarded(uin, expected_epoch, move |paths, db_path, _pool| {
-            commit_sync_v2_messages_to_store(&paths, &db_path, &my_uid, &my_name, partitions)
-                .map_err(StoreError::Storage)
+        let in_memory = self.is_in_memory();
+        self.run_epoch_guarded(uin, expected_epoch, move |paths, _db_path, pool| {
+            pool.write(|store| {
+                commit_sync_v2_messages_in_store(
+                    store, &paths, &my_uid, &my_name, partitions, !in_memory,
+                )
+            })
+            .map_err(StoreError::Storage)
         })
         .await
     }
@@ -769,17 +771,13 @@ impl StoreHandle {
     ) -> Result<(), StoreError> {
         let in_memory = self.is_in_memory();
         let uin_owned = uin.to_string();
-        self.run_epoch_guarded(uin, expected_epoch, move |paths, db_path, pool| {
-            if in_memory {
-                log_store_err(
-                    "persist_resolved_thread_names_in_store",
-                    pool.write(|store| persist_resolved_thread_names_in_store(store, &threads)),
-                );
-            } else {
-                log_store_err(
-                    "persist_resolved_thread_names",
-                    persist_resolved_thread_names(&paths, &uin_owned, &db_path, &threads),
-                );
+        self.run_epoch_guarded(uin, expected_epoch, move |paths, _db_path, pool| {
+            log_store_err(
+                "persist_resolved_thread_names_in_store",
+                pool.write(|store| persist_resolved_thread_names_in_store(store, &threads)),
+            );
+            if !in_memory {
+                save_threads_cache(&paths, &uin_owned, &threads);
             }
             Ok(())
         })
@@ -924,18 +922,12 @@ impl StoreHandle {
     }
 
     pub async fn record_reaction(&self, thread_id: &str, msg_id: &str, reaction: &str) {
-        let (db_path, epoch) = self.snapshot_epoch();
-        let pool = self.pool_for(&db_path);
+        let (_, uin, _, epoch) = self.snapshot_location();
         let tid = thread_id.to_string();
         let mid = msg_id.to_string();
         let react_val = reaction.to_string();
-        let handle = self.clone();
-        log_store_err(
-            "record_reaction join",
-            tokio::task::spawn_blocking(move || {
-                if handle.current_epoch() != epoch {
-                    return;
-                }
+        let res = self
+            .run_epoch_guarded(&uin, epoch, move |_paths, _db_path, pool| {
                 log_store_err(
                     "record_reaction",
                     pool.write(|store| {
@@ -955,9 +947,12 @@ impl StoreHandle {
                         Ok(())
                     }),
                 );
+                Ok(())
             })
-            .await,
-        );
+            .await;
+        if let Err(StoreError::Storage(err)) = res {
+            crate::logger::log_error("core::store", &format!("record_reaction join: {err}"));
+        }
     }
 
     pub async fn delete_thread_for(
@@ -1051,8 +1046,8 @@ impl StoreHandle {
         if aliases.is_empty() {
             return None;
         }
-        let key_store = self.key_store.clone();
         let (paths, uin, db_path, expected_epoch) = self.snapshot_location();
+        let pool = self.pool_for(&db_path);
         let in_memory = self.is_in_memory();
         let handle = self.clone();
         tokio::task::spawn_blocking(move || {
@@ -1063,7 +1058,7 @@ impl StoreHandle {
                 let t = s.trim();
                 !t.is_empty() && t != "0" && t.chars().all(|c| c.is_ascii_digit())
             };
-            if let Ok(store) = MessageStore::open_with_keyring(&db_path, &key_store) {
+            if let Ok(Some(uid)) = pool.read(|store| {
                 for alias in &aliases {
                     if let Ok(msgs) = store.messages_for(alias, 200) {
                         if let Some(uid) = msgs
@@ -1072,10 +1067,13 @@ impl StoreHandle {
                             .map(|m| m.sender_id.trim().to_string())
                             .filter(|s| is_numeric_uid(s))
                         {
-                            return Some(uid);
+                            return Ok(Some(uid));
                         }
                     }
                 }
+                Ok(None)
+            }) {
+                return Some(uid);
             }
             if !in_memory {
                 let threads = load_threads_cache(&paths, &uin);
@@ -1116,46 +1114,41 @@ impl StoreHandle {
     }
 
     pub async fn mark_thread_seen(&self, thread_id: &str, last_msg_id: &str) {
-        let (paths, uin, db_path, epoch) = self.snapshot_location();
-        let pool = self.pool_for(&db_path);
+        let (_, uin, _, epoch) = self.snapshot_location();
+        let uin_owned = uin.clone();
         let in_memory = self.is_in_memory();
         let tid = thread_id.to_string();
         let mid = last_msg_id.to_string();
-        let handle = self.clone();
-        log_store_err(
-            "mark_thread_seen join",
-            tokio::task::spawn_blocking(move || {
-                if handle.current_epoch() != epoch {
-                    return;
-                }
+        let res = self
+            .run_epoch_guarded(&uin, epoch, move |paths, _db_path, pool| {
                 log_store_err(
                     "mark_thread_seen",
                     pool.write(|store| store.mark_thread_seen(&tid, &mid)),
                 );
                 if !in_memory {
-                    update_cached_thread_unread(&paths, &uin, &tid, Some(&mid), Some(false));
+                    update_cached_thread_unread(&paths, &uin_owned, &tid, Some(&mid), Some(false));
                 }
+                Ok(())
             })
-            .await,
-        );
+            .await;
+        if let Err(StoreError::Storage(err)) = res {
+            crate::logger::log_error("core::store", &format!("mark_thread_seen join: {err}"));
+        }
     }
 
     pub async fn persist_call_history(&self, thread_id: &str, msg: &ChatMessage) {
-        let (db_path, epoch) = self.snapshot_epoch();
-        let pool = self.pool_for(&db_path);
+        let (_, uin, _, epoch) = self.snapshot_location();
         let mut sm = StoredMessage::from(msg);
         sm.thread_id = thread_id.to_string();
-        let handle = self.clone();
-        if let Err(err) = tokio::task::spawn_blocking(move || {
-            if handle.current_epoch() != epoch {
-                return;
-            }
-            if let Err(err) = pool.write(|store| store.upsert_message(&sm)) {
-                crate::logger::log_error("core::call_history_persist", &err.to_string());
-            }
-        })
-        .await
-        {
+        let res = self
+            .run_epoch_guarded(&uin, epoch, move |_paths, _db_path, pool| {
+                if let Err(err) = pool.write(|store| store.upsert_message(&sm)) {
+                    crate::logger::log_error("core::call_history_persist", &err.to_string());
+                }
+                Ok(())
+            })
+            .await;
+        if let Err(StoreError::Storage(err)) = res {
             crate::logger::log_error(
                 "core::call_history_persist",
                 &format!("spawn_blocking join failed: {err}"),
@@ -1399,5 +1392,167 @@ mod tests {
         for task in tasks {
             task.await.unwrap().unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn commit_sync_v2_messages_runs_atomically_through_pooled_in_memory_store() {
+        use crate::protocol::sync::v2_proto::{ParsedProtoMsg, ParsedProtoPartition};
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path());
+        let store = StoreHandle::new(paths.clone(), Some(":memory:".into()), "uin_sync");
+        let epoch = store.current_epoch();
+
+        let partitions = vec![
+            ParsedProtoPartition {
+                id: "t_sync_1".into(),
+                messages: vec![
+                    ParsedProtoMsg {
+                        client_id: 101,
+                        global_id: "g_101".into(),
+                        sender_id: "t_sync_1".into(),
+                        content: "hello one".into(),
+                        timestamp: 1_700_000_001_000,
+                        ..Default::default()
+                    },
+                    ParsedProtoMsg {
+                        client_id: 102,
+                        global_id: "g_102".into(),
+                        sender_id: "uin_sync".into(),
+                        content: "hello two".into(),
+                        timestamp: 1_700_000_002_000,
+                        ..Default::default()
+                    },
+                ],
+            },
+            ParsedProtoPartition {
+                id: "t_sync_2".into(),
+                messages: vec![ParsedProtoMsg {
+                    client_id: 103,
+                    global_id: "g_103".into(),
+                    sender_id: "t_sync_2".into(),
+                    content: "hello three".into(),
+                    timestamp: 1_700_000_003_000,
+                    ..Default::default()
+                }],
+            },
+        ];
+
+        let imported = store
+            .commit_sync_v2_messages_for("uin_sync", epoch, "Me".into(), partitions)
+            .await
+            .unwrap();
+        assert_eq!(imported, 3); // (INV-4)
+
+        let msgs_1 = store.messages_for("t_sync_1", 10).await.unwrap();
+        assert_eq!(msgs_1.len(), 2); // (INV-4)
+        let msgs_2 = store.messages_for("t_sync_2", 10).await.unwrap();
+        assert_eq!(msgs_2.len(), 1); // (INV-4)
+        assert!(!paths.account_threads_cache_file("uin_sync").exists());
+    }
+
+    #[tokio::test]
+    async fn resolve_group_sender_id_reads_through_pool_without_separate_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path());
+        // In-memory store proves resolve_group_sender_id uses the existing pool rather than opening a fresh DB.
+        let store = StoreHandle::new(paths, Some(":memory:".into()), "uin_grp");
+        let epoch = store.current_epoch();
+        let group_thread = Thread {
+            id: "g999".into(),
+            name: "Design Team".into(),
+            is_group: true,
+            messages: vec![ChatMessage {
+                id: "msg_grp_42".into(),
+                sender: "Lan".into(),
+                sender_id: Some("887766".into()),
+                text: "ping".into(),
+                ts: 1_700_000_010_000,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        store
+            .persist_thread_snapshot_for("uin_grp", epoch, group_thread)
+            .await
+            .unwrap();
+
+        let resolved = store
+            .resolve_group_sender_id(
+                vec!["g999".into(), "999".into()],
+                "msg_grp_42".into(),
+                "Lan".into(),
+            )
+            .await;
+        assert_eq!(resolved.as_deref(), Some("887766")); // (INV-3)
+    }
+
+    #[tokio::test]
+    async fn mark_thread_seen_and_set_thread_muted_serialize_cleanly_under_write_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path());
+        let key_store = MasterKeyStore::with_backend(Arc::new(
+            crate::common::keyring_store::InMemoryKeyringBackend::default(),
+        ));
+        let store = StoreHandle::with_key_store(paths, None, "uin_ser", key_store);
+        let epoch = store.current_epoch();
+        let thread = Thread {
+            id: "2001".into(),
+            name: "Minh".into(),
+            messages: vec![ChatMessage {
+                id: "9000100".into(),
+                sender: "Minh".into(),
+                sender_id: Some("2001".into()),
+                text: "hey".into(),
+                ts: 1_700_000_020_000,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        store
+            .persist_refresh_for("uin_ser", epoch, vec![thread.clone()], None)
+            .await
+            .unwrap();
+
+        let mut tasks = Vec::new();
+        for i in 0..8 {
+            let s1 = store.clone();
+            tasks.push(tokio::spawn(async move {
+                s1.mark_thread_seen("2001", &format!("{}", 9_000_200 + i))
+                    .await;
+            }));
+            let s2 = store.clone();
+            tasks.push(tokio::spawn(async move {
+                s2.set_thread_muted("2001", false, i % 2 == 0, None).await;
+            }));
+            let s3 = store.clone();
+            let t3 = thread.clone();
+            tasks.push(tokio::spawn(async move {
+                s3.persist_refresh_for("uin_ser", epoch, vec![t3], None)
+                    .await
+                    .unwrap();
+            }));
+        }
+        for task in tasks {
+            task.await.unwrap();
+        }
+
+        // Apply deterministic final state and verify both SQLite and threads_cache agree (INV-6).
+        store.mark_thread_seen("2001", "9000999").await;
+        store
+            .set_thread_muted("2001", false, true, Some(1_900_000_000))
+            .await;
+
+        let unreads = store.load_thread_unreads_for("uin_ser").await;
+        let state = unreads.get("2001").unwrap();
+        assert_eq!(state.last_seen_id.as_deref(), Some("9000999")); // (INV-6)
+        assert!(!state.marked_unread); // (INV-6)
+
+        let cached = store.load_cached_threads_for("uin_ser").await;
+        let cached_t = cached.iter().find(|t| t.id == "2001").unwrap();
+        assert_eq!(cached_t.unread.last_seen_id.as_deref(), Some("9000999")); // (INV-6)
+        assert!(cached_t.presentation.muted); // (INV-6)
+        assert_eq!(cached_t.unread.muted_until, Some(1_900_000_000)); // (INV-6)
     }
 }

@@ -17,6 +17,7 @@ import {
   checkAppPathsBoundary,
   checkCoreEngineAsyncBlockingFs,
   checkDropCallErrorSwallowing,
+  checkNoUnpooledStoreOpen,
   checkProtocolStoragePurity,
   checkStoreHandleBoundary,
   checkTauriCommandBlockingReads,
@@ -28,6 +29,7 @@ const REPO_ROOT = path.resolve(import.meta.dir, "..");
 export function runAllArchitectureChecks(repoRoot: string): ArchitectureViolation[] {
   return [
     ...checkStoreHandleBoundary(repoRoot),
+    ...checkNoUnpooledStoreOpen(repoRoot),
     ...checkProtocolStoragePurity(repoRoot),
     ...checkTauriCommandBlockingReads(repoRoot),
     ...checkAppPathsBoundary(repoRoot),
@@ -54,5 +56,5 @@ if (import.meta.main) {
     }
     process.exit(1);
   }
-  console.log("✓ Architecture guardrails passed (15 rules verified).");
+  console.log("✓ Architecture guardrails passed (16 rules verified).");
 }

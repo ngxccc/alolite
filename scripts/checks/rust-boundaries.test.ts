@@ -6,6 +6,7 @@ import {
   checkAppPathsBoundary,
   checkCoreEngineAsyncBlockingFs,
   checkDropCallErrorSwallowing,
+  checkNoUnpooledStoreOpen,
   checkStoreHandleBoundary,
   checkTauriCommandBlockingReads,
   evaluateAppPathsRules,
@@ -393,5 +394,54 @@ describe("rust boundary guardrails", () => {
       { pattern: "MessageStore::open", message: "use StoreHandle" },
     ]);
     expect(hits.map((h) => h.location)).toEqual(["engine/mod.rs:3"]);
+  });
+
+  it("checkNoUnpooledStoreOpen bans MessageStore::open and open_with_keyring outside storage/ and tests", () => {
+    const fakeRepo = mkdtempSync(path.join(tmpdir(), "alolite-no-unpooled-open-"));
+    tempRepos.push(fakeRepo);
+    mkdirSync(path.join(fakeRepo, "crates/alolite-core/src/core/engine"), { recursive: true });
+    mkdirSync(path.join(fakeRepo, "crates/alolite-core/src/storage"), { recursive: true });
+    mkdirSync(path.join(fakeRepo, "crates/alolite-desktop/src"), { recursive: true });
+
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-core/src/core/engine/store_handle.rs"),
+      [
+        "// MessageStore::open(&p) in comment is ignored",
+        "let _ = MessageStore::open(&p);",
+        "let _ = MessageStore::open_with_keyring(&p, &ks);",
+        "#[cfg(test)]",
+        "mod tests {",
+        '  let _ = MessageStore::open(":memory:");',
+        "}",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-core/src/core/engine/tests.rs"),
+      "let _ = MessageStore::open(&p);\n",
+    );
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-core/src/storage/pool.rs"),
+      "let _ = MessageStore::open_with_keyring(&p, &ks);\n",
+    );
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-desktop/src/commands.rs"),
+      "let _ = MessageStore::open_with_keyring(&p, &ks);\n",
+    );
+
+    const hits = checkNoUnpooledStoreOpen(fakeRepo);
+    expect(hits.map((h) => ({ rule: h.rule, location: h.location }))).toEqual([
+      {
+        rule: "no-unpooled-store-open",
+        location: "crates/alolite-core/src/core/engine/store_handle.rs:2",
+      },
+      {
+        rule: "no-unpooled-store-open",
+        location: "crates/alolite-core/src/core/engine/store_handle.rs:3",
+      },
+      {
+        rule: "no-unpooled-store-open",
+        location: "crates/alolite-desktop/src/commands.rs:1",
+      },
+    ]);
   });
 });
