@@ -7,15 +7,11 @@ import {
   type KeyboardEvent,
   useMemo,
 } from "react";
-import { CornerUpLeft, Image, Info, Paperclip, Send, Smile, ThumbsUp, X } from "lucide-react";
+import { CornerUpLeft, Image, Info, Paperclip, Send, ThumbsUp, X } from "lucide-react";
 import {
-  fetchOwnedStickerPacks,
-  fetchStickerPack,
-  fetchStickerStore,
   loadGroupHistory,
   parseLinkPreview,
   pickAndSendAttachment,
-  searchStickers,
   sendAttachmentBytes,
   sendMessage,
   sendQuote,
@@ -24,17 +20,11 @@ import {
   suggestComposerStickers,
 } from "@/shared/commands";
 import { Textarea } from "@/shared/ui/textarea";
-import type { StickerItem, Thread } from "@/shared/types/ipc.generated";
+import type { Thread } from "@/shared/types/ipc.generated";
 import { Alert, AlertDescription } from "@/shared/ui/alert";
 import { Button } from "@/shared/ui/button";
-import { Input } from "@/shared/ui/input";
-import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover";
-import { ScrollArea } from "@/shared/ui/scroll-area";
-import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
-import { cn } from "cn";
 import { extractFirstUrl } from "@/shared/utils/text";
-import { stickerThumbnailUrl } from "@/features/chat/utils/messages";
 import { matchStickerSuggestKeyword } from "@/features/chat/utils/sticker-suggest";
 import { useAuthStore, useChatStore, useMediaCacheStore, useSettingsStore } from "@/stores";
 import {
@@ -48,33 +38,10 @@ import {
   type PendingComposerMention,
 } from "@/features/chat/utils/composer-mentions";
 import { MentionSuggestionsPopup } from "./mention-suggestions-popup";
+import { StickerPickerPopover, StickerThumb } from "./sticker-picker-popover";
 
 interface ComposerProps {
   thread: Thread;
-}
-type StickerTabId = "popular" | "onion" | "search" | "store" | number;
-
-function StickerThumb({ item, onPick }: { item: StickerItem; onPick: () => void }) {
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      title={item.label}
-      onClick={onPick}
-      className="flex aspect-square h-auto w-full cursor-pointer items-center justify-center rounded-lg border border-transparent bg-muted/40 p-1 transition hover:border-border hover:bg-accent"
-    >
-      <img
-        src={stickerThumbnailUrl({
-          sticker_id: item.sticker_id,
-          cate_id: item.cate_id,
-        })}
-        alt={item.label}
-        loading="lazy"
-        decoding="async"
-        className="h-14 w-14 object-contain transition-transform hover:scale-110"
-      />
-    </Button>
-  );
 }
 
 export function Composer({ thread }: ComposerProps) {
@@ -83,20 +50,11 @@ export function Composer({ thread }: ComposerProps) {
   const mediaCache = useMediaCacheStore((s) => s.mediaCache);
   const replyingTo = useChatStore((s) => s.replyingTo);
   const setReplyingTo = useChatStore((s) => s.setReplyingTo);
-  const pinnedPacks = useChatStore((s) => s.pinnedPacks);
   const linkMetadataCache = useMediaCacheStore((s) => s.linkMetadataCache);
-  const popularStickers = useMediaCacheStore((s) => s.popularStickers);
-  const onionStickers = useMediaCacheStore((s) => s.onionStickers);
-  const stickerSearchResults = useMediaCacheStore((s) => s.stickerSearchResults);
-  const stickerPackItems = useMediaCacheStore((s) => s.stickerPackItems);
   const composerStickerSuggestions = useMediaCacheStore((s) => s.composerStickerSuggestions);
   const stickerSuggestKeywords = useMediaCacheStore((s) => s.stickerSuggestKeywords);
   const stickerSuggestMaxWords = useMediaCacheStore((s) => s.stickerSuggestMaxWords);
-  const ownedStickerPacks = useMediaCacheStore((s) => s.ownedStickerPacks);
-  const stickerStoreLoading = useMediaCacheStore((s) => s.stickerStoreLoading);
-  const stickerStorePacks = useMediaCacheStore((s) => s.stickerStorePacks);
-  const setStickerStoreLoading = useMediaCacheStore((s) => s.setStickerStoreLoading);
-  const setStickerSearchLoading = useMediaCacheStore((s) => s.setStickerSearchLoading);
+  const recordRecentSticker = useMediaCacheStore((s) => s.recordRecentSticker);
   const setComposerStickerSuggestions = useMediaCacheStore((s) => s.setComposerStickerSuggestions);
   const [text, setText] = useState("");
   const [pendingMentions, setPendingMentions] = useState<readonly PendingComposerMention[]>([]);
@@ -106,8 +64,6 @@ export function Composer({ thread }: ComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const requestedRosterRef = useRef<Set<string>>(new Set());
   const [stickerOpen, setStickerOpen] = useState(false);
-  const [stickerTab, setStickerTab] = useState<StickerTabId>("popular");
-  const [stickerQuery, setStickerQuery] = useState("");
   const [dismissedLinkFor, setDismissedLinkFor] = useState("");
   const [pendingUpload, setPendingUpload] = useState<{
     fileName: string;
@@ -173,11 +129,6 @@ export function Composer({ thread }: ComposerProps) {
     [stickerSuggestKeywords],
   );
 
-  const ownedPackTabs = useMemo(() => {
-    const pinnedIds = new Set(pinnedPacks.map((p) => p.cate_id));
-    return ownedStickerPacks.filter((p) => p.id !== 0 && !pinnedIds.has(p.id));
-  }, [ownedStickerPacks, pinnedPacks]);
-
   useEffect(() => {
     lastSuggestedKeyword.current = "";
     setComposerStickerSuggestions([]);
@@ -212,19 +163,6 @@ export function Composer({ thread }: ComposerProps) {
     stickerSuggestMaxWords,
     setComposerStickerSuggestions,
   ]);
-
-  useEffect(() => {
-    if (stickerOpen && ownedStickerPacks.length === 0) {
-      void fetchOwnedStickerPacks();
-    }
-  }, [stickerOpen, ownedStickerPacks.length]);
-
-  useEffect(() => {
-    if (stickerTab === "store" && stickerStorePacks.length === 0) {
-      setStickerStoreLoading(true);
-      void fetchStickerStore();
-    }
-  }, [stickerTab, stickerStorePacks.length, setStickerStoreLoading]);
 
   const sendNow = async () => {
     if (pendingUpload) {
@@ -380,16 +318,23 @@ export function Composer({ thread }: ComposerProps) {
     }
   };
 
-  const displayedStickers: StickerItem[] =
-    stickerTab === "popular"
-      ? popularStickers
-      : stickerTab === "onion"
-        ? onionStickers
-        : stickerTab === "search"
-          ? stickerSearchResults
-          : typeof stickerTab === "number"
-            ? (stickerPackItems[stickerTab] ?? [])
-            : [];
+  const handlePickEmoji = (emoji: string) => {
+    const el = textareaRef.current;
+    const start = el?.selectionStart ?? text.length;
+    const end = el?.selectionEnd ?? text.length;
+    const nextText = `${text.slice(0, start)}${emoji}${text.slice(end)}`;
+    const nextCaret = start + emoji.length;
+    setPendingMentions((prev) => reconcilePendingMentions(text, nextText, prev));
+    setText(nextText);
+    syncMentionTrigger(nextText, nextCaret);
+    window.requestAnimationFrame(() => {
+      const target = textareaRef.current;
+      if (target) {
+        target.focus();
+        target.setSelectionRange(nextCaret, nextCaret);
+      }
+    });
+  };
 
   if (isSendLocked) {
     return (
@@ -425,6 +370,7 @@ export function Composer({ thread }: ComposerProps) {
               <StickerThumb
                 item={item}
                 onPick={() => {
+                  recordRecentSticker(item);
                   void sendSticker(
                     thread.id,
                     item.sticker_id,
@@ -491,157 +437,20 @@ export function Composer({ thread }: ComposerProps) {
       ) : null}
 
       <div className="flex items-center text-muted-foreground">
-        <Popover open={stickerOpen} onOpenChange={setStickerOpen}>
-          <PopoverTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-lg"
-                aria-label="Gửi nhãn dán"
-                title="Gửi nhãn dán"
-                className={cn(
-                  "flex h-10 w-10 cursor-pointer items-center justify-center rounded-md transition hover:bg-black/5 hover:text-foreground dark:hover:bg-white/5",
-                  stickerOpen ? "text-primary" : "text-muted-foreground",
-                )}
-              />
-            }
-          >
-            <Smile className="size-5.5" strokeWidth={1.65} aria-hidden="true" />
-          </PopoverTrigger>
-          <PopoverContent
-            side="top"
-            align="start"
-            className="flex h-90 w-87.5 flex-col overflow-hidden p-0"
-          >
-            <Tabs
-              value={String(stickerTab)}
-              onValueChange={(val: unknown) => {
-                if (val === "popular" || val === "onion" || val === "search" || val === "store") {
-                  setStickerTab(val);
-                } else {
-                  const num = Number(val);
-                  if (!Number.isNaN(num)) {
-                    setStickerTab(num);
-                    if (!stickerPackItems[num]) {
-                      const owned = ownedPackTabs.find((p) => p.id === num);
-                      if (owned) {
-                        void fetchStickerPack(owned.id, owned.name);
-                      }
-                    }
-                  }
-                }
-              }}
-              className="gap-0"
-            >
-              <TabsList
-                variant="line"
-                className="h-auto w-full justify-start gap-1 overflow-x-auto border-b border-border p-1.5"
-              >
-                {[
-                  { id: "popular" as const, label: "Phổ biến" },
-                  { id: "onion" as const, label: "Củ hành" },
-                  ...ownedPackTabs.map((p) => ({
-                    id: p.id,
-                    label: p.name,
-                  })),
-                  ...pinnedPacks.map((p) => ({
-                    id: p.cate_id,
-                    label: p.name,
-                  })),
-                  { id: "search" as const, label: "Tìm kiếm" },
-                  { id: "store" as const, label: "Kho" },
-                ].map((t) => (
-                  <TabsTrigger
-                    key={String(t.id)}
-                    value={String(t.id)}
-                    className="h-auto flex-none shrink-0 rounded-md px-2.5 py-1 text-xs font-medium after:hidden data-active:bg-accent data-active:font-semibold data-active:text-accent-foreground"
-                  >
-                    {t.label}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
-
-            {stickerTab === "search" ? (
-              <div className="flex gap-1.5 border-b border-border p-2">
-                <Input
-                  value={stickerQuery}
-                  onChange={(e) => setStickerQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && stickerQuery.trim()) {
-                      setStickerSearchLoading(true);
-                      void searchStickers(stickerQuery.trim());
-                    }
-                  }}
-                  placeholder="Tìm nhãn dán theo từ khóa…"
-                />
-                <Button
-                  variant="default"
-                  onClick={() => {
-                    if (!stickerQuery.trim()) return;
-                    setStickerSearchLoading(true);
-                    void searchStickers(stickerQuery.trim());
-                  }}
-                >
-                  Tìm
-                </Button>
-              </div>
-            ) : null}
-
-            {stickerTab === "store" ? (
-              <ScrollArea className="min-h-0 flex-1">
-                <div className="flex flex-col gap-1.5 p-2.5">
-                  {stickerStoreLoading ? (
-                    <div className="p-5 text-center text-xs text-muted-foreground">
-                      Đang tải kho nhãn dán…
-                    </div>
-                  ) : (
-                    stickerStorePacks.map((pack) => (
-                      <Button
-                        key={pack.id}
-                        variant="outline"
-                        className="w-full justify-between"
-                        onClick={() => {
-                          setStickerTab(pack.id);
-                          if (!stickerPackItems[pack.id]) {
-                            void fetchStickerPack(pack.id, pack.name);
-                          }
-                        }}
-                      >
-                        <span className="truncate">{pack.name}</span>
-                        <span className="text-xs text-muted-foreground">
-                          {pack.total_image} nhãn
-                        </span>
-                      </Button>
-                    ))
-                  )}
-                </div>
-              </ScrollArea>
-            ) : (
-              <ScrollArea className="min-h-0 flex-1">
-                <div className="grid grid-cols-4 gap-1.5 p-2.5">
-                  {displayedStickers.map((item) => (
-                    <StickerThumb
-                      key={`${item.cate_id}_${item.sticker_id}`}
-                      item={item}
-                      onPick={() => {
-                        void sendSticker(
-                          thread.id,
-                          item.sticker_id,
-                          item.cate_id,
-                          item.sticker_type,
-                          thread.is_group,
-                        );
-                        setStickerOpen(false);
-                      }}
-                    />
-                  ))}
-                </div>
-              </ScrollArea>
-            )}
-          </PopoverContent>
-        </Popover>
+        <StickerPickerPopover
+          open={stickerOpen}
+          onOpenChange={setStickerOpen}
+          onPickSticker={(item) => {
+            void sendSticker(
+              thread.id,
+              item.sticker_id,
+              item.cate_id,
+              item.sticker_type,
+              thread.is_group,
+            );
+          }}
+          onPickEmoji={handlePickEmoji}
+        />
 
         <Tooltip>
           <TooltipTrigger

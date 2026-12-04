@@ -3,6 +3,32 @@ import { immer } from "zustand/middleware/immer";
 import type { LinkMetadata, StickerItem, StickerPackInfo } from "@/shared/types/ipc.generated";
 
 export const DEFAULT_MEDIA_CACHE_LIMIT = 250;
+export const MAX_RECENT_STICKERS = 24;
+export const MAX_RECENT_EMOJIS = 24;
+
+const RECENT_STICKERS_STORAGE_KEY = "alolite.recentStickers";
+const RECENT_EMOJIS_STORAGE_KEY = "alolite.recentEmojis";
+const LOCAL_PACKS_STORAGE_KEY = "alolite.localStickerPacks";
+
+function readStoredJson<T>(key: string, fallback: T): T {
+  if (typeof window === "undefined") return fallback;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStoredJson(key: string, value: unknown): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota or private mode errors.
+  }
+}
 
 export interface MediaCacheState {
   mediaCache: Record<string, string | undefined>;
@@ -10,8 +36,11 @@ export interface MediaCacheState {
   maxEntries: number;
   popularStickers: StickerItem[];
   onionStickers: StickerItem[];
+  recentStickers: StickerItem[];
+  recentEmojis: string[];
   stickerStorePacks: StickerPackInfo[];
   ownedStickerPacks: StickerPackInfo[];
+  localStickerPacks: StickerPackInfo[];
   stickerStoreLoading: boolean;
   stickerPackItems: Record<number, StickerItem[] | undefined>;
   stickerSearchResults: StickerItem[];
@@ -25,8 +54,13 @@ export interface MediaCacheState {
   setMaxEntries: (limit: number) => void;
   setPopularStickers: (items: StickerItem[]) => void;
   setOnionStickers: (items: StickerItem[]) => void;
+  recordRecentSticker: (item: StickerItem) => void;
+  recordRecentEmoji: (emoji: string) => void;
   setStickerStorePacks: (packs: StickerPackInfo[]) => void;
   setOwnedStickerPacks: (packs: StickerPackInfo[]) => void;
+  addLocalStickerPack: (pack: StickerPackInfo) => void;
+  removeLocalStickerPack: (packId: number) => void;
+  moveLocalStickerPack: (packId: number, direction: "up" | "down") => void;
   setStickerStoreLoading: (loading: boolean) => void;
   setStickerPackItems: (cateId: number, items: StickerItem[]) => void;
   setStickerSearchResults: (items: StickerItem[]) => void;
@@ -44,8 +78,11 @@ export const useMediaCacheStore = create<MediaCacheState>()(
     maxEntries: DEFAULT_MEDIA_CACHE_LIMIT,
     popularStickers: [],
     onionStickers: [],
+    recentStickers: readStoredJson<StickerItem[]>(RECENT_STICKERS_STORAGE_KEY, []),
+    recentEmojis: readStoredJson<string[]>(RECENT_EMOJIS_STORAGE_KEY, []),
     stickerStorePacks: [],
     ownedStickerPacks: [],
+    localStickerPacks: readStoredJson<StickerPackInfo[]>(LOCAL_PACKS_STORAGE_KEY, []),
     stickerStoreLoading: false,
     stickerPackItems: {},
     stickerSearchResults: [],
@@ -95,6 +132,28 @@ export const useMediaCacheStore = create<MediaCacheState>()(
         state.onionStickers = items;
       }),
 
+    recordRecentSticker: (item) =>
+      set((state) => {
+        const next = [
+          item,
+          ...state.recentStickers.filter(
+            (x) => !(x.sticker_id === item.sticker_id && x.cate_id === item.cate_id),
+          ),
+        ].slice(0, MAX_RECENT_STICKERS);
+        state.recentStickers = next;
+        writeStoredJson(RECENT_STICKERS_STORAGE_KEY, next);
+      }),
+
+    recordRecentEmoji: (emoji) =>
+      set((state) => {
+        const next = [emoji, ...state.recentEmojis.filter((x) => x !== emoji)].slice(
+          0,
+          MAX_RECENT_EMOJIS,
+        );
+        state.recentEmojis = next;
+        writeStoredJson(RECENT_EMOJIS_STORAGE_KEY, next);
+      }),
+
     setStickerStorePacks: (packs) =>
       set((state) => {
         state.stickerStorePacks = packs;
@@ -104,6 +163,31 @@ export const useMediaCacheStore = create<MediaCacheState>()(
     setOwnedStickerPacks: (packs) =>
       set((state) => {
         state.ownedStickerPacks = packs;
+      }),
+
+    addLocalStickerPack: (pack) =>
+      set((state) => {
+        if (state.localStickerPacks.some((p) => p.id === pack.id)) return;
+        state.localStickerPacks.push(pack);
+        writeStoredJson(LOCAL_PACKS_STORAGE_KEY, state.localStickerPacks);
+      }),
+
+    removeLocalStickerPack: (packId) =>
+      set((state) => {
+        state.localStickerPacks = state.localStickerPacks.filter((p) => p.id !== packId);
+        writeStoredJson(LOCAL_PACKS_STORAGE_KEY, state.localStickerPacks);
+      }),
+
+    moveLocalStickerPack: (packId, direction) =>
+      set((state) => {
+        const idx = state.localStickerPacks.findIndex((p) => p.id === packId);
+        if (idx === -1) return;
+        const targetIdx = direction === "up" ? idx - 1 : idx + 1;
+        if (targetIdx < 0 || targetIdx >= state.localStickerPacks.length) return;
+        const [moved] = state.localStickerPacks.splice(idx, 1);
+        if (!moved) return;
+        state.localStickerPacks.splice(targetIdx, 0, moved);
+        writeStoredJson(LOCAL_PACKS_STORAGE_KEY, state.localStickerPacks);
       }),
 
     setStickerStoreLoading: (loading) =>
@@ -151,6 +235,12 @@ export const useMediaCacheStore = create<MediaCacheState>()(
         state.mediaOrder = [];
         state.stickerStorePacks = [];
         state.ownedStickerPacks = [];
+        state.recentStickers = [];
+        state.recentEmojis = [];
+        state.localStickerPacks = [];
+        writeStoredJson(RECENT_STICKERS_STORAGE_KEY, []);
+        writeStoredJson(RECENT_EMOJIS_STORAGE_KEY, []);
+        writeStoredJson(LOCAL_PACKS_STORAGE_KEY, []);
         state.stickerSuggestKeywords = [];
         state.stickerSuggestMaxWords = 4;
         state.stickerStoreLoading = false;

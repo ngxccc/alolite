@@ -11,6 +11,7 @@ import { isThreadPinned, sortThreads } from "@/features/threads/utils/threads";
 
 describe("Domain Stores Architecture", () => {
   it("useAuthStore handles login and logout lifecycle", () => {
+    useAuthStore.getState().setLoggedOut();
     const auth = useAuthStore.getState();
     expect(auth.loggedIn).toBe(false);
 
@@ -204,6 +205,42 @@ describe("Domain Stores Architecture", () => {
     expect(state.mediaCache.k3).toBe("data:image/png;base64,3");
     expect(state.mediaOrder).toEqual(["k1", "k3"]);
   });
+
+  it("deduplicates and prepends recent stickers", () => {
+    const store = useMediaCacheStore.getState();
+    store.recordRecentSticker({ sticker_id: 1, cate_id: 10, sticker_type: 1, label: "hi" });
+    store.recordRecentSticker({ sticker_id: 2, cate_id: 10, sticker_type: 1, label: "bye" });
+    store.recordRecentSticker({ sticker_id: 1, cate_id: 10, sticker_type: 1, label: "hi" });
+
+    const recent = useMediaCacheStore.getState().recentStickers;
+    expect(recent.map((s) => s.sticker_id)).toEqual([1, 2]);
+  });
+
+  it("deduplicates and prepends recent emojis", () => {
+    const store = useMediaCacheStore.getState();
+    store.recordRecentEmoji("😀");
+    store.recordRecentEmoji("❤️");
+    store.recordRecentEmoji("😀");
+
+    expect(useMediaCacheStore.getState().recentEmojis).toEqual(["😀", "❤️"]);
+  });
+
+  it("adds, reorders, and removes local sticker packs without duplicates", () => {
+    const store = useMediaCacheStore.getState();
+    const packA = { id: 101, name: "Pack A", total_image: 12, icon_url: "" };
+    const packB = { id: 102, name: "Pack B", total_image: 20, icon_url: "" };
+
+    store.addLocalStickerPack(packA);
+    store.addLocalStickerPack(packB);
+    store.addLocalStickerPack(packA);
+    expect(useMediaCacheStore.getState().localStickerPacks.map((p) => p.id)).toEqual([101, 102]);
+
+    store.moveLocalStickerPack(102, "up");
+    expect(useMediaCacheStore.getState().localStickerPacks.map((p) => p.id)).toEqual([102, 101]);
+
+    store.removeLocalStickerPack(102);
+    expect(useMediaCacheStore.getState().localStickerPacks.map((p) => p.id)).toEqual([101]);
+  });
 });
 
 function sampleSettings(overrides: Partial<AppSettings> = {}): AppSettings {
@@ -234,7 +271,6 @@ function sampleSettings(overrides: Partial<AppSettings> = {}): AppSettings {
     hidden_chat_pin_enabled: false,
     split_priority_inbox: false,
     excel_paste_mode: "image",
-    double_click_to_reply: false,
     show_typing_indicator: true,
     send_message_key: "enter",
     suggest_stickers_while_typing: true,
