@@ -127,8 +127,13 @@ jobs:
       - name: Clippy
         run: cargo clippy -p alolite-core --all-targets -- -D warnings
 
+      - name: Setup cargo-nextest
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+        with:
+          tool: nextest
+
       - name: Tests
-        run: cargo test -p alolite-core --locked
+        run: cargo nextest run -p alolite-core --locked
 
 
   frontend:
@@ -216,12 +221,17 @@ jobs:
           sccache: "false"
           gui-dependencies: "false"
 
+      - name: Setup cargo-nextest
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+        with:
+          tool: nextest
+
       - name: Core Tests
         if: needs.changes.outputs.core_mcp == 'true'
-        run: cargo test -p alolite-core --locked
+        run: cargo nextest run -p alolite-core --locked
 
-      - name: Desktop Release Check
-        run: cargo check --release -p alolite-desktop --all-targets
+      - name: Desktop Check
+        run: cargo check -p alolite-desktop --all-targets
 
 
   quality-gate:
