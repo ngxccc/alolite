@@ -23,9 +23,20 @@ debug = 0
 [profile.test]
 debug = 0
 
+[workspace.lints.rust]
+unused_must_use = "deny"
+
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "warn"
 allow_attributes_without_reason = "warn"
 print_stdout = "warn"
 print_stderr = "warn"
 dbg_macro = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+unimplemented = "warn"
+unused_result_ok = "warn"
+let_underscore_must_use = "warn"
+map_err_ignore = "warn"
