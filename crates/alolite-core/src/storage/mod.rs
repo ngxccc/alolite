@@ -87,6 +87,8 @@ fn open_encrypted_connection(
     let conn = Connection::open_with_flags(path, flags)?;
     let pragma = key.pragma_key_sql();
     conn.execute_batch(&pragma)?;
+    // Set busy_timeout before touching sqlite_master or switching journal_mode so concurrent openers wait instead of failing with SQLITE_BUSY.
+    conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
     let _: i64 = conn
         .query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))
         .context("không thể giải mã cơ sở dữ liệu lịch sử bằng khóa OS Keyring")?;
@@ -427,9 +429,9 @@ impl MessageStore {
 
     fn init_connection(conn: Connection) -> Result<Self> {
         conn.execute_batch(
-            "PRAGMA journal_mode = WAL;
+            "PRAGMA busy_timeout = 5000;
+             PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
-             PRAGMA busy_timeout = 5000;
              PRAGMA foreign_keys = ON;",
         )?;
 
