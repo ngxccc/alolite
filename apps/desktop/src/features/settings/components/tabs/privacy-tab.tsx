@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { resetHiddenChatPin, setHiddenChatPin, verifyHiddenChatPin } from "@/shared/commands";
+import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import {
   Dialog,
@@ -9,7 +10,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/shared/ui/dialog";
-import { Input } from "@/shared/ui/input";
+import { Label } from "@/shared/ui/label";
+import { PinOtpInput } from "@/shared/ui/pin-otp-input";
 import { useUIStore } from "@/stores";
 import { RowDivider, SectionHeading, SettingCard, SwitchRow } from "../primitives";
 import type { SettingsTabProps } from "../types";
@@ -112,19 +114,24 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
           onChange={(v) => updateSettings({ block_delivered: v })}
         />
         <RowDivider />
-        <div className="flex items-center justify-between gap-4 py-2.5">
-          <div>
-            <div className="text-sm font-medium text-foreground">Mã PIN ẩn trò chuyện</div>
-            <div className="text-xs text-muted-foreground">
+        <div className="flex min-h-11 items-center justify-between gap-4 px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-foreground">Mã PIN ẩn trò chuyện</span>
+              <Badge variant={settings.hidden_chat_pin_configured ? "online" : "secondary"}>
+                {settings.hidden_chat_pin_configured ? "Đã bật" : "Chưa đặt"}
+              </Badge>
+            </div>
+            <div className="mt-0.5 text-xs text-muted-foreground">
               {settings.hidden_chat_pin_configured
                 ? "Đã thiết lập mã PIN 4 chữ số."
                 : "Chưa thiết lập mã PIN."}
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {settings.hidden_chat_pin_configured && (
               <Button
-                variant="outline"
+                variant="destructive"
                 size="sm"
                 disabled={saving}
                 onClick={() => {
@@ -138,7 +145,7 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
               </Button>
             )}
             <Button
-              variant="outline"
+              variant={settings.hidden_chat_pin_configured ? "outline" : "default"}
               size="sm"
               disabled={saving}
               onClick={() => {
@@ -179,54 +186,58 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
                   : "Nhập mã PIN gồm 4 chữ số để bảo vệ các hội thoại đã ẩn."}
             </DialogDescription>
           </DialogHeader>
-          <div className="flex flex-col gap-2 py-2">
+          <div className="flex flex-col gap-4 py-2">
             {(pinDialogMode === "change" || pinDialogMode === "reset") && (
-              <Input
-                type="password"
-                inputMode="numeric"
-                maxLength={4}
-                placeholder="Mã PIN hiện tại (4 chữ số)..."
-                value={oldPinInput}
-                onChange={(e) => {
-                  setOldPinInput(e.target.value.replace(/\D/g, "").slice(0, 4));
-                  setPinError(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && pinDialogMode === "reset") {
-                    void handleConfirmPinDialog();
+              <div className="flex flex-col items-center gap-2">
+                <Label htmlFor="old-pin-otp" className="text-xs text-muted-foreground">
+                  Mã PIN hiện tại
+                </Label>
+                <PinOtpInput
+                  id="old-pin-otp"
+                  value={oldPinInput}
+                  disabled={saving}
+                  invalid={Boolean(pinError)}
+                  autoFocus
+                  onChange={(value) => {
+                    setOldPinInput(value);
+                    setPinError(null);
+                  }}
+                  onSubmit={
+                    pinDialogMode === "reset" ? () => void handleConfirmPinDialog() : undefined
                   }
-                }}
-                autoFocus
-              />
+                />
+              </div>
             )}
             {pinDialogMode !== "reset" && (
-              <Input
-                type="password"
-                inputMode="numeric"
-                maxLength={4}
-                placeholder={
-                  pinDialogMode === "change" ? "Mã PIN mới (4 chữ số)..." : "Nhập 4 chữ số..."
-                }
-                value={pinInput}
-                onChange={(e) => {
-                  setPinInput(e.target.value.replace(/\D/g, "").slice(0, 4));
-                  setPinError(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    void handleConfirmPinDialog();
-                  }
-                }}
-                autoFocus={pinDialogMode === "set"}
-              />
+              <div className="flex flex-col items-center gap-2">
+                <Label htmlFor="new-pin-otp" className="text-xs text-muted-foreground">
+                  {pinDialogMode === "change" ? "Mã PIN mới" : "Mã PIN 4 chữ số"}
+                </Label>
+                <PinOtpInput
+                  id="new-pin-otp"
+                  value={pinInput}
+                  disabled={saving}
+                  invalid={Boolean(pinError)}
+                  autoFocus={pinDialogMode === "set"}
+                  onChange={(value) => {
+                    setPinInput(value);
+                    setPinError(null);
+                  }}
+                  onSubmit={() => void handleConfirmPinDialog()}
+                />
+              </div>
             )}
-            {pinError && <p className="text-xs text-destructive">{pinError}</p>}
+            {pinError && <p className="text-center text-xs text-destructive">{pinError}</p>}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={closePinDialog}>
+            <Button variant="outline" disabled={saving} onClick={closePinDialog}>
               Hủy
             </Button>
-            <Button disabled={saving} onClick={() => void handleConfirmPinDialog()}>
+            <Button
+              variant={pinDialogMode === "reset" ? "destructive" : "default"}
+              disabled={saving}
+              onClick={() => void handleConfirmPinDialog()}
+            >
               {pinDialogMode === "reset" ? "Xoá PIN" : "Lưu"}
             </Button>
           </DialogFooter>

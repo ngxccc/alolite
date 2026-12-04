@@ -28,6 +28,7 @@ import {
   DialogTitle,
 } from "@/shared/ui/dialog";
 import { Input } from "@/shared/ui/input";
+import { PinOtpInput } from "@/shared/ui/pin-otp-input";
 import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import {
@@ -609,25 +610,18 @@ export function ThreadsSidebar() {
                   : "Thiết lập mã PIN 4 chữ số để bảo vệ các hội thoại đã ẩn."}
             </DialogDescription>
           </DialogHeader>
-          <div className="flex flex-col gap-2 py-2">
-            <Input
-              type="password"
-              inputMode="numeric"
-              maxLength={4}
-              placeholder="Nhập 4 chữ số..."
+          <div className="flex flex-col items-center gap-2 py-2">
+            <PinOtpInput
               value={pinInput}
-              onChange={(e) => {
-                setPinInput(e.target.value.replace(/\D/g, "").slice(0, 4));
+              invalid={Boolean(pinError)}
+              autoFocus
+              onChange={(value) => {
+                setPinInput(value);
                 setPinError(null);
               }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  void handleConfirmPin();
-                }
-              }}
-              autoFocus
+              onSubmit={() => void handleConfirmPin()}
             />
-            {pinError && <p className="text-xs text-destructive">{pinError}</p>}
+            {pinError && <p className="text-center text-xs text-destructive">{pinError}</p>}
           </div>
           <DialogFooter>
             <Button
