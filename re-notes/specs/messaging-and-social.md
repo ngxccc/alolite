@@ -261,6 +261,41 @@ Notification muting targets the `profile` domain (`zpw_service_map_v3.profile`) 
 
 ---
 
-## 10. Open Questions [U]
+## 10. GIF Search, Trending & Send Protocol (`giphy` / `gif`) [O, V]
+
+Online GIF browsing and search target the `sticker` domain (`zpw_service_map_v3.sticker`), while sending an online GIF targets the `file` domain (`zpw_service_map_v3.file`).
+
+### 10.1 Giphy Catalog & Search Endpoints (`ApiDomain::Sticker`) [O, V]
+
+All Giphy catalog endpoints use `GET` with standard common query parameters and `&params=<URL-encoded AES(JSON)>`.
+
+| `commandId` | Endpoint path                   | Encrypted `params` payload                            | Response `data` field |
+| ----------: | :------------------------------ | :---------------------------------------------------- | :-------------------- |
+|     `11294` | `/api/message/giphy/cates`      | `{"offset":<u32>,"limit":<u32>}`                      | `data.data_list`      |
+|     `11295` | `/api/message/giphy/gifs`       | `{"cate_id":<u64>,"offset":<u32>,"limit":<u32>}`      | `data.data_list`      |
+|     `11296` | `/api/message/giphy/trending`   | `{"offset":<u32>,"limit":<u32>,"imei":"<client_id>"}` | `data.data_list`      |
+|     `11297` | `/api/message/giphy/search`     | `{"keyword":"<kw>","offset":<u32>,"limit":<u32>}`     | `data.data_list`      |
+|     `11299` | `/api/message/giphy/gifsbydict` | `{"dic_id":<u64>,"offset":<u32>,"limit":<u32>}`       | `data.data_list`      |
+
+Each entry in `data.data_list` carries:
+
+- `id`: Giphy item identifier string (sent back as `contentId`).
+- `original`: `{ "url": "<https_url>", "width": <u32>, "height": <u32> }` — full-size animated GIF asset and dimensions.
+- `normal`: `{ "url": "<https_url>", "width": <u32>, "height": <u32> }` — downsized preview/thumbnail asset.
+- Optional `hd` (`{ "url": "..." }`) and `preview` (`{ "url": "..." }`) variants used as fallbacks when `normal.url` or `original.url` is absent.
+
+### 10.2 Outbound Online GIF (`11292` 1:1, `11194` Group) [O, V]
+
+- **Endpoints**: `POST /api/message/gif` (`commandId: 11292`, 1:1) and `POST /api/group/gif` (`commandId: 11194`, group), both routed to `ApiDomain::File` (`zpw_service_map_v3.file`).
+- **Transport**: `POST` with `?` + standard common query parameters + `&params=<URL-encoded AES(JSON)>` and an empty request body (`null`).
+- **Encrypted inner JSON (`type: 0`, online Giphy GIF)**:
+  - Common fields: `thumb` (`normal.url` fallback `original.url`), `width` (`original.width`), `height` (`original.height`), `msg` (`""`), `type` (`0`; `type: 1` is reserved for chunked local GIF uploads), `href` (`original.url`), `contentId` (`id`), `src` (`-1` default source), `imei` (`<client_id>`), and `clientId` (JSON-stringified client message ID, e.g. `"1731215400123"`).
+  - 1:1 adds `toid: "<uid>"`.
+  - Group adds `grid: "<clean_gid>"` (with any `g` prefix stripped) and `visibility: 0`.
+- **E2EE Boundary**: E2EE GIF delivery uses dedicated endpoints (`16011` `/api/e2ee/pc/message/gif`, `16113` `/api/e2ee/pc/group/gif`) and is outside standard non-E2EE online GIF send.
+
+---
+
+## 11. Open Questions [U]
 
 - Complete per-field schemas for infrequently called `Group` (`57` endpoints) and `File` (`43` endpoints) families remain partially mapped and should be documented on demand as each command is exercised.
