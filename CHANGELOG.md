@@ -3,6 +3,75 @@
 Generated at release time from merged pull requests, by `bun run release`.
 Do not edit by hand; the sections come from the same generator as the GitHub release.
 
+## 0.4.0 - 2026-12-04
+
+<!-- Release notes generated using configuration in .github/release.yml at 25692702e1fa143ad3107df4603a38ebdb35d2df -->
+
+## What's Changed
+
+### Features
+
+- feat(core,ui): auto-sync phone messages after login and hydrate synced threads by @ngxccc in https://github.com/ngxccc/alolite/pull/133
+- feat(social): fetch and display incoming, outgoing, and recommended friends by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/130
+- feat(core): rename HTTP dump flags and add opt-in rotated --log-file by @ngxccc in https://github.com/ngxccc/alolite/pull/140
+- feat(core,ui): enable default desktop log file, panic hook, and diagnostic export by @ngxccc in https://github.com/ngxccc/alolite/pull/176
+- feat(core): support outbound group mentionInfo in send, quote, and link by @ngxccc in https://github.com/ngxccc/alolite/pull/180
+- feat(ui): add @mention and @all suggestion popup in group chat composer by @ngxccc in https://github.com/ngxccc/alolite/pull/181
+- feat(media): fetch owned sticker packs and V2 suggest keyword matching by @ngxccc in https://github.com/ngxccc/alolite/pull/209
+- feat(core,auth): store local master key in OS Keyring and encrypt session secrets by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/213
+- feat(core,store): encrypt local SQLite history DB with SQLCipher and migrate existing DBs by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/214
+- feat(core,ui): support searching and sending GIFs in chat by @ngxccc in https://github.com/ngxccc/alolite/pull/218
+
+### Bug Fixes
+
+- fix(core): handle QR refresh and chatUid-only confirm response by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/126
+- fix(auth,ui): auto-reload QR on rejection 18010 and fix login loading state by @ngxccc in https://github.com/ngxccc/alolite/pull/132
+- fix(ui): constrain chat bubble width and wrap long unbreakable text by @ngxccc in https://github.com/ngxccc/alolite/pull/169
+- fix(ui,sync,auth): dim phone-sync steps 2 and 3 and show friendly error by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/172
+- fix(core): isolate multi-account storage, cookies, and background sync by @ngxccc in https://github.com/ngxccc/alolite/pull/175
+- fix(ui): highlight @mention segments inside message bubbles by @ngxccc in https://github.com/ngxccc/alolite/pull/174
+- fix(chat): delete conversation locally and propagate failure on CoreEngine::delete_thread by @ngxccc in https://github.com/ngxccc/alolite/pull/173
+- fix(auth): stop premature QR regeneration loop on polling error_code 18012 by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/168
+- fix(core): persist and hydrate message mentions in SQLite cache and BinNet sync by @ngxccc in https://github.com/ngxccc/alolite/pull/177
+- fix(chat,ui): prompt for PIN when hiding and reveal hidden chats on PIN search by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/156
+- fix(chat,protocol): fix unmute action/duration and add mute duration presets by @ngxccc in https://github.com/ngxccc/alolite/pull/217
+- fix(chat): sync server pinned conversations on bootstrap, refresh, and realtime controls by @ngxccc in https://github.com/ngxccc/alolite/pull/219
+
+### Refactors
+
+- refactor(core,ui): add PhoneSyncStage, CoreErrorCode, AuthFailureReason, and i18n map by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/137
+- refactor(core): unify tagged logging, decouple --dev, and migrate all call sites by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/135
+- refactor(core,auth): derive ZeroizeOnDrop and redact Debug on session structs by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/212
+
+### Maintenance
+
+- chore(harness): expand oxfmt and pre-commit checks to config files by @ngxccc in https://github.com/ngxccc/alolite/pull/124
+- chore(harness): align release notes, Makefile clean, and JS deps by @ngxccc in https://github.com/ngxccc/alolite/pull/125
+- chore(harness): enforce minimal comment hygiene and modularize checks by @ngxccc in https://github.com/ngxccc/alolite/pull/128
+- chore(harness): add cross-platform local data cleanup script by @ngxccc in https://github.com/ngxccc/alolite/pull/134
+- chore(core): migrate chrono to jiff and configure audit.toml by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/136
+- ci(ci): optimize workflow triggers and job execution with path filtering by @ngxccc in https://github.com/ngxccc/alolite/pull/138
+- ci(ci): migrate dependency auditing from cargo-audit to cargo-deny by @ngxccc in https://github.com/ngxccc/alolite/pull/163
+- chore(ci): enforce strict workspace clippy error-handling lints by @ngxccc in https://github.com/ngxccc/alolite/pull/216
+- chore(docs,ci): remove mdbook setup and docs workflow by @ngxccc in https://github.com/ngxccc/alolite/pull/220
+
+### Documentation
+
+- docs(docs): fix README formatting and bump example to v0.3.0 by @ngxccc in https://github.com/ngxccc/alolite/pull/123
+- docs(docs): unslop repository documentation and sync API standard by @ngxccc in https://github.com/ngxccc/alolite/pull/164
+- docs(docs): document sticker owned packs and suggest keywords specs by @ngxccc in https://github.com/ngxccc/alolite/pull/210
+- docs(re): document hiddenconvers PIN sync and WS 601/621 by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/211
+
+### Other Changes
+
+- docs(harness): standardize status:needs-split label across guides by @ngxccc in https://github.com/ngxccc/alolite/pull/165
+
+## New Contributors
+
+- @Ming2k8-Coder made their first contribution in https://github.com/ngxccc/alolite/pull/126
+
+**Full Changelog**: https://github.com/ngxccc/alolite/compare/v0.3.0...v0.4.0
+
 ## 0.3.0 - 2026-12-02
 
 <!-- Release notes generated using configuration in .github/release.yml at 2ee62118395dfb347a32a508c129af0f5a39a395 -->
