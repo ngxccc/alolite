@@ -18,10 +18,10 @@ Startup conversation population uses two distinct HTTP paths rather than a singl
 |    `10053` | `GET /api/preloadconvers/get-last-msgs` | `conversation`              | Preload recent preview messages (`{ threadIdLocalMsgId, imei }` AES-encrypted) |
 |    `12009` | `GET /api/preloadconvers/get-last-seen` | `chat`                      | Last-seen cursors across threads                                               |
 |    `12120` | `GET /api/pinconvers/list`              | `conversation`              | Pinned threads                                                                 |
-|    `10048` | `GET /api/hiddenconvers/get-all`        | `conversation`              | Hidden threads + MD5 PIN hash (`{ pin, threads }`)                             |
-|    `10049` | `POST /api/hiddenconvers/add-remove`    | `conversation`              | Hide/unhide threads (`add_threads`, `del_threads`, `imei`)                     |
+|    `10048` | `GET /api/hiddenconvers/get-all`        | `conversation`              | Hidden threads + MD5 PIN hash (`{ imei }` -> `{ pin, threads }`)               |
+|    `10049` | `POST /api/hiddenconvers/add-remove`    | `conversation`              | Hide/unhide threads (JSON-stringified `add_threads`/`del_threads`, `imei`)     |
 |    `10050` | `GET /api/hiddenconvers/update-pin`     | `conversation`              | Set/update hidden-chat PIN (`new_pin` = lowercase MD5 hex, `imei`)             |
-|    `10051` | `GET /api/hiddenconvers/reset`          | `conversation`              | Reset/delete hidden-chat PIN (`imei`)                                          |
+|    `10051` | `GET /api/hiddenconvers/reset`          | `conversation`              | Reset/delete hidden-chat PIN (common query params only; no `params` payload)   |
 |    `12076` | `GET /api/archivedchat/list`            | `conversation`              | Archived threads                                                               |
 |    `11137` | `GET /api/social/friend/getfriends`     | `profile` / `friend`        | Friend roster                                                                  |
 |    `11440` | `GET /api/friend/profile/multiget`      | `friend`                    | Batch friend profiles                                                          |
@@ -217,6 +217,30 @@ All sticker catalog and suggestion endpoints target the `sticker` domain (`zpw_s
 
 ---
 
-## 8. Open Questions [U]
+## 8. Hidden Conversations & PIN Sync (`hiddenconvers`) [O, V]
+
+All four hidden-conversation endpoints target the `conversation` domain (`zpw_service_map_v3.conversation`) and use standard common query parameters.
+
+- **List Hidden Threads & PIN (`10048` `GET /api/hiddenconvers/get-all`)**:
+  - Request `params`: AES-encrypted `{"imei":"<client_id>"}`.
+  - Response `data`: `{"pin":"<md5_hex>","threads":[{"thread_id":"<raw_id>","is_group":0|1}]}`.
+  - `pin` is the unsalted lowercase 32-char MD5 hex digest of the 4-digit PIN, or `""` when no PIN is configured on the server (clients clear any local PIN credential when `pin === ""`). Group IDs are returned without the `g` prefix and marked with `is_group: 1`.
+  - Clients re-poll `10048` on a 24-hour interval and on control-polling resync warnings.
+- **Hide / Unhide Threads (`10049` `POST /api/hiddenconvers/add-remove`)**:
+  - Form body: `params=<AES(JSON)>` where the inner JSON is `{"del_threads":"<json_string>","add_threads":"<json_string>","imei":"<client_id>"}`.
+  - Both `add_threads` and `del_threads` are **double-encoded JSON strings** (serialized arrays of `{"thread_id":"<raw_id>","is_group":0|1}`, or `"null"` / `"[]"` when empty), not raw JSON arrays.
+- **Set / Update PIN (`10050` `GET /api/hiddenconvers/update-pin`)**:
+  - Request `params`: AES-encrypted `{"new_pin":"<md5_hex>","imei":"<client_id>"}` where `new_pin` is the unsalted lowercase MD5 hex digest of the 4-digit PIN.
+- **Reset PIN (`10051` `GET /api/hiddenconvers/reset`)**:
+  - Sent with common query parameters only (`?` + common params, omitting `&params=` and `imei`). Resets the server PIN and clears hidden threads.
+- **Real-Time Multi-Device Sync (WS `cmd=601` `CTRL_PUSH_CTRL`)**:
+  - Delivered under control key `"hidden_chat"` as an array of events dispatched by `act`:
+    - `act: "add_remove"` — `data: {"add_items":[{"thread_id":"<raw_id>","is_group":0|1}],"del_items":[...]}`.
+    - `act: "change_pin"` — `data: {"pin":"<md5_hex>"}`.
+    - `act: "reset"` — clears the local PIN credential and hidden-thread list.
+
+---
+
+## 9. Open Questions [U]
 
 - Complete per-field schemas for infrequently called `Group` (`57` endpoints) and `File` (`43` endpoints) families remain partially mapped and should be documented on demand as each command is exercised.

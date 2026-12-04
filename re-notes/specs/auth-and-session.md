@@ -100,7 +100,8 @@ Implemented in `crates/alolite-core/src/protocol/session/persistence.rs`:
    - `self_g = 0` returns `base64_qr` (server-rendered 512x512 PNG); `self_g = 1` returns `qr_cnt` (`http://zaloapp.com/qr/l?tk=...`). Both share `token_id`.
    - Reply also includes `qr_timeout` (`180` s), `qr_retry` (`3`), `chk_wait_scan`, and `chk_wait_cfirm`.
 2. **Wait for Scan (`chk_wait_scan + "&lang=vi"`)**:
-   - Long-poll endpoint returning **HTTP 408** while waiting (normal non-error status).
+   - Long-poll endpoint returning **HTTP 408** or `error_code: 18012` (`Invalid status`) while awaiting scan; keep polling until `qr_timeout` rather than issuing a new `reqqr`.
+   - Periodically rotates `token_id` without returning a new `chk_wait_scan` URL; clients must discard the stale wait URL and request a fresh QR pair instead of polling the expired `chk_wait_scan`.
    - Once scanned (`200 OK`, `error_code: 0`), `data` contains `{ avatar, display_name, link_data: { enc_link_data, enc_link_hmac } }`.
    - `avatar` is a plain HTTPS image URL on `*.zadn.vn` (normalizable for UI rendering; prefetched without cookies when rendering outside restricted WebViews).
 3. **Wait for Confirmation (`chk_wait_cfirm`)**:
