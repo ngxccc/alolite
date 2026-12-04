@@ -6,6 +6,7 @@ import {
   checkCrossFeatureComponentImports,
   checkDeepLinkActionContract,
   checkIpcStrictDispatchContract,
+  checkNoCoarseStoreSelector,
   checkNoDeadIpcCatch,
 } from "./checks/frontend-hygiene.ts";
 import { checkLoggingHygiene } from "./checks/logging-hygiene.ts";
@@ -44,6 +45,7 @@ export function runAllArchitectureChecks(repoRoot: string): ArchitectureViolatio
     ...checkCrossFeatureComponentImports(repoRoot),
     ...checkBunWorkspaceHygiene(repoRoot),
     ...checkIpcStrictDispatchContract(repoRoot),
+    ...checkNoCoarseStoreSelector(repoRoot),
     ...checkNoDeadIpcCatch(repoRoot),
     ...checkDeepLinkActionContract(repoRoot),
     ...checkGithubYamlHygiene(repoRoot),

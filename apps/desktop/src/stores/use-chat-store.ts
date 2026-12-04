@@ -6,6 +6,7 @@ import {
   mergeThreadInto,
   reconcileSentMessage,
   sortThreads,
+  threadUnreadCount,
 } from "@/features/threads/utils/threads";
 import { normalizeTsMs } from "@/shared/utils/text";
 import type {
@@ -24,6 +25,7 @@ type MuteEventItem = Extract<
 
 export interface ChatStoreState {
   threads: Thread[];
+  threadsById: Record<string, Thread>;
   selectedThreadId: string | null;
   threadFilter: "all" | "direct" | "groups";
   searchQuery: string;
@@ -86,9 +88,26 @@ export interface ChatStoreState {
   ) => void;
 }
 
+function syncThreadsIndex(state: Pick<ChatStoreState, "threads" | "threadsById">): void {
+  const next: Record<string, Thread> = {};
+  for (const thread of state.threads) {
+    next[thread.id] = thread;
+  }
+  state.threadsById = next;
+}
+
+export function selectTotalUnreadCount(state: ChatStoreState): number {
+  let total = 0;
+  for (const thread of state.threads) {
+    total += threadUnreadCount(thread);
+  }
+  return total;
+}
+
 export const useChatStore = create<ChatStoreState>()(
   immer((set) => ({
     threads: [],
+    threadsById: {},
     selectedThreadId: null,
     threadFilter: "all",
     searchQuery: "",
@@ -110,12 +129,11 @@ export const useChatStore = create<ChatStoreState>()(
     setThreads: (threads) =>
       set((state) => {
         state.threads = threads;
+        syncThreadsIndex(state);
       }),
 
     selectThread: (threadId) => {
-      const targetBefore = threadId
-        ? useChatStore.getState().threads.find((t) => t.id === threadId)
-        : undefined;
+      const targetBefore = threadId ? useChatStore.getState().threadsById[threadId] : undefined;
       const notifyRead =
         targetBefore != null &&
         (targetBefore.unread.unread_ids.length > 0 || targetBefore.unread.marked_unread);
@@ -127,6 +145,7 @@ export const useChatStore = create<ChatStoreState>()(
           const target = state.threads.find((t) => t.id === threadId);
           if (target) {
             advanceUnreadSeenFromMessages(target);
+            syncThreadsIndex(state);
           }
         }
       });
@@ -181,6 +200,7 @@ export const useChatStore = create<ChatStoreState>()(
         const target = state.threads.find((t) => t.id === threadId);
         if (target) {
           advanceUnreadSeenFromMessages(target);
+          syncThreadsIndex(state);
         }
       }),
 
@@ -205,7 +225,10 @@ export const useChatStore = create<ChatStoreState>()(
         const thread = state.threads.find((t) => t.id === threadId);
         if (!thread) return;
         const msg = thread.messages.find((m) => m.id === msgId);
-        if (msg) msg.is_starred = !msg.is_starred;
+        if (msg) {
+          msg.is_starred = !msg.is_starred;
+          syncThreadsIndex(state);
+        }
       }),
 
     mergeThreadsUpdate: (updates) =>
@@ -249,6 +272,7 @@ export const useChatStore = create<ChatStoreState>()(
         const rawList = Array.from(byId.values());
         const sorted = currentSettings ? sortThreads(rawList, currentSettings) : rawList;
         state.threads = sorted;
+        syncThreadsIndex(state);
         state.selectedThreadId =
           state.selectedThreadId && sorted.some((t) => t.id === state.selectedThreadId)
             ? state.selectedThreadId
@@ -262,6 +286,7 @@ export const useChatStore = create<ChatStoreState>()(
         const existing = state.threads[idx];
         if (existing) {
           state.threads[idx] = reconcileSentMessage(existing, msg);
+          syncThreadsIndex(state);
         }
       }),
 
@@ -279,6 +304,7 @@ export const useChatStore = create<ChatStoreState>()(
             m.reactions = [...current, reaction];
           }
         }
+        syncThreadsIndex(state);
       }),
 
     removeThreadLocal: (threadId, aliases = []) => {
@@ -287,6 +313,7 @@ export const useChatStore = create<ChatStoreState>()(
       const clearedSelected = prevSelected !== null && targets.has(prevSelected);
       set((state) => {
         state.threads = state.threads.filter((t) => !targets.has(t.id));
+        syncThreadsIndex(state);
         if (state.selectedThreadId && targets.has(state.selectedThreadId)) {
           state.selectedThreadId = null;
           state.infoDrawerOpen = false;
@@ -346,6 +373,7 @@ export const useChatStore = create<ChatStoreState>()(
             thread.presentation.last_outgoing = false;
           }
         }
+        syncThreadsIndex(state);
       }),
 
     recallMessageLocal: (threadId, msgId, ts) =>
@@ -360,6 +388,7 @@ export const useChatStore = create<ChatStoreState>()(
           m.link_url = undefined;
           m.link_thumb = undefined;
         }
+        syncThreadsIndex(state);
       }),
 
     clearAllMessagesLocal: () =>
@@ -367,6 +396,7 @@ export const useChatStore = create<ChatStoreState>()(
         for (const t of state.threads) {
           t.messages = [];
         }
+        syncThreadsIndex(state);
       }),
 
     applyMuteEvents: (events) =>
@@ -379,6 +409,7 @@ export const useChatStore = create<ChatStoreState>()(
             thread.unread.muted_until = ev.muted_until;
           }
         }
+        syncThreadsIndex(state);
       }),
 
     applySettingsSync: (settings) =>
@@ -401,11 +432,13 @@ export const useChatStore = create<ChatStoreState>()(
           }
         }
         state.threads = sortThreads(state.threads, settings);
+        syncThreadsIndex(state);
       }),
 
     resetChatSession: () =>
       set((state) => {
         state.threads = [];
+        syncThreadsIndex(state);
         state.selectedThreadId = null;
         state.historyReachedStart = {};
         state.renderLimitByThread = {};

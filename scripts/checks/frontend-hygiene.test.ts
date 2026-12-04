@@ -3,6 +3,7 @@ import {
   evaluateCrossFeatureImports,
   evaluateDeepLinkActionContract,
   evaluateIpcStrictDispatch,
+  evaluateNoCoarseStoreSelector,
   evaluateNoDeadIpcCatch,
   evaluateWorkspaceManifests,
   extractNonStrictIpcMethods,
@@ -142,5 +143,42 @@ export const ipc = {
     expect(methods.has("deleteThread")).toBe(false);
     expect(methods.has("isGroup")).toBe(false);
     expect(methods.has("caption")).toBe(false);
+  });
+});
+
+describe("evaluateNoCoarseStoreSelector", () => {
+  it("flags whole-map mediaCache subscriptions and bare whole-store calls", () => {
+    const bad = `
+      const mediaCache = useMediaCacheStore((s) => s.mediaCache);
+      const multi = useMediaCacheStore(
+        (state) => state.mediaCache,
+      );
+      const chat = useChatStore();
+      const ui = useUIStore(  );
+      const auth = useAuthStore();
+    `;
+    const hits = evaluateNoCoarseStoreSelector("apps/desktop/src/features/chat/bad.tsx", bad);
+    expect(hits.length).toBe(5);
+    expect(hits.every((h) => h.rule === "no-coarse-store-selector")).toBe(true);
+    expect(hits[0]?.message).toContain("useMediaUrl");
+    expect(hits[1]?.message).toContain("useMediaUrl");
+    expect(hits[2]?.message).toContain("useChatStore()");
+    expect(hits[3]?.message).toContain("useUIStore()");
+    expect(hits[4]?.message).toContain("useAuthStore()");
+  });
+
+  it("allows key-indexed mediaCache selectors, non-mediaCache slices, getState(), and comments", () => {
+    const good = `
+      // useMediaCacheStore((s) => s.mediaCache)
+      /* useChatStore() */
+      const url = useMediaCacheStore((s) => (key ? s.mediaCache[key] : undefined));
+      const direct = useMediaCacheStore((s) => s.mediaCache[id]);
+      const optional = useMediaCacheStore((s) => s.mediaCache?.[id]);
+      const links = useMediaCacheStore((s) => s.linkMetadataCache);
+      const snapshot = useMediaCacheStore.getState().mediaCache;
+      const selected = useChatStore((s) => (s.selectedThreadId ? s.threadsById[s.selectedThreadId] : undefined));
+    `;
+    const hits = evaluateNoCoarseStoreSelector("apps/desktop/src/features/chat/good.tsx", good);
+    expect(hits).toEqual([]);
   });
 });

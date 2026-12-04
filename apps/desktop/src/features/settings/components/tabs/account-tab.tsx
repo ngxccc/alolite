@@ -3,7 +3,7 @@ import { addNewAccount, logout, switchAccount } from "@/shared/commands";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
-import { useAuthStore, useMediaCacheStore, useUIStore } from "@/stores";
+import { useAuthStore, useUIStore } from "@/stores";
 import { RowDivider, SectionHeading, SettingCard } from "../primitives";
 
 export function AccountTab() {
@@ -13,7 +13,6 @@ export function AccountTab() {
   const savedAccounts = useAuthStore((s) => s.savedAccounts);
   const removeSavedAccount = useAuthStore((s) => s.removeSavedAccount);
   const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);
-  const mediaCache = useMediaCacheStore((s) => s.mediaCache);
 
   return (
     <>
@@ -26,7 +25,6 @@ export function AccountTab() {
               name={displayName || "Me"}
               avatarUrl={avatar}
               size={44}
-              mediaCache={mediaCache}
             />
             <div>
               <div className="text-sm font-medium text-foreground">
@@ -76,7 +74,6 @@ export function AccountTab() {
                     name={acc.display_name}
                     avatarUrl={acc.avatar}
                     size={32}
-                    mediaCache={mediaCache}
                   />
                   <div>
                     <div className="text-sm font-medium text-foreground">{acc.display_name}</div>

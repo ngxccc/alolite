@@ -30,13 +30,12 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { cn } from "cn";
 import {
+  selectTotalUnreadCount,
   useAuthStore,
   useChatStore,
-  useMediaCacheStore,
   useSettingsStore,
   useUIStore,
 } from "@/stores";
-import { threadUnreadCount } from "@/features/threads/utils/threads";
 
 function RailBtn({
   active = false,
@@ -183,7 +182,6 @@ export function NavRail() {
   const uin = useAuthStore((s) => s.uin);
   const displayName = useAuthStore((s) => s.displayName);
   const avatar = useAuthStore((s) => s.avatar);
-  const mediaCache = useMediaCacheStore((s) => s.mediaCache);
   const activeSection = useUIStore((s) => s.activeSection);
   const setActiveSection = useUIStore((s) => s.setActiveSection);
   const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);
@@ -191,16 +189,17 @@ export function NavRail() {
   const setThreadsSidebarOpen = useUIStore((s) => s.setThreadsSidebarOpen);
   const toggleThreadsSidebar = useUIStore((s) => s.toggleThreadsSidebar);
   const showToast = useUIStore((s) => s.showToast);
-  const threads = useChatStore((s) => s.threads);
   const settings = useSettingsStore((s) => s.settings);
   const selectThread = useChatStore((s) => s.selectThread);
   const setIsSyncing = useChatStore((s) => s.setIsSyncing);
 
-  const totalUnread = threads.reduce((sum, t) => sum + threadUnreadCount(t), 0);
+  const totalUnread = useChatStore(selectTotalUnreadCount);
   const isDark = (settings?.theme_mode ?? "dark") !== "light";
 
   const openCloudThread = () => {
-    const cloud = threads.find((t) => !t.is_group && t.name.includes("Cloud của tôi"));
+    const cloud = useChatStore
+      .getState()
+      .threads.find((t) => !t.is_group && t.name.includes("Cloud của tôi"));
     if (cloud) {
       setActiveSection("chat");
       setInChatSearchOpen(false);
@@ -232,7 +231,6 @@ export function NavRail() {
               name={displayName || "Me"}
               avatarUrl={avatar}
               size={40}
-              mediaCache={mediaCache}
             />
           </TooltipTrigger>
           <TooltipContent side="right">{displayName || "Tài khoản"}</TooltipContent>

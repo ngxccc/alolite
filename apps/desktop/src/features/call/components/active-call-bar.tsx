@@ -15,7 +15,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { formatCallDuration } from "@/shared/utils/text";
-import { useCallStore, useMediaCacheStore, useUIStore } from "@/stores";
+import { useCallStore, useUIStore } from "@/stores";
 
 export function getCallStatusText(phase: CallPhase, elapsedSecs: number, isMuted = false): string {
   if (phase === "outgoing_ringing") {
@@ -34,15 +34,7 @@ export function getCallStatusText(phase: CallPhase, elapsedSecs: number, isMuted
   return `Đang trò chuyện · ${duration}`;
 }
 
-export function ActiveCallBar() {
-  const phase = useCallStore((s) => s.phase);
-  const peerId = useCallStore((s) => s.peerId);
-  const peerName = useCallStore((s) => s.peerName);
-  const peerAvatar = useCallStore((s) => s.peerAvatar);
-  const isIncoming = useCallStore((s) => s.isIncoming);
-  const isMuted = useCallStore((s) => s.isMuted);
-  const peerMuted = useCallStore((s) => s.peerMuted);
-  const startedAtMs = useCallStore((s) => s.startedAtMs);
+function CallAudioMeters({ devices }: { devices: AudioDeviceList }) {
   const selectedMicId = useCallStore((s) => s.selectedMicId);
   const selectedSpeakerId = useCallStore((s) => s.selectedSpeakerId);
   const autoMic = useCallStore((s) => s.autoMic);
@@ -55,60 +47,7 @@ export function ActiveCallBar() {
   const speakerGainPct = useCallStore((s) => s.speakerGainPct);
   const setSelectedDevices = useCallStore((s) => s.setSelectedDevices);
   const setAudioConfig = useCallStore((s) => s.setAudioConfig);
-  const mediaCache = useMediaCacheStore((s) => s.mediaCache);
   const showToast = useUIStore((s) => s.showToast);
-
-  const [elapsedSecs, setElapsedSecs] = useState(0);
-  const [devicesOpen, setDevicesOpen] = useState(false);
-  const [loadingDevices, setLoadingDevices] = useState(false);
-  const [devices, setDevices] = useState<AudioDeviceList>({ inputs: [], outputs: [] });
-
-  useEffect(() => {
-    if (phase !== "active" || startedAtMs == null) {
-      setElapsedSecs(0);
-      return;
-    }
-    const update = () => {
-      setElapsedSecs(Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000)));
-    };
-    update();
-    const timer = window.setInterval(update, 1000);
-    return () => window.clearInterval(timer);
-  }, [phase, startedAtMs]);
-
-  if (phase === "idle" || phase === "incoming_ringing") {
-    return null;
-  }
-
-  const _directionHint = isIncoming ? "Cuộc gọi đến" : "Cuộc gọi đi";
-  const displayName = peerName || peerId || "Người dùng Zalo";
-  const statusText = getCallStatusText(phase, elapsedSecs, isMuted);
-
-  const handleToggleMute = async () => {
-    try {
-      await setCallMuted(!isMuted);
-    } catch (err) {
-      console.error("Failed to toggle call mute:", err);
-      showToast("Không thể đổi trạng thái mic", "error");
-    }
-  };
-
-  const handleDevicesPopoverChange = async (open: boolean) => {
-    setDevicesOpen(open);
-    if (!open) {
-      return;
-    }
-    setLoadingDevices(true);
-    try {
-      const list = await listAudioDevices();
-      setDevices(list);
-    } catch (err) {
-      console.error("Failed to list audio devices:", err);
-      showToast("Không thể tải danh sách thiết bị âm thanh", "error");
-    } finally {
-      setLoadingDevices(false);
-    }
-  };
 
   const handleMicChange = async (micId: string | null) => {
     const nextMic = micId ?? null;
@@ -148,15 +87,6 @@ export function ActiveCallBar() {
     }
   };
 
-  const handleEndCall = async () => {
-    try {
-      await endCall();
-    } catch (err) {
-      console.error("Failed to end call:", err);
-      showToast("Không thể kết thúc cuộc gọi", "error");
-    }
-  };
-
   const selectedMicDev =
     devices.inputs.find((d) => d.id === selectedMicId) ??
     devices.inputs.find((d) => d.is_default) ??
@@ -168,6 +98,147 @@ export function ActiveCallBar() {
 
   const activeMicValue = selectedMicDev?.id ?? "default";
   const activeSpeakerValue = selectedSpeakerDev?.id ?? "default";
+
+  return (
+    <CallAudioControls
+      devices={devices}
+      micValue={activeMicValue}
+      speakerValue={activeSpeakerValue}
+      autoMic={autoMic}
+      autoSpeaker={autoSpeaker}
+      micPct={micVolume}
+      speakerPct={speakerVolume}
+      micGainPct={micGainPct}
+      speakerGainPct={speakerGainPct}
+      micLevel={micLevel}
+      speakerLevel={speakerLevel}
+      showSpeakerLevel
+      idPrefix="active-call"
+      onMicChange={(val) => void handleMicChange(val)}
+      onSpeakerChange={(val) => void handleSpeakerChange(val)}
+      onAutoMicChange={(checked) =>
+        void handleAudioConfigChange(checked, autoSpeaker, micVolume, speakerVolume)
+      }
+      onAutoSpeakerChange={(checked) =>
+        void handleAudioConfigChange(autoMic, checked, micVolume, speakerVolume)
+      }
+      onMicPctChange={(next) =>
+        void handleAudioConfigChange(autoMic, autoSpeaker, next, speakerVolume)
+      }
+      onSpeakerPctChange={(next) =>
+        void handleAudioConfigChange(autoMic, autoSpeaker, micVolume, next)
+      }
+    />
+  );
+}
+
+function CallAudioSettingsPopover() {
+  const showToast = useUIStore((s) => s.showToast);
+  const [devicesOpen, setDevicesOpen] = useState(false);
+  const [loadingDevices, setLoadingDevices] = useState(false);
+  const [devices, setDevices] = useState<AudioDeviceList>({ inputs: [], outputs: [] });
+
+  const handleDevicesPopoverChange = async (open: boolean) => {
+    setDevicesOpen(open);
+    if (!open) {
+      return;
+    }
+    setLoadingDevices(true);
+    try {
+      const list = await listAudioDevices();
+      setDevices(list);
+    } catch (err) {
+      console.error("Failed to list audio devices:", err);
+      showToast("Không thể tải danh sách thiết bị âm thanh", "error");
+    } finally {
+      setLoadingDevices(false);
+    }
+  };
+
+  return (
+    <Popover open={devicesOpen} onOpenChange={(open) => void handleDevicesPopoverChange(open)}>
+      <PopoverTrigger
+        render={
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="Chọn thiết bị âm thanh"
+            title="Thiết bị âm thanh"
+            className="h-8 w-8"
+          />
+        }
+      >
+        <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        className="w-auto max-w-[min(36rem,calc(100vw-2rem))] min-w-80 gap-3 p-3.5"
+      >
+        <PopoverHeader>
+          <PopoverTitle className="text-xs font-semibold">Thiết bị âm thanh</PopoverTitle>
+        </PopoverHeader>
+        {loadingDevices ? (
+          <p className="text-xs text-muted-foreground">Đang tải thiết bị…</p>
+        ) : devicesOpen ? (
+          <CallAudioMeters devices={devices} />
+        ) : null}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export function ActiveCallBar() {
+  const phase = useCallStore((s) => s.phase);
+  const peerId = useCallStore((s) => s.peerId);
+  const peerName = useCallStore((s) => s.peerName);
+  const peerAvatar = useCallStore((s) => s.peerAvatar);
+  const isIncoming = useCallStore((s) => s.isIncoming);
+  const isMuted = useCallStore((s) => s.isMuted);
+  const peerMuted = useCallStore((s) => s.peerMuted);
+  const startedAtMs = useCallStore((s) => s.startedAtMs);
+  const showToast = useUIStore((s) => s.showToast);
+
+  const [elapsedSecs, setElapsedSecs] = useState(0);
+
+  useEffect(() => {
+    if (phase !== "active" || startedAtMs == null) {
+      setElapsedSecs(0);
+      return;
+    }
+    const update = () => {
+      setElapsedSecs(Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000)));
+    };
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [phase, startedAtMs]);
+
+  if (phase === "idle" || phase === "incoming_ringing") {
+    return null;
+  }
+
+  const _directionHint = isIncoming ? "Cuộc gọi đến" : "Cuộc gọi đi";
+  const displayName = peerName || peerId || "Người dùng Zalo";
+  const statusText = getCallStatusText(phase, elapsedSecs, isMuted);
+
+  const handleToggleMute = async () => {
+    try {
+      await setCallMuted(!isMuted);
+    } catch (err) {
+      console.error("Failed to toggle call mute:", err);
+      showToast("Không thể đổi trạng thái mic", "error");
+    }
+  };
+
+  const handleEndCall = async () => {
+    try {
+      await endCall();
+    } catch (err) {
+      console.error("Failed to end call:", err);
+      showToast("Không thể kết thúc cuộc gọi", "error");
+    }
+  };
 
   return (
     <div
@@ -183,7 +254,6 @@ export function ActiveCallBar() {
           avatarUrl={peerAvatar}
           isGroup={false}
           size={36}
-          mediaCache={mediaCache}
         />
         <div className="min-w-0">
           <div className="max-w-56 truncate text-xs font-semibold whitespace-nowrap text-foreground">
@@ -235,63 +305,7 @@ export function ActiveCallBar() {
           <TooltipContent>{isMuted ? "Bật mic" : "Tắt mic"}</TooltipContent>
         </Tooltip>
 
-        <Popover open={devicesOpen} onOpenChange={(open) => void handleDevicesPopoverChange(open)}>
-          <PopoverTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label="Chọn thiết bị âm thanh"
-                title="Thiết bị âm thanh"
-                className="h-8 w-8"
-              />
-            }
-          >
-            <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-          </PopoverTrigger>
-          <PopoverContent
-            align="end"
-            className="w-auto max-w-[min(36rem,calc(100vw-2rem))] min-w-80 gap-3 p-3.5"
-          >
-            <PopoverHeader>
-              <PopoverTitle className="text-xs font-semibold">Thiết bị âm thanh</PopoverTitle>
-            </PopoverHeader>
-            {loadingDevices ? (
-              <p className="text-xs text-muted-foreground">Đang tải thiết bị…</p>
-            ) : (
-              <CallAudioControls
-                devices={devices}
-                micValue={activeMicValue}
-                speakerValue={activeSpeakerValue}
-                autoMic={autoMic}
-                autoSpeaker={autoSpeaker}
-                micPct={micVolume}
-                speakerPct={speakerVolume}
-                micGainPct={micGainPct}
-                speakerGainPct={speakerGainPct}
-                micLevel={micLevel}
-                speakerLevel={speakerLevel}
-                showSpeakerLevel
-                idPrefix="active-call"
-                onMicChange={(val) => void handleMicChange(val)}
-                onSpeakerChange={(val) => void handleSpeakerChange(val)}
-                onAutoMicChange={(checked) =>
-                  void handleAudioConfigChange(checked, autoSpeaker, micVolume, speakerVolume)
-                }
-                onAutoSpeakerChange={(checked) =>
-                  void handleAudioConfigChange(autoMic, checked, micVolume, speakerVolume)
-                }
-                onMicPctChange={(next) =>
-                  void handleAudioConfigChange(autoMic, autoSpeaker, next, speakerVolume)
-                }
-                onSpeakerPctChange={(next) =>
-                  void handleAudioConfigChange(autoMic, autoSpeaker, micVolume, next)
-                }
-              />
-            )}
-          </PopoverContent>
-        </Popover>
+        <CallAudioSettingsPopover />
 
         <Button
           type="button"

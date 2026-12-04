@@ -445,3 +445,7 @@ export const useMediaCacheStore = create<MediaCacheState>()(
       }),
   })),
 );
+
+export function useMediaUrl(key: string | null | undefined): string | undefined {
+  return useMediaCacheStore((s) => (key ? s.mediaCache[key] : undefined));
+}

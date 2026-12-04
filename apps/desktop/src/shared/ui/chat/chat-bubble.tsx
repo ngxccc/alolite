@@ -48,7 +48,6 @@ export interface ChatBubbleAvatarProps {
   name?: string;
   avatarUrl?: string | null;
   size?: number;
-  mediaCache?: Record<string, string | undefined>;
   className?: string;
 }
 
@@ -57,7 +56,6 @@ export const ChatBubbleAvatar: React.FC<ChatBubbleAvatarProps> = ({
   name = "User",
   avatarUrl,
   size = 32,
-  mediaCache,
   className,
 }) => (
   <UserAvatar
@@ -65,7 +63,6 @@ export const ChatBubbleAvatar: React.FC<ChatBubbleAvatarProps> = ({
     name={name}
     avatarUrl={avatarUrl}
     size={size}
-    mediaCache={mediaCache}
     className={cn("mt-0.5 shrink-0", className)}
   />
 );

@@ -8,7 +8,6 @@ import type { MentionCandidate } from "@/features/chat/utils/composer-mentions";
 interface MentionSuggestionsPopupProps {
   candidates: readonly MentionCandidate[];
   activeIndex: number;
-  mediaCache: Record<string, string | undefined>;
   onHoverIndex: (index: number) => void;
   onSelect: (candidate: MentionCandidate) => void;
 }
@@ -16,7 +15,6 @@ interface MentionSuggestionsPopupProps {
 export function MentionSuggestionsPopup({
   candidates,
   activeIndex,
-  mediaCache,
   onHoverIndex,
   onSelect,
 }: MentionSuggestionsPopupProps) {
@@ -59,7 +57,6 @@ export function MentionSuggestionsPopup({
                     name={candidate.name}
                     avatarUrl={candidate.avatar}
                     size={26}
-                    mediaCache={mediaCache}
                   />
                 )}
                 <div className="flex min-w-0 flex-col">

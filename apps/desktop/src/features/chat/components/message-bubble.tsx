@@ -9,7 +9,7 @@ import {
   ChatBubbleTimestamp,
 } from "@/shared/ui/chat";
 import { cn } from "cn";
-import { useChatStore, useMediaCacheStore, useSettingsStore, useUIStore } from "@/stores";
+import { useChatStore, useSettingsStore, useUIStore } from "@/stores";
 import {
   isFileMessage,
   isGifUrl,
@@ -56,7 +56,6 @@ export function MessageBubble({
 }: MessageBubbleProps) {
   const downloadDir = useSettingsStore((s) => s.settings?.download_dir ?? "");
   const reactToMessage = useChatStore((s) => s.reactToMessage);
-  const mediaCache = useMediaCacheStore((s) => s.mediaCache);
   const inlineVideoSupported = useUIStore((s) => s.inlineVideoSupported);
   const inlineVideoReason = useUIStore((s) => s.inlineVideoReason);
   const showToast = useUIStore((s) => s.showToast);
@@ -99,7 +98,6 @@ export function MessageBubble({
             name={senderInfo.name}
             avatarUrl={senderInfo.avatar}
             size={32}
-            mediaCache={mediaCache}
           />
         ) : (
           <div className="w-8 shrink-0" />

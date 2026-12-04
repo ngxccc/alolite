@@ -28,7 +28,6 @@ import {
   dispatchCoreEvent,
   handleDeepLinkAction,
   useAuthStore,
-  useMediaCacheStore,
   useSettingsStore,
   useUIStore,
 } from "@/stores";
@@ -45,7 +44,6 @@ export function App() {
   const setImageViewerState = useUIStore((s) => s.setImageViewerState);
   const bootstrapped = useAuthStore((s) => s.bootstrapped);
   const loggedIn = useAuthStore((s) => s.loggedIn);
-  const mediaCache = useMediaCacheStore((s) => s.mediaCache);
   const [bootError, setBootError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -198,7 +196,6 @@ export function App() {
       <IncomingCallModal />
       <ImageViewerModal
         viewer={imageViewer}
-        mediaCache={mediaCache}
         downloadDir={downloadDir}
         onDownload={(url, fileName, dir) => void downloadFile(url, fileName, dir)}
         onClose={() => setImageViewerState(null)}

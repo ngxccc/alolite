@@ -64,13 +64,7 @@ import {
 } from "@/shared/ui/dropdown-menu";
 import { cn } from "cn";
 import { matchesVnQuery } from "@/shared/utils/text";
-import {
-  useChatStore,
-  useContactsStore,
-  useMediaCacheStore,
-  useSettingsStore,
-  useUIStore,
-} from "@/stores";
+import { useChatStore, useContactsStore, useSettingsStore, useUIStore } from "@/stores";
 import {
   isThreadMuted,
   isThreadPinned,
@@ -92,7 +86,6 @@ export function ThreadsSidebar() {
   const muteThread = useSettingsStore((s) => s.muteThread);
   const hideThread = useSettingsStore((s) => s.hideThread);
   const unhideThread = useSettingsStore((s) => s.unhideThread);
-  const mediaCache = useMediaCacheStore((s) => s.mediaCache);
   const setPhoneLookupOpen = useUIStore((s) => s.setPhoneLookupOpen);
   const setActiveSection = useUIStore((s) => s.setActiveSection);
   const setInChatSearchOpen = useUIStore((s) => s.setInChatSearchOpen);
@@ -470,7 +463,6 @@ export function ThreadsSidebar() {
                         isGroup={t.is_group}
                         memberCount={t.is_group ? threadMemberCount(t) : undefined}
                         size={36}
-                        mediaCache={mediaCache}
                       />
                       {isOnline ? (
                         <span className="absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full bg-online ring-2 ring-sidebar" />

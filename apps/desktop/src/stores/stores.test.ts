@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { getIpcClient, resetIpcClient, setIpcClient } from "@/shared/api/ipc";
 import { useAuthStore } from "./use-auth-store";
-import { useChatStore } from "./use-chat-store";
+import { selectTotalUnreadCount, useChatStore } from "./use-chat-store";
 import { useUIStore } from "./use-ui-store";
 import { useContactsStore } from "./use-contacts-store";
 import { useMediaCacheStore } from "./use-media-cache-store";
@@ -638,5 +638,157 @@ describe("useSettingsStore & IpcClient port", () => {
     } finally {
       resetIpcClient();
     }
+  });
+
+  it("keeps threadsById in 100% parity with threads across setThreads, mergeThreadsUpdate, removeThreadLocal, deleteMessageLocal, and resetChatSession", () => {
+    const makeThread = (id: string, preview: string, messages: ChatMessage[] = []): Thread => ({
+      id,
+      name: `Thread ${id}`,
+      preview,
+      time: "10:00",
+      avatar: null,
+      is_group: false,
+      messages,
+      pinned_messages: [],
+      presentation: {
+        members: [],
+        member_count: null,
+        last_message_ts: messages.at(-1)?.ts ?? 1000,
+        last_message_id: messages.at(-1)?.id ?? "",
+        last_sender: messages.at(-1)?.sender ?? "",
+        last_sender_id: "",
+        last_outgoing: messages.at(-1)?.is_outgoing ?? false,
+        pinned: false,
+        muted: false,
+        hidden: false,
+      },
+      unread: {
+        last_seen_id: null,
+        unread_ids: [],
+        mention_ids: [],
+        marked_unread: false,
+        muted: false,
+        muted_until: null,
+      },
+    });
+
+    const assertIndexParity = () => {
+      const state = useChatStore.getState();
+      expect(Object.keys(state.threadsById).toSorted()).toEqual(
+        state.threads.map((t) => t.id).toSorted(),
+      );
+      for (const thread of state.threads) {
+        expect(state.threadsById[thread.id]).toBe(thread);
+      }
+    };
+
+    const msg1: ChatMessage = {
+      id: "m-1",
+      sender: "Alice",
+      text: "First",
+      time: "10:00",
+      is_outgoing: false,
+      ts: 1000,
+    };
+    const msg2: ChatMessage = {
+      id: "m-2",
+      sender: "Alice",
+      text: "Second",
+      time: "10:01",
+      is_outgoing: false,
+      ts: 2000,
+    };
+
+    useChatStore
+      .getState()
+      .setThreads([makeThread("t-1", "First", [msg1, msg2]), makeThread("t-2", "Hello")]);
+    assertIndexParity();
+    const untouchedBefore = useChatStore.getState().threadsById["t-1"];
+
+    useChatStore.getState().mergeThreadsUpdate([
+      makeThread("t-2", "Updated", [
+        {
+          id: "m-2-new",
+          sender: "Bob",
+          text: "Updated",
+          time: "10:05",
+          is_outgoing: false,
+          ts: 3000,
+        },
+      ]),
+      makeThread("t-3", "Brand new"),
+    ]);
+    assertIndexParity();
+    expect(useChatStore.getState().threadsById["t-2"]?.preview).toBe("Updated");
+    expect(useChatStore.getState().threadsById["t-3"]?.preview).toBe("Brand new");
+    expect(useChatStore.getState().threadsById["t-1"]).toBe(untouchedBefore);
+
+    useChatStore.getState().deleteMessageLocal("t-1", "m-2", msg2.ts);
+    assertIndexParity();
+    expect(useChatStore.getState().threadsById["t-1"]?.messages.map((m) => m.id)).toEqual(["m-1"]);
+    expect(useChatStore.getState().threadsById["t-1"]?.preview).toBe("First");
+
+    useChatStore.getState().removeThreadLocal("t-2");
+    assertIndexParity();
+    expect(useChatStore.getState().threadsById["t-2"]).toBeUndefined();
+
+    useChatStore.getState().resetChatSession();
+    assertIndexParity();
+    expect(useChatStore.getState().threadsById).toEqual({});
+  });
+
+  it("selectTotalUnreadCount computes the exact unread sum across threads", () => {
+    const makeUnreadThread = (
+      id: string,
+      unreadIds: string[],
+      markedUnread = false,
+      muted = false,
+    ): Thread => ({
+      id,
+      name: id,
+      preview: "",
+      time: "10:00",
+      avatar: null,
+      is_group: false,
+      messages: [],
+      pinned_messages: [],
+      presentation: {
+        members: [],
+        member_count: null,
+        last_message_ts: 1000,
+        last_message_id: "",
+        last_sender: "",
+        last_sender_id: "",
+        last_outgoing: false,
+        pinned: false,
+        muted,
+        hidden: false,
+      },
+      unread: {
+        last_seen_id: null,
+        unread_ids: unreadIds,
+        mention_ids: [],
+        marked_unread: markedUnread,
+        muted,
+        muted_until: null,
+      },
+    });
+
+    useChatStore
+      .getState()
+      .setThreads([
+        makeUnreadThread("u-1", ["m1", "m2"]),
+        makeUnreadThread("u-2", [], true),
+        makeUnreadThread("u-3", ["m3"], false, true),
+        makeUnreadThread("u-4", []),
+      ]);
+
+    expect(selectTotalUnreadCount(useChatStore.getState())).toBe(3);
+
+    useChatStore.getState().markThreadRead("u-1");
+    expect(selectTotalUnreadCount(useChatStore.getState())).toBe(1);
+
+    useChatStore.getState().resetChatSession();
+    expect(selectTotalUnreadCount(useChatStore.getState())).toBe(0);
   });
 });

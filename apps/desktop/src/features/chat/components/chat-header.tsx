@@ -5,13 +5,7 @@ import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { cn } from "cn";
-import {
-  useCallStore,
-  useChatStore,
-  useContactsStore,
-  useMediaCacheStore,
-  useUIStore,
-} from "@/stores";
+import { useCallStore, useChatStore, useContactsStore, useUIStore } from "@/stores";
 import { InChatSearch } from "./in-chat-search";
 
 interface ChatHeaderProps {
@@ -21,7 +15,6 @@ interface ChatHeaderProps {
 export function ChatHeader({ thread }: ChatHeaderProps) {
   const friendStatus = useContactsStore((s) => s.friendStatusByUid[thread.id]);
   const onlineInfo = useContactsStore((s) => s.userOnlineMap[thread.id]);
-  const mediaCache = useMediaCacheStore((s) => s.mediaCache);
   const inChatSearchOpen = useUIStore((s) => s.inChatSearchOpen);
   const inChatSearchQuery = useUIStore((s) => s.inChatSearchQuery);
   const setInChatSearchOpen = useUIStore((s) => s.setInChatSearchOpen);
@@ -77,7 +70,6 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
             avatarUrl={thread.avatar}
             isGroup={thread.is_group}
             size={38}
-            mediaCache={mediaCache}
           />
           <div className="min-w-0">
             <div className="flex items-center gap-2">

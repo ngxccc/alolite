@@ -13,13 +13,7 @@ import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/shared/ui/dialog";
-import {
-  useAuthStore,
-  useChatStore,
-  useContactsStore,
-  useMediaCacheStore,
-  useUIStore,
-} from "@/stores";
+import { useAuthStore, useChatStore, useContactsStore, useUIStore } from "@/stores";
 
 export function PhoneLookupModal() {
   const phoneLookupOpen = useUIStore((s) => s.phoneLookupOpen);
@@ -34,7 +28,6 @@ export function PhoneLookupModal() {
   const currentUin = useAuthStore((s) => s.uin);
   const setPhoneLookupLoading = useContactsStore((s) => s.setPhoneLookupLoading);
   const setPhoneLookupError = useContactsStore((s) => s.setPhoneLookupError);
-  const mediaCache = useMediaCacheStore((s) => s.mediaCache);
   const [phone, setPhone] = useState("");
 
   const p = phoneLookupResult;
@@ -106,7 +99,6 @@ export function PhoneLookupModal() {
                   name={p.display_name || p.zalo_name}
                   avatarUrl={p.avatar}
                   size={46}
-                  mediaCache={mediaCache}
                 />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-base font-medium text-foreground">

@@ -11,7 +11,7 @@ import {
   DialogTitle,
 } from "@/shared/ui/dialog";
 import { UserAvatar } from "@/shared/ui/user-avatar";
-import { useCallStore, useMediaCacheStore, useSettingsStore, useUIStore } from "@/stores";
+import { useCallStore, useSettingsStore, useUIStore } from "@/stores";
 
 export function IncomingCallModal() {
   const phase = useCallStore((s) => s.phase);
@@ -22,7 +22,6 @@ export function IncomingCallModal() {
   const voiceCallReason = useCallStore((s) => s.voiceCallReason);
   const ringtoneEnabled = useSettingsStore((s) => s.settings?.call_ringtone_enabled ?? true);
   const ringtoneVolumePct = useSettingsStore((s) => s.settings?.call_ringtone_volume_percent ?? 80);
-  const mediaCache = useMediaCacheStore((s) => s.mediaCache);
   const showToast = useUIStore((s) => s.showToast);
   const stopRingtoneRef = useRef<(() => void) | null>(null);
 
@@ -77,7 +76,6 @@ export function IncomingCallModal() {
               avatarUrl={peerAvatar}
               isGroup={false}
               size={64}
-              mediaCache={mediaCache}
             />
           </div>
           <DialogTitle className="text-base font-semibold text-foreground">

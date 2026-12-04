@@ -5,11 +5,10 @@ import { cn } from "cn";
 import { Button } from "./button";
 import { Dialog, DialogContent } from "./dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip";
-import type { ImageViewerState } from "@/stores";
+import { useMediaUrl, type ImageViewerState } from "@/stores";
 
 interface ImageViewerModalProps {
   viewer: ImageViewerState | null;
-  mediaCache: Record<string, string | undefined>;
   downloadDir: string;
   onDownload: (url: string, fileName: string, downloadDir: string) => void;
   onClose: () => void;
@@ -24,11 +23,35 @@ function clampZoom(val: number): number {
 
 export function ImageViewerModal({
   viewer,
-  mediaCache,
   downloadDir,
   onDownload,
   onClose,
 }: ImageViewerModalProps) {
+  if (!viewer) return null;
+
+  return (
+    <ImageViewerModalBody
+      viewer={viewer}
+      downloadDir={downloadDir}
+      onDownload={onDownload}
+      onClose={onClose}
+    />
+  );
+}
+
+interface ImageViewerModalBodyProps {
+  viewer: ImageViewerState;
+  downloadDir: string;
+  onDownload: (url: string, fileName: string, downloadDir: string) => void;
+  onClose: () => void;
+}
+
+function ImageViewerModalBody({
+  viewer,
+  downloadDir,
+  onDownload,
+  onClose,
+}: ImageViewerModalBodyProps) {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
@@ -36,17 +59,16 @@ export function ImageViewerModal({
     null,
   );
 
+  const hdSrc = useMediaUrl(`hd_${viewer.texKey}`);
+  const thumbSrc = useMediaUrl(viewer.texKey);
+  const src = hdSrc || thumbSrc || jxlToJpgUrl(viewer.fullUrl);
+
   useEffect(() => {
     setZoom(1);
     setPan({ x: 0, y: 0 });
     setDragging(false);
     dragOriginRef.current = null;
-  }, [viewer?.texKey, viewer?.fullUrl]);
-
-  if (!viewer) return null;
-
-  const hdKey = `hd_${viewer.texKey}`;
-  const src = mediaCache[hdKey] || mediaCache[viewer.texKey] || jxlToJpgUrl(viewer.fullUrl);
+  }, [viewer.texKey, viewer.fullUrl]);
 
   const resetView = () => {
     setZoom(1);
@@ -109,7 +131,7 @@ export function ImageViewerModal({
   };
 
   return (
-    <Dialog open={Boolean(viewer)} onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
         showCloseButton={false}
         className="flex h-[86vh] max-h-[86vh] w-[88vw] max-w-[88vw] flex-col gap-0 overflow-hidden bg-background p-0 sm:max-w-[88vw]"

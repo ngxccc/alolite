@@ -34,7 +34,6 @@ import type { IncomingFriendRequest, Thread } from "@/shared/types/ipc.generated
 import {
   useChatStore,
   useContactsStore,
-  useMediaCacheStore,
   useSettingsStore,
   useUIStore,
   type ContactsSubTab,
@@ -90,7 +89,6 @@ export function ContactsView() {
   const setPhoneLookupOpen = useUIStore((s) => s.setPhoneLookupOpen);
   const setActiveSection = useUIStore((s) => s.setActiveSection);
   const setInChatSearchOpen = useUIStore((s) => s.setInChatSearchOpen);
-  const mediaCache = useMediaCacheStore((s) => s.mediaCache);
   const settings = useSettingsStore((s) => s.settings);
 
   const [pendingThreadId, setPendingThreadId] = useState<string | null>(null);
@@ -248,12 +246,11 @@ export function ContactsView() {
         <ScrollArea className="min-h-0 flex-1">
           <div className="px-4 py-3">
             {sub === "friend_requests" ? (
-              <FriendRequestsPanel items={filteredRequests} mediaCache={mediaCache} />
+              <FriendRequestsPanel items={filteredRequests} />
             ) : (
               <ContactListPanel
                 sub={sub}
                 items={sorted}
-                mediaCache={mediaCache}
                 localSearch={localSearch}
                 onSearch={setLocalSearch}
                 sortKey={sortKey}
@@ -330,7 +327,6 @@ export function ContactsView() {
 interface ContactListPanelProps {
   sub: ContactsSubTab;
   items: Thread[];
-  mediaCache: Record<string, string | undefined>;
   localSearch: string;
   onSearch: (q: string) => void;
   sortKey: SortKey;
@@ -343,7 +339,6 @@ interface ContactListPanelProps {
 function ContactListPanel({
   sub,
   items,
-  mediaCache,
   localSearch,
   onSearch,
   sortKey,
@@ -434,14 +429,7 @@ function ContactListPanel({
             Không có mục nào phù hợp
           </div>
         ) : isGroups ? (
-          items.map((t) => (
-            <GroupRow
-              key={t.id}
-              thread={t}
-              mediaCache={mediaCache}
-              onSelectThread={onSelectThread}
-            />
-          ))
+          items.map((t) => <GroupRow key={t.id} thread={t} onSelectThread={onSelectThread} />)
         ) : (
           sections.map(({ letter, rows }) => (
             <div key={letter}>
@@ -450,7 +438,6 @@ function ContactListPanel({
                 <FriendRow
                   key={t.id}
                   thread={t}
-                  mediaCache={mediaCache}
                   canEditAlias={friendStatusMap[t.id] !== "Stranger"}
                   onSelectThread={onSelectThread}
                   onEditAlias={onEditAlias}
@@ -466,13 +453,11 @@ function ContactListPanel({
 
 interface RowProps {
   thread: Thread;
-  mediaCache: Record<string, string | undefined>;
   onSelectThread: (threadId: string) => void;
 }
 
 function FriendRow({
   thread,
-  mediaCache,
   canEditAlias,
   onSelectThread,
   onEditAlias,
@@ -491,7 +476,6 @@ function FriendRow({
           avatarUrl={thread.avatar}
           isGroup={false}
           size={40}
-          mediaCache={mediaCache}
         />
         <span className="min-w-0 flex-1 truncate text-base font-medium text-foreground">
           {thread.name}
@@ -513,7 +497,7 @@ function FriendRow({
   );
 }
 
-function GroupRow({ thread, mediaCache, onSelectThread }: RowProps) {
+function GroupRow({ thread, onSelectThread }: RowProps) {
   const memberCount = thread.presentation.member_count;
   return (
     <Button
@@ -529,7 +513,6 @@ function GroupRow({ thread, mediaCache, onSelectThread }: RowProps) {
         isGroup
         memberCount={memberCount ?? undefined}
         size={40}
-        mediaCache={mediaCache}
       />
       <div className="min-w-0 flex-1">
         <div className="truncate text-base font-medium text-foreground">{thread.name}</div>
@@ -543,10 +526,9 @@ function GroupRow({ thread, mediaCache, onSelectThread }: RowProps) {
 
 interface FriendRequestsPanelProps {
   items: IncomingFriendRequest[];
-  mediaCache: Record<string, string | undefined>;
 }
 
-function FriendRequestsPanel({ items, mediaCache }: FriendRequestsPanelProps) {
+function FriendRequestsPanel({ items }: FriendRequestsPanelProps) {
   const incoming = items.filter((r) => r.recomm_type === 2);
   const outgoing = items.filter((r) => r.recomm_type === 3);
   const recommendations = items.filter((r) => r.recomm_type === 1);
@@ -563,12 +545,7 @@ function FriendRequestsPanel({ items, mediaCache }: FriendRequestsPanelProps) {
       ) : (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">
           {incoming.map((r) => (
-            <FriendRequestCard
-              key={r.user_id}
-              request={r}
-              mediaCache={mediaCache}
-              kind="incoming"
-            />
+            <FriendRequestCard key={r.user_id} request={r} kind="incoming" />
           ))}
         </div>
       )}
@@ -580,12 +557,7 @@ function FriendRequestsPanel({ items, mediaCache }: FriendRequestsPanelProps) {
           </div>
           <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">
             {outgoing.map((r) => (
-              <FriendRequestCard
-                key={r.user_id}
-                request={r}
-                mediaCache={mediaCache}
-                kind="outgoing"
-              />
+              <FriendRequestCard key={r.user_id} request={r} kind="outgoing" />
             ))}
           </div>
         </>
@@ -598,12 +570,7 @@ function FriendRequestsPanel({ items, mediaCache }: FriendRequestsPanelProps) {
           </div>
           <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">
             {recommendations.map((r) => (
-              <FriendRequestCard
-                key={r.user_id}
-                request={r}
-                mediaCache={mediaCache}
-                kind="recommendation"
-              />
+              <FriendRequestCard key={r.user_id} request={r} kind="recommendation" />
             ))}
           </div>
         </>
@@ -614,7 +581,6 @@ function FriendRequestsPanel({ items, mediaCache }: FriendRequestsPanelProps) {
 
 interface FriendRequestCardProps {
   request: IncomingFriendRequest;
-  mediaCache: Record<string, string | undefined>;
   kind: "incoming" | "outgoing" | "recommendation";
 }
 
@@ -629,7 +595,7 @@ function formatRequestTime(
   return new Date(ms).toLocaleDateString("vi-VN");
 }
 
-function FriendRequestCard({ request, mediaCache, kind }: FriendRequestCardProps) {
+function FriendRequestCard({ request, kind }: FriendRequestCardProps) {
   const displayName = request.display_name || request.zalo_name || request.user_id;
   const timeLabel = formatRequestTime(request.created_at, kind);
   const message =
@@ -649,7 +615,6 @@ function FriendRequestCard({ request, mediaCache, kind }: FriendRequestCardProps
           avatarUrl={request.avatar}
           isGroup={false}
           size={40}
-          mediaCache={mediaCache}
         />
         <div className="min-w-0 flex-1">
           <div className="text-base font-medium text-foreground">{displayName}</div>

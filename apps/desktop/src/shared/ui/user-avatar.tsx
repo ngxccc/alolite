@@ -1,6 +1,7 @@
 import { Users } from "lucide-react";
 import { Avatar, AvatarBadge, AvatarFallback, AvatarImage } from "@/shared/ui/avatar";
 import { cn } from "cn";
+import { useMediaUrl } from "@/stores/use-media-cache-store";
 import {
   avatarColor,
   initialsOf,
@@ -16,7 +17,6 @@ interface UserAvatarProps {
   isGroup?: boolean;
   memberCount?: number;
   size?: number;
-  mediaCache?: Record<string, string | undefined>;
   className?: string;
 }
 
@@ -126,10 +126,9 @@ export function UserAvatar({
   isGroup = false,
   memberCount,
   size = 38,
-  mediaCache,
   className,
 }: UserAvatarProps) {
-  const cachedSrc = mediaCache?.[`ava_${id}`];
+  const cachedSrc = useMediaUrl(id ? `ava_${id}` : null);
   const multi = cachedSrc ? null : parseMultiAvatar(avatarUrl);
   const src = cachedSrc || (avatarUrl ? normalizeAvatarUrl(avatarUrl) : "");
   const effectiveMemberCount = memberCount ?? multi?.totalMembers;

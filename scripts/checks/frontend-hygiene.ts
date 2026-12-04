@@ -506,3 +506,118 @@ export function checkDeepLinkActionContract(repoRoot: string): ArchitectureViola
     readFileSync(tsPath, "utf8"),
   );
 }
+
+function stripCommentsPreservingLines(source: string): string {
+  let out = "";
+  let quote: string | null = null;
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i] ?? "";
+    if (quote) {
+      out += ch;
+      if (ch === "\\") {
+        const next = source[i + 1] ?? "";
+        out += next;
+        i += 1;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "/") {
+      const nl = source.indexOf("\n", i);
+      if (nl === -1) {
+        out += " ".repeat(source.length - i);
+        break;
+      }
+      out += " ".repeat(nl - i) + "\n";
+      i = nl;
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "*") {
+      const close = source.indexOf("*/", i + 2);
+      const end = close === -1 ? source.length : close + 2;
+      for (let j = i; j < end; j += 1) {
+        out += source[j] === "\n" ? "\n" : " ";
+      }
+      if (close === -1) break;
+      i = close + 1;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+export function evaluateNoCoarseStoreSelector(
+  filePath: string,
+  source: string,
+): ArchitectureViolation[] {
+  const violations: ArchitectureViolation[] = [];
+  const stripped = stripCommentsPreservingLines(source);
+  const storeCallRe = /\b(use(?:Auth|Chat|Contacts|MediaCache|Settings|UI|Call)Store)\s*\(/g;
+
+  for (const m of stripped.matchAll(storeCallRe)) {
+    const storeName = m[1];
+    const matchIdx = m.index;
+    if (!storeName || matchIdx === undefined) {
+      continue;
+    }
+    if (matchIdx > 0 && stripped[matchIdx - 1] === ".") {
+      continue;
+    }
+    const openIdx = matchIdx + m[0].length - 1;
+    const closeIdx = findMatchingParen(stripped, openIdx);
+    if (closeIdx === -1) {
+      continue;
+    }
+    const arg = stripped.slice(openIdx + 1, closeIdx);
+    const lineNum = stripped.slice(0, matchIdx).split("\n").length;
+
+    if (arg.trim() === "") {
+      violations.push({
+        rule: "no-coarse-store-selector",
+        location: `${filePath}:${lineNum}`,
+        message: `bare \`${storeName}()\` call subscribes to the entire store; pass an atomic selector`,
+      });
+      continue;
+    }
+
+    if (storeName === "useMediaCacheStore" && /\.mediaCache\b(?!\s*(?:\?\.)?\[)/.test(arg)) {
+      violations.push({
+        rule: "no-coarse-store-selector",
+        location: `${filePath}:${lineNum}`,
+        message:
+          "whole-map `useMediaCacheStore((s) => s.mediaCache)` subscription re-renders on every cached asset; use `useMediaUrl(key)` or index `.mediaCache[key]`",
+      });
+    }
+  }
+
+  return violations;
+}
+
+export function checkNoCoarseStoreSelector(repoRoot: string): ArchitectureViolation[] {
+  const violations: ArchitectureViolation[] = [];
+  const roots = [
+    path.join(repoRoot, "apps/desktop/src/app"),
+    path.join(repoRoot, "apps/desktop/src/features"),
+    path.join(repoRoot, "apps/desktop/src/shared"),
+  ];
+  for (const dir of roots) {
+    if (!existsSync(dir)) {
+      continue;
+    }
+    for (const filePath of walkFiles(
+      dir,
+      (p) => (p.endsWith(".ts") || p.endsWith(".tsx")) && !/\.(test|spec)\.[^.]+$/i.test(p),
+    )) {
+      const rel = path.relative(repoRoot, filePath);
+      violations.push(...evaluateNoCoarseStoreSelector(rel, readFileSync(filePath, "utf8")));
+    }
+  }
+  return violations;
+}

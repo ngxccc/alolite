@@ -16,8 +16,9 @@ import { useChatScroll } from "./use-chat-scroll";
 import { useSenderLookup } from "./use-sender-lookup";
 
 export function ChatArea() {
-  const selectedThreadId = useChatStore((s) => s.selectedThreadId);
-  const threads = useChatStore((s) => s.threads);
+  const thread: Thread | undefined = useChatStore((s) =>
+    s.selectedThreadId ? s.threadsById[s.selectedThreadId] : undefined,
+  );
   const filterStarredOnly = useChatStore((s) => s.filterStarredOnly);
   const renderLimitByThread = useChatStore((s) => s.renderLimitByThread);
   const historyReachedStart = useChatStore((s) => s.historyReachedStart);
@@ -28,7 +29,6 @@ export function ChatArea() {
   const friendStatusByUid = useContactsStore((s) => s.friendStatusByUid);
   const hydratedThreadIdsRef = useRef<Set<string>>(new Set());
 
-  const thread: Thread | undefined = threads.find((t) => t.id === selectedThreadId);
   const pinnedMessages = thread?.pinned_messages.length
     ? thread.pinned_messages
     : (thread?.messages.filter((m) => m.is_pinned) ?? []);

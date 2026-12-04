@@ -40,12 +40,14 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { cn } from "cn";
 import { jxlToJpgUrl } from "@/shared/utils/text";
+import type { ChatMessage } from "@/shared/types/ipc.generated";
 import {
   useChatStore,
   useContactsStore,
-  useMediaCacheStore,
+  useMediaUrl,
   useSettingsStore,
   useUIStore,
+  type ImageViewerState,
 } from "@/stores";
 import { isFileMessage, isPhotoMessage, isVideoMessage } from "@/features/chat/utils/messages";
 import { isThreadMuted, isThreadPinned, threadMemberCount } from "@/features/threads/utils/threads";
@@ -77,9 +79,52 @@ function SectionHeader({
   );
 }
 
+function MediaThumbCell({
+  msg,
+  onOpen,
+}: {
+  msg: ChatMessage;
+  onOpen: (viewer: ImageViewerState) => void;
+}) {
+  const key = `img_${msg.id || msg.ts}`;
+  const cachedThumb = useMediaUrl(key);
+  const fullUrl = msg.link_url ?? msg.link_thumb ?? "";
+  const thumbSrc = cachedThumb || jxlToJpgUrl(msg.link_thumb ?? msg.link_url ?? "");
+
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      onClick={() =>
+        onOpen({
+          texKey: key,
+          fullUrl,
+          title: msg.link_title || "Hình ảnh",
+          sender: msg.sender,
+          time: msg.time,
+        })
+      }
+      className="aspect-square h-auto w-full overflow-hidden rounded border border-border bg-muted p-0 text-xs text-muted-foreground hover:opacity-90"
+    >
+      {thumbSrc ? (
+        <img
+          src={thumbSrc}
+          alt="Ảnh"
+          loading="lazy"
+          decoding="async"
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <div className="flex h-full items-center justify-center">Ảnh</div>
+      )}
+    </Button>
+  );
+}
+
 export function InfoDrawer() {
-  const threads = useChatStore((s) => s.threads);
-  const selectedThreadId = useChatStore((s) => s.selectedThreadId);
+  const thread = useChatStore((s) =>
+    s.selectedThreadId ? s.threadsById[s.selectedThreadId] : undefined,
+  );
   const infoDrawerOpen = useChatStore((s) => s.infoDrawerOpen);
   const settings = useSettingsStore((s) => s.settings);
   const togglePinThread = useSettingsStore((s) => s.togglePinThread);
@@ -88,17 +133,16 @@ export function InfoDrawer() {
   const friendStatusMap = useContactsStore((s) => s.friendStatusByUid);
   const userOnlineMap = useContactsStore((s) => s.userOnlineMap);
   const contactAliases = useContactsStore((s) => s.contactAliases);
-  const mediaCache = useMediaCacheStore((s) => s.mediaCache);
   const setImageViewerState = useUIStore((s) => s.setImageViewerState);
 
   const [membersExpanded, setMembersExpanded] = useState(true);
   const [aliasDialogOpen, setAliasDialogOpen] = useState(false);
 
+  const threadId = thread?.id;
   useEffect(() => {
     setAliasDialogOpen(false);
-  }, [selectedThreadId]);
+  }, [threadId]);
 
-  const thread = threads.find((t) => t.id === selectedThreadId);
   if (!infoDrawerOpen || !thread) return null;
 
   const isCloud = thread.name.includes("Cloud của tôi");
@@ -245,7 +289,6 @@ export function InfoDrawer() {
           avatarUrl={thread.avatar}
           isGroup={thread.is_group}
           size={56}
-          mediaCache={mediaCache}
         />
         <div
           className={`relative mt-1 inline-flex max-w-full items-center justify-center${
@@ -342,13 +385,7 @@ export function InfoDrawer() {
                 <div className="flex max-h-44 flex-col gap-0.5 overflow-y-auto pt-1 pb-1">
                   {thread.presentation.members.map((m) => (
                     <div key={m.id} className="flex items-center gap-2.5 py-1">
-                      <UserAvatar
-                        id={m.id}
-                        name={m.name}
-                        avatarUrl={m.avatar}
-                        size={28}
-                        mediaCache={mediaCache}
-                      />
+                      <UserAvatar id={m.id} name={m.name} avatarUrl={m.avatar} size={28} />
                       <span className="truncate text-xs text-foreground">{m.name || m.id}</span>
                     </div>
                   ))}
@@ -386,40 +423,13 @@ export function InfoDrawer() {
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-1.5">
-                {sharedPhotos.map((m) => {
-                  const key = `img_${m.id || m.ts}`;
-                  const fullUrl = m.link_url ?? m.link_thumb ?? "";
-                  const thumbSrc = mediaCache[key] || jxlToJpgUrl(m.link_thumb ?? m.link_url ?? "");
-                  return (
-                    <Button
-                      key={key}
-                      type="button"
-                      variant="ghost"
-                      onClick={() =>
-                        setImageViewerState({
-                          texKey: key,
-                          fullUrl,
-                          title: m.link_title || "Hình ảnh",
-                          sender: m.sender,
-                          time: m.time,
-                        })
-                      }
-                      className="aspect-square h-auto w-full overflow-hidden rounded border border-border bg-muted p-0 text-xs text-muted-foreground hover:opacity-90"
-                    >
-                      {thumbSrc ? (
-                        <img
-                          src={thumbSrc}
-                          alt="Ảnh"
-                          loading="lazy"
-                          decoding="async"
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-full items-center justify-center">Ảnh</div>
-                      )}
-                    </Button>
-                  );
-                })}
+                {sharedPhotos.map((m) => (
+                  <MediaThumbCell
+                    key={`img_${m.id || m.ts}`}
+                    msg={m}
+                    onOpen={setImageViewerState}
+                  />
+                ))}
               </div>
             </div>
           )}

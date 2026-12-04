@@ -1,29 +1,32 @@
 import { useState } from "react";
 import { Forward, Search } from "lucide-react";
 import { forwardMessage } from "@/shared/commands";
+import type { ChatMessage } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/shared/ui/dialog";
 import { Input } from "@/shared/ui/input";
 import { ScrollArea } from "@/shared/ui/scroll-area";
 import { matchesVnQuery } from "@/shared/utils/text";
-import { useChatStore, useMediaCacheStore, useUIStore } from "@/stores";
+import { useChatStore, useUIStore } from "@/stores";
 
 export function ForwardModal() {
   const forwardMsg = useChatStore((s) => s.forwardMsg);
+  if (!forwardMsg) return null;
+  return <ForwardModalBody forwardMsg={forwardMsg} />;
+}
+
+function ForwardModalBody({ forwardMsg }: { forwardMsg: ChatMessage }) {
   const setForwardMsg = useChatStore((s) => s.setForwardMsg);
   const threads = useChatStore((s) => s.threads);
-  const mediaCache = useMediaCacheStore((s) => s.mediaCache);
   const showToast = useUIStore((s) => s.showToast);
   const [filter, setFilter] = useState("");
-
-  if (!forwardMsg) return null;
 
   const preview = forwardMsg.sticker_id ? "[Nhãn dán]" : forwardMsg.text.slice(0, 80);
   const candidates = threads.filter((t) => matchesVnQuery(t.name, filter));
 
   return (
-    <Dialog open={Boolean(forwardMsg)} onOpenChange={(open) => !open && setForwardMsg(null)}>
+    <Dialog open onOpenChange={(open) => !open && setForwardMsg(null)}>
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base font-semibold">
@@ -67,7 +70,6 @@ export function ForwardModal() {
                     avatarUrl={t.avatar}
                     isGroup={t.is_group}
                     size={36}
-                    mediaCache={mediaCache}
                   />
                   <span className="truncate">{t.is_group ? `[Nhóm] ${t.name}` : t.name}</span>
                 </Button>

@@ -49,7 +49,6 @@ interface ComposerProps {
 export function Composer({ thread }: ComposerProps) {
   const settings = useSettingsStore((s) => s.settings);
   const currentUserUin = useAuthStore((s) => s.uin);
-  const mediaCache = useMediaCacheStore((s) => s.mediaCache);
   const replyingTo = useChatStore((s) => s.replyingTo);
   const setReplyingTo = useChatStore((s) => s.setReplyingTo);
   const linkMetadataCache = useMediaCacheStore((s) => s.linkMetadataCache);
@@ -360,7 +359,6 @@ export function Composer({ thread }: ComposerProps) {
         <MentionSuggestionsPopup
           candidates={mentionCandidates}
           activeIndex={activeMentionIndex}
-          mediaCache={mediaCache}
           onHoverIndex={setMentionIndex}
           onSelect={handleSelectMention}
         />
