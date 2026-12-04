@@ -160,6 +160,7 @@ describe("coreEventRouter + feature domain invariants", () => {
     };
 
     bootstrapStores(snapshot);
+    expect(useChatStore.getState().selectedThreadId).toBeNull();
     useChatStore.getState().selectThread("u_200");
     expect(useChatStore.getState().selectedThreadId).toBe("u_200");
 
@@ -605,5 +606,18 @@ describe("coreEventRouter + feature domain invariants", () => {
     expect(useChatStore.getState().threads.map((t) => t.id)).toEqual(["u88"]);
     expect(useChatStore.getState().selectedThreadId).toBeNull();
     expect(useUIStore.getState().statusMessage).toBe("Đã xóa hội thoại");
+  });
+
+  it("keeps selectedThreadId null on initial ThreadsUpdated when no thread is selected", () => {
+    useChatStore.getState().setThreads([]);
+    useChatStore.getState().selectThread(null);
+    const t1 = makeThread("u_100", "Minh Anh", 1000);
+    dispatchCoreEvent({
+      type: "ThreadsUpdated",
+      payload: { threads: [t1] },
+    });
+
+    expect(useChatStore.getState().threads.map((t) => t.id)).toEqual(["u_100"]);
+    expect(useChatStore.getState().selectedThreadId).toBeNull();
   });
 });

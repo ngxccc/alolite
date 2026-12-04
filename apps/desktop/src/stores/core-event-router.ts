@@ -55,7 +55,7 @@ export function bootstrapStores(snap: CoreBootstrapSnapshot): void {
   );
   call.setVoiceCallSupport(snap.voice_call_supported, snap.voice_call_reason ?? null);
   chat.setThreads(sorted);
-  chat.selectThread(sorted[0]?.id ?? null);
+  chat.selectThread(null);
   chat.setInfoDrawerOpen(snap.settings.info_drawer_open);
   chat.setPinnedPacks(snap.pinned_packs);
   chat.setIsSyncing(snap.sync_running);
@@ -164,7 +164,7 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       media.resetMediaCache();
       useCallStore.getState().resetCall();
       chat.setThreads(sorted);
-      chat.selectThread(sorted[0]?.id ?? null);
+      chat.selectThread(null);
       ui.setSettingsOpen(false);
       ui.setStatusMessage(`Đã chuyển sang tài khoản ${event.payload.name}`);
       ui.showToast(`Đã chuyển sang ${event.payload.name}`, "success");

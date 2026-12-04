@@ -226,7 +226,7 @@ export const useChatStore = create<ChatStoreState>()(
         state.selectedThreadId =
           state.selectedThreadId && sorted.some((t) => t.id === state.selectedThreadId)
             ? state.selectedThreadId
-            : (sorted[0]?.id ?? null);
+            : null;
       }),
 
     reconcileSentMessageInThread: (threadId, msg) =>
