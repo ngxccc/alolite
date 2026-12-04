@@ -405,7 +405,7 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	msg: ChatMessage,
 } } | { type: "StickerImageReady"; payload: {
 	key: string,
-	data_url: string,
+	path: string,
 } } | { type: "StickerStoreLoaded"; payload: {
 	packs: StickerPackInfo[],
 } } | { type: "OwnedStickerPacksLoaded"; payload: {

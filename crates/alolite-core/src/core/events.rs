@@ -165,7 +165,7 @@ pub enum CoreEvent {
     },
     StickerImageReady {
         key: String,
-        image: CoreImageData,
+        path: String,
     },
     StickerStoreLoaded(Vec<StickerPackInfo>),
     OwnedStickerPacksLoaded(Vec<StickerPackInfo>),

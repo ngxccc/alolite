@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::CoreEngine;
-use crate::core::events::{CoreEvent, CoreImageData};
+use crate::core::events::CoreEvent;
 use crate::protocol::messaging::gifs::{
     fetch_gif_categories, fetch_gifs_by_category, fetch_trending_gifs, search_gifs,
     DEFAULT_GIF_LIMIT,
@@ -81,48 +81,53 @@ impl CoreEngine {
                 }
                 return;
             };
-            if !key.starts_with("ava_") && !key.starts_with("hd_") {
-                dyn_img = crate::services::thumbnail::resize_within_bounds(dyn_img, 720, 720);
-            }
-            let mut rgba = dyn_img.to_rgba8();
-            if key.starts_with("ava_") {
-                let side = rgba.width().min(rgba.height()).clamp(32, 160);
-                let x0 = (rgba.width() - side) / 2;
-                let y0 = (rgba.height() - side) / 2;
-                let cropped = image::imageops::crop_imm(&rgba, x0, y0, side, side).to_image();
-                rgba = if side > 128 {
-                    image::imageops::resize(
-                        &cropped,
-                        128,
-                        128,
-                        image::imageops::FilterType::Triangle,
-                    )
-                } else {
-                    cropped
-                };
-                let w = rgba.width() as f32;
-                let h = rgba.height() as f32;
-                let cx = (w - 1.0) * 0.5;
-                let cy = (h - 1.0) * 0.5;
-                let r = w.min(h) * 0.5;
-                for (x, y, px) in rgba.enumerate_pixels_mut() {
-                    let dx = x as f32 - cx;
-                    let dy = y as f32 - cy;
-                    let dist = (dx * dx + dy * dy).sqrt();
-                    let cov = (r + 0.5 - dist).clamp(0.0, 1.0);
-                    px.0[3] = ((px.0[3] as f32) * cov).round() as u8;
+            let needs_write = from_network || !cache_path.is_file();
+            if needs_write {
+                if !key.starts_with("ava_") && !key.starts_with("hd_") {
+                    dyn_img = crate::services::thumbnail::resize_within_bounds(dyn_img, 720, 720);
+                }
+                let mut rgba = dyn_img.to_rgba8();
+                if key.starts_with("ava_") {
+                    let side = rgba.width().min(rgba.height()).clamp(32, 160);
+                    let x0 = (rgba.width() - side) / 2;
+                    let y0 = (rgba.height() - side) / 2;
+                    let cropped = image::imageops::crop_imm(&rgba, x0, y0, side, side).to_image();
+                    rgba = if side > 128 {
+                        image::imageops::resize(
+                            &cropped,
+                            128,
+                            128,
+                            image::imageops::FilterType::Triangle,
+                        )
+                    } else {
+                        cropped
+                    };
+                    let w = rgba.width() as f32;
+                    let h = rgba.height() as f32;
+                    let cx = (w - 1.0) * 0.5;
+                    let cy = (h - 1.0) * 0.5;
+                    let r = w.min(h) * 0.5;
+                    for (x, y, px) in rgba.enumerate_pixels_mut() {
+                        let dx = x as f32 - cx;
+                        let dy = y as f32 - cy;
+                        let dist = (dx * dx + dy * dy).sqrt();
+                        let cov = (r + 0.5 - dist).clamp(0.0, 1.0);
+                        px.0[3] = ((px.0[3] as f32) * cov).round() as u8;
+                    }
+                }
+                let tmp_path = cache_path.with_extension(format!("{}.tmp", std::process::id()));
+                if let Err(err) = image::DynamicImage::ImageRgba8(rgba)
+                    .save_with_format(&tmp_path, image::ImageFormat::Png)
+                {
+                    let _ = std::fs::remove_file(&tmp_path);
+                    return;
+                }
+                let _ = std::fs::rename(&tmp_path, &cache_path);
                 }
             }
-            let width = rgba.width();
-            let height = rgba.height();
-            let pixels = rgba.into_raw();
             sink.emit(CoreEvent::StickerImageReady {
                 key,
-                image: CoreImageData {
-                    width,
-                    height,
-                    rgba: pixels,
-                },
+                path: cache_path.to_string_lossy().into_owned(),
             });
         })
         .await;

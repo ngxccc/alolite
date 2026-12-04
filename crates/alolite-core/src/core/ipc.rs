@@ -182,7 +182,7 @@ pub enum CoreEventDto {
     },
     StickerImageReady {
         key: String,
-        data_url: String,
+        path: String,
     },
     StickerStoreLoaded {
         packs: Vec<StickerPackInfo>,
@@ -469,10 +469,7 @@ impl From<CoreEvent> for CoreEventDto {
             CoreEvent::CallHistoryRecorded { thread_id, msg } => {
                 Self::CallHistoryRecorded { thread_id, msg }
             }
-            CoreEvent::StickerImageReady { key, image } => Self::StickerImageReady {
-                key,
-                data_url: image.to_png_data_url().unwrap_or_default(),
-            },
+            CoreEvent::StickerImageReady { key, path } => Self::StickerImageReady { key, path },
             CoreEvent::StickerStoreLoaded(packs) => Self::StickerStoreLoaded { packs },
             CoreEvent::OwnedStickerPacksLoaded(packs) => Self::OwnedStickerPacksLoaded { packs },
             CoreEvent::StickerPackItemsLoaded {
@@ -810,19 +807,12 @@ mod tests {
     fn core_event_dto_serializes_tagged_payload() {
         let dto = CoreEventDto::from(CoreEvent::StickerImageReady {
             key: "stk_1_2".into(),
-            image: CoreImageData {
-                width: 1,
-                height: 1,
-                rgba: vec![1, 2, 3, 4],
-            },
+            path: "/tmp/stickers_cache/stk_1_2.png".into(),
         });
         let val = serde_json::to_value(dto).unwrap();
         assert_eq!(val["type"], "StickerImageReady");
         assert_eq!(val["payload"]["key"], "stk_1_2");
-        assert!(val["payload"]["data_url"]
-            .as_str()
-            .unwrap()
-            .starts_with("data:image/png;base64,"));
+        assert_eq!(val["payload"]["path"], "/tmp/stickers_cache/stk_1_2.png");
     }
 
     #[tokio::test]

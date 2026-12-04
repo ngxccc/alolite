@@ -6,6 +6,7 @@ import type {
   CoreBootstrapSnapshot,
   CoreEventDto,
 } from "@/shared/types/ipc.generated";
+import { resolveMediaAssetSrc } from "@/shared/lib/media-src";
 import { formatClockNow } from "@/shared/utils/text";
 import {
   clearPendingOpenThreadIfUnresolved,
@@ -347,7 +348,7 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
 
     case "StickerImageReady":
-      media.putMedia(event.payload.key, event.payload.data_url);
+      media.putMedia(event.payload.key, resolveMediaAssetSrc(event.payload.path));
       return;
 
     case "StickerStoreLoaded":

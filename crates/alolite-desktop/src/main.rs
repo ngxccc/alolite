@@ -116,6 +116,20 @@ async fn main() -> anyhow::Result<()> {
                 notifications: Arc::clone(&notifications),
             });
             let engine = CoreEngine::builder(session).sink(sink).build();
+            let stickers_cache_dir = engine.paths().stickers_cache_dir();
+            if let Err(err) = app
+                .asset_protocol_scope()
+                .allow_directory(&stickers_cache_dir, true)
+            {
+                logger::log_tag(
+                    "desktop",
+                    logger::LogLevel::Warn,
+                    &format!(
+                        "failed to allow asset protocol scope for {}: {err}",
+                        stickers_cache_dir.display()
+                    ),
+                );
+            }
             let initial_settings = engine.settings();
             if let Some(ctrl) = &tray {
                 ctrl.apply_initial_settings(&initial_settings);
