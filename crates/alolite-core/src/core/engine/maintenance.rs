@@ -119,8 +119,7 @@ impl CoreEngine {
                     .map(|l| l.avatar.clone())
                     .filter(|a| !a.is_empty());
                 if let Some(ava) = synced_avatar.as_deref() {
-                    let mut updated_snapshot = false;
-                    let updated_ava = {
+                    let (updated_ava, session_snap) = {
                         let mut sl = self.session.lock().await;
                         if sl.zpw_sek == start_sek
                             && self.store.matches_account_epoch(&uin, start_epoch)
@@ -132,19 +131,19 @@ impl CoreEngine {
                                 &name,
                                 Some(ava),
                             );
-                            if let Err(err) = sl.save_to_file(self.paths.session_file()) {
-                                crate::logger::log_error(
-                                    "maintenance",
-                                    &format!("save_to_file after profile sync: {err}"),
-                                );
-                            }
-                            updated_snapshot = true;
-                            out
+                            (out, Some(sl.clone()))
                         } else {
-                            None
+                            (None, None)
                         }
                     };
-                    if updated_snapshot {
+                    if let Some(snap) = session_snap {
+                        let _ = self
+                            .persist_session_snapshot(
+                                snap,
+                                "save_to_file after profile sync",
+                                false,
+                            )
+                            .await;
                         if let Err(err) =
                             crate::services::account_manager::save_current_account_snapshot(
                                 &self.paths,

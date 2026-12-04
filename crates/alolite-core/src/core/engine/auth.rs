@@ -87,6 +87,7 @@ impl CoreEngine {
                 let loaded = tokio::task::spawn_blocking(move || {
                     let mut s = s_snap;
                     s.load_or_init_device_identity(paths.device_file());
+                    let mut load_err: Option<String> = None;
                     if let Err(e) = s.load_from_file(paths.session_file()) {
                         if paths.session_file().exists() {
                             crate::logger::log_tag(
@@ -94,12 +95,16 @@ impl CoreEngine {
                                 crate::logger::LogLevel::Warn,
                                 &format!("nạp session.json thất bại: {e}"),
                             );
+                            load_err = Some(format!("Không thể nạp phiên đã lưu: {e}"));
                         }
                     }
-                    s
+                    (s, load_err)
                 })
                 .await;
-                if let Ok(s_loaded) = loaded {
+                if let Ok((s_loaded, load_err)) = loaded {
+                    if let Some(msg) = load_err {
+                        self.emit(CoreEvent::StatusUpdate(msg));
+                    }
                     let loaded_uin = s_loaded
                         .login
                         .as_ref()
@@ -130,6 +135,39 @@ impl CoreEngine {
         self.set_known_threads(Vec::new());
     }
 
+    /// Persists a cloned `Session` snapshot on `spawn_blocking` (`INV-3`) so OS Keyring IPC
+    /// never blocks Tokio worker threads or holds `self.session.lock()`.
+    pub(super) async fn persist_session_snapshot(
+        &self,
+        snapshot: Session,
+        context: &'static str,
+        notify_user: bool,
+    ) -> bool {
+        let path = self.paths.session_file();
+        let res = tokio::task::spawn_blocking(move || snapshot.save_to_file(path)).await;
+        match res {
+            Ok(Ok(())) => true,
+            Ok(Err(err)) => {
+                crate::logger::log_error("auth", &format!("{context}: {err}"));
+                if notify_user {
+                    self.emit(CoreEvent::StatusUpdate(format!(
+                        "Không thể lưu phiên vào OS Keyring: {err}"
+                    )));
+                }
+                false
+            }
+            Err(err) => {
+                crate::logger::log_error("auth", &format!("{context} (join): {err}"));
+                if notify_user {
+                    self.emit(CoreEvent::StatusUpdate(format!(
+                        "Không thể lưu phiên vào OS Keyring: {err}"
+                    )));
+                }
+                false
+            }
+        }
+    }
+
     pub(super) async fn handle_expired_session(self: &Arc<Self>, message: &str) {
         self.set_session_verified(false);
         self.reset_runtime_sync_state();
@@ -139,15 +177,16 @@ impl CoreEngine {
             *ps = PollState::default();
         }
         remove_file_best_effort(self.paths.threads_cache_file()).await;
-        {
+        let expired_snapshot = {
             let mut sl = self.session.lock().await;
             sl.mark_expired();
-            log_auth_err(
-                "save expired session",
-                sl.save_to_file(self.paths.session_file()),
-            );
+            let snap = sl.clone();
             sl.logout();
-        }
+            snap
+        };
+        let _ = self
+            .persist_session_snapshot(expired_snapshot, "save expired session", false)
+            .await;
         // Do not mint a new QR automatically: login is a user action, and the desktop
         // `LoginView` starts the flow on demand.
         self.emit(CoreEvent::SessionExpired(message.to_string()));
@@ -240,37 +279,49 @@ impl CoreEngine {
 
                         match qr::confirm(&s_snap, &q).await {
                             Ok(confirmed) => {
-                                let mut s = engine.session.lock().await;
-                                confirmed.apply_to_session(&mut s, &q);
-                                log_auth_err(
-                                    "save confirmed session",
-                                    s.save_to_file(engine.paths.session_file()),
-                                );
-                                log_auth_err(
-                                    "fetch login info after QR",
-                                    login::fetch_and_apply_login_info(&mut s).await,
-                                );
-                                log_auth_err(
-                                    "sync profile after QR",
-                                    s.sync_profile_me().await.ok_or("returned empty profile"),
-                                );
-                                if let (Some(li), Some(url)) =
-                                    (&mut s.login, scanned_avatar_url.as_deref())
-                                {
-                                    if li.avatar.is_empty() && url.starts_with("https://") {
-                                        li.avatar = url.to_string();
+                                let confirmed_snap = {
+                                    let mut s = engine.session.lock().await;
+                                    confirmed.apply_to_session(&mut s, &q);
+                                    s.clone()
+                                };
+                                let _ = engine
+                                    .persist_session_snapshot(
+                                        confirmed_snap,
+                                        "save confirmed session",
+                                        true,
+                                    )
+                                    .await;
+
+                                let s_clone = {
+                                    let mut s = engine.session.lock().await;
+                                    log_auth_err(
+                                        "fetch login info after QR",
+                                        login::fetch_and_apply_login_info(&mut s).await,
+                                    );
+                                    log_auth_err(
+                                        "sync profile after QR",
+                                        s.sync_profile_me().await.ok_or("returned empty profile"),
+                                    );
+                                    if let (Some(li), Some(url)) =
+                                        (&mut s.login, scanned_avatar_url.as_deref())
+                                    {
+                                        if li.avatar.is_empty() && url.starts_with("https://") {
+                                            li.avatar = url.to_string();
+                                        }
                                     }
-                                }
-                                log_auth_err(
-                                    "save session after QR sync",
-                                    s.save_to_file(engine.paths.session_file()),
-                                );
-                                log_auth_err(
-                                    "save device identity after QR",
-                                    s.save_device_identity(engine.paths.device_file()),
-                                );
-                                let s_clone = s.clone();
-                                drop(s);
+                                    log_auth_err(
+                                        "save device identity after QR",
+                                        s.save_device_identity(engine.paths.device_file()),
+                                    );
+                                    s.clone()
+                                };
+                                let _ = engine
+                                    .persist_session_snapshot(
+                                        s_clone.clone(),
+                                        "save session after QR sync",
+                                        true,
+                                    )
+                                    .await;
 
                                 engine.finish_authenticated_bootstrap(s_clone).await;
                                 break;
@@ -365,15 +416,14 @@ impl CoreEngine {
                     s.sync_profile_me().await.ok_or("returned empty profile"),
                 );
                 log_auth_err(
-                    "save session after password",
-                    s.save_to_file(self.paths.session_file()),
-                );
-                log_auth_err(
                     "save device identity after password",
                     s.save_device_identity(self.paths.device_file()),
                 );
                 let s_clone = s.clone();
                 drop(s);
+                let _ = self
+                    .persist_session_snapshot(s_clone.clone(), "save session after password", true)
+                    .await;
                 self.finish_authenticated_bootstrap(s_clone).await;
             }
             Ok(login::LoginPasswordOutcome::CaptchaRequired(challenge)) => {
@@ -617,21 +667,46 @@ impl CoreEngine {
             }
         }
 
-        let (loaded, uin, name, avatar) = {
-            let mut s = self.session.lock().await;
-            if s.load_from_file(self.paths.session_file()).is_ok() {
-                let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
-                let name = s
+        let load_snap = self.session.lock().await.clone();
+        let session_path = self.paths.session_file();
+        let load_res = tokio::task::spawn_blocking(move || {
+            let mut s = load_snap;
+            let res = s.load_from_file(session_path);
+            (s, res)
+        })
+        .await;
+        let (loaded, uin, name, avatar) = match load_res {
+            Ok((s_loaded, Ok(()))) => {
+                let uin = s_loaded
+                    .login
+                    .as_ref()
+                    .map(|l| l.uin.clone())
+                    .unwrap_or_default();
+                let name = s_loaded
                     .login
                     .as_ref()
                     .map(|l| l.display_name.clone())
                     .unwrap_or_default();
-                let ava = s
+                let ava = s_loaded
                     .login
                     .as_ref()
                     .and_then(|l| (!l.avatar.is_empty()).then(|| l.avatar.clone()));
+                let mut s = self.session.lock().await;
+                *s = s_loaded;
                 (true, uin, name, ava)
-            } else {
+            }
+            Ok((_, Err(err))) => {
+                crate::logger::log_error("auth", &format!("switch_account load_from_file: {err}"));
+                self.emit(CoreEvent::StatusUpdate(format!(
+                    "Không thể giải mã phiên tài khoản từ OS Keyring: {err}"
+                )));
+                (false, String::new(), String::new(), None)
+            }
+            Err(err) => {
+                crate::logger::log_error("auth", &format!("switch_account join: {err}"));
+                self.emit(CoreEvent::StatusUpdate(format!(
+                    "Không thể nạp phiên tài khoản: {err}"
+                )));
                 (false, String::new(), String::new(), None)
             }
         };

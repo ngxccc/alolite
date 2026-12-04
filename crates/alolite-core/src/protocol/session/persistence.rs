@@ -1,10 +1,13 @@
+use std::fmt;
 use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use reqwest::cookie::Jar;
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+
+use crate::common::keyring_store::{EncryptedBlob, MasterKeyStore};
 
 use super::domains::{default_lp_chat, default_lp_control, default_ws, Domains};
 use super::{build_http_client, Session, ZALO_UA};
@@ -86,10 +89,13 @@ pub struct SavedSession {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[zeroize(skip)]
     pub known_uids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[zeroize(skip)]
+    pub encrypted_secrets: Option<EncryptedBlob>,
 }
 
-impl std::fmt::Debug for SavedSession {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for SavedSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SavedSession")
             .field("imei", &"[REDACTED]")
             .field("computer_name", &self.computer_name)
@@ -102,8 +108,7 @@ impl std::fmt::Debug for SavedSession {
                 &self.session_key.as_ref().map(|_| "[REDACTED]"),
             )
             .field("zpw_sek", &self.zpw_sek.as_ref().map(|_| "[REDACTED]"))
-            .field("login", &self.login)
-            .field("domains", &self.domains)
+            .field("login_uin", &self.login.as_ref().map(|l| l.uin.as_str()))
             .field("expired_at", &self.expired_at)
             .field(
                 "companion_ik",
@@ -118,9 +123,40 @@ impl std::fmt::Debug for SavedSession {
                 &self.companion_master_id.as_ref().map(|_| "[REDACTED]"),
             )
             .field("companion_link_id", &self.companion_link_id)
-            .field("known_uids", &self.known_uids)
+            .field("known_uids_len", &self.known_uids.len())
+            .field(
+                "encrypted_secrets",
+                &self.encrypted_secrets.as_ref().map(|_| "[REDACTED]"),
+            )
             .finish()
     }
+}
+
+fn decode_secret_b64(encoded: Option<String>) -> Option<Vec<u8>> {
+    use base64::Engine;
+    encoded.and_then(|mut b64| {
+        let decoded = base64::engine::general_purpose::STANDARD.decode(&b64).ok();
+        b64.zeroize();
+        decoded
+    })
+}
+
+#[derive(Clone, Default, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+struct SessionSecretsPayload {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    secret_key_b64: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    zpw_sek: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    zpw_enk: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    companion_ik: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    companion_priv: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    companion_master_id: Option<String>,
 }
 
 pub fn detect_device_name() -> String {
@@ -266,19 +302,32 @@ impl Session {
     }
 
     pub fn save_to_file(&self, path: impl AsRef<Path>) -> Result<()> {
+        self.save_to_file_with_keyring(path, &MasterKeyStore::default())
+    }
+
+    pub fn save_to_file_with_keyring(
+        &self,
+        path: impl AsRef<Path>,
+        key_store: &MasterKeyStore,
+    ) -> Result<()> {
         use base64::Engine;
-        let saved = SavedSession {
-            imei: self.imei.clone(),
-            computer_name: self.computer_name.clone(),
+        let secrets = SessionSecretsPayload {
             secret_key_b64: self
                 .secret_key
                 .as_ref()
                 .map(|k| base64::engine::general_purpose::STANDARD.encode(k)),
             session_key: self.session_key.clone(),
-            zpw_sek: self.zpw_sek.clone(),
-            login: self.login.clone(),
-            domains: self.domains.clone(),
-            expired_at: self.expired_at,
+            zpw_sek: self.zpw_sek.clone().filter(|s| !s.is_empty()).or_else(|| {
+                self.login
+                    .as_ref()
+                    .map(|l| l.zpw_sek.clone())
+                    .filter(|s| !s.is_empty())
+            }),
+            zpw_enk: self
+                .login
+                .as_ref()
+                .map(|l| l.zpw_enk.clone())
+                .filter(|v| !v.is_empty()),
             companion_ik: self
                 .companion_ik
                 .as_ref()
@@ -288,6 +337,35 @@ impl Session {
                 .as_ref()
                 .map(|k| base64::engine::general_purpose::STANDARD.encode(k)),
             companion_master_id: self.companion_master_id.clone(),
+        };
+        let secrets_json = Zeroizing::new(serde_json::to_vec(&secrets)?);
+        let encrypted_secrets = key_store
+            .seal_bytes(&secrets_json)
+            .context("mã hóa bí mật phiên trước khi lưu session.json")?;
+
+        // Keep only non-secret account metadata in `login` so `account_manager` can list
+        // saved accounts without writing plaintext `zpw_enk`/`zpw_sek` to `session.json`.
+        let sanitized_login = self.login.as_ref().map(|li| LoginInfo {
+            uin: li.uin.clone(),
+            zpw_enk: String::new(),
+            zpw_sek: String::new(),
+            display_name: li.display_name.clone(),
+            send2me_id: li.send2me_id.clone(),
+            avatar: li.avatar.clone(),
+        });
+
+        let saved = SavedSession {
+            imei: self.imei.clone(),
+            computer_name: self.computer_name.clone(),
+            secret_key_b64: None,
+            session_key: None,
+            zpw_sek: None,
+            login: sanitized_login,
+            domains: self.domains.clone(),
+            expired_at: self.expired_at,
+            companion_ik: None,
+            companion_priv: None,
+            companion_master_id: None,
             companion_link_id: self.companion_link_id,
             known_uids: {
                 let mut ku = self.known_uids.clone();
@@ -303,6 +381,7 @@ impl Session {
                 }
                 ku
             },
+            encrypted_secrets: Some(encrypted_secrets),
         };
         let text = Zeroizing::new(serde_json::to_string_pretty(&saved)?);
         crate::data_dir::write_private_atomic(path.as_ref(), text.as_bytes())?;
@@ -310,9 +389,49 @@ impl Session {
     }
 
     pub fn load_from_file(&mut self, path: impl AsRef<Path>) -> Result<()> {
-        use base64::Engine;
+        self.load_from_file_with_keyring(path, &MasterKeyStore::default())
+    }
+
+    pub fn load_from_file_with_keyring(
+        &mut self,
+        path: impl AsRef<Path>,
+        key_store: &MasterKeyStore,
+    ) -> Result<()> {
         let text = Zeroizing::new(std::fs::read_to_string(path.as_ref())?);
         let mut saved: SavedSession = serde_json::from_str(&text)?;
+
+        // Decrypt and validate required credentials before mutating `self` so failures stay atomic.
+        let is_legacy_plaintext = saved.encrypted_secrets.is_none();
+        let mut secrets = if let Some(blob) = saved.encrypted_secrets.take() {
+            let plain = key_store
+                .open_bytes(&blob)
+                .context("giải mã bí mật phiên từ session.json")?;
+            serde_json::from_slice::<SessionSecretsPayload>(&plain)
+                .context("phân tích payload bí mật phiên đã giải mã")?
+        } else {
+            SessionSecretsPayload {
+                secret_key_b64: saved.secret_key_b64.take(),
+                session_key: saved.session_key.take(),
+                zpw_sek: saved.zpw_sek.take(),
+                zpw_enk: saved
+                    .login
+                    .as_ref()
+                    .map(|l| l.zpw_enk.clone())
+                    .filter(|v| !v.is_empty()),
+                companion_ik: saved.companion_ik.take(),
+                companion_priv: saved.companion_priv.take(),
+                companion_master_id: saved.companion_master_id.take(),
+            }
+        };
+
+        let sek = secrets
+            .zpw_sek
+            .take()
+            .filter(|s| !s.is_empty())
+            .or_else(|| saved.login.as_ref().map(|l| l.zpw_sek.clone()))
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| anyhow::anyhow!("session.json thiếu mã xác thực zpw_sek"))?;
+
         self.reset_account_state()?;
 
         self.imei = if saved.imei.len() == 69 {
@@ -338,21 +457,9 @@ impl Session {
         if self.domains.ws.is_empty() {
             self.domains.ws = default_ws();
         }
-        self.session_key = saved.session_key.take();
+        self.session_key = secrets.session_key.take();
         self.expired_at = saved.expired_at;
-        let sek = saved
-            .zpw_sek
-            .take()
-            .filter(|s| !s.is_empty())
-            .or_else(|| saved.login.as_ref().map(|l| l.zpw_sek.clone()))
-            .filter(|s| !s.is_empty());
-
-        if let Some(mut b64) = saved.secret_key_b64.take() {
-            if let Ok(raw) = base64::engine::general_purpose::STANDARD.decode(&b64) {
-                self.secret_key = Some(raw);
-            }
-            b64.zeroize();
-        }
+        self.secret_key = decode_secret_b64(secrets.secret_key_b64.take());
 
         for uid in std::mem::take(&mut saved.known_uids) {
             self.record_known_uid(&uid);
@@ -361,25 +468,27 @@ impl Session {
             self.record_known_uid(&li.uin);
         }
         self.login = saved.login.take();
-
-        if let Some(s) = sek {
-            self.set_zpw_sek(s);
-        } else {
-            self.reset_account_state_inner(false);
-            anyhow::bail!("session.json thiếu mã xác thực zpw_sek");
+        if let (Some(li), Some(enk)) = (&mut self.login, secrets.zpw_enk.take()) {
+            if li.zpw_enk.is_empty() {
+                li.zpw_enk = enk;
+            }
         }
-        self.companion_ik = saved.companion_ik.take().and_then(|mut b64| {
-            let decoded = base64::engine::general_purpose::STANDARD.decode(&b64).ok();
-            b64.zeroize();
-            decoded
-        });
-        self.companion_priv = saved.companion_priv.take().and_then(|mut b64| {
-            let decoded = base64::engine::general_purpose::STANDARD.decode(&b64).ok();
-            b64.zeroize();
-            decoded
-        });
-        self.companion_master_id = saved.companion_master_id.take();
+        self.set_zpw_sek(sek);
+
+        self.companion_ik = decode_secret_b64(secrets.companion_ik.take());
+        self.companion_priv = decode_secret_b64(secrets.companion_priv.take());
+        self.companion_master_id = secrets.companion_master_id.take();
         self.companion_link_id = saved.companion_link_id;
+
+        if is_legacy_plaintext {
+            if let Err(err) = self.save_to_file_with_keyring(path.as_ref(), key_store) {
+                crate::logger::log_tag(
+                    "auth",
+                    crate::logger::LogLevel::Warn,
+                    &format!("không thể tự động mã hóa session.json cũ: {err}"),
+                );
+            }
+        }
 
         Ok(())
     }
@@ -415,25 +524,297 @@ mod tests {
         )
         .unwrap();
         source.computer_name = "fixture-device".into();
+        source.login = Some(LoginInfo {
+            uin: "10001".into(),
+            zpw_enk: "fixture-enk-key".into(),
+            zpw_sek: "fixture-auth-token".into(),
+            display_name: "Fixture User".into(),
+            send2me_id: String::new(),
+            avatar: String::new(),
+        });
         source.secret_key = Some(vec![7; 32]);
         source.session_key = Some("fixture-session-key".into());
         source.zpw_sek = Some("fixture-auth-token".into());
-        source.save_to_file(path.to_str().unwrap()).unwrap();
+        source.companion_ik = Some(vec![9; 32]);
+        source.companion_priv = Some(vec![11; 32]);
+        source.companion_master_id = Some("fixture-master-id".into());
+
+        let key_store = MasterKeyStore::with_backend(Arc::new(
+            crate::common::keyring_store::InMemoryKeyringBackend::default(),
+        ));
+        source
+            .save_to_file_with_keyring(path.to_str().unwrap(), &key_store)
+            .unwrap();
         let bytes = std::fs::read(&path).unwrap();
         let saved: SavedSession = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(saved.computer_name, "fixture-device");
-        assert_eq!(saved.session_key.as_deref(), Some("fixture-session-key"));
+        let raw_json = std::str::from_utf8(&bytes).unwrap();
+        assert!(!raw_json.contains("fixture-session-key"));
+        assert!(!raw_json.contains("fixture-auth-token"));
+        assert!(!raw_json.contains("fixture-enk-key"));
+        assert!(!raw_json.contains("fixture-master-id"));
+        assert_eq!(saved.session_key, None);
+        assert_eq!(saved.zpw_sek, None);
+        assert_eq!(saved.secret_key_b64, None);
+        assert_eq!(saved.companion_ik, None);
+        assert_eq!(saved.companion_priv, None);
+        assert_eq!(saved.companion_master_id, None);
+        assert!(saved.encrypted_secrets.is_some());
+
         let mut restored = Session::new(
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
             false,
             false,
         )
         .unwrap();
-        restored.load_from_file(path.to_str().unwrap()).unwrap();
+        restored
+            .load_from_file_with_keyring(path.to_str().unwrap(), &key_store)
+            .unwrap();
         assert_eq!(restored.computer_name, source.computer_name);
         assert_eq!(restored.secret_key, source.secret_key);
         assert_eq!(restored.session_key, source.session_key);
+        assert_eq!(restored.zpw_sek, source.zpw_sek);
+        assert_eq!(
+            restored.login.as_ref().map(|l| l.zpw_enk.as_str()),
+            Some("fixture-enk-key")
+        );
+        assert_eq!(
+            restored.login.as_ref().map(|l| l.zpw_sek.as_str()),
+            Some("fixture-auth-token")
+        );
+        assert_eq!(restored.companion_ik, source.companion_ik);
+        assert_eq!(restored.companion_priv, source.companion_priv);
+        assert_eq!(restored.companion_master_id, source.companion_master_id);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn save_to_file_with_keyring_preserves_login_zpw_sek_when_top_level_is_none() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "alolite-login-sek-test-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("session.json");
+        let key_store = MasterKeyStore::with_backend(Arc::new(
+            crate::common::keyring_store::InMemoryKeyringBackend::default(),
+        ));
+
+        let mut source = Session::new(
+            crate::common::data_dir::AppPaths::new(root.clone()),
+            false,
+            false,
+        )
+        .unwrap();
+        source.zpw_sek = None;
+        source.login = Some(LoginInfo {
+            uin: "420042".into(),
+            zpw_enk: "enk-only-in-login".into(),
+            zpw_sek: "sek-only-in-login".into(),
+            display_name: "Fallback User".into(),
+            send2me_id: String::new(),
+            avatar: String::new(),
+        });
+        source.save_to_file_with_keyring(&path, &key_store).unwrap();
+
+        let raw_json = std::fs::read_to_string(&path).unwrap();
+        assert!(!raw_json.contains("sek-only-in-login"));
+        assert!(!raw_json.contains("enk-only-in-login"));
+
+        let mut restored = Session::new(
+            crate::common::data_dir::AppPaths::new(root.clone()),
+            false,
+            false,
+        )
+        .unwrap();
+        restored
+            .load_from_file_with_keyring(&path, &key_store)
+            .unwrap();
+        assert_eq!(restored.zpw_sek.as_deref(), Some("sek-only-in-login"));
+        assert_eq!(
+            restored.login.as_ref().map(|l| l.zpw_sek.as_str()),
+            Some("sek-only-in-login")
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn load_from_file_with_keyring_does_not_mutate_session_when_keyring_unavailable() {
+        struct UnavailableBackend;
+        impl crate::common::keyring_store::MasterKeyBackend for UnavailableBackend {
+            fn get_password(
+                &self,
+                _: &str,
+                _: &str,
+            ) -> Result<Option<Zeroizing<String>>, crate::common::keyring_store::KeyringError>
+            {
+                Err(crate::common::keyring_store::KeyringError::Unavailable(
+                    "offline".into(),
+                ))
+            }
+            fn set_password(
+                &self,
+                _: &str,
+                _: &str,
+                _: &str,
+            ) -> Result<(), crate::common::keyring_store::KeyringError> {
+                Err(crate::common::keyring_store::KeyringError::Unavailable(
+                    "offline".into(),
+                ))
+            }
+            fn delete_password(
+                &self,
+                _: &str,
+                _: &str,
+            ) -> Result<(), crate::common::keyring_store::KeyringError> {
+                Err(crate::common::keyring_store::KeyringError::Unavailable(
+                    "offline".into(),
+                ))
+            }
+        }
+
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "alolite-atomic-load-test-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("session.json");
+        let good_store = MasterKeyStore::with_backend(Arc::new(
+            crate::common::keyring_store::InMemoryKeyringBackend::default(),
+        ));
+
+        let mut source = Session::new(
+            crate::common::data_dir::AppPaths::new(root.clone()),
+            false,
+            false,
+        )
+        .unwrap();
+        source.computer_name = "new-device".into();
+        source.set_zpw_sek("new-sek".into());
+        source
+            .save_to_file_with_keyring(&path, &good_store)
+            .unwrap();
+
+        let mut existing = Session::new(
+            crate::common::data_dir::AppPaths::new(root.clone()),
+            false,
+            false,
+        )
+        .unwrap();
+        existing.computer_name = "original-device".into();
+        existing.set_zpw_sek("original-sek".into());
+
+        let bad_store = MasterKeyStore::with_backend(Arc::new(UnavailableBackend));
+        assert!(existing
+            .load_from_file_with_keyring(&path, &bad_store)
+            .is_err());
+        assert_eq!(existing.computer_name, "original-device");
+        assert_eq!(existing.zpw_sek.as_deref(), Some("original-sek"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn load_from_file_with_keyring_auto_upgrades_legacy_plaintext_session_to_encrypted() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "alolite-legacy-upgrade-test-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("session.json");
+        let legacy = serde_json::json!({
+            "imei": "",
+            "computer_name": "LEGACY-BOX",
+            "secret_key_b64": null,
+            "session_key": "legacy-session-key",
+            "zpw_sek": "legacy-sek-token",
+            "login": {
+                "uin": "777",
+                "zpw_enk": "legacy-enk-token",
+                "zpw_sek": "legacy-sek-token",
+                "display_name": "Legacy User",
+                "send2me_id": "",
+                "avatar": ""
+            },
+            "domains": serde_json::to_value(Domains::default()).unwrap()
+        });
+        std::fs::write(&path, serde_json::to_vec_pretty(&legacy).unwrap()).unwrap();
+
+        let key_store = MasterKeyStore::with_backend(Arc::new(
+            crate::common::keyring_store::InMemoryKeyringBackend::default(),
+        ));
+        let mut s = Session::new(
+            crate::common::data_dir::AppPaths::new(root.clone()),
+            false,
+            false,
+        )
+        .unwrap();
+        s.load_from_file_with_keyring(&path, &key_store).unwrap();
+        assert_eq!(s.zpw_sek.as_deref(), Some("legacy-sek-token"));
+        assert_eq!(
+            s.login.as_ref().map(|l| l.zpw_enk.as_str()),
+            Some("legacy-enk-token")
+        );
+
+        let upgraded_raw = std::fs::read_to_string(&path).unwrap();
+        assert!(!upgraded_raw.contains("legacy-sek-token"));
+        assert!(!upgraded_raw.contains("legacy-enk-token"));
+        assert!(!upgraded_raw.contains("legacy-session-key"));
+        let upgraded: SavedSession = serde_json::from_str(&upgraded_raw).unwrap();
+        assert!(upgraded.encrypted_secrets.is_some());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn saved_session_debug_redacts_all_secret_fields() {
+        let saved = SavedSession {
+            imei: "imei-123".into(),
+            computer_name: "dev-box".into(),
+            secret_key_b64: Some("super-secret-key".into()),
+            session_key: Some("super-session-key".into()),
+            zpw_sek: Some("super-sek".into()),
+            login: Some(LoginInfo {
+                uin: "999".into(),
+                zpw_enk: "super-enk".into(),
+                zpw_sek: "super-login-sek".into(),
+                display_name: "User".into(),
+                send2me_id: String::new(),
+                avatar: String::new(),
+            }),
+            domains: Domains::default(),
+            expired_at: None,
+            companion_ik: Some("super-ik".into()),
+            companion_priv: Some("super-priv".into()),
+            companion_master_id: Some("super-master".into()),
+            companion_link_id: None,
+            known_uids: vec![],
+            encrypted_secrets: None,
+        };
+        let dbg = format!("{saved:?}");
+        for secret in [
+            "super-secret-key",
+            "super-session-key",
+            "super-sek",
+            "super-enk",
+            "super-login-sek",
+            "super-ik",
+            "super-priv",
+            "super-master",
+        ] {
+            assert!(!dbg.contains(secret), "Debug output leaked {secret}: {dbg}");
+        }
+        assert!(dbg.contains("[REDACTED]"));
     }
 
     #[test]

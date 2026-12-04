@@ -1,5 +1,6 @@
 pub mod clock;
 pub mod data_dir;
+pub mod keyring_store;
 pub mod logger;
 
 pub fn hex_lower(bytes: &[u8]) -> String {

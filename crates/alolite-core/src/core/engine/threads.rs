@@ -622,9 +622,8 @@ impl CoreEngine {
                 .as_ref()
                 .map(|l| l.avatar.clone())
                 .filter(|a| !a.is_empty());
-            let mut should_emit_login = false;
             let mut u_ava = None;
-            {
+            let session_snap = {
                 let mut sl = self.session.lock().await;
                 if sl.zpw_sek != start_sek
                     || !self.store.matches_account_epoch(&start_uin, start_epoch)
@@ -633,16 +632,15 @@ impl CoreEngine {
                 }
                 if uid == start_uin || start_uin.is_empty() {
                     u_ava = apply_synced_profile(&mut sl, &uid, &name, synced_avatar.as_deref());
-                    if let Err(err) = sl.save_to_file(self.paths.session_file()) {
-                        crate::logger::log_error(
-                            "threads",
-                            &format!("save_to_file after profile sync: {err}"),
-                        );
-                    }
-                    should_emit_login = true;
+                    Some(sl.clone())
+                } else {
+                    None
                 }
-            }
-            if should_emit_login {
+            };
+            if let Some(snap) = session_snap {
+                let _ = self
+                    .persist_session_snapshot(snap, "save_to_file after profile sync", false)
+                    .await;
                 if let Err(err) = crate::services::account_manager::save_current_account_snapshot(
                     &self.paths,
                     &uid,

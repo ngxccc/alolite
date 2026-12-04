@@ -12,6 +12,7 @@
 - [ADR 0006: Frontend domain stores and selector discipline](adr/0006-frontend-domain-stores-and-selector-discipline.md)
 - [ADR 0007: shadcn/ui Base UI and Zinc design system](adr/0007-shadcn-base-ui-and-zinc-design-system.md)
 - [ADR 0008: Pure-Rust ZRTC audio call engine](adr/0008-pure-rust-zrtc-audio-call-engine.md)
+- [ADR 0011: OS Keyring and session envelope encryption](adr/0011-os-keyring-and-session-envelope-encryption.md)
 
 # Engineering standards
 

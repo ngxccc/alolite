@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use alolite_core::common::keyring_store::{InMemoryKeyringBackend, MasterKeyStore};
 use alolite_core::core::autoreply::{load_autoreply_rules, save_autoreply_rules, AutoReplyRule};
 use alolite_core::core::engine::CoreEngine;
 use alolite_core::core::events::{CoreEvent, CoreEventSink};
@@ -106,7 +107,10 @@ async fn concurrent_engines_isolate_sessions_settings_caches_and_stores_without_
             send2me_id: String::new(),
             avatar: String::new(),
         });
-        session.save_to_file(paths.session_file()).unwrap();
+        let key_store = MasterKeyStore::with_backend(Arc::new(InMemoryKeyringBackend::default()));
+        session
+            .save_to_file_with_keyring(paths.session_file(), &key_store)
+            .unwrap();
 
         let settings = AppSettings {
             multi_profile_name: format!("profile-{uin}"),

@@ -82,7 +82,10 @@ pub async fn login_via_qr(
         crate::logger::LogLevel::Info,
         "Đã nạp khoá phiên zpw_enk và cập nhật endpoints!",
     );
-    if let Err(e) = s.save_to_file(s.paths.session_file()) {
+    let snap = s.clone();
+    let session_path = s.paths.session_file();
+    let save_res = tokio::task::spawn_blocking(move || snap.save_to_file(session_path)).await;
+    if let Err(e) = save_res.unwrap_or_else(|e| Err(anyhow::anyhow!(e))) {
         crate::logger::log_tag(
             "auth",
             crate::logger::LogLevel::Warn,

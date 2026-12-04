@@ -597,6 +597,7 @@ fn saved_session_redacts_secrets_in_debug_when_populated() {
         companion_master_id: Some("secret_master".into()),
         companion_link_id: None,
         known_uids: Vec::new(),
+        encrypted_secrets: None,
     };
     let dbg = format!("{saved:?}");
     for secret in [

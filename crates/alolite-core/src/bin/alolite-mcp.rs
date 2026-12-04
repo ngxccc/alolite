@@ -26,9 +26,16 @@ async fn main() -> Result<()> {
     let (dump, dump_raw) = logger::parse_http_dump_flags(&args);
     let _log_guard = logger::init_cli_logging(&args, &paths)?;
 
-    let mut s = Session::new(paths.clone(), dump, dump_raw)?;
-    s.load_or_init_device_identity(paths.device_file());
-    if let Err(e) = s.load_from_file(paths.session_file()) {
+    let s = Session::new(paths.clone(), dump, dump_raw)?;
+    let init_paths = paths.clone();
+    let (s, load_res) = tokio::task::spawn_blocking(move || {
+        let mut s = s;
+        s.load_or_init_device_identity(init_paths.device_file());
+        let res = s.load_from_file(init_paths.session_file());
+        (s, res)
+    })
+    .await?;
+    if let Err(e) = load_res {
         if paths.session_file().exists() {
             logger::log_tag(
                 "core",
