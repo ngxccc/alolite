@@ -881,9 +881,10 @@ fn encode_notification_avatar_png(bytes: &[u8], dest: &std::path::Path) -> bool 
 }
 
 async fn is_existing_file(path: &std::path::Path) -> bool {
-    tokio::fs::metadata(path)
+    let owned = path.to_path_buf();
+    tokio::task::spawn_blocking(move || owned.is_file())
         .await
-        .is_ok_and(|meta| meta.is_file())
+        .unwrap_or(false)
 }
 
 /// Resolves a local sender/thread avatar PNG path when `show_avatar` is enabled.
