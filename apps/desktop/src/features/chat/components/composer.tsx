@@ -1,9 +1,12 @@
-import { useEffect,
+import {
+  useEffect,
   useRef,
   useState,
   type ClipboardEvent,
   type DragEvent,
-  type KeyboardEvent, useMemo } from "react";
+  type KeyboardEvent,
+  useMemo,
+} from "react";
 import { CornerUpLeft, Image, Info, Paperclip, Send, Smile, ThumbsUp, X } from "lucide-react";
 import {
   fetchOwnedStickerPacks,
