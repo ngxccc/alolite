@@ -1320,6 +1320,7 @@ impl CameraBackend for V4l2FfmpegCamera {
 
 pub struct VideoCallPipeline {
     camera: Box<dyn CameraBackend>,
+    screen: Option<Box<dyn super::screen::ScreenCaptureBackend>>,
     encoder: Box<dyn VideoEncoderBackend>,
     decoder: Box<dyn VideoDecoderBackend>,
     assembler: VideoAssembler,
@@ -1337,6 +1338,7 @@ impl VideoCallPipeline {
     ) -> Self {
         Self {
             camera,
+            screen: None,
             encoder,
             decoder,
             assembler: VideoAssembler::new(group),
@@ -1345,11 +1347,42 @@ impl VideoCallPipeline {
         }
     }
 
+    pub fn set_screen_capture(
+        &mut self,
+        mut screen: Option<Box<dyn super::screen::ScreenCaptureBackend>>,
+    ) {
+        if let Some(prev) = self.screen.as_mut() {
+            prev.close();
+        }
+        if let Some(next) = screen.as_mut() {
+            let _ = next.open();
+        }
+        self.screen = screen;
+    }
+
+    pub fn capture_screen_and_packetize(&mut self, rtp_ts: u32) -> Result<Vec<VideoRtpPacket>> {
+        let Some(screen) = self.screen.as_mut() else {
+            return Ok(Vec::new());
+        };
+        let Some(frame) = screen.read_frame()? else {
+            return Ok(Vec::new());
+        };
+        self.encode_and_packetize_i420(&frame, rtp_ts)
+    }
+
     pub fn capture_and_packetize(&mut self, rtp_ts: u32) -> Result<Vec<VideoRtpPacket>> {
         let Some(frame) = self.camera.read_i420_frame()? else {
             return Ok(Vec::new());
         };
-        let Some(encoded) = self.encoder.encode_i420(&frame)? else {
+        self.encode_and_packetize_i420(&frame, rtp_ts)
+    }
+
+    fn encode_and_packetize_i420(
+        &mut self,
+        frame: &I420Frame,
+        rtp_ts: u32,
+    ) -> Result<Vec<VideoRtpPacket>> {
+        let Some(encoded) = self.encoder.encode_i420(frame)? else {
             return Ok(Vec::new());
         };
         let pt = if encoded.is_keyframe {
