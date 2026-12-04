@@ -241,6 +241,26 @@ All four hidden-conversation endpoints target the `conversation` domain (`zpw_se
 
 ---
 
-## 9. Open Questions [U]
+## 9. Conversation Mute & Unmute (`setmute` / `getmute`) [O, V]
+
+Notification muting targets the `profile` domain (`zpw_service_map_v3.profile`) with standard common query parameters and AES-encrypted JSON `params`.
+
+- **Set / Unset Mute (`11288` `POST /api/social/profile/setmute`)**:
+  - Form body: `params=<URL-encoded AES(JSON)>` with inner payload `{"toid":"<raw_id>","duration":<i64>,"action":1|3,"startTime":<unix_sec>,"muteType":1|2,"imei":"<client_id>"}`.
+  - `toid`: raw peer or group ID with any `g` prefix stripped.
+  - `action`: **`1`** (`SET_MUTE`) to mute, **`3`** (`UNSET_MUTE`) to unmute. Sending `action: 2` is rejected by the server with invalid-parameter errors.
+  - `muteType`: `1` for 1-1 conversations, `2` for groups.
+  - `duration`: mute length in seconds (`-1` for indefinite mute; unmute requests also send `-1`). Standard desktop presets include `3600` (1 hour), `14400` (4 hours), seconds until next `08:00` local time, and `-1` (until manually re-enabled).
+  - `startTime`: current Unix timestamp in seconds.
+- **Fetch Muted Snapshot (`11280` `GET /api/social/profile/getmute`)**:
+  - Query: `?` + common params + `&params=<URL-encoded AES({"imei":"<client_id>"})>`.
+  - Response `data`: `{"chatEntries":[...],"groupChatEntries":[...]}`, where each entry carries `id`, `duration` (`-1` = indefinite), and `startTime`/`systemTime`.
+- **Real-Time Sync (WS `cmd=601` `CTRL_PUSH_CTRL`)**:
+  - Delivered under control key `"mute"` as an array of `{"act":"set"|"unset","data":{"toId":"<raw_id>","duration":<i64>,"systemTime":<unix_sec>,"muteType":1|2}}`.
+  - `muteType == 1` maps to `toId`; `muteType == 2` maps to `g` + `toId`. Expired finite `"set"` events (`now_sec - systemTime > duration`) are ignored.
+
+---
+
+## 10. Open Questions [U]
 
 - Complete per-field schemas for infrequently called `Group` (`57` endpoints) and `File` (`43` endpoints) families remain partially mapped and should be documented on demand as each command is exercised.
