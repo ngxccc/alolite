@@ -678,3 +678,15 @@ fn load_from_file_clears_partial_credentials_when_zpw_sek_missing() {
     assert!(s.secret_key.is_none());
     assert!(s.zpw_sek.is_none());
 }
+
+#[test]
+fn device_identity_redacts_imei_in_debug_when_populated() {
+    let ident = DeviceIdentity {
+        imei: "sensitive-device-imei".into(),
+        computer_name: "host".into(),
+        known_uids: vec!["10001".into()],
+    };
+    let dbg = format!("{ident:?}");
+    assert!(!dbg.contains("sensitive-device-imei"));
+    assert!(dbg.contains("[REDACTED]"));
+}

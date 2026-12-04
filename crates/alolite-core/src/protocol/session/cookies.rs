@@ -1,4 +1,5 @@
 use reqwest::header::HeaderMap;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::Session;
 
@@ -22,12 +23,12 @@ impl Session {
         self.server_zpw_sek
             .lock()
             .ok()
-            .and_then(|mut slot| slot.take())
+            .and_then(|mut slot| slot.take().map(|mut z| std::mem::take(&mut *z)))
     }
 
     pub(crate) fn stash_server_zpw_sek(&self, value: String) {
         if let Ok(mut slot) = self.server_zpw_sek.lock() {
-            *slot = Some(value);
+            *slot = Some(Zeroizing::new(value));
         }
     }
 
@@ -76,8 +77,10 @@ impl Session {
                 self.jar.add_cookie_str(&cookie, &url);
             }
         }
+        self.zpw_sek.zeroize();
         self.zpw_sek = Some(v.clone());
         if let Some(ref mut li) = self.login {
+            li.zpw_sek.zeroize();
             li.zpw_sek = v;
         }
     }

@@ -8,7 +8,7 @@ use crate::protocol::messaging::attachments::FileDoneRegistry;
 use anyhow::Result;
 use reqwest::cookie::Jar;
 use reqwest::Client;
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 pub mod cookies;
 pub mod domains;
@@ -59,7 +59,7 @@ pub struct Session {
     /// Most recent `zpw_sek` the server delivered through `Set-Cookie`, kept out of `Debug`
     /// formatting. Shared across clones so a response handler can hand it to the state owner.
     #[zeroize(skip)]
-    pub(crate) server_zpw_sek: Arc<StdMutex<Option<String>>>,
+    pub(crate) server_zpw_sek: Arc<StdMutex<Option<Zeroizing<String>>>>,
     pub login: Option<LoginInfo>,
     #[zeroize(skip)]
     pub dump: bool,

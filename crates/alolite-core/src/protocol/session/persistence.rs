@@ -41,12 +41,22 @@ impl std::fmt::Debug for LoginInfo {
 }
 
 /// Retained across logouts so Zalo recognizes subsequent logins on the same computer (`re-notes/specs/auth-and-session.md` §2).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DeviceIdentity {
     pub imei: String,
     pub computer_name: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub known_uids: Vec<String>,
+}
+
+impl std::fmt::Debug for DeviceIdentity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceIdentity")
+            .field("imei", &"[REDACTED]")
+            .field("computer_name", &self.computer_name)
+            .field("known_uids", &self.known_uids)
+            .finish()
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]

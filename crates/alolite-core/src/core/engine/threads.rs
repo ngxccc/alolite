@@ -1806,7 +1806,10 @@ mod tests {
         session.login = Some(crate::protocol::session::LoginInfo {
             uin: "100001".into(),
             display_name: "Me".into(),
-            ..Default::default()
+            zpw_enk: String::new(),
+            zpw_sek: String::new(),
+            send2me_id: String::new(),
+            avatar: String::new(),
         });
         let events = Arc::new(std::sync::Mutex::new(Vec::<CoreEvent>::new()));
         let sink: Arc<dyn crate::core::events::CoreEventSink> =
