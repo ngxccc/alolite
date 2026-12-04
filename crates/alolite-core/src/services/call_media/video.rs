@@ -302,7 +302,7 @@ pub fn sps_size(nal: &[u8]) -> Option<(u32, u32)> {
         crop_t = r.read_ue()?;
         crop_b = r.read_ue()?;
     }
-    let cx = if chroma_format_idc == 0 { 1 } else { 2 };
+    let cx: u32 = if chroma_format_idc == 0 { 1 } else { 2 };
     let cy = (if chroma_format_idc == 1 { 2 } else { 1 }) * (2 - frame_mbs_only);
     let width = pic_width_in_mbs
         .saturating_mul(16)
