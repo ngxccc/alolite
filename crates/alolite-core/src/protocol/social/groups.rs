@@ -4,14 +4,13 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use crate::common::strip_vn_diacritics;
 use crate::protocol::messaging::threads::{
     avatar_http_url_count, is_generic_thread_name, should_replace_avatar, SidebarMember, Thread,
 };
 use crate::protocol::registry;
 use crate::protocol::session::Session;
-use crate::protocol::wire::{
-    obj, require_login, strip_group_prefix, strip_vn_diacritics, unwrap_data,
-};
+use crate::protocol::wire::{obj, require_login, strip_group_prefix, unwrap_data};
 
 fn value_str(v: &Value) -> Option<String> {
     if let Some(s) = v.as_str() {

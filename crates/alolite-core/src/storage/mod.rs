@@ -28,7 +28,7 @@ pub use threads::{
     persist_threads, persist_threads_with_poll_state, persist_threads_with_ws_state,
 };
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 2;
+pub const CURRENT_SCHEMA_VERSION: i64 = 3;
 
 const SQLITE_PLAINTEXT_HEADER: &[u8] = b"SQLite format 3\0";
 
@@ -530,6 +530,9 @@ impl MessageStore {
         if user_version < 2 {
             migrate_v2(&conn)?;
         }
+        if user_version < 3 {
+            migrate_v3(&conn)?;
+        }
 
         Ok(Self { conn })
     }
@@ -565,6 +568,91 @@ fn migrate_v2(conn: &Connection) -> Result<()> {
                 value TEXT NOT NULL
             );
             PRAGMA user_version = 2;",
+        )?;
+        Ok(())
+    })();
+    if res.is_ok() {
+        conn.execute_batch("COMMIT")?;
+    } else {
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort rollback must not mask migration error"
+        )]
+        let _ = conn.execute_batch("ROLLBACK");
+    }
+    res
+}
+
+fn migrate_v3(conn: &Connection) -> Result<()> {
+    let mut existing_cols = std::collections::HashSet::new();
+    {
+        let mut stmt = conn.prepare("PRAGMA table_info(messages)")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(1))?;
+        for name in rows {
+            existing_cols.insert(name?);
+        }
+    }
+
+    conn.execute_batch("BEGIN")?;
+    let res = (|| -> Result<()> {
+        for (col, def) in [
+            ("text_folded", "TEXT NOT NULL DEFAULT ''"),
+            ("sender_name_folded", "TEXT NOT NULL DEFAULT ''"),
+        ] {
+            if !existing_cols.contains(col) {
+                conn.execute_batch(&format!("ALTER TABLE messages ADD COLUMN {col} {def};"))?;
+            }
+        }
+
+        // Backfill folded columns for any pre-existing messages before rebuilding the FTS5 index.
+        let mut rows_to_backfill: Vec<(i64, String, String)> = Vec::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT rowid, COALESCE(text, ''), COALESCE(sender_name, '')
+                 FROM messages
+                 WHERE (text_folded = '' AND text <> '')
+                    OR (sender_name_folded = '' AND sender_name <> '')",
+            )?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            for row in rows {
+                rows_to_backfill.push(row?);
+            }
+        }
+        if !rows_to_backfill.is_empty() {
+            let mut upd = conn.prepare(
+                "UPDATE messages SET text_folded = ?1, sender_name_folded = ?2 WHERE rowid = ?3",
+            )?;
+            for (rowid, text, sender_name) in rows_to_backfill {
+                let tf = crate::common::strip_vn_diacritics(&text);
+                let sf = crate::common::strip_vn_diacritics(&sender_name);
+                upd.execute(rusqlite::params![tf, sf, rowid])?;
+            }
+        }
+
+        conn.execute_batch(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+                text_folded,
+                sender_name_folded,
+                content='messages',
+                content_rowid='rowid',
+                tokenize='unicode61'
+            );
+            CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
+                INSERT INTO messages_fts(rowid, text_folded, sender_name_folded)
+                VALUES (new.rowid, new.text_folded, new.sender_name_folded);
+            END;
+            CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
+                INSERT INTO messages_fts(messages_fts, rowid, text_folded, sender_name_folded)
+                VALUES ('delete', old.rowid, old.text_folded, old.sender_name_folded);
+            END;
+            CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE OF text_folded, sender_name_folded ON messages BEGIN
+                INSERT INTO messages_fts(messages_fts, rowid, text_folded, sender_name_folded)
+                VALUES ('delete', old.rowid, old.text_folded, old.sender_name_folded);
+                INSERT INTO messages_fts(rowid, text_folded, sender_name_folded)
+                VALUES (new.rowid, new.text_folded, new.sender_name_folded);
+            END;
+            INSERT INTO messages_fts(messages_fts) VALUES('rebuild');
+            PRAGMA user_version = 3;",
         )?;
         Ok(())
     })();
@@ -1377,7 +1465,10 @@ mod tests {
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(ver, 2, "must not bump SQLite schema to v3");
+        assert_eq!(
+            ver, CURRENT_SCHEMA_VERSION,
+            "schema version should match CURRENT_SCHEMA_VERSION"
+        );
 
         let call_msg = ChatMessage {
             id: "call_9001".into(),

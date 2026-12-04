@@ -203,33 +203,6 @@ pub fn parse_control_data(raw: Option<&Value>) -> Value {
     }
 }
 
-pub fn strip_vn_diacritics(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for raw in s.chars() {
-        for c in raw.to_lowercase() {
-            let mapped = match c {
-                'à' | 'á' | 'ạ' | 'ả' | 'ã' | 'â' | 'ầ' | 'ấ' | 'ậ' | 'ẩ' | 'ẫ' | 'ă' | 'ằ'
-                | 'ắ' | 'ặ' | 'ẳ' | 'ẵ' => 'a',
-                'è' | 'é' | 'ẹ' | 'ẻ' | 'ẽ' | 'ê' | 'ề' | 'ế' | 'ệ' | 'ể' | 'ễ' => {
-                    'e'
-                }
-                'ì' | 'í' | 'ị' | 'ỉ' | 'ĩ' => 'i',
-                'ò' | 'ó' | 'ọ' | 'ỏ' | 'õ' | 'ô' | 'ồ' | 'ố' | 'ộ' | 'ổ' | 'ỗ' | 'ơ' | 'ờ'
-                | 'ớ' | 'ợ' | 'ở' | 'ỡ' => 'o',
-                'ù' | 'ú' | 'ụ' | 'ủ' | 'ũ' | 'ư' | 'ừ' | 'ứ' | 'ự' | 'ử' | 'ữ' => {
-                    'u'
-                }
-                'ỳ' | 'ý' | 'ỵ' | 'ỷ' | 'ỹ' => 'y',
-                'đ' => 'd',
-                '\u{a0}' => ' ',
-                other => other,
-            };
-            out.push(mapped);
-        }
-    }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 static LAST_CLIENT_MESSAGE_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Allocates a strictly monotonic ms `clientId` so same-tick sends never collide (`INV-4`).

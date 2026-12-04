@@ -7,12 +7,13 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::common::strip_vn_diacritics;
 use crate::crypto::{encode_aes, md5_hex};
 use crate::protocol::registry;
 use crate::protocol::session::{urlencode, Session, SessionError};
 use crate::protocol::wire::{
-    error_text, next_client_message_id, obj, require_login, strip_group_prefix,
-    strip_vn_diacritics, SendMessageReceipt, WireData,
+    error_text, next_client_message_id, obj, require_login, strip_group_prefix, SendMessageReceipt,
+    WireData,
 };
 
 pub const DEFAULT_SUGGEST_MAX_WORDS: u32 = 4;

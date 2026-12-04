@@ -15,3 +15,60 @@ pub fn hex_lower(bytes: &[u8]) -> String {
     }
     out
 }
+
+fn is_combining_mark(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0300}'..='\u{036f}'
+            | '\u{1ab0}'..='\u{1aff}'
+            | '\u{1dc0}'..='\u{1dff}'
+            | '\u{fe20}'..='\u{fe2f}'
+    )
+}
+
+pub fn strip_vn_diacritics(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for raw in s.chars() {
+        for c in raw.to_lowercase() {
+            if is_combining_mark(c) {
+                continue;
+            }
+            let mapped = match c {
+                'à' | 'á' | 'ạ' | 'ả' | 'ã' | 'â' | 'ầ' | 'ấ' | 'ậ' | 'ẩ' | 'ẫ' | 'ă' | 'ằ'
+                | 'ắ' | 'ặ' | 'ẳ' | 'ẵ' => 'a',
+                'è' | 'é' | 'ẹ' | 'ẻ' | 'ẽ' | 'ê' | 'ề' | 'ế' | 'ệ' | 'ể' | 'ễ' => {
+                    'e'
+                }
+                'ì' | 'í' | 'ị' | 'ỉ' | 'ĩ' => 'i',
+                'ò' | 'ó' | 'ọ' | 'ỏ' | 'õ' | 'ô' | 'ồ' | 'ố' | 'ộ' | 'ổ' | 'ỗ' | 'ơ' | 'ờ'
+                | 'ớ' | 'ợ' | 'ở' | 'ỡ' => 'o',
+                'ù' | 'ú' | 'ụ' | 'ủ' | 'ũ' | 'ư' | 'ừ' | 'ứ' | 'ự' | 'ử' | 'ữ' => {
+                    'u'
+                }
+                'ỳ' | 'ý' | 'ỵ' | 'ỷ' | 'ỹ' => 'y',
+                'đ' => 'd',
+                '\u{a0}' => ' ',
+                other => other,
+            };
+            out.push(mapped);
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_vn_diacritics;
+
+    #[test]
+    fn folds_nfc_nfd_d_stroke_and_whitespace() {
+        assert_eq!(
+            strip_vn_diacritics("  Đặng\u{a0}Minh   Ngọc  "),
+            "dang minh ngoc"
+        );
+        assert_eq!(
+            strip_vn_diacritics("ho\u{0323}p Đa\u{0306}\u{0323}c bie\u{0302}\u{0323}t"),
+            "hop dac biet"
+        );
+    }
+}
