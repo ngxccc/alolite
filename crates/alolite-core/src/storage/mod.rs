@@ -314,8 +314,8 @@ pub fn collect_history_db_paths(paths: &AppPaths) -> Vec<PathBuf> {
 fn configure_connection_pragmas(conn: &Connection, read_only: bool) -> Result<()> {
     if read_only {
         conn.execute_batch(
-            "PRAGMA query_only = ON;
-             PRAGMA busy_timeout = 5000;
+            "PRAGMA busy_timeout = 5000;
+             PRAGMA query_only = ON;
              PRAGMA foreign_keys = ON;
              PRAGMA mmap_size = 268435456;
              PRAGMA cache_size = -64000;
@@ -323,9 +323,9 @@ fn configure_connection_pragmas(conn: &Connection, read_only: bool) -> Result<()
         )?;
     } else {
         conn.execute_batch(
-            "PRAGMA journal_mode = WAL;
+            "PRAGMA busy_timeout = 5000;
+             PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
-             PRAGMA busy_timeout = 5000;
              PRAGMA foreign_keys = ON;
              PRAGMA mmap_size = 268435456;
              PRAGMA cache_size = -64000;
