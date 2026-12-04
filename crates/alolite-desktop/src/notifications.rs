@@ -11,9 +11,9 @@ use alolite_core::core::desktop_notifications::{
 };
 use alolite_core::protocol::messaging::Thread;
 use alolite_core::{logger, AppSettings, CoreEvent};
-use tauri::{AppHandle, Manager};
 #[cfg(not(target_os = "linux"))]
 use tauri::Emitter;
+use tauri::{AppHandle, Manager};
 #[cfg(not(target_os = "linux"))]
 use tauri_plugin_notification::NotificationExt;
 
