@@ -330,9 +330,9 @@ Contact nicknames target the `alias` domain (`zpw_service_map_v3.alias`, fallbac
 - **Sync `src` values (`12205`)**: `-1` default, `4` real-time update signal, `5` periodic sync, `7` login/initial sync.
 - **Mutation Error Codes (`12201`)**: `237` (alias list full), `221` (rate-limited / too many requests), `239` (strangers not supported — friends only).
 
-### 11.3 Real-Time Sync (WS `cmd=601` `CTRL_PUSH_CTRL`) [O, V]
+### 11.3 Real-Time Sync (WS `cmd=601` `CTRL_PUSH_CTRL` / `cmd=603` `CTRL_PULL_CTRL`) [O, V]
 
-- Delivered under control key `"alias"` or `"profile"` as an array of event objects.
+- Delivered either inside `controls[].content` control items or under control key `"alias"` / `"profile"` as an array of event objects.
 - Any entry with `act_type == "alias"` signals that aliases were added, updated, or removed on another device and triggers a full `12205` (`src = 4`) refresh.
 
 ---

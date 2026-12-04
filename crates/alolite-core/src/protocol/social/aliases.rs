@@ -192,8 +192,28 @@ fn array_has_alias_act(val: Option<&Value>) -> bool {
     })
 }
 
+fn value_has_alias_act(v: &Value) -> bool {
+    let parsed;
+    let obj = match v {
+        Value::String(s) => {
+            parsed = serde_json::from_str::<Value>(s.trim()).unwrap_or(Value::Null);
+            &parsed
+        }
+        other => other,
+    };
+    obj.get("act_type")
+        .and_then(Value::as_str)
+        .is_some_and(|t| t.eq_ignore_ascii_case("alias"))
+        || array_has_alias_act(obj.get("alias"))
+        || array_has_alias_act(obj.get("profile"))
+}
+
 pub fn extract_alias_sync_signal(data_node: &Value) -> bool {
-    array_has_alias_act(data_node.get("alias")) || array_has_alias_act(data_node.get("profile"))
+    array_has_alias_act(data_node.get("alias"))
+        || array_has_alias_act(data_node.get("profile"))
+        || crate::protocol::wire::iter_control_items(data_node)
+            .into_iter()
+            .any(value_has_alias_act)
 }
 
 pub fn apply_contact_aliases_to_threads(
@@ -473,6 +493,25 @@ mod tests {
     fn extracts_alias_sync_signal_from_stringified_array_and_case_insensitive_act_type() {
         assert!(extract_alias_sync_signal(&json!({
             "alias": "[{\"act_type\":\"ALIAS\"}]"
+        })));
+    }
+
+    #[test]
+    fn extracts_alias_sync_signal_from_ws_controls_envelope() {
+        assert!(extract_alias_sync_signal(&json!({
+            "controls": [
+                {"content": {"act_type": "alias", "act": "update", "data": "{}"}}
+            ]
+        })));
+        assert!(extract_alias_sync_signal(&json!({
+            "controls": [
+                {"content": "{\"act_type\":\"alias\",\"act\":\"remove\"}"}
+            ]
+        })));
+        assert!(!extract_alias_sync_signal(&json!({
+            "controls": [
+                {"content": {"act_type": "mute", "act": "set"}}
+            ]
         })));
     }
 
