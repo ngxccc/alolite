@@ -1415,9 +1415,11 @@ mod tests {
     #[test]
     fn notification_tracker_populates_avatar_url_only_when_setting_enabled() {
         let mut tracker = DesktopNotificationTracker::new();
-        let mut settings = AppSettings::default();
-        settings.enable_notifications = true;
-        settings.notification_show_avatar = true;
+        let mut settings = AppSettings {
+            enable_notifications: true,
+            notification_show_avatar: true,
+            ..Default::default()
+        };
         tracker.apply_settings(&settings);
 
         let thread = Thread {
