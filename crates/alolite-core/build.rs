@@ -143,12 +143,18 @@ fn compile_openh264() {
         .std("c++17")
         .file("src/services/call_media/c_openh264.cpp");
 
-    if let Ok(lib) = pkg_config::Config::new().probe("openh264") {
+    if let Ok(lib) = pkg_config::Config::new().cargo_metadata(false).probe("openh264") {
         for inc in &lib.include_paths {
             build.include(inc);
         }
         build.define("HAS_OPENH264", None);
         build.compile("alolite_openh264");
+        for dir in &lib.link_paths {
+            println!("cargo:rustc-link-search=native={}", dir.display());
+        }
+        for name in &lib.libs {
+            println!("cargo:rustc-link-lib={name}");
+        }
     } else {
         println!("cargo:warning=openh264 not found via pkg-config; compiling OpenH264 stubs");
         build.compile("alolite_openh264");
