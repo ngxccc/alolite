@@ -7,7 +7,7 @@ import type {
   Thread,
 } from "@/shared/types/ipc.generated";
 import { matchesVnQuery, normalizeAvatarUrl } from "@/shared/utils/text";
-import { uniqueReferenceIndex } from "@/features/chat/utils/messages";
+import { uniqueReferenceIndex } from "@/shared/domain/messages";
 import {
   bootstrapStores,
   dispatchCoreEvent,

@@ -6,8 +6,9 @@ import { useUIStore } from "./use-ui-store";
 import { useContactsStore } from "./use-contacts-store";
 import { useMediaCacheStore } from "./use-media-cache-store";
 import { useSettingsStore } from "./use-settings-store";
+import { initStoreHostSync } from "./host-sync";
 import type { AppSettings, ChatMessage, Thread } from "@/shared/types/ipc.generated";
-import { isThreadPinned, sortThreads } from "@/features/threads/utils/threads";
+import { isThreadPinned, sortThreads } from "@/shared/domain/threads";
 
 describe("Domain Stores Architecture", () => {
   it("useAuthStore handles login and logout lifecycle", () => {
@@ -621,6 +622,8 @@ describe("useSettingsStore & IpcClient port", () => {
   });
 
   it("syncs active thread to backend on selectThread, setActiveSection, and removeThreadLocal", () => {
+    useChatStore.getState().resetChatSession();
+    useUIStore.getState().setActiveSection("chat");
     const calls: (string | null)[] = [];
     setIpcClient({
       ...getIpcClient(),
@@ -629,6 +632,7 @@ describe("useSettingsStore & IpcClient port", () => {
         return Promise.resolve();
       },
     });
+    const dispose = initStoreHostSync();
     try {
       useChatStore.getState().selectThread("u_notify_1");
       useUIStore.getState().setActiveSection("contacts");
@@ -636,6 +640,7 @@ describe("useSettingsStore & IpcClient port", () => {
       useChatStore.getState().removeThreadLocal("u_notify_1");
       expect(calls).toEqual(["u_notify_1", null, "u_notify_1", null]);
     } finally {
+      dispose();
       resetIpcClient();
     }
   });

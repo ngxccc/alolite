@@ -2,9 +2,11 @@ import { describe, expect, it } from "bun:test";
 import {
   evaluateCrossFeatureImports,
   evaluateDeepLinkActionContract,
+  evaluateFrontendLayerInversions,
   evaluateIpcStrictDispatch,
   evaluateNoCoarseStoreSelector,
   evaluateNoDeadIpcCatch,
+  evaluateStoreImportCycles,
   evaluateWorkspaceManifests,
   extractNonStrictIpcMethods,
 } from "./frontend-hygiene.ts";
@@ -180,5 +182,107 @@ describe("evaluateNoCoarseStoreSelector", () => {
     `;
     const hits = evaluateNoCoarseStoreSelector("apps/desktop/src/features/chat/good.tsx", good);
     expect(hits).toEqual([]);
+  });
+});
+
+describe("evaluateCrossFeatureImports (broadened)", () => {
+  it("catches cross-feature utility, hook, and root imports while allowing same-feature imports", () => {
+    const badUtil = 'import { isPhotoMessage } from "@/features/chat/utils/messages";';
+    const badRoot = 'import { foo } from "@/features/chat";';
+    const sameUtil = 'import { isThreadMuted } from "@/features/threads/utils/mute-presets";';
+    const sharedDomain = 'import { isPhotoMessage } from "@/shared/domain/messages";';
+    const commented = '// import { isPhotoMessage } from "@/features/chat/utils/messages";';
+
+    expect(evaluateCrossFeatureImports("info-drawer.tsx", badUtil, "threads").length).toBe(1);
+    expect(evaluateCrossFeatureImports("info-drawer.tsx", badRoot, "threads").length).toBe(1);
+    expect(evaluateCrossFeatureImports("info-drawer.tsx", sameUtil, "threads").length).toBe(0);
+    expect(evaluateCrossFeatureImports("info-drawer.tsx", sharedDomain, "threads").length).toBe(0);
+    expect(evaluateCrossFeatureImports("info-drawer.tsx", commented, "threads").length).toBe(0);
+  });
+});
+
+describe("evaluateFrontendLayerInversions", () => {
+  it("flags @/features/ imports inside shared/ and stores/ while ignoring comments and @/shared/", () => {
+    const bad = `
+      import { isNearBottom } from "@/features/chat/utils/scroll";
+      import { sortThreads } from "@/features/threads/utils/threads";
+    `;
+    const good = `
+      // import { sortThreads } from "@/features/threads/utils/threads";
+      import { isNearBottom } from "@/shared/domain/scroll";
+      import { sortThreads } from "@/shared/domain/threads";
+    `;
+
+    const hits = evaluateFrontendLayerInversions("apps/desktop/src/stores/use-chat-store.ts", bad);
+    expect(hits.length).toBe(2);
+    expect(hits.every((h) => h.rule === "no-layer-inversion")).toBe(true);
+    expect(
+      evaluateFrontendLayerInversions("apps/desktop/src/shared/ui/chat/list.tsx", good),
+    ).toEqual([]);
+  });
+});
+
+describe("evaluateStoreImportCycles", () => {
+  it("passes on an acyclic store DAG including shared leaf dependencies", () => {
+    const dag = new Map<string, string>([
+      ["apps/desktop/src/stores/use-ui-store.ts", 'import { create } from "zustand";'],
+      ["apps/desktop/src/stores/use-chat-store.ts", 'import { create } from "zustand";'],
+      [
+        "apps/desktop/src/stores/use-settings-store.ts",
+        `
+          import { useChatStore } from "./use-chat-store";
+          import { useUIStore } from "./use-ui-store";
+        `,
+      ],
+      [
+        "apps/desktop/src/stores/use-call-store.ts",
+        `
+          import { useSettingsStore } from "./use-settings-store";
+          import { useUIStore } from "@/stores/use-ui-store";
+        `,
+      ],
+    ]);
+
+    expect(evaluateStoreImportCycles(dag)).toEqual([]);
+  });
+
+  it("detects 3-way circular store imports across relative and @/stores/ specifiers", () => {
+    const cyclic = new Map<string, string>([
+      [
+        "apps/desktop/src/stores/use-ui-store.ts",
+        'import { useChatStore } from "./use-chat-store";',
+      ],
+      [
+        "apps/desktop/src/stores/use-chat-store.ts",
+        'import { useSettingsStore } from "@/stores/use-settings-store";',
+      ],
+      [
+        "apps/desktop/src/stores/use-settings-store.ts",
+        'import { useUIStore } from "./use-ui-store";',
+      ],
+    ]);
+
+    const hits = evaluateStoreImportCycles(cyclic);
+    expect(hits.length).toBe(1);
+    expect(hits[0]?.rule).toBe("no-store-import-cycle");
+    expect(hits[0]?.message).toContain("use-chat-store");
+    expect(hits[0]?.message).toContain("use-settings-store");
+    expect(hits[0]?.message).toContain("use-ui-store");
+  });
+
+  it("detects 2-way cycles and ignores commented-out imports", () => {
+    const twoWay = new Map<string, string>([
+      ["apps/desktop/src/stores/use-a-store.ts", 'import { useBStore } from "./use-b-store";'],
+      ["apps/desktop/src/stores/use-b-store.ts", 'import { useAStore } from "./use-a-store";'],
+    ]);
+    const hits = evaluateStoreImportCycles(twoWay);
+    expect(hits.length).toBe(1);
+    expect(hits[0]?.rule).toBe("no-store-import-cycle");
+
+    const commentedOnly = new Map<string, string>([
+      ["apps/desktop/src/stores/use-a-store.ts", '// import { useBStore } from "./use-b-store";'],
+      ["apps/desktop/src/stores/use-b-store.ts", 'import { useAStore } from "./use-a-store";'],
+    ]);
+    expect(evaluateStoreImportCycles(commentedOnly)).toEqual([]);
   });
 });

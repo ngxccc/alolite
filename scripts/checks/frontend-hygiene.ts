@@ -24,8 +24,8 @@ export function evaluateCrossFeatureImports(
   ownFeature: string,
 ): ArchitectureViolation[] {
   const violations: ArchitectureViolation[] = [];
-  const lines = source.split("\n");
-  const importRe = /from\s+["']@\/features\/([^/"']+)\/components\//;
+  const lines = stripCommentsPreservingLines(source).split("\n");
+  const importRe = /from\s+["']@\/features\/([^/"']+)(?:\/|["'])/;
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i] ?? "";
     const match = importRe.exec(line);
@@ -33,7 +33,7 @@ export function evaluateCrossFeatureImports(
       violations.push({
         rule: "cross-feature-component-import",
         location: `${filePath}:${i + 1}`,
-        message: `feature \`${ownFeature}\` imports \`@/features/${match[1]}/components/\` (\`UI-3\`); move shared UI/helpers to \`apps/desktop/src/shared/\``,
+        message: `feature \`${ownFeature}\` imports \`@/features/${match[1]}\` (\`UI-3\`); move shared UI/domain logic to \`apps/desktop/src/shared/\``,
       });
     }
   }
@@ -620,4 +620,133 @@ export function checkNoCoarseStoreSelector(repoRoot: string): ArchitectureViolat
     }
   }
   return violations;
+}
+
+export function evaluateFrontendLayerInversions(
+  filePath: string,
+  source: string,
+): ArchitectureViolation[] {
+  const violations: ArchitectureViolation[] = [];
+  const lines = stripCommentsPreservingLines(source).split("\n");
+  const featureImportRe = /from\s+["']@\/features\/([^/"']+)(?:\/|["'])/;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? "";
+    const match = featureImportRe.exec(line);
+    if (match && match[1]) {
+      violations.push({
+        rule: "no-layer-inversion",
+        location: `${filePath}:${i + 1}`,
+        message: `lower layer imports \`@/features/${match[1]}\`; promote shared domain/UI logic to \`apps/desktop/src/shared/\``,
+      });
+    }
+  }
+  return violations;
+}
+
+export function checkFrontendLayerInversions(repoRoot: string): ArchitectureViolation[] {
+  const violations: ArchitectureViolation[] = [];
+  const roots = [
+    path.join(repoRoot, "apps/desktop/src/shared"),
+    path.join(repoRoot, "apps/desktop/src/stores"),
+  ];
+  for (const dir of roots) {
+    if (!existsSync(dir)) {
+      continue;
+    }
+    for (const filePath of walkFiles(dir, (p) => p.endsWith(".ts") || p.endsWith(".tsx"))) {
+      const rel = path.relative(repoRoot, filePath);
+      violations.push(...evaluateFrontendLayerInversions(rel, readFileSync(filePath, "utf8")));
+    }
+  }
+  return violations;
+}
+
+function normalizeStoreNodeName(filePathOrName: string): string {
+  const base = path.basename(filePathOrName);
+  return base.replace(/\.tsx?$/, "");
+}
+
+export function evaluateStoreImportCycles(
+  storeFiles: ReadonlyMap<string, string>,
+): ArchitectureViolation[] {
+  const graph = new Map<string, string[]>();
+  const locationByNode = new Map<string, string>();
+  const storeImportRe = /from\s+["'](?:\.\/|@\/stores\/)(use-[a-z0-9-]+)(?:\.tsx?)?["']/g;
+
+  for (const [filePath, source] of storeFiles.entries()) {
+    const node = normalizeStoreNodeName(filePath);
+    locationByNode.set(node, filePath);
+    const stripped = stripCommentsPreservingLines(source);
+    const deps = new Set<string>();
+    for (const match of stripped.matchAll(storeImportRe)) {
+      const target = match[1];
+      if (target) {
+        deps.add(target);
+      }
+    }
+    graph.set(node, Array.from(deps).toSorted());
+  }
+
+  const state = new Map<string, 0 | 1 | 2>();
+  const stack: string[] = [];
+  const reportedCycles = new Set<string>();
+  const violations: ArchitectureViolation[] = [];
+
+  const dfs = (node: string): void => {
+    state.set(node, 1);
+    stack.push(node);
+
+    for (const next of graph.get(node) ?? []) {
+      if (!graph.has(next)) {
+        continue;
+      }
+      const nextState = state.get(next) ?? 0;
+      if (nextState === 1) {
+        const startIdx = stack.indexOf(next);
+        const cycleNodes = stack.slice(startIdx);
+        const minNode = [...cycleNodes].toSorted()[0] ?? cycleNodes[0] ?? next;
+        const rotIdx = cycleNodes.indexOf(minNode);
+        const canonical = [...cycleNodes.slice(rotIdx), ...cycleNodes.slice(0, rotIdx)];
+        const signature = canonical.join("->");
+        if (!reportedCycles.has(signature)) {
+          reportedCycles.add(signature);
+          const chain = [...canonical, canonical[0]].join(" -> ");
+          violations.push({
+            rule: "no-store-import-cycle",
+            location: locationByNode.get(minNode) ?? minNode,
+            message: `circular store import detected: ${chain}`,
+          });
+        }
+      } else if (nextState === 0) {
+        dfs(next);
+      }
+    }
+
+    stack.pop();
+    state.set(node, 2);
+  };
+
+  for (const node of Array.from(graph.keys()).toSorted()) {
+    if ((state.get(node) ?? 0) === 0) {
+      dfs(node);
+    }
+  }
+
+  return violations;
+}
+
+export function checkStoreImportCycles(repoRoot: string): ArchitectureViolation[] {
+  const storesDir = path.join(repoRoot, "apps/desktop/src/stores");
+  if (!existsSync(storesDir)) {
+    return [];
+  }
+  const storeFiles = new Map<string, string>();
+  for (const filePath of walkFiles(
+    storesDir,
+    (p) => /^use-[a-z0-9-]+\.ts$/.test(path.basename(p)) && !/\.(test|spec)\.ts$/i.test(p),
+  )) {
+    const rel = path.relative(repoRoot, filePath);
+    storeFiles.set(rel, readFileSync(filePath, "utf8"));
+  }
+  return evaluateStoreImportCycles(storeFiles);
 }

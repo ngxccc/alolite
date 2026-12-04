@@ -71,7 +71,7 @@ import {
   sortThreads,
   threadMemberCount,
   threadUnreadCount,
-} from "@/features/threads/utils/threads";
+} from "@/shared/domain/threads";
 
 export function ThreadsSidebar() {
   const threads = useChatStore((s) => s.threads);

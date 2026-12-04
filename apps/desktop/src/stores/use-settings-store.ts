@@ -38,10 +38,12 @@ export const useSettingsStore = create<SettingsStoreState>()(
     settings: null,
     autoreplyRules: [],
 
-    setSettings: (settings) =>
+    setSettings: (settings) => {
       set((state) => {
         state.settings = settings;
-      }),
+      });
+      useChatStore.getState().setSettingsSnapshot(settings);
+    },
 
     updateSettings: async (patch) => {
       const prev = get().settings;
@@ -50,16 +52,19 @@ export const useSettingsStore = create<SettingsStoreState>()(
       set((state) => {
         state.settings = next;
       });
+      useChatStore.getState().setSettingsSnapshot(next);
       try {
         const saved = await getIpcClient().saveSettings(next);
         set((state) => {
           state.settings = saved;
         });
+        useChatStore.getState().setSettingsSnapshot(saved);
         return true;
       } catch (err) {
         set((state) => {
           state.settings = prev;
         });
+        useChatStore.getState().setSettingsSnapshot(prev);
         useUIStore.getState().showToast(formatIpcError(err), "error");
         return false;
       }
@@ -77,12 +82,14 @@ export const useSettingsStore = create<SettingsStoreState>()(
           state.settings.pinned_threads = pinned_threads;
         }
       });
+      useChatStore.getState().setSettingsSnapshot(get().settings);
       try {
         await getIpcClient().pinThread(threadId, isGroup, !isPinned);
       } catch (err) {
         set((state) => {
           state.settings = prev;
         });
+        useChatStore.getState().setSettingsSnapshot(prev);
         useUIStore.getState().showToast(formatIpcError(err), "error");
       }
     },
@@ -96,12 +103,14 @@ export const useSettingsStore = create<SettingsStoreState>()(
           state.settings.hidden_threads = hidden_threads;
         }
       });
+      useChatStore.getState().setSettingsSnapshot(get().settings);
       try {
         await getIpcClient().hideThread(threadId, isGroup, false);
       } catch (err) {
         set((state) => {
           state.settings = prev;
         });
+        useChatStore.getState().setSettingsSnapshot(prev);
         useUIStore.getState().showToast(formatIpcError(err), "error");
       }
     },
@@ -144,26 +153,30 @@ export const useSettingsStore = create<SettingsStoreState>()(
           state.settings.hidden_threads = hidden_threads;
         }
       });
+      useChatStore.getState().setSettingsSnapshot(get().settings);
       try {
         await getIpcClient().hideThread(threadId, isGroup, true);
       } catch (err) {
         set((state) => {
           state.settings = prev;
         });
+        useChatStore.getState().setSettingsSnapshot(prev);
         useUIStore.getState().showToast(formatIpcError(err), "error");
       }
     },
 
-    syncMuteSnapshot: (mutedThreads) =>
+    syncMuteSnapshot: (mutedThreads) => {
       set((state) => {
         if (!state.settings) return;
         state.settings.muted_threads = {
           ...state.settings.muted_threads,
           ...mutedThreads,
         };
-      }),
+      });
+      useChatStore.getState().setSettingsSnapshot(get().settings);
+    },
 
-    applyMuteEvents: (events) =>
+    applyMuteEvents: (events) => {
       set((state) => {
         if (!state.settings) return;
         for (const ev of events) {
@@ -175,7 +188,9 @@ export const useSettingsStore = create<SettingsStoreState>()(
             delete state.settings.muted_threads[ev.thread_id];
           }
         }
-      }),
+      });
+      useChatStore.getState().setSettingsSnapshot(get().settings);
+    },
 
     loadAutoreplyRules: async () => {
       const client = getIpcClient();

@@ -1,4 +1,4 @@
-import { sortThreads } from "@/features/threads/utils/threads";
+import { sortThreads } from "@/shared/domain/threads";
 import { getIpcClient } from "@/shared/api/ipc";
 import { VI_AUTH_ERRORS, VI_CORE_ERRORS, VI_PHONE_SYNC_STAGES } from "@/shared/i18n/vi";
 import type {

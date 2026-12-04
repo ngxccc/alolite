@@ -29,7 +29,7 @@ import {
 } from "lucide-react";
 import { cn } from "cn";
 import { EMOJI_CATEGORIES } from "@/features/chat/constants/emojis";
-import { stickerThumbnailUrl } from "@/features/chat/utils/messages";
+import { stickerThumbnailUrl } from "@/shared/domain/messages";
 import {
   fetchGifCategories,
   fetchGifsByCategory,

@@ -16,7 +16,7 @@ import {
   isPhotoMessage,
   isVideoMessage,
   parseCallCard,
-} from "@/features/chat/utils/messages";
+} from "@/shared/domain/messages";
 import {
   CallCardMedia,
   FileMessageMedia,

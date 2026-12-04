@@ -1,11 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
-import { uniqueReferenceIndex } from "@/features/chat/utils/messages";
-import {
-  computeScrollAction,
-  countAppendedMessages,
-  isNearBottom,
-} from "@/features/chat/utils/scroll";
+import { uniqueReferenceIndex } from "@/shared/domain/messages";
+import { computeScrollAction, countAppendedMessages, isNearBottom } from "@/shared/domain/scroll";
 import { useChatStore, useUIStore } from "@/stores";
 
 interface UseChatScrollOptions {

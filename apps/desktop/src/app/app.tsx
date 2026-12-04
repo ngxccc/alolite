@@ -27,6 +27,7 @@ import {
   bootstrapStores,
   dispatchCoreEvent,
   handleDeepLinkAction,
+  initStoreHostSync,
   useAuthStore,
   useSettingsStore,
   useUIStore,
@@ -144,6 +145,8 @@ export function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [setSettingsOpen]);
+
+  useEffect(() => initStoreHostSync(), []);
 
   useEffect(() => attachContextMenuGuard(window, import.meta.env.DEV), []);
 

@@ -1,13 +1,12 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import { getIpcClient } from "@/shared/api/ipc";
 import {
   advanceUnreadSeenFromMessages,
   mergeThreadInto,
   reconcileSentMessage,
   sortThreads,
   threadUnreadCount,
-} from "@/features/threads/utils/threads";
+} from "@/shared/domain/threads";
 import { normalizeTsMs } from "@/shared/utils/text";
 import type {
   AppSettings,
@@ -16,7 +15,6 @@ import type {
   PinnedPackMeta,
   Thread,
 } from "@/shared/types/ipc.generated";
-import { useSettingsStore } from "./use-settings-store";
 
 type MuteEventItem = Extract<
   CoreEventDto,
@@ -25,6 +23,7 @@ type MuteEventItem = Extract<
 
 export interface ChatStoreState {
   threads: Thread[];
+  settingsSnapshot: AppSettings | null;
   threadsById: Record<string, Thread>;
   selectedThreadId: string | null;
   threadFilter: "all" | "direct" | "groups";
@@ -76,6 +75,7 @@ export interface ChatStoreState {
   recallMessageLocal: (threadId: string, msgId: string | null | undefined, ts: number) => void;
   clearAllMessagesLocal: () => void;
   applyMuteEvents: (events: MuteEventItem[]) => void;
+  setSettingsSnapshot: (settings: AppSettings | null) => void;
   applySettingsSync: (settings: AppSettings) => void;
   resetChatSession: () => void;
 
@@ -107,6 +107,7 @@ export function selectTotalUnreadCount(state: ChatStoreState): number {
 export const useChatStore = create<ChatStoreState>()(
   immer((set) => ({
     threads: [],
+    settingsSnapshot: null,
     threadsById: {},
     selectedThreadId: null,
     threadFilter: "all",
@@ -132,11 +133,7 @@ export const useChatStore = create<ChatStoreState>()(
         syncThreadsIndex(state);
       }),
 
-    selectThread: (threadId) => {
-      const targetBefore = threadId ? useChatStore.getState().threadsById[threadId] : undefined;
-      const notifyRead =
-        targetBefore != null &&
-        (targetBefore.unread.unread_ids.length > 0 || targetBefore.unread.marked_unread);
+    selectThread: (threadId) =>
       set((state) => {
         state.selectedThreadId = threadId;
         state.replyingTo = null;
@@ -148,12 +145,7 @@ export const useChatStore = create<ChatStoreState>()(
             syncThreadsIndex(state);
           }
         }
-      });
-      void getIpcClient().setActiveThread(threadId);
-      if (threadId && notifyRead) {
-        void getIpcClient().markThreadReadLocal(threadId);
-      }
-    },
+      }),
 
     setThreadFilter: (filter) =>
       set((state) => {
@@ -234,7 +226,7 @@ export const useChatStore = create<ChatStoreState>()(
     mergeThreadsUpdate: (updates) =>
       set((state) => {
         if (updates.length === 0) return;
-        const currentSettings = useSettingsStore.getState().settings;
+        const currentSettings = state.settingsSnapshot;
         const pinnedSet = currentSettings ? new Set(currentSettings.pinned_threads) : null;
         const byId = new Map(state.threads.map((t) => [t.id, t]));
         for (const incoming of updates) {
@@ -309,8 +301,6 @@ export const useChatStore = create<ChatStoreState>()(
 
     removeThreadLocal: (threadId, aliases = []) => {
       const targets = new Set([threadId, ...aliases]);
-      const prevSelected = useChatStore.getState().selectedThreadId;
-      const clearedSelected = prevSelected !== null && targets.has(prevSelected);
       set((state) => {
         state.threads = state.threads.filter((t) => !targets.has(t.id));
         syncThreadsIndex(state);
@@ -321,9 +311,6 @@ export const useChatStore = create<ChatStoreState>()(
           state.forwardMsg = null;
         }
       });
-      if (clearedSelected) {
-        void getIpcClient().setActiveThread(null);
-      }
     },
 
     deleteMessageLocal: (threadId, msgId, ts) =>
@@ -412,8 +399,14 @@ export const useChatStore = create<ChatStoreState>()(
         syncThreadsIndex(state);
       }),
 
+    setSettingsSnapshot: (settings) =>
+      set((state) => {
+        state.settingsSnapshot = settings;
+      }),
+
     applySettingsSync: (settings) =>
       set((state) => {
+        state.settingsSnapshot = settings;
         const pinnedSet = new Set(settings.pinned_threads);
         const hiddenSet = new Set(settings.hidden_threads);
         const nowUnix = Math.floor(Date.now() / 1000);

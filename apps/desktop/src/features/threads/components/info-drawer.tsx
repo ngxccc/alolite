@@ -49,8 +49,8 @@ import {
   useUIStore,
   type ImageViewerState,
 } from "@/stores";
-import { isFileMessage, isPhotoMessage, isVideoMessage } from "@/features/chat/utils/messages";
-import { isThreadMuted, isThreadPinned, threadMemberCount } from "@/features/threads/utils/threads";
+import { isFileMessage, isPhotoMessage, isVideoMessage } from "@/shared/domain/messages";
+import { isThreadMuted, isThreadPinned, threadMemberCount } from "@/shared/domain/threads";
 
 function SectionHeader({
   label,

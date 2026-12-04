@@ -5,9 +5,11 @@ import {
   checkBunWorkspaceHygiene,
   checkCrossFeatureComponentImports,
   checkDeepLinkActionContract,
+  checkFrontendLayerInversions,
   checkIpcStrictDispatchContract,
   checkNoCoarseStoreSelector,
   checkNoDeadIpcCatch,
+  checkStoreImportCycles,
 } from "./checks/frontend-hygiene.ts";
 import { checkLoggingHygiene } from "./checks/logging-hygiene.ts";
 import { checkReNotesCleanRoom } from "./checks/re-notes.ts";
@@ -43,6 +45,8 @@ export function runAllArchitectureChecks(repoRoot: string): ArchitectureViolatio
     ...checkDropCallErrorSwallowing(repoRoot),
     ...checkEventSinkNoDirectWindowQueries(repoRoot),
     ...checkCrossFeatureComponentImports(repoRoot),
+    ...checkFrontendLayerInversions(repoRoot),
+    ...checkStoreImportCycles(repoRoot),
     ...checkBunWorkspaceHygiene(repoRoot),
     ...checkIpcStrictDispatchContract(repoRoot),
     ...checkNoCoarseStoreSelector(repoRoot),
@@ -66,5 +70,5 @@ if (import.meta.main) {
     }
     process.exit(1);
   }
-  console.log("✓ Architecture guardrails passed (18 rules verified).");
+  console.log("✓ Architecture guardrails passed (20 rules verified).");
 }

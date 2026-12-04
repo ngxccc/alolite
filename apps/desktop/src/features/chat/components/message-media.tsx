@@ -25,7 +25,7 @@ import {
   isGifUrl,
   shouldHideMediaCaption,
   stickerThumbnailUrl,
-} from "@/features/chat/utils/messages";
+} from "@/shared/domain/messages";
 
 export function StickerMessageMedia({ msg }: { msg: ChatMessage }) {
   const sid = msg.sticker_id ?? 0;

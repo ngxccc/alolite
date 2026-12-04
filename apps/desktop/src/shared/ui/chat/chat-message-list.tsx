@@ -1,6 +1,6 @@
 import { ArrowDown } from "lucide-react";
 import { Button } from "@/shared/ui/button";
-import { isNearBottom } from "@/features/chat/utils/scroll";
+import { isNearBottom } from "@/shared/domain/scroll";
 import { cn } from "cn";
 import { forwardRef, useCallback, useEffect, useRef, useState } from "react";
 
