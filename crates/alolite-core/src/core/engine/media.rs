@@ -12,7 +12,7 @@ use crate::protocol::messaging::stickers::{
     fetch_owned_sticker_packs, fetch_sticker_pack_items, fetch_sticker_store_packs,
     search_stickers_by_keyword,
 };
-use crate::protocol::session::SessionStatus;
+use crate::protocol::session::{SessionError, SessionStatus};
 use crate::storage::jxl_to_jpg_url;
 
 impl CoreEngine {
@@ -338,10 +338,18 @@ impl CoreEngine {
             return;
         }
         match res {
-            Ok(categories) => self.emit(CoreEvent::GifCategoriesLoaded {
-                categories,
-                error: None,
-            }),
+            Ok(categories) => {
+                if let Ok(mut map) = self.gif_category_names.lock() {
+                    map.clear();
+                    for c in &categories {
+                        map.insert(c.id, c.name.clone());
+                    }
+                }
+                self.emit(CoreEvent::GifCategoriesLoaded {
+                    categories,
+                    error: None,
+                });
+            }
             Err(e) => {
                 crate::logger::log_error("core::fetch_gif_categories", &e.to_string());
                 let expired = SessionStatus::from_error(&e) == SessionStatus::Expired;
@@ -368,6 +376,7 @@ impl CoreEngine {
             });
             return;
         }
+        let settings = self.settings();
         let effective_limit = if limit == 0 { DEFAULT_GIF_LIMIT } else { limit };
         let s = self.session.lock().await.clone();
         let start_epoch = self.store.current_epoch();
@@ -375,6 +384,56 @@ impl CoreEngine {
         if self.store.current_epoch() != start_epoch {
             return;
         }
+        let res = match res {
+            Ok(items) => Ok(items),
+            Err(e)
+                if SessionStatus::from_error(&e) != SessionStatus::Expired
+                    && e.downcast_ref::<SessionError>()
+                        .is_some_and(|se| se.code == 212) =>
+            {
+                let cate_name = self
+                    .gif_category_names
+                    .lock()
+                    .ok()
+                    .and_then(|map| map.get(&cate_id).cloned());
+                if let Some(name) = cate_name.filter(|n| !n.trim().is_empty()) {
+                    let fallback = search_gifs(&s, &name, offset, effective_limit).await;
+                    let ext_items =
+                        if offset == 0 && !settings.gif_external_api_key.trim().is_empty() {
+                            search_external_gifs(
+                                &s.http,
+                                &settings.gif_external_api_key,
+                                &name,
+                                effective_limit,
+                            )
+                            .await
+                            .unwrap_or_default()
+                        } else {
+                            Vec::new()
+                        };
+                    if self.store.current_epoch() != start_epoch {
+                        return;
+                    }
+                    match fallback {
+                        Ok(mut items) => {
+                            items.extend(ext_items);
+                            Ok(items)
+                        }
+                        Err(fallback_err) if !ext_items.is_empty() => {
+                            crate::logger::log_error(
+                                "core::fetch_gifs_by_category_fallback",
+                                &fallback_err.to_string(),
+                            );
+                            Ok(ext_items)
+                        }
+                        Err(fallback_err) => Err(fallback_err),
+                    }
+                } else {
+                    Err(e)
+                }
+            }
+            Err(e) => Err(e),
+        };
         match res {
             Ok(items) => {
                 let has_more = items.len() >= effective_limit as usize;

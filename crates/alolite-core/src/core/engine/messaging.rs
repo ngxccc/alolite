@@ -7,7 +7,9 @@ use super::CoreEngine;
 use crate::clock::unix_now;
 use crate::core::events::CoreEvent;
 use crate::protocol::messaging::attachments::send_attachment;
-use crate::protocol::messaging::gifs::send_gif_with_client_id;
+use crate::protocol::messaging::gifs::{
+    send_gif_bytes_chunked_with_meta, send_gif_with_client_id, MAX_EXTERNAL_GIF_BYTES,
+};
 use crate::protocol::messaging::links::{
     extract_first_url, parse_link_metadata, send_link_message_with_mentions,
 };
@@ -483,6 +485,87 @@ impl CoreEngine {
         self.emit(CoreEvent::StatusUpdate(format!(
             "⏳ Đang tải lên và gửi '{fname}'…"
         )));
+        let is_gif_file = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("gif"));
+        if is_gif_file && caption.trim().is_empty() {
+            let read_path = path.clone();
+            let bytes_res = tokio::task::spawn_blocking(move || std::fs::read(&read_path))
+                .await
+                .map_err(|e| anyhow::anyhow!(e))
+                .and_then(|r| r.map_err(anyhow::Error::from));
+            let gif_bytes = match bytes_res {
+                Ok(b) if b.is_empty() => {
+                    self.emit(CoreEvent::SendFailed {
+                        thread_id: to_id,
+                        text: caption,
+                        error: format!("Lỗi gửi '{fname}': Tệp GIF rỗng (0 byte)"),
+                    });
+                    return;
+                }
+                Ok(b) if b.len() > MAX_EXTERNAL_GIF_BYTES => {
+                    self.emit(CoreEvent::SendFailed {
+                        thread_id: to_id,
+                        text: caption,
+                        error: format!("Lỗi gửi '{fname}': Tệp GIF vượt quá giới hạn 15 MB"),
+                    });
+                    return;
+                }
+                Ok(b) => b,
+                Err(e) => {
+                    let err_s = e.to_string();
+                    crate::logger::log_error("core::send_local_gif", &err_s);
+                    self.emit(CoreEvent::SendFailed {
+                        thread_id: to_id,
+                        text: caption,
+                        error: format!("Lỗi đọc '{fname}': {err_s}"),
+                    });
+                    return;
+                }
+            };
+            let s = self.session.lock().await.clone();
+            let client_id = next_client_message_id();
+            let res = send_gif_bytes_chunked_with_meta(
+                &s,
+                &to_id,
+                &gif_bytes,
+                &fname,
+                (0, 0),
+                is_group,
+                client_id,
+            )
+            .await;
+            if self.store.current_epoch() != start_epoch {
+                return;
+            }
+            match res {
+                Ok(uploaded) => {
+                    self.emit(CoreEvent::GifSent {
+                        client_message_id: client_id.to_string(),
+                        thread_id: to_id,
+                        msg_id: uploaded.receipt.msg_id,
+                        gif: GifItem {
+                            id: format!("local_{client_id}"),
+                            url: uploaded.thumb_url.clone(),
+                            thumb_url: uploaded.thumb_url,
+                            width: uploaded.width,
+                            height: uploaded.height,
+                        },
+                    });
+                }
+                Err(e) => {
+                    let err_s = e.to_string();
+                    crate::logger::log_error("core::send_local_gif", &err_s);
+                    self.emit(CoreEvent::SendFailed {
+                        thread_id: to_id,
+                        text: caption,
+                        error: format!("Lỗi gửi GIF '{fname}': {err_s}"),
+                    });
+                }
+            }
+            return;
+        }
         let s = self.session.lock().await.clone();
         let res = send_attachment(&s, &to_id, is_group, &path, &caption).await;
         if self.store.current_epoch() != start_epoch {

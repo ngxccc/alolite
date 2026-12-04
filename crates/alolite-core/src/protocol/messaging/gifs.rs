@@ -19,7 +19,7 @@ const GIF_SEND_TYPE_ONLINE: u8 = 0;
 const GIF_SEND_TYPE_CHUNKED: u8 = 1;
 const GIF_DEFAULT_SOURCE: i32 = -1;
 const GIF_CHUNK_SIZE: usize = 512_000;
-const MAX_EXTERNAL_GIF_BYTES: usize = 15 * 1024 * 1024;
+pub const MAX_EXTERNAL_GIF_BYTES: usize = 15 * 1024 * 1024;
 const TENOR_V2_BASE: &str = "https://tenor.googleapis.com/v2";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -657,6 +657,13 @@ async fn upload_gif_thumb(
         .ok_or_else(|| anyhow::anyhow!("Thumbnail upload response missing URL"))
 }
 
+pub struct UploadedGifReceipt {
+    pub receipt: SendMessageReceipt,
+    pub thumb_url: String,
+    pub width: u32,
+    pub height: u32,
+}
+
 pub async fn send_gif_bytes_chunked(
     s: &Session,
     to_id: &str,
@@ -666,6 +673,28 @@ pub async fn send_gif_bytes_chunked(
     is_group: bool,
     client_id: u64,
 ) -> Result<SendMessageReceipt> {
+    send_gif_bytes_chunked_with_meta(
+        s,
+        to_id,
+        gif_bytes,
+        file_name,
+        fallback_dims,
+        is_group,
+        client_id,
+    )
+    .await
+    .map(|uploaded| uploaded.receipt)
+}
+
+pub async fn send_gif_bytes_chunked_with_meta(
+    s: &Session,
+    to_id: &str,
+    gif_bytes: &[u8],
+    file_name: &str,
+    fallback_dims: (u32, u32),
+    is_group: bool,
+    client_id: u64,
+) -> Result<UploadedGifReceipt> {
     require_login(s)?;
     if gif_bytes.is_empty() {
         bail!("GIF payload is empty");
@@ -716,7 +745,12 @@ pub async fn send_gif_bytes_chunked(
         }
         final_resp = dec;
     }
-    Ok(SendMessageReceipt::from_wire(&final_resp))
+    Ok(UploadedGifReceipt {
+        receipt: SendMessageReceipt::from_wire(&final_resp),
+        thumb_url,
+        width,
+        height,
+    })
 }
 
 async fn download_external_gif_bytes(http: &reqwest::Client, url: &str) -> Result<Vec<u8>> {

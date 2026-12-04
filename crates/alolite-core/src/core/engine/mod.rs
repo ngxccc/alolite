@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
@@ -254,6 +255,8 @@ pub struct CoreEngine {
     pub(super) autoreply_rules: Arc<StdMutex<AutoReplyRuleSet>>,
     // Serializes disk writes to autoreply_rules.json across concurrent mutations.
     pub(super) autoreply_io_lock: Mutex<()>,
+    // Short-critical-section cache of GIF category id -> name for search fallback when server returns 212.
+    pub(super) gif_category_names: StdMutex<HashMap<u64, String>>,
     pub(super) settings: SettingsOwner,
 }
 
@@ -368,6 +371,7 @@ impl CoreEngineBuilder {
             sync_state: Arc::new(SyncState::default()),
             autoreply_rules: Arc::new(StdMutex::new(autoreply_rules)),
             autoreply_io_lock: Mutex::new(()),
+            gif_category_names: StdMutex::new(HashMap::new()),
             settings: SettingsOwner::new(settings, settings_path, self.persist_settings),
         })
     }
