@@ -4,14 +4,16 @@
 
 Each workflow under `.github/workflows/` owns one responsibility. A check runs in one workflow and nowhere else. Other workflows reuse it via `workflow_call` or consume its artifact.
 
-| File            | Owns                                                                                                                                                    |
-| :-------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `ci.yml`        | Rust core and MCP format, clippy, and unit or integration tests; Desktop UI checks and build; Linux and Windows (`windows-check`) Tauri release checks. |
-| `build.yml`     | Linux `.deb`, `.rpm`, `.AppImage`, `.tar.gz` and Windows NSIS installer package builds in `packaging/`.                                                 |
-| `docker-ci.yml` | GHCR CI container image build in `packaging/docker/**` for `desktop-check` and `build`.                                                                 |
-| `security.yml`  | Trivy filesystem scan, CodeQL, and `cargo-deny` dependency policy checks for advisories, licenses, bans, and sources.                                   |
-| `release.yml`   | Tag detection (`v*`), binary and package verification, and GitHub Release publishing.                                                                   |
-| `labels.yml`    | PR `area:*` labels from `.github/labeler.yml`, `type:*` labels from Conventional Commit titles, and `breaking-change` on `!:`.                          |
+| File                  | Owns                                                                                                                                                    |
+| :-------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ci.yml`              | Rust core and MCP format, clippy, and unit or integration tests; Desktop UI checks and build; Linux and Windows (`windows-check`) Tauri release checks. |
+| `build.yml`           | Linux `.deb`, `.rpm`, `.AppImage`, `.tar.gz` and Windows NSIS installer package builds in `packaging/`.                                                 |
+| `docker-ci.yml`       | GHCR CI container image build in `packaging/docker/**` for `desktop-check` and `build`.                                                                 |
+| `security.yml`        | Trivy filesystem scan, CodeQL, and `cargo-deny` dependency policy checks for advisories, licenses, bans, and sources.                                   |
+| `release.yml`         | Tag detection (`v*`), binary and package verification, and GitHub Release publishing.                                                                   |
+| `labels.yml`          | PR `area:*` labels from `.github/labeler.yml`, `type:*` labels from Conventional Commit titles, and `breaking-change` on `!:`.                          |
+| `assign.yml`          | Self-service `/assign` and `/unassign` issue comments (plus maintainer `@user` targeting) and 14-day stale-claim unassign.                              |
+| `triage-commands.yml` | Maintainer-only issue slash commands (`/needs-split`, `/priority`, `/wontfix`, `/duplicate`).                                                           |
 
 - Do not duplicate quality commands across workflows. `release.yml` and `build.yml` reuse `ci.yml` or focus on packaging and publishing.
 - Keep `name:` short and stable. Renaming a workflow or job renames its status check and breaks branch protection.
