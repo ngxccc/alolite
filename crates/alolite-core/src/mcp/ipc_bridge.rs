@@ -2,17 +2,24 @@ use std::collections::HashSet;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::oneshot;
-use tokio::task::JoinHandle;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::{oneshot, Semaphore};
+use tokio::task::{JoinHandle, JoinSet};
 
 use crate::common::data_dir::AppPaths;
 use crate::core::CoreEngine;
 use crate::logger::{self, LogLevel};
 use crate::mcp::serve_mcp_io;
+
+const MAX_LOCAL_IPC_CLIENTS: usize = 64;
+const MAX_IPC_LINE_BYTES: usize = 16 * 1024 * 1024;
+const ATTACH_RETRY_TOTAL: Duration = Duration::from_secs(3);
+const ATTACH_RETRY_INTERVAL: Duration = Duration::from_millis(25);
+#[cfg(windows)]
+const PIPE_BUSY_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn in_process_locks() -> &'static Mutex<HashSet<PathBuf>> {
     static LOCKS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
@@ -24,13 +31,43 @@ fn canonical_or_owned(path: &Path) -> PathBuf {
 }
 
 fn ensure_private_dir(dir: &Path) -> Result<()> {
-    std::fs::create_dir_all(dir)
-        .with_context(|| format!("failed to create IPC data directory {}", dir.display()))?;
+    if let Ok(meta) = std::fs::symlink_metadata(dir) {
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            anyhow::bail!(
+                "refusing to use non-directory or symlink IPC directory {}",
+                dir.display()
+            );
+        }
+    } else {
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder
+            .create(dir)
+            .with_context(|| format!("failed to create IPC data directory {}", dir.display()))?;
+    }
+
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let meta = std::fs::symlink_metadata(dir)
+            .with_context(|| format!("failed to stat IPC directory {}", dir.display()))?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            anyhow::bail!(
+                "refusing to use symlink or non-directory IPC path {}",
+                dir.display()
+            );
+        }
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
             .with_context(|| format!("failed to enforce 0700 permissions on {}", dir.display()))?;
+        let refreshed = std::fs::symlink_metadata(dir)?;
+        if refreshed.uid() != meta.uid() {
+            anyhow::bail!("IPC directory ownership changed for {}", dir.display());
+        }
     }
     Ok(())
 }
@@ -54,7 +91,7 @@ impl IpcEndpoint {
             use sha2::{Digest, Sha256};
             let canonical = canonical_or_owned(paths.data_dir());
             let hash =
-                crate::common::hex_lower(&Sha256::digest(canonical.to_string_lossy().as_bytes()));
+                crate::common::hex_lower(&Sha256::digest(canonical.as_os_str().as_encoded_bytes()));
             let short = hash.get(..24).unwrap_or("000000000000000000000000");
             Self::WindowsNamedPipe(format!(r"\\.\pipe\alolite-core-{short}"))
         }
@@ -64,7 +101,7 @@ impl IpcEndpoint {
 /// Exclusive single-owner lock per `data_dir` across both processes and in-process threads.
 pub struct CoreOwnerLock {
     lock_key: PathBuf,
-    _file: std::fs::File,
+    file: Option<std::fs::File>,
 }
 
 impl CoreOwnerLock {
@@ -73,6 +110,14 @@ impl CoreOwnerLock {
     pub fn try_acquire(paths: &AppPaths) -> Result<Option<Self>> {
         ensure_private_dir(paths.data_dir())?;
         let lock_path = paths.core_owner_lock_file();
+        if let Ok(meta) = std::fs::symlink_metadata(&lock_path) {
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                anyhow::bail!(
+                    "refusing to open symlink or non-file owner lock {}",
+                    lock_path.display()
+                );
+            }
+        }
         let lock_key = canonical_or_owned(paths.data_dir()).join("core-owner.lock");
 
         {
@@ -105,10 +150,40 @@ impl CoreOwnerLock {
 
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            if let Err(err) =
-                std::fs::set_permissions(&lock_path, std::fs::Permissions::from_mode(0o600))
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            let path_meta = match std::fs::symlink_metadata(&lock_path) {
+                Ok(m) => m,
+                Err(err) => {
+                    drop(file);
+                    Self::release_in_process_key(&lock_key);
+                    return Err(err).with_context(|| {
+                        format!("failed to stat owner lock {}", lock_path.display())
+                    });
+                }
+            };
+            let fd_meta = match file.metadata() {
+                Ok(m) => m,
+                Err(err) => {
+                    drop(file);
+                    Self::release_in_process_key(&lock_key);
+                    return Err(err).with_context(|| {
+                        format!("failed to inspect owner lock fd {}", lock_path.display())
+                    });
+                }
+            };
+            if path_meta.file_type().is_symlink()
+                || !fd_meta.is_file()
+                || path_meta.ino() != fd_meta.ino()
             {
+                drop(file);
+                Self::release_in_process_key(&lock_key);
+                anyhow::bail!(
+                    "owner lock path changed or is a symlink: {}",
+                    lock_path.display()
+                );
+            }
+            if let Err(err) = file.set_permissions(std::fs::Permissions::from_mode(0o600)) {
+                drop(file);
                 Self::release_in_process_key(&lock_key);
                 return Err(err).with_context(|| {
                     format!(
@@ -132,13 +207,18 @@ impl CoreOwnerLock {
                         &format!("failed to write owner lock metadata: {err}"),
                     );
                 }
-                Ok(Some(Self { lock_key, _file: f }))
+                Ok(Some(Self {
+                    lock_key,
+                    file: Some(f),
+                }))
             }
             Err(std::fs::TryLockError::WouldBlock) => {
+                drop(file);
                 Self::release_in_process_key(&lock_key);
                 Ok(None)
             }
             Err(std::fs::TryLockError::Error(err)) => {
+                drop(file);
                 Self::release_in_process_key(&lock_key);
                 Err(err).with_context(|| {
                     format!("failed to acquire owner lock on {}", lock_path.display())
@@ -157,6 +237,9 @@ impl CoreOwnerLock {
 
 impl Drop for CoreOwnerLock {
     fn drop(&mut self) {
+        // Close the OS file lock handle BEFORE releasing the in-process key so concurrent threads
+        // never observe the key released while flock/LockFileEx is still active.
+        drop(self.file.take());
         Self::release_in_process_key(&self.lock_key);
     }
 }
@@ -164,6 +247,7 @@ impl Drop for CoreOwnerLock {
 /// OS-local JSON-RPC IPC server bound exclusively by the elected `CoreEngine` owner.
 pub struct LocalIpcServer {
     endpoint: IpcEndpoint,
+    engine: Arc<CoreEngine>,
     _owner_lock: CoreOwnerLock,
     shutdown_tx: Option<oneshot::Sender<()>>,
     accept_task: Option<JoinHandle<()>>,
@@ -173,6 +257,11 @@ impl LocalIpcServer {
     #[must_use]
     pub fn endpoint(&self) -> &IpcEndpoint {
         &self.endpoint
+    }
+
+    #[must_use]
+    pub fn engine(&self) -> &Arc<CoreEngine> {
+        &self.engine
     }
 
     /// Tries to elect this process as the `data_dir` owner and bind the local IPC endpoint.
@@ -203,18 +292,31 @@ impl LocalIpcServer {
         }
 
         // Holding `CoreOwnerLock` guarantees any pre-existing socket file is stale.
-        match std::fs::remove_file(sock_path) {
-            Ok(()) => {}
+        match std::fs::symlink_metadata(sock_path) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                anyhow::bail!(
+                    "refusing to remove symlink at IPC socket {}",
+                    sock_path.display()
+                );
+            }
+            Ok(_) => {
+                std::fs::remove_file(sock_path).with_context(|| {
+                    format!("failed to remove stale IPC socket {}", sock_path.display())
+                })?;
+            }
             Err(err) if err.kind() == ErrorKind::NotFound => {}
             Err(err) => {
-                return Err(err).with_context(|| {
-                    format!("failed to remove stale IPC socket {}", sock_path.display())
-                });
+                return Err(err)
+                    .with_context(|| format!("failed to stat IPC socket {}", sock_path.display()));
             }
         }
 
         let listener = UnixListener::bind(sock_path)
             .with_context(|| format!("failed to bind Unix IPC socket {}", sock_path.display()))?;
+        let sock_meta = std::fs::symlink_metadata(sock_path)?;
+        if sock_meta.file_type().is_symlink() {
+            anyhow::bail!("IPC socket path became a symlink: {}", sock_path.display());
+        }
         std::fs::set_permissions(sock_path, std::fs::Permissions::from_mode(0o600)).with_context(
             || {
                 format!(
@@ -224,16 +326,30 @@ impl LocalIpcServer {
             },
         )?;
 
+        let engine_for_accept = Arc::clone(&engine);
+        let client_slots = Arc::new(Semaphore::new(MAX_LOCAL_IPC_CLIENTS));
         let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
         let accept_task = tokio::spawn(async move {
+            let mut client_tasks = JoinSet::new();
             loop {
                 tokio::select! {
                     _ = &mut shutdown_rx => break,
+                    Some(_res) = client_tasks.join_next(), if !client_tasks.is_empty() => {}
                     accepted = listener.accept() => {
                         match accepted {
                             Ok((stream, _addr)) => {
-                                let eng = Arc::clone(&engine);
-                                tokio::spawn(async move {
+                                let Ok(permit) = Arc::clone(&client_slots).try_acquire_owned() else {
+                                    logger::log_tag(
+                                        "ipc",
+                                        LogLevel::Warn,
+                                        "Unix IPC client limit reached; dropping connection",
+                                    );
+                                    drop(stream);
+                                    continue;
+                                };
+                                let eng = Arc::clone(&engine_for_accept);
+                                client_tasks.spawn(async move {
+                                    let _permit = permit;
                                     let (reader, writer) = tokio::io::split(stream);
                                     if let Err(err) = serve_mcp_io(eng, reader, writer).await {
                                         logger::log_tag(
@@ -256,10 +372,13 @@ impl LocalIpcServer {
                     }
                 }
             }
+            client_tasks.abort_all();
+            while client_tasks.join_next().await.is_some() {}
         });
 
         Ok(Self {
             endpoint,
+            engine,
             _owner_lock: owner_lock,
             shutdown_tx: Some(shutdown_tx),
             accept_task: Some(accept_task),
@@ -280,22 +399,51 @@ impl LocalIpcServer {
 
         let first_server = ServerOptions::new()
             .first_pipe_instance(true)
+            .reject_remote_clients(true)
             .create(pipe_name)
             .with_context(|| format!("failed to bind Windows named pipe {pipe_name}"))?;
 
         let pipe_name_owned = pipe_name.clone();
+        let engine_for_accept = Arc::clone(&engine);
+        let client_slots = Arc::new(Semaphore::new(MAX_LOCAL_IPC_CLIENTS));
         let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
         let accept_task = tokio::spawn(async move {
+            let mut client_tasks = JoinSet::new();
             let mut current = first_server;
             loop {
                 tokio::select! {
                     _ = &mut shutdown_rx => break,
+                    Some(_res) = client_tasks.join_next(), if !client_tasks.is_empty() => {}
                     res = current.connect() => {
                         match res {
                             Ok(()) => {
-                                let connected = current;
-                                let eng = Arc::clone(&engine);
-                                tokio::spawn(async move {
+                                let next = match ServerOptions::new()
+                                    .reject_remote_clients(true)
+                                    .create(&pipe_name_owned)
+                                {
+                                    Ok(next) => next,
+                                    Err(err) => {
+                                        logger::log_tag(
+                                            "ipc",
+                                            LogLevel::Warn,
+                                            &format!("failed to create next named pipe instance: {err}"),
+                                        );
+                                        break;
+                                    }
+                                };
+                                let connected = std::mem::replace(&mut current, next);
+                                let Ok(permit) = Arc::clone(&client_slots).try_acquire_owned() else {
+                                    logger::log_tag(
+                                        "ipc",
+                                        LogLevel::Warn,
+                                        "Windows named pipe client limit reached; dropping connection",
+                                    );
+                                    drop(connected);
+                                    continue;
+                                };
+                                let eng = Arc::clone(&engine_for_accept);
+                                client_tasks.spawn(async move {
+                                    let _permit = permit;
                                     let (reader, writer) = tokio::io::split(connected);
                                     if let Err(err) = serve_mcp_io(eng, reader, writer).await {
                                         logger::log_tag(
@@ -305,17 +453,6 @@ impl LocalIpcServer {
                                         );
                                     }
                                 });
-                                match ServerOptions::new().create(&pipe_name_owned) {
-                                    Ok(next) => current = next,
-                                    Err(err) => {
-                                        logger::log_tag(
-                                            "ipc",
-                                            LogLevel::Warn,
-                                            &format!("failed to create next named pipe instance: {err}"),
-                                        );
-                                        break;
-                                    }
-                                }
                             }
                             Err(err) => {
                                 logger::log_tag(
@@ -329,10 +466,13 @@ impl LocalIpcServer {
                     }
                 }
             }
+            client_tasks.abort_all();
+            while client_tasks.join_next().await.is_some() {}
         });
 
         Ok(Self {
             endpoint,
+            engine,
             _owner_lock: owner_lock,
             shutdown_tx: Some(shutdown_tx),
             accept_task: Some(accept_task),
@@ -348,12 +488,11 @@ impl LocalIpcServer {
             let _ = tx.send(());
         }
         if let Some(task) = self.accept_task.take() {
-            task.abort();
             #[allow(
                 clippy::let_underscore_must_use,
-                reason = "aborting accept loop on explicit shutdown"
+                reason = "awaiting accept loop shutdown"
             )]
-            let _ = task.await;
+            let _ = tokio::time::timeout(Duration::from_secs(2), task).await;
         }
         self.cleanup_socket();
     }
@@ -427,10 +566,16 @@ impl LocalIpcClient {
                 anyhow::bail!("unexpected IPC endpoint variant on Windows");
             };
             const ERROR_PIPE_BUSY: i32 = 231;
+            let deadline = Instant::now() + PIPE_BUSY_TIMEOUT;
             let client = loop {
                 match ClientOptions::new().open(&pipe_name) {
                     Ok(c) => break c,
                     Err(err) if err.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
+                        if Instant::now() >= deadline {
+                            anyhow::bail!(
+                                "timed out waiting for busy Windows named pipe {pipe_name}"
+                            );
+                        }
                         tokio::time::sleep(Duration::from_millis(15)).await;
                     }
                     Err(err) => {
@@ -455,7 +600,7 @@ impl LocalIpcClient {
         self.writer.flush().await?;
 
         let mut resp = String::new();
-        let n = self.reader.read_line(&mut resp).await?;
+        let n = read_bounded_line(&mut self.reader, &mut resp, MAX_IPC_LINE_BYTES).await?;
         if n == 0 {
             anyhow::bail!("local IPC server closed connection before responding");
         }
@@ -464,38 +609,128 @@ impl LocalIpcClient {
         Ok(parsed)
     }
 
-    /// Forwards newline-delimited JSON-RPC traffic between stdio and the local IPC owner.
-    pub async fn forward_io<R, W>(mut self, mut stdin: R, mut stdout: W) -> Result<()>
+    /// Forwards newline-delimited JSON-RPC traffic concurrently between stdio and the local IPC owner.
+    pub async fn forward_io<R, W>(self, stdin: R, mut stdout: W) -> Result<()>
     where
         R: tokio::io::AsyncRead + Unpin,
         W: tokio::io::AsyncWrite + Unpin,
     {
-        let mut in_reader = BufReader::new(&mut stdin);
-        let mut in_line = String::new();
-        let mut out_line = String::new();
+        let Self {
+            mut reader,
+            mut writer,
+        } = self;
 
-        loop {
-            in_line.clear();
-            let n = in_reader.read_line(&mut in_line).await?;
-            if n == 0 {
-                break;
+        let in_to_ipc = async {
+            let mut in_reader = BufReader::new(stdin);
+            let mut in_line = String::new();
+            loop {
+                in_line.clear();
+                let n = read_bounded_line(&mut in_reader, &mut in_line, MAX_IPC_LINE_BYTES).await?;
+                if n == 0 {
+                    writer.shutdown().await?;
+                    return Ok::<(), anyhow::Error>(());
+                }
+                if in_line.trim().is_empty() {
+                    continue;
+                }
+                writer.write_all(in_line.as_bytes()).await?;
+                writer.flush().await?;
             }
-            if in_line.trim().is_empty() {
-                continue;
-            }
-            self.writer.write_all(in_line.as_bytes()).await?;
-            self.writer.flush().await?;
+        };
 
-            out_line.clear();
-            let m = self.reader.read_line(&mut out_line).await?;
-            if m == 0 {
-                break;
+        let ipc_to_out = async {
+            let mut out_line = String::new();
+            loop {
+                out_line.clear();
+                let m = read_bounded_line(&mut reader, &mut out_line, MAX_IPC_LINE_BYTES).await?;
+                if m == 0 {
+                    stdout.flush().await?;
+                    return Ok::<(), anyhow::Error>(());
+                }
+                stdout.write_all(out_line.as_bytes()).await?;
+                stdout.flush().await?;
             }
-            stdout.write_all(out_line.as_bytes()).await?;
-            stdout.flush().await?;
-        }
+        };
+
+        tokio::try_join!(in_to_ipc, ipc_to_out)?;
         Ok(())
     }
+
+    /// Forwards newline-delimited JSON-RPC traffic concurrently between process stdio and IPC.
+    pub async fn forward_stdio(self) -> Result<()> {
+        let Self {
+            mut reader,
+            mut writer,
+        } = self;
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(32);
+
+        let stdin_reader = tokio::task::spawn_blocking(move || -> Result<()> {
+            let mut stdin = std::io::stdin().lock();
+            let mut line = String::new();
+            loop {
+                line.clear();
+                let n = std::io::BufRead::read_line(&mut stdin, &mut line)?;
+                if n == 0 {
+                    break;
+                }
+                if line.len() > MAX_IPC_LINE_BYTES {
+                    anyhow::bail!(
+                        "stdin line exceeded maximum length of {MAX_IPC_LINE_BYTES} bytes"
+                    );
+                }
+                if line.trim().is_empty() {
+                    continue;
+                }
+                if tx.blocking_send(line.clone()).is_err() {
+                    break;
+                }
+            }
+            Ok(())
+        });
+
+        let in_to_ipc = async {
+            while let Some(line) = rx.recv().await {
+                writer.write_all(line.as_bytes()).await?;
+                writer.flush().await?;
+            }
+            writer.shutdown().await?;
+            Ok::<(), anyhow::Error>(())
+        };
+
+        let ipc_to_out = async {
+            let mut out_line = String::new();
+            loop {
+                out_line.clear();
+                let m = read_bounded_line(&mut reader, &mut out_line, MAX_IPC_LINE_BYTES).await?;
+                if m == 0 {
+                    break;
+                }
+                let chunk = out_line.clone();
+                tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+                    let mut stdout = std::io::stdout().lock();
+                    stdout.write_all(chunk.as_bytes())?;
+                    stdout.flush()
+                })
+                .await??;
+            }
+            Ok::<(), anyhow::Error>(())
+        };
+
+        let (_, (), ()) = tokio::try_join!(async { stdin_reader.await? }, in_to_ipc, ipc_to_out)?;
+        Ok(())
+    }
+}
+
+async fn read_bounded_line<R>(reader: &mut R, buf: &mut String, max_bytes: usize) -> Result<usize>
+where
+    R: AsyncBufReadExt + Unpin,
+{
+    let mut limited = reader.take(max_bytes as u64 + 1);
+    let n = limited.read_line(buf).await?;
+    if n > max_bytes {
+        anyhow::bail!("IPC line exceeded maximum length of {max_bytes} bytes");
+    }
+    Ok(n)
 }
 
 pub enum OwnerOrClient {
@@ -509,23 +744,50 @@ pub async fn elect_owner_or_attach<F>(paths: &AppPaths, build_engine: F) -> Resu
 where
     F: FnOnce() -> Result<Arc<CoreEngine>>,
 {
-    if let Some(lock) = CoreOwnerLock::try_acquire(paths)? {
-        let engine = build_engine()?;
-        let endpoint = IpcEndpoint::for_paths(paths);
-        let server = LocalIpcServer::bind_with_lock(endpoint, lock, engine)?;
-        return Ok(OwnerOrClient::Owner(server));
-    }
+    let mut build_opt = Some(build_engine);
+    let deadline = Instant::now() + ATTACH_RETRY_TOTAL;
 
-    let mut last_err = None;
-    for _ in 0..20 {
+    loop {
+        if let Some(lock) = CoreOwnerLock::try_acquire(paths)? {
+            let builder = build_opt
+                .take()
+                .context("build_engine already consumed during owner election")?;
+            let engine = builder()?;
+            let endpoint = IpcEndpoint::for_paths(paths);
+            let server = LocalIpcServer::bind_with_lock(endpoint, lock, engine)?;
+            return Ok(OwnerOrClient::Owner(server));
+        }
+
         match LocalIpcClient::connect(paths).await {
             Ok(client) => return Ok(OwnerOrClient::Client(client)),
             Err(err) => {
-                last_err = Some(err);
-                tokio::time::sleep(Duration::from_millis(25)).await;
+                if Instant::now() >= deadline {
+                    return Err(err);
+                }
+                tokio::time::sleep(ATTACH_RETRY_INTERVAL).await;
             }
         }
     }
+}
 
-    Err(last_err.unwrap_or_else(|| anyhow::anyhow!("failed to attach to local CoreEngine IPC")))
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonical_or_owned_falls_back_cleanly_for_missing_paths() {
+        let p = PathBuf::from("/nonexistent/alolite/ipc/test-path");
+        assert_eq!(canonical_or_owned(&p), p);
+    }
+
+    #[tokio::test]
+    async fn read_bounded_line_rejects_oversized_lines() {
+        let payload = "x".repeat(64);
+        let mut reader = BufReader::new(payload.as_bytes());
+        let mut out = String::new();
+        let err = read_bounded_line(&mut reader, &mut out, 32)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("exceeded maximum length"));
+    }
 }

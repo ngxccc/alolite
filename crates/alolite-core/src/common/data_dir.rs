@@ -113,9 +113,8 @@ impl AppPaths {
             use sha2::{Digest, Sha256};
             let canonical =
                 std::fs::canonicalize(&self.data_dir).unwrap_or_else(|_err| self.data_dir.clone());
-            let hash = crate::common::hex_lower(&Sha256::digest(
-                canonical.as_os_str().as_encoded_bytes(),
-            ));
+            let hash =
+                crate::common::hex_lower(&Sha256::digest(canonical.as_os_str().as_encoded_bytes()));
             let short = hash.get(..16).unwrap_or("0000000000000000");
             let runtime_base = std::env::var_os("XDG_RUNTIME_DIR")
                 .map(PathBuf::from)
