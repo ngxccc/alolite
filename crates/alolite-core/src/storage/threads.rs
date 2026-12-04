@@ -198,7 +198,9 @@ impl MessageStore {
         if non_empty.is_empty() {
             return Ok(());
         }
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         for id in non_empty {
             tx.execute("DELETE FROM messages WHERE thread_id = ?1", params![id])?;
             tx.execute("DELETE FROM threads WHERE thread_id = ?1", params![id])?;
@@ -822,8 +824,9 @@ fn persist_threads_with_sync_state<T: Serialize>(
     state_key: &str,
     sync_state: Option<&T>,
 ) -> Result<usize> {
-    // One transaction for the whole snapshot: in autocommit every row was its own fsync.
-    store.conn.execute_batch("BEGIN")?;
+    // One immediate transaction for the whole snapshot: avoids autocommit fsyncs and
+    // DEFERRED read-to-write upgrade SQLITE_BUSY errors.
+    store.conn.execute_batch("BEGIN IMMEDIATE")?;
     let res = (if threads.is_empty() {
         Ok(0)
     } else {

@@ -205,7 +205,7 @@ pub fn commit_conv_archives_to_store(
         }
     }
 
-    store.conn.execute_batch("BEGIN")?;
+    store.conn.execute_batch("BEGIN IMMEDIATE")?;
     let tx_res = (|| -> Result<usize> {
         let mut imported = 0usize;
         for conv in conv_archives {
@@ -362,7 +362,9 @@ pub fn persist_resolved_thread_names_in_store(
     store: &mut MessageStore,
     threads: &[Thread],
 ) -> Result<()> {
-    let tx = store.conn.transaction()?;
+    let tx = store
+        .conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     for t in threads {
         if !t.id.is_empty() && !is_generic_thread_name(&t.name) {
             let last_ts = t.messages.last().map(|m| m.ts).unwrap_or(0);

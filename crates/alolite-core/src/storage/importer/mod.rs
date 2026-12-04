@@ -27,7 +27,7 @@ fn copy_store_into_dst(
     report: &mut ImportReport,
 ) -> Result<()> {
     let src_threads = src_store.all_threads().unwrap_or_default();
-    dst.conn.execute_batch("BEGIN")?;
+    dst.conn.execute_batch("BEGIN IMMEDIATE")?;
     let step = (|| -> Result<(usize, usize)> {
         let mut t_cnt = 0;
         let mut m_cnt = 0;
@@ -463,7 +463,7 @@ fn import_message_table(
         last_ts,
     })?;
 
-    dst.conn.execute_batch("BEGIN")?;
+    dst.conn.execute_batch("BEGIN IMMEDIATE")?;
     let mut added = 0;
     for m in &msgs {
         if dst.upsert_message(m)? {

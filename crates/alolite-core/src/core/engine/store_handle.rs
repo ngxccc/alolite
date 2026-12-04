@@ -72,6 +72,9 @@ impl From<anyhow::Error> for StoreError {
 pub struct StoreHandle {
     inner: Arc<StdMutex<StoreLocation>>,
     key_store: MasterKeyStore,
+    // Serializes in-process SQLite writes inside `spawn_blocking` so concurrent sync/alias/WS
+    // persists never race on SQLite write locks.
+    write_lock: Arc<StdMutex<()>>,
 }
 
 impl StoreHandle {
@@ -101,6 +104,7 @@ impl StoreHandle {
                 deleted_aliases: Vec::new(),
             })),
             key_store,
+            write_lock: Arc::new(StdMutex::new(())),
         }
     }
 
@@ -488,6 +492,13 @@ impl StoreHandle {
         let uin_owned = uin.to_string();
         let handle = self.clone();
         tokio::task::spawn_blocking(move || {
+            if !handle.matches_account_epoch(&uin_owned, expected_epoch) {
+                return Err(StoreError::StaleEpoch);
+            }
+            let _write_guard = handle
+                .write_lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if !handle.matches_account_epoch(&uin_owned, expected_epoch) {
                 return Err(StoreError::StaleEpoch);
             }
@@ -1145,5 +1156,46 @@ mod tests {
         assert!(matches!(res, Err(StoreError::StaleEpoch))); // (INV-3)
         assert!(!store.matches_account_epoch("uin_b", epoch_a));
         assert!(store.matches_account_epoch("uin_a", epoch_a));
+    }
+
+    #[tokio::test]
+    async fn concurrent_persist_alias_and_refresh_succeed_without_database_locked() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path());
+        let key_store = MasterKeyStore::with_backend(Arc::new(
+            crate::common::keyring_store::InMemoryKeyringBackend::default(),
+        ));
+        let store = StoreHandle::with_key_store(paths, None, "uin_1", key_store);
+        let epoch = store.current_epoch();
+        let thread = Thread {
+            id: "1001".into(),
+            name: "Anh Minh".into(),
+            messages: vec![ChatMessage {
+                id: "m1".into(),
+                sender: "Anh Minh".into(),
+                sender_id: Some("1001".into()),
+                text: "hello".into(),
+                ts: 1_700_000_000_000,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let mut tasks = Vec::new();
+        for _ in 0..8 {
+            let s1 = store.clone();
+            let t1 = thread.clone();
+            tasks.push(tokio::spawn(async move {
+                s1.persist_alias_updates_for("uin_1", epoch, vec![t1]).await
+            }));
+            let s2 = store.clone();
+            let t2 = thread.clone();
+            tasks.push(tokio::spawn(async move {
+                s2.persist_refresh_for("uin_1", epoch, vec![t2], None).await
+            }));
+        }
+        for task in tasks {
+            task.await.unwrap().unwrap();
+        }
     }
 }
