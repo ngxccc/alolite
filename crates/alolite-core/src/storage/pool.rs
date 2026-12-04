@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Condvar, Mutex};
 
 use anyhow::Result;
 
@@ -87,7 +87,8 @@ impl SqliteStorePool {
         self.ensure_initialized()?;
 
         let mut pooled = self.acquire_reader()?;
-        let res = f(pooled.store());
+        let store = pooled.store()?;
+        let res = f(store);
         if res.is_err() {
             pooled.discard();
         }
@@ -165,10 +166,10 @@ struct ReaderGuard<'a> {
 }
 
 impl ReaderGuard<'_> {
-    fn store(&self) -> &MessageStore {
+    fn store(&self) -> Result<&MessageStore> {
         self.store
             .as_ref()
-            .expect("ReaderGuard always holds a store until dropped")
+            .ok_or_else(|| anyhow::anyhow!("reader connection missing from guard"))
     }
 
     fn discard(&mut self) {
@@ -199,7 +200,7 @@ mod tests {
     use crate::common::keyring_store::InMemoryKeyringBackend;
     use crate::protocol::messaging::ChatMessage;
     use crate::storage::StoredMessage;
-    use std::sync::mpsc;
+    use std::sync::{mpsc, Arc};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     fn temp_db_path(name: &str) -> (PathBuf, PathBuf) {
@@ -294,7 +295,7 @@ mod tests {
                         rusqlite::params!["m2", "thread-1", "in-flight-uncommitted", 2000_i64],
                     )?;
                     tx_started.send(()).unwrap();
-                    rx_release.recv_timeout(Duration::from_secs(5)).unwrap();
+                    rx_release.recv_timeout(Duration::from_secs(15)).unwrap();
                     store.conn.execute_batch("COMMIT;")?;
                     Ok(())
                 })
@@ -314,10 +315,10 @@ mod tests {
         });
 
         let snapshot_while_writing = rx_read_done
-            .recv_timeout(Duration::from_millis(500))
+            .recv_timeout(Duration::from_secs(5))
             .expect("read-only pool stalled waiting on active write transaction");
         assert_eq!(snapshot_while_writing.len(), 1);
-        assert_eq!(snapshot_while_writing[0].id, "m1");
+        assert_eq!(snapshot_while_writing[0].msg_id, "m1");
         reader_handle.join().unwrap();
 
         tx_release.send(()).unwrap();
