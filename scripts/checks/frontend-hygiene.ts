@@ -109,12 +109,62 @@ export function extractNonStrictIpcMethods(ipcSource: string): Set<string> {
   const endIdx = body.indexOf("\n};");
   const objectBody = endIdx === -1 ? body : body.slice(0, endIdx);
 
-  const propRe = /^[ \t]*([a-zA-Z0-9_]+)\s*:/gm;
   const matches: Array<{ name: string; index: number }> = [];
-  for (const m of objectBody.matchAll(propRe)) {
-    if (m[1] && m.index !== undefined) {
-      matches.push({ name: m[1], index: m.index });
+  let braceDepth = 0;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let quote: string | null = null;
+  let expectingProp = true;
+
+  for (let i = 0; i < objectBody.length; i += 1) {
+    const ch = objectBody[i];
+    if (quote) {
+      if (ch === "\\") {
+        i += 1;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
     }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "/" && objectBody[i + 1] === "/") {
+      const nl = objectBody.indexOf("\n", i);
+      if (nl === -1) break;
+      i = nl;
+      continue;
+    }
+    if (ch === "/" && objectBody[i + 1] === "*") {
+      const close = objectBody.indexOf("*/", i + 2);
+      if (close === -1) break;
+      i = close + 1;
+      continue;
+    }
+
+    if (braceDepth === 0 && parenDepth === 0 && bracketDepth === 0) {
+      if (ch === ",") {
+        expectingProp = true;
+        continue;
+      }
+      if (expectingProp && /[a-zA-Z_$]/.test(ch ?? "")) {
+        const propMatch = /^([a-zA-Z0-9_$]+)\s*:/.exec(objectBody.slice(i));
+        if (propMatch?.[1]) {
+          matches.push({ name: propMatch[1], index: i });
+          expectingProp = false;
+          i += propMatch[0].length - 1;
+          continue;
+        }
+      }
+    }
+
+    if (ch === "{") braceDepth += 1;
+    else if (ch === "}") braceDepth = Math.max(0, braceDepth - 1);
+    else if (ch === "(") parenDepth += 1;
+    else if (ch === ")") parenDepth = Math.max(0, parenDepth - 1);
+    else if (ch === "[") bracketDepth += 1;
+    else if (ch === "]") bracketDepth = Math.max(0, bracketDepth - 1);
   }
 
   for (let i = 0; i < matches.length; i += 1) {

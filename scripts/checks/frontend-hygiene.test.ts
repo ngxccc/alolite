@@ -119,3 +119,28 @@ describe("frontend hygiene guardrails", () => {
     expect(hits.some((h) => h.message.includes("extra_variant"))).toBe(true);
   });
 });
+
+describe("extractNonStrictIpcMethods (multiline params)", () => {
+  it("ignores indented multiline parameter types and extracts only top-level non-strict methods", () => {
+    const sample = `
+export const ipc = {
+  sendQuote: (
+    threadId: string,
+    isGroup: boolean,
+    caption: string,
+  ) => dispatch({ type: "SendQuote", payload: { threadId, isGroup, caption } }),
+  deleteThread: (
+    threadId: string,
+    isGroup: boolean,
+  ) => dispatchStrict({ type: "DeleteThread", payload: { threadId, isGroup } }),
+  sendTyping: (threadId: string) => dispatchToast({ type: "SendTyping", payload: { threadId } }),
+};
+`;
+    const methods = extractNonStrictIpcMethods(sample);
+    expect(methods.has("sendQuote")).toBe(true);
+    expect(methods.has("sendTyping")).toBe(true);
+    expect(methods.has("deleteThread")).toBe(false);
+    expect(methods.has("isGroup")).toBe(false);
+    expect(methods.has("caption")).toBe(false);
+  });
+});
