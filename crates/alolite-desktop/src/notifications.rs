@@ -342,7 +342,7 @@ fn play_linux_notification_sound(app: &AppHandle) {
     static LAST_PLAYED_MS: AtomicU64 = AtomicU64::new(0);
     static CHIME_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
 
-    let now_ms = u64::try_from(alolite_core::clock::now_ms()).unwrap_or(0);
+    let now_ms = alolite_core::clock::now_ms();
     let prev = LAST_PLAYED_MS.load(Ordering::Relaxed);
     if now_ms.saturating_sub(prev) < SOUND_COOLDOWN_MS {
         return;
