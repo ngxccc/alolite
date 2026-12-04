@@ -6,7 +6,7 @@ import type {
   CoreBootstrapSnapshot,
   CoreEventDto,
 } from "@/shared/types/ipc.generated";
-import { resolveMediaAssetSrc } from "@/shared/lib/media-src";
+import { nextMediaAssetVersion, resolveMediaAssetSrc } from "@/shared/lib/media-src";
 import { formatClockNow } from "@/shared/utils/text";
 import {
   clearPendingOpenThreadIfUnresolved,
@@ -347,9 +347,13 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       ui.showToast("Đã hiển thị toàn bộ lịch sử hội thoại này", "info");
       return;
 
-    case "StickerImageReady":
-      media.putMedia(event.payload.key, resolveMediaAssetSrc(event.payload.path));
+    case "StickerImageReady": {
+      const src = resolveMediaAssetSrc(event.payload.path, nextMediaAssetVersion());
+      if (src) {
+        media.putMedia(event.payload.key, src);
+      }
       return;
+    }
 
     case "StickerStoreLoaded":
       media.setStickerStorePacks(event.payload.packs);

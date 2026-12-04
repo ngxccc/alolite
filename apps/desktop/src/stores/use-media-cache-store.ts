@@ -88,7 +88,7 @@ export interface MediaCacheState {
   gifCategoryError: Record<number, string | null | undefined>;
   linkMetadataCache: Record<string, LinkMetadata | undefined>;
 
-  putMedia: (key: string, dataUrl: string) => void;
+  putMedia: (key: string, mediaSrc: string) => void;
   setMaxEntries: (limit: number) => void;
   setPopularStickers: (items: StickerItem[]) => void;
   setOnionStickers: (items: StickerItem[]) => void;
@@ -175,13 +175,13 @@ export const useMediaCacheStore = create<MediaCacheState>()(
     gifCategoryError: {},
     linkMetadataCache: {},
 
-    putMedia: (key, dataUrl) =>
+    putMedia: (key, mediaSrc) =>
       set((state) => {
         const existingIdx = state.mediaOrder.indexOf(key);
         if (existingIdx !== -1) {
           state.mediaOrder.splice(existingIdx, 1);
         }
-        state.mediaCache[key] = dataUrl;
+        state.mediaCache[key] = mediaSrc;
         state.mediaOrder.push(key);
 
         const limit = Math.max(1, state.maxEntries);

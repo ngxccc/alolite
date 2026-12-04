@@ -129,9 +129,9 @@ export function UserAvatar({
   mediaCache,
   className,
 }: UserAvatarProps) {
-  const cachedDataUrl = mediaCache?.[`ava_${id}`];
-  const multi = cachedDataUrl ? null : parseMultiAvatar(avatarUrl);
-  const src = cachedDataUrl || (avatarUrl ? normalizeAvatarUrl(avatarUrl) : "");
+  const cachedSrc = mediaCache?.[`ava_${id}`];
+  const multi = cachedSrc ? null : parseMultiAvatar(avatarUrl);
+  const src = cachedSrc || (avatarUrl ? normalizeAvatarUrl(avatarUrl) : "");
   const effectiveMemberCount = memberCount ?? multi?.totalMembers;
 
   return (

@@ -146,7 +146,7 @@ export interface MultiAvatarData {
 export function normalizeAvatarUrl(url: string): string {
   const trimmed = url.trim();
   if (!trimmed || trimmed.startsWith("multi:") || trimmed.endsWith("/default")) return "";
-  if (trimmed.startsWith("data:") || trimmed.startsWith("blob:")) return trimmed;
+  if (/^(?:data:|blob:|asset:\/\/|https?:\/\/asset\.localhost\/)/i.test(trimmed)) return trimmed;
   return jxlToJpgUrl(trimmed.replace(/^http:\/\//i, "https://"));
 }
 

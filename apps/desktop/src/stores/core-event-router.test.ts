@@ -921,4 +921,56 @@ describe("coreEventRouter + feature domain invariants", () => {
       resetIpcClient();
     }
   });
+
+  it("handles StickerImageReady with asset-protocol cache busting and ignores empty paths", () => {
+    const globalWithTauri = globalThis as { window?: { __TAURI_INTERNALS__?: unknown } };
+    const prevWindow = globalWithTauri.window;
+    globalWithTauri.window = {
+      __TAURI_INTERNALS__: {
+        convertFileSrc: (filePath: string, protocol = "asset") =>
+          `${protocol}://localhost/${encodeURIComponent(filePath)}`,
+      },
+    };
+    try {
+      useMediaCacheStore.getState().resetMediaCache();
+
+      // Empty or whitespace-only paths must not poison mediaCache with "".
+      dispatchCoreEvent({
+        type: "StickerImageReady",
+        payload: { key: "ava_empty", path: "   " },
+      });
+      expect(useMediaCacheStore.getState().mediaCache.ava_empty).toBeUndefined();
+
+      dispatchCoreEvent({
+        type: "StickerImageReady",
+        payload: { key: "ava_42", path: "/tmp/stickers_cache/v2/ava_42.png" },
+      });
+      const first = useMediaCacheStore.getState().mediaCache.ava_42;
+      expect(first).toMatch(
+        /^asset:\/\/localhost\/%2Ftmp%2Fstickers_cache%2Fv2%2Fava_42\.png\?v=\d+$/,
+      );
+
+      // Re-emitting the same path produces a distinct revision URL to bust WebView cache.
+      dispatchCoreEvent({
+        type: "StickerImageReady",
+        payload: { key: "ava_42", path: "/tmp/stickers_cache/v2/ava_42.png" },
+      });
+      const second = useMediaCacheStore.getState().mediaCache.ava_42;
+      expect(second).toBeDefined();
+      expect(second).not.toBe(first);
+    } finally {
+      if (prevWindow === undefined) {
+        delete globalWithTauri.window;
+      } else {
+        globalWithTauri.window = prevWindow;
+      }
+    }
+  });
+
+  it("preserves asset protocol URLs in normalizeAvatarUrl without upgrading scheme", () => {
+    expect(normalizeAvatarUrl("http://asset.localhost/ava_1.png")).toBe(
+      "http://asset.localhost/ava_1.png",
+    );
+    expect(normalizeAvatarUrl("asset://localhost/ava_1.png")).toBe("asset://localhost/ava_1.png");
+  });
 });

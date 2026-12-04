@@ -15,37 +15,192 @@ use crate::protocol::messaging::stickers::{
 use crate::protocol::session::{SessionError, SessionStatus};
 use crate::storage::jxl_to_jpg_url;
 
+const RENDERED_MEDIA_MAX_BYTES: u64 = 128 * 1024 * 1024;
+const RENDERED_MEDIA_MAX_FILES: usize = 2_000;
+const RENDERED_MEDIA_PRUNE_INTERVAL: u64 = 64;
+const STALE_TEMP_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(300);
+
+static RENDERED_MEDIA_WRITE_COUNT: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+fn is_valid_cached_png(path: &Path) -> bool {
+    let Ok(reader) = image::ImageReader::open(path) else {
+        return false;
+    };
+    let Ok(reader) = reader.with_guessed_format() else {
+        return false;
+    };
+    reader.format() == Some(image::ImageFormat::Png) && reader.into_dimensions().is_ok()
+}
+
+fn read_allowed_local_media(data_dir: &Path, raw_url: &str) -> Option<Vec<u8>> {
+    let stripped = raw_url.strip_prefix("local://").unwrap_or(raw_url);
+    let candidate = Path::new(stripped);
+    let canonical_root = std::fs::canonicalize(data_dir).ok()?;
+    let canonical_candidate = std::fs::canonicalize(candidate).ok()?;
+    if !canonical_candidate.starts_with(&canonical_root) {
+        crate::logger::log_tag(
+            "media",
+            crate::logger::LogLevel::Warn,
+            &format!(
+                "rejected local media path outside data_dir: {}",
+                candidate.display()
+            ),
+        );
+        return None;
+    }
+    let meta = std::fs::metadata(&canonical_candidate).ok()?;
+    if !meta.is_file() || meta.len() > crate::services::media_resources::PREVIEW_LIMIT as u64 {
+        return None;
+    }
+    std::fs::read(&canonical_candidate).ok()
+}
+
+fn write_rendered_media_atomic(cache_path: &Path, png_bytes: &[u8]) -> anyhow::Result<()> {
+    crate::common::data_dir::ensure_parent_dir(cache_path)?;
+    let mut last_err = None;
+    for attempt in 0..3 {
+        match crate::common::data_dir::write_private_atomic(cache_path, png_bytes) {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                last_err = Some(err);
+                if attempt < 2 {
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                }
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| anyhow::anyhow!("failed to write cached media")))
+}
+
+fn prune_rendered_media_cache_with_limits(
+    cache_dir: &Path,
+    max_bytes: u64,
+    max_files: usize,
+    stale_tmp_age: std::time::Duration,
+) {
+    let Ok(entries) = std::fs::read_dir(cache_dir) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    let mut png_files: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
+    let mut total_bytes: u64 = 0;
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+        if name_str.starts_with(".session-tmp") || name_str.ends_with(".tmp") {
+            if now
+                .duration_since(modified)
+                .is_ok_and(|age| age >= stale_tmp_age)
+            {
+                #[allow(
+                    clippy::let_underscore_must_use,
+                    reason = "best-effort stale temp file cleanup"
+                )]
+                let _ = std::fs::remove_file(&path);
+            }
+            continue;
+        }
+        if name_str.ends_with(".png") {
+            let size = meta.len();
+            total_bytes = total_bytes.saturating_add(size);
+            png_files.push((path, size, modified));
+        }
+    }
+
+    if total_bytes <= max_bytes && png_files.len() <= max_files {
+        return;
+    }
+
+    // Evict oldest files first by modification time.
+    png_files.sort_by_key(|(_, _, modified)| *modified);
+    let mut remaining_files = png_files.len();
+    for (path, size, _) in png_files {
+        if total_bytes <= max_bytes && remaining_files <= max_files {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total_bytes = total_bytes.saturating_sub(size);
+            remaining_files = remaining_files.saturating_sub(1);
+        }
+    }
+}
+
+fn maybe_prune_rendered_media_cache(cache_dir: &Path) {
+    let count = RENDERED_MEDIA_WRITE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if count.is_multiple_of(RENDERED_MEDIA_PRUNE_INTERVAL) {
+        prune_rendered_media_cache_with_limits(
+            cache_dir,
+            RENDERED_MEDIA_MAX_BYTES,
+            RENDERED_MEDIA_MAX_FILES,
+            STALE_TEMP_MAX_AGE,
+        );
+    }
+}
+
 impl CoreEngine {
     pub async fn fetch_sticker_image(&self, key: String, url: String) {
-        let cache_dir = self.paths.stickers_cache_dir();
-        let cache_path = cache_dir.join(format!("{key}.png"));
-        let disk_path = cache_path.clone();
-        let local_url =
-            (!url.starts_with("http://") && !url.starts_with("https://")).then(|| url.clone());
-        let local_read = tokio::task::spawn_blocking(move || {
+        let cache_dir = self.paths.rendered_media_cache_dir();
+        let cache_path = self.paths.rendered_media_cache_file(&key);
+        let data_dir = self.paths.data_dir().to_path_buf();
+        let is_http = url.starts_with("http://") || url.starts_with("https://");
+
+        // Fast path: header-only validation on cached PNG avoids decoding full pixels on every hit.
+        // Corrupt cache entries are removed so execution falls through to re-fetch from source.
+        let probe_path = cache_path.clone();
+        let cache_hit = match tokio::task::spawn_blocking(move || {
+            if !probe_path.is_file() {
+                return false;
+            }
+            if is_valid_cached_png(&probe_path) {
+                return true;
+            }
+            crate::logger::log_tag(
+                "media",
+                crate::logger::LogLevel::Warn,
+                &format!(
+                    "removing corrupt cached media before re-fetch: {}",
+                    probe_path.display()
+                ),
+            );
             #[allow(
                 clippy::let_underscore_must_use,
-                reason = "best-effort media cache directory creation"
+                reason = "best-effort corrupt media cache removal"
             )]
-            let _ = std::fs::create_dir_all(&cache_dir);
-            if let Ok(disk_bytes) = std::fs::read(&disk_path) {
-                Some(disk_bytes)
-            } else if let Some(path) = local_url {
-                std::fs::read(&path).ok()
-            } else {
-                None
-            }
+            let _ = std::fs::remove_file(&probe_path);
+            false
         })
         .await
-        .ok()
-        .flatten();
+        {
+            Ok(hit) => hit,
+            Err(err) => {
+                crate::logger::log_error(
+                    "core::fetch_sticker_image",
+                    &format!("cache probe task failed: {err}"),
+                );
+                false
+            }
+        };
+
+        if cache_hit {
+            self.emit(CoreEvent::StickerImageReady {
+                key,
+                path: cache_path.to_string_lossy().into_owned(),
+            });
+            return;
+        }
 
         let fetch_url = jxl_to_jpg_url(&url);
-        let (bytes_opt, from_network) = if let Some(disk_bytes) = local_read {
-            (Some(disk_bytes), false)
-        } else if !url.starts_with("http://") && !url.starts_with("https://") {
-            (None, false)
-        } else {
+        let (bytes_opt, from_network) = if is_http {
             let client = self.lock_session().http.clone();
             let body = self
                 .media_pipeline
@@ -57,80 +212,110 @@ impl CoreEngine {
                 .await
                 .ok();
             (body, true)
+        } else {
+            let local_url = url.clone();
+            let local_bytes = match tokio::task::spawn_blocking(move || {
+                read_allowed_local_media(&data_dir, &local_url)
+            })
+            .await
+            {
+                Ok(bytes) => bytes,
+                Err(err) => {
+                    crate::logger::log_error(
+                        "core::fetch_sticker_image",
+                        &format!("local media read task failed: {err}"),
+                    );
+                    None
+                }
+            };
+            (local_bytes, false)
         };
+
         let Some(bytes) = bytes_opt else {
             return;
         };
 
         let sink = Arc::clone(&self.sink);
         let cas_cache = Arc::clone(self.media_pipeline.cache());
-        #[allow(
-            clippy::let_underscore_must_use,
-            reason = "background media decode emits result via CoreEventSink"
-        )]
-        let _ = tokio::task::spawn_blocking(move || {
+        if let Err(err) = tokio::task::spawn_blocking(move || {
             let Ok(mut dyn_img) = crate::services::thumbnail::decode_bounded_image(&bytes) else {
                 if from_network {
                     cas_cache.remove_by_url(&fetch_url);
-                } else {
-                    #[allow(
-                        clippy::let_underscore_must_use,
-                        reason = "best-effort corrupt media cache removal"
-                    )]
-                    let _ = std::fs::remove_file(&cache_path);
                 }
                 return;
             };
-            let needs_write = from_network || !cache_path.is_file();
-            if needs_write {
-                if !key.starts_with("ava_") && !key.starts_with("hd_") {
-                    dyn_img = crate::services::thumbnail::resize_within_bounds(dyn_img, 720, 720);
-                }
-                let mut rgba = dyn_img.to_rgba8();
-                if key.starts_with("ava_") {
-                    let side = rgba.width().min(rgba.height()).clamp(32, 160);
-                    let x0 = (rgba.width() - side) / 2;
-                    let y0 = (rgba.height() - side) / 2;
-                    let cropped = image::imageops::crop_imm(&rgba, x0, y0, side, side).to_image();
-                    rgba = if side > 128 {
-                        image::imageops::resize(
-                            &cropped,
-                            128,
-                            128,
-                            image::imageops::FilterType::Triangle,
-                        )
-                    } else {
-                        cropped
-                    };
-                    let w = rgba.width() as f32;
-                    let h = rgba.height() as f32;
-                    let cx = (w - 1.0) * 0.5;
-                    let cy = (h - 1.0) * 0.5;
-                    let r = w.min(h) * 0.5;
-                    for (x, y, px) in rgba.enumerate_pixels_mut() {
-                        let dx = x as f32 - cx;
-                        let dy = y as f32 - cy;
-                        let dist = (dx * dx + dy * dy).sqrt();
-                        let cov = (r + 0.5 - dist).clamp(0.0, 1.0);
-                        px.0[3] = ((px.0[3] as f32) * cov).round() as u8;
-                    }
-                }
-                let tmp_path = cache_path.with_extension(format!("{}.tmp", std::process::id()));
-                if let Err(err) = image::DynamicImage::ImageRgba8(rgba)
-                    .save_with_format(&tmp_path, image::ImageFormat::Png)
-                {
-                    let _ = std::fs::remove_file(&tmp_path);
-                    return;
-                }
-                let _ = std::fs::rename(&tmp_path, &cache_path);
+            if !key.starts_with("ava_") && !key.starts_with("hd_") {
+                dyn_img = crate::services::thumbnail::resize_within_bounds(dyn_img, 720, 720);
+            }
+            let mut rgba = dyn_img.to_rgba8();
+            if key.starts_with("ava_") {
+                let side = rgba.width().min(rgba.height()).clamp(32, 160);
+                let x0 = (rgba.width() - side) / 2;
+                let y0 = (rgba.height() - side) / 2;
+                let cropped = image::imageops::crop_imm(&rgba, x0, y0, side, side).to_image();
+                rgba = if side > 128 {
+                    image::imageops::resize(
+                        &cropped,
+                        128,
+                        128,
+                        image::imageops::FilterType::Triangle,
+                    )
+                } else {
+                    cropped
+                };
+                let w = rgba.width() as f32;
+                let h = rgba.height() as f32;
+                let cx = (w - 1.0) * 0.5;
+                let cy = (h - 1.0) * 0.5;
+                let r = w.min(h) * 0.5;
+                for (x, y, px) in rgba.enumerate_pixels_mut() {
+                    let dx = x as f32 - cx;
+                    let dy = y as f32 - cy;
+                    let dist = (dx * dx + dy * dy).sqrt();
+                    let cov = (r + 0.5 - dist).clamp(0.0, 1.0);
+                    px.0[3] = ((px.0[3] as f32) * cov).round() as u8;
                 }
             }
+
+            let mut png_bytes = Vec::new();
+            if let Err(err) = image::DynamicImage::ImageRgba8(rgba).write_to(
+                &mut std::io::Cursor::new(&mut png_bytes),
+                image::ImageFormat::Png,
+            ) {
+                crate::logger::log_tag(
+                    "media",
+                    crate::logger::LogLevel::Warn,
+                    &format!(
+                        "failed to encode cached media {}: {err}",
+                        cache_path.display()
+                    ),
+                );
+                return;
+            }
+            if let Err(err) = write_rendered_media_atomic(&cache_path, &png_bytes) {
+                crate::logger::log_tag(
+                    "media",
+                    crate::logger::LogLevel::Warn,
+                    &format!(
+                        "failed to commit cached media {}: {err}",
+                        cache_path.display()
+                    ),
+                );
+                return;
+            }
+            maybe_prune_rendered_media_cache(&cache_dir);
             sink.emit(CoreEvent::StickerImageReady {
                 key,
                 path: cache_path.to_string_lossy().into_owned(),
             });
         })
-        .await;
+        .await
+        {
+            crate::logger::log_error(
+                "core::fetch_sticker_image",
+                &format!("media render task failed: {err}"),
+            );
+        }
     }
 
     pub async fn fetch_sticker_store(&self) {
@@ -521,4 +706,115 @@ async fn download_attachment_with_original_name(
     })
     .await
     .map_err(|e| format!("Lỗi tác vụ lưu file: {e}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "alolite-media-test-{label}-{}-{}",
+            std::process::id(),
+            TEST_DIR_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn tiny_png() -> Vec<u8> {
+        let img = image::RgbaImage::from_pixel(2, 2, image::Rgba([10, 20, 30, 255]));
+        let mut out = Vec::new();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+            .unwrap();
+        out
+    }
+
+    #[test]
+    fn is_valid_cached_png_validates_format_without_false_positives() {
+        let dir = temp_dir("valid-png");
+        let valid = dir.join("ok.png");
+        std::fs::write(&valid, tiny_png()).unwrap();
+        assert!(is_valid_cached_png(&valid));
+
+        let corrupt = dir.join("corrupt.png");
+        std::fs::write(&corrupt, b"not-a-png").unwrap();
+        assert!(!is_valid_cached_png(&corrupt));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn read_allowed_local_media_rejects_paths_outside_data_dir() {
+        let data_dir = temp_dir("allowed-root");
+        let outside_dir = temp_dir("outside-root");
+        let inside_file = data_dir.join("inside.png");
+        let outside_file = outside_dir.join("secret.png");
+        std::fs::write(&inside_file, tiny_png()).unwrap();
+        std::fs::write(&outside_file, tiny_png()).unwrap();
+
+        assert!(read_allowed_local_media(&data_dir, &inside_file.to_string_lossy()).is_some());
+        assert!(
+            read_allowed_local_media(&data_dir, &format!("local://{}", inside_file.display()))
+                .is_some()
+        );
+        assert!(read_allowed_local_media(&data_dir, &outside_file.to_string_lossy()).is_none());
+
+        std::fs::remove_dir_all(&data_dir).unwrap();
+        std::fs::remove_dir_all(&outside_dir).unwrap();
+    }
+
+    #[test]
+    fn write_rendered_media_atomic_is_safe_under_concurrent_writes() {
+        let dir = temp_dir("concurrent");
+        let target = dir.join("ava_42.png");
+        let png = Arc::new(tiny_png());
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let t = target.clone();
+            let data = Arc::clone(&png);
+            handles.push(std::thread::spawn(move || {
+                for _ in 0..10 {
+                    write_rendered_media_atomic(&t, &data).unwrap();
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert!(is_valid_cached_png(&target));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn prune_rendered_media_cache_evicts_oldest_and_stale_temps() {
+        let dir = temp_dir("prune");
+        let png = tiny_png();
+        for i in 0..4 {
+            let p = dir.join(format!("item_{i}.png"));
+            std::fs::write(&p, &png).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let stale_tmp = dir.join(".session-tmp-999-0");
+        std::fs::write(&stale_tmp, b"partial").unwrap();
+
+        prune_rendered_media_cache_with_limits(
+            &dir,
+            u64::MAX,
+            2,
+            std::time::Duration::from_secs(0),
+        );
+
+        assert!(!stale_tmp.exists(), "stale temp file should be cleaned");
+        assert!(!dir.join("item_0.png").exists());
+        assert!(!dir.join("item_1.png").exists());
+        assert!(dir.join("item_2.png").exists());
+        assert!(dir.join("item_3.png").exists());
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

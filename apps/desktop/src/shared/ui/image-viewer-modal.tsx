@@ -46,7 +46,7 @@ export function ImageViewerModal({
   if (!viewer) return null;
 
   const hdKey = `hd_${viewer.texKey}`;
-  const src = mediaCache[hdKey] ?? mediaCache[viewer.texKey] ?? jxlToJpgUrl(viewer.fullUrl);
+  const src = mediaCache[hdKey] || mediaCache[viewer.texKey] || jxlToJpgUrl(viewer.fullUrl);
 
   const resetView = () => {
     setZoom(1);

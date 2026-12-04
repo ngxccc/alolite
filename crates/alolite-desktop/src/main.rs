@@ -116,19 +116,32 @@ async fn main() -> anyhow::Result<()> {
                 notifications: Arc::clone(&notifications),
             });
             let engine = CoreEngine::builder(session).sink(sink).build();
-            let stickers_cache_dir = engine.paths().stickers_cache_dir();
-            if let Err(err) = app
-                .asset_protocol_scope()
-                .allow_directory(&stickers_cache_dir, true)
-            {
-                logger::log_tag(
-                    "desktop",
-                    logger::LogLevel::Warn,
-                    &format!(
-                        "failed to allow asset protocol scope for {}: {err}",
-                        stickers_cache_dir.display()
-                    ),
-                );
+            // Scope the Tauri asset protocol strictly (non-recursively) to the active profile's
+            // rendered PNG directory; `media-src` CSP intentionally omits `asset:` because Linux
+            // GStreamer can bypass asset protocol scope checks.
+            match engine.paths().ensure_rendered_media_cache_dir() {
+                Ok(media_cache_dir) => {
+                    if let Err(err) = app
+                        .asset_protocol_scope()
+                        .allow_directory(&media_cache_dir, false)
+                    {
+                        logger::log_tag(
+                            "desktop",
+                            logger::LogLevel::Warn,
+                            &format!(
+                                "failed to allow asset protocol scope for {}: {err}",
+                                media_cache_dir.display()
+                            ),
+                        );
+                    }
+                }
+                Err(err) => {
+                    logger::log_tag(
+                        "desktop",
+                        logger::LogLevel::Warn,
+                        &format!("failed to prepare rendered media cache dir: {err}"),
+                    );
+                }
             }
             let initial_settings = engine.settings();
             if let Some(ctrl) = &tray {

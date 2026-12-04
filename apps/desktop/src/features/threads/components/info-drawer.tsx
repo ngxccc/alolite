@@ -389,7 +389,7 @@ export function InfoDrawer() {
                 {sharedPhotos.map((m) => {
                   const key = `img_${m.id || m.ts}`;
                   const fullUrl = m.link_url ?? m.link_thumb ?? "";
-                  const thumbSrc = mediaCache[key] ?? jxlToJpgUrl(m.link_thumb ?? m.link_url ?? "");
+                  const thumbSrc = mediaCache[key] || jxlToJpgUrl(m.link_thumb ?? m.link_url ?? "");
                   return (
                     <Button
                       key={key}

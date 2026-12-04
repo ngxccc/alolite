@@ -1,4 +1,5 @@
 use anyhow::{bail, Context, Result};
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -92,6 +93,30 @@ impl AppPaths {
     #[must_use]
     pub fn stickers_cache_dir(&self) -> PathBuf {
         self.data_dir.join("stickers_cache")
+    }
+
+    /// Versioned directory holding re-encoded PNGs served to the WebView via Tauri's asset protocol.
+    /// Kept separate from legacy raw bytes and JSON catalogs in `stickers_cache/`.
+    #[must_use]
+    pub fn rendered_media_cache_dir(&self) -> PathBuf {
+        self.stickers_cache_dir().join("v2")
+    }
+
+    /// Ensures `rendered_media_cache_dir()` exists with owner-only permissions (`0o700` on Unix)
+    /// so Tauri's `asset_protocol_scope().allow_directory(..., false)` succeeds on first launch.
+    pub fn ensure_rendered_media_cache_dir(&self) -> Result<PathBuf> {
+        let dir = self.rendered_media_cache_dir();
+        ensure_private_dir(&dir)?;
+        Ok(dir)
+    }
+
+    /// Returns a guaranteed direct-child `.png` path inside `rendered_media_cache_dir()`.
+    /// Any key containing traversal sequences, separators, leading dots, Windows reserved device
+    /// names, or non-allowlisted characters is deterministically SHA-256 hashed.
+    #[must_use]
+    pub fn rendered_media_cache_file(&self, key: &str) -> PathBuf {
+        let safe = safe_media_cache_stem(key);
+        self.rendered_media_cache_dir().join(format!("{safe}.png"))
     }
 
     #[must_use]
@@ -207,6 +232,51 @@ fn safe_account_segment(uin: &str) -> String {
         "invalid".to_string()
     } else {
         sanitized
+    }
+}
+
+fn is_windows_reserved_stem(stem: &str) -> bool {
+    matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+fn safe_media_cache_stem(key: &str) -> String {
+    let valid_allowlist = !key.is_empty()
+        && key.len() <= 96
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        && !is_windows_reserved_stem(key);
+    if valid_allowlist {
+        key.to_string()
+    } else {
+        format!(
+            "h_{}",
+            crate::common::hex_lower(&Sha256::digest(key.as_bytes()))
+        )
     }
 }
 
@@ -399,6 +469,25 @@ pub fn prepare(path: &Path, private: bool) -> Result<()> {
         .with_context(|| format!("Thư mục dữ liệu không ghi được: {}", path.display()))?;
     drop(probe);
     std::fs::remove_file(&probe_path).context("Không xóa được tệp kiểm tra quyền ghi")?;
+    Ok(())
+}
+
+fn ensure_private_dir(dir: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        let mut builder = std::fs::DirBuilder::new();
+        builder
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .with_context(|| format!("Không tạo được thư mục {}", dir.display()))?;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .with_context(|| format!("Không đặt được quyền thư mục {}", dir.display()))?;
+    }
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(dir)
+        .with_context(|| format!("Không tạo được thư mục {}", dir.display()))?;
     Ok(())
 }
 
@@ -760,5 +849,59 @@ mod tests {
         assert!(write_private_atomic(&root.join("missing/session.json"), b"fixture").is_err());
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2);
         std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn rendered_media_cache_file_sanitizes_untrusted_keys() {
+        let paths = AppPaths::new("/tmp/alolite-test");
+        let root = paths.rendered_media_cache_dir();
+        assert_eq!(
+            paths.rendered_media_cache_file("ava_12345"),
+            root.join("ava_12345.png")
+        );
+        assert_eq!(
+            paths.rendered_media_cache_file("stk-99_01"),
+            root.join("stk-99_01.png")
+        );
+        for dangerous in [
+            "",
+            ".hidden",
+            "..",
+            "../evil",
+            "a/b",
+            r"a\b",
+            "/etc/passwd",
+            "CON",
+            "nul",
+            "COM1",
+            &"a".repeat(97),
+        ] {
+            let resolved = paths.rendered_media_cache_file(dangerous);
+            assert_eq!(
+                resolved.parent(),
+                Some(root.as_path()),
+                "key {dangerous:?} escaped rendered_media_cache_dir"
+            );
+            let name = resolved.file_name().unwrap().to_str().unwrap();
+            assert!(
+                name.starts_with("h_") && name.ends_with(".png"),
+                "expected hashed stem for {dangerous:?}, got {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn ensure_rendered_media_cache_dir_creates_private_dir() {
+        let dir = fixture();
+        let media_dir = AppPaths::new(&dir)
+            .ensure_rendered_media_cache_dir()
+            .unwrap();
+        assert!(media_dir.is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&media_dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
