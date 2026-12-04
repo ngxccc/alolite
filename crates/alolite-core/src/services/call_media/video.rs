@@ -871,6 +871,7 @@ mod native_openh264 {
 
     impl OpenH264Encoder {
         pub fn new(width: u32, height: u32, bitrate_bps: u32, fps: u32) -> Result<Self> {
+            // SAFETY: pure C++ constructor taking validated integer parameters.
             let raw = unsafe {
                 alolite_h264_encoder_create(
                     c_int::try_from(width)?,
@@ -902,6 +903,7 @@ mod native_openh264 {
     impl VideoEncoderBackend for OpenH264Encoder {
         fn encode_i420(&mut self, frame: &I420Frame) -> Result<Option<EncodedVideoFrame>> {
             let mut is_key: c_int = 0;
+            // SAFETY: `self.raw` is non-null and input/output slice lengths are passed accurately.
             let len = unsafe {
                 alolite_h264_encoder_encode(
                     self.raw,
@@ -967,6 +969,7 @@ mod native_openh264 {
         fn decode_annex_b(&mut self, annex_b: &[u8]) -> Result<Option<I420Frame>> {
             let mut w: c_int = 0;
             let mut h: c_int = 0;
+            // SAFETY: `self.raw` is non-null and input/output slice lengths and out-ptrs are valid.
             let len = unsafe {
                 alolite_h264_decoder_decode(
                     self.raw,
