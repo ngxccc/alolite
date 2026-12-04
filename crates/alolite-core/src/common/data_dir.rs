@@ -100,6 +100,40 @@ impl AppPaths {
     }
 
     #[must_use]
+    pub fn core_owner_lock_file(&self) -> PathBuf {
+        self.data_dir.join("core-owner.lock")
+    }
+
+    #[must_use]
+    pub fn core_ipc_socket_file(&self) -> PathBuf {
+        let candidate = self.data_dir.join("core-ipc.sock");
+        if candidate.as_os_str().len() <= 100 {
+            candidate
+        } else {
+            use sha2::{Digest, Sha256};
+            let canonical =
+                std::fs::canonicalize(&self.data_dir).unwrap_or_else(|_err| self.data_dir.clone());
+            let hash = crate::common::hex_lower(&Sha256::digest(
+                canonical.as_os_str().as_encoded_bytes(),
+            ));
+            let short = hash.get(..16).unwrap_or("0000000000000000");
+            let runtime_base = std::env::var_os("XDG_RUNTIME_DIR")
+                .map(PathBuf::from)
+                .filter(|dir| dir.is_absolute())
+                .unwrap_or_else(std::env::temp_dir);
+            let sock_dir = runtime_base.join(format!("alolite-ipc-{short}"));
+            let sock_path = sock_dir.join("s.sock");
+            if sock_path.as_os_str().len() <= 100 {
+                sock_path
+            } else {
+                std::env::temp_dir()
+                    .join(format!("alolite-ipc-{short}"))
+                    .join("s.sock")
+            }
+        }
+    }
+
+    #[must_use]
     pub fn dump_dir(&self) -> PathBuf {
         self.data_dir.join("dump")
     }

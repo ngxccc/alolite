@@ -1,9 +1,14 @@
 mod actions;
 pub mod http;
+pub mod ipc_bridge;
 pub mod jsonrpc;
 pub mod rest;
 
 pub use http::{run_local_http_server, serve_http_listener, DEFAULT_API_PORT};
+pub use ipc_bridge::{
+    elect_owner_or_attach, CoreOwnerLock, IpcEndpoint, LocalIpcClient, LocalIpcServer,
+    OwnerOrClient,
+};
 pub use jsonrpc::{
     handle_mcp_request, run_mcp_stdio_server, serve_mcp_io, McpParamsWireData, McpRequestWireData,
     ToolArgsWireData,
