@@ -70,6 +70,20 @@ async fn fetch_avatar_data_url(s: &Session, url: &str) -> Option<String> {
     ))
 }
 
+pub(super) struct AuthRpcGuard {
+    epoch: u64,
+    jar: Arc<reqwest::cookie::Jar>,
+    zpw_sek: Option<String>,
+}
+
+impl AuthRpcGuard {
+    fn matches(&self, engine: &CoreEngine, s: &Session) -> bool {
+        engine.store.current_epoch() == self.epoch
+            && Arc::ptr_eq(&s.jar, &self.jar)
+            && s.zpw_sek == self.zpw_sek
+    }
+}
+
 impl CoreEngine {
     /// Migrates any plaintext SQLite history databases to SQLCipher via `StoreHandle`.
     pub async fn migrate_all_history_dbs(&self) -> anyhow::Result<usize> {
@@ -152,10 +166,80 @@ impl CoreEngine {
         self.clear_contact_aliases();
     }
 
-    /// Fetches server info over HTTP outside the session lock and applies wire fields under a
-    /// microsecond `StdMutex` lock.
+    pub(super) fn capture_auth_rpc_probe(&self) -> (Session, AuthRpcGuard) {
+        let s = self.lock_session();
+        let guard = AuthRpcGuard {
+            epoch: self.store.current_epoch(),
+            jar: Arc::clone(&s.jar),
+            zpw_sek: s.zpw_sek.clone(),
+        };
+        (s.clone(), guard)
+    }
+
+    pub(super) fn apply_server_info_guarded(
+        &self,
+        guard: &AuthRpcGuard,
+        data: &crate::protocol::session::server_info::ServerInfoWireData,
+    ) -> bool {
+        let mut s = self.lock_session();
+        if !guard.matches(self, &s) {
+            return false;
+        }
+        s.apply_server_info_wire(data);
+        true
+    }
+
+    pub(super) fn apply_login_password_guarded(
+        &self,
+        guard: &AuthRpcGuard,
+        config: Option<&login::LoginConfigWireData>,
+    ) -> bool {
+        let mut s = self.lock_session();
+        if !guard.matches(self, &s) {
+            return false;
+        }
+        login::apply_login_password_config(&mut s, config);
+        true
+    }
+
+    pub(super) fn apply_login_info_guarded(
+        &self,
+        guard: &AuthRpcGuard,
+        info: &serde_json::Value,
+    ) -> bool {
+        let mut s = self.lock_session();
+        if !guard.matches(self, &s) || !s.has_live_credentials() {
+            return false;
+        }
+        login::apply_login_info_response(&mut s, info);
+        true
+    }
+
+    pub(super) fn apply_synced_profile_guarded(
+        &self,
+        guard: &AuthRpcGuard,
+        profile_res: Option<(String, String)>,
+        synced_avatar: Option<&str>,
+        fallback_avatar_url: Option<&str>,
+    ) -> Option<Session> {
+        let mut s = self.lock_session();
+        if !guard.matches(self, &s) || !s.has_live_credentials() {
+            return None;
+        }
+        if let Some((uid, name)) = profile_res {
+            let _ = super::threads::apply_synced_profile(&mut s, &uid, &name, synced_avatar);
+        }
+        if let (Some(li), Some(url)) = (&mut s.login, fallback_avatar_url) {
+            if li.avatar.is_empty() && url.starts_with("https://") {
+                li.avatar = url.to_string();
+            }
+        }
+        Some(s.clone())
+    }
+
+    // Fetches server info outside the session lock and applies it if the session is unchanged.
     pub(super) async fn fetch_and_apply_server_info_unlocked(&self) {
-        let s_probe = self.session_snapshot();
+        let (s_probe, guard) = self.capture_auth_rpc_probe();
         match login::get_server_info(&s_probe).await {
             Ok(resp) => {
                 let env =
@@ -163,7 +247,7 @@ impl CoreEngine {
                         &resp,
                     );
                 if let Some(d) = &env.data {
-                    self.lock_session().apply_server_info_wire(d);
+                    let _ = self.apply_server_info_guarded(&guard, d);
                 }
             }
             Err(err) => {
@@ -172,16 +256,14 @@ impl CoreEngine {
         }
     }
 
-    async fn fetch_and_apply_login_info_unlocked(&self, context: &'static str) {
-        let s_probe = self.session_snapshot();
-        let res = login::get_login_info(&s_probe).await;
-        match res {
-            Ok(info) => {
-                let mut s = self.lock_session();
-                login::apply_login_info_response(&mut s, &info);
-            }
+    async fn fetch_and_apply_login_info_unlocked(&self, context: &'static str) -> bool {
+        let (s_probe, guard) = self.capture_auth_rpc_probe();
+        match login::get_login_info(&s_probe).await {
+            Ok(info) => self.apply_login_info_guarded(&guard, &info),
             Err(err) => {
                 crate::logger::log_error("auth", &format!("{context}: {err}"));
+                let s = self.lock_session();
+                guard.matches(self, &s) && s.has_live_credentials()
             }
         }
     }
@@ -190,27 +272,23 @@ impl CoreEngine {
         &self,
         context: &'static str,
         fallback_avatar_url: Option<&str>,
-    ) -> Session {
-        let mut s_probe = self.session_snapshot();
+    ) -> Option<Session> {
+        let (mut s_probe, guard) = self.capture_auth_rpc_probe();
         let profile_res = s_probe.sync_profile_me().await;
         let synced_avatar = s_probe
             .login
             .as_ref()
             .map(|l| l.avatar.clone())
             .filter(|a| !a.is_empty());
-        let mut s = self.lock_session();
-        if let Some((uid, name)) = profile_res {
-            let _ =
-                super::threads::apply_synced_profile(&mut s, &uid, &name, synced_avatar.as_deref());
-        } else {
+        if profile_res.is_none() {
             crate::logger::log_error("auth", &format!("{context}: returned empty profile"));
         }
-        if let (Some(li), Some(url)) = (&mut s.login, fallback_avatar_url) {
-            if li.avatar.is_empty() && url.starts_with("https://") {
-                li.avatar = url.to_string();
-            }
-        }
-        s.clone()
+        self.apply_synced_profile_guarded(
+            &guard,
+            profile_res,
+            synced_avatar.as_deref(),
+            fallback_avatar_url,
+        )
     }
 
     pub(super) async fn persist_device_identity_snapshot(
@@ -329,7 +407,7 @@ impl CoreEngine {
             let mut reject_reloads = 0u32;
 
             loop {
-                let s_snap = engine.session_snapshot();
+                let (s_snap, qr_guard) = engine.capture_auth_rpc_probe();
                 match qr::request_qr(&s_snap, "vi").await {
                     Ok(mut q) => {
                         let q_for_decode = q.clone();
@@ -395,10 +473,16 @@ impl CoreEngine {
 
                         match qr::confirm(&s_snap, &q).await {
                             Ok(confirmed) => {
-                                let confirmed_snap = {
+                                let Some(confirmed_snap) = ({
                                     let mut s = engine.lock_session();
-                                    confirmed.apply_to_session(&mut s, &q);
-                                    s.clone()
+                                    if !qr_guard.matches(&engine, &s) {
+                                        None
+                                    } else {
+                                        confirmed.apply_to_session(&mut s, &q);
+                                        Some(s.clone())
+                                    }
+                                }) else {
+                                    break;
                                 };
                                 let _ = engine
                                     .persist_session_snapshot(
@@ -408,17 +492,23 @@ impl CoreEngine {
                                     )
                                     .await;
 
-                                engine
+                                if !engine
                                     .fetch_and_apply_login_info_unlocked(
                                         "fetch login info after QR",
                                     )
-                                    .await;
-                                let s_clone = engine
+                                    .await
+                                {
+                                    break;
+                                }
+                                let Some(s_clone) = engine
                                     .sync_profile_me_unlocked(
                                         "sync profile after QR",
                                         scanned_avatar_url.as_deref(),
                                     )
-                                    .await;
+                                    .await
+                                else {
+                                    break;
+                                };
                                 engine
                                     .persist_device_identity_snapshot(
                                         s_clone.clone(),
@@ -505,7 +595,7 @@ impl CoreEngine {
         captcha_answer: Option<String>,
     ) {
         self.emit(CoreEvent::StatusUpdate("Đang xác thực tài khoản…".into()));
-        let s_probe = self.session_snapshot();
+        let (s_probe, guard) = self.capture_auth_rpc_probe();
         match login::login_by_password_rpc(
             &s_probe,
             &phone,
@@ -517,15 +607,21 @@ impl CoreEngine {
         .await
         {
             Ok(login::LoginPasswordRpcOutcome::Success { config, .. }) => {
-                {
-                    let mut s = self.lock_session();
-                    login::apply_login_password_config(&mut s, config.as_deref());
+                if !self.apply_login_password_guarded(&guard, config.as_deref()) {
+                    return;
                 }
-                self.fetch_and_apply_login_info_unlocked("fetch login info after password")
-                    .await;
-                let s_clone = self
+                if !self
+                    .fetch_and_apply_login_info_unlocked("fetch login info after password")
+                    .await
+                {
+                    return;
+                }
+                let Some(s_clone) = self
                     .sync_profile_me_unlocked("sync profile after password", None)
-                    .await;
+                    .await
+                else {
+                    return;
+                };
                 self.persist_device_identity_snapshot(
                     s_clone.clone(),
                     "save device identity after password",

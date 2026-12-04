@@ -1108,3 +1108,146 @@ fn core_engine_instances_have_isolated_privacy_policies() {
     assert_eq!(policy_a, (true, false, true));
     assert_eq!(policy_b, (false, false, false));
 }
+
+#[tokio::test]
+async fn auth_post_rpc_guards_reject_stale_apply_after_logout_or_switch_account() {
+    use serde_json::json;
+
+    use crate::protocol::auth::login::LoginConfigWireData;
+    use crate::protocol::session::server_info::ServerInfoWireData;
+    use crate::protocol::session::LoginInfo;
+    use crate::protocol::wire::WireData;
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(dir.path());
+    std::fs::create_dir_all(paths.accounts_dir()).unwrap();
+
+    // Seed Account A (live) and Account B (saved) in the same AppPaths.
+    let mut sess_a = Session::new(paths.clone(), false, false).unwrap();
+    sess_a.zpw_sek = Some("sek_a".into());
+    sess_a.secret_key = Some(vec![1u8; 32]);
+    sess_a.login = Some(LoginInfo {
+        uin: "1001".into(),
+        display_name: "Account A".into(),
+        zpw_sek: "sek_a".into(),
+        zpw_enk: String::new(),
+        send2me_id: String::new(),
+        avatar: String::new(),
+    });
+    sess_a.set_zpw_sek("sek_a".into());
+    sess_a.save_to_file(paths.session_file()).unwrap();
+    sess_a
+        .save_to_file(paths.account_session_file("1001"))
+        .unwrap();
+
+    let mut sess_b = Session::new(paths.clone(), false, false).unwrap();
+    sess_b.zpw_sek = Some("sek_b".into());
+    sess_b.login = Some(LoginInfo {
+        uin: "2002".into(),
+        display_name: "Account B".into(),
+        zpw_sek: "sek_b".into(),
+        zpw_enk: String::new(),
+        send2me_id: String::new(),
+        avatar: String::new(),
+    });
+    sess_b
+        .save_to_file(paths.account_session_file("2002"))
+        .unwrap();
+
+    let engine = CoreEngine::builder(sess_a.clone())
+        .db_path(":memory:")
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
+
+    let stale_cfg = LoginConfigWireData::from_value(&json!({
+        "uid": "1001",
+        "zpw_sek": "sek_a_resurrected",
+        "zpw_enk": "0102030405060708090a0b0c0d0e0f10",
+        "dName": "Resurrected A"
+    }));
+    let stale_login_info = json!({
+        "error_code": 0,
+        "data": {
+            "uid": "1001",
+            "zpw_sek": "sek_a_resurrected",
+            "zpw_enk": "0102030405060708090a0b0c0d0e0f10",
+            "dName": "Resurrected A"
+        }
+    });
+    let server_info = ServerInfoWireData::from_value(&json!({
+        "qrFormatTrustDevice": 99
+    }));
+
+    // 1. Interleaved logout() must block every post-RPC apply from resurrecting the session.
+    let (_probe_before_logout, guard_before_logout) = engine.capture_auth_rpc_probe();
+    engine.logout().await;
+
+    assert!(!engine.apply_login_password_guarded(&guard_before_logout, Some(&stale_cfg)));
+    assert!(!engine.apply_login_info_guarded(&guard_before_logout, &stale_login_info));
+    assert!(engine
+        .apply_synced_profile_guarded(
+            &guard_before_logout,
+            Some(("1001".into(), "Resurrected A".into())),
+            Some("https://cdn.example/a.jpg"),
+            Some("https://cdn.example/fallback.jpg"),
+        )
+        .is_none());
+    assert!(!engine.apply_server_info_guarded(&guard_before_logout, &server_info));
+
+    {
+        let s = engine.lock_session();
+        assert!(!s.has_live_credentials());
+        assert!(s.login.is_none());
+        assert!(s.zpw_sek.is_none());
+        assert!(s.secret_key.is_none());
+    }
+
+    // 2. Interleaved switch_account() must block stale Account A applies from corrupting Account B.
+    {
+        let mut s = engine.lock_session();
+        *s = sess_a;
+    }
+    let (_probe_a, guard_a) = engine.capture_auth_rpc_probe();
+    engine.switch_account("2002").await;
+
+    assert!(!engine.apply_login_password_guarded(&guard_a, Some(&stale_cfg)));
+    assert!(!engine.apply_login_info_guarded(&guard_a, &stale_login_info));
+    assert!(engine
+        .apply_synced_profile_guarded(
+            &guard_a,
+            Some(("1001".into(), "Account A".into())),
+            Some("https://cdn.example/a.jpg"),
+            Some("https://cdn.example/fallback.jpg"),
+        )
+        .is_none());
+    assert!(!engine.apply_server_info_guarded(&guard_a, &server_info));
+
+    {
+        let s = engine.lock_session();
+        assert_eq!(s.zpw_sek.as_deref(), Some("sek_b"));
+        let login = s.login.as_ref().expect("Account B login preserved");
+        assert_eq!(login.uin, "2002");
+        assert_eq!(login.display_name, "Account B");
+        assert!(login.avatar.is_empty());
+    }
+
+    // 3. Matching guard on a live session succeeds and applies profile updates.
+    {
+        let mut s = engine.lock_session();
+        s.secret_key = Some(vec![2u8; 32]);
+    }
+    let (_probe_b, guard_b) = engine.capture_auth_rpc_probe();
+    let updated = engine
+        .apply_synced_profile_guarded(
+            &guard_b,
+            Some(("2002".into(), "Account B Updated".into())),
+            Some("https://cdn.example/b.jpg"),
+            None,
+        )
+        .expect("matching guard on live session must apply");
+    let login_b = updated.login.as_ref().expect("Account B login present");
+    assert_eq!(login_b.uin, "2002");
+    assert_eq!(login_b.display_name, "Account B Updated");
+    assert_eq!(login_b.avatar, "https://cdn.example/b.jpg");
+}
