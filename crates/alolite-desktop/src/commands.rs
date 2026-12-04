@@ -21,22 +21,34 @@ pub async fn dispatch_command(
     state: State<'_, AppCoreState>,
     cmd: CoreCommand,
 ) -> Result<(), CoreErrorDto> {
-    if let Some(tray) = &state.tray {
-        match &cmd {
-            CoreCommand::SendSeen { thread_id, .. } => tray.mark_thread_read(thread_id),
-            CoreCommand::MarkThreadUnread {
-                thread_id, unread, ..
-            } => tray.mark_thread_unread(thread_id, *unread),
-            _ => {}
+    let post_tray_update = match &cmd {
+        CoreCommand::SendSeen {
+            thread_id,
+            last_msg_id,
+            ..
+        } => Some((thread_id.clone(), Some(last_msg_id.clone()), None)),
+        CoreCommand::MarkThreadUnread {
+            thread_id, unread, ..
+        } => Some((thread_id.clone(), None, Some(*unread))),
+        _ => None,
+    };
+
+    state.engine.dispatch_command(cmd).await?;
+
+    if let (Some(tray), Some((thread_id, seen_id, mark_unread))) = (&state.tray, post_tray_update) {
+        if let Some(unread) = mark_unread {
+            tray.mark_thread_unread(&thread_id, unread);
+        } else {
+            tray.mark_thread_read(&thread_id, seen_id.as_deref());
         }
     }
-    state.engine.dispatch_command(cmd).await
+    Ok(())
 }
 
 #[tauri::command]
 pub fn mark_thread_read_local(state: State<'_, AppCoreState>, thread_id: String) {
     if let Some(tray) = &state.tray {
-        tray.mark_thread_read(&thread_id);
+        tray.mark_thread_read(&thread_id, None);
     }
 }
 

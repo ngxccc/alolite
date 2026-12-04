@@ -76,8 +76,8 @@ async fn main() -> anyhow::Result<()> {
             } else if let Some(ctrl) = &tray {
                 ctrl.show_main_window();
             } else if let Some(win) = app.get_webview_window("main") {
-                let _ = win.show();
-                let _ = win.set_focus();
+                drop(win.show());
+                drop(win.set_focus());
             }
 
             let sink = Arc::new(TauriEventSink {
@@ -85,6 +85,9 @@ async fn main() -> anyhow::Result<()> {
                 tray: tray.clone(),
             });
             let engine = CoreEngine::builder(session).sink(sink).build();
+            if let Some(ctrl) = &tray {
+                ctrl.apply_initial_settings(&engine.settings());
+            }
             engine.start_background_loops(api_port);
             app.manage(AppCoreState { engine, tray });
             Ok(())
@@ -93,23 +96,28 @@ async fn main() -> anyhow::Result<()> {
             if window.label() != "main" {
                 return;
             }
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                let state = window.state::<AppCoreState>();
-                let minimize = state.engine.settings().minimize_to_tray;
-                if minimize {
-                    if let Some(tray) = &state.tray {
-                        if tray.is_tray_available() {
-                            api.prevent_close();
-                            tray.hide_main_window();
-                            return;
+            let state = window.state::<AppCoreState>();
+            match event {
+                WindowEvent::CloseRequested { api, .. } => {
+                    let minimize = state.engine.settings().minimize_to_tray;
+                    if minimize {
+                        if let Some(tray) = &state.tray {
+                            if tray.is_tray_available() {
+                                api.prevent_close();
+                                tray.hide_main_window();
+                                return;
+                            }
                         }
                     }
+                    launcher_badge::clear_launcher_badge_sync(window.app_handle());
+                    logger::flush_log_file();
                 }
-                if let Some(tray) = &state.tray {
-                    tray.clear_badges();
-                } else {
-                    launcher_badge::update_launcher_badge(window.app_handle(), 0);
+                WindowEvent::Focused(_) | WindowEvent::Resized(_) => {
+                    if let Some(tray) = &state.tray {
+                        tray.sync_visibility_label();
+                    }
                 }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![

@@ -1,19 +1,21 @@
 //! System tray icon, context menu (Show/Hide, Quit), window visibility toggling,
-//! and real-time unread badge synchronization.
+//! and serialized real-time unread badge synchronization.
 
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
+use alolite_core::clock;
 use alolite_core::core::desktop_tray::{
     format_tray_tooltip, BadgeIconCompositor, UnreadBadgeTracker,
 };
 use alolite_core::protocol::messaging::Thread;
-use alolite_core::{AppSettings, CoreEvent};
+use alolite_core::{logger, AppSettings, CoreEvent};
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Wry};
+use tokio::sync::watch;
 
+use crate::commands::AppCoreState;
 use crate::launcher_badge;
 use crate::tray_host::TrayHostMonitor;
 
@@ -33,7 +35,7 @@ pub struct TrayController {
     compositor: BadgeIconCompositor,
     host_monitor: Arc<TrayHostMonitor>,
     tracker: Mutex<UnreadBadgeTracker>,
-    last_count: AtomicU32,
+    count_tx: watch::Sender<u32>,
     toggle_item: MenuItem<Wry>,
     tray: TrayIcon<Wry>,
 }
@@ -86,100 +88,167 @@ impl TrayController {
             })
             .build(app)?;
 
-        Ok(Arc::new(Self {
+        let (count_tx, mut count_rx) = watch::channel(0u32);
+        let ctrl = Arc::new(Self {
             app: app.clone(),
             profile,
             compositor,
             host_monitor,
             tracker: Mutex::new(UnreadBadgeTracker::new()),
-            last_count: AtomicU32::new(0),
+            count_tx,
             toggle_item,
             tray,
-        }))
+        });
+
+        // Single serialized consumer coalesces badge bursts, offloads blocking tray main-thread
+        // round-trips onto `spawn_blocking`, and wakes when a temporary mute expires.
+        let weak = Arc::downgrade(&ctrl);
+        tauri::async_runtime::spawn(async move {
+            let mut applied_count: u32 = 0;
+            loop {
+                let next_expiry = weak.upgrade().and_then(|c| {
+                    let guard = c
+                        .tracker
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    guard.next_mute_expiry(clock::unix_now())
+                });
+
+                let changed = match next_expiry {
+                    Some(until) => {
+                        let wait_secs = (until - clock::unix_now()).max(1) as u64;
+                        tokio::select! {
+                            res = count_rx.changed() => res.is_ok(),
+                            () = tokio::time::sleep(std::time::Duration::from_secs(wait_secs)) => {
+                                if let Some(c) = weak.upgrade() {
+                                    let refreshed = {
+                                        let guard = c
+                                            .tracker
+                                            .lock()
+                                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                        guard.total_unread()
+                                    };
+                                    drop(c.count_tx.send(refreshed));
+                                }
+                                true
+                            }
+                        }
+                    }
+                    None => count_rx.changed().await.is_ok(),
+                };
+
+                if !changed {
+                    break;
+                }
+                let Some(c) = weak.upgrade() else {
+                    break;
+                };
+                let target = *count_rx.borrow_and_update();
+                if target == applied_count {
+                    continue;
+                }
+                applied_count = target;
+
+                let c_for_tray = Arc::clone(&c);
+                drop(
+                    tokio::task::spawn_blocking(move || {
+                        c_for_tray.apply_tray_visuals(target);
+                    })
+                    .await,
+                );
+                launcher_badge::update_launcher_badge_async(&c.app, target).await;
+            }
+        });
+
+        Ok(ctrl)
     }
 
     pub fn is_tray_available(&self) -> bool {
         self.host_monitor.is_available()
     }
 
+    pub fn apply_initial_settings(&self, settings: &AppSettings) {
+        let mut guard = self
+            .tracker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let count = guard.apply_settings(settings);
+        drop(self.count_tx.send(count));
+    }
+
     pub fn show_main_window(&self) {
         if let Some(win) = self.app.get_webview_window("main") {
-            let _ = win.unminimize();
-            let _ = win.show();
-            let _ = win.set_focus();
+            drop(win.unminimize());
+            drop(win.show());
+            drop(win.set_focus());
         }
-        let _ = self.toggle_item.set_text(LABEL_HIDE);
+        drop(self.toggle_item.set_text(LABEL_HIDE));
     }
 
     pub fn hide_main_window(&self) {
         if let Some(win) = self.app.get_webview_window("main") {
-            let _ = win.hide();
+            drop(win.hide());
         }
-        let _ = self.toggle_item.set_text(LABEL_SHOW);
+        drop(self.toggle_item.set_text(LABEL_SHOW));
+    }
+
+    /// Re-syncs the Show/Hide tray menu label after OS taskbar minimize/restore/focus events.
+    pub fn sync_visibility_label(&self) {
+        let Some(win) = self.app.get_webview_window("main") else {
+            return;
+        };
+        let shown = win.is_visible().unwrap_or(false) && !win.is_minimized().unwrap_or(false);
+        drop(
+            self.toggle_item
+                .set_text(if shown { LABEL_HIDE } else { LABEL_SHOW }),
+        );
     }
 
     pub fn seed_from_snapshot(&self, threads: &[Thread], settings: &AppSettings) {
-        let count = {
-            let mut guard = self
-                .tracker
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard.seed_from_snapshot(threads, settings)
-        };
-        self.apply_unread_count(count);
+        let mut guard = self
+            .tracker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let count = guard.seed_from_snapshot(threads, settings);
+        drop(self.count_tx.send(count));
     }
 
     pub fn handle_core_event(&self, event: &CoreEvent) {
-        let maybe_count = {
-            let mut guard = self
-                .tracker
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard.apply_event(event)
-        };
-        if let Some(count) = maybe_count {
-            self.apply_unread_count(count);
+        let mut guard = self
+            .tracker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(count) = guard.apply_event(event) {
+            drop(self.count_tx.send(count));
         }
     }
 
-    pub fn mark_thread_read(&self, thread_id: &str) {
-        let count = {
-            let mut guard = self
-                .tracker
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard.mark_thread_read(thread_id)
-        };
-        self.apply_unread_count(count);
+    pub fn mark_thread_read(&self, thread_id: &str, seen_id: Option<&str>) {
+        let mut guard = self
+            .tracker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let count = guard.mark_thread_read(thread_id, seen_id);
+        drop(self.count_tx.send(count));
     }
 
     pub fn mark_thread_unread(&self, thread_id: &str, unread: bool) {
-        let count = {
-            let mut guard = self
-                .tracker
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard.mark_thread_unread(thread_id, unread)
-        };
-        self.apply_unread_count(count);
+        let mut guard = self
+            .tracker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let count = guard.mark_thread_unread(thread_id, unread);
+        drop(self.count_tx.send(count));
     }
 
-    pub fn clear_badges(&self) {
-        self.apply_unread_count(0);
-    }
-
-    fn apply_unread_count(&self, count: u32) {
-        let prev = self.last_count.swap(count, Ordering::Relaxed);
-        if prev == count {
-            return;
-        }
+    fn apply_tray_visuals(&self, count: u32) {
         let icon = self.compositor.tray_icon_for_count(count);
         let tauri_img = Image::new_owned(icon.rgba, icon.width, icon.height);
-        let _ = self.tray.set_icon(Some(tauri_img));
-        let _ = self
-            .tray
-            .set_tooltip(Some(format_tray_tooltip(self.profile.as_deref(), count)));
-        launcher_badge::update_launcher_badge(&self.app, count);
+        drop(self.tray.set_icon(Some(tauri_img)));
+        drop(
+            self.tray
+                .set_tooltip(Some(format_tray_tooltip(self.profile.as_deref(), count))),
+        );
     }
 }
 
@@ -190,17 +259,37 @@ fn toggle_window_visibility(app: &AppHandle, toggle_item: &MenuItem<Wry>) {
     let is_visible = win.is_visible().unwrap_or(false);
     let is_minimized = win.is_minimized().unwrap_or(false);
     if is_visible && !is_minimized {
-        let _ = win.hide();
-        let _ = toggle_item.set_text(LABEL_SHOW);
+        drop(win.hide());
+        drop(toggle_item.set_text(LABEL_SHOW));
     } else {
-        let _ = win.unminimize();
-        let _ = win.show();
-        let _ = win.set_focus();
-        let _ = toggle_item.set_text(LABEL_HIDE);
+        drop(win.unminimize());
+        drop(win.show());
+        drop(win.set_focus());
+        drop(toggle_item.set_text(LABEL_HIDE));
     }
 }
 
-pub fn quit_application(app: &AppHandle) {
-    launcher_badge::update_launcher_badge(app, 0);
-    app.exit(0);
+fn quit_application(app: &AppHandle) {
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Some(state) = handle.try_state::<AppCoreState>() {
+            let engine = Arc::clone(&state.engine);
+            drop(
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(1),
+                    engine.dispatch_command(alolite_core::core::ipc::CoreCommand::EndCall),
+                )
+                .await,
+            );
+        }
+        let h_for_clear = handle.clone();
+        drop(
+            tokio::task::spawn_blocking(move || {
+                launcher_badge::clear_launcher_badge_sync(&h_for_clear);
+                logger::flush_log_file();
+            })
+            .await,
+        );
+        handle.exit(0);
+    });
 }

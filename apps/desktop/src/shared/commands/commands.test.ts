@@ -4,6 +4,7 @@ import {
   answerCall,
   cancelCloudSync,
   exportDiagnosticReport,
+  markThreadReadLocal,
   lookupPhone,
   openDiagnosticsDir,
   openExternalUrl,
@@ -139,5 +140,19 @@ describe("shared/commands stateless IPC dispatchers", () => {
     });
     await setContactAlias("1001", "Anh Minh");
     expect(calls).toEqual([["1001", "Anh Minh"]]);
+  });
+
+  it("forwards markThreadReadLocal to IpcClient", async () => {
+    const readIds: string[] = [];
+    setIpcClient({
+      ...getIpcClient(),
+      markThreadReadLocal: (threadId) => {
+        readIds.push(threadId);
+        return Promise.resolve();
+      },
+    });
+
+    await markThreadReadLocal("u_tray_1");
+    expect(readIds).toEqual(["u_tray_1"]);
   });
 });

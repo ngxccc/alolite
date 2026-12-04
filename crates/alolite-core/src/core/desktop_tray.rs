@@ -1,6 +1,5 @@
 //! Platform-independent desktop tray helpers: CLI flags, unread badge aggregation,
 //! and pure-Rust RGBA badge icon compositing.
-//!
 //! Kept in `alolite-core` so all badge counting and icon rendering logic is
 //! exercised by `cargo test -p alolite-core` across headless Linux and Windows CI.
 
@@ -89,9 +88,9 @@ impl ThreadBadgeEntry {
 
     fn merge_thread(&mut self, incoming: &Thread) {
         let mut merged_unread = self.unread.clone();
-        // Incoming snapshot copies from network/poll may omit `fresh` when deserialized;
-        // preserve existing unread IDs and merge incoming IDs, advancing seen pointers.
-        if incoming.unread.fresh {
+        if incoming.unread.fresh
+            && (merged_unread.last_seen_id.is_some() || incoming.unread.last_seen_id.is_some())
+        {
             merged_unread.merge_metadata(&incoming.unread);
         } else {
             if let Some(seen) = &incoming.unread.last_seen_id {
@@ -111,32 +110,38 @@ impl ThreadBadgeEntry {
                     merged_unread.mention_ids.insert(id.clone());
                 }
             }
-            if incoming.unread.marked_unread {
-                merged_unread.marked_unread = true;
-            }
             if incoming.unread.settings_fresh {
                 merged_unread.muted = incoming.unread.muted;
                 merged_unread.muted_until = incoming.unread.muted_until;
+                merged_unread.marked_unread = incoming.unread.marked_unread;
                 merged_unread.settings_fresh = true;
+            } else if incoming.unread.marked_unread {
+                merged_unread.marked_unread = true;
             }
         }
         self.unread = merged_unread;
-        if incoming.presentation.muted {
-            self.presentation_muted = true;
-        }
-        if incoming.presentation.hidden {
-            self.presentation_hidden = true;
+        if incoming.unread.settings_fresh {
+            self.presentation_muted = incoming.presentation.muted;
+            self.presentation_hidden = incoming.presentation.hidden;
+        } else {
+            if incoming.presentation.muted {
+                self.presentation_muted = true;
+            }
+            if incoming.presentation.hidden {
+                self.presentation_hidden = true;
+            }
         }
     }
 
     fn is_muted_at(&self, settings_muted_until: Option<i64>, now_unix: i64) -> bool {
         if let Some(until) = settings_muted_until {
-            if until == -1 || until > now_unix {
-                return true;
-            }
+            return until == -1 || until > now_unix;
         }
         if self.unread.muted {
             return self.unread.muted_until.is_none_or(|until| until > now_unix);
+        }
+        if self.unread.settings_fresh {
+            return false;
         }
         self.presentation_muted
     }
@@ -168,12 +173,13 @@ impl UnreadBadgeTracker {
         Self::default()
     }
 
-    /// Replaces tracked threads and settings from an initial bootstrap snapshot.
+    /// Merges an initial bootstrap snapshot into tracked state without dropping earlier live events.
     pub fn seed_from_snapshot(&mut self, threads: &[Thread], settings: &AppSettings) -> u32 {
-        self.threads.clear();
         for t in threads {
             self.threads
-                .insert(t.id.clone(), ThreadBadgeEntry::from_thread(t));
+                .entry(t.id.clone())
+                .and_modify(|e| e.merge_thread(t))
+                .or_insert_with(|| ThreadBadgeEntry::from_thread(t));
         }
         self.apply_settings(settings)
     }
@@ -218,6 +224,8 @@ impl UnreadBadgeTracker {
             }
             CoreEvent::AccountSwitched { threads, .. } => {
                 self.threads.clear();
+                self.muted_threads.clear();
+                self.hidden_threads.clear();
                 for t in threads {
                     self.threads
                         .insert(t.id.clone(), ThreadBadgeEntry::from_thread(t));
@@ -250,32 +258,48 @@ impl UnreadBadgeTracker {
                 Some(self.total_unread_at(now))
             }
             CoreEvent::MuteEventsReceived(events) => {
+                let now = clock::unix_now();
                 for ev in events {
-                    if ev.muted {
+                    let active = ev.muted && ev.muted_until.is_none_or(|until| until > now);
+                    if active {
                         let until = ev.muted_until.unwrap_or(-1);
                         self.muted_threads.insert(ev.thread_id.clone(), until);
                     } else {
                         self.muted_threads.remove(&ev.thread_id);
                     }
                     if let Some(entry) = self.threads.get_mut(&ev.thread_id) {
-                        entry.unread.muted = ev.muted;
-                        entry.unread.muted_until = ev.muted_until;
-                        entry.presentation_muted = ev.muted;
+                        entry.unread.muted = active;
+                        entry.unread.muted_until = if active { ev.muted_until } else { None };
+                        entry.unread.settings_fresh = true;
+                        entry.presentation_muted = active;
                     }
                 }
-                Some(self.total_unread())
+                Some(self.total_unread_at(now))
             }
-            CoreEvent::LoggedOut | CoreEvent::LocalDataWiped => {
+            CoreEvent::LoggedOut | CoreEvent::LocalDataWiped | CoreEvent::SessionExpired(_) => {
                 self.threads.clear();
+                self.muted_threads.clear();
+                self.hidden_threads.clear();
                 Some(0)
             }
             _ => None,
         }
     }
 
-    /// Marks a thread as read locally (e.g. on `SendSeen` or user opening a thread with `block_seen`).
-    pub fn mark_thread_read(&mut self, thread_id: &str) -> u32 {
+    /// Marks a thread read locally and advances `last_seen_id` so stale polls cannot resurrect it.
+    pub fn mark_thread_read(&mut self, thread_id: &str, seen_id: Option<&str>) -> u32 {
         if let Some(entry) = self.threads.get_mut(thread_id) {
+            if let Some(id) = seen_id.map(str::trim).filter(|s| !s.is_empty()) {
+                entry.unread.advance_seen(id);
+            } else if let Some(max_id) = entry
+                .unread
+                .unread_ids
+                .iter()
+                .max_by(|a, b| compare_ids(a, b).unwrap_or_else(|| a.cmp(b)))
+                .cloned()
+            {
+                entry.unread.advance_seen(&max_id);
+            }
             entry.unread.unread_ids.clear();
             entry.unread.mention_ids.clear();
             entry.unread.marked_unread = false;
@@ -289,11 +313,44 @@ impl UnreadBadgeTracker {
         if unread {
             entry.unread.marked_unread = true;
         } else {
+            if let Some(max_id) = entry
+                .unread
+                .unread_ids
+                .iter()
+                .max_by(|a, b| compare_ids(a, b).unwrap_or_else(|| a.cmp(b)))
+                .cloned()
+            {
+                entry.unread.advance_seen(&max_id);
+            }
             entry.unread.unread_ids.clear();
             entry.unread.mention_ids.clear();
             entry.unread.marked_unread = false;
         }
         self.total_unread()
+    }
+
+    /// Returns the earliest future temporary mute expiry timestamp (unix seconds) among threads
+    /// that currently have unread items, so the desktop tray worker can recompute on expiry.
+    pub fn next_mute_expiry(&self, now_unix: i64) -> Option<i64> {
+        let mut earliest: Option<i64> = None;
+        for (id, entry) in &self.threads {
+            if entry.presentation_hidden
+                || self.hidden_threads.contains(id)
+                || entry.unread_contribution() == 0
+            {
+                continue;
+            }
+            let candidates = [
+                self.muted_threads.get(id).copied(),
+                entry.unread.muted_until,
+            ];
+            for until in candidates.into_iter().flatten() {
+                if until > now_unix {
+                    earliest = Some(earliest.map_or(until, |cur| cur.min(until)));
+                }
+            }
+        }
+        earliest
     }
 
     /// Computes total unread badge count at the current wall-clock unix timestamp.
@@ -332,14 +389,14 @@ pub struct BadgeIconCompositor {
 }
 
 impl BadgeIconCompositor {
-    /// Decodes a PNG byte slice and scales it to `target_size x target_size` (default 64x64)
-    /// for fast, crisp tray icon compositing.
+    /// Decodes a PNG byte slice and scales it to `target_size x target_size` (minimum 16px).
     pub fn from_png_bytes(png_bytes: &[u8], target_size: u32) -> anyhow::Result<Self> {
+        let size = target_size.max(16);
         let img = image::load_from_memory_with_format(png_bytes, ImageFormat::Png)?;
-        let resized = if img.width() == target_size && img.height() == target_size {
+        let resized = if img.width() == size && img.height() == size {
             img.to_rgba8()
         } else {
-            img.resize_exact(target_size, target_size, FilterType::Lanczos3)
+            img.resize_exact(size, size, FilterType::Lanczos3)
                 .to_rgba8()
         };
         Ok(Self {
@@ -366,14 +423,22 @@ impl BadgeIconCompositor {
         let w = icon.width as i32;
         let h = icon.height as i32;
 
-        // Pill dimensions scale with icon size (tuned for 64x64 tray icons).
-        let glyph_scale = ((w.min(h) / 32).max(1)) as u32;
+        // Keep 3-char "99+" compact so the app icon stays recognizable at 64x64.
+        let mut glyph_scale = if label.len() >= 3 {
+            ((w.min(h) / 48).max(1)) as u32
+        } else {
+            ((w.min(h) / 32).max(1)) as u32
+        };
+        while glyph_scale > 1 && (measure_text_width(&label, glyph_scale) as i32) + 6 > w - 2 {
+            glyph_scale -= 1;
+        }
+
         let text_w = measure_text_width(&label, glyph_scale) as i32;
         let text_h = (7 * glyph_scale) as i32;
-        let pad_x = (4 * glyph_scale as i32).max(4);
-        let pad_y = (3 * glyph_scale as i32).max(3);
+        let pad_x = (3 * glyph_scale as i32).max(3);
+        let pad_y = (2 * glyph_scale as i32).max(2);
 
-        let pill_h = (text_h + pad_y * 2).min(h * 3 / 5);
+        let pill_h = (text_h + pad_y * 2).min(h - 2).max(text_h + 2);
         let pill_w = (text_w + pad_x * 2).max(pill_h).min(w - 2);
         let x0 = (w - pill_w - 1).max(0);
         let y0 = 1.min((h - pill_h).max(0));
@@ -447,8 +512,8 @@ fn draw_rounded_pill(icon: &mut RgbaIcon, x0: i32, y0: i32, w: i32, h: i32, colo
     if w <= 0 || h <= 0 {
         return;
     }
-    let r = (h as f32) / 2.0;
-    let cy = (y0 as f32) + r;
+    let r = (h.min(w) as f32) / 2.0;
+    let cy = (y0 as f32) + (h as f32) / 2.0;
     let left_cx = (x0 as f32) + r;
     let right_cx = (x0 as f32) + (w as f32) - r;
 
@@ -465,7 +530,6 @@ fn draw_rounded_pill(icon: &mut RgbaIcon, x0: i32, y0: i32, w: i32, h: i32, colo
                 0.0
             };
             let dist = (dx * dx + dy * dy).sqrt();
-            // 1px anti-aliased edge
             let coverage = (r - dist + 0.5).clamp(0.0, 1.0);
             if coverage > 0.0 {
                 let mut c = color;
@@ -552,6 +616,7 @@ fn draw_bitmap_text(icon: &mut RgbaIcon, text: &str, x0: i32, y0: i32, scale: u3
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, reason = "unit test assertions")]
 mod tests {
     use super::*;
     use crate::protocol::messaging::unread::MuteControlEvent;
@@ -635,13 +700,15 @@ mod tests {
 
         tracker.seed_from_snapshot(&threads, &settings);
         assert_eq!(tracker.total_unread_at(1_000), 6);
+        assert_eq!(tracker.next_mute_expiry(1_000), Some(2_000));
 
         // After temp mute expires at t=3000, t_muted_temp starts counting (+1 => 7).
         assert_eq!(tracker.total_unread_at(3_000), 7);
+        assert_eq!(tracker.next_mute_expiry(3_000), None);
     }
 
     #[test]
-    fn unread_tracker_handles_partial_updates_mute_events_mark_read_and_logout() {
+    fn unread_tracker_handles_partial_updates_mute_events_mark_read_and_stale_polls() {
         let mut tracker = UnreadBadgeTracker::new();
         let settings = AppSettings::default();
         tracker.seed_from_snapshot(&[make_thread("t1", &["10"], false)], &settings);
@@ -675,19 +742,66 @@ mod tests {
         }]));
         assert_eq!(count, Some(3));
 
-        // Reading t2 locally clears it.
-        assert_eq!(tracker.mark_thread_read("t2"), 1);
+        // Reading t2 locally advances last_seen_id to 21 and clears it.
+        assert_eq!(tracker.mark_thread_read("t2", None), 1);
 
-        // Marking t2 unread adds 1.
-        assert_eq!(tracker.mark_thread_unread("t2", true), 2);
+        // Stale non-fresh poll containing old IDs <= 21 must NOT resurrect t2's badge.
+        let mut stale = make_thread("t2", &["20", "21"], false);
+        stale.unread.fresh = false;
+        assert_eq!(
+            tracker.apply_event(&CoreEvent::ThreadsUpdated(vec![stale])),
+            Some(1)
+        );
 
-        // Logout clears everything.
+        // Newer message ID 22 DOES increment the badge.
+        let mut newer = make_thread("t2", &["22"], false);
+        newer.unread.fresh = false;
+        assert_eq!(
+            tracker.apply_event(&CoreEvent::ThreadsUpdated(vec![newer])),
+            Some(2)
+        );
+
+        // Marking t3 unread adds 1.
+        assert_eq!(tracker.mark_thread_unread("t3", true), 3);
+
+        // SessionExpired and LoggedOut clear everything including muted/hidden state.
+        assert_eq!(
+            tracker.apply_event(&CoreEvent::SessionExpired("expired".into())),
+            Some(0)
+        );
         assert_eq!(tracker.apply_event(&CoreEvent::LoggedOut), Some(0));
     }
 
     #[test]
+    fn account_switch_clears_previous_account_muted_and_hidden_sets() {
+        let mut tracker = UnreadBadgeTracker::new();
+        let mut settings = AppSettings::default();
+        settings.muted_threads.insert("shared_group".into(), -1);
+        settings.hidden_threads.insert("hidden_id".into());
+        tracker.seed_from_snapshot(&[make_thread("shared_group", &["10"], false)], &settings);
+        assert_eq!(tracker.total_unread(), 0);
+
+        // Switching to Account B with the same thread ID must NOT inherit Account A's mute/hide.
+        let count = tracker.apply_event(&CoreEvent::AccountSwitched {
+            uin: "222".into(),
+            name: "Account B".into(),
+            avatar: None,
+            threads: vec![
+                make_thread("shared_group", &["10"], false),
+                make_thread("hidden_id", &["20"], false),
+            ],
+        });
+        assert_eq!(count, Some(2));
+    }
+
+    #[test]
+    fn app_settings_missing_minimize_to_tray_defaults_to_true() {
+        let parsed: AppSettings = serde_json::from_str("{}").expect("deserialize default json");
+        assert!(parsed.minimize_to_tray);
+    }
+
+    #[test]
     fn badge_icon_compositor_renders_tray_and_overlay_icons() {
-        // Generate a tiny synthetic 64x64 solid-blue PNG in memory.
         let img = image::RgbaImage::from_pixel(64, 64, image::Rgba([0, 104, 255, 255]));
         let mut png_bytes = Vec::new();
         img.write_to(&mut std::io::Cursor::new(&mut png_bytes), ImageFormat::Png)
@@ -704,6 +818,11 @@ mod tests {
 
         let badged_99_plus = comp.tray_icon_for_count(150);
         assert_ne!(badged_99_plus.rgba, badged.rgba);
+
+        // Small target_size must clamp safely without panicking.
+        let tiny = BadgeIconCompositor::from_png_bytes(&png_bytes, 8).expect("decode tiny");
+        assert_eq!(tiny.base_icon().width, 16);
+        let _ = tiny.tray_icon_for_count(150);
 
         assert!(BadgeIconCompositor::overlay_badge_for_count(0).is_none());
         let overlay = BadgeIconCompositor::overlay_badge_for_count(12).expect("overlay");

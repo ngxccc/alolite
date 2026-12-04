@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { getIpcClient, resetIpcClient, setIpcClient } from "@/shared/api/ipc";
 import type {
   AppSettings,
   ChatMessage,
@@ -831,6 +832,7 @@ describe("coreEventRouter + feature domain invariants", () => {
     expect(useChatStore.getState().threads.map((t) => t.id)).toEqual(["u_new", "u_old"]);
   });
 
+<<<<<<< HEAD
   it("hydrates and updates contactAliases on bootstrapStores and ContactAliasesSynced", () => {
     bootstrapStores({
       app_version: "0.4.0",
@@ -888,5 +890,36 @@ describe("coreEventRouter + feature domain invariants", () => {
 
     dispatchCoreEvent({ type: "LoggedOut" });
     expect(useContactsStore.getState().contactAliases).toEqual({});
+  });
+
+  it("syncs markThreadReadLocal when ThreadsUpdated delivers unread items for the active thread", () => {
+    const readCalls: string[] = [];
+    setIpcClient({
+      ...getIpcClient(),
+      markThreadReadLocal: (threadId) => {
+        readCalls.push(threadId);
+        return Promise.resolve();
+      },
+    });
+
+    try {
+      useAuthStore.getState().setLoggedIn({ uin: "100", displayName: "Me", avatar: null });
+      useChatStore.getState().setThreads([makeThread("t_active", "Active", 1000)]);
+      useChatStore.getState().selectThread("t_active");
+
+      const incoming = makeThread("t_active", "Active", 1000);
+      incoming.unread = {
+        last_seen_id: "100",
+        unread_ids: ["101"],
+        mention_ids: [],
+        muted: false,
+        muted_until: null,
+        marked_unread: false,
+      };
+      dispatchCoreEvent({ type: "ThreadsUpdated", payload: { threads: [incoming] } });
+      expect(readCalls).toEqual(["t_active"]);
+    } finally {
+      resetIpcClient();
+    }
   });
 });

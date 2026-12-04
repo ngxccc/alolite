@@ -1,4 +1,5 @@
 import { sortThreads } from "@/features/threads/utils/threads";
+import { getIpcClient } from "@/shared/api/ipc";
 import { VI_AUTH_ERRORS, VI_CORE_ERRORS, VI_PHONE_SYNC_STAGES } from "@/shared/i18n/vi";
 import type {
   ChatMessage,
@@ -180,11 +181,21 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       );
       return;
 
-    case "ThreadsUpdated":
+    case "ThreadsUpdated": {
       if (!auth.loggedIn || event.payload.threads.length === 0) return;
+      const activeId = chat.selectedThreadId;
+      const activeHasUnread =
+        activeId != null &&
+        event.payload.threads.some(
+          (t) => t.id === activeId && (t.unread.unread_ids.length > 0 || t.unread.marked_unread),
+        );
       chat.mergeThreadsUpdate(event.payload.threads);
+      if (activeId && activeHasUnread && (typeof document === "undefined" || !document.hidden)) {
+        void getIpcClient().markThreadReadLocal(activeId);
+      }
       ui.setStatusMessage(`Trực tuyến · Cập nhật ${formatClockNow()}`);
       return;
+    }
 
     case "MessageSent": {
       const now = formatClockNow();

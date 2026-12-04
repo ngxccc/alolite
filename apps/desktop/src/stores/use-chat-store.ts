@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
+import { getIpcClient } from "@/shared/api/ipc";
 import {
   advanceUnreadSeenFromMessages,
   mergeThreadInto,
@@ -110,7 +111,13 @@ export const useChatStore = create<ChatStoreState>()(
         state.threads = threads;
       }),
 
-    selectThread: (threadId) =>
+    selectThread: (threadId) => {
+      const targetBefore = threadId
+        ? useChatStore.getState().threads.find((t) => t.id === threadId)
+        : undefined;
+      const notifyRead =
+        targetBefore != null &&
+        (targetBefore.unread.unread_ids.length > 0 || targetBefore.unread.marked_unread);
       set((state) => {
         state.selectedThreadId = threadId;
         state.replyingTo = null;
@@ -121,7 +128,11 @@ export const useChatStore = create<ChatStoreState>()(
             advanceUnreadSeenFromMessages(target);
           }
         }
-      }),
+      });
+      if (threadId && notifyRead) {
+        void getIpcClient().markThreadReadLocal(threadId);
+      }
+    },
 
     setThreadFilter: (filter) =>
       set((state) => {
