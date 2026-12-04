@@ -1,17 +1,24 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::io::Write;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex as StdMutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex as StdMutex, OnceLock};
+use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
-use tokio::sync::{Mutex as AsyncMutex, Semaphore};
+use tokio::sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore};
 
-use crate::services::media_resources::{read_bounded_response, MediaError};
+use crate::common::logger::log_error;
+use crate::services::media_resources::{read_bounded_response, MediaError, DISK_BUDGET};
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+const MAX_REF_BYTES: u64 = 128;
+const MAX_REDIRECTS: usize = 5;
+const FETCH_REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+const FETCH_TOTAL_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CasStoreOutcome {
@@ -35,63 +42,94 @@ pub struct CasFetchResult {
 /// - `urls/<sha256(url)>.ref` -> `<content_sha256>`
 pub struct CasDiskCache {
     root: PathBuf,
+    budget_bytes: u64,
 }
 
 impl CasDiskCache {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            budget_bytes: DISK_BUDGET,
+        }
     }
 
+    pub fn with_budget(root: impl Into<PathBuf>, budget_bytes: u64) -> Self {
+        Self {
+            root: root.into(),
+            budget_bytes: budget_bytes.max(1),
+        }
+    }
+
+    #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
     }
 
+    #[must_use]
     pub fn content_hash(bytes: &[u8]) -> String {
         crate::common::hex_lower(&Sha256::digest(bytes))
     }
 
+    #[must_use]
     pub fn blob_path(&self, content_hash: &str) -> PathBuf {
-        let prefix = content_hash.get(..2).unwrap_or("00");
-        self.root
-            .join("blobs")
-            .join(prefix)
-            .join(format!("{content_hash}.blob"))
+        if let Some(path) = self.try_blob_path(content_hash) {
+            return path;
+        }
+        self.root.join("blobs").join("00").join("invalid.blob")
     }
 
+    fn try_blob_path(&self, content_hash: &str) -> Option<PathBuf> {
+        if !is_valid_sha256_hex(content_hash) {
+            return None;
+        }
+        let prefix = content_hash.get(..2)?;
+        Some(
+            self.root
+                .join("blobs")
+                .join(prefix)
+                .join(format!("{content_hash}.blob")),
+        )
+    }
+
+    #[must_use]
     pub fn url_ref_path(&self, url: &str) -> PathBuf {
         let url_hash = Self::content_hash(url.as_bytes());
         self.root.join("urls").join(format!("{url_hash}.ref"))
     }
 
     pub fn get_by_url(&self, url: &str) -> Option<(String, Vec<u8>)> {
+        self.get_by_url_bounded(url, usize::MAX)
+    }
+
+    pub fn get_by_url_bounded(&self, url: &str, max_bytes: usize) -> Option<(String, Vec<u8>)> {
         let ref_path = self.url_ref_path(url);
-        let raw_hash = std::fs::read_to_string(&ref_path).ok()?;
+        let raw_hash = read_private_regular_string(&ref_path, MAX_REF_BYTES).ok()?;
         let hash = raw_hash.trim();
-        if !is_valid_sha256_hex(hash) {
+        let Some(blob_path) = self.try_blob_path(hash) else {
+            remove_file_best_effort(&ref_path);
             return None;
-        }
-        let blob_path = self.blob_path(hash);
-        let bytes = std::fs::read(&blob_path).ok()?;
+        };
+        let Ok(bytes) = read_private_regular_bytes(&blob_path, max_bytes as u64) else {
+            remove_file_best_effort(&ref_path);
+            return None;
+        };
         if Self::content_hash(&bytes) != hash {
-            #[allow(
-                clippy::let_underscore_must_use,
-                reason = "best-effort cleanup of corrupted CAS blob"
-            )]
-            let _ = std::fs::remove_file(&blob_path);
-            #[allow(
-                clippy::let_underscore_must_use,
-                reason = "best-effort cleanup of stale CAS url ref"
-            )]
-            let _ = std::fs::remove_file(&ref_path);
+            remove_file_best_effort(&blob_path);
+            remove_file_best_effort(&ref_path);
             return None;
         }
         Some((hash.to_owned(), bytes))
     }
 
+    pub fn remove_by_url(&self, url: &str) {
+        let ref_path = self.url_ref_path(url);
+        remove_file_best_effort(&ref_path);
+    }
+
     pub fn put_bytes(&self, bytes: &[u8]) -> Result<CasStoreOutcome, MediaError> {
         let hash = Self::content_hash(bytes);
-        let blob_path = self.blob_path(&hash);
-        if blob_path.is_file() {
+        let blob_path = self.try_blob_path(&hash).ok_or(MediaError::Io)?;
+        if is_regular_non_symlink(&blob_path) {
             return Ok(CasStoreOutcome {
                 hash,
                 path: blob_path,
@@ -100,11 +138,13 @@ impl CasDiskCache {
         }
 
         if let Some(parent) = blob_path.parent() {
-            std::fs::create_dir_all(parent)?;
-            enforce_private_dir_permissions(parent);
+            ensure_private_dir_tree(&self.root, parent)?;
         }
 
         let written_blob = write_atomic_if_absent(&blob_path, bytes)?;
+        if written_blob {
+            self.enforce_budget_best_effort(&hash);
+        }
         Ok(CasStoreOutcome {
             hash,
             path: blob_path,
@@ -116,11 +156,111 @@ impl CasDiskCache {
         let outcome = self.put_bytes(bytes)?;
         let ref_path = self.url_ref_path(url);
         if let Some(parent) = ref_path.parent() {
-            std::fs::create_dir_all(parent)?;
-            enforce_private_dir_permissions(parent);
+            ensure_private_dir_tree(&self.root, parent)?;
         }
         write_atomic_replace(&ref_path, outcome.hash.as_bytes())?;
         Ok(outcome)
+    }
+
+    pub fn clear(&self) {
+        if self.root.exists() {
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort CAS directory wipe"
+            )]
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn enforce_budget_best_effort(&self, protected_hash: &str) {
+        let blobs_dir = self.root.join("blobs");
+        if !blobs_dir.is_dir() {
+            return;
+        }
+        let mut entries: Vec<(PathBuf, String, u64, SystemTime)> = Vec::new();
+        let mut total_bytes: u64 = 0;
+
+        let Ok(prefixes) = std::fs::read_dir(&blobs_dir) else {
+            return;
+        };
+        for prefix_entry in prefixes.flatten() {
+            let prefix_path = prefix_entry.path();
+            let Ok(files) = std::fs::read_dir(&prefix_path) else {
+                continue;
+            };
+            for file_entry in files.flatten() {
+                let path = file_entry.path();
+                let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                    continue;
+                };
+                if meta.file_type().is_symlink() || !meta.is_file() {
+                    continue;
+                }
+                let size = meta.len();
+                total_bytes = total_bytes.saturating_add(size);
+                let hash = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or_default()
+                    .to_owned();
+                let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                entries.push((path, hash, size, modified));
+            }
+        }
+
+        if total_bytes <= self.budget_bytes {
+            return;
+        }
+
+        entries.sort_by_key(|entry| entry.3);
+        let mut evicted_hashes = Vec::new();
+        for (path, hash, size, _) in entries {
+            if total_bytes <= self.budget_bytes {
+                break;
+            }
+            if hash == protected_hash {
+                continue;
+            }
+            if std::fs::remove_file(&path).is_ok() {
+                total_bytes = total_bytes.saturating_sub(size);
+                if !hash.is_empty() {
+                    evicted_hashes.push(hash);
+                }
+            }
+        }
+
+        if !evicted_hashes.is_empty() {
+            self.prune_dangling_refs(&evicted_hashes);
+        }
+    }
+
+    fn prune_dangling_refs(&self, evicted_hashes: &[String]) {
+        let urls_dir = self.root.join("urls");
+        let Ok(refs) = std::fs::read_dir(&urls_dir) else {
+            return;
+        };
+        for entry in refs.flatten() {
+            let path = entry.path();
+            let Ok(content) = read_private_regular_string(&path, MAX_REF_BYTES) else {
+                continue;
+            };
+            let target = content.trim();
+            if evicted_hashes.iter().any(|h| h == target) {
+                remove_file_best_effort(&path);
+            }
+        }
+    }
+}
+
+struct InFlightGuard<'a> {
+    pipeline: &'a MediaDownloadPipeline,
+    url: String,
+    lock: Arc<AsyncMutex<()>>,
+}
+
+impl Drop for InFlightGuard<'_> {
+    fn drop(&mut self) {
+        self.pipeline.prune_url_lock(&self.url, &self.lock);
     }
 }
 
@@ -129,6 +269,7 @@ pub struct MediaDownloadPipeline {
     cache: Arc<CasDiskCache>,
     semaphore: Arc<Semaphore>,
     in_flight: StdMutex<HashMap<String, Arc<AsyncMutex<()>>>>,
+    http_client: OnceLock<reqwest::Client>,
 }
 
 impl MediaDownloadPipeline {
@@ -137,11 +278,39 @@ impl MediaDownloadPipeline {
             cache: Arc::new(CasDiskCache::new(cache_root)),
             semaphore: Arc::new(Semaphore::new(max_concurrent.max(1))),
             in_flight: StdMutex::new(HashMap::new()),
+            http_client: OnceLock::new(),
         }
     }
 
+    #[must_use]
     pub fn cache(&self) -> &Arc<CasDiskCache> {
         &self.cache
+    }
+
+    pub async fn acquire_permit(&self) -> Result<OwnedSemaphorePermit, MediaError> {
+        Arc::clone(&self.semaphore)
+            .acquire_owned()
+            .await
+            .map_err(|_err| MediaError::Cancelled)
+    }
+
+    fn media_http_client(&self) -> &reqwest::Client {
+        self.http_client.get_or_init(|| {
+            let policy = reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() >= MAX_REDIRECTS {
+                    return attempt.stop();
+                }
+                if validate_media_url(attempt.url().as_str()).is_err() {
+                    return attempt.error("blocked redirect target");
+                }
+                attempt.follow()
+            });
+            reqwest::Client::builder()
+                .redirect(policy)
+                .connect_timeout(Duration::from_secs(10))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new())
+        })
     }
 
     fn url_lock(&self, url: &str) -> Arc<AsyncMutex<()>> {
@@ -176,75 +345,104 @@ impl MediaDownloadPipeline {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<Vec<u8>, MediaError>>,
     {
-        if let Some(hit) = self.read_cached_by_url(url).await {
+        self.fetch_or_get_bounded(url, usize::MAX, fetcher).await
+    }
+
+    pub async fn fetch_or_get_bounded<F, Fut>(
+        &self,
+        url: &str,
+        max_bytes: usize,
+        fetcher: F,
+    ) -> Result<CasFetchResult, MediaError>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<Vec<u8>, MediaError>>,
+    {
+        if let Some(hit) = self.read_cached_by_url(url, max_bytes).await {
             return Ok(hit);
         }
 
-        let lock = self.url_lock(url);
-        let result = {
-            let _url_guard = lock.lock().await;
-            if let Some(hit) = self.read_cached_by_url(url).await {
-                Ok(hit)
-            } else {
-                let _permit = self
-                    .semaphore
-                    .acquire()
-                    .await
-                    .map_err(|_err| MediaError::Cancelled)?;
-                let bytes = fetcher().await?;
-                let cache = Arc::clone(&self.cache);
-                let url_owned = url.to_owned();
-                let bytes_for_write = bytes.clone();
-                let outcome = tokio::task::spawn_blocking(move || {
-                    cache.put_for_url(&url_owned, &bytes_for_write)
-                })
-                .await
-                .map_err(|_err| MediaError::Io)??;
-                Ok(CasFetchResult {
-                    bytes,
-                    hash: outcome.hash,
-                    from_cache: false,
-                    written_blob: outcome.written_blob,
-                })
-            }
+        let in_flight_guard = InFlightGuard {
+            pipeline: self,
+            url: url.to_owned(),
+            lock: self.url_lock(url),
         };
-        self.prune_url_lock(url, &lock);
-        result
+        let _url_guard = in_flight_guard.lock.lock().await;
+
+        if let Some(hit) = self.read_cached_by_url(url, max_bytes).await {
+            return Ok(hit);
+        }
+
+        let permit = self.acquire_permit().await?;
+        let bytes = fetcher().await?;
+        drop(permit);
+
+        if bytes.len() > max_bytes {
+            return Err(MediaError::TooLarge);
+        }
+
+        let cache = Arc::clone(&self.cache);
+        let url_owned = url.to_owned();
+        let (outcome, bytes) = tokio::task::spawn_blocking(move || {
+            let outcome = cache.put_for_url(&url_owned, &bytes)?;
+            Ok::<_, MediaError>((outcome, bytes))
+        })
+        .await
+        .map_err(|_err| MediaError::Io)??;
+
+        Ok(CasFetchResult {
+            bytes,
+            hash: outcome.hash,
+            from_cache: false,
+            written_blob: outcome.written_blob,
+        })
     }
 
     pub async fn fetch_bytes(
         &self,
-        client: &reqwest::Client,
+        _client: &reqwest::Client,
         url: &str,
         limit: usize,
     ) -> Result<Vec<u8>, MediaError> {
+        validate_media_url(url)?;
+        let media_client = self.media_http_client();
         let res = self
-            .fetch_or_get(url, || async {
-                let resp = client
-                    .get(url)
-                    .timeout(Duration::from_secs(20))
-                    .send()
+            .fetch_or_get_bounded(url, limit, || async {
+                let operation = async {
+                    let resp = media_client
+                        .get(url)
+                        .timeout(FETCH_REQUEST_TIMEOUT)
+                        .send()
+                        .await
+                        .map_err(|err| {
+                            if err.is_timeout() {
+                                MediaError::Timeout
+                            } else {
+                                MediaError::Offline
+                            }
+                        })?;
+                    read_bounded_response(resp, limit).await
+                };
+                #[allow(
+                    clippy::map_err_ignore,
+                    reason = "tokio Elapsed maps directly to MediaError::Timeout"
+                )]
+                tokio::time::timeout(FETCH_TOTAL_TIMEOUT, operation)
                     .await
-                    .map_err(|err| {
-                        if err.is_timeout() {
-                            MediaError::Timeout
-                        } else {
-                            MediaError::Offline
-                        }
-                    })?;
-                read_bounded_response(resp, limit).await
+                    .map_err(|_| MediaError::Timeout)?
             })
             .await?;
         Ok(res.bytes)
     }
 
-    async fn read_cached_by_url(&self, url: &str) -> Option<CasFetchResult> {
+    async fn read_cached_by_url(&self, url: &str, max_bytes: usize) -> Option<CasFetchResult> {
         let cache = Arc::clone(&self.cache);
         let url_owned = url.to_owned();
-        let cached = tokio::task::spawn_blocking(move || cache.get_by_url(&url_owned))
-            .await
-            .ok()
-            .flatten()?;
+        let cached =
+            tokio::task::spawn_blocking(move || cache.get_by_url_bounded(&url_owned, max_bytes))
+                .await
+                .ok()
+                .flatten()?;
         Some(CasFetchResult {
             bytes: cached.1,
             hash: cached.0,
@@ -254,8 +452,103 @@ impl MediaDownloadPipeline {
     }
 }
 
+pub fn validate_media_url(raw_url: &str) -> Result<(), MediaError> {
+    let parsed = reqwest::Url::parse(raw_url).map_err(|_err| MediaError::NotFound)?;
+    if parsed.scheme() != "https" && parsed.scheme() != "http" {
+        return Err(MediaError::NotFound);
+    }
+    let Some(host) = parsed.host_str() else {
+        return Err(MediaError::NotFound);
+    };
+    let lower_host = host.to_ascii_lowercase();
+    if lower_host == "localhost" || lower_host.ends_with(".localhost") {
+        return Err(MediaError::NotFound);
+    }
+    let stripped = lower_host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = stripped.parse::<IpAddr>() {
+        if is_non_public_ip(ip) {
+            return Err(MediaError::NotFound);
+        }
+    }
+    Ok(())
+}
+
+fn is_non_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64
+        }
+        IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
 fn is_valid_sha256_hex(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+}
+
+fn is_regular_non_symlink(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .map(|meta| !meta.file_type().is_symlink() && meta.is_file())
+        .unwrap_or(false)
+}
+
+fn read_private_regular_bytes(path: &Path, max_len: u64) -> Result<Vec<u8>, MediaError> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(MediaError::Io);
+    }
+    if meta.len() > max_len {
+        return Err(MediaError::TooLarge);
+    }
+    Ok(std::fs::read(path)?)
+}
+
+fn read_private_regular_string(path: &Path, max_len: u64) -> Result<String, MediaError> {
+    let bytes = read_private_regular_bytes(path, max_len)?;
+    String::from_utf8(bytes).map_err(|_err| MediaError::Io)
+}
+
+fn remove_file_best_effort(path: &Path) {
+    #[allow(
+        clippy::let_underscore_must_use,
+        reason = "best-effort CAS entry cleanup"
+    )]
+    let _ = std::fs::remove_file(path);
+}
+
+fn ensure_private_dir_tree(root: &Path, leaf: &Path) -> Result<(), MediaError> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(leaf)?;
+    enforce_private_dir_permissions(root);
+    let mut cursor = leaf;
+    while cursor != root {
+        enforce_private_dir_permissions(cursor);
+        let Some(parent) = cursor.parent() else {
+            break;
+        };
+        cursor = parent;
+    }
+    Ok(())
 }
 
 fn enforce_private_dir_permissions(dir: &Path) {
@@ -298,30 +591,22 @@ fn write_temp_file(tmp_path: &Path, bytes: &[u8]) -> Result<(), MediaError> {
 }
 
 fn write_atomic_if_absent(dest: &Path, bytes: &[u8]) -> Result<bool, MediaError> {
-    if dest.is_file() {
+    if is_regular_non_symlink(dest) {
         return Ok(false);
     }
     let tmp = temp_file_path(dest);
     if let Err(err) = write_temp_file(&tmp, bytes) {
-        #[allow(
-            clippy::let_underscore_must_use,
-            reason = "best-effort cleanup of failed CAS temp file"
-        )]
-        let _ = std::fs::remove_file(&tmp);
+        remove_file_best_effort(&tmp);
         return Err(err);
     }
     match std::fs::rename(&tmp, dest) {
         Ok(()) => Ok(true),
         Err(err) => {
-            #[allow(
-                clippy::let_underscore_must_use,
-                reason = "best-effort cleanup of CAS temp file after rename failure"
-            )]
-            let _ = std::fs::remove_file(&tmp);
-            if dest.is_file() {
+            remove_file_best_effort(&tmp);
+            if is_regular_non_symlink(dest) {
                 Ok(false)
             } else {
-                let _ = err;
+                log_error("CAS blob atomic rename", &err.to_string());
                 Err(MediaError::Io)
             }
         }
@@ -331,20 +616,12 @@ fn write_atomic_if_absent(dest: &Path, bytes: &[u8]) -> Result<bool, MediaError>
 fn write_atomic_replace(dest: &Path, bytes: &[u8]) -> Result<(), MediaError> {
     let tmp = temp_file_path(dest);
     if let Err(err) = write_temp_file(&tmp, bytes) {
-        #[allow(
-            clippy::let_underscore_must_use,
-            reason = "best-effort cleanup of failed CAS ref temp file"
-        )]
-        let _ = std::fs::remove_file(&tmp);
+        remove_file_best_effort(&tmp);
         return Err(err);
     }
     if let Err(err) = std::fs::rename(&tmp, dest) {
-        #[allow(
-            clippy::let_underscore_must_use,
-            reason = "best-effort cleanup of CAS ref temp file after rename failure"
-        )]
-        let _ = std::fs::remove_file(&tmp);
-        let _ = err;
+        remove_file_best_effort(&tmp);
+        log_error("CAS ref atomic rename", &err.to_string());
         return Err(MediaError::Io);
     }
     Ok(())
@@ -354,6 +631,7 @@ fn write_atomic_replace(dest: &Path, bytes: &[u8]) -> Result<(), MediaError> {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+    use tokio::sync::Barrier;
 
     #[test]
     fn cas_store_deduplicates_identical_content_writes() {
@@ -387,13 +665,16 @@ mod tests {
         let pipeline = Arc::new(MediaDownloadPipeline::new(dir.path(), 2));
         let active = Arc::new(AtomicUsize::new(0));
         let max_active = Arc::new(AtomicUsize::new(0));
+        let start_barrier = Arc::new(Barrier::new(8));
 
         let mut handles = Vec::new();
         for idx in 0..8_u32 {
             let p = Arc::clone(&pipeline);
             let act = Arc::clone(&active);
             let max_act = Arc::clone(&max_active);
+            let barrier = Arc::clone(&start_barrier);
             handles.push(tokio::spawn(async move {
+                barrier.wait().await;
                 let url = format!("https://cdn.example.test/media/{idx}.png");
                 p.fetch_or_get(&url, move || {
                     let act = Arc::clone(&act);
@@ -401,7 +682,7 @@ mod tests {
                     async move {
                         let now = act.fetch_add(1, Ordering::SeqCst) + 1;
                         max_act.fetch_max(now, Ordering::SeqCst);
-                        tokio::time::sleep(Duration::from_millis(25)).await;
+                        tokio::time::sleep(Duration::from_millis(20)).await;
                         act.fetch_sub(1, Ordering::SeqCst);
                         Ok(format!("payload-{idx}").into_bytes())
                     }
@@ -424,13 +705,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let pipeline = Arc::new(MediaDownloadPipeline::new(dir.path(), 4));
         let fetch_count = Arc::new(AtomicUsize::new(0));
+        let start_barrier = Arc::new(Barrier::new(4));
         let url = "https://cdn.example.test/stickers/42.png";
 
         let mut handles = Vec::new();
         for _ in 0..4 {
             let p = Arc::clone(&pipeline);
             let fc = Arc::clone(&fetch_count);
+            let barrier = Arc::clone(&start_barrier);
             handles.push(tokio::spawn(async move {
+                barrier.wait().await;
                 p.fetch_or_get(url, move || {
                     let fc = Arc::clone(&fc);
                     async move {
@@ -486,5 +770,73 @@ mod tests {
         assert!(!second.from_cache);
         assert!(!second.written_blob);
         assert_eq!(second.hash, first.hash);
+    }
+
+    #[tokio::test]
+    async fn pipeline_cleans_up_in_flight_on_cancellation_and_allows_retry_after_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let pipeline = Arc::new(MediaDownloadPipeline::new(dir.path(), 1));
+        let url = "https://cdn.example.test/cancel-retry.png";
+
+        let p_clone = Arc::clone(&pipeline);
+        let handle = tokio::spawn(async move {
+            p_clone
+                .fetch_or_get(url, || async {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    Ok(b"late".to_vec())
+                })
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(15)).await;
+        handle.abort();
+        assert!(handle.await.unwrap_err().is_cancelled());
+
+        assert!(pipeline.in_flight.lock().unwrap().is_empty());
+
+        let err = pipeline
+            .fetch_or_get(url, || async { Err(MediaError::Http(503)) })
+            .await
+            .unwrap_err();
+        assert_eq!(err, MediaError::Http(503));
+        assert!(pipeline.in_flight.lock().unwrap().is_empty());
+        assert!(pipeline.cache().get_by_url(url).is_none());
+
+        let ok = pipeline
+            .fetch_or_get(url, || async { Ok(b"recovered".to_vec()) })
+            .await
+            .unwrap();
+        assert_eq!(ok.bytes, b"recovered");
+        assert!(!ok.from_cache);
+    }
+
+    #[test]
+    fn cas_store_evicts_corrupt_entries_and_enforces_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = CasDiskCache::with_budget(dir.path(), 20);
+        let url_a = "https://cdn.example.test/old.png";
+        let url_b = "https://cdn.example.test/new.png";
+
+        let a = cache.put_for_url(url_a, b"1234567890123").unwrap();
+        std::thread::sleep(Duration::from_millis(15));
+        let b = cache.put_for_url(url_b, b"abcdefghijklm").unwrap();
+        assert!(b.path.is_file());
+        assert!(!a.path.is_file());
+        assert!(cache.get_by_url(url_a).is_none());
+
+        // Corrupt blob b and verify get_by_url deletes both blob and ref
+        std::fs::write(&b.path, b"corrupted").unwrap();
+        assert!(cache.get_by_url(url_b).is_none());
+        assert!(!b.path.is_file());
+        assert!(!cache.url_ref_path(url_b).exists());
+    }
+
+    #[test]
+    fn validate_media_url_blocks_non_http_and_private_hosts() {
+        assert!(validate_media_url("https://zdn.vn/sticker.png").is_ok());
+        assert!(validate_media_url("file:///etc/passwd").is_err());
+        assert!(validate_media_url("http://127.0.0.1:8080/a.png").is_err());
+        assert!(validate_media_url("http://169.254.169.254/latest").is_err());
+        assert!(validate_media_url("http://10.0.0.1/internal.png").is_err());
+        assert!(validate_media_url("http://localhost/local.png").is_err());
     }
 }

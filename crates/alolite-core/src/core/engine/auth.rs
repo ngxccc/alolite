@@ -810,6 +810,12 @@ impl CoreEngine {
         remove_file_best_effort(std::path::PathBuf::from(legacy_wal)).await;
         remove_file_best_effort(std::path::PathBuf::from(legacy_shm)).await;
         remove_file_best_effort(self.paths.threads_cache_file()).await;
+        let cas_cache = Arc::clone(self.media_pipeline.cache());
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort CAS cache wipe on local data reset"
+        )]
+        let _ = tokio::task::spawn_blocking(move || cas_cache.clear()).await;
         self.emit(CoreEvent::LocalDataWiped);
     }
 

@@ -40,13 +40,13 @@ impl CoreEngine {
         .ok()
         .flatten();
 
+        let fetch_url = jxl_to_jpg_url(&url);
         let (bytes_opt, from_network) = if let Some(disk_bytes) = local_read {
             (Some(disk_bytes), false)
         } else if !url.starts_with("http://") && !url.starts_with("https://") {
             (None, false)
         } else {
             let client = { self.session.lock().await.http.clone() };
-            let fetch_url = jxl_to_jpg_url(&url);
             let body = self
                 .media_pipeline
                 .fetch_bytes(
@@ -63,13 +63,16 @@ impl CoreEngine {
         };
 
         let sink = Arc::clone(&self.sink);
+        let cas_cache = Arc::clone(self.media_pipeline.cache());
         #[allow(
             clippy::let_underscore_must_use,
             reason = "background media decode emits result via CoreEventSink"
         )]
         let _ = tokio::task::spawn_blocking(move || {
             let Ok(mut dyn_img) = crate::services::thumbnail::decode_bounded_image(&bytes) else {
-                if !from_network {
+                if from_network {
+                    cas_cache.remove_by_url(&fetch_url);
+                } else {
                     #[allow(
                         clippy::let_underscore_must_use,
                         reason = "best-effort corrupt media cache removal"
@@ -78,13 +81,6 @@ impl CoreEngine {
                 }
                 return;
             };
-            if from_network {
-                #[allow(
-                    clippy::let_underscore_must_use,
-                    reason = "best-effort media cache write"
-                )]
-                let _ = std::fs::write(&cache_path, &bytes);
-            }
             if !key.starts_with("ava_") && !key.starts_with("hd_") {
                 dyn_img = crate::services::thumbnail::resize_within_bounds(dyn_img, 720, 720);
             }
@@ -424,6 +420,12 @@ impl CoreEngine {
     }
 
     pub async fn download_file(&self, url: String, file_name: String, download_dir: String) {
+        let Ok(_permit) = self.media_pipeline.acquire_permit().await else {
+            self.emit(CoreEvent::FileDownloaded(Err(
+                "Tác vụ tải tệp đã bị hủy".to_string()
+            )));
+            return;
+        };
         let client = { self.session.lock().await.http.clone() };
         let res =
             download_attachment_with_original_name(&client, &url, &file_name, &download_dir).await;
