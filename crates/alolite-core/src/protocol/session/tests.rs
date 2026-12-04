@@ -600,6 +600,7 @@ fn saved_session_redacts_secrets_in_debug_when_populated() {
     };
     let dbg = format!("{saved:?}");
     for secret in [
+        "device-imei",
         "secret_b64",
         "secret_sess",
         "secret_sek",
@@ -647,4 +648,33 @@ fn session_zeroizes_credentials_when_logged_out() {
     assert!(s.session_key.is_none());
     assert!(s.companion_priv.is_none());
     assert!(s.take_server_zpw_sek().is_none());
+}
+
+#[test]
+fn load_from_file_clears_partial_credentials_when_zpw_sek_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("missing_sek.json");
+    let raw = serde_json::json!({
+        "imei": "device-imei",
+        "computer_name": "host",
+        "secret_key_b64": "AQEBAQEBAQEBAQEBAQEBAQ==",
+        "session_key": "partial_session_key",
+        "zpw_sek": null,
+        "login": null,
+        "domains": {}
+    });
+    std::fs::write(&path, raw.to_string()).unwrap();
+
+    let mut s = Session::new(
+        crate::common::data_dir::AppPaths::new(dir.path().to_path_buf()),
+        false,
+        false,
+    )
+    .unwrap();
+    let err = s.load_from_file(&path);
+    assert!(err.is_err());
+    assert!(s.login.is_none());
+    assert!(s.session_key.is_none());
+    assert!(s.secret_key.is_none());
+    assert!(s.zpw_sek.is_none());
 }

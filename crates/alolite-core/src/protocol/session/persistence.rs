@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use anyhow::Result;
 use reqwest::cookie::Jar;
 use serde::{Deserialize, Serialize};
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::domains::{default_lp_chat, default_lp_control, default_ws, Domains};
 use super::{build_http_client, Session, ZALO_UA};
@@ -81,7 +81,7 @@ pub struct SavedSession {
 impl std::fmt::Debug for SavedSession {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SavedSession")
-            .field("imei", &self.imei)
+            .field("imei", &"[REDACTED]")
             .field("computer_name", &self.computer_name)
             .field(
                 "secret_key_b64",
@@ -294,14 +294,14 @@ impl Session {
                 ku
             },
         };
-        let text = serde_json::to_string_pretty(&saved)?;
+        let text = Zeroizing::new(serde_json::to_string_pretty(&saved)?);
         crate::data_dir::write_private_atomic(path.as_ref(), text.as_bytes())?;
         Ok(())
     }
 
     pub fn load_from_file(&mut self, path: impl AsRef<Path>) -> Result<()> {
         use base64::Engine;
-        let text = std::fs::read_to_string(path.as_ref())?;
+        let text = Zeroizing::new(std::fs::read_to_string(path.as_ref())?);
         let mut saved: SavedSession = serde_json::from_str(&text)?;
         self.reset_account_state()?;
 
@@ -355,7 +355,7 @@ impl Session {
         if let Some(s) = sek {
             self.set_zpw_sek(s);
         } else {
-            self.login = None;
+            self.reset_account_state_inner(false);
             anyhow::bail!("session.json thiếu mã xác thực zpw_sek");
         }
         self.companion_ik = saved.companion_ik.take().and_then(|mut b64| {
