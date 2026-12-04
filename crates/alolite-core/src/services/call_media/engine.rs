@@ -865,7 +865,6 @@ async fn select_relay_with_echo<T: MediaTransport>(
     None
 }
 
-
 #[must_use]
 pub fn build_video_rtp(
     seq: u16,
@@ -1692,7 +1691,14 @@ mod tests {
     #[test]
     fn build_and_parse_video_rtp_roundtrip() {
         let payload = vec![0x00, 0x00, 0x00, 0x01, 0x65, 0x88];
-        let rtp = build_video_rtp(42, 90_000, super::super::video::VIDEO_KEY_PT, true, 12345, &payload);
+        let rtp = build_video_rtp(
+            42,
+            90_000,
+            super::super::video::VIDEO_KEY_PT,
+            true,
+            12345,
+            &payload,
+        );
         let parsed = parse_video_rtp(&rtp).expect("parse video rtp");
         assert_eq!(parsed.seq, 42);
         assert_eq!(parsed.ts, 90_000);

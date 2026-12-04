@@ -200,11 +200,7 @@ impl<'a> BitReader<'a> {
                 return None;
             }
         }
-        let suffix = if zeros > 0 {
-            self.read_bits(zeros)?
-        } else {
-            0
-        };
+        let suffix = if zeros > 0 { self.read_bits(zeros)? } else { 0 };
         Some(((1u32 << zeros) - 1).saturating_add(suffix))
     }
 
@@ -396,15 +392,12 @@ impl VideoAssembler {
 
         let order_seq = self.next_order_seq;
         self.next_order_seq = self.next_order_seq.saturating_add(1);
-        let entry = self
-            .pending
-            .entry(pkt.ts)
-            .or_insert_with(|| PendingFrame {
-                parts: BTreeMap::new(),
-                key: false,
-                end: None,
-                order_seq,
-            });
+        let entry = self.pending.entry(pkt.ts).or_insert_with(|| PendingFrame {
+            parts: BTreeMap::new(),
+            key: false,
+            end: None,
+            order_seq,
+        });
         entry.parts.insert(idx, pkt.payload.clone());
         if pkt.pt == VIDEO_KEY_PT {
             entry.key = true;
@@ -620,7 +613,6 @@ impl VideoAssembler {
         });
     }
 }
-
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VideoQualityTier {

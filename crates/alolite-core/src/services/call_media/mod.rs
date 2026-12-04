@@ -52,6 +52,6 @@ pub use video::{is_openh264_available, OpenH264Decoder, OpenH264Encoder, V4l2Ffm
 pub use video::{
     list_camera_devices, packetize_h264_frame, AssembledVideoFrame, CameraBackend,
     CameraDeviceInfo, EncodedVideoFrame, I420Frame, NullCameraBackend, NullVideoDecoder,
-    NullVideoEncoder, VideoAssembler, VideoAssemblerStats, VideoCallPipeline,
-    VideoDecoderBackend, VideoEncoderBackend, VideoRtpPacket,
+    NullVideoEncoder, VideoAssembler, VideoAssemblerStats, VideoCallPipeline, VideoDecoderBackend,
+    VideoEncoderBackend, VideoRtpPacket,
 };
