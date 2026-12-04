@@ -158,15 +158,17 @@ describe("evaluateNoCoarseStoreSelector", () => {
       const chat = useChatStore();
       const ui = useUIStore(  );
       const auth = useAuthStore();
+      const picker = usePickerCatalogStore();
     `;
     const hits = evaluateNoCoarseStoreSelector("apps/desktop/src/features/chat/bad.tsx", bad);
-    expect(hits.length).toBe(5);
+    expect(hits.length).toBe(6);
     expect(hits.every((h) => h.rule === "no-coarse-store-selector")).toBe(true);
     expect(hits[0]?.message).toContain("useMediaUrl");
     expect(hits[1]?.message).toContain("useMediaUrl");
     expect(hits[2]?.message).toContain("useChatStore()");
     expect(hits[3]?.message).toContain("useUIStore()");
     expect(hits[4]?.message).toContain("useAuthStore()");
+    expect(hits[5]?.message).toContain("usePickerCatalogStore()");
   });
 
   it("allows key-indexed mediaCache selectors, non-mediaCache slices, getState(), and comments", () => {

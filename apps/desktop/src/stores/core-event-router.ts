@@ -20,6 +20,7 @@ import { useCallStore } from "./use-call-store";
 import { useChatStore } from "./use-chat-store";
 import { useContactsStore } from "./use-contacts-store";
 import { useMediaCacheStore } from "./use-media-cache-store";
+import { usePickerCatalogStore } from "./use-picker-catalog-store";
 import { useSettingsStore } from "./use-settings-store";
 import { useUIStore } from "./use-ui-store";
 
@@ -30,7 +31,7 @@ export function bootstrapStores(snap: CoreBootstrapSnapshot): void {
   const chat = useChatStore.getState();
   const call = useCallStore.getState();
   const contacts = useContactsStore.getState();
-  const media = useMediaCacheStore.getState();
+  const catalog = usePickerCatalogStore.getState();
 
   auth.setBootstrapped(true, snap.app_version);
   if (snap.logged_in) {
@@ -72,10 +73,10 @@ export function bootstrapStores(snap: CoreBootstrapSnapshot): void {
   chat.setIsSyncing(snap.sync_running);
   chat.setPhoneSyncRunning(snap.phone_sync_running);
 
-  media.setPopularStickers(snap.popular_stickers);
-  media.setOnionStickers(snap.onion_stickers);
+  catalog.setPopularStickers(snap.popular_stickers);
+  catalog.setOnionStickers(snap.onion_stickers);
   for (const p of snap.pinned_packs) {
-    media.setStickerPackItems(p.cate_id, p.items);
+    catalog.setStickerPackItems(p.cate_id, p.items);
   }
 }
 
@@ -85,6 +86,7 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
   const chat = useChatStore.getState();
   const contacts = useContactsStore.getState();
   const media = useMediaCacheStore.getState();
+  const catalog = usePickerCatalogStore.getState();
 
   switch (event.type) {
     case "QrReady":
@@ -109,6 +111,7 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
         chat.resetChatSession();
         contacts.resetContacts();
         media.resetMediaCache();
+        catalog.resetPickerCatalog();
         useCallStore.getState().resetCall();
       }
       auth.setLoggedIn({
@@ -146,6 +149,7 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       chat.resetChatSession();
       contacts.resetContacts();
       media.resetMediaCache();
+      catalog.resetPickerCatalog();
       useCallStore.getState().resetCall();
       resetPendingDeepLinkState();
       ui.setPhoneLookupOpen(false);
@@ -178,6 +182,7 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       contacts.resetContacts();
       contacts.setContactAliases(event.payload.contact_aliases);
       media.resetMediaCache();
+      catalog.resetPickerCatalog();
       useCallStore.getState().resetCall();
       chat.setThreads(sorted);
       chat.selectThread(null);
@@ -356,23 +361,23 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
     }
 
     case "StickerStoreLoaded":
-      media.setStickerStorePacks(event.payload.packs);
+      catalog.setStickerStorePacks(event.payload.packs);
       return;
 
     case "OwnedStickerPacksLoaded":
-      media.setOwnedStickerPacks(event.payload.packs);
+      catalog.setOwnedStickerPacks(event.payload.packs);
       return;
 
     case "StickerPackItemsLoaded":
-      media.setStickerPackItems(event.payload.cate_id, event.payload.items);
+      catalog.setStickerPackItems(event.payload.cate_id, event.payload.items);
       return;
 
     case "StickerSearchResults":
-      media.setStickerSearchResults(event.payload.items);
+      catalog.setStickerSearchResults(event.payload.items);
       return;
 
     case "TrendingGifsLoaded":
-      media.setTrendingGifs(
+      catalog.setTrendingGifs(
         event.payload.items,
         event.payload.offset,
         event.payload.has_more,
@@ -381,7 +386,7 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
 
     case "GifSearchResults":
-      media.setGifSearchResults(
+      catalog.setGifSearchResults(
         event.payload.keyword,
         event.payload.items,
         event.payload.offset,
@@ -391,11 +396,11 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
 
     case "GifCategoriesLoaded":
-      media.setGifCategories(event.payload.categories);
+      catalog.setGifCategories(event.payload.categories);
       return;
 
     case "GifCategoryItemsLoaded":
-      media.setGifCategoryItems(
+      catalog.setGifCategoryItems(
         event.payload.cate_id,
         event.payload.items,
         event.payload.offset,
@@ -428,6 +433,7 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
     case "LocalDataWiped":
       chat.clearAllMessagesLocal();
       media.resetMediaCache();
+      catalog.resetPickerCatalog();
       ui.showToast("Đã xóa dữ liệu tin nhắn cục bộ", "info");
       ui.setStatusMessage("Đã xóa dữ liệu tin nhắn cục bộ");
       return;

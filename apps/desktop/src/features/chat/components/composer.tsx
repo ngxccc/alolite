@@ -28,7 +28,13 @@ import { Button } from "@/shared/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { extractFirstUrl } from "@/shared/utils/text";
 import { matchStickerSuggestKeyword } from "@/features/chat/utils/sticker-suggest";
-import { useAuthStore, useChatStore, useMediaCacheStore, useSettingsStore } from "@/stores";
+import {
+  useAuthStore,
+  useChatStore,
+  useMediaCacheStore,
+  usePickerCatalogStore,
+  useSettingsStore,
+} from "@/stores";
 import {
   applyMentionSelection,
   buildMentionCandidates,
@@ -55,7 +61,7 @@ export function Composer({ thread }: ComposerProps) {
   const composerStickerSuggestions = useMediaCacheStore((s) => s.composerStickerSuggestions);
   const stickerSuggestKeywords = useMediaCacheStore((s) => s.stickerSuggestKeywords);
   const stickerSuggestMaxWords = useMediaCacheStore((s) => s.stickerSuggestMaxWords);
-  const recordRecentSticker = useMediaCacheStore((s) => s.recordRecentSticker);
+  const recordRecentSticker = usePickerCatalogStore((s) => s.recordRecentSticker);
   const setComposerStickerSuggestions = useMediaCacheStore((s) => s.setComposerStickerSuggestions);
   const [text, setText] = useState("");
   const [pendingMentions, setPendingMentions] = useState<readonly PendingComposerMention[]>([]);

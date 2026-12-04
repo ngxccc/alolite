@@ -559,7 +559,8 @@ export function evaluateNoCoarseStoreSelector(
 ): ArchitectureViolation[] {
   const violations: ArchitectureViolation[] = [];
   const stripped = stripCommentsPreservingLines(source);
-  const storeCallRe = /\b(use(?:Auth|Chat|Contacts|MediaCache|Settings|UI|Call)Store)\s*\(/g;
+  const storeCallRe =
+    /\b(use(?:Auth|Chat|Contacts|MediaCache|PickerCatalog|Settings|UI|Call)Store)\s*\(/g;
 
   for (const m of stripped.matchAll(storeCallRe)) {
     const storeName = m[1];

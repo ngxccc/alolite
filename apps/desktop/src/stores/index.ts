@@ -6,6 +6,7 @@ export * from "./use-chat-store";
 export * from "./use-contacts-store";
 export * from "./use-call-store";
 export * from "./use-media-cache-store";
+export * from "./use-picker-catalog-store";
 export * from "./core-event-router";
 export * from "./deep-link";
 export * from "./host-sync";

@@ -5,6 +5,7 @@ import { selectTotalUnreadCount, useChatStore } from "./use-chat-store";
 import { useUIStore } from "./use-ui-store";
 import { useContactsStore } from "./use-contacts-store";
 import { useMediaCacheStore } from "./use-media-cache-store";
+import { usePickerCatalogStore } from "./use-picker-catalog-store";
 import { useSettingsStore } from "./use-settings-store";
 import { initStoreHostSync } from "./host-sync";
 import type { AppSettings, ChatMessage, Thread } from "@/shared/types/ipc.generated";
@@ -208,39 +209,39 @@ describe("Domain Stores Architecture", () => {
   });
 
   it("deduplicates and prepends recent stickers", () => {
-    const store = useMediaCacheStore.getState();
+    const store = usePickerCatalogStore.getState();
     store.recordRecentSticker({ sticker_id: 1, cate_id: 10, sticker_type: 1, label: "hi" });
     store.recordRecentSticker({ sticker_id: 2, cate_id: 10, sticker_type: 1, label: "bye" });
     store.recordRecentSticker({ sticker_id: 1, cate_id: 10, sticker_type: 1, label: "hi" });
 
-    const recent = useMediaCacheStore.getState().recentStickers;
+    const recent = usePickerCatalogStore.getState().recentStickers;
     expect(recent.map((s) => s.sticker_id)).toEqual([1, 2]);
   });
 
   it("deduplicates and prepends recent emojis", () => {
-    const store = useMediaCacheStore.getState();
+    const store = usePickerCatalogStore.getState();
     store.recordRecentEmoji("😀");
     store.recordRecentEmoji("❤️");
     store.recordRecentEmoji("😀");
 
-    expect(useMediaCacheStore.getState().recentEmojis).toEqual(["😀", "❤️"]);
+    expect(usePickerCatalogStore.getState().recentEmojis).toEqual(["😀", "❤️"]);
   });
 
   it("adds, reorders, and removes local sticker packs without duplicates", () => {
-    const store = useMediaCacheStore.getState();
+    const store = usePickerCatalogStore.getState();
     const packA = { id: 101, name: "Pack A", total_image: 12, icon_url: "" };
     const packB = { id: 102, name: "Pack B", total_image: 20, icon_url: "" };
 
     store.addLocalStickerPack(packA);
     store.addLocalStickerPack(packB);
     store.addLocalStickerPack(packA);
-    expect(useMediaCacheStore.getState().localStickerPacks.map((p) => p.id)).toEqual([101, 102]);
+    expect(usePickerCatalogStore.getState().localStickerPacks.map((p) => p.id)).toEqual([101, 102]);
 
     store.moveLocalStickerPack(102, "up");
-    expect(useMediaCacheStore.getState().localStickerPacks.map((p) => p.id)).toEqual([102, 101]);
+    expect(usePickerCatalogStore.getState().localStickerPacks.map((p) => p.id)).toEqual([102, 101]);
 
     store.removeLocalStickerPack(102);
-    expect(useMediaCacheStore.getState().localStickerPacks.map((p) => p.id)).toEqual([101]);
+    expect(usePickerCatalogStore.getState().localStickerPacks.map((p) => p.id)).toEqual([101]);
   });
 });
 

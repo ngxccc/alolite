@@ -16,6 +16,7 @@ import {
   useChatStore,
   useContactsStore,
   useMediaCacheStore,
+  usePickerCatalogStore,
   useUIStore,
 } from "./index";
 
@@ -672,15 +673,15 @@ describe("coreEventRouter + feature domain invariants", () => {
       height: 240,
     };
 
-    useMediaCacheStore.getState().recordRecentGif(gif);
-    useMediaCacheStore.getState().recordRecentGif(gif2);
-    useMediaCacheStore.getState().recordRecentGif(gif);
-    expect(useMediaCacheStore.getState().recentGifs.map((g) => g.id)).toEqual([
+    usePickerCatalogStore.getState().recordRecentGif(gif);
+    usePickerCatalogStore.getState().recordRecentGif(gif2);
+    usePickerCatalogStore.getState().recordRecentGif(gif);
+    expect(usePickerCatalogStore.getState().recentGifs.map((g) => g.id)).toEqual([
       "giphy_01",
       "giphy_02",
     ]);
 
-    useMediaCacheStore.getState().setTrendingGifsLoading(true);
+    usePickerCatalogStore.getState().setTrendingGifsLoading(true);
     dispatchCoreEvent({
       type: "TrendingGifsLoaded",
       payload: { items: [gif], offset: 0, has_more: true, error: null },
@@ -689,10 +690,10 @@ describe("coreEventRouter + feature domain invariants", () => {
       type: "TrendingGifsLoaded",
       payload: { items: [gif, gif2], offset: 1, has_more: false, error: null },
     });
-    expect(useMediaCacheStore.getState().trendingGifs).toEqual([gif, gif2]);
-    expect(useMediaCacheStore.getState().trendingGifsLoading).toBe(false);
-    expect(useMediaCacheStore.getState().trendingGifsLoaded).toBe(true);
-    expect(useMediaCacheStore.getState().trendingGifsHasMore).toBe(false);
+    expect(usePickerCatalogStore.getState().trendingGifs).toEqual([gif, gif2]);
+    expect(usePickerCatalogStore.getState().trendingGifsLoading).toBe(false);
+    expect(usePickerCatalogStore.getState().trendingGifsLoaded).toBe(true);
+    expect(usePickerCatalogStore.getState().trendingGifsHasMore).toBe(false);
 
     dispatchCoreEvent({
       type: "GifCategoriesLoaded",
@@ -705,27 +706,27 @@ describe("coreEventRouter + feature domain invariants", () => {
       type: "GifCategoryItemsLoaded",
       payload: { cate_id: 10, items: [gif2], offset: 0, has_more: true, error: null },
     });
-    expect(useMediaCacheStore.getState().gifCategories.length).toBe(1);
-    expect(useMediaCacheStore.getState().gifCategoryItems[10]).toEqual([gif2]);
-    expect(useMediaCacheStore.getState().gifCategoryHasMore[10]).toBe(true);
+    expect(usePickerCatalogStore.getState().gifCategories.length).toBe(1);
+    expect(usePickerCatalogStore.getState().gifCategoryItems[10]).toEqual([gif2]);
+    expect(usePickerCatalogStore.getState().gifCategoryHasMore[10]).toBe(true);
 
     // Out-of-order search results for an older query must be ignored.
-    useMediaCacheStore.getState().beginGifSearch("dog");
+    usePickerCatalogStore.getState().beginGifSearch("dog");
     dispatchCoreEvent({
       type: "GifSearchResults",
       payload: { keyword: "cat", items: [gif], offset: 0, has_more: false, error: null },
     });
-    expect(useMediaCacheStore.getState().gifSearchResults).toEqual([]);
-    expect(useMediaCacheStore.getState().gifSearchLoading).toBe(true);
+    expect(usePickerCatalogStore.getState().gifSearchResults).toEqual([]);
+    expect(usePickerCatalogStore.getState().gifSearchLoading).toBe(true);
 
     dispatchCoreEvent({
       type: "GifSearchResults",
       payload: { keyword: "dog", items: [gif], offset: 0, has_more: true, error: null },
     });
-    expect(useMediaCacheStore.getState().gifSearchQuery).toBe("dog");
-    expect(useMediaCacheStore.getState().gifSearchResults).toEqual([gif]);
-    expect(useMediaCacheStore.getState().gifSearchLoading).toBe(false);
-    expect(useMediaCacheStore.getState().gifSearchHasMore).toBe(true);
+    expect(usePickerCatalogStore.getState().gifSearchQuery).toBe("dog");
+    expect(usePickerCatalogStore.getState().gifSearchResults).toEqual([gif]);
+    expect(usePickerCatalogStore.getState().gifSearchLoading).toBe(false);
+    expect(usePickerCatalogStore.getState().gifSearchHasMore).toBe(true);
 
     dispatchCoreEvent({
       type: "GifSent",
@@ -765,12 +766,12 @@ describe("coreEventRouter + feature domain invariants", () => {
     expect(sent?.link_url).toBe(gif.url);
     expect(sent?.link_thumb).toBe(gif.thumb_url);
 
-    useMediaCacheStore.getState().resetMediaCache();
-    expect(useMediaCacheStore.getState().recentGifs).toEqual([]);
-    expect(useMediaCacheStore.getState().trendingGifs).toEqual([]);
-    expect(useMediaCacheStore.getState().trendingGifsLoaded).toBe(false);
-    expect(useMediaCacheStore.getState().gifCategories).toEqual([]);
-    expect(useMediaCacheStore.getState().gifSearchResults).toEqual([]);
+    usePickerCatalogStore.getState().resetPickerCatalog();
+    expect(usePickerCatalogStore.getState().recentGifs).toEqual([]);
+    expect(usePickerCatalogStore.getState().trendingGifs).toEqual([]);
+    expect(usePickerCatalogStore.getState().trendingGifsLoaded).toBe(false);
+    expect(usePickerCatalogStore.getState().gifCategories).toEqual([]);
+    expect(usePickerCatalogStore.getState().gifSearchResults).toEqual([]);
   });
 
   it("preserves presentation.pinned on partial WS ThreadsUpdated and clears it on server unpin SettingsUpdated", () => {
