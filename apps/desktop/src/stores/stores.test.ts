@@ -569,6 +569,7 @@ describe("useSettingsStore & IpcClient port", () => {
       name: "Alice",
       preview: "Newest message",
       time: "09:05",
+      avatar: null,
       is_group: false,
       messages: [older, newest],
       pinned_messages: [],
@@ -579,14 +580,18 @@ describe("useSettingsStore & IpcClient port", () => {
         last_message_ts: 1_700_000_300_000,
         last_message_id: "m2",
         last_sender: "Me",
+        last_sender_id: "",
         last_outgoing: true,
         members: [],
+        member_count: null,
       },
       unread: {
+        last_seen_id: null,
         unread_ids: ["m2"],
         mention_ids: ["m2"],
         marked_unread: false,
         muted: false,
+        muted_until: null,
       },
     };
 

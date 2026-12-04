@@ -9,7 +9,7 @@ import {
   ContextMenuSeparator,
 } from "@/shared/ui/context-menu";
 import { cn } from "cn";
-import { useChatStore, useUIStore } from "@/stores";
+import { useChatStore } from "@/stores";
 import {
   CATEGORY_ICONS,
   EMOJI_CATEGORIES,
@@ -28,8 +28,6 @@ export function MessageContextMenu({ msg, thread, onSelectReaction }: MessageCon
   const setReplyingTo = useChatStore((s) => s.setReplyingTo);
   const setForwardMsg = useChatStore((s) => s.setForwardMsg);
   const toggleLocalStar = useChatStore((s) => s.toggleLocalStar);
-  const deleteMessageLocal = useChatStore((s) => s.deleteMessageLocal);
-  const setStatusMessage = useUIStore((s) => s.setStatusMessage);
   const [showAllEmojis, setShowAllEmojis] = useState(false);
   const [category, setCategory] = useState<string>("Smileys");
 

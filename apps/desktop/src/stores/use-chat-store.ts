@@ -316,6 +316,7 @@ export const useChatStore = create<ChatStoreState>()(
             thread.presentation.last_message_ts = newest.ts;
             thread.presentation.last_message_id = newest.id;
             thread.presentation.last_sender = newest.sender;
+            thread.presentation.last_sender_id = newest.sender_id ?? "";
             thread.presentation.last_outgoing = newest.is_outgoing;
           } else {
             thread.preview = "";
@@ -323,6 +324,7 @@ export const useChatStore = create<ChatStoreState>()(
             thread.presentation.last_message_ts = 0;
             thread.presentation.last_message_id = "";
             thread.presentation.last_sender = "";
+            thread.presentation.last_sender_id = "";
             thread.presentation.last_outgoing = false;
           }
         }
