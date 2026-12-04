@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex};
 
 use crate::common::data_dir::AppPaths;
@@ -12,13 +12,13 @@ use crate::protocol::sync::ParsedProtoPartition;
 use crate::storage::{
     commit_mobile_backup_to_store, commit_phone_sync_to_store, commit_sync_v2_messages_to_store,
     db_path_for_account, import_history_from_path_with_keyring as storage_import_history,
-    load_history_into_threads, load_threads_cache, persist_resolved_thread_names,
-    persist_resolved_thread_names_in_store, persist_thread_snapshot,
-    persist_threads as storage_persist_threads, persist_threads_with_poll_state,
-    persist_threads_with_ws_state, save_threads_cache, thread_cache::merge_threads_into_cache,
-    thread_cache::remove_cached_message, thread_cache::remove_cached_thread,
-    thread_cache::update_cached_thread_presentation, thread_cache::update_cached_thread_unread,
-    ConvArchive, ImportReport, MessageStore, StoredMessage,
+    load_threads_cache, persist_resolved_thread_names, persist_resolved_thread_names_in_store,
+    persist_thread_snapshot, persist_threads as storage_persist_threads,
+    persist_threads_with_poll_state, persist_threads_with_ws_state, save_threads_cache,
+    thread_cache::merge_threads_into_cache, thread_cache::remove_cached_message,
+    thread_cache::remove_cached_thread, thread_cache::update_cached_thread_presentation,
+    thread_cache::update_cached_thread_unread, ConvArchive, ImportReport, MessageStore,
+    SqliteStorePool, StoredMessage,
 };
 
 fn log_store_err<T, E: std::fmt::Display>(op: &str, res: Result<T, E>) {
@@ -76,6 +76,7 @@ pub struct StoreHandle {
     // Serializes in-process SQLite writes inside `spawn_blocking` so concurrent sync/alias/WS
     // persists never race on SQLite write locks.
     write_lock: Arc<StdMutex<()>>,
+    pools: Arc<StdMutex<HashMap<PathBuf, Arc<SqliteStorePool>>>>,
 }
 
 impl StoreHandle {
@@ -107,6 +108,39 @@ impl StoreHandle {
             })),
             key_store,
             write_lock: Arc::new(StdMutex::new(())),
+            pools: Arc::new(StdMutex::new(HashMap::new())),
+        }
+    }
+
+    fn pool_for(&self, db_path: &Path) -> Arc<SqliteStorePool> {
+        let mut guard = self
+            .pools
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard
+            .entry(db_path.to_path_buf())
+            .or_insert_with(|| Arc::new(SqliteStorePool::new(db_path, self.key_store.clone())))
+            .clone()
+    }
+
+    fn invalidate_pools(&self) {
+        let mut guard = self
+            .pools
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for pool in guard.values() {
+            pool.invalidate();
+        }
+        guard.clear();
+    }
+
+    fn invalidate_pool(&self, db_path: &Path) {
+        let mut guard = self
+            .pools
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(pool) = guard.remove(db_path) {
+            pool.invalidate();
         }
     }
 
@@ -206,6 +240,7 @@ impl StoreHandle {
     }
 
     pub fn switch_account(&self, new_uin: impl Into<String>) -> u64 {
+        self.invalidate_pools();
         let mut g = self.lock_inner();
         g.active_uin = new_uin.into();
         g.epoch = g.epoch.wrapping_add(1);
@@ -215,6 +250,7 @@ impl StoreHandle {
     }
 
     pub fn bump_epoch(&self) -> u64 {
+        self.invalidate_pools();
         let mut g = self.lock_inner();
         g.epoch = g.epoch.wrapping_add(1);
         g.deleted_aliases.clear();
@@ -223,11 +259,10 @@ impl StoreHandle {
     }
 
     pub async fn thread_count_for(&self, uin: &str) -> usize {
-        let key_store = self.key_store.clone();
         let db_path = self.db_path_for_uin(uin);
+        let pool = self.pool_for(&db_path);
         tokio::task::spawn_blocking(move || {
-            MessageStore::open_with_keyring(&db_path, &key_store)
-                .and_then(|st| st.all_threads())
+            pool.read(|st| st.all_threads())
                 .map(|v| v.len())
                 .unwrap_or(0)
         })
@@ -252,13 +287,11 @@ impl StoreHandle {
 
     pub async fn list_threads(&self, preload_msgs: usize) -> Vec<Thread> {
         let (paths, uin, db_path, _) = self.snapshot_location();
-        let key_store = self.key_store.clone();
+        let pool = self.pool_for(&db_path);
         tokio::task::spawn_blocking(move || {
             let mut threads = load_threads_cache(&paths, &uin);
-            if let Ok(store) = MessageStore::open_with_keyring(&db_path, &key_store) {
-                if let Err(err) = store.hydrate_threads(&mut threads, preload_msgs) {
-                    crate::logger::log_error("core::store", &format!("hydrate_threads: {err}"));
-                }
+            if let Err(err) = pool.read(|store| store.hydrate_threads(&mut threads, preload_msgs)) {
+                crate::logger::log_error("core::store", &format!("hydrate_threads: {err}"));
             }
             threads
         })
@@ -271,20 +304,21 @@ impl StoreHandle {
         uin: &str,
         preload_msgs: usize,
     ) -> (Vec<Thread>, Option<PollState>) {
-        let key_store = self.key_store.clone();
         let (paths, _) = self.paths_and_uin();
         let db_path = self.db_path_for_uin(uin);
+        let pool = self.pool_for(&db_path);
         let uin_owned = uin.to_string();
         tokio::task::spawn_blocking(move || {
             let mut threads = load_threads_cache(&paths, &uin_owned);
             let mut ps = None;
-            if let Ok(store) = MessageStore::open_with_keyring(&db_path, &key_store) {
-                log_store_err(
-                    "hydrate_threads",
-                    store.hydrate_threads(&mut threads, preload_msgs),
-                );
-                ps = store.load_poll_state().ok().flatten();
-            }
+            log_store_err(
+                "hydrate_threads",
+                pool.read(|store| {
+                    store.hydrate_threads(&mut threads, preload_msgs)?;
+                    ps = store.load_poll_state().ok().flatten();
+                    Ok(())
+                }),
+            );
             (threads, ps)
         })
         .await
@@ -292,8 +326,8 @@ impl StoreHandle {
     }
 
     pub async fn persist_threads(&self, threads_snapshot: Vec<Thread>) {
-        let key_store = self.key_store.clone();
         let (paths, uin, db_path, epoch) = self.snapshot_location();
+        let pool = self.pool_for(&db_path);
         let in_memory = self.is_in_memory();
         let handle = self.clone();
         log_store_err(
@@ -302,12 +336,10 @@ impl StoreHandle {
                 if handle.current_epoch() != epoch {
                     return;
                 }
-                if let Ok(mut store) = MessageStore::open_with_keyring(&db_path, &key_store) {
-                    log_store_err(
-                        "persist_threads",
-                        storage_persist_threads(&mut store, &threads_snapshot),
-                    );
-                }
+                log_store_err(
+                    "persist_threads",
+                    pool.write(|store| storage_persist_threads(store, &threads_snapshot)),
+                );
                 if !in_memory {
                     save_threads_cache(&paths, &uin, &threads_snapshot);
                 }
@@ -317,8 +349,8 @@ impl StoreHandle {
     }
 
     pub async fn mark_thread_unread(&self, thread_id: &str, unread: bool) {
-        let key_store = self.key_store.clone();
         let (paths, uin, db_path, epoch) = self.snapshot_location();
+        let pool = self.pool_for(&db_path);
         let in_memory = self.is_in_memory();
         let tid = thread_id.to_string();
         let handle = self.clone();
@@ -328,12 +360,10 @@ impl StoreHandle {
                 if handle.current_epoch() != epoch {
                     return;
                 }
-                if let Ok(mut store) = MessageStore::open_with_keyring(&db_path, &key_store) {
-                    log_store_err(
-                        "mark_thread_unread",
-                        store.set_thread_marked_unread(&tid, unread),
-                    );
-                }
+                log_store_err(
+                    "mark_thread_unread",
+                    pool.write(|store| store.set_thread_marked_unread(&tid, unread)),
+                );
                 if !in_memory {
                     update_cached_thread_unread(&paths, &uin, &tid, None, Some(unread));
                 }
@@ -390,8 +420,8 @@ impl StoreHandle {
         muted: bool,
         muted_until: Option<i64>,
     ) {
-        let key_store = self.key_store.clone();
         let (paths, uin, db_path, epoch) = self.snapshot_location();
+        let pool = self.pool_for(&db_path);
         let in_memory = self.is_in_memory();
         let tid = thread_id.to_string();
         let handle = self.clone();
@@ -401,12 +431,10 @@ impl StoreHandle {
                 if handle.current_epoch() != epoch {
                     return;
                 }
-                if let Ok(mut store) = MessageStore::open_with_keyring(&db_path, &key_store) {
-                    log_store_err(
-                        "set_thread_muted",
-                        store.set_thread_muted(&tid, is_group, muted, muted_until),
-                    );
-                }
+                log_store_err(
+                    "set_thread_muted",
+                    pool.write(|store| store.set_thread_muted(&tid, is_group, muted, muted_until)),
+                );
                 if !in_memory {
                     update_cached_thread_presentation(
                         &paths,
@@ -451,12 +479,10 @@ impl StoreHandle {
     }
 
     pub async fn load_thread_unreads_for(&self, uin: &str) -> HashMap<String, UnreadState> {
-        let key_store = self.key_store.clone();
         let db_path = self.db_path_for_uin(uin);
+        let pool = self.pool_for(&db_path);
         tokio::task::spawn_blocking(move || {
-            MessageStore::open_with_keyring(&db_path, &key_store)
-                .and_then(|st| st.load_thread_unreads())
-                .unwrap_or_default()
+            pool.read(|st| st.load_thread_unreads()).unwrap_or_default()
         })
         .await
         .unwrap_or_default()
@@ -469,16 +495,17 @@ impl StoreHandle {
         threads_persist: Vec<Thread>,
         ps_snap: PollState,
     ) -> Result<(), StoreError> {
-        let key_store = self.key_store.clone();
+        let db_path = self.db_path_for_uin(uin);
+        let pool = self.pool_for(&db_path);
         let uin_owned = uin.to_string();
         let in_memory = self.is_in_memory();
-        self.run_epoch_guarded(uin, expected_epoch, move |paths, db_path| {
-            if let Ok(mut store) = MessageStore::open_with_keyring(&db_path, &key_store) {
-                log_store_err(
-                    "persist_poll_batch",
-                    persist_threads_with_poll_state(&mut store, &threads_persist, Some(&ps_snap)),
-                );
-            }
+        self.run_epoch_guarded(uin, expected_epoch, move |paths, _db_path| {
+            log_store_err(
+                "persist_poll_batch",
+                pool.write(|store| {
+                    persist_threads_with_poll_state(store, &threads_persist, Some(&ps_snap))
+                }),
+            );
             if !in_memory {
                 merge_threads_into_cache(&paths, &uin_owned, &threads_persist);
             }
@@ -527,15 +554,13 @@ impl StoreHandle {
         expected_epoch: u64,
         threads_persist: Vec<Thread>,
     ) -> Result<(), StoreError> {
-        let key_store = self.key_store.clone();
+        let db_path = self.db_path_for_uin(uin);
+        let pool = self.pool_for(&db_path);
         let uin_owned = uin.to_string();
         let in_memory = self.is_in_memory();
-        self.run_epoch_guarded(uin, expected_epoch, move |paths, db_path| {
-            if let Ok(mut store) = MessageStore::open_with_keyring(&db_path, &key_store) {
-                log_store_err(
-                    "persist_alias_updates",
-                    storage_persist_threads(&mut store, &threads_persist),
-                );
+        self.run_epoch_guarded(uin, expected_epoch, move |paths, _db_path| {
+            if let Err(err) = pool.write(|store| storage_persist_threads(store, &threads_persist)) {
+                log_store_err("persist_alias_updates", Err(err));
             }
             if !in_memory {
                 merge_threads_into_cache(&paths, &uin_owned, &threads_persist);
@@ -552,29 +577,18 @@ impl StoreHandle {
         threads_persist: Vec<Thread>,
         ps_snap: Option<PollState>,
     ) -> Result<(), StoreError> {
-        let key_store = self.key_store.clone();
+        let db_path = self.db_path_for_uin(uin);
+        let pool = self.pool_for(&db_path);
         let uin_owned = uin.to_string();
         let in_memory = self.is_in_memory();
-        self.run_epoch_guarded(uin, expected_epoch, move |paths, db_path| {
-            match MessageStore::open_with_keyring(&db_path, &key_store) {
-                Ok(mut store) => {
-                    if let Err(err) = persist_threads_with_poll_state(
-                        &mut store,
-                        &threads_persist,
-                        ps_snap.as_ref(),
-                    ) {
-                        crate::logger::log_error(
-                            "store::persist_refresh",
-                            &format!("persist_threads_with_poll_state failed: {err}"),
-                        );
-                    }
-                }
-                Err(err) => {
-                    crate::logger::log_error(
-                        "store::persist_refresh",
-                        &format!("MessageStore::open failed: {err}"),
-                    );
-                }
+        self.run_epoch_guarded(uin, expected_epoch, move |paths, _db_path| {
+            if let Err(err) = pool.write(|store| {
+                persist_threads_with_poll_state(store, &threads_persist, ps_snap.as_ref())
+            }) {
+                crate::logger::log_error(
+                    "store::persist_refresh",
+                    &format!("persist_threads_with_poll_state failed: {err}"),
+                );
             }
             if !in_memory {
                 save_threads_cache(&paths, &uin_owned, &threads_persist);
@@ -590,12 +604,10 @@ impl StoreHandle {
         thread_id: &str,
     ) -> anyhow::Result<String> {
         let db_path = self.db_path_for_uin(uin);
+        let pool = self.pool_for(&db_path);
         let tid = thread_id.to_string();
-        let key_store = self.key_store.clone();
         Ok(tokio::task::spawn_blocking(move || {
-            MessageStore::open_with_keyring(&db_path, &key_store)
-                .ok()
-                .and_then(|s| s.oldest_msg_id(&tid))
+            pool.read(|s| Ok(s.oldest_msg_id(&tid))).ok().flatten()
         })
         .await?
         .unwrap_or_default())
@@ -680,17 +692,16 @@ impl StoreHandle {
         expected_epoch: u64,
         threads: Vec<Thread>,
     ) -> Result<(), StoreError> {
-        let key_store = self.key_store.clone();
+        let db_path = self.db_path_for_uin(uin);
+        let pool = self.pool_for(&db_path);
         let in_memory = self.is_in_memory();
         let uin_owned = uin.to_string();
         self.run_epoch_guarded(uin, expected_epoch, move |paths, db_path| {
             if in_memory {
-                if let Ok(mut store) = MessageStore::open_with_keyring(&db_path, &key_store) {
-                    log_store_err(
-                        "persist_resolved_thread_names_in_store",
-                        persist_resolved_thread_names_in_store(&mut store, &threads),
-                    );
-                }
+                log_store_err(
+                    "persist_resolved_thread_names_in_store",
+                    pool.write(|store| persist_resolved_thread_names_in_store(store, &threads)),
+                );
             } else {
                 log_store_err(
                     "persist_resolved_thread_names",
@@ -709,9 +720,13 @@ impl StoreHandle {
         limit: usize,
     ) {
         let db_path = self.db_path_for_uin(uin);
+        let pool = self.pool_for(&db_path);
         let mut moved = std::mem::take(threads);
         let res = tokio::task::spawn_blocking(move || {
-            load_history_into_threads(&db_path, &mut moved, limit);
+            log_store_err(
+                "preload_account_history",
+                pool.read(|store| store.hydrate_threads(&mut moved, limit)),
+            );
             moved
         })
         .await;
@@ -721,12 +736,10 @@ impl StoreHandle {
     }
 
     pub async fn load_poll_state_for(&self, uin: &str) -> Option<PollState> {
-        let key_store = self.key_store.clone();
         let db_path = self.db_path_for_uin(uin);
+        let pool = self.pool_for(&db_path);
         tokio::task::spawn_blocking(move || {
-            MessageStore::open_with_keyring(&db_path, &key_store)
-                .ok()
-                .and_then(|store| store.load_poll_state().ok().flatten())
+            pool.read(|store| store.load_poll_state()).ok().flatten()
         })
         .await
         .ok()
@@ -734,12 +747,12 @@ impl StoreHandle {
     }
 
     pub async fn load_ws_queue_state_for(&self, uin: &str) -> WsQueueState {
-        let key_store = self.key_store.clone();
         let db_path = self.db_path_for_uin(uin);
+        let pool = self.pool_for(&db_path);
         tokio::task::spawn_blocking(move || {
-            MessageStore::open_with_keyring(&db_path, &key_store)
+            pool.read(|store| store.load_ws_queue_state())
                 .ok()
-                .and_then(|store| store.load_ws_queue_state().ok().flatten())
+                .flatten()
                 .unwrap_or_default()
         })
         .await
@@ -753,16 +766,17 @@ impl StoreHandle {
         threads_persist: Vec<Thread>,
         ws_state: Option<WsQueueState>,
     ) -> Result<(), StoreError> {
-        let key_store = self.key_store.clone();
+        let db_path = self.db_path_for_uin(uin);
+        let pool = self.pool_for(&db_path);
         let uin_owned = uin.to_string();
         let in_memory = self.is_in_memory();
-        self.run_epoch_guarded(uin, expected_epoch, move |paths, db_path| {
-            if let Ok(mut store) = MessageStore::open_with_keyring(&db_path, &key_store) {
-                log_store_err(
-                    "persist_ws_batch",
-                    persist_threads_with_ws_state(&mut store, &threads_persist, ws_state.as_ref()),
-                );
-            }
+        self.run_epoch_guarded(uin, expected_epoch, move |paths, _db_path| {
+            log_store_err(
+                "persist_ws_batch",
+                pool.write(|store| {
+                    persist_threads_with_ws_state(store, &threads_persist, ws_state.as_ref())
+                }),
+            );
             if !in_memory && !threads_persist.is_empty() {
                 merge_threads_into_cache(&paths, &uin_owned, &threads_persist);
             }
@@ -779,6 +793,7 @@ impl StoreHandle {
         limit: usize,
     ) -> Option<Thread> {
         let db_path = self.db_path_for_uin(uin);
+        let pool = self.pool_for(&db_path);
         let gid_clone = group_id.to_string();
         tokio::task::spawn_blocking(move || {
             let mut t_list = vec![Thread {
@@ -786,7 +801,10 @@ impl StoreHandle {
                 is_group,
                 ..Default::default()
             }];
-            load_history_into_threads(&db_path, &mut t_list, limit);
+            log_store_err(
+                "load_group_history",
+                pool.read(|store| store.hydrate_threads(&mut t_list, limit)),
+            );
             t_list.into_iter().find(|x| x.id == gid_clone)
         })
         .await
@@ -800,14 +818,13 @@ impl StoreHandle {
         expected_epoch: u64,
         t_save: Thread,
     ) -> Result<(), StoreError> {
-        let key_store = self.key_store.clone();
-        self.run_epoch_guarded(uin, expected_epoch, move |_paths, db_path| {
-            if let Ok(mut store) = MessageStore::open_with_keyring(&db_path, &key_store) {
-                log_store_err(
-                    "persist_single_thread",
-                    storage_persist_threads(&mut store, std::slice::from_ref(&t_save)),
-                );
-            }
+        let db_path = self.db_path_for_uin(uin);
+        let pool = self.pool_for(&db_path);
+        self.run_epoch_guarded(uin, expected_epoch, move |_paths, _db_path| {
+            log_store_err(
+                "persist_single_thread",
+                pool.write(|store| storage_persist_threads(store, std::slice::from_ref(&t_save))),
+            );
             Ok(())
         })
         .await
@@ -818,13 +835,11 @@ impl StoreHandle {
         thread_id: &str,
         limit: usize,
     ) -> anyhow::Result<Vec<StoredMessage>> {
-        let key_store = self.key_store.clone();
         let db_path = self.active_db_path();
+        let pool = self.pool_for(&db_path);
         let tid = thread_id.to_string();
-        tokio::task::spawn_blocking(move || {
-            MessageStore::open_with_keyring(&db_path, &key_store)?.messages_for(&tid, limit)
-        })
-        .await?
+        tokio::task::spawn_blocking(move || pool.read(|store| store.messages_for(&tid, limit)))
+            .await?
     }
 
     pub async fn search_messages(
@@ -832,18 +847,16 @@ impl StoreHandle {
         query: &str,
         limit: usize,
     ) -> anyhow::Result<Vec<StoredMessage>> {
-        let key_store = self.key_store.clone();
         let db_path = self.active_db_path();
+        let pool = self.pool_for(&db_path);
         let q = query.to_string();
-        tokio::task::spawn_blocking(move || {
-            MessageStore::open_with_keyring(&db_path, &key_store)?.search_messages(&q, limit)
-        })
-        .await?
+        tokio::task::spawn_blocking(move || pool.read(|store| store.search_messages(&q, limit)))
+            .await?
     }
 
     pub async fn record_reaction(&self, thread_id: &str, msg_id: &str, reaction: &str) {
-        let key_store = self.key_store.clone();
         let (db_path, epoch) = self.snapshot_epoch();
+        let pool = self.pool_for(&db_path);
         let tid = thread_id.to_string();
         let mid = msg_id.to_string();
         let react_val = reaction.to_string();
@@ -854,20 +867,25 @@ impl StoreHandle {
                 if handle.current_epoch() != epoch {
                     return;
                 }
-                if let Ok(mut store) = MessageStore::open_with_keyring(&db_path, &key_store) {
-                    if let Ok(msgs) = store.messages_for(&tid, 200) {
-                        for mut m in msgs {
-                            if m.msg_id == mid {
-                                let mut raw: serde_json::Value = serde_json::from_str(&m.raw_json)
-                                    .unwrap_or_else(|_| serde_json::json!({}));
-                                raw["reactions"] = serde_json::json!([react_val]);
-                                m.raw_json = raw.to_string();
-                                log_store_err("record_reaction upsert", store.upsert_message(&m));
-                                break;
+                log_store_err(
+                    "record_reaction",
+                    pool.write(|store| {
+                        if let Ok(msgs) = store.messages_for(&tid, 200) {
+                            for mut m in msgs {
+                                if m.msg_id == mid {
+                                    let mut raw: serde_json::Value =
+                                        serde_json::from_str(&m.raw_json)
+                                            .unwrap_or_else(|_| serde_json::json!({}));
+                                    raw["reactions"] = serde_json::json!([react_val]);
+                                    m.raw_json = raw.to_string();
+                                    store.upsert_message(&m)?;
+                                    break;
+                                }
                             }
                         }
-                    }
-                }
+                        Ok(())
+                    }),
+                );
             })
             .await,
         );
@@ -879,19 +897,17 @@ impl StoreHandle {
         expected_epoch: u64,
         aliases: Vec<String>,
     ) -> Result<(), StoreError> {
-        let key_store = self.key_store.clone();
         if aliases.is_empty() {
             return Ok(());
         }
+        let db_path = self.db_path_for_uin(uin);
+        let pool = self.pool_for(&db_path);
         let uin_owned = uin.to_string();
         let in_memory = self.is_in_memory();
         let aliases_for_seq = aliases.clone();
         let res = self
-            .run_epoch_guarded(uin, expected_epoch, move |paths, db_path| {
-                let mut store = MessageStore::open_with_keyring(&db_path, &key_store)
-                    .map_err(StoreError::Storage)?;
-                store
-                    .delete_thread_aliases(&aliases)
+            .run_epoch_guarded(uin, expected_epoch, move |paths, _db_path| {
+                pool.write(|store| store.delete_thread_aliases(&aliases))
                     .map_err(StoreError::Storage)?;
                 if !in_memory {
                     remove_cached_thread(&paths, &uin_owned, &aliases);
@@ -925,19 +941,16 @@ impl StoreHandle {
         if aliases.is_empty() {
             return Ok(());
         }
-        let key_store = self.key_store.clone();
-        let (_, uin, _, expected_epoch) = self.snapshot_location();
+        let (_, uin, db_path, expected_epoch) = self.snapshot_location();
+        let pool = self.pool_for(&db_path);
         let uin_owned = uin.clone();
         let in_memory = self.is_in_memory();
         let aliases_for_seq = aliases.clone();
         let mid = msg_id.to_string();
         let mid_for_seq = mid.clone();
         let res = self
-            .run_epoch_guarded(&uin, expected_epoch, move |paths, db_path| {
-                let mut store = MessageStore::open_with_keyring(&db_path, &key_store)
-                    .map_err(StoreError::Storage)?;
-                store
-                    .delete_message_aliases(&aliases, &mid, ts)
+            .run_epoch_guarded(&uin, expected_epoch, move |paths, _db_path| {
+                pool.write(|store| store.delete_message_aliases(&aliases, &mid, ts))
                     .map_err(StoreError::Storage)?;
                 if !in_memory {
                     remove_cached_message(&paths, &uin_owned, &aliases, &mid, ts);
@@ -1037,8 +1050,8 @@ impl StoreHandle {
     }
 
     pub async fn mark_thread_seen(&self, thread_id: &str, last_msg_id: &str) {
-        let key_store = self.key_store.clone();
         let (paths, uin, db_path, epoch) = self.snapshot_location();
+        let pool = self.pool_for(&db_path);
         let in_memory = self.is_in_memory();
         let tid = thread_id.to_string();
         let mid = last_msg_id.to_string();
@@ -1049,9 +1062,10 @@ impl StoreHandle {
                 if handle.current_epoch() != epoch {
                     return;
                 }
-                if let Ok(mut store) = MessageStore::open_with_keyring(&db_path, &key_store) {
-                    log_store_err("mark_thread_seen", store.mark_thread_seen(&tid, &mid));
-                }
+                log_store_err(
+                    "mark_thread_seen",
+                    pool.write(|store| store.mark_thread_seen(&tid, &mid)),
+                );
                 if !in_memory {
                     update_cached_thread_unread(&paths, &uin, &tid, Some(&mid), Some(false));
                 }
@@ -1061,8 +1075,8 @@ impl StoreHandle {
     }
 
     pub async fn persist_call_history(&self, thread_id: &str, msg: &ChatMessage) {
-        let key_store = self.key_store.clone();
         let (db_path, epoch) = self.snapshot_epoch();
+        let pool = self.pool_for(&db_path);
         let mut sm = StoredMessage::from(msg);
         sm.thread_id = thread_id.to_string();
         let handle = self.clone();
@@ -1070,18 +1084,8 @@ impl StoreHandle {
             if handle.current_epoch() != epoch {
                 return;
             }
-            match MessageStore::open_with_keyring(&db_path, &key_store) {
-                Ok(mut store) => {
-                    if let Err(err) = store.upsert_message(&sm) {
-                        crate::logger::log_error("core::call_history_persist", &err.to_string());
-                    }
-                }
-                Err(err) => {
-                    crate::logger::log_error(
-                        "core::call_history_persist",
-                        &format!("MessageStore::open failed: {err}"),
-                    );
-                }
+            if let Err(err) = pool.write(|store| store.upsert_message(&sm)) {
+                crate::logger::log_error("core::call_history_persist", &err.to_string());
             }
         })
         .await
@@ -1099,8 +1103,12 @@ impl StoreHandle {
     ) -> anyhow::Result<ImportReport> {
         let key_store = self.key_store.clone();
         let db_path = self.active_db_path();
-        tokio::task::spawn_blocking(move || storage_import_history(&src_path, &db_path, &key_store))
-            .await?
+        let res = tokio::task::spawn_blocking(move || {
+            storage_import_history(&src_path, &db_path, &key_store)
+        })
+        .await?;
+        self.invalidate_pool(&self.active_db_path());
+        res
     }
 
     pub async fn wipe_local_data(&self) {

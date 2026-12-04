@@ -10,12 +10,14 @@ use std::sync::Mutex;
 pub mod importer;
 pub mod messages;
 pub mod models;
+pub mod pool;
 pub mod sync_ingest;
 pub mod thread_cache;
 pub mod threads;
 
 pub use importer::*;
 pub use models::*;
+pub use pool::SqliteStorePool;
 pub use sync_ingest::{
     commit_conv_archives_to_store, commit_mobile_backup_to_store, commit_phone_sync_to_store,
     commit_sync_v2_messages_to_store, extract_conv_archives_from_entries, oldest_message_id,
@@ -309,6 +311,30 @@ pub fn collect_history_db_paths(paths: &AppPaths) -> Vec<PathBuf> {
     candidates
 }
 
+fn configure_connection_pragmas(conn: &Connection, read_only: bool) -> Result<()> {
+    if read_only {
+        conn.execute_batch(
+            "PRAGMA query_only = ON;
+             PRAGMA busy_timeout = 5000;
+             PRAGMA foreign_keys = ON;
+             PRAGMA mmap_size = 268435456;
+             PRAGMA cache_size = -64000;
+             PRAGMA temp_store = MEMORY;",
+        )?;
+    } else {
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA busy_timeout = 5000;
+             PRAGMA foreign_keys = ON;
+             PRAGMA mmap_size = 268435456;
+             PRAGMA cache_size = -64000;
+             PRAGMA temp_store = MEMORY;",
+        )?;
+    }
+    Ok(())
+}
+
 impl MessageStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         Self::open_with_keyring(path, &MasterKeyStore::default())
@@ -355,6 +381,7 @@ impl MessageStore {
             &key,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
+        configure_connection_pragmas(&conn, true)?;
         Ok(Self { conn })
     }
 
@@ -428,12 +455,7 @@ impl MessageStore {
     }
 
     fn init_connection(conn: Connection) -> Result<Self> {
-        conn.execute_batch(
-            "PRAGMA busy_timeout = 5000;
-             PRAGMA journal_mode = WAL;
-             PRAGMA synchronous = NORMAL;
-             PRAGMA foreign_keys = ON;",
-        )?;
+        configure_connection_pragmas(&conn, false)?;
 
         let user_version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         check_supported_schema_version(user_version)?;
