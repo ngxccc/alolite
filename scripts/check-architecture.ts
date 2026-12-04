@@ -15,6 +15,7 @@ import {
 } from "./checks/repo-hygiene.ts";
 import {
   checkAppPathsBoundary,
+  checkCoreEngineAsyncBlockingFs,
   checkProtocolStoragePurity,
   checkStoreHandleBoundary,
   checkTauriCommandBlockingReads,
@@ -29,6 +30,7 @@ export function runAllArchitectureChecks(repoRoot: string): ArchitectureViolatio
     ...checkProtocolStoragePurity(repoRoot),
     ...checkTauriCommandBlockingReads(repoRoot),
     ...checkAppPathsBoundary(repoRoot),
+    ...checkCoreEngineAsyncBlockingFs(repoRoot),
     ...checkCrossFeatureComponentImports(repoRoot),
     ...checkBunWorkspaceHygiene(repoRoot),
     ...checkIpcStrictDispatchContract(repoRoot),
@@ -50,5 +52,5 @@ if (import.meta.main) {
     }
     process.exit(1);
   }
-  console.log("✓ Architecture guardrails passed (13 rules verified).");
+  console.log("✓ Architecture guardrails passed (14 rules verified).");
 }

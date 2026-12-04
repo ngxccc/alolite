@@ -272,3 +272,79 @@ export function checkAppPathsBoundary(repoRoot: string): ArchitectureViolation[]
   }
   return violations;
 }
+
+export function evaluateCoreAsyncBlockingFs(
+  relPath: string,
+  source: string,
+): ArchitectureViolation[] {
+  const violations: ArchitectureViolation[] = [];
+  const lines = source.split("\n");
+  let braceDepth = 0;
+  let asyncFnDepth: number | null = null;
+  let spawnBlockingDepth: number | null = null;
+  let pendingAsyncFn = false;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = (lines[i] ?? "").trim();
+    if (trimmed.startsWith("//")) {
+      continue;
+    }
+    if (trimmed.startsWith("#[cfg(test)]")) {
+      break;
+    }
+    if (/\basync\s+fn\b/.test(trimmed)) {
+      pendingAsyncFn = true;
+    }
+    const openCount = (trimmed.match(/\{/g) ?? []).length;
+    const closeCount = (trimmed.match(/\}/g) ?? []).length;
+
+    if (pendingAsyncFn && openCount > 0 && asyncFnDepth === null) {
+      asyncFnDepth = braceDepth + 1;
+      pendingAsyncFn = false;
+    }
+    if (
+      asyncFnDepth !== null &&
+      spawnBlockingDepth === null &&
+      trimmed.includes("spawn_blocking") &&
+      openCount > 0
+    ) {
+      spawnBlockingDepth = braceDepth + 1;
+    }
+
+    if (
+      asyncFnDepth !== null &&
+      spawnBlockingDepth === null &&
+      !trimmed.includes("spawn_blocking") &&
+      trimmed.includes("std::fs::")
+    ) {
+      violations.push({
+        rule: "core-engine-async-blocking-fs",
+        location: `${relPath}:${i + 1}`,
+        message:
+          "blocking `std::fs::` inside `async fn` in `core/`; move into `tokio::task::spawn_blocking`",
+      });
+    }
+
+    braceDepth += openCount - closeCount;
+    if (spawnBlockingDepth !== null && braceDepth < spawnBlockingDepth) {
+      spawnBlockingDepth = null;
+    }
+    if (asyncFnDepth !== null && braceDepth < asyncFnDepth) {
+      asyncFnDepth = null;
+    }
+  }
+  return violations;
+}
+
+export function checkCoreEngineAsyncBlockingFs(repoRoot: string): ArchitectureViolation[] {
+  const coreDir = path.join(repoRoot, "crates/alolite-core/src/core");
+  const violations: ArchitectureViolation[] = [];
+  for (const filePath of walkFiles(coreDir, (p) => p.endsWith(".rs"))) {
+    if (path.basename(filePath) === "tests.rs") {
+      continue;
+    }
+    const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
+    violations.push(...evaluateCoreAsyncBlockingFs(rel, readFileSync(filePath, "utf8")));
+  }
+  return violations;
+}

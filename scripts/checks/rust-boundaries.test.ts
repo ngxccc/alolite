@@ -221,4 +221,26 @@ describe("rust boundary guardrails", () => {
       "crates/alolite-desktop/src/commands.rs:3",
     ]);
   });
+
+  it("checkCoreEngineAsyncBlockingFs flags std::fs:: in async fn outside spawn_blocking", () => {
+    const fakeRepo = mkdtempSync(path.join(tmpdir(), "alolite-async-fs-"));
+    tempRepos.push(fakeRepo);
+    mkdirSync(path.join(fakeRepo, "crates/alolite-core/src/core/engine"), { recursive: true });
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-core/src/core/engine/sample.rs"),
+      [
+        "pub async fn bad(p: std::path::PathBuf) {",
+        "  let _ = std::fs::remove_file(&p);",
+        "  tokio::task::spawn_blocking(move || {",
+        "    let _ = std::fs::remove_file(&p);",
+        "  }).await;",
+        "}",
+      ].join("\n"),
+    );
+    const { checkCoreEngineAsyncBlockingFs } = require("./rust-boundaries.ts");
+    const hits = checkCoreEngineAsyncBlockingFs(fakeRepo);
+    expect(hits.map((h: { location: string }) => h.location)).toEqual([
+      "crates/alolite-core/src/core/engine/sample.rs:2",
+    ]);
+  });
 });
