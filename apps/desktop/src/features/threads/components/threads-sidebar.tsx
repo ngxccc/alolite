@@ -275,7 +275,7 @@ export function ThreadsSidebar() {
               handleSearchKeyDown(e.key);
             }}
             placeholder="Tìm hội thoại..."
-            className="h-auto w-full border-0 bg-transparent p-0 text-sm text-foreground shadow-none placeholder:text-muted-foreground focus-visible:ring-0 dark:bg-transparent"
+            className="h-full w-full border-0 bg-transparent py-1 pr-0 pl-0.5 text-sm leading-normal text-foreground shadow-none placeholder:text-muted-foreground focus-visible:ring-0 dark:bg-transparent"
           />
           {searchQuery ? (
             <Tooltip>

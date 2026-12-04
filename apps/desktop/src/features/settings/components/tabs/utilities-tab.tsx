@@ -1,11 +1,6 @@
 import { useEffect, useState } from "react";
 import { FileText, FolderOpen } from "lucide-react";
-import {
-  exportCustomStickersTemplate,
-  exportDiagnosticReport,
-  openDiagnosticsDir,
-  spawnMultiProfile,
-} from "@/shared/commands";
+import { exportDiagnosticReport, openDiagnosticsDir, spawnMultiProfile } from "@/shared/commands";
 import { useSettingsStore, useUIStore } from "@/stores";
 import type { AutoReplyRule } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
@@ -115,22 +110,6 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
               Thêm
             </Button>
           </div>
-        </div>
-      </SettingCard>
-
-      <SectionHeading>Nhãn dán tùy chỉnh</SectionHeading>
-      <SettingCard>
-        <div className="px-4 py-3">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={async () => {
-              const p = await exportCustomStickersTemplate();
-              showToast(`Đã xuất mẫu ${p}`);
-            }}
-          >
-            Xuất mẫu custom_stickers.json
-          </Button>
         </div>
       </SettingCard>
 
