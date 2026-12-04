@@ -456,7 +456,13 @@ impl VideoAssembler {
         let total_len: usize = f
             .parts
             .values()
-            .map(|p| if is_video_fragment(p) { p.len() - 2 } else { p.len() })
+            .map(|p| {
+                if is_video_fragment(p) {
+                    p.len() - 2
+                } else {
+                    p.len()
+                }
+            })
             .sum();
         let mut data = Vec::with_capacity(total_len);
         for p in f.parts.values() {
