@@ -6,6 +6,7 @@ import {
   reconcileSentMessage,
   sortThreads,
 } from "@/features/threads/utils/threads";
+import { normalizeTsMs } from "@/shared/utils/text";
 import type {
   AppSettings,
   ChatMessage,
@@ -284,9 +285,47 @@ export const useChatStore = create<ChatStoreState>()(
       set((state) => {
         const thread = state.threads.find((t) => t.id === threadId);
         if (!thread) return;
+        const before = thread.messages.length;
         thread.messages = thread.messages.filter(
           (m) => !((msgId && m.id === msgId) || (!msgId && m.ts === ts)),
         );
+        if (msgId) {
+          thread.unread.unread_ids = thread.unread.unread_ids.filter((id) => id !== msgId);
+          thread.unread.mention_ids = thread.unread.mention_ids.filter((id) => id !== msgId);
+        }
+        const removed = thread.messages.length !== before;
+        let newest: ChatMessage | undefined;
+        let newestTs = -1;
+        for (const m of thread.messages) {
+          const tsMs = normalizeTsMs(m.ts);
+          if (!newest || tsMs >= newestTs) {
+            newest = m;
+            newestTs = tsMs;
+          }
+        }
+        const summaryStale =
+          (Boolean(msgId) && thread.presentation.last_message_id === msgId) ||
+          (removed &&
+            (!newest ||
+              newest.id !== thread.presentation.last_message_id ||
+              newest.ts !== thread.presentation.last_message_ts));
+        if (summaryStale) {
+          if (newest) {
+            thread.preview = newest.text.replace(/\n/g, " ");
+            thread.time = newest.time;
+            thread.presentation.last_message_ts = newest.ts;
+            thread.presentation.last_message_id = newest.id;
+            thread.presentation.last_sender = newest.sender;
+            thread.presentation.last_outgoing = newest.is_outgoing;
+          } else {
+            thread.preview = "";
+            thread.time = "";
+            thread.presentation.last_message_ts = 0;
+            thread.presentation.last_message_id = "";
+            thread.presentation.last_sender = "";
+            thread.presentation.last_outgoing = false;
+          }
+        }
       }),
 
     recallMessageLocal: (threadId, msgId, ts) =>

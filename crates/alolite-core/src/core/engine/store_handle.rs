@@ -16,9 +16,9 @@ use crate::storage::{
     persist_resolved_thread_names_in_store, persist_thread_snapshot,
     persist_threads as storage_persist_threads, persist_threads_with_poll_state,
     persist_threads_with_ws_state, save_threads_cache, thread_cache::merge_threads_into_cache,
-    thread_cache::remove_cached_thread, thread_cache::update_cached_thread_presentation,
-    thread_cache::update_cached_thread_unread, ConvArchive, ImportReport, MessageStore,
-    StoredMessage,
+    thread_cache::remove_cached_message, thread_cache::remove_cached_thread,
+    thread_cache::update_cached_thread_presentation, thread_cache::update_cached_thread_unread,
+    ConvArchive, ImportReport, MessageStore, StoredMessage,
 };
 
 fn log_store_err<T, E: std::fmt::Display>(op: &str, res: Result<T, E>) {
@@ -35,6 +35,7 @@ struct StoreLocation {
     epoch: u64,
     delete_seq: u64,
     deleted_aliases: Vec<(u64, String)>,
+    deleted_messages: Vec<(u64, String, String, i64)>,
 }
 
 #[derive(Debug)]
@@ -99,6 +100,7 @@ impl StoreHandle {
                 epoch: 0,
                 delete_seq: 0,
                 deleted_aliases: Vec::new(),
+                deleted_messages: Vec::new(),
             })),
             key_store,
         }
@@ -190,11 +192,21 @@ impl StoreHandle {
             .collect()
     }
 
+    pub fn deleted_messages_since(&self, since_seq: u64) -> Vec<(String, String, i64)> {
+        let g = self.lock_inner();
+        g.deleted_messages
+            .iter()
+            .filter(|(seq, _, _, _)| *seq > since_seq)
+            .map(|(_, alias, msg_id, ts)| (alias.clone(), msg_id.clone(), *ts))
+            .collect()
+    }
+
     pub fn switch_account(&self, new_uin: impl Into<String>) -> u64 {
         let mut g = self.lock_inner();
         g.active_uin = new_uin.into();
         g.epoch = g.epoch.wrapping_add(1);
         g.deleted_aliases.clear();
+        g.deleted_messages.clear();
         g.epoch
     }
 
@@ -202,6 +214,7 @@ impl StoreHandle {
         let mut g = self.lock_inner();
         g.epoch = g.epoch.wrapping_add(1);
         g.deleted_aliases.clear();
+        g.deleted_messages.clear();
         g.epoch
     }
 
@@ -868,24 +881,51 @@ impl StoreHandle {
         res
     }
 
-    pub async fn delete_message(&self, thread_id: &str, msg_id: &str, ts: i64) {
+    pub async fn delete_message(
+        &self,
+        aliases: Vec<String>,
+        msg_id: &str,
+        ts: i64,
+    ) -> Result<(), StoreError> {
+        if aliases.is_empty() {
+            return Ok(());
+        }
         let key_store = self.key_store.clone();
-        let (db_path, epoch) = self.snapshot_epoch();
-        let tid = thread_id.to_string();
+        let (_, uin, _, expected_epoch) = self.snapshot_location();
+        let uin_owned = uin.clone();
+        let in_memory = self.is_in_memory();
+        let aliases_for_seq = aliases.clone();
         let mid = msg_id.to_string();
-        let handle = self.clone();
-        log_store_err(
-            "delete_message join",
-            tokio::task::spawn_blocking(move || {
-                if handle.current_epoch() != epoch {
-                    return;
+        let mid_for_seq = mid.clone();
+        let res = self
+            .run_epoch_guarded(&uin, expected_epoch, move |paths, db_path| {
+                let mut store = MessageStore::open_with_keyring(&db_path, &key_store)
+                    .map_err(StoreError::Storage)?;
+                store
+                    .delete_message_aliases(&aliases, &mid, ts)
+                    .map_err(StoreError::Storage)?;
+                if !in_memory {
+                    remove_cached_message(&paths, &uin_owned, &aliases, &mid, ts);
                 }
-                if let Ok(mut store) = MessageStore::open_with_keyring(&db_path, &key_store) {
-                    log_store_err("delete_message", store.delete_message(&tid, &mid, ts));
-                }
+                Ok(())
             })
-            .await,
-        );
+            .await;
+        if res.is_ok() {
+            let mut g = self.lock_inner();
+            if g.epoch == expected_epoch && g.active_uin == uin {
+                g.delete_seq = g.delete_seq.wrapping_add(1);
+                let seq = g.delete_seq;
+                for alias in aliases_for_seq {
+                    g.deleted_messages
+                        .push((seq, alias, mid_for_seq.clone(), ts));
+                }
+                if g.deleted_messages.len() > 256 {
+                    let drop_n = g.deleted_messages.len() - 256;
+                    g.deleted_messages.drain(..drop_n);
+                }
+            }
+        }
+        res
     }
 
     pub async fn mark_thread_seen(&self, thread_id: &str, last_msg_id: &str) {

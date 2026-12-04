@@ -1205,6 +1205,7 @@ impl CoreEngine {
         if !self.store.matches_account_epoch(uin, epoch) {
             return;
         }
+        let start_delete_seq = self.store.delete_seq();
         let mut t_opt = self
             .store
             .load_group_history_for(
@@ -1305,6 +1306,18 @@ impl CoreEngine {
                 }
                 Err(e) => {
                     crate::logger::log_error("core::fetch_pinned_topics", &e.to_string());
+                }
+            }
+        }
+        let deleted_in_flight = self.store.deleted_aliases_since(start_delete_seq);
+        if deleted_in_flight.iter().any(|alias| alias == &t.id) {
+            return;
+        }
+        let deleted_msgs_in_flight = self.store.deleted_messages_since(start_delete_seq);
+        if !deleted_msgs_in_flight.is_empty() {
+            for (alias, msg_id, ts) in &deleted_msgs_in_flight {
+                if alias == &t.id {
+                    crate::storage::thread_cache::strip_message_from_thread(&mut t, msg_id, *ts);
                 }
             }
         }

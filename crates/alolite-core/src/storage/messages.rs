@@ -30,18 +30,97 @@ impl MessageStore {
     }
 
     pub fn delete_message(&mut self, thread_id: &str, msg_id: &str, ts: i64) -> Result<()> {
+        let aliases = if thread_id.is_empty() {
+            Vec::new()
+        } else {
+            vec![thread_id.to_string()]
+        };
+        self.delete_message_aliases(&aliases, msg_id, ts)
+    }
+
+    pub fn delete_message_aliases(
+        &mut self,
+        aliases: &[String],
+        msg_id: &str,
+        ts: i64,
+    ) -> Result<()> {
+        let mut affected_threads: Vec<String> =
+            aliases.iter().filter(|a| !a.is_empty()).cloned().collect();
+
+        let tx = self.conn.unchecked_transaction()?;
+
+        let mut deleted_by_id = 0usize;
         if !msg_id.is_empty() {
-            drop(
-                self.conn
-                    .execute("DELETE FROM messages WHERE msg_id = ?1", params![msg_id]),
-            );
+            {
+                let mut stmt =
+                    tx.prepare("SELECT DISTINCT thread_id FROM messages WHERE msg_id = ?1")?;
+                let owners = stmt.query_map(params![msg_id], |row| row.get::<_, String>(0))?;
+                for owner in owners {
+                    let tid = owner?;
+                    if !tid.is_empty() && !affected_threads.contains(&tid) {
+                        affected_threads.push(tid);
+                    }
+                }
+            }
+            deleted_by_id =
+                tx.execute("DELETE FROM messages WHERE msg_id = ?1", params![msg_id])?;
         }
-        if ts > 0 && !thread_id.is_empty() {
-            drop(self.conn.execute(
-                "DELETE FROM messages WHERE thread_id = ?1 AND ts = ?2",
-                params![thread_id, ts],
-            ));
+
+        if deleted_by_id == 0 && ts > 0 {
+            for alias in aliases.iter().filter(|a| !a.is_empty()) {
+                if msg_id.is_empty() {
+                    tx.execute(
+                        "DELETE FROM messages WHERE thread_id = ?1 AND ts = ?2",
+                        params![alias, ts],
+                    )?;
+                } else {
+                    tx.execute(
+                        "DELETE FROM messages WHERE thread_id = ?1 AND ts = ?2 AND msg_id = ''",
+                        params![alias, ts],
+                    )?;
+                }
+            }
         }
+
+        for tid in &affected_threads {
+            if !msg_id.is_empty() {
+                if let Ok((unread_json, mention_json)) = tx.query_row(
+                    "SELECT unread_ids_json, mention_ids_json FROM threads WHERE thread_id = ?1",
+                    params![tid],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0).unwrap_or_default(),
+                            row.get::<_, String>(1).unwrap_or_default(),
+                        ))
+                    },
+                ) {
+                    let filter_json = |raw: &str| -> String {
+                        let mut ids: Vec<String> = serde_json::from_str(raw).unwrap_or_default();
+                        ids.retain(|id| id != msg_id);
+                        serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into())
+                    };
+                    let new_unread = filter_json(&unread_json);
+                    let new_mention = filter_json(&mention_json);
+                    tx.execute(
+                        "UPDATE threads
+                         SET last_ts = COALESCE((SELECT MAX(ts) FROM messages WHERE thread_id = ?1), 0),
+                             unread_ids_json = ?2,
+                             mention_ids_json = ?3
+                         WHERE thread_id = ?1",
+                        params![tid, new_unread, new_mention],
+                    )?;
+                    continue;
+                }
+            }
+            tx.execute(
+                "UPDATE threads
+                 SET last_ts = COALESCE((SELECT MAX(ts) FROM messages WHERE thread_id = ?1), 0)
+                 WHERE thread_id = ?1",
+                params![tid],
+            )?;
+        }
+
+        tx.commit()?;
         Ok(())
     }
 
@@ -125,5 +204,110 @@ impl MessageStore {
             list.push(r?);
         }
         Ok(list)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::messaging::Thread;
+    use crate::storage::models::StoredThread;
+
+    #[test]
+    fn delete_message_updates_last_ts_cleans_unread_and_protects_same_ts_siblings() {
+        let mut store = MessageStore::open(":memory:").unwrap();
+        store
+            .upsert_thread(&StoredThread {
+                thread_id: "t1".into(),
+                name: "Alice".into(),
+                is_group: false,
+                last_ts: 2000,
+            })
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE threads SET unread_ids_json = ?1, mention_ids_json = ?2 WHERE thread_id = 't1'",
+                params![r#"["m1","m2"]"#, r#"["m2"]"#],
+            )
+            .unwrap();
+
+        for (id, text, ts) in [
+            ("m1", "older", 1000),
+            ("m2", "newest", 2000),
+            ("m3", "same-ts-sibling", 2000),
+        ] {
+            store
+                .upsert_message(&StoredMessage {
+                    msg_id: id.into(),
+                    thread_id: "t1".into(),
+                    sender_id: "u1".into(),
+                    sender_name: "Alice".into(),
+                    text: text.into(),
+                    msg_type: "chat.text".into(),
+                    ts,
+                    is_outgoing: false,
+                    raw_json: String::new(),
+                })
+                .unwrap();
+        }
+
+        // Unknown non-empty msg_id must NOT delete siblings that share the same ts
+        store.delete_message("t1", "nonexistent", 2000).unwrap();
+        assert_eq!(store.messages_for("t1", 10).unwrap().len(), 3);
+
+        // Deleting older message preserves last_ts = 2000
+        store.delete_message("t1", "m1", 1000).unwrap();
+        assert_eq!(store.all_threads().unwrap()[0].last_ts, 2000);
+
+        // Deleting m2 removes m2 from messages and from SQLite unread/mention JSON, keeping m3
+        store.delete_message("t1", "m2", 2000).unwrap();
+        let remaining = store.messages_for("t1", 10).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].msg_id, "m3");
+
+        let mut hydrated = vec![Thread {
+            id: "t1".into(),
+            ..Default::default()
+        }];
+        store.hydrate_threads(&mut hydrated, 10).unwrap();
+        assert!(!hydrated[0].unread.unread_ids.contains("m2"));
+        assert!(!hydrated[0].unread.mention_ids.contains("m2"));
+        assert!(!hydrated[0].unread.unread_ids.contains("m1"));
+
+        // Deleting last remaining message resets last_ts to 0
+        store.delete_message("t1", "m3", 2000).unwrap();
+        assert_eq!(store.all_threads().unwrap()[0].last_ts, 0);
+        assert!(store.messages_for("t1", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn delete_message_empty_msg_id_falls_back_to_thread_and_ts() {
+        let mut store = MessageStore::open(":memory:").unwrap();
+        store
+            .upsert_thread(&StoredThread {
+                thread_id: "t2".into(),
+                name: "Bob".into(),
+                is_group: false,
+                last_ts: 3000,
+            })
+            .unwrap();
+        store
+            .upsert_message(&StoredMessage {
+                msg_id: String::new(),
+                thread_id: "t2".into(),
+                sender_id: "0".into(),
+                sender_name: "Me".into(),
+                text: "local only".into(),
+                msg_type: "chat.text".into(),
+                ts: 3000,
+                is_outgoing: true,
+                raw_json: String::new(),
+            })
+            .unwrap();
+
+        store.delete_message("t2", "", 3000).unwrap();
+        assert!(store.messages_for("t2", 10).unwrap().is_empty());
+        assert_eq!(store.all_threads().unwrap()[0].last_ts, 0);
     }
 }

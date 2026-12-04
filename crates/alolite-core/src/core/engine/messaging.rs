@@ -318,12 +318,23 @@ impl CoreEngine {
         }
         match res {
             Ok(ack) if ack.is_ok() => {
-                self.store.delete_message(&to_id, &msg.id, msg.ts).await;
-                self.emit(CoreEvent::MessageDeleted {
-                    thread_id: to_id,
-                    msg_id: msg.id,
-                    ts: msg.ts,
-                });
+                let aliases = super::threads::thread_id_aliases(&to_id, is_group);
+                match self.store.delete_message(aliases, &msg.id, msg.ts).await {
+                    Ok(()) => {
+                        self.emit(CoreEvent::MessageDeleted {
+                            thread_id: to_id,
+                            msg_id: msg.id,
+                            ts: msg.ts,
+                        });
+                    }
+                    Err(super::store_handle::StoreError::StaleEpoch) => {}
+                    Err(e) => {
+                        crate::logger::log_error("core::delete", &e.to_string());
+                        self.emit(CoreEvent::StatusUpdate(format!(
+                            "Xóa tin nhắn cục bộ thất bại: {e}"
+                        )));
+                    }
+                }
             }
             Ok(ack) => {
                 let err_s = format!("server error {}", ack.err_code().unwrap_or(0));

@@ -691,6 +691,16 @@ impl MessageSyncPipeline {
         if !deleted_in_flight.is_empty() {
             list.retain(|t| !deleted_in_flight.iter().any(|alias| alias == &t.id));
         }
+        let deleted_msgs_in_flight = store.deleted_messages_since(start_delete_seq);
+        if !deleted_msgs_in_flight.is_empty() {
+            for t in &mut list {
+                for (alias, msg_id, ts) in &deleted_msgs_in_flight {
+                    if alias == &t.id {
+                        crate::storage::thread_cache::strip_message_from_thread(t, msg_id, *ts);
+                    }
+                }
+            }
+        }
 
         let ps_to_persist = poll_err.is_none().then(|| fresh_ps.clone());
         if matches!(

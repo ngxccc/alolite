@@ -213,6 +213,89 @@ pub fn remove_cached_thread(paths: &AppPaths, active_uin: &str, aliases: &[Strin
     }
 }
 
+pub(crate) fn rebuild_thread_summary_after_removal(thread: &mut Thread) {
+    thread.messages.sort_by_key(|m| normalize_ts_ms(m.ts));
+    if let Some(newest) = thread.messages.last() {
+        thread.preview = newest.text.replace('\n', " ");
+        thread.time = newest.time.clone();
+        thread.presentation.last_message_ts = newest.ts;
+        thread.presentation.last_message_id = newest.id.clone();
+        thread.presentation.last_sender = newest.sender.clone();
+        thread.presentation.last_outgoing = newest.is_outgoing;
+    } else {
+        thread.preview.clear();
+        thread.time.clear();
+        thread.presentation.last_message_ts = 0;
+        thread.presentation.last_message_id.clear();
+        thread.presentation.last_sender.clear();
+        thread.presentation.last_outgoing = false;
+    }
+}
+
+pub(crate) fn strip_message_from_thread(t: &mut Thread, msg_id: &str, ts: i64) -> bool {
+    let before = t.messages.len();
+    if !msg_id.is_empty() {
+        t.messages.retain(|m| m.id != msg_id);
+    }
+    if t.messages.len() == before && ts > 0 {
+        t.messages
+            .retain(|m| !(m.ts == ts && (msg_id.is_empty() || m.id.is_empty())));
+    }
+    let msg_removed = t.messages.len() != before;
+
+    let mut unread_changed = false;
+    if !msg_id.is_empty() {
+        let u_before = t.unread.unread_ids.len();
+        t.unread.unread_ids.retain(|id| id != msg_id);
+        let m_before = t.unread.mention_ids.len();
+        t.unread.mention_ids.retain(|id| id != msg_id);
+        unread_changed =
+            t.unread.unread_ids.len() != u_before || t.unread.mention_ids.len() != m_before;
+    }
+
+    let summary_stale = (!msg_id.is_empty() && t.presentation.last_message_id == msg_id)
+        || (msg_removed
+            && (t.messages.is_empty()
+                || t.messages
+                    .last()
+                    .map(|m| {
+                        m.id != t.presentation.last_message_id
+                            || m.ts != t.presentation.last_message_ts
+                    })
+                    .unwrap_or(true)));
+    if summary_stale {
+        rebuild_thread_summary_after_removal(t);
+    }
+
+    msg_removed || unread_changed || summary_stale
+}
+
+pub fn remove_cached_message(
+    paths: &AppPaths,
+    active_uin: &str,
+    aliases: &[String],
+    msg_id: &str,
+    ts: i64,
+) {
+    if aliases.is_empty() || (msg_id.is_empty() && ts <= 0) {
+        return;
+    }
+    let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut threads = load_threads_cache_unlocked(paths, active_uin);
+    let mut changed = false;
+    for t in threads.iter_mut() {
+        if !aliases.iter().any(|alias| alias == &t.id) {
+            continue;
+        }
+        if strip_message_from_thread(t, msg_id, ts) {
+            changed = true;
+        }
+    }
+    if changed {
+        save_threads_cache_unlocked(paths, active_uin, &threads);
+    }
+}
+
 pub fn save_threads_cache(paths: &AppPaths, active_uin: &str, threads: &[Thread]) {
     let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     save_threads_cache_unlocked(paths, active_uin, threads);
@@ -436,5 +519,153 @@ mod tests {
         let remaining = load_threads_cache(&paths, "111");
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].id, "u99");
+    }
+
+    #[test]
+    fn remove_cached_message_updates_summary_unread_and_clears_when_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path());
+        let mut thread = Thread {
+            id: "g42".into(),
+            name: "Group 42".into(),
+            is_group: true,
+            preview: "Newest msg".into(),
+            time: "10:05".into(),
+            messages: vec![
+                ChatMessage {
+                    id: "m1".into(),
+                    sender: "Alice".into(),
+                    text: "Older msg".into(),
+                    time: "10:00".into(),
+                    ts: 1_700_000_000_000,
+                    is_outgoing: false,
+                    ..Default::default()
+                },
+                ChatMessage {
+                    id: "m2".into(),
+                    sender: "Bob".into(),
+                    text: "Newest msg".into(),
+                    time: "10:05".into(),
+                    ts: 1_700_000_300_000,
+                    is_outgoing: true,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        thread.presentation.last_message_ts = 1_700_000_300_000;
+        thread.presentation.last_message_id = "m2".into();
+        thread.presentation.last_sender = "Bob".into();
+        thread.presentation.last_outgoing = true;
+        thread.unread.unread_ids.insert("m2".into());
+        thread.unread.mention_ids.insert("m2".into());
+
+        save_threads_cache(&paths, "111", &[thread]);
+
+        remove_cached_message(
+            &paths,
+            "111",
+            &["42".into(), "g42".into(), "group_42".into()],
+            "m2",
+            1_700_000_300_000,
+        );
+
+        let after_first = load_threads_cache(&paths, "111");
+        assert_eq!(after_first[0].messages.len(), 1);
+        assert_eq!(after_first[0].messages[0].id, "m1");
+        assert_eq!(after_first[0].preview, "Older msg");
+        assert_eq!(after_first[0].time, "10:00");
+        assert_eq!(after_first[0].presentation.last_message_id, "m1");
+        assert_eq!(
+            after_first[0].presentation.last_message_ts,
+            1_700_000_000_000
+        );
+        assert_eq!(after_first[0].presentation.last_sender, "Alice");
+        assert!(!after_first[0].presentation.last_outgoing);
+        assert!(after_first[0].unread.unread_ids.is_empty());
+        assert!(after_first[0].unread.mention_ids.is_empty());
+
+        remove_cached_message(&paths, "111", &["g42".into()], "m1", 1_700_000_000_000);
+        let after_second = load_threads_cache(&paths, "111");
+        assert!(after_second[0].messages.is_empty());
+        assert!(after_second[0].preview.is_empty());
+        assert!(after_second[0].time.is_empty());
+        assert_eq!(after_second[0].presentation.last_message_ts, 0);
+        assert!(after_second[0].presentation.last_message_id.is_empty());
+    }
+
+    #[test]
+    fn delete_message_does_not_resurrect_after_cache_reload_and_hydrate() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path());
+        let db_path = paths.account_history_db("111");
+        crate::common::data_dir::ensure_parent_dir(&db_path).unwrap();
+
+        let thread = Thread {
+            id: "g42".into(),
+            name: "Group 42".into(),
+            is_group: true,
+            preview: "Delete me".into(),
+            time: "10:05".into(),
+            messages: vec![
+                ChatMessage {
+                    id: "m1".into(),
+                    sender: "Alice".into(),
+                    sender_id: Some("1001".into()),
+                    text: "Keep me".into(),
+                    time: "10:00".into(),
+                    ts: 1_700_000_000_000,
+                    is_outgoing: false,
+                    ..Default::default()
+                },
+                ChatMessage {
+                    id: "m2".into(),
+                    sender: "Bob".into(),
+                    sender_id: Some("1002".into()),
+                    text: "Delete me".into(),
+                    time: "10:05".into(),
+                    ts: 1_700_000_300_000,
+                    is_outgoing: false,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        let mut store = MessageStore::open(&db_path).unwrap();
+        store
+            .upsert_thread(&crate::storage::models::StoredThread {
+                thread_id: thread.id.clone(),
+                name: thread.name.clone(),
+                is_group: thread.is_group,
+                last_ts: 1_700_000_300_000,
+            })
+            .unwrap();
+        for m in &thread.messages {
+            let mut sm = crate::storage::models::StoredMessage::from(m);
+            sm.thread_id = thread.id.clone();
+            store.upsert_message(&sm).unwrap();
+        }
+        save_threads_cache(&paths, "111", &[thread]);
+
+        let aliases = vec!["42".into(), "g42".into(), "group_42".into()];
+        store
+            .delete_message_aliases(&aliases, "m2", 1_700_000_300_000)
+            .unwrap();
+        remove_cached_message(&paths, "111", &aliases, "m2", 1_700_000_300_000);
+
+        // Simulate app restart: load from accounts/111_threads.json then hydrate from SQLite
+        let mut restarted = load_threads_cache(&paths, "111");
+        store.hydrate_threads(&mut restarted, 20).unwrap();
+
+        assert_eq!(restarted.len(), 1);
+        assert_eq!(restarted[0].messages.len(), 1);
+        assert_eq!(restarted[0].messages[0].id, "m1");
+        assert_eq!(restarted[0].messages[0].sender_id.as_deref(), Some("1001"));
+        assert_eq!(restarted[0].preview, "Keep me");
+
+        // Verify SQLite threads.last_ts was rolled back to m1's timestamp
+        let stored_threads = store.all_threads().unwrap();
+        assert_eq!(stored_threads[0].last_ts, 1_700_000_000_000);
     }
 }

@@ -163,6 +163,13 @@ impl From<&ChatMessage> for StoredMessage {
             thread_id: String::new(),
             sender_id: if m.is_outgoing {
                 "0".into()
+            } else if let Some(uid) = m
+                .sender_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|uid| !uid.is_empty())
+            {
+                uid.to_string()
             } else {
                 m.sender.clone()
             },

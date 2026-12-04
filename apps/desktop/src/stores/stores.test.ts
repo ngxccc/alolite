@@ -538,4 +538,78 @@ describe("useSettingsStore & IpcClient port", () => {
     const sorted = sortThreads([stalePinnedThread, newerThread], optimisticSettings);
     expect(sorted.map((t) => t.id)).toEqual(["t-newer", "t-unpinned-optimistically"]);
   });
+
+  it("useChatStore deleteMessageLocal updates sidebar preview/time when newest or last message is deleted", () => {
+    const older: ChatMessage = {
+      id: "m1",
+      sender: "Alice",
+      text: "Older message",
+      time: "09:00",
+      is_outgoing: false,
+      ts: 1_700_000_000_000,
+      reactions: [],
+      is_pinned: false,
+      is_starred: false,
+      client_message_id: "c1",
+    };
+    const newest: ChatMessage = {
+      id: "m2",
+      sender: "Me",
+      text: "Newest message",
+      time: "09:05",
+      is_outgoing: true,
+      ts: 1_700_000_300_000,
+      reactions: [],
+      is_pinned: false,
+      is_starred: false,
+      client_message_id: "c2",
+    };
+    const thread: Thread = {
+      id: "t-del",
+      name: "Alice",
+      preview: "Newest message",
+      time: "09:05",
+      is_group: false,
+      messages: [older, newest],
+      pinned_messages: [],
+      presentation: {
+        pinned: false,
+        muted: false,
+        hidden: false,
+        last_message_ts: 1_700_000_300_000,
+        last_message_id: "m2",
+        last_sender: "Me",
+        last_outgoing: true,
+        members: [],
+      },
+      unread: {
+        unread_ids: ["m2"],
+        mention_ids: ["m2"],
+        marked_unread: false,
+        muted: false,
+      },
+    };
+
+    useChatStore.getState().setThreads([thread]);
+    useChatStore.getState().deleteMessageLocal("t-del", "m2", newest.ts);
+
+    let updated = useChatStore.getState().threads.find((t) => t.id === "t-del")!;
+    expect(updated.messages.map((m) => m.id)).toEqual(["m1"]);
+    expect(updated.preview).toBe("Older message");
+    expect(updated.time).toBe("09:00");
+    expect(updated.presentation.last_message_id).toBe("m1");
+    expect(updated.presentation.last_message_ts).toBe(older.ts);
+    expect(updated.presentation.last_sender).toBe("Alice");
+    expect(updated.presentation.last_outgoing).toBe(false);
+    expect(updated.unread.unread_ids).toEqual([]);
+    expect(updated.unread.mention_ids).toEqual([]);
+
+    useChatStore.getState().deleteMessageLocal("t-del", "m1", older.ts);
+    updated = useChatStore.getState().threads.find((t) => t.id === "t-del")!;
+    expect(updated.messages).toEqual([]);
+    expect(updated.preview).toBe("");
+    expect(updated.time).toBe("");
+    expect(updated.presentation.last_message_id).toBe("");
+    expect(updated.presentation.last_message_ts).toBe(0);
+  });
 });

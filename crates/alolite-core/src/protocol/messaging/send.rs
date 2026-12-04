@@ -464,14 +464,28 @@ pub async fn delete_message_for_me(
 ) -> Result<ActionAck> {
     let login = require_login(s)?;
     let now = now_ms();
+    let dest_id = if is_group {
+        strip_group_prefix(to_id).trim()
+    } else {
+        to_id.trim()
+    };
     let owner_id = if msg.is_outgoing {
         login.uin.as_str()
     } else if !is_group {
-        to_id
+        dest_id
+    } else if let Some(uid) = msg
+        .sender_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|uid| !uid.is_empty())
+    {
+        uid
     } else {
-        &msg.sender
+        msg.sender.trim()
     };
-    let cli_id = if msg.ts > 0 {
+    let cli_id = if !msg.client_message_id.trim().is_empty() {
+        msg.client_message_id.trim().to_string()
+    } else if msg.ts > 0 {
         msg.ts.to_string()
     } else {
         now.to_string()
@@ -481,30 +495,41 @@ pub async fn delete_message_for_me(
         "cliMsgId": cli_id,
         "globalMsgId": msg.id,
         "ownerId": owner_id,
-        "destId": to_id
+        "destId": dest_id
     }]);
 
-    if is_group {
-        let clean_grid = strip_group_prefix(to_id);
+    let dec = if is_group {
         let body = obj(&[
-            ("grid", json!(clean_grid)),
+            ("grid", json!(dest_id)),
             ("cliMsgId", json!(now)),
             ("msgs", msgs_arr),
             ("onlyMe", json!(1)),
         ]);
-        let dec = s.api_post(registry::group::DELETE_MSG, Some(&body)).await?;
-        Ok(ActionAck::from_wire(&dec))
+        s.api_post(registry::group::DELETE_MSG, Some(&body)).await?
     } else {
         let body = obj(&[
-            ("toid", json!(to_id)),
+            ("toid", json!(dest_id)),
             ("cliMsgId", json!(now)),
             ("msgs", msgs_arr),
             ("onlyMe", json!(1)),
             ("imei", json!(s.imei)),
         ]);
-        let dec = s.api_post(registry::message::DELETE, Some(&body)).await?;
-        Ok(ActionAck::from_wire(&dec))
+        s.api_post(registry::message::DELETE, Some(&body)).await?
+    };
+    let mut ack = ActionAck::from_wire(&dec);
+    if ack.is_ok() {
+        if let Some(status) = crate::protocol::wire::unwrap_data(&dec)
+            .get("status")
+            .and_then(Value::as_i64)
+            .filter(|code| *code != 0)
+        {
+            ack.error_code = Some(status);
+            if ack.error_message.is_none() {
+                ack.error_message = Some(format!("delete_message status {status}"));
+            }
+        }
     }
+    Ok(ack)
 }
 
 pub async fn recall_message(
@@ -1012,5 +1037,197 @@ mod tests {
             assert_eq!(body["mentionInfo"], json!(expected_info));
             assert_eq!(body["grid"], json!("99"));
         }
+    }
+
+    #[tokio::test]
+    async fn delete_message_for_me_sends_verified_1on1_and_group_payloads() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        let key = b"1234567890123456".to_vec();
+        let ok_enc = serde_json::json!({
+            "error_code": 0,
+            "data": crate::crypto::encode_aes(&key, r#"{"error_code":0,"data":{"status":0}}"#).unwrap()
+        })
+        .to_string();
+        let bad_status_enc = serde_json::json!({
+            "error_code": 0,
+            "data": crate::crypto::encode_aes(&key, r#"{"error_code":0,"data":{"status":1}}"#).unwrap()
+        })
+        .to_string();
+
+        let fixture = std::thread::spawn(move || {
+            let mut captured = Vec::new();
+            for i in 0..5 {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut headers = Vec::new();
+                while !headers.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    stream.read_exact(&mut byte).unwrap();
+                    headers.push(byte[0]);
+                }
+                let headers = String::from_utf8(headers).unwrap();
+                let target = headers
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap()
+                    .to_string();
+                let size: usize = headers
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse().unwrap())
+                    })
+                    .unwrap_or(0);
+                let mut body = vec![0; size];
+                if size > 0 {
+                    stream.read_exact(&mut body).unwrap();
+                }
+                captured.push((target, String::from_utf8(body).unwrap()));
+                let resp_body = if i == 4 { &bad_status_enc } else { &ok_enc };
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                    resp_body.len(),
+                    resp_body
+                )
+                .unwrap();
+            }
+            captured
+        });
+
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let mut s = Session::new(
+            crate::common::data_dir::AppPaths::new(tmp_dir.path()),
+            false,
+            false,
+        )
+        .unwrap();
+        let mut login = crate::session::LoginInfo::default();
+        login.uin = "900001".into();
+        s.login = Some(login);
+        s.imei = "imei-test-81".into();
+        s.secret_key = Some(key.clone());
+        s.domains.skip_builtin_candidates = true;
+        s.domains.chat = host.clone();
+        s.domains.group = host;
+
+        let decode_params = |raw_body: &str| -> Value {
+            let parsed = reqwest::Url::parse(&format!("http://localhost/?{raw_body}")).unwrap();
+            let enc = parsed
+                .query_pairs()
+                .find(|(k, _)| k == "params")
+                .map(|(_, v)| v.into_owned())
+                .expect("params field in form body");
+            let plain = crate::crypto::decode_aes(&key, &enc).unwrap();
+            serde_json::from_str(&plain).unwrap()
+        };
+
+        let dm_out = ChatMessage {
+            id: "7001".into(),
+            client_message_id: "1710000000111".into(),
+            ts: 1710000000000,
+            is_outgoing: true,
+            ..Default::default()
+        };
+        let dm_in = ChatMessage {
+            id: "7002".into(),
+            client_message_id: "1710000000222".into(),
+            sender: "Bob".into(),
+            sender_id: Some("800002".into()),
+            ts: 1710000000001,
+            is_outgoing: false,
+            ..Default::default()
+        };
+        let grp_in = ChatMessage {
+            id: "7003".into(),
+            client_message_id: "1710000000333".into(),
+            sender: "Alice Display Name".into(),
+            sender_id: Some("800003".into()),
+            ts: 1710000000002,
+            is_outgoing: false,
+            ..Default::default()
+        };
+        let grp_out = ChatMessage {
+            id: "7004".into(),
+            client_message_id: String::new(),
+            ts: 1710000000444,
+            is_outgoing: true,
+            ..Default::default()
+        };
+
+        assert!(delete_message_for_me(&s, "800002", false, &dm_out)
+            .await
+            .unwrap()
+            .is_ok());
+        assert!(delete_message_for_me(&s, "800002", false, &dm_in)
+            .await
+            .unwrap()
+            .is_ok());
+        assert!(delete_message_for_me(&s, "g555001", true, &grp_in)
+            .await
+            .unwrap()
+            .is_ok());
+        assert!(delete_message_for_me(&s, "group_555001", true, &grp_out)
+            .await
+            .unwrap()
+            .is_ok());
+
+        let rejected = delete_message_for_me(&s, "800002", false, &dm_out)
+            .await
+            .unwrap();
+        assert!(!rejected.is_ok());
+        assert_eq!(rejected.err_code(), Some(1));
+
+        let captured = fixture.join().unwrap();
+        assert_eq!(captured.len(), 5);
+
+        // 1:1 outgoing
+        assert!(captured[0].0.starts_with("/api/message/delete"));
+        let p0 = decode_params(&captured[0].1);
+        assert_eq!(p0["toid"], "800002");
+        assert_eq!(p0["onlyMe"], 1);
+        assert_eq!(p0["imei"], "imei-test-81");
+        assert_eq!(p0["msgs"][0]["cliMsgId"], "1710000000111");
+        assert_eq!(p0["msgs"][0]["globalMsgId"], "7001");
+        assert_eq!(p0["msgs"][0]["ownerId"], "900001");
+        assert_eq!(p0["msgs"][0]["destId"], "800002");
+
+        // 1:1 incoming
+        assert!(captured[1].0.starts_with("/api/message/delete"));
+        let p1 = decode_params(&captured[1].1);
+        assert_eq!(p1["toid"], "800002");
+        assert_eq!(p1["msgs"][0]["ownerId"], "800002");
+        assert_eq!(p1["msgs"][0]["destId"], "800002");
+        assert_eq!(p1["msgs"][0]["cliMsgId"], "1710000000222");
+
+        // Group incoming: strips g prefix for both grid and destId, uses numeric sender_id for ownerId
+        assert!(captured[2].0.starts_with("/api/group/deletemsg"));
+        let p2 = decode_params(&captured[2].1);
+        assert_eq!(p2["grid"], "555001");
+        assert_eq!(p2["onlyMe"], 1);
+        assert!(p2.get("imei").is_none());
+        assert_eq!(p2["msgs"][0]["cliMsgId"], "1710000000333");
+        assert_eq!(p2["msgs"][0]["globalMsgId"], "7003");
+        assert_eq!(p2["msgs"][0]["ownerId"], "800003");
+        assert_eq!(p2["msgs"][0]["destId"], "555001");
+
+        // Group outgoing without client_message_id: falls back to ts string and uses login.uin
+        assert!(captured[3].0.starts_with("/api/group/deletemsg"));
+        let p3 = decode_params(&captured[3].1);
+        assert_eq!(p3["grid"], "555001");
+        assert_eq!(p3["msgs"][0]["cliMsgId"], "1710000000444");
+        assert_eq!(p3["msgs"][0]["ownerId"], "900001");
+        assert_eq!(p3["msgs"][0]["destId"], "555001");
     }
 }

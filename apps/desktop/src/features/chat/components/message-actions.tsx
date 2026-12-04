@@ -160,8 +160,6 @@ export function MessageContextMenu({ msg, thread, onSelectReaction }: MessageCon
       <ContextMenuItem
         variant="destructive"
         onClick={() => {
-          deleteMessageLocal(thread.id, msg.id, msg.ts);
-          setStatusMessage("Đã xóa tin nhắn khỏi lịch sử máy này");
           void deleteForMe(thread.id, thread.is_group, msg);
         }}
       >
