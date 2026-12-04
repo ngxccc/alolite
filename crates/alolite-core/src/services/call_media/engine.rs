@@ -681,7 +681,22 @@ impl CallMediaEngine {
                                         last_rx_at = Instant::now();
                                     }
                                 }
-                                P2pRxOutcome::Handled | P2pRxOutcome::AudioRtcp(_) => {
+                                P2pRxOutcome::VideoMedia(payload) => {
+                                    if !held_flag.load(Ordering::Relaxed)
+                                        && decode_video_rtp_packet(
+                                            &payload,
+                                            srtp_rx.as_mut(),
+                                            &mut video_assembler,
+                                            &srtp_drop_count,
+                                            now_ms(),
+                                        )
+                                    {
+                                        last_rx_at = Instant::now();
+                                    }
+                                }
+                                P2pRxOutcome::Handled
+                                | P2pRxOutcome::AudioRtcp(_)
+                                | P2pRxOutcome::VideoRtcp(_) => {
                                     last_rx_at = Instant::now();
                                 }
                                 P2pRxOutcome::Drop => {}
