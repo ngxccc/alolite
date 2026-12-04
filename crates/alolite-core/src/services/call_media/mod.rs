@@ -5,6 +5,7 @@ pub mod engine;
 pub mod leveler;
 pub mod neteq;
 pub mod opus_codec;
+pub mod video;
 pub mod wav_dump;
 
 pub const SAMPLE_RATE_HZ: u32 = 16_000;
@@ -45,3 +46,12 @@ pub use neteq::{NetEq, NetEqConfig, PopOutcome};
 #[cfg(alolite_call_native)]
 pub use opus_codec::{LibOpusDecoder, LibOpusEncoder};
 pub use opus_codec::{NullOpusDecoder, NullOpusEncoder, OpusDecoderBackend, OpusEncoderBackend};
+
+#[cfg(alolite_call_native)]
+pub use video::{is_openh264_available, OpenH264Decoder, OpenH264Encoder, V4l2FfmpegCamera};
+pub use video::{
+    list_camera_devices, packetize_h264_frame, AssembledVideoFrame, CameraBackend,
+    CameraDeviceInfo, EncodedVideoFrame, I420Frame, NullCameraBackend, NullVideoDecoder,
+    NullVideoEncoder, VideoAssembler, VideoAssemblerStats, VideoCallPipeline,
+    VideoDecoderBackend, VideoEncoderBackend, VideoRtpPacket,
+};

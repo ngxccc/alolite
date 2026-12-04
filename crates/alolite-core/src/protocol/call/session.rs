@@ -77,6 +77,9 @@ pub enum CallEvent {
     SetHeld {
         held: bool,
     },
+    SetCameraEnabled {
+        enabled: bool,
+    },
     TeardownComplete,
 }
 
@@ -95,6 +98,7 @@ pub enum CallEffect {
     },
     MuteChanged(bool),
     HoldChanged(bool),
+    CameraChanged(bool),
     CallFinished {
         call_id: u32,
         reason: CallEndReason,
@@ -112,6 +116,8 @@ pub struct CallSession {
     srtp_mode: u8,
     is_muted: bool,
     is_held: bool,
+    is_video: bool,
+    camera_enabled: bool,
     zrtp_ready: bool,
     end_reason: Option<CallEndReason>,
 }
@@ -133,6 +139,8 @@ impl CallSession {
             srtp_mode: 1,
             is_muted: false,
             is_held: false,
+            is_video: false,
+            camera_enabled: false,
             zrtp_ready: false,
             end_reason: None,
         }
@@ -169,6 +177,14 @@ impl CallSession {
 
     pub const fn is_held(&self) -> bool {
         self.is_held
+    }
+
+    pub const fn is_video(&self) -> bool {
+        self.is_video
+    }
+
+    pub const fn is_camera_enabled(&self) -> bool {
+        self.camera_enabled
     }
 
     pub fn apply(&mut self, event: CallEvent) -> Result<Vec<CallEffect>> {
@@ -398,6 +414,20 @@ impl CallSession {
                 ])
             }
 
+            CallEvent::SetCameraEnabled { enabled } => {
+                if !matches!(self.state, CallState::Connecting | CallState::Active) {
+                    return Ok(Vec::new());
+                }
+                self.camera_enabled = enabled;
+                if enabled {
+                    self.is_video = true;
+                }
+                Ok(vec![
+                    CallEffect::CameraChanged(enabled),
+                    CallEffect::SendSignal(CallSignalCode::Conf),
+                ])
+            }
+
             CallEvent::TeardownComplete => {
                 if self.state != CallState::Ending {
                     return Ok(Vec::new());
@@ -441,6 +471,8 @@ impl CallSession {
         self.srtp_mode = 1;
         self.is_muted = false;
         self.is_held = false;
+        self.is_video = false;
+        self.camera_enabled = false;
         self.zrtp_ready = false;
         self.end_reason = None;
     }
@@ -598,5 +630,86 @@ mod tests {
             ]
         );
         assert_eq!(s.state(), CallState::Idle);
+    }
+}
+
+#[cfg(test)]
+mod video_lifecycle_tests {
+    use super::*;
+
+    #[test]
+    fn video_camera_lifecycle_transitions_and_resets_with_single_call_guard() {
+        let mut s = CallSession::new();
+        assert!(!s.is_video());
+        assert!(!s.is_camera_enabled());
+
+        // Camera toggle while Idle is a no-op.
+        let idle_eff = s
+            .apply(CallEvent::SetCameraEnabled { enabled: true })
+            .expect("idle camera toggle");
+        assert!(idle_eff.is_empty());
+
+        s.apply(CallEvent::StartOutgoing {
+            call_id: 701,
+            sess_id: "sess_v1".into(),
+            peer_id: "peer_a".into(),
+            srtp_mode: 1,
+        })
+        .expect("start outgoing");
+        s.apply(CallEvent::PeerAnswered {
+            call_id: 701,
+            accepted: true,
+        })
+        .expect("peer answered");
+        assert_eq!(s.state(), CallState::Connecting);
+
+        let cam_on = s
+            .apply(CallEvent::SetCameraEnabled { enabled: true })
+            .expect("enable camera");
+        assert_eq!(
+            cam_on,
+            vec![
+                CallEffect::CameraChanged(true),
+                CallEffect::SendSignal(CallSignalCode::Conf),
+            ]
+        );
+        assert!(s.is_video());
+        assert!(s.is_camera_enabled());
+
+        // INV-7: single active call guard still rejects second outgoing call.
+        assert!(s
+            .apply(CallEvent::StartOutgoing {
+                call_id: 702,
+                sess_id: "sess_v2".into(),
+                peer_id: "peer_b".into(),
+                srtp_mode: 1,
+            })
+            .is_err());
+
+        // INV-7: concurrent incoming invite must emit RejectBusy.
+        let busy = s
+            .apply(CallEvent::IncomingInvite {
+                call_id: 703,
+                sess_id: "sess_v3".into(),
+                peer_id: "peer_c".into(),
+                srtp_mode: 1,
+            })
+            .expect("busy incoming");
+        assert!(matches!(busy.as_slice(), [CallEffect::RejectBusy { .. }]));
+
+        s.apply(CallEvent::MediaReady { call_id: 701 })
+            .expect("media ready");
+        assert_eq!(s.state(), CallState::Active);
+
+        s.apply(CallEvent::SetCameraEnabled { enabled: false })
+            .expect("disable camera");
+        assert!(!s.is_camera_enabled());
+        assert!(s.is_video());
+
+        s.apply(CallEvent::LocalEnd).expect("local end");
+        s.apply(CallEvent::TeardownComplete).expect("teardown");
+        assert_eq!(s.state(), CallState::Idle);
+        assert!(!s.is_video());
+        assert!(!s.is_camera_enabled());
     }
 }

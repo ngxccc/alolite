@@ -288,6 +288,8 @@ pub struct CallSnapshot {
     pub is_incoming: bool,
     pub is_muted: bool,
     pub is_held: bool,
+    pub is_video: bool,
+    pub is_camera_enabled: bool,
     pub peer_muted: bool,
     pub started_at_ms: Option<i64>,
     pub end_reason: Option<String>,
@@ -613,6 +615,8 @@ fn snapshot_from_state(g: &CallManagerState, end_reason: Option<CallEndReason>) 
         is_incoming: g.session.direction() == Some(CallDirection::Incoming),
         is_muted: g.session.is_muted(),
         is_held: g.session.is_held(),
+        is_video: g.session.is_video(),
+        is_camera_enabled: g.session.is_camera_enabled(),
         peer_muted: g.peer_muted,
         started_at_ms: g.started_at_ms,
         end_reason: end_reason.map(end_reason_label),
@@ -760,6 +764,18 @@ impl CallManager {
         let effects = {
             let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             g.session.apply(CallEvent::SetHeld { held })?
+        };
+        if effects.is_empty() {
+            return Ok(());
+        }
+        self.execute_call_effects(effects).await;
+        Ok(())
+    }
+
+    pub async fn set_camera_enabled(self: &Arc<Self>, enabled: bool) -> Result<()> {
+        let effects = {
+            let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            g.session.apply(CallEvent::SetCameraEnabled { enabled })?
         };
         if effects.is_empty() {
             return Ok(());
@@ -1192,6 +1208,9 @@ impl CallManager {
                             handle.send_cmd(MediaLoopCmd::SetHeld(held));
                         }
                         drop(g);
+                        self.emit_snapshot(None);
+                    }
+                    CallEffect::CameraChanged(_enabled) => {
                         self.emit_snapshot(None);
                     }
                     CallEffect::CallFinished { reason, .. } => {
