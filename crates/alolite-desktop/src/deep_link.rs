@@ -4,6 +4,10 @@ use alolite_core::logger;
 use tauri::{AppHandle, Emitter, Manager};
 use url::Url;
 
+/// Desktop-host-owned deep-link event payload (`ADR-0004`: `FocusOnly` is a
+/// window-host concern and intentionally stays out of `alolite-core`).
+/// Wire shape is verified by `deep_link_action_serializes_exact_wire_contract`
+/// and `scripts/checks/frontend-hygiene.ts` against `apps/desktop/src/shared/api/ipc.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeepLinkAction {
@@ -493,6 +497,48 @@ mod tests {
         assert_eq!(
             state.queue_or_ready(DeepLinkAction::FocusOnly),
             Some(DeepLinkAction::FocusOnly)
+        );
+    }
+
+    #[test]
+    fn deep_link_action_serializes_exact_wire_contract() {
+        assert_eq!(
+            serde_json::to_value(DeepLinkAction::FocusOnly).unwrap(),
+            serde_json::json!({ "kind": "focus_only" })
+        );
+        assert_eq!(
+            serde_json::to_value(DeepLinkAction::OpenThread {
+                thread_id: "100200300".into(),
+                is_group: true,
+            })
+            .unwrap(),
+            serde_json::json!({
+                "kind": "open_thread",
+                "thread_id": "100200300",
+                "is_group": true,
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(DeepLinkAction::LookupPhone {
+                phone: "+84912345678".into(),
+            })
+            .unwrap(),
+            serde_json::json!({
+                "kind": "lookup_phone",
+                "phone": "+84912345678",
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(DeepLinkAction::Unsupported {
+                raw_url: "zalo://bad".into(),
+                reason: "invalid".into(),
+            })
+            .unwrap(),
+            serde_json::json!({
+                "kind": "unsupported",
+                "raw_url": "zalo://bad",
+                "reason": "invalid",
+            })
         );
     }
 }

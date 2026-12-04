@@ -1,8 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import {
   evaluateCrossFeatureImports,
+  evaluateDeepLinkActionContract,
   evaluateIpcStrictDispatch,
+  evaluateNoDeadIpcCatch,
   evaluateWorkspaceManifests,
+  extractNonStrictIpcMethods,
 } from "./frontend-hygiene.ts";
 
 describe("frontend hygiene guardrails", () => {
@@ -27,17 +30,92 @@ describe("frontend hygiene guardrails", () => {
     expect(hits.some((h) => h.message.includes("oxlint"))).toBe(true);
   });
 
-  it("catches swallowed dispatch() on strict CoreCommand wrappers", () => {
+  it("catches swallowed dispatch() on strict CoreCommand wrappers including deleteThread and lookupPhone", () => {
     const brokenIpc = `
       pinThread: (id: string, g: boolean, pin: boolean) => dispatch({ type: "PinThread" }),
       muteThread: () => dispatchStrict({ type: "MuteThread" }),
       hideThread: () => dispatchStrict({ type: "HideThread" }),
+      setHiddenChatPin: () => dispatchStrict({ type: "SetHiddenChatPin" }),
+      resetHiddenChatPin: () => dispatchStrict({ type: "ResetHiddenChatPin" }),
+      verifyHiddenChatPin: () => dispatchStrict({ type: "VerifyHiddenChatPin" }),
+      deleteThread: () => dispatch({ type: "DeleteThread" }),
+      lookupPhone: () => dispatchToast({ type: "LookupPhone" }),
+      setContactAlias: () => dispatchStrict({ type: "SetContactAlias" }),
       saveAutoreplyRules: () => dispatchStrict({ type: "SaveAutoreplyRules" }),
       startCall: () => dispatchStrict({ type: "StartCall" }),
       startCallMicTest: () => dispatchStrict({ type: "StartCallMicTest" }),
+      stopCallMicTest: () => dispatchStrict({ type: "StopCallMicTest" }),
     `;
     const hits = evaluateIpcStrictDispatch("ipc.ts", brokenIpc);
-    expect(hits.length).toBe(1);
-    expect(hits[0]?.message).toContain("pinThread");
+    expect(hits.length).toBe(3);
+    expect(hits.some((h) => h.message.includes("pinThread"))).toBe(true);
+    expect(hits.some((h) => h.message.includes("deleteThread"))).toBe(true);
+    expect(hits.some((h) => h.message.includes("lookupPhone"))).toBe(true);
+  });
+
+  it("forbids attaching .catch() to non-strict dispatch()/dispatchToast() IPC wrappers", () => {
+    const ipcSource = `
+      export const ipc = {
+        sendMessage: (id: string, text: string) => dispatch({ type: "SendMessage" }),
+        logout: () => dispatchToast({ type: "Logout" }),
+        deleteThread: (id: string) => dispatchStrict({ type: "DeleteThread" }),
+      };
+    `;
+    const nonStrict = extractNonStrictIpcMethods(ipcSource);
+    expect(nonStrict.has("sendMessage")).toBe(true);
+    expect(nonStrict.has("logout")).toBe(true);
+    expect(nonStrict.has("deleteThread")).toBe(false);
+
+    const callerCode = `
+      export function sendMessage(id: string, text: string) {
+        return getIpcClient().sendMessage(id, text);
+      }
+      void sendMessage("1", "hi").catch((err) => console.error(err));
+      void logout()
+        .then(() => undefined)
+        .catch(() => undefined);
+      void deleteThread("1").catch(() => undefined);
+    `;
+    const hits = evaluateNoDeadIpcCatch("caller.ts", callerCode, nonStrict);
+    expect(hits.length).toBe(2);
+    expect(hits[0]?.rule).toBe("no-dead-ipc-catch");
+    expect(hits[0]?.message).toContain("sendMessage");
+    expect(hits[1]?.message).toContain("logout");
+  });
+
+  it("verifies DeepLinkAction variants and fields match between deep_link.rs and ipc.ts", () => {
+    const rustSource = `
+      #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+      #[serde(tag = "kind", rename_all = "snake_case")]
+      pub enum DeepLinkAction {
+          FocusOnly,
+          OpenThread { thread_id: String, is_group: bool },
+          LookupPhone { phone: String },
+          Unsupported { raw_url: String, reason: String },
+      }
+    `;
+    const matchingTs = `
+      export type DeepLinkAction =
+        | { kind: "focus_only" }
+        | { kind: "open_thread"; thread_id: string; is_group: boolean }
+        | { kind: "lookup_phone"; phone: string }
+        | { kind: "unsupported"; raw_url: string; reason: string };
+    `;
+    expect(
+      evaluateDeepLinkActionContract("deep_link.rs", rustSource, "ipc.ts", matchingTs).length,
+    ).toBe(0);
+
+    const driftedTs = `
+      export type DeepLinkAction =
+        | { kind: "focus_only" }
+        | { kind: "open_thread"; thread_id: string }
+        | { kind: "extra_variant"; foo: string };
+    `;
+    const hits = evaluateDeepLinkActionContract("deep_link.rs", rustSource, "ipc.ts", driftedTs);
+    expect(hits.length).toBe(4);
+    expect(hits.some((h) => h.message.includes("open_thread"))).toBe(true);
+    expect(hits.some((h) => h.message.includes("lookup_phone"))).toBe(true);
+    expect(hits.some((h) => h.message.includes("unsupported"))).toBe(true);
+    expect(hits.some((h) => h.message.includes("extra_variant"))).toBe(true);
   });
 });

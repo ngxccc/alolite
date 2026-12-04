@@ -1,3 +1,4 @@
+export { formatIpcError } from "@/shared/api/ipc";
 export * from "./auth";
 export * from "./call";
 export * from "./chat";

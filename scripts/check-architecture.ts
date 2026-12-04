@@ -2,9 +2,11 @@
 import path from "node:path";
 import { checkCommentHygiene } from "./checks/comment-hygiene.ts";
 import {
-  checkCrossFeatureComponentImports,
   checkBunWorkspaceHygiene,
+  checkCrossFeatureComponentImports,
+  checkDeepLinkActionContract,
   checkIpcStrictDispatchContract,
+  checkNoDeadIpcCatch,
 } from "./checks/frontend-hygiene.ts";
 import { checkLoggingHygiene } from "./checks/logging-hygiene.ts";
 import { checkReNotesCleanRoom } from "./checks/re-notes.ts";
@@ -42,6 +44,8 @@ export function runAllArchitectureChecks(repoRoot: string): ArchitectureViolatio
     ...checkCrossFeatureComponentImports(repoRoot),
     ...checkBunWorkspaceHygiene(repoRoot),
     ...checkIpcStrictDispatchContract(repoRoot),
+    ...checkNoDeadIpcCatch(repoRoot),
+    ...checkDeepLinkActionContract(repoRoot),
     ...checkGithubYamlHygiene(repoRoot),
     ...checkCrossPlatformPackageScripts(repoRoot),
     ...checkAgentsDocPointers(repoRoot),

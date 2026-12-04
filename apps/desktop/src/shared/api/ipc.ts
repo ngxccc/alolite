@@ -306,7 +306,7 @@ export const ipc = {
       payload: { pin },
     }),
   deleteThread: (threadId: string, isGroup: boolean, lastCliMsgId: string) =>
-    dispatch({
+    dispatchStrict({
       type: "DeleteThread",
       payload: {
         thread_id: threadId,
@@ -314,7 +314,7 @@ export const ipc = {
         last_cli_msg_id: lastCliMsgId,
       },
     }),
-  lookupPhone: (phone: string) => dispatch({ type: "LookupPhone", payload: { phone } }),
+  lookupPhone: (phone: string) => dispatchStrict({ type: "LookupPhone", payload: { phone } }),
   addFriend: (userId: string, userName: string) =>
     dispatch({
       type: "AddFriend",
@@ -422,7 +422,7 @@ export const ipc = {
       type: "StartCallMicTest",
       payload: { mic_id: micId, auto_mic: autoMic, mic_pct: micPct },
     }),
-  stopCallMicTest: () => dispatch({ type: "StopCallMicTest" }),
+  stopCallMicTest: () => dispatchStrict({ type: "StopCallMicTest" }),
 
   async openExternalUrl(url: string): Promise<void> {
     if (isTauriRuntime()) {

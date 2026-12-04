@@ -6,9 +6,16 @@ const STRICT_DISPATCH_METHODS = [
   "pinThread",
   "muteThread",
   "hideThread",
+  "setHiddenChatPin",
+  "resetHiddenChatPin",
+  "verifyHiddenChatPin",
+  "deleteThread",
+  "lookupPhone",
+  "setContactAlias",
   "saveAutoreplyRules",
   "startCall",
   "startCallMicTest",
+  "stopCallMicTest",
 ] as const;
 
 export function evaluateCrossFeatureImports(
@@ -78,16 +85,292 @@ export function evaluateIpcStrictDispatch(
       continue;
     }
     const rest = ipcSource.slice(idx);
-    const callMatch = /\b(dispatchStrict|dispatch)\(/.exec(rest);
+    const callMatch = /\b(dispatchStrict|dispatchToast|dispatch)\(/.exec(rest);
     if (!callMatch || callMatch[1] !== "dispatchStrict") {
       const lineNum = ipcSource.slice(0, idx).split("\n").length;
       violations.push({
         rule: "ipc-strict-dispatch",
         location: `${filePath}:${lineNum}`,
-        message: `\`${method}\` must call \`dispatchStrict(\` instead of swallowed \`dispatch(\` so rollback/error callers receive \`CoreErrorDto\``,
+        message: `\`${method}\` must call \`dispatchStrict(\` instead of swallowed \`${callMatch?.[1] ?? "dispatch"}(\` so rollback/error callers receive \`CoreErrorDto\``,
       });
     }
   }
+  return violations;
+}
+
+/**
+ * Extracts IPC wrapper method names from `export const ipc = { ... }` that delegate
+ * to swallowed `dispatch(` or `dispatchToast(` rather than rejecting `dispatchStrict(`.
+ */
+export function extractNonStrictIpcMethods(ipcSource: string): Set<string> {
+  const methods = new Set<string>();
+  const startMatch = /export\s+const\s+ipc\s*=\s*\{/.exec(ipcSource);
+  const body = startMatch ? ipcSource.slice(startMatch.index + startMatch[0].length) : ipcSource;
+  const endIdx = body.indexOf("\n};");
+  const objectBody = endIdx === -1 ? body : body.slice(0, endIdx);
+
+  const propRe = /^[ \t]*([a-zA-Z0-9_]+)\s*:/gm;
+  const matches: Array<{ name: string; index: number }> = [];
+  for (const m of objectBody.matchAll(propRe)) {
+    if (m[1] && m.index !== undefined) {
+      matches.push({ name: m[1], index: m.index });
+    }
+  }
+
+  for (let i = 0; i < matches.length; i += 1) {
+    const cur = matches[i];
+    if (!cur) continue;
+    const next = matches[i + 1];
+    const slice = objectBody.slice(cur.index, next ? next.index : objectBody.length);
+    const callMatch = /\b(dispatchStrict|dispatchToast|dispatch)\(/.exec(slice);
+    if (callMatch && (callMatch[1] === "dispatch" || callMatch[1] === "dispatchToast")) {
+      methods.add(cur.name);
+    }
+  }
+  return methods;
+}
+
+function findMatchingParen(source: string, openParenIdx: number): number {
+  let depth = 0;
+  let quote: string | null = null;
+  for (let i = openParenIdx; i < source.length; i += 1) {
+    const ch = source[i];
+    if (quote) {
+      if (ch === "\\") {
+        i += 1;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "/") {
+      const nl = source.indexOf("\n", i);
+      if (nl === -1) return -1;
+      i = nl;
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "*") {
+      const close = source.indexOf("*/", i + 2);
+      if (close === -1) return -1;
+      i = close + 1;
+      continue;
+    }
+    if (ch === "(") {
+      depth += 1;
+    } else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) {
+        return i;
+      }
+    }
+  }
+  return -1;
+}
+
+export function evaluateNoDeadIpcCatch(
+  filePath: string,
+  source: string,
+  nonStrictMethods: ReadonlySet<string>,
+): ArchitectureViolation[] {
+  if (nonStrictMethods.size === 0) {
+    return [];
+  }
+  const violations: ArchitectureViolation[] = [];
+  const callRe = /\b([a-zA-Z0-9_]+)\s*\(/g;
+
+  for (const m of source.matchAll(callRe)) {
+    const name = m[1];
+    const matchIdx = m.index;
+    if (!name || matchIdx === undefined || !nonStrictMethods.has(name)) {
+      continue;
+    }
+    // Skip function declarations like `export function foo(`
+    const prefix = source.slice(Math.max(0, matchIdx - 24), matchIdx);
+    if (/\bfunction\s+$/.test(prefix)) {
+      continue;
+    }
+    const openIdx = matchIdx + m[0].length - 1;
+    let cursor = findMatchingParen(source, openIdx);
+    if (cursor === -1) {
+      continue;
+    }
+
+    // Follow chained `.then(...)` / `.finally(...)` calls to detect `.catch(`.
+    while (cursor < source.length) {
+      const tail = source.slice(cursor + 1);
+      const catchMatch = /^\s*\.catch\s*\(/.exec(tail);
+      if (catchMatch) {
+        const lineNum = source.slice(0, matchIdx).split("\n").length;
+        violations.push({
+          rule: "no-dead-ipc-catch",
+          location: `${filePath}:${lineNum}`,
+          message: `\`.catch(\` attached to non-strict IPC wrapper \`${name}\` is dead because \`dispatch(\` swallows errors; route \`${name}\` through \`dispatchStrict(\` in \`ipc.ts\``,
+        });
+        break;
+      }
+      const chainMatch = /^\s*\.(?:then|finally)\s*\(/.exec(tail);
+      if (!chainMatch) {
+        break;
+      }
+      const nextOpen = cursor + 1 + chainMatch[0].length - 1;
+      const nextClose = findMatchingParen(source, nextOpen);
+      if (nextClose === -1) {
+        break;
+      }
+      cursor = nextClose;
+    }
+  }
+
+  return violations;
+}
+
+function pascalToSnake(name: string): string {
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+    .toLowerCase();
+}
+
+function parseRustDeepLinkVariants(rustSource: string): Map<string, string[]> | null {
+  const startMatch = /pub\s+enum\s+DeepLinkAction\s*\{/.exec(rustSource);
+  if (!startMatch) {
+    return null;
+  }
+  const startIdx = startMatch.index + startMatch[0].length;
+  let depth = 1;
+  let endIdx = -1;
+  for (let i = startIdx; i < rustSource.length; i += 1) {
+    const ch = rustSource[i];
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        endIdx = i;
+        break;
+      }
+    }
+  }
+  if (endIdx === -1) {
+    return null;
+  }
+  const body = rustSource.slice(startIdx, endIdx);
+  const variants = new Map<string, string[]>();
+  const variantRe = /^\s*([A-Z][A-Za-z0-9_]*)\s*(?:\{([\s\S]*?)\})?\s*,/gm;
+  for (const m of body.matchAll(variantRe)) {
+    const rawName = m[1];
+    if (!rawName) continue;
+    const fieldsBlock = m[2] ?? "";
+    const fields: string[] = [];
+    for (const fm of fieldsBlock.matchAll(/([a-zA-Z_][a-zA-Z0-9_]*)\s*:/g)) {
+      if (fm[1]) {
+        fields.push(fm[1]);
+      }
+    }
+    variants.set(pascalToSnake(rawName), fields.toSorted());
+  }
+  return variants;
+}
+
+function parseTsDeepLinkVariants(tsSource: string): Map<string, string[]> | null {
+  const startMatch = /export\s+type\s+DeepLinkAction\s*=/.exec(tsSource);
+  if (!startMatch) {
+    return null;
+  }
+  const startIdx = startMatch.index + startMatch[0].length;
+  let depth = 0;
+  let endIdx = -1;
+  for (let i = startIdx; i < tsSource.length; i += 1) {
+    const ch = tsSource[i];
+    if (ch === "{") depth += 1;
+    else if (ch === "}") depth -= 1;
+    else if (ch === ";" && depth === 0) {
+      endIdx = i;
+      break;
+    }
+  }
+  if (endIdx === -1) {
+    return null;
+  }
+  const body = tsSource.slice(startIdx, endIdx);
+  const variants = new Map<string, string[]>();
+  const memberRe = /\{([^}]*)\}/g;
+  for (const m of body.matchAll(memberRe)) {
+    const inner = m[1] ?? "";
+    const kindMatch = /\bkind\s*:\s*["']([^"']+)["']/.exec(inner);
+    if (!kindMatch || !kindMatch[1]) continue;
+    const kind = kindMatch[1];
+    const fields: string[] = [];
+    for (const fm of inner.matchAll(/\b([a-zA-Z_][a-zA-Z0-9_]*)\s*\??\s*:/g)) {
+      if (fm[1] && fm[1] !== "kind") {
+        fields.push(fm[1]);
+      }
+    }
+    variants.set(kind, fields.toSorted());
+  }
+  return variants;
+}
+
+export function evaluateDeepLinkActionContract(
+  rustPath: string,
+  rustSource: string,
+  tsPath: string,
+  tsSource: string,
+): ArchitectureViolation[] {
+  const violations: ArchitectureViolation[] = [];
+  const rustVariants = parseRustDeepLinkVariants(rustSource);
+  if (!rustVariants || rustVariants.size === 0) {
+    return [
+      {
+        rule: "deep-link-action-contract",
+        location: rustPath,
+        message: "could not parse `pub enum DeepLinkAction` in `deep_link.rs`",
+      },
+    ];
+  }
+  const tsVariants = parseTsDeepLinkVariants(tsSource);
+  if (!tsVariants || tsVariants.size === 0) {
+    return [
+      {
+        rule: "deep-link-action-contract",
+        location: tsPath,
+        message: "could not parse `export type DeepLinkAction` in `ipc.ts`",
+      },
+    ];
+  }
+
+  for (const [kind, rustFields] of rustVariants.entries()) {
+    const tsFields = tsVariants.get(kind);
+    if (!tsFields) {
+      violations.push({
+        rule: "deep-link-action-contract",
+        location: tsPath,
+        message: `\`DeepLinkAction\` variant \`${kind}\` from \`${rustPath}\` is missing in \`${tsPath}\``,
+      });
+      continue;
+    }
+    if (rustFields.join(",") !== tsFields.join(",")) {
+      violations.push({
+        rule: "deep-link-action-contract",
+        location: tsPath,
+        message: `\`DeepLinkAction\` variant \`${kind}\` fields drift: Rust=[${rustFields.join(", ")}] vs TS=[${tsFields.join(", ")}]`,
+      });
+    }
+  }
+
+  for (const kind of tsVariants.keys()) {
+    if (!rustVariants.has(kind)) {
+      violations.push({
+        rule: "deep-link-action-contract",
+        location: tsPath,
+        message: `\`DeepLinkAction\` variant \`${kind}\` in \`${tsPath}\` does not exist in \`${rustPath}\``,
+      });
+    }
+  }
+
   return violations;
 }
 
@@ -135,5 +418,41 @@ export function checkIpcStrictDispatchContract(repoRoot: string): ArchitectureVi
   return evaluateIpcStrictDispatch(
     "apps/desktop/src/shared/api/ipc.ts",
     readFileSync(ipcPath, "utf8"),
+  );
+}
+
+export function checkNoDeadIpcCatch(repoRoot: string): ArchitectureViolation[] {
+  const ipcPath = path.join(repoRoot, "apps/desktop/src/shared/api/ipc.ts");
+  const srcDir = path.join(repoRoot, "apps/desktop/src");
+  if (!existsSync(ipcPath) || !existsSync(srcDir)) {
+    return [];
+  }
+  const nonStrictMethods = extractNonStrictIpcMethods(readFileSync(ipcPath, "utf8"));
+  const violations: ArchitectureViolation[] = [];
+  for (const filePath of walkFiles(
+    srcDir,
+    (p) => (p.endsWith(".ts") || p.endsWith(".tsx")) && !/\.(test|spec)\.[^.]+$/i.test(p),
+  )) {
+    const rel = path.relative(repoRoot, filePath);
+    violations.push(
+      ...evaluateNoDeadIpcCatch(rel, readFileSync(filePath, "utf8"), nonStrictMethods),
+    );
+  }
+  return violations;
+}
+
+export function checkDeepLinkActionContract(repoRoot: string): ArchitectureViolation[] {
+  const rustRel = "crates/alolite-desktop/src/deep_link.rs";
+  const tsRel = "apps/desktop/src/shared/api/ipc.ts";
+  const rustPath = path.join(repoRoot, rustRel);
+  const tsPath = path.join(repoRoot, tsRel);
+  if (!existsSync(rustPath) || !existsSync(tsPath)) {
+    return [];
+  }
+  return evaluateDeepLinkActionContract(
+    rustRel,
+    readFileSync(rustPath, "utf8"),
+    tsRel,
+    readFileSync(tsPath, "utf8"),
   );
 }

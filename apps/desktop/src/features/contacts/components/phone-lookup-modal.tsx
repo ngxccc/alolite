@@ -1,6 +1,12 @@
 import { useEffect, useState, type SyntheticEvent } from "react";
 import { MessageSquare, Search, UserCheck, UserPlus } from "lucide-react";
-import { acceptFriend, addFriend, checkFriendStatus, lookupPhone } from "@/shared/commands";
+import {
+  acceptFriend,
+  addFriend,
+  checkFriendStatus,
+  formatIpcError,
+  lookupPhone,
+} from "@/shared/commands";
 import { Alert, AlertDescription } from "@/shared/ui/alert";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
@@ -46,7 +52,9 @@ export function PhoneLookupModal() {
     if (!phone.trim()) return;
     setPhoneLookupError(null);
     setPhoneLookupLoading(true);
-    void lookupPhone(phone.trim());
+    void lookupPhone(phone.trim()).catch((err) => {
+      setPhoneLookupError(formatIpcError(err));
+    });
   };
 
   const submit = (e: SyntheticEvent<HTMLFormElement>) => {

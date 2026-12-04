@@ -842,6 +842,49 @@ mod tests {
         assert_eq!(diag.crypto.zpw_ver, crate::session::ZPW_VER);
         assert_eq!(diag.crypto.param_cipher_key_len, 32);
     }
+
+    #[test]
+    fn core_error_dto_invalid_input_sets_invalid_input_code() {
+        let err = CoreErrorDto::invalid_input("Mã PIN không đúng");
+        assert_eq!(err.code, CoreErrorCode::InvalidInput);
+        assert_eq!(err.message, "Mã PIN không đúng");
+    }
+
+    #[test]
+    fn core_error_dto_from_error_classifies_error_codes() {
+        assert_eq!(
+            CoreErrorDto::from_error("Chưa đăng nhập tài khoản").code,
+            CoreErrorCode::NotLoggedIn
+        );
+        assert_eq!(
+            CoreErrorDto::from_error("Network timeout while connecting").code,
+            CoreErrorCode::Network
+        );
+        assert_eq!(
+            CoreErrorDto::from_error("Không tìm thấy hội thoại").code,
+            CoreErrorCode::NotFound
+        );
+        assert_eq!(
+            CoreErrorDto::from_error("Invalid thread id").code,
+            CoreErrorCode::InvalidInput
+        );
+        assert_eq!(
+            CoreErrorDto::from_error("Rate limit exceeded").code,
+            CoreErrorCode::RateLimited
+        );
+        assert_eq!(
+            CoreErrorDto::from_error("sqlite storage busy").code,
+            CoreErrorCode::Storage
+        );
+        assert_eq!(
+            CoreErrorDto::from_error("Failed to decode protocol frame").code,
+            CoreErrorCode::Protocol
+        );
+        assert_eq!(
+            CoreErrorDto::from_error("unexpected failure").code,
+            CoreErrorCode::Internal
+        );
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -950,6 +993,19 @@ impl CoreErrorDto {
             code: CoreErrorCode::CallAlreadyActive,
             message: message.into(),
         }
+    }
+
+    pub fn invalid_input(message: impl Into<String>) -> Self {
+        Self {
+            code: CoreErrorCode::InvalidInput,
+            message: message.into(),
+        }
+    }
+
+    pub fn from_error(err: impl std::fmt::Display) -> Self {
+        let message = err.to_string();
+        let code = CoreErrorCode::classify(&message);
+        Self { code, message }
     }
 
     pub fn internal(message: impl Into<String>) -> Self {

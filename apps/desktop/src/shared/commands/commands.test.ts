@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { getIpcClient, resetIpcClient, setIpcClient } from "@/shared/api/ipc";
+import { useUIStore } from "@/stores";
 import {
   answerCall,
   cancelCloudSync,
+  deleteThreadWithFeedback,
   exportDiagnosticReport,
   markThreadReadLocal,
   lookupPhone,
@@ -154,5 +156,21 @@ describe("shared/commands stateless IPC dispatchers", () => {
 
     await markThreadReadLocal("u_tray_1");
     expect(readIds).toEqual(["u_tray_1"]);
+  });
+
+  it("deleteThreadWithFeedback surfaces CoreErrorDto rejections to status and error toast", async () => {
+    useUIStore.getState().clearToast();
+    useUIStore.getState().setStatusMessage("");
+    setIpcClient({
+      ...getIpcClient(),
+      deleteThread: () =>
+        Promise.reject(Object.assign(new Error("Mất kết nối máy chủ"), { code: "Network" })),
+    });
+
+    await deleteThreadWithFeedback("t_1", false, "123");
+
+    expect(useUIStore.getState().statusMessage).toBe("Mất kết nối máy chủ");
+    expect(useUIStore.getState().toast?.message).toBe("Mất kết nối máy chủ");
+    expect(useUIStore.getState().toast?.kind).toBe("error");
   });
 });

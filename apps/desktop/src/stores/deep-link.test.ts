@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { getIpcClient, resetIpcClient, setIpcClient } from "@/shared/api/ipc";
 import type { AppSettings, Thread } from "@/shared/types/ipc.generated";
 import { dispatchCoreEvent } from "./core-event-router";
-import { handleDeepLinkAction, resetPendingDeepLinkState } from "./deep-link";
+import {
+  consumePendingDeepLinkPhoneLookup,
+  handleDeepLinkAction,
+  resetPendingDeepLinkState,
+} from "./deep-link";
 import { useAuthStore } from "./use-auth-store";
 import { useChatStore } from "./use-chat-store";
 import { useContactsStore } from "./use-contacts-store";
@@ -276,5 +280,22 @@ describe("deep-link action routing", () => {
       rejected = true;
     }
     expect(rejected).toBe(true);
+  });
+
+  it("clears loading and pending phone state when lookupPhone rejects", async () => {
+    setIpcClient({
+      ...getIpcClient(),
+      lookupPhone: () =>
+        Promise.reject(Object.assign(new Error("Chưa đăng nhập"), { code: "NotLoggedIn" })),
+    });
+
+    handleDeepLinkAction({ kind: "lookup_phone", phone: "0912345678" });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(useContactsStore.getState().phoneLookupLoading).toBe(false);
+    expect(useContactsStore.getState().phoneLookupError).toBe("Chưa đăng nhập");
+    expect(useUIStore.getState().phoneLookupOpen).toBe(true);
+    expect(consumePendingDeepLinkPhoneLookup("0912345678")).toBe(false);
   });
 });

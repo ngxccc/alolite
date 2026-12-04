@@ -1,4 +1,4 @@
-import { getIpcClient } from "@/shared/api/ipc";
+import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import { useUIStore } from "@/stores";
 import type { ChatMessage, GifItem, OutgoingMention } from "@/shared/types/ipc.generated";
 
@@ -141,7 +141,7 @@ export function deleteThreadWithFeedback(
   lastCliMsgId: string,
 ): Promise<void> {
   return deleteThread(threadId, isGroup, lastCliMsgId).catch((err) => {
-    const msg = err instanceof Error ? err.message : "Xóa hội thoại thất bại";
+    const msg = formatIpcError(err) || "Xóa hội thoại thất bại";
     const ui = useUIStore.getState();
     ui.setStatusMessage(msg);
     ui.showToast(msg, "error");

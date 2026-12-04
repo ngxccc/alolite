@@ -38,6 +38,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import {
   deleteThreadWithFeedback,
+  formatIpcError,
   lookupPhone,
   markThreadUnread,
   sendSeen,
@@ -152,7 +153,9 @@ export function ThreadsSidebar() {
       setPhoneLookupOpen(true);
       setPhoneLookupError(null);
       setPhoneLookupLoading(true);
-      void lookupPhone(searchQuery.trim());
+      void lookupPhone(searchQuery.trim()).catch((err) => {
+        setPhoneLookupError(formatIpcError(err));
+      });
     }
   };
 

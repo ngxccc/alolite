@@ -45,7 +45,7 @@ impl CoreEngine {
             CoreCommand::DeleteSavedAccount { uin } => {
                 self.delete_saved_account(&uin)
                     .await
-                    .map_err(CoreErrorDto::internal)?;
+                    .map_err(CoreErrorDto::from_error)?;
             }
             CoreCommand::WipeLocalData => self.wipe_local_data().await,
             CoreCommand::RefreshThreads { manual } => {
@@ -220,7 +220,7 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.pin_thread(&thread_id, is_group, pin)
                     .await
-                    .map_err(|e| CoreErrorDto::internal(e.to_string()))?;
+                    .map_err(CoreErrorDto::from_error)?;
             }
             CoreCommand::MarkThreadUnread {
                 thread_id,
@@ -239,7 +239,7 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.mute_thread(&thread_id, is_group, duration_sec, mute)
                     .await
-                    .map_err(|e| CoreErrorDto::internal(e.to_string()))?;
+                    .map_err(CoreErrorDto::from_error)?;
             }
             CoreCommand::HideThread {
                 thread_id,
@@ -249,31 +249,31 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.hide_thread(&thread_id, is_group, hide)
                     .await
-                    .map_err(|e| CoreErrorDto::internal(e.to_string()))?;
+                    .map_err(CoreErrorDto::from_error)?;
             }
             CoreCommand::SetHiddenChatPin { pin } => {
                 self.require_authenticated().await?;
                 let trimmed = pin.trim();
                 if trimmed.len() != 4 || !trimmed.chars().all(|c| c.is_ascii_digit()) {
-                    return Err(CoreErrorDto::internal("Mã PIN phải gồm đúng 4 chữ số"));
+                    return Err(CoreErrorDto::invalid_input("Mã PIN phải gồm đúng 4 chữ số"));
                 }
                 let hash = hash_hidden_pin(trimmed);
                 let s = self.session_snapshot();
                 let ack = crate::messaging::threads::mutations::update_hidden_pin(&s, &hash)
                     .await
                     .map_err(|e| {
-                        CoreErrorDto::internal(format!("Không thể cập nhật mã PIN: {e}"))
+                        CoreErrorDto::from_error(format!("Không thể cập nhật mã PIN: {e}"))
                     })?;
                 if !ack.is_ok() {
                     let code = ack.err_code().unwrap_or(-1);
                     let msg = ack
                         .error_message
                         .unwrap_or_else(|| format!("Cập nhật mã PIN thất bại (mã {code})"));
-                    return Err(CoreErrorDto::internal(msg));
+                    return Err(CoreErrorDto::from_error(msg));
                 }
                 self.write_hidden_pin_file(hash)
                     .await
-                    .map_err(|e| CoreErrorDto::internal(format!("Không thể lưu mã PIN: {e}")))?;
+                    .map_err(|e| CoreErrorDto::from_error(format!("Không thể lưu mã PIN: {e}")))?;
                 let updated = self.update_settings_with(|settings| {
                     settings.hidden_chat_pin_configured = true;
                     settings.hidden_chat_pin_enabled = true;
@@ -286,14 +286,14 @@ impl CoreEngine {
                 let ack = crate::messaging::threads::mutations::reset_hidden_pin(&s)
                     .await
                     .map_err(|e| {
-                        CoreErrorDto::internal(format!("Không thể đặt lại mã PIN: {e}"))
+                        CoreErrorDto::from_error(format!("Không thể đặt lại mã PIN: {e}"))
                     })?;
                 if !ack.is_ok() {
                     let code = ack.err_code().unwrap_or(-1);
                     let msg = ack
                         .error_message
                         .unwrap_or_else(|| format!("Đặt lại mã PIN thất bại (mã {code})"));
-                    return Err(CoreErrorDto::internal(msg));
+                    return Err(CoreErrorDto::from_error(msg));
                 }
                 self.remove_hidden_pin_file().await;
                 let prev_hidden = self.settings().hidden_threads;
@@ -310,7 +310,7 @@ impl CoreEngine {
             CoreCommand::VerifyHiddenChatPin { pin } => {
                 let stored = self.read_hidden_pin_file().await;
                 if stored.is_empty() || stored.trim() != hash_hidden_pin(pin.trim()) {
-                    return Err(CoreErrorDto::internal("Mã PIN không đúng"));
+                    return Err(CoreErrorDto::invalid_input("Mã PIN không đúng"));
                 }
             }
             CoreCommand::DeleteThread {
@@ -321,7 +321,7 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.delete_thread(&thread_id, is_group, &last_cli_msg_id)
                     .await
-                    .map_err(|e| CoreErrorDto::internal(e.to_string()))?;
+                    .map_err(CoreErrorDto::from_error)?;
             }
             CoreCommand::LookupPhone { phone } => {
                 self.require_authenticated().await?;
@@ -355,7 +355,7 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.set_contact_alias(friend_id, alias)
                     .await
-                    .map_err(|e| CoreErrorDto::internal(e.to_string()))?;
+                    .map_err(CoreErrorDto::from_error)?;
             }
             CoreCommand::DismissRecommendation { user_id } => {
                 self.require_authenticated().await?;
@@ -386,7 +386,7 @@ impl CoreEngine {
             CoreCommand::SaveAutoreplyRules { rules } => {
                 self.save_autoreply_rules(rules)
                     .await
-                    .map_err(|e| CoreErrorDto::internal(e.to_string()))?;
+                    .map_err(CoreErrorDto::from_error)?;
             }
             CoreCommand::StartCall {
                 peer_id,
@@ -399,32 +399,30 @@ impl CoreEngine {
                 }
                 self.start_call(peer_id, peer_name, peer_avatar)
                     .await
-                    .map_err(|e| CoreErrorDto::internal(e.to_string()))?;
+                    .map_err(CoreErrorDto::from_error)?;
             }
             CoreCommand::AnswerCall { accept } => {
                 self.answer_call(accept)
                     .await
-                    .map_err(|e| CoreErrorDto::internal(e.to_string()))?;
+                    .map_err(CoreErrorDto::from_error)?;
             }
             CoreCommand::EndCall => {
-                self.end_call()
-                    .await
-                    .map_err(|e| CoreErrorDto::internal(e.to_string()))?;
+                self.end_call().await.map_err(CoreErrorDto::from_error)?;
             }
             CoreCommand::SetCallMuted { muted } => {
                 self.set_call_muted(muted)
                     .await
-                    .map_err(|e| CoreErrorDto::internal(e.to_string()))?;
+                    .map_err(CoreErrorDto::from_error)?;
             }
             CoreCommand::SetCallHeld { held } => {
                 self.set_call_held(held)
                     .await
-                    .map_err(|e| CoreErrorDto::internal(e.to_string()))?;
+                    .map_err(CoreErrorDto::from_error)?;
             }
             CoreCommand::SetCallDevices { mic_id, speaker_id } => {
                 self.set_call_devices(mic_id, speaker_id)
                     .await
-                    .map_err(|e| CoreErrorDto::internal(e.to_string()))?;
+                    .map_err(CoreErrorDto::from_error)?;
             }
             CoreCommand::SetCallVolume {
                 mic_pct,
@@ -442,7 +440,7 @@ impl CoreEngine {
                 mic_pct,
             } => {
                 self.start_call_mic_test(mic_id, auto_mic, mic_pct)
-                    .map_err(|e| CoreErrorDto::internal(e.to_string()))?;
+                    .map_err(CoreErrorDto::from_error)?;
             }
             CoreCommand::StopCallMicTest => self.stop_call_mic_test(),
         }
@@ -548,5 +546,51 @@ mod tests {
             .unwrap_err();
 
         assert_eq!(err.code, CoreErrorCode::CallAlreadyActive); // (INV-7)
+    }
+
+    #[tokio::test]
+    async fn dispatch_command_rejects_invalid_and_wrong_hidden_pin_with_invalid_input() {
+        use crate::protocol::session::LoginInfo;
+
+        let mut session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+        )
+        .unwrap();
+        session.login = Some(LoginInfo {
+            uin: "100".into(),
+            display_name: "Tester".into(),
+            avatar: String::new(),
+            send2me_id: String::new(),
+            zpw_enk: String::new(),
+            zpw_sek: String::new(),
+        });
+        session.zpw_sek = Some("sek_test".into());
+        session.secret_key = Some(vec![0u8; 32]);
+        let engine = CoreEngine::builder(session)
+            .db_path(":memory:")
+            .sink(Arc::new(NoopEventSink))
+            .call_audio_mode(crate::core::CallAudioMode::Null)
+            .persist_settings(false)
+            .build();
+
+        let err_short = engine
+            .dispatch_command(CoreCommand::SetHiddenChatPin { pin: "123".into() })
+            .await
+            .unwrap_err();
+        assert_eq!(err_short.code, CoreErrorCode::InvalidInput);
+
+        let err_alpha = engine
+            .dispatch_command(CoreCommand::SetHiddenChatPin { pin: "12ab".into() })
+            .await
+            .unwrap_err();
+        assert_eq!(err_alpha.code, CoreErrorCode::InvalidInput);
+
+        let err_verify = engine
+            .dispatch_command(CoreCommand::VerifyHiddenChatPin { pin: "9999".into() })
+            .await
+            .unwrap_err();
+        assert_eq!(err_verify.code, CoreErrorCode::InvalidInput);
     }
 }
