@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
+use super::lifecycle::AtomicFlagGuard;
 use super::store_handle::StoreHandle;
 use super::sync_pipeline::{
     MessageSyncPipeline, PollTickOutcome, SessionSyncTransport, SyncPollContext, SyncRefreshContext,
@@ -590,7 +591,7 @@ impl CoreEngine {
                         if !self.store.matches_account_epoch(&start_uin, start_epoch) {
                             return;
                         }
-                        *self.poll_state.lock().await = saved_ps;
+                        self.poll_state.lock().await.merge_monotonic(&saved_ps);
                     }
                 }
                 self.set_session_verified(true);
@@ -666,6 +667,7 @@ impl CoreEngine {
             &transport,
             SyncRefreshContext {
                 store: &self.store,
+                cursor_gate: &self.cursor_gate,
                 poll_state: &self.poll_state,
                 known_threads: &self.known_threads,
                 uin,
@@ -1046,9 +1048,9 @@ impl CoreEngine {
     }
 
     pub async fn poll_once(self: &Arc<Self>) {
-        if self.is_polling.swap(true, Ordering::SeqCst) {
+        let Some(_polling_guard) = AtomicFlagGuard::try_acquire(&self.is_polling) else {
             return;
-        }
+        };
         let s = self.session_snapshot();
         let start_epoch = self.store.current_epoch();
         if s.has_live_credentials() && self.is_session_verified() {
@@ -1060,6 +1062,7 @@ impl CoreEngine {
                     &transport,
                     SyncPollContext {
                         store: &self.store,
+                        cursor_gate: &self.cursor_gate,
                         poll_state: &self.poll_state,
                         poll_failures: &self.poll_failures,
                         poll_paused_until: &self.poll_paused_until,
@@ -1101,7 +1104,6 @@ impl CoreEngine {
                                 self.handle_sync_control_event(&s, sync_ev).await;
                             }
                             if !self.store.matches_account_epoch(&uin, start_epoch) {
-                                self.is_polling.store(false, Ordering::SeqCst);
                                 return;
                             }
                             if !mute_events.is_empty() {
@@ -1112,7 +1114,6 @@ impl CoreEngine {
                                 self.sync_pinned_conversations(&s, &uin, start_epoch).await;
                             }
                             if !self.store.matches_account_epoch(&uin, start_epoch) {
-                                self.is_polling.store(false, Ordering::SeqCst);
                                 return;
                             }
                             if !hidden_chat_events.is_empty() {
@@ -1146,13 +1147,13 @@ impl CoreEngine {
             self.poll_failures.store(0, Ordering::Relaxed);
             self.poll_paused_until.store(0, Ordering::Relaxed);
         }
-        self.is_polling.store(false, Ordering::SeqCst);
     }
 
     pub async fn sync_history(&self, threads: Vec<(String, String, bool)>) {
-        if self.sync_state.cloud_running.swap(true, Ordering::SeqCst) {
+        let Some(_cloud_guard) = AtomicFlagGuard::try_acquire(&self.sync_state.cloud_running)
+        else {
             return;
-        }
+        };
         self.sync_state.cloud_cancel.store(false, Ordering::Relaxed);
         let s = self.session_snapshot();
         let start_epoch = self.store.current_epoch();
@@ -1189,7 +1190,6 @@ impl CoreEngine {
                 cancelled: self.sync_state.cloud_cancel.load(Ordering::Relaxed),
             });
         }
-        self.sync_state.cloud_running.store(false, Ordering::SeqCst);
     }
 
     pub async fn load_group_history(
@@ -1360,7 +1360,8 @@ impl CoreEngine {
     }
 
     pub async fn sync_phone_messages(&self, mut threads: Vec<Thread>, send_phone_prompt: bool) {
-        if self.sync_state.phone_running.swap(true, Ordering::SeqCst) {
+        let Some(_phone_guard) = AtomicFlagGuard::try_acquire(&self.sync_state.phone_running)
+        else {
             if send_phone_prompt {
                 self.emit(CoreEvent::PhoneSyncFinished {
                     threads: Vec::new(),
@@ -1374,7 +1375,7 @@ impl CoreEngine {
                 });
             }
             return;
-        }
+        };
         self.sync_state.disarm_auto_phone_sync();
         self.sync_state.reset_mobile_imported_count();
         self.sync_state.phone_cancel.store(false, Ordering::Relaxed);
@@ -1464,7 +1465,6 @@ impl CoreEngine {
                 }
             }
         }
-        self.sync_state.phone_running.store(false, Ordering::SeqCst);
     }
 
     pub fn cancel_cloud_sync(&self) {

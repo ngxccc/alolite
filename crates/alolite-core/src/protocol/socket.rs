@@ -511,30 +511,81 @@ fn pull_next_frame(cmd: u16, sub_cmd: u8, req_id: &str, last_id: Value, pre_ids:
     encode_frame(cmd, sub_cmd, 1, Some(&data))
 }
 
+async fn wait_ws_cancelled(cancel: &mut tokio::sync::watch::Receiver<bool>) {
+    if *cancel.borrow() {
+        return;
+    }
+    while cancel.changed().await.is_ok() {
+        if *cancel.borrow() {
+            return;
+        }
+    }
+}
+
+struct WsOutboundGuard<'a>(&'a StdMutex<Option<mpsc::UnboundedSender<Vec<u8>>>>);
+
+impl Drop for WsOutboundGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut g) = self.0.lock() {
+            *g = None;
+        }
+    }
+}
+
 /// Reconnects forever with capped backoff until the returned receiver is dropped.
 pub fn spawn(
     sess: Session,
     queue_state: Arc<StdMutex<WsQueueState>>,
 ) -> mpsc::UnboundedReceiver<WsEvent> {
+    let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
     let (tx, rx) = mpsc::unbounded_channel();
     tokio::spawn(async move {
-        let mut backoff = 2u64;
-        let mut endpoint_idx = 0usize;
-        loop {
-            match run_once(&sess, &tx, endpoint_idx, &queue_state).await {
-                Ok(reason) => trace(format!("closed: {reason}")),
-                Err(e) => trace(format!("error: {e:#}")),
-            }
-            if tx.is_closed() {
-                break;
-            }
-            // `3002 NOT_FOUND_WORKER` means this shard does not host the session; rotate.
-            endpoint_idx = endpoint_idx.wrapping_add(1);
-            tokio::time::sleep(Duration::from_secs(backoff)).await;
-            backoff = (backoff * 2).min(30);
-        }
+        let _keep_cancel_alive = cancel_tx;
+        run_reconnect_loop(sess, tx, queue_state, cancel_rx).await;
     });
     rx
+}
+
+/// Reconnects with capped backoff until `cancel` signals `true` or the receiver is dropped.
+pub fn spawn_cancellable(
+    sess: Session,
+    queue_state: Arc<StdMutex<WsQueueState>>,
+    cancel: tokio::sync::watch::Receiver<bool>,
+) -> mpsc::UnboundedReceiver<WsEvent> {
+    let (tx, rx) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        run_reconnect_loop(sess, tx, queue_state, cancel).await;
+    });
+    rx
+}
+
+async fn run_reconnect_loop(
+    sess: Session,
+    tx: mpsc::UnboundedSender<WsEvent>,
+    queue_state: Arc<StdMutex<WsQueueState>>,
+    mut cancel: tokio::sync::watch::Receiver<bool>,
+) {
+    let mut backoff = 2u64;
+    let mut endpoint_idx = 0usize;
+    loop {
+        if *cancel.borrow() || tx.is_closed() {
+            break;
+        }
+        match run_once(&sess, &tx, endpoint_idx, &queue_state, &mut cancel).await {
+            Ok(reason) => trace(format!("closed: {reason}")),
+            Err(e) => trace(format!("error: {e:#}")),
+        }
+        if *cancel.borrow() || tx.is_closed() {
+            break;
+        }
+        // `3002 NOT_FOUND_WORKER` means this shard does not host the session; rotate.
+        endpoint_idx = endpoint_idx.wrapping_add(1);
+        tokio::select! {
+            _ = wait_ws_cancelled(&mut cancel) => break,
+            _ = tokio::time::sleep(Duration::from_secs(backoff)) => {}
+        }
+        backoff = (backoff * 2).min(30);
+    }
 }
 
 async fn run_once(
@@ -542,6 +593,7 @@ async fn run_once(
     tx: &mpsc::UnboundedSender<WsEvent>,
     endpoint_idx: usize,
     queue_state: &Arc<StdMutex<WsQueueState>>,
+    cancel: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<String> {
     let url = build_url(sess, endpoint_idx);
     trace(format!("connect {url}"));
@@ -563,7 +615,11 @@ async fn run_once(
         h.insert(USER_AGENT, HeaderValue::from_static(UA));
     }
 
-    let (mut ws, resp) = match connect_async(req).await {
+    let connect_res = tokio::select! {
+        _ = wait_ws_cancelled(cancel) => return Ok("cancelled".into()),
+        res = connect_async(req) => res,
+    };
+    let (mut ws, resp) = match connect_res {
         Ok(pair) => pair,
         Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => {
             let mut detail = format!("handshake status {}", resp.status());
@@ -587,8 +643,17 @@ async fn run_once(
     if let Ok(mut g) = sess.ws_outbound.lock() {
         *g = Some(out_tx);
     }
+    let _outbound_guard = WsOutboundGuard(&sess.ws_outbound);
     loop {
         tokio::select! {
+            _ = wait_ws_cancelled(cancel) => {
+                #[allow(
+                    clippy::let_underscore_must_use,
+                    reason = "best-effort bounded websocket close frame on cancellation"
+                )]
+                let _ = tokio::time::timeout(Duration::from_millis(250), ws.close(None)).await;
+                return Ok("cancelled".into());
+            }
             _ = ping.tick() => {
                 if authed {
                     let body = json!({ "eventId": now_ms() });

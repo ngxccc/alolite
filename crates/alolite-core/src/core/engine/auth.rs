@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::lifecycle::{wait_cancelled, AtomicFlagGuard};
 use super::sync_pipeline::{MessageSyncPipeline, SessionSyncTransport, SyncRefreshContext};
 use super::CoreEngine;
 use crate::clock::unix_now;
@@ -357,6 +358,9 @@ impl CoreEngine {
     pub(super) async fn handle_expired_session(self: &Arc<Self>, message: &str) {
         self.set_session_verified(false);
         self.reset_runtime_sync_state();
+        self.lifecycle
+            .cancel_and_drain_account_tasks(std::time::Duration::from_millis(300))
+            .await;
         self.store.switch_account("");
         {
             let mut ps = self.poll_state.lock().await;
@@ -571,20 +575,15 @@ impl CoreEngine {
     ) {
         // Two overlapping logins invalidate each other server-side: the last token wins while
         // the first one keeps any state it already applied. Serialise them.
-        if self
-            .login_in_flight
-            .swap(true, std::sync::atomic::Ordering::SeqCst)
-        {
+        let Some(_login_guard) = AtomicFlagGuard::try_acquire(&self.login_in_flight) else {
             crate::logger::log_error(
                 "core::login_password",
                 "bỏ qua yêu cầu đăng nhập trùng khi lần trước chưa xong",
             );
             return;
-        }
+        };
         self.login_password_inner(phone, pass, captcha_token, captcha_answer)
             .await;
-        self.login_in_flight
-            .store(false, std::sync::atomic::Ordering::SeqCst);
     }
 
     async fn login_password_inner(
@@ -721,6 +720,7 @@ impl CoreEngine {
             &transport,
             SyncRefreshContext {
                 store: &self.store,
+                cursor_gate: &self.cursor_gate,
                 poll_state: &self.poll_state,
                 known_threads: &self.known_threads,
                 uin: &uin,
@@ -770,23 +770,29 @@ impl CoreEngine {
         }
 
         let engine_kw = Arc::clone(self);
-        tokio::spawn(async move {
-            let (kw_res, owned_res) = tokio::join!(
-                fetch_sticker_suggest_keyword_set(&s),
-                fetch_owned_sticker_packs(&s),
-            );
-            if let Ok(kw_set) = kw_res {
-                if !kw_set.keywords.is_empty() {
-                    engine_kw.emit(CoreEvent::StickerSuggestKeywordsLoaded {
-                        keywords: kw_set.keywords,
-                        max_words: kw_set.max_words,
-                    });
-                }
-            }
-            if let Ok(packs) = owned_res {
-                if !packs.is_empty() {
-                    engine_kw.emit(CoreEvent::OwnedStickerPacksLoaded(packs));
-                }
+        let mut account_rx = self.lifecycle.account_rx();
+        self.lifecycle.spawn_account(async move {
+            tokio::select! {
+                _ = wait_cancelled(&mut account_rx) => {}
+                _ = async move {
+                    let (kw_res, owned_res) = tokio::join!(
+                        fetch_sticker_suggest_keyword_set(&s),
+                        fetch_owned_sticker_packs(&s),
+                    );
+                    if let Ok(kw_set) = kw_res {
+                        if !kw_set.keywords.is_empty() {
+                            engine_kw.emit(CoreEvent::StickerSuggestKeywordsLoaded {
+                                keywords: kw_set.keywords,
+                                max_words: kw_set.max_words,
+                            });
+                        }
+                    }
+                    if let Ok(packs) = owned_res {
+                        if !packs.is_empty() {
+                            engine_kw.emit(CoreEvent::OwnedStickerPacksLoaded(packs));
+                        }
+                    }
+                } => {}
             }
         });
     }
@@ -794,6 +800,9 @@ impl CoreEngine {
     pub async fn logout(&self) {
         self.set_session_verified(false);
         self.reset_runtime_sync_state();
+        self.lifecycle
+            .cancel_and_drain_account_tasks(std::time::Duration::from_millis(300))
+            .await;
         self.store.switch_account("");
         let cur_uin = {
             let s = self.lock_session();
@@ -856,6 +865,9 @@ impl CoreEngine {
         }
         self.set_session_verified(false);
         self.reset_runtime_sync_state();
+        self.lifecycle
+            .cancel_and_drain_account_tasks(std::time::Duration::from_millis(300))
+            .await;
         {
             let mut ps = self.poll_state.lock().await;
             *ps = PollState::default();
@@ -959,8 +971,12 @@ impl CoreEngine {
             });
             if verified {
                 let engine = Arc::clone(self);
-                tokio::spawn(async move {
-                    engine.refresh_threads(false).await;
+                let mut account_rx = self.lifecycle.account_rx();
+                self.lifecycle.spawn_account(async move {
+                    tokio::select! {
+                        _ = wait_cancelled(&mut account_rx) => {}
+                        _ = engine.refresh_threads(false) => {}
+                    }
                 });
             }
         }

@@ -270,6 +270,7 @@ fn hydrate_missing_unreads(threads: &mut [Thread], stored_unreads: &HashMap<Stri
 
 pub(super) struct SyncPollContext<'a> {
     pub(super) store: &'a StoreHandle,
+    pub(super) cursor_gate: &'a Mutex<()>,
     pub(super) poll_state: &'a Mutex<PollState>,
     pub(super) poll_failures: &'a AtomicU32,
     pub(super) poll_paused_until: &'a AtomicU64,
@@ -280,6 +281,7 @@ pub(super) struct SyncPollContext<'a> {
 
 pub(super) struct SyncRefreshContext<'a> {
     pub(super) store: &'a StoreHandle,
+    pub(super) cursor_gate: &'a Mutex<()>,
     pub(super) poll_state: &'a Mutex<PollState>,
     pub(super) known_threads: &'a StdMutex<Vec<(String, String, bool)>>,
     pub(super) uin: &'a str,
@@ -297,6 +299,7 @@ impl MessageSyncPipeline {
     ) -> PollTickOutcome {
         let SyncPollContext {
             store,
+            cursor_gate,
             poll_state,
             poll_failures,
             poll_paused_until,
@@ -324,36 +327,44 @@ impl MessageSyncPipeline {
         let mut hidden_chat_events = Vec::new();
         let mut pinned_events = Vec::new();
 
-        for _ in 0..3 {
-            let mut ps_local = poll_state.lock().await.clone();
-            let poll_res = transport.get_chat_from_polling(&mut ps_local).await;
-            if poll_res.is_ok() {
-                *poll_state.lock().await = ps_local;
-            }
-            match poll_res {
-                Ok(batch) => {
-                    batch.merge_into(&mut temp_threads);
-                    hydrate_missing_unreads(&mut temp_threads, &stored_unreads);
-                    batch.merge_read_points_into(&mut temp_threads);
-                    if batch.has_reset {
-                        saw_reset = true;
-                        crate::logger::log_error(
-                            "core::poll_once",
-                            "getChatFromPolling returned has_reset; running preview sync",
-                        );
+        // Narrow cursor gate: serialize only `get_chat_from_polling` + monotonic `PollState` commit
+        // so slow preview/name-resolution catch-up never starves concurrent polls (INV-6).
+        {
+            let _cursor_guard = cursor_gate.lock().await;
+            for _ in 0..3 {
+                if !store.matches_account_epoch(uin, epoch) {
+                    return PollTickOutcome::StaleEpoch;
+                }
+                let mut ps_local = poll_state.lock().await.clone();
+                let poll_res = transport.get_chat_from_polling(&mut ps_local).await;
+                if poll_res.is_ok() && store.matches_account_epoch(uin, epoch) {
+                    poll_state.lock().await.merge_monotonic(&ps_local);
+                }
+                match poll_res {
+                    Ok(batch) => {
+                        batch.merge_into(&mut temp_threads);
+                        hydrate_missing_unreads(&mut temp_threads, &stored_unreads);
+                        batch.merge_read_points_into(&mut temp_threads);
+                        if batch.has_reset {
+                            saw_reset = true;
+                            crate::logger::log_error(
+                                "core::poll_once",
+                                "getChatFromPolling returned has_reset; running preview sync",
+                            );
+                        }
+                        has_alias_sync |= batch.has_alias_sync;
+                        sync_controls.extend(batch.sync_controls);
+                        mute_events.extend(batch.mute_events);
+                        hidden_chat_events.extend(batch.hidden_chat_events);
+                        pinned_events.extend(batch.pinned_events);
+                        if !batch.more && !batch.has_reset {
+                            break;
+                        }
                     }
-                    has_alias_sync |= batch.has_alias_sync;
-                    sync_controls.extend(batch.sync_controls);
-                    mute_events.extend(batch.mute_events);
-                    hidden_chat_events.extend(batch.hidden_chat_events);
-                    pinned_events.extend(batch.pinned_events);
-                    if !batch.more && !batch.has_reset {
+                    Err(e) => {
+                        poll_err = Some(e);
                         break;
                     }
-                }
-                Err(e) => {
-                    poll_err = Some(e);
-                    break;
                 }
             }
         }
@@ -544,6 +555,7 @@ impl MessageSyncPipeline {
     ) -> RefreshOutcome {
         let SyncRefreshContext {
             store,
+            cursor_gate,
             poll_state,
             known_threads,
             uin,
@@ -597,49 +609,74 @@ impl MessageSyncPipeline {
             list.len()
         ));
 
-        let mut fresh_ps = if reload_poll_state_always {
-            store.load_poll_state_for(uin).await.unwrap_or_default()
-        } else {
-            let ps = poll_state.lock().await.clone();
-            if ps.last_action_id == "1" {
-                store.load_poll_state_for(uin).await.unwrap_or(ps)
-            } else {
-                ps
-            }
-        };
-
         let mut saw_reset = false;
         let mut poll_err: Option<anyhow::Error> = None;
         let mut mute_events = Vec::new();
         let mut hidden_chat_events = Vec::new();
         let mut pinned_events = Vec::new();
         let mut sync_controls = Vec::new();
-        for _ in 0..3 {
-            let mut ps_local = fresh_ps.clone();
-            match transport.get_chat_from_polling(&mut ps_local).await {
-                Ok(batch) => {
-                    fresh_ps = ps_local;
-                    batch.merge_into(&mut list);
-                    batch.merge_read_points_into(&mut list);
-                    if batch.has_reset {
-                        saw_reset = true;
-                        crate::logger::log_error(
-                            "polling::poll_new_messages",
-                            "getChatFromPolling returned has_reset; using preview sync fallback",
-                        );
+        // Narrow cursor gate: released before slow `get_last_msgs` / `get_cloud_messages` /
+        // `resolve_thread_names` catch-up so live `poll_once` ticks are never starved (INV-6).
+        {
+            let _cursor_guard = cursor_gate.lock().await;
+            let mut fresh_ps = if reload_poll_state_always {
+                let mut loaded = store.load_poll_state_for(uin).await.unwrap_or_default();
+                let current = poll_state.lock().await.clone();
+                loaded.merge_monotonic(&current);
+                loaded
+            } else {
+                let mut ps = poll_state.lock().await.clone();
+                if ps.last_action_id == "1" {
+                    if let Some(loaded) = store.load_poll_state_for(uin).await {
+                        ps.merge_monotonic(&loaded);
                     }
-                    sync_controls.extend(batch.sync_controls);
-                    mute_events.extend(batch.mute_events);
-                    hidden_chat_events.extend(batch.hidden_chat_events);
-                    pinned_events.extend(batch.pinned_events);
-                    if !batch.more && !batch.has_reset {
+                }
+                ps
+            };
+            for _ in 0..3 {
+                if !store.matches_account_epoch(uin, epoch) {
+                    return RefreshOutcome {
+                        threads: Vec::new(),
+                        errors,
+                        mutes: None,
+                        pinned: None,
+                        aliases: None,
+                        mute_events: Vec::new(),
+                        hidden_chat_events: Vec::new(),
+                        pinned_events: Vec::new(),
+                        sync_controls: Vec::new(),
+                        stale_epoch: true,
+                    };
+                }
+                let mut ps_local = fresh_ps.clone();
+                match transport.get_chat_from_polling(&mut ps_local).await {
+                    Ok(batch) => {
+                        fresh_ps.merge_monotonic(&ps_local);
+                        batch.merge_into(&mut list);
+                        batch.merge_read_points_into(&mut list);
+                        if batch.has_reset {
+                            saw_reset = true;
+                            crate::logger::log_error(
+                                "polling::poll_new_messages",
+                                "getChatFromPolling returned has_reset; using preview sync fallback",
+                            );
+                        }
+                        sync_controls.extend(batch.sync_controls);
+                        mute_events.extend(batch.mute_events);
+                        hidden_chat_events.extend(batch.hidden_chat_events);
+                        pinned_events.extend(batch.pinned_events);
+                        if !batch.more && !batch.has_reset {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        poll_err = Some(e);
                         break;
                     }
                 }
-                Err(e) => {
-                    poll_err = Some(e);
-                    break;
-                }
+            }
+            if poll_err.is_none() && store.matches_account_epoch(uin, epoch) {
+                poll_state.lock().await.merge_monotonic(&fresh_ps);
             }
         }
 
@@ -758,7 +795,11 @@ impl MessageSyncPipeline {
             }
         }
 
-        let ps_to_persist = poll_err.is_none().then(|| fresh_ps.clone());
+        let ps_to_persist = if poll_err.is_none() && store.matches_account_epoch(uin, epoch) {
+            Some(poll_state.lock().await.clone())
+        } else {
+            None
+        };
         if matches!(
             store
                 .persist_refresh_for(uin, epoch, list.clone(), ps_to_persist)
@@ -779,8 +820,8 @@ impl MessageSyncPipeline {
             };
         }
 
-        *poll_state.lock().await = fresh_ps;
-        replace_known_threads(known_threads, &list);
+        // Monotonic merge preserves threads added concurrently via `handle_ws_event_at_epoch` (INV-6).
+        merge_known_threads(known_threads, &list);
 
         RefreshOutcome {
             threads: list,
@@ -980,6 +1021,7 @@ mod tests {
             }])
             .await;
         store.mark_thread_seen("peer_1", "1000").await;
+        let cursor_gate = Mutex::new(());
         let poll_state = Mutex::new(PollState::default());
         let failures = AtomicU32::new(0);
         let paused = AtomicU64::new(0);
@@ -1001,6 +1043,7 @@ mod tests {
             &transport,
             SyncPollContext {
                 store: &store,
+                cursor_gate: &cursor_gate,
                 poll_state: &poll_state,
                 poll_failures: &failures,
                 poll_paused_until: &paused,
@@ -1040,6 +1083,7 @@ mod tests {
     #[tokio::test]
     async fn poll_tick_recovers_via_get_last_msgs_when_has_reset_is_true() {
         let (_dir, _db_str, store) = test_store("reset", "uin_reset");
+        let cursor_gate = Mutex::new(());
         let poll_state = Mutex::new(PollState::default());
         let failures = AtomicU32::new(0);
         let paused = AtomicU64::new(0);
@@ -1066,6 +1110,7 @@ mod tests {
             &transport,
             SyncPollContext {
                 store: &store,
+                cursor_gate: &cursor_gate,
                 poll_state: &poll_state,
                 poll_failures: &failures,
                 poll_paused_until: &paused,
@@ -1086,6 +1131,7 @@ mod tests {
     #[tokio::test]
     async fn poll_tick_backs_off_when_transient_errors_repeat() {
         let (_dir, _db_str, store) = test_store("backoff", "uin_err");
+        let cursor_gate = Mutex::new(());
         let poll_state = Mutex::new(PollState::default());
         let failures = AtomicU32::new(0);
         let paused = AtomicU64::new(0);
@@ -1104,6 +1150,7 @@ mod tests {
             &transport,
             SyncPollContext {
                 store: &store,
+                cursor_gate: &cursor_gate,
                 poll_state: &poll_state,
                 poll_failures: &failures,
                 poll_paused_until: &paused,
@@ -1125,6 +1172,7 @@ mod tests {
             &transport,
             SyncPollContext {
                 store: &store,
+                cursor_gate: &cursor_gate,
                 poll_state: &poll_state,
                 poll_failures: &failures,
                 poll_paused_until: &paused,
@@ -1146,6 +1194,7 @@ mod tests {
             &transport,
             SyncPollContext {
                 store: &store,
+                cursor_gate: &cursor_gate,
                 poll_state: &poll_state,
                 poll_failures: &failures,
                 poll_paused_until: &paused,
@@ -1168,6 +1217,7 @@ mod tests {
             &transport,
             SyncPollContext {
                 store: &store,
+                cursor_gate: &cursor_gate,
                 poll_state: &poll_state,
                 poll_failures: &failures,
                 poll_paused_until: &paused,
@@ -1183,6 +1233,7 @@ mod tests {
     #[tokio::test]
     async fn poll_tick_resets_backoff_when_session_expires() {
         let (_dir, _db_str, store) = test_store("expired", "uin_exp");
+        let cursor_gate = Mutex::new(());
         let poll_state = Mutex::new(PollState::default());
         let failures = AtomicU32::new(3);
         let paused = AtomicU64::new(50);
@@ -1195,6 +1246,7 @@ mod tests {
             &transport,
             SyncPollContext {
                 store: &store,
+                cursor_gate: &cursor_gate,
                 poll_state: &poll_state,
                 poll_failures: &failures,
                 poll_paused_until: &paused,
@@ -1302,6 +1354,7 @@ mod tests {
             .await;
         store.mark_thread_seen("peer_1", "1000").await;
 
+        let cursor_gate = Mutex::new(());
         let poll_state = Mutex::new(PollState::default());
         let known_threads = StdMutex::new(Vec::new());
 
@@ -1367,6 +1420,7 @@ mod tests {
             &transport,
             SyncRefreshContext {
                 store: &store,
+                cursor_gate: &cursor_gate,
                 poll_state: &poll_state,
                 known_threads: &known_threads,
                 uin: "uin_refresh",
@@ -1463,6 +1517,7 @@ mod tests {
             "777"
         );
 
+        let cursor_gate = Mutex::new(());
         let poll_state = Mutex::new(PollState::default());
         let failures = AtomicU32::new(0);
         let paused = AtomicU64::new(0);
@@ -1486,6 +1541,7 @@ mod tests {
             &transport,
             SyncPollContext {
                 store: &store,
+                cursor_gate: &cursor_gate,
                 poll_state: &poll_state,
                 poll_failures: &failures,
                 poll_paused_until: &paused,
@@ -1536,6 +1592,7 @@ mod tests {
     #[tokio::test]
     async fn refresh_threads_syncs_server_pinned_and_clears_unpinned_threads() {
         let (_dir, _db, store) = test_store("pin_sync", "me");
+        let cursor_gate = Mutex::new(());
         let poll_state = Mutex::new(PollState::default());
         let known = StdMutex::new(Vec::new());
 
@@ -1603,6 +1660,7 @@ mod tests {
             &transport,
             SyncRefreshContext {
                 store: &store,
+                cursor_gate: &cursor_gate,
                 poll_state: &poll_state,
                 known_threads: &known,
                 uin: "me",
@@ -1653,6 +1711,7 @@ mod tests {
     #[tokio::test]
     async fn refresh_threads_applies_contact_aliases_to_threads_and_messages() {
         let (_dir, _db_str, store) = test_store("aliases", "uin_alias");
+        let cursor_gate = Mutex::new(());
         let poll_state = Mutex::new(PollState::default());
         let known_threads = StdMutex::new(Vec::new());
         let transport = FakeSyncTransport::new(vec![], vec![]);
@@ -1670,6 +1729,7 @@ mod tests {
             &transport,
             SyncRefreshContext {
                 store: &store,
+                cursor_gate: &cursor_gate,
                 poll_state: &poll_state,
                 known_threads: &known_threads,
                 uin: "uin_alias",
@@ -1722,5 +1782,195 @@ mod tests {
         .await;
         assert!(outcome.has_alias_sync);
         assert!(!outcome.stale_epoch);
+    }
+
+    #[tokio::test]
+    async fn refresh_threads_releases_cursor_gate_before_slow_catchup_and_preserves_monotonic_poll_and_ws_threads(
+    ) {
+        use std::sync::Arc;
+        use tokio::sync::Notify;
+
+        struct StagedRefreshTransport {
+            entered_last_msgs: Arc<Notify>,
+            resume_last_msgs: Arc<Notify>,
+            first_last_msgs: std::sync::atomic::AtomicBool,
+        }
+
+        impl SyncTransport for StagedRefreshTransport {
+            async fn get_chat_from_polling(&self, ps: &mut PollState) -> anyhow::Result<PollBatch> {
+                ps.last_action_id = "100".to_string();
+                Ok(PollBatch::from_wire(json!({ "data": { "more": 0 } }), 100))
+            }
+
+            async fn get_last_msgs(&self, _thread_ids: &[String]) -> anyhow::Result<LastMsgsBatch> {
+                if !self
+                    .first_last_msgs
+                    .swap(true, std::sync::atomic::Ordering::SeqCst)
+                {
+                    self.entered_last_msgs.notify_one();
+                    self.resume_last_msgs.notified().await;
+                }
+                Ok(LastMsgsBatch::new(json!({})))
+            }
+
+            async fn resolve_thread_names(&self, _threads: &mut [Thread]) {}
+
+            async fn get_friends(&self) -> anyhow::Result<Vec<Thread>> {
+                Ok(vec![Thread {
+                    id: "peer_refresh".into(),
+                    name: "Alice".into(),
+                    ..Default::default()
+                }])
+            }
+
+            async fn get_groups(&self) -> anyhow::Result<Vec<Thread>> {
+                Ok(Vec::new())
+            }
+
+            async fn get_cloud_messages(
+                &self,
+                _conv_id: &str,
+                _global_msg_id: &str,
+                _is_old: bool,
+                _count: u32,
+            ) -> anyhow::Result<CloudMessagesPage> {
+                Ok(CloudMessagesPage::from_wire(json!({})))
+            }
+
+            async fn get_mute_snapshot(&self, now_unix: i64) -> anyhow::Result<MuteSnapshot> {
+                Ok(MuteSnapshot::from_wire(json!({}), now_unix))
+            }
+
+            async fn get_pinned_refs(&self) -> anyhow::Result<Vec<PinnedThreadRef>> {
+                Ok(Vec::new())
+            }
+
+            async fn get_contact_aliases(&self) -> anyhow::Result<HashMap<String, String>> {
+                Ok(HashMap::new())
+            }
+        }
+
+        let (_dir, _db_str, store) = test_store("narrow_gate", "uin_gate");
+        let cursor_gate = Arc::new(Mutex::new(()));
+        let poll_state = Arc::new(Mutex::new(PollState::default()));
+        let known_threads = Arc::new(StdMutex::new(Vec::new()));
+        let entered = Arc::new(Notify::new());
+        let resume = Arc::new(Notify::new());
+
+        let refresh_transport = Arc::new(StagedRefreshTransport {
+            entered_last_msgs: Arc::clone(&entered),
+            resume_last_msgs: Arc::clone(&resume),
+            first_last_msgs: std::sync::atomic::AtomicBool::new(false),
+        });
+
+        let store_r = store.clone();
+        let gate_r = Arc::clone(&cursor_gate);
+        let ps_r = Arc::clone(&poll_state);
+        let kt_r = Arc::clone(&known_threads);
+        let transport_r = Arc::clone(&refresh_transport);
+        let refresh_handle = tokio::spawn(async move {
+            MessageSyncPipeline::refresh_threads(
+                transport_r.as_ref(),
+                SyncRefreshContext {
+                    store: &store_r,
+                    cursor_gate: &gate_r,
+                    poll_state: &ps_r,
+                    known_threads: &kt_r,
+                    uin: "uin_gate",
+                    send2me_id: "",
+                    now_unix: 1_700_000_000,
+                    reload_poll_state_always: false,
+                },
+                |_| {},
+            )
+            .await
+        });
+
+        // Wait until `refresh_threads` has finished `get_chat_from_polling` (cursor 100)
+        // and entered slow `get_last_msgs` catch-up.
+        entered.notified().await;
+
+        // `cursor_gate` must already be released so a live `poll_tick` is NOT starved and can advance to 999.
+        let failures = AtomicU32::new(0);
+        let paused = AtomicU64::new(0);
+        let live_poll_transport = FakeSyncTransport::new(
+            vec![Ok(PollBatch::from_wire(
+                json!({
+                    "data": {
+                        "msgs": [wire_msg("5001", "peer_poll", "peer_poll", 1_700_000_001_000)],
+                        "more": 0
+                    }
+                }),
+                100,
+            ))],
+            vec![],
+        );
+        let poll_outcome = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            MessageSyncPipeline::poll_tick(
+                &live_poll_transport,
+                SyncPollContext {
+                    store: &store,
+                    cursor_gate: &cursor_gate,
+                    poll_state: &poll_state,
+                    poll_failures: &failures,
+                    poll_paused_until: &paused,
+                    uin: "uin_gate",
+                    known_threads: &known_threads,
+                    now_secs: 100,
+                },
+            ),
+        )
+        .await
+        .expect("poll_tick must not be starved while refresh_threads runs get_last_msgs");
+        assert!(matches!(poll_outcome, PollTickOutcome::Updated { .. }));
+        assert_eq!(poll_state.lock().await.last_action_id, "999"); // (INV-6)
+
+        // Concurrently ingest a WS event adding a new thread while `refresh_threads` is still running.
+        let ws_ev = WsEvent {
+            cmd: crate::protocol::registry::ws::PUSH_MSG_1_1,
+            sub_cmd: 0,
+            version: 1,
+            payload: json!({
+                "data": {
+                    "msgs": [wire_msg("5002", "peer_ws", "peer_ws", 1_700_000_002_000)]
+                }
+            }),
+            ws_cursor_snapshot: None,
+        };
+        let ws_outcome = MessageSyncPipeline::ingest_ws_event(
+            &live_poll_transport,
+            &store,
+            &known_threads,
+            "uin_gate",
+            store.current_epoch(),
+            "",
+            &ws_ev,
+            101,
+        )
+        .await;
+        assert!(!ws_outcome.stale_epoch);
+
+        // Now let `refresh_threads` finish its slow catch-up and persist.
+        resume.notify_one();
+        let refresh_outcome = refresh_handle.await.unwrap();
+        assert!(!refresh_outcome.stale_epoch);
+
+        // Neither in-memory nor persisted `PollState` may regress from 999 back to 100 (INV-6).
+        assert_eq!(poll_state.lock().await.last_action_id, "999"); // (INV-6)
+        assert_eq!(
+            store
+                .load_poll_state_for("uin_gate")
+                .await
+                .unwrap()
+                .last_action_id,
+            "999"
+        ); // (INV-6)
+
+        // Monotonic `known_threads` merge must preserve both the refresh thread and concurrent WS/poll additions (INV-6).
+        let kt = known_threads.lock().unwrap().clone();
+        assert!(kt.iter().any(|(id, _, _)| id == "peer_refresh")); // (INV-6)
+        assert!(kt.iter().any(|(id, _, _)| id == "peer_ws")); // (INV-6)
+        assert!(kt.iter().any(|(id, _, _)| id == "peer_poll")); // (INV-6)
     }
 }

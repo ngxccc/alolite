@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 
+use super::lifecycle::wait_cancelled;
 use super::store_handle::StoreHandle;
 use super::sync_pipeline::{MessageSyncPipeline, SessionSyncTransport};
 use super::CoreEngine;
@@ -106,22 +107,37 @@ impl CoreEngine {
     pub fn start_background_loops(self: &Arc<Self>, api_port: Option<u16>) {
         {
             let engine = Arc::clone(self);
-            tokio::spawn(async move {
-                engine.load_startup_session().await;
+            let mut root_rx = self.lifecycle.root_rx();
+            self.lifecycle.spawn_background(async move {
+                tokio::select! {
+                    _ = wait_cancelled(&mut root_rx) => return,
+                    _ = engine.load_startup_session() => {}
+                }
                 let has_credentials = engine.lock_session().has_live_credentials();
-                if !has_credentials {
+                if !has_credentials || *root_rx.borrow() {
                     return;
                 }
-                engine.refresh_threads(false).await;
-                if !engine.is_session_verified() {
+                tokio::select! {
+                    _ = wait_cancelled(&mut root_rx) => return,
+                    _ = engine.refresh_threads(false) => {}
+                }
+                if !engine.is_session_verified() || *root_rx.borrow() {
                     return;
                 }
-                engine.fetch_and_apply_server_info_unlocked().await;
+                tokio::select! {
+                    _ = wait_cancelled(&mut root_rx) => return,
+                    _ = engine.fetch_and_apply_server_info_unlocked() => {}
+                }
                 let s = engine.session_snapshot();
-                let (kw_res, owned_res) = tokio::join!(
-                    fetch_sticker_suggest_keyword_set(&s),
-                    fetch_owned_sticker_packs(&s),
-                );
+                let (kw_res, owned_res) = tokio::select! {
+                    _ = wait_cancelled(&mut root_rx) => return,
+                    pair = async {
+                        tokio::join!(
+                            fetch_sticker_suggest_keyword_set(&s),
+                            fetch_owned_sticker_packs(&s),
+                        )
+                    } => pair,
+                };
                 if let Ok(kw_set) = kw_res {
                     if !kw_set.keywords.is_empty() {
                         engine.emit(CoreEvent::StickerSuggestKeywordsLoaded {
@@ -140,36 +156,89 @@ impl CoreEngine {
 
         {
             let engine = Arc::clone(self);
-            tokio::spawn(async move {
+            let mut root_rx = self.lifecycle.root_rx();
+            self.lifecycle.spawn_background(async move {
                 let mut tick = tokio::time::interval(Duration::from_millis(1200));
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                 loop {
-                    tick.tick().await;
-                    engine.poll_once().await;
+                    tokio::select! {
+                        _ = wait_cancelled(&mut root_rx) => break,
+                        _ = tick.tick() => {
+                            tokio::select! {
+                                _ = wait_cancelled(&mut root_rx) => break,
+                                _ = engine.poll_once() => {}
+                            }
+                        }
+                    }
                 }
             });
         }
 
         if let Some(port) = api_port.filter(|&p| p > 0) {
             let engine = Arc::clone(self);
-            tokio::spawn(async move {
-                engine.load_startup_session().await;
-                if let Err(err) = crate::mcp::run_local_http_server(engine, port).await {
-                    crate::logger::log_error("mcp", &format!("run_local_http_server: {err}"));
+            let mut root_rx = self.lifecycle.root_rx();
+            self.lifecycle.spawn_background(async move {
+                tokio::select! {
+                    _ = wait_cancelled(&mut root_rx) => {}
+                    _ = async move {
+                        engine.load_startup_session().await;
+                        if let Err(err) = crate::mcp::run_local_http_server(engine, port).await {
+                            crate::logger::log_error(
+                                "mcp",
+                                &format!("run_local_http_server: {err}"),
+                            );
+                        }
+                    } => {}
                 }
             });
         }
 
         {
             let engine = Arc::clone(self);
-            tokio::spawn(async move {
+            let mut root_rx = self.lifecycle.root_rx();
+            let mut account_rx = self.lifecycle.account_rx();
+            self.lifecycle.spawn_background(async move {
                 let mut ws_rx: Option<
                     tokio::sync::mpsc::UnboundedReceiver<crate::socket::WsEvent>,
                 > = None;
+                let mut ws_cancel_tx: Option<tokio::sync::watch::Sender<bool>> = None;
                 let mut ws_sek = String::new();
                 let mut ws_epoch = 0u64;
                 let mut ws_session: Option<Session> = None;
+                let cancel_active_ws = |tx: &mut Option<tokio::sync::watch::Sender<bool>>,
+                                        rx: &mut Option<tokio::sync::mpsc::UnboundedReceiver<crate::socket::WsEvent>>,
+                                        sek: &mut String,
+                                        sess: &mut Option<Session>,
+                                        epoch: &mut u64| {
+                    if let Some(c) = tx.take() {
+                        let _ = c.send_replace(true);
+                    }
+                    *rx = None;
+                    sek.clear();
+                    *sess = None;
+                    *epoch = 0;
+                };
                 loop {
+                    if *root_rx.borrow() {
+                        cancel_active_ws(
+                            &mut ws_cancel_tx,
+                            &mut ws_rx,
+                            &mut ws_sek,
+                            &mut ws_session,
+                            &mut ws_epoch,
+                        );
+                        break;
+                    }
+                    if *account_rx.borrow() {
+                        cancel_active_ws(
+                            &mut ws_cancel_tx,
+                            &mut ws_rx,
+                            &mut ws_sek,
+                            &mut ws_session,
+                            &mut ws_epoch,
+                        );
+                        account_rx = engine.lifecycle.account_rx();
+                    }
                     let s_snap = engine.session_snapshot();
                     // The socket authenticates with the same cookie, so it must not be opened
                     // before the server accepted the credentials; a restored-but-dead
@@ -186,52 +255,120 @@ impl CoreEngine {
                                 .map(|l| l.uin.clone())
                                 .unwrap_or_default();
                             if engine.store.matches_account_epoch(&uin, cur_epoch) {
+                                cancel_active_ws(
+                                    &mut ws_cancel_tx,
+                                    &mut ws_rx,
+                                    &mut ws_sek,
+                                    &mut ws_session,
+                                    &mut ws_epoch,
+                                );
                                 ws_sek = cur_sek;
                                 ws_epoch = cur_epoch;
                                 ws_session = Some(s_snap.clone());
                                 let initial_ws = engine.store.load_ws_queue_state_for(&uin).await;
                                 let ws_state = Arc::new(std::sync::Mutex::new(initial_ws));
-                                ws_rx = Some(crate::socket::spawn(s_snap.clone(), ws_state));
+                                let (conn_tx, conn_rx) = tokio::sync::watch::channel(false);
+                                ws_cancel_tx = Some(conn_tx);
+                                ws_rx = Some(crate::socket::spawn_cancellable(
+                                    s_snap.clone(),
+                                    ws_state,
+                                    conn_rx,
+                                ));
                             } else {
-                                ws_rx = None;
-                                ws_sek.clear();
-                                ws_session = None;
-                                ws_epoch = 0;
+                                cancel_active_ws(
+                                    &mut ws_cancel_tx,
+                                    &mut ws_rx,
+                                    &mut ws_sek,
+                                    &mut ws_session,
+                                    &mut ws_epoch,
+                                );
                             }
                         }
                         if let Some(rx) = ws_rx.as_mut() {
-                            match tokio::time::timeout(Duration::from_millis(1500), rx.recv()).await
-                            {
-                                Ok(Some(ev)) => {
-                                    if engine.store.current_epoch() != ws_epoch {
-                                        ws_rx = None;
-                                        ws_sek.clear();
-                                        ws_session = None;
-                                        ws_epoch = 0;
-                                        continue;
-                                    }
-                                    if let Some(ref ws_sess) = ws_session {
-                                        engine
-                                            .handle_ws_event_at_epoch(ws_sess, ws_epoch, ev)
-                                            .await;
+                            tokio::select! {
+                                _ = wait_cancelled(&mut root_rx) => {
+                                    cancel_active_ws(
+                                        &mut ws_cancel_tx,
+                                        &mut ws_rx,
+                                        &mut ws_sek,
+                                        &mut ws_session,
+                                        &mut ws_epoch,
+                                    );
+                                    break;
+                                }
+                                _ = wait_cancelled(&mut account_rx) => {
+                                    cancel_active_ws(
+                                        &mut ws_cancel_tx,
+                                        &mut ws_rx,
+                                        &mut ws_sek,
+                                        &mut ws_session,
+                                        &mut ws_epoch,
+                                    );
+                                    account_rx = engine.lifecycle.account_rx();
+                                }
+                                recv = tokio::time::timeout(Duration::from_millis(1500), rx.recv()) => {
+                                    match recv {
+                                        Ok(Some(ev)) => {
+                                            if engine.store.current_epoch() != ws_epoch {
+                                                cancel_active_ws(
+                                                    &mut ws_cancel_tx,
+                                                    &mut ws_rx,
+                                                    &mut ws_sek,
+                                                    &mut ws_session,
+                                                    &mut ws_epoch,
+                                                );
+                                                continue;
+                                            }
+                                            if let Some(ref ws_sess) = ws_session {
+                                                engine
+                                                    .handle_ws_event_at_epoch(ws_sess, ws_epoch, ev)
+                                                    .await;
+                                            }
+                                        }
+                                        Ok(None) => {
+                                            cancel_active_ws(
+                                                &mut ws_cancel_tx,
+                                                &mut ws_rx,
+                                                &mut ws_sek,
+                                                &mut ws_session,
+                                                &mut ws_epoch,
+                                            );
+                                            tokio::select! {
+                                                _ = wait_cancelled(&mut root_rx) => break,
+                                                _ = wait_cancelled(&mut account_rx) => {
+                                                    account_rx = engine.lifecycle.account_rx();
+                                                }
+                                                _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                                            }
+                                        }
+                                        Err(_) => {}
                                     }
                                 }
-                                Ok(None) => {
-                                    ws_rx = None;
-                                    ws_session = None;
-                                    tokio::time::sleep(Duration::from_secs(2)).await;
-                                }
-                                Err(_) => {}
                             }
                         } else {
-                            tokio::time::sleep(Duration::from_secs(2)).await;
+                            tokio::select! {
+                                _ = wait_cancelled(&mut root_rx) => break,
+                                _ = wait_cancelled(&mut account_rx) => {
+                                    account_rx = engine.lifecycle.account_rx();
+                                }
+                                _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                            }
                         }
                     } else {
-                        ws_rx = None;
-                        ws_sek.clear();
-                        ws_session = None;
-                        ws_epoch = 0;
-                        tokio::time::sleep(Duration::from_secs(3)).await;
+                        cancel_active_ws(
+                            &mut ws_cancel_tx,
+                            &mut ws_rx,
+                            &mut ws_sek,
+                            &mut ws_session,
+                            &mut ws_epoch,
+                        );
+                        tokio::select! {
+                            _ = wait_cancelled(&mut root_rx) => break,
+                            _ = wait_cancelled(&mut account_rx) => {
+                                account_rx = engine.lifecycle.account_rx();
+                            }
+                            _ = tokio::time::sleep(Duration::from_secs(3)) => {}
+                        }
                     }
                 }
             });
@@ -239,16 +376,24 @@ impl CoreEngine {
 
         {
             let engine = Arc::clone(self);
-            tokio::spawn(async move {
+            let mut root_rx = self.lifecycle.root_rx();
+            self.lifecycle.spawn_background(async move {
                 let mut ticker = tokio::time::interval(Duration::from_secs(30 * 60));
                 ticker.tick().await;
                 loop {
-                    ticker.tick().await;
-                    let res = fetch_github_latest_release().await;
-                    engine.emit(CoreEvent::UpdateCheckFinished {
-                        result: res,
-                        silent: true,
-                    });
+                    tokio::select! {
+                        _ = wait_cancelled(&mut root_rx) => break,
+                        _ = ticker.tick() => {
+                            let res = tokio::select! {
+                                _ = wait_cancelled(&mut root_rx) => break,
+                                r = fetch_github_latest_release() => r,
+                            };
+                            engine.emit(CoreEvent::UpdateCheckFinished {
+                                result: res,
+                                silent: true,
+                            });
+                        }
+                    }
                 }
             });
         }
@@ -367,9 +512,15 @@ impl CoreEngine {
                     self.sync_state.set_latest_mobile_temp_key(&temp_key);
                     if !temp_key.is_empty() && self.sync_state.take_pending_auto_phone_sync() {
                         let engine = Arc::clone(self);
-                        tokio::spawn(async move {
-                            let threads = engine.list_threads(MessageStore::PRELOAD_MSGS).await;
-                            engine.sync_phone_messages(threads, true).await;
+                        let mut account_rx = self.lifecycle.account_rx();
+                        self.lifecycle.spawn_account(async move {
+                            tokio::select! {
+                                _ = wait_cancelled(&mut account_rx) => {}
+                                _ = async move {
+                                    let threads = engine.list_threads(MessageStore::PRELOAD_MSGS).await;
+                                    engine.sync_phone_messages(threads, true).await;
+                                } => {}
+                            }
                         });
                     }
                 } else {
@@ -450,7 +601,11 @@ impl CoreEngine {
                     .unwrap_or_default();
                 let epoch = self.store.current_epoch();
                 let engine = Arc::clone(self);
-                tokio::spawn(async move {
+                let mut account_rx = self.lifecycle.account_rx();
+                self.lifecycle.spawn_account(async move {
+                    tokio::select! {
+                        _ = wait_cancelled(&mut account_rx) => {}
+                        _ = async move {
                     if !engine.store.matches_account_epoch(&uin, epoch) {
                         return;
                     }
@@ -500,6 +655,8 @@ impl CoreEngine {
                             engine.emit(CoreEvent::StatusUpdate(err_note));
                         }
                     }
+                        } => {}
+                    }
                 });
             }
             MobileSyncControlEvent::SyncV2Batch {
@@ -516,7 +673,11 @@ impl CoreEngine {
                     .unwrap_or_default();
                 let epoch = self.store.current_epoch();
                 let engine = Arc::clone(self);
-                tokio::spawn(async move {
+                let mut account_rx = self.lifecycle.account_rx();
+                self.lifecycle.spawn_account(async move {
+                    tokio::select! {
+                        _ = wait_cancelled(&mut account_rx) => {}
+                        _ = async move {
                     if !engine.store.matches_account_epoch(&uin, epoch) {
                         return;
                     }
@@ -573,6 +734,8 @@ impl CoreEngine {
                                 engine.emit(CoreEvent::StatusUpdate(err));
                             }
                         }
+                    }
+                        } => {}
                     }
                 });
             }

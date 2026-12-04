@@ -9,6 +9,7 @@ mod tray;
 mod tray_host;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use alolite_core::core::desktop_tray::{parse_profile_arg, parse_start_hidden_flag};
 use alolite_core::session::Session;
@@ -16,7 +17,7 @@ use alolite_core::{data_dir, logger, CoreEngine};
 use commands::AppCoreState;
 use deep_link::PendingDeepLinkState;
 use events::TauriEventSink;
-use tauri::{Manager, WindowEvent};
+use tauri::{Manager, RunEvent, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 use tray::TrayController;
@@ -81,7 +82,7 @@ async fn main() -> anyhow::Result<()> {
         }));
     }
 
-    builder
+    let app = builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -258,8 +259,34 @@ async fn main() -> anyhow::Result<()> {
             commands::take_pending_deep_link,
             commands::set_active_thread,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .map_err(|e| anyhow::anyhow!("Không thể khởi chạy AloLite Tauri: {e}"))?;
+
+    let rt_handle = tokio::runtime::Handle::current();
+    app.run(move |app_handle, event| {
+        if let RunEvent::Exit = event {
+            // Shutdown runs on `RunEvent::Exit` (after the window has closed) so
+            // `WindowEvent::CloseRequested` never blocks the UI thread (INV-3).
+            if let Some(state) = app_handle.try_state::<AppCoreState>() {
+                let engine = Arc::clone(&state.engine);
+                let (done_tx, done_rx) = std::sync::mpsc::channel();
+                rt_handle.spawn(async move {
+                    engine.shutdown(Duration::from_millis(600)).await;
+                    #[allow(
+                        clippy::let_underscore_must_use,
+                        reason = "receiver may have timed out before shutdown finished"
+                    )]
+                    let _ = done_tx.send(());
+                });
+                #[allow(
+                    clippy::let_underscore_must_use,
+                    reason = "bounded wait for CoreEngine::shutdown during RunEvent::Exit"
+                )]
+                let _ = done_rx.recv_timeout(Duration::from_millis(800));
+            }
+            logger::flush_log_file();
+        }
+    });
 
     Ok(())
 }

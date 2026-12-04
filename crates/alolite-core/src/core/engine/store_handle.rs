@@ -203,6 +203,25 @@ impl StoreHandle {
         }
     }
 
+    /// Drains readers, checkpoints WAL, and closes all cached SQLite pools during graceful shutdown.
+    pub(super) async fn shutdown(&self) {
+        let handle = self.clone();
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort SQLite pool drain and WAL checkpoint on shutdown"
+        )]
+        let _ = tokio::task::spawn_blocking(move || {
+            let _write_guard = handle
+                .write_lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for pool in handle.detach_all_pools() {
+                pool.invalidate();
+            }
+        })
+        .await;
+    }
+
     pub async fn migrate_all_history_dbs(&self) -> anyhow::Result<usize> {
         let key_store = self.key_store.clone();
         if self.is_in_memory() {

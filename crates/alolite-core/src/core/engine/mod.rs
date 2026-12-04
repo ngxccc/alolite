@@ -28,6 +28,7 @@ mod auth;
 mod background;
 pub mod call;
 mod dispatch;
+mod lifecycle;
 mod maintenance;
 mod media;
 mod messaging;
@@ -245,6 +246,7 @@ pub struct CoreEngine {
     // preserving `ZeroizeOnDrop` secret hygiene.
     pub(super) session: Arc<StdMutex<Session>>,
     pub(super) startup_session_loaded: tokio::sync::OnceCell<()>,
+    pub(super) cursor_gate: Arc<Mutex<()>>,
     pub(super) poll_state: Arc<Mutex<PollState>>,
     pub(super) known_threads: Arc<StdMutex<Vec<(String, String, bool)>>>,
     pub(super) store: StoreHandle,
@@ -269,6 +271,7 @@ pub struct CoreEngine {
     pub(super) alias_sync_lock: Mutex<()>,
     pub(super) settings: SettingsOwner,
     pub(super) media_pipeline: Arc<crate::services::media_pipeline::MediaDownloadPipeline>,
+    lifecycle: lifecycle::EngineLifecycle,
 }
 
 pub struct CoreEngineBuilder {
@@ -380,6 +383,7 @@ impl CoreEngineBuilder {
             paths,
             session: session_arc,
             startup_session_loaded: tokio::sync::OnceCell::new(),
+            cursor_gate: Arc::new(Mutex::new(())),
             poll_state: Arc::new(Mutex::new(PollState::default())),
             known_threads: Arc::new(StdMutex::new(Vec::new())),
             store,
@@ -399,6 +403,7 @@ impl CoreEngineBuilder {
             alias_sync_lock: Mutex::new(()),
             settings: SettingsOwner::new(settings, settings_path, self.persist_settings),
             media_pipeline,
+            lifecycle: lifecycle::EngineLifecycle::new(),
         })
     }
 }
@@ -440,6 +445,53 @@ impl CoreEngine {
 
     pub async fn flush_settings(&self) {
         self.settings.flush().await;
+    }
+
+    /// Cancels tracked background/account tasks, stops any active call, flushes pending settings,
+    /// and checkpoints/drains SQLite pools within a bounded `timeout`.
+    pub async fn shutdown(&self, timeout: Duration) {
+        let deadline = tokio::time::Instant::now() + timeout;
+        self.lifecycle.signal_shutdown();
+        if let Ok(mut guard) = self.current_qr_task.try_lock() {
+            if let Some(task) = guard.take() {
+                task.abort();
+            }
+        }
+        let lifecycle_budget = if timeout >= Duration::from_millis(100) {
+            timeout / 2
+        } else {
+            timeout
+        };
+        self.lifecycle.shutdown(lifecycle_budget).await;
+
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if !remaining.is_zero() {
+            let call_budget = remaining.min(Duration::from_millis(150));
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort call teardown during bounded shutdown"
+            )]
+            let _ = tokio::time::timeout(call_budget, self.call_manager.end_call()).await;
+        }
+
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if !remaining.is_zero() {
+            let settings_budget = remaining.min(Duration::from_millis(150));
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort settings flush during bounded shutdown"
+            )]
+            let _ = tokio::time::timeout(settings_budget, self.flush_settings()).await;
+        }
+
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if !remaining.is_zero() {
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort SQLite pool shutdown within remaining budget"
+            )]
+            let _ = tokio::time::timeout(remaining, self.store.shutdown()).await;
+        }
     }
 
     pub fn autoreply_rules(&self) -> Vec<AutoReplyRule> {

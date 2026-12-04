@@ -163,6 +163,43 @@ impl PollState {
             }
         }
     }
+
+    /// Merges `incoming` cursors monotonically so concurrent `refresh_threads` and `poll_once`
+    /// never regress `last_action_id`, `last_action_id_other`, or per-queue cursors (`INV-6`).
+    pub fn merge_monotonic(&mut self, incoming: &PollState) {
+        self.last_action_id = max_action_id(&self.last_action_id, &incoming.last_action_id);
+        self.last_action_id_other =
+            max_action_id(&self.last_action_id_other, &incoming.last_action_id_other);
+        for (qid, inc_q) in &incoming.queues {
+            match self.queues.get_mut(qid) {
+                Some(cur_q) => {
+                    cur_q.last_id = max_action_id(&cur_q.last_id, &inc_q.last_id);
+                    if !inc_q.ids.is_empty() {
+                        let max_lid = cur_q.last_id.parse::<u128>().unwrap_or(u128::MAX);
+                        let mut merged: Vec<String> = cur_q
+                            .ids
+                            .iter()
+                            .chain(inc_q.ids.iter())
+                            .filter(|s| !s.is_empty())
+                            .filter(|s| s.parse::<u128>().map(|n| n <= max_lid).unwrap_or(true))
+                            .cloned()
+                            .collect();
+                        if !merged.is_empty() {
+                            merged
+                                .sort_by_key(|s| std::cmp::Reverse(s.parse::<u128>().unwrap_or(0)));
+                            merged.dedup();
+                            merged.truncate(10);
+                            merged.reverse();
+                            cur_q.ids = merged;
+                        }
+                    }
+                }
+                None => {
+                    self.queues.insert(qid.clone(), inc_q.clone());
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -251,5 +288,93 @@ mod tests {
         assert_eq!(ps.last_action_id, "14762162497970");
         assert_eq!(ps.queues.get("1").unwrap().last_id, "14762162497970");
         assert_eq!(ps.queues.get("16").unwrap().last_id, "8506866295171");
+    }
+
+    #[test]
+    fn merge_monotonic_never_regresses_cursors_and_merges_new_queues() {
+        let mut current = PollState {
+            last_action_id: "200".into(),
+            last_action_id_other: "150".into(),
+            queues: BTreeMap::from([
+                (
+                    "1".into(),
+                    QueueCursor {
+                        last_id: "200".into(),
+                        ids: vec!["198".into(), "199".into(), "200".into()],
+                    },
+                ),
+                (
+                    "16".into(),
+                    QueueCursor {
+                        last_id: "5000".into(),
+                        ids: vec!["4999".into(), "5000".into()],
+                    },
+                ),
+            ]),
+        };
+
+        let stale = PollState {
+            last_action_id: "100".into(),
+            last_action_id_other: "120".into(),
+            queues: BTreeMap::from([
+                (
+                    "1".into(),
+                    QueueCursor {
+                        last_id: "100".into(),
+                        ids: vec!["99".into(), "100".into()],
+                    },
+                ),
+                (
+                    "7".into(),
+                    QueueCursor {
+                        last_id: "180".into(),
+                        ids: vec!["180".into()],
+                    },
+                ),
+            ]),
+        };
+
+        current.merge_monotonic(&stale);
+        assert_eq!(current.last_action_id, "200"); // (INV-6)
+        assert_eq!(current.last_action_id_other, "150"); // (INV-6)
+        assert_eq!(current.queues.get("1").unwrap().last_id, "200"); // (INV-6)
+        assert_eq!(current.queues.get("16").unwrap().last_id, "5000"); // (INV-6)
+        assert_eq!(current.queues.get("7").unwrap().last_id, "180"); // (INV-6)
+        assert_eq!(
+            current
+                .queues
+                .get("1")
+                .unwrap()
+                .ids
+                .last()
+                .map(String::as_str),
+            Some("200")
+        );
+
+        let newer = PollState {
+            last_action_id: "250".into(),
+            last_action_id_other: "140".into(),
+            queues: BTreeMap::from([(
+                "16".into(),
+                QueueCursor {
+                    last_id: "5010".into(),
+                    ids: vec!["5009".into(), "5010".into()],
+                },
+            )]),
+        };
+        current.merge_monotonic(&newer);
+        assert_eq!(current.last_action_id, "250"); // (INV-6)
+        assert_eq!(current.last_action_id_other, "150"); // (INV-6)
+        assert_eq!(current.queues.get("16").unwrap().last_id, "5010"); // (INV-6)
+        assert_eq!(
+            current
+                .queues
+                .get("16")
+                .unwrap()
+                .ids
+                .last()
+                .map(String::as_str),
+            Some("5010")
+        );
     }
 }
