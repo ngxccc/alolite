@@ -1,0 +1,179 @@
+name: Assign
+
+on:
+  issue_comment:
+    types: [created]
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+concurrency:
+  group: issue-assign-${{ github.event.issue.number || 'stale-sweep' }}
+  cancel-in-progress: false
+
+jobs:
+  assign:
+    name: Self Assign
+    if: |
+      github.event_name == 'issue_comment' &&
+      !github.event.issue.pull_request &&
+      github.event.issue.state == 'open' &&
+      github.event.comment.user.type != 'Bot' &&
+      (startsWith(github.event.comment.body, '/assign') || startsWith(github.event.comment.body, '/unassign'))
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Handle /assign or /unassign
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const issue = context.payload.issue;
+            const comment = context.payload.comment;
+            const actor = comment.user.login;
+            const match = /^\/(assign|unassign)(?:\s+@?([a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}))?(?:\s|$)/i.exec(
+              comment.body.trim(),
+            );
+            if (!match) return;
+
+            const command = match[1].toLowerCase();
+            const requestedTarget = match[2];
+            const privileged = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+            const isPrivileged = privileged.has(comment.author_association);
+            const target = requestedTarget || actor;
+
+            const react = async (content) => {
+              await github.rest.reactions.createForIssueComment({
+                owner,
+                repo,
+                comment_id: comment.id,
+                content,
+              });
+            };
+
+            if (requestedTarget && requestedTarget.toLowerCase() !== actor.toLowerCase() && !isPrivileged) {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: issue.number,
+                body: `@${actor} Only maintainers can assign or unassign other users. Use \`/assign\` without a username to claim this issue for yourself.`,
+              });
+              return;
+            }
+
+            const assignees = (issue.assignees || []).map((a) => a.login);
+
+            if (command === "unassign") {
+              const existing = assignees.find((a) => a.toLowerCase() === target.toLowerCase());
+              if (!existing) return;
+              await github.rest.issues.removeAssignees({
+                owner,
+                repo,
+                issue_number: issue.number,
+                assignees: [existing],
+              });
+              await react("+1");
+              return;
+            }
+
+            if (assignees.some((a) => a.toLowerCase() === target.toLowerCase())) {
+              await react("eyes");
+              return;
+            }
+
+            if (assignees.length > 0 && !isPrivileged) {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: issue.number,
+                body: `@${actor} This issue is already assigned to ${assignees.map((a) => `@${a}`).join(", ")}.`,
+              });
+              return;
+            }
+
+            if (!isPrivileged) {
+              const { data: openAssigned } = await github.rest.issues.listForRepo({
+                owner,
+                repo,
+                state: "open",
+                assignee: target,
+                per_page: 5,
+              });
+              const activeIssues = openAssigned.filter((item) => !item.pull_request);
+              if (activeIssues.length >= 2) {
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: issue.number,
+                  body: `@${actor} You already have ${activeIssues.length} open issues assigned. Please finish or \`/unassign\` one before claiming another.`,
+                });
+                return;
+              }
+            }
+
+            await github.rest.issues.addAssignees({
+              owner,
+              repo,
+              issue_number: issue.number,
+              assignees: [target],
+            });
+            await react("+1");
+
+  stale-unassign:
+    name: Stale Unassign
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Unassign stale contributor claims
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const STALE_DAYS = 14;
+            const cutoffMs = Date.now() - STALE_DAYS * 86400 * 1000;
+
+            const issues = await github.paginate(github.rest.issues.listForRepo, {
+              owner,
+              repo,
+              state: "open",
+              per_page: 100,
+            });
+
+            for (const issue of issues) {
+              if (issue.pull_request) continue;
+              const staleTargets = (issue.assignees || [])
+                .map((a) => a.login)
+                .filter((login) => login.toLowerCase() !== owner.toLowerCase());
+
+              if (staleTargets.length === 0) continue;
+              if (Date.parse(issue.updated_at) > cutoffMs) continue;
+
+              const timeline = await github.paginate(github.rest.issues.listEventsForTimeline, {
+                owner,
+                repo,
+                issue_number: issue.number,
+                per_page: 100,
+              });
+              const hasOpenLinkedPr = timeline.some(
+                (ev) =>
+                  ev.event === "cross-referenced" &&
+                  ev.source?.issue?.pull_request &&
+                  ev.source.issue.state === "open",
+              );
+              if (hasOpenLinkedPr) continue;
+
+              await github.rest.issues.removeAssignees({
+                owner,
+                repo,
+                issue_number: issue.number,
+                assignees: staleTargets,
+              });
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: issue.number,
+                body: `Unassigned ${staleTargets.map((u) => `@${u}`).join(", ")} after ${STALE_DAYS} days of inactivity with no linked open PR. Comment \`/assign\` again if you'd like to resume.`,
+              });
+            }

@@ -1,0 +1,117 @@
+name: Triage Commands
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+
+concurrency:
+  group: issue-triage-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  triage:
+    name: Triage Slash Commands
+    if: |
+      !github.event.issue.pull_request &&
+      github.event.comment.user.type != 'Bot' &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+      startsWith(github.event.comment.body, '/')
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Execute maintainer slash command
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const issue = context.payload.issue;
+            const comment = context.payload.comment;
+            const body = comment.body.trim();
+
+            const match = /^\/(needs-split|priority|wontfix|duplicate)(?:\s+([^\r\n]+))?/i.exec(body);
+            if (!match) return;
+
+            const command = match[1].toLowerCase();
+            const arg = (match[2] || "").trim();
+            const currentLabels = (issue.labels || []).map((l) => l.name);
+
+            const react = async (content) => {
+              await github.rest.reactions.createForIssueComment({
+                owner,
+                repo,
+                comment_id: comment.id,
+                content,
+              });
+            };
+
+            const removeLabelIfPresent = async (name) => {
+              if (!currentLabels.includes(name)) return;
+              try {
+                await github.rest.issues.removeLabel({ owner, repo, issue_number: issue.number, name });
+              } catch (err) {
+                if (err.status !== 404) throw err;
+              }
+            };
+
+            if (command === "needs-split") {
+              await github.rest.issues.addLabels({ owner, repo, issue_number: issue.number, labels: ["status:needs-split"] });
+              await react("+1");
+              return;
+            }
+
+            if (command === "priority") {
+              const level = arg.toLowerCase();
+              if (!["p0", "p1", "p2"].includes(level)) {
+                await react("confused");
+                return;
+              }
+              const target = `priority:${level}`;
+              for (const label of currentLabels) {
+                if (label.startsWith("priority:") && label !== target) {
+                  await removeLabelIfPresent(label);
+                }
+              }
+              if (!currentLabels.includes(target)) {
+                await github.rest.issues.addLabels({ owner, repo, issue_number: issue.number, labels: [target] });
+              }
+              await react("+1");
+              return;
+            }
+
+            if (command === "wontfix") {
+              await github.rest.issues.addLabels({ owner, repo, issue_number: issue.number, labels: ["wontfix"] });
+              await github.rest.issues.update({
+                owner,
+                repo,
+                issue_number: issue.number,
+                state: "closed",
+                state_reason: "not_planned",
+              });
+              await react("+1");
+              return;
+            }
+
+            if (command === "duplicate") {
+              const numMatch = /^#?(\d+)$/.exec(arg);
+              if (!numMatch) {
+                await react("confused");
+                return;
+              }
+              const targetIssue = numMatch[1];
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: issue.number,
+                body: `Duplicate of #${targetIssue}.`,
+              });
+              await github.rest.issues.update({
+                owner,
+                repo,
+                issue_number: issue.number,
+                state: "closed",
+                state_reason: "not_planned",
+              });
+              await react("+1");
+            }
