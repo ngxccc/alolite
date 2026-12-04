@@ -103,6 +103,7 @@ export function InfoDrawer() {
 
   const isCloud = thread.name.includes("Cloud của tôi");
   const friendStatus = friendStatusMap[thread.id] ?? "Unknown";
+  const canEditAlias = !thread.is_group && !isCloud && friendStatus !== "Stranger";
   const online = userOnlineMap[thread.id];
   const muted = settings ? isThreadMuted(thread, settings) : false;
   const pinned = isThreadPinned(thread, settings);
@@ -246,18 +247,22 @@ export function InfoDrawer() {
           size={56}
           mediaCache={mediaCache}
         />
-        <div className="mt-1 flex items-center gap-1">
-          <span className="max-w-52 truncate text-sm font-semibold text-foreground">
+        <div
+          className={`relative mt-1 inline-flex max-w-full items-center justify-center${
+            canEditAlias ? " px-7" : ""
+          }`}
+        >
+          <span className="max-w-48 truncate text-sm font-semibold text-foreground">
             {thread.name || thread.id}
           </span>
-          {!thread.is_group && !isCloud && friendStatus !== "Stranger" && (
+          {canEditAlias && (
             <Button
               type="button"
               variant="ghost"
               size="icon-sm"
               aria-label="Đặt biệt danh"
               onClick={() => setAliasDialogOpen(true)}
-              className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
+              className="absolute right-0 h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
             >
               <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
