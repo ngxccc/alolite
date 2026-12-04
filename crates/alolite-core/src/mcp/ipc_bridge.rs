@@ -615,10 +615,14 @@ impl LocalIpcClient {
         R: tokio::io::AsyncRead + Unpin,
         W: tokio::io::AsyncWrite + Unpin,
     {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
         let Self {
             mut reader,
             mut writer,
         } = self;
+        let pending_responses = Arc::new(AtomicUsize::new(0));
+        let stdin_done = Arc::new(AtomicBool::new(false));
+        let drain_notify = Arc::new(tokio::sync::Notify::new());
 
         let in_to_ipc = async {
             let mut in_reader = BufReader::new(stdin);
@@ -628,10 +632,15 @@ impl LocalIpcClient {
                 let n = read_bounded_line(&mut in_reader, &mut in_line, MAX_IPC_LINE_BYTES).await?;
                 if n == 0 {
                     writer.shutdown().await?;
+                    stdin_done.store(true, Ordering::Release);
+                    drain_notify.notify_waiters();
                     return Ok::<(), anyhow::Error>(());
                 }
                 if in_line.trim().is_empty() {
                     continue;
+                }
+                if expects_jsonrpc_response(&in_line) {
+                    pending_responses.fetch_add(1, Ordering::AcqRel);
                 }
                 writer.write_all(in_line.as_bytes()).await?;
                 writer.flush().await?;
@@ -641,14 +650,42 @@ impl LocalIpcClient {
         let ipc_to_out = async {
             let mut out_line = String::new();
             loop {
+                if cfg!(windows)
+                    && stdin_done.load(Ordering::Acquire)
+                    && pending_responses.load(Ordering::Acquire) == 0
+                {
+                    stdout.flush().await?;
+                    return Ok::<(), anyhow::Error>(());
+                }
                 out_line.clear();
-                let m = read_bounded_line(&mut reader, &mut out_line, MAX_IPC_LINE_BYTES).await?;
+                let m = if cfg!(windows) {
+                    tokio::select! {
+                        res = read_bounded_line(&mut reader, &mut out_line, MAX_IPC_LINE_BYTES) => res?,
+                        () = drain_notify.notified() => {
+                            if stdin_done.load(Ordering::Acquire)
+                                && pending_responses.load(Ordering::Acquire) == 0
+                            {
+                                stdout.flush().await?;
+                                return Ok::<(), anyhow::Error>(());
+                            }
+                            continue;
+                        }
+                    }
+                } else {
+                    read_bounded_line(&mut reader, &mut out_line, MAX_IPC_LINE_BYTES).await?
+                };
                 if m == 0 {
                     stdout.flush().await?;
                     return Ok::<(), anyhow::Error>(());
                 }
                 stdout.write_all(out_line.as_bytes()).await?;
                 stdout.flush().await?;
+                drop(
+                    pending_responses.fetch_update(Ordering::AcqRel, Ordering::Acquire, |c| {
+                        Some(c.saturating_sub(1))
+                    }),
+                );
+                drain_notify.notify_waiters();
             }
         };
 
@@ -658,11 +695,15 @@ impl LocalIpcClient {
 
     /// Forwards newline-delimited JSON-RPC traffic concurrently between process stdio and IPC.
     pub async fn forward_stdio(self) -> Result<()> {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
         let Self {
             mut reader,
             mut writer,
         } = self;
         let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(32);
+        let pending_responses = Arc::new(AtomicUsize::new(0));
+        let stdin_done = Arc::new(AtomicBool::new(false));
+        let drain_notify = Arc::new(tokio::sync::Notify::new());
 
         let stdin_reader = tokio::task::spawn_blocking(move || -> Result<()> {
             let mut stdin = std::io::stdin().lock();
@@ -690,18 +731,43 @@ impl LocalIpcClient {
 
         let in_to_ipc = async {
             while let Some(line) = rx.recv().await {
+                if expects_jsonrpc_response(&line) {
+                    pending_responses.fetch_add(1, Ordering::AcqRel);
+                }
                 writer.write_all(line.as_bytes()).await?;
                 writer.flush().await?;
             }
             writer.shutdown().await?;
+            stdin_done.store(true, Ordering::Release);
+            drain_notify.notify_waiters();
             Ok::<(), anyhow::Error>(())
         };
 
         let ipc_to_out = async {
             let mut out_line = String::new();
             loop {
+                if cfg!(windows)
+                    && stdin_done.load(Ordering::Acquire)
+                    && pending_responses.load(Ordering::Acquire) == 0
+                {
+                    break;
+                }
                 out_line.clear();
-                let m = read_bounded_line(&mut reader, &mut out_line, MAX_IPC_LINE_BYTES).await?;
+                let m = if cfg!(windows) {
+                    tokio::select! {
+                        res = read_bounded_line(&mut reader, &mut out_line, MAX_IPC_LINE_BYTES) => res?,
+                        () = drain_notify.notified() => {
+                            if stdin_done.load(Ordering::Acquire)
+                                && pending_responses.load(Ordering::Acquire) == 0
+                            {
+                                break;
+                            }
+                            continue;
+                        }
+                    }
+                } else {
+                    read_bounded_line(&mut reader, &mut out_line, MAX_IPC_LINE_BYTES).await?
+                };
                 if m == 0 {
                     break;
                 }
@@ -712,6 +778,12 @@ impl LocalIpcClient {
                     stdout.flush()
                 })
                 .await??;
+                drop(
+                    pending_responses.fetch_update(Ordering::AcqRel, Ordering::Acquire, |c| {
+                        Some(c.saturating_sub(1))
+                    }),
+                );
+                drain_notify.notify_waiters();
             }
             Ok::<(), anyhow::Error>(())
         };
@@ -719,6 +791,13 @@ impl LocalIpcClient {
         let (_, (), ()) = tokio::try_join!(async { stdin_reader.await? }, in_to_ipc, ipc_to_out)?;
         Ok(())
     }
+}
+
+fn expects_jsonrpc_response(line: &str) -> bool {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(line.trim()) else {
+        return true;
+    };
+    !(val.get("method").is_some() && val.get("id").is_none_or(serde_json::Value::is_null))
 }
 
 async fn read_bounded_line<R>(reader: &mut R, buf: &mut String, max_bytes: usize) -> Result<usize>
