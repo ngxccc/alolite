@@ -350,7 +350,16 @@ impl CoreEngine {
             self.apply_cached_aliases_to_threads(&mut outcome.threads, &send2me_id);
             self.dispatch_autoreplies(s_snap, &outcome.threads).await;
             if self.store.matches_account_epoch(&uin, expected_epoch) {
+                let ws_threads: Vec<Thread> = outcome
+                    .threads
+                    .iter()
+                    .filter(|t| !t.messages.is_empty())
+                    .cloned()
+                    .collect();
                 self.emit(CoreEvent::ThreadsUpdated(outcome.threads));
+                if !ws_threads.is_empty() {
+                    self.emit(CoreEvent::WsMessagesReceived(ws_threads));
+                }
             }
         }
     }

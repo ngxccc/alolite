@@ -3,6 +3,7 @@ import { immer } from "zustand/middleware/immer";
 import { getIpcClient } from "@/shared/api/ipc";
 import type { DevDiagnosticsSnapshot, UpdateCheckResult } from "@/shared/types/ipc.generated";
 import type { ImageViewerState, NavSection, SettingsTab } from "./types";
+import { useChatStore } from "./use-chat-store";
 
 let toastSeq = 1;
 
@@ -113,10 +114,13 @@ export const useUIStore = create<UIState>()(
     statusMessage: "Trực tuyến · Sẵn sàng",
     toast: null,
 
-    setActiveSection: (section) =>
+    setActiveSection: (section) => {
       set((state) => {
         state.activeSection = section;
-      }),
+      });
+      const activeThread = section === "chat" ? useChatStore.getState().selectedThreadId : null;
+      void getIpcClient().setActiveThread(activeThread);
+    },
 
     setDevMode: (devMode) =>
       set((state) => {

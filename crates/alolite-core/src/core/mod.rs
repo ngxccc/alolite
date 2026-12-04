@@ -1,4 +1,5 @@
 pub mod autoreply;
+pub mod desktop_notifications;
 pub mod desktop_tray;
 pub mod engine;
 pub mod events;

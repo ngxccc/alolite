@@ -4,6 +4,7 @@ mod commands;
 mod deep_link;
 mod events;
 mod launcher_badge;
+mod notifications;
 mod tray;
 mod tray_host;
 
@@ -75,6 +76,7 @@ async fn main() -> anyhow::Result<()> {
     builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(
             tauri_plugin_window_state::Builder::new()
@@ -98,18 +100,23 @@ async fn main() -> anyhow::Result<()> {
             let should_stay_hidden =
                 start_hidden && tray.as_ref().is_some_and(|t| t.is_tray_available());
 
+            let notifications = notifications::NotificationController::new(app.handle());
             let sink = Arc::new(TauriEventSink {
                 app: app.handle().clone(),
                 tray: tray.clone(),
+                notifications: Arc::clone(&notifications),
             });
             let engine = CoreEngine::builder(session).sink(sink).build();
+            let initial_settings = engine.settings();
             if let Some(ctrl) = &tray {
-                ctrl.apply_initial_settings(&engine.settings());
+                ctrl.apply_initial_settings(&initial_settings);
             }
+            notifications.apply_initial_settings(&initial_settings);
             engine.start_background_loops(api_port);
             app.manage(AppCoreState {
                 engine,
                 tray: tray.clone(),
+                notifications,
             });
 
             #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
@@ -237,6 +244,7 @@ async fn main() -> anyhow::Result<()> {
             commands::open_path_in_os,
             commands::spawn_multi_profile,
             commands::take_pending_deep_link,
+            commands::set_active_thread,
         ])
         .run(tauri::generate_context!())
         .map_err(|e| anyhow::anyhow!("Không thể khởi chạy AloLite Tauri: {e}"))?;

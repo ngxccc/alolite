@@ -12,7 +12,7 @@ use alolite_core::core::desktop_tray::{BadgeIconCompositor, UnreadBadgeTracker};
 use alolite_core::protocol::messaging::Thread;
 use alolite_core::{logger, AppSettings, CoreEvent};
 use tauri::image::Image;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Wry};
 use tokio::sync::watch;
@@ -23,12 +23,14 @@ use crate::tray_host::TrayHostMonitor;
 
 const TRAY_ID: &str = "alolite-tray";
 const MENU_TOGGLE_ID: &str = "tray-toggle-visibility";
+const MENU_NOTIFICATIONS_ID: &str = "tray-toggle-notifications";
 const MENU_QUIT_ID: &str = "tray-quit";
 const TRAY_ICON_SIZE: u32 = 64;
 const APP_ICON_PNG: &[u8] = include_bytes!("../../../assets/app_icon.png");
 
 const LABEL_SHOW: &str = "Mở AloLite";
 const LABEL_HIDE: &str = "Ẩn AloLite";
+const LABEL_NOTIFICATIONS: &str = "Thông báo tin nhắn";
 const LABEL_QUIT: &str = "Thoát AloLite";
 
 pub struct TrayController {
@@ -39,6 +41,7 @@ pub struct TrayController {
     tracker: Mutex<UnreadBadgeTracker>,
     count_tx: watch::Sender<u32>,
     toggle_item: MenuItem<Wry>,
+    notifications_item: CheckMenuItem<Wry>,
     tray: TrayIcon<Wry>,
 }
 
@@ -60,9 +63,20 @@ impl TrayController {
         };
         let toggle_item =
             MenuItem::with_id(app, MENU_TOGGLE_ID, initial_label, true, None::<&str>)?;
+        let notifications_item = CheckMenuItem::with_id(
+            app,
+            MENU_NOTIFICATIONS_ID,
+            LABEL_NOTIFICATIONS,
+            true,
+            true,
+            None::<&str>,
+        )?;
         let separator = PredefinedMenuItem::separator(app)?;
         let quit_item = MenuItem::with_id(app, MENU_QUIT_ID, LABEL_QUIT, true, None::<&str>)?;
-        let menu = Menu::with_items(app, &[&toggle_item, &separator, &quit_item])?;
+        let menu = Menu::with_items(
+            app,
+            &[&toggle_item, &notifications_item, &separator, &quit_item],
+        )?;
 
         let toggle_for_menu = toggle_item.clone();
         let toggle_for_click = toggle_item.clone();
@@ -73,6 +87,7 @@ impl TrayController {
             .show_menu_on_left_click(false)
             .on_menu_event(move |app_handle, event| match event.id().as_ref() {
                 MENU_TOGGLE_ID => toggle_window_visibility(app_handle, &toggle_for_menu),
+                MENU_NOTIFICATIONS_ID => toggle_notifications(app_handle),
                 MENU_QUIT_ID => quit_application(app_handle),
                 _ => {}
             })
@@ -103,6 +118,7 @@ impl TrayController {
             tracker: Mutex::new(UnreadBadgeTracker::new()),
             count_tx,
             toggle_item,
+            notifications_item,
             tray,
         });
 
@@ -176,12 +192,21 @@ impl TrayController {
     }
 
     pub fn apply_initial_settings(&self, settings: &AppSettings) {
+        self.sync_notifications_checked(settings.enable_notifications);
         let mut guard = self
             .tracker
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let count = guard.apply_settings(settings);
         self.publish_unread_count(count);
+    }
+
+    fn sync_notifications_checked(&self, enabled: bool) {
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort tray notifications check state sync"
+        )]
+        let _ = self.notifications_item.set_checked(enabled);
     }
 
     pub fn show_main_window(&self) {
@@ -234,6 +259,7 @@ impl TrayController {
     }
 
     pub fn seed_from_snapshot(&self, threads: &[Thread], settings: &AppSettings) {
+        self.sync_notifications_checked(settings.enable_notifications);
         let mut guard = self
             .tracker
             .lock()
@@ -243,6 +269,9 @@ impl TrayController {
     }
 
     pub fn handle_core_event(&self, event: &CoreEvent) {
+        if let CoreEvent::SettingsUpdated(settings) = event {
+            self.sync_notifications_checked(settings.enable_notifications);
+        }
         let mut guard = self
             .tracker
             .lock()
@@ -352,4 +381,11 @@ fn quit_application(app: &AppHandle) {
         .await;
         handle.exit(0);
     });
+}
+
+fn toggle_notifications(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppCoreState>() {
+        let next = !state.engine.settings().enable_notifications;
+        let _saved = state.engine.set_notifications_enabled(next);
+    }
 }

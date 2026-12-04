@@ -130,6 +130,7 @@ export const useChatStore = create<ChatStoreState>()(
           }
         }
       });
+      void getIpcClient().setActiveThread(threadId);
       if (threadId && notifyRead) {
         void getIpcClient().markThreadReadLocal(threadId);
       }
@@ -280,9 +281,11 @@ export const useChatStore = create<ChatStoreState>()(
         }
       }),
 
-    removeThreadLocal: (threadId, aliases = []) =>
+    removeThreadLocal: (threadId, aliases = []) => {
+      const targets = new Set([threadId, ...aliases]);
+      const prevSelected = useChatStore.getState().selectedThreadId;
+      const clearedSelected = prevSelected !== null && targets.has(prevSelected);
       set((state) => {
-        const targets = new Set([threadId, ...aliases]);
         state.threads = state.threads.filter((t) => !targets.has(t.id));
         if (state.selectedThreadId && targets.has(state.selectedThreadId)) {
           state.selectedThreadId = null;
@@ -290,7 +293,11 @@ export const useChatStore = create<ChatStoreState>()(
           state.replyingTo = null;
           state.forwardMsg = null;
         }
-      }),
+      });
+      if (clearedSelected) {
+        void getIpcClient().setActiveThread(null);
+      }
+    },
 
     deleteMessageLocal: (threadId, msgId, ts) =>
       set((state) => {

@@ -425,7 +425,9 @@ impl From<CoreEvent> for CoreEventDto {
                 Self::LoginFailed { message, reason }
             }
             CoreEvent::CaptchaRequired(challenge) => Self::CaptchaRequired(challenge),
-            CoreEvent::ThreadsUpdated(threads) => Self::ThreadsUpdated { threads },
+            CoreEvent::ThreadsUpdated(threads) | CoreEvent::WsMessagesReceived(threads) => {
+                Self::ThreadsUpdated { threads }
+            }
             CoreEvent::MessageSent {
                 client_message_id,
                 thread_id,

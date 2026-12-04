@@ -93,6 +93,8 @@ export const ipc = {
     isTauriRuntime()
       ? call<DeepLinkAction | null>("take_pending_deep_link")
       : Promise.resolve(null),
+  setActiveThread: (threadId: string | null): Promise<void> =>
+    isTauriRuntime() ? call<void>("set_active_thread", { threadId }) : Promise.resolve(),
 
   bootstrapState: () => call<CoreBootstrapSnapshot>("bootstrap_state"),
   requestQr: () => dispatch({ type: "RequestQr" }),

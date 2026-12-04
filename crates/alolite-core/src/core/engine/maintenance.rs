@@ -287,6 +287,14 @@ impl CoreEngine {
         self.update_settings_with(|current| *current = settings)
     }
 
+    pub fn set_notifications_enabled(&self, enabled: bool) -> AppSettings {
+        let updated = self.update_settings_with(|current| {
+            current.enable_notifications = enabled;
+        });
+        self.emit(CoreEvent::SettingsUpdated(updated.clone()));
+        updated
+    }
+
     pub async fn export_custom_stickers_template(&self) -> std::result::Result<String, String> {
         let dest = self.paths.custom_stickers_file();
         tokio::task::spawn_blocking(move || {

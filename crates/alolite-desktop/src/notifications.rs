@@ -1,0 +1,295 @@
+//! Native OS notifications bridge (`org.freedesktop.Notifications` on Linux D-Bus,
+//! Windows Toast on Windows) powered by `tauri-plugin-notification`.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::{Arc, Mutex};
+
+use alolite_core::core::desktop_notifications::{
+    DesktopNotification, DesktopNotificationTracker, NotificationActionTarget, WindowFocusState,
+};
+use alolite_core::protocol::messaging::Thread;
+use alolite_core::{logger, AppSettings, CoreEvent};
+use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_notification::NotificationExt;
+
+use crate::deep_link::{self, DeepLinkAction, PendingDeepLinkState};
+
+const MAX_TRACKED_TARGETS: usize = 256;
+
+#[derive(Default)]
+struct ActiveTargets {
+    by_id: HashMap<i32, NotificationActionTarget>,
+    by_thread: HashMap<String, Vec<i32>>,
+}
+
+impl ActiveTargets {
+    fn insert(&mut self, id: i32, target: NotificationActionTarget) {
+        if self.by_id.len() >= MAX_TRACKED_TARGETS {
+            if let Some(&oldest_id) = self.by_id.keys().min() {
+                self.remove_id(oldest_id);
+            }
+        }
+        self.by_thread
+            .entry(target.thread_id.clone())
+            .or_default()
+            .push(id);
+        self.by_id.insert(id, target);
+    }
+
+    fn remove_id(&mut self, id: i32) -> Option<NotificationActionTarget> {
+        let target = self.by_id.remove(&id)?;
+        if let Some(ids) = self.by_thread.get_mut(&target.thread_id) {
+            ids.retain(|&existing| existing != id);
+            if ids.is_empty() {
+                self.by_thread.remove(&target.thread_id);
+            }
+        }
+        Some(target)
+    }
+
+    fn take_thread_ids(&mut self, thread_id: &str) -> Vec<i32> {
+        let Some(ids) = self.by_thread.remove(thread_id) else {
+            return Vec::new();
+        };
+        for &id in &ids {
+            self.by_id.remove(&id);
+        }
+        ids
+    }
+
+    fn clear(&mut self) {
+        self.by_id.clear();
+        self.by_thread.clear();
+    }
+}
+
+pub struct NotificationController {
+    app: AppHandle,
+    // In-memory notification policy state; acquired independently and never held across OS IPC.
+    tracker: Mutex<DesktopNotificationTracker>,
+    // In-memory notification ID -> thread target map; acquired independently of `tracker` and never held across OS IPC.
+    targets: Arc<Mutex<ActiveTargets>>,
+    next_id: AtomicI32,
+}
+
+impl NotificationController {
+    pub fn new(app: &AppHandle) -> Arc<Self> {
+        let targets = Arc::new(Mutex::new(ActiveTargets::default()));
+        let targets_for_action = Arc::clone(&targets);
+        let app_for_action = app.clone();
+
+        if let Err(err) = app.notification().on_action(move |performed| {
+            let target = performed.notification().and_then(|notif| {
+                let from_map = targets_for_action
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove_id(notif.id());
+                from_map.or_else(|| target_from_extra(notif.extra()))
+            });
+
+            deep_link::focus_main_window(&app_for_action);
+
+            if let Some(target) = target {
+                if !target.thread_id.is_empty() {
+                    let action = DeepLinkAction::OpenThread {
+                        thread_id: target.thread_id,
+                        is_group: target.is_group,
+                    };
+                    if let Some(state) = app_for_action.try_state::<PendingDeepLinkState>() {
+                        state.record_or_emit(&app_for_action, action);
+                    } else if let Err(emit_err) = app_for_action.emit("deep-link", action) {
+                        logger::log_error(
+                            "notifications",
+                            &format!("emit deep-link on notification click: {emit_err}"),
+                        );
+                    }
+                }
+            }
+        }) {
+            logger::log_tag(
+                "notifications",
+                logger::LogLevel::Warn,
+                &format!("failed to register notification click handler: {err}"),
+            );
+        }
+
+        Arc::new(Self {
+            app: app.clone(),
+            tracker: Mutex::new(DesktopNotificationTracker::new()),
+            targets,
+            next_id: AtomicI32::new(1),
+        })
+    }
+
+    pub fn apply_initial_settings(&self, settings: &AppSettings) {
+        let mut guard = self
+            .tracker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.apply_settings(settings);
+    }
+
+    pub fn seed_from_snapshot(&self, threads: &[Thread], settings: &AppSettings) {
+        let mut guard = self
+            .tracker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.seed_from_snapshot(threads, settings);
+    }
+
+    pub fn set_active_thread(&self, thread_id: Option<String>) {
+        {
+            let mut tracker = self
+                .tracker
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            tracker.set_active_thread(thread_id.clone());
+        }
+
+        let dismissed_ids = thread_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(|id| {
+                self.targets
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take_thread_ids(id)
+            })
+            .unwrap_or_default();
+
+        if !dismissed_ids.is_empty() {
+            let app = self.app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Err(err) = app.notification().remove_active(dismissed_ids) {
+                    logger::log_tag(
+                        "notifications",
+                        logger::LogLevel::Debug,
+                        &format!("remove_active on thread open: {err}"),
+                    );
+                }
+            });
+        }
+    }
+
+    pub fn handle_core_event(&self, event: &CoreEvent) {
+        if matches!(
+            event,
+            CoreEvent::LoggedOut
+                | CoreEvent::AccountSwitched { .. }
+                | CoreEvent::LocalDataWiped
+                | CoreEvent::SessionExpired(_)
+        ) {
+            self.targets
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clear();
+            let app = self.app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Err(err) = app.notification().remove_all_active() {
+                    logger::log_tag(
+                        "notifications",
+                        logger::LogLevel::Debug,
+                        &format!("remove_all_active on session reset: {err}"),
+                    );
+                }
+            });
+        }
+
+        let focus = self.current_window_focus();
+        let to_send = {
+            let mut guard = self
+                .tracker
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.handle_event(event, focus)
+        };
+
+        for note in to_send {
+            self.dispatch_os_notification(note);
+        }
+    }
+
+    fn current_window_focus(&self) -> WindowFocusState {
+        let Some(win) = self.app.get_webview_window("main") else {
+            return WindowFocusState::default();
+        };
+        WindowFocusState {
+            visible: win.is_visible().unwrap_or(false),
+            minimized: win.is_minimized().unwrap_or(false),
+            focused: win.is_focused().unwrap_or(false),
+        }
+    }
+
+    fn allocate_notification_id(&self) -> i32 {
+        let next = self.next_id.fetch_add(1, Ordering::Relaxed);
+        if next <= 0 {
+            self.next_id.store(2, Ordering::Relaxed);
+            1
+        } else {
+            next
+        }
+    }
+
+    fn dispatch_os_notification(&self, note: DesktopNotification) {
+        let id = self.allocate_notification_id();
+        self.targets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id, note.target.clone());
+
+        let app = self.app.clone();
+        let targets = Arc::clone(&self.targets);
+        tauri::async_runtime::spawn_blocking(move || {
+            let mut builder = app
+                .notification()
+                .builder()
+                .id(id)
+                .title(&note.title)
+                .body(&note.body)
+                .extra("thread_id", &note.target.thread_id)
+                .extra("is_group", note.target.is_group);
+
+            if note.play_sound {
+                #[cfg(target_os = "linux")]
+                {
+                    builder = builder.sound("message-new-instant");
+                }
+                #[cfg(windows)]
+                {
+                    builder = builder.sound("Default");
+                }
+            }
+
+            if let Err(err) = builder.show() {
+                targets
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove_id(id);
+                logger::log_tag(
+                    "notifications",
+                    logger::LogLevel::Warn,
+                    &format!("failed to show OS notification: {err}"),
+                );
+            }
+        });
+    }
+}
+
+fn target_from_extra(
+    extra: &HashMap<String, serde_json::Value>,
+) -> Option<NotificationActionTarget> {
+    let thread_id = extra.get("thread_id")?.as_str()?.trim().to_string();
+    if thread_id.is_empty() {
+        return None;
+    }
+    let is_group = extra
+        .get("is_group")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    Some(NotificationActionTarget {
+        thread_id,
+        is_group,
+    })
+}

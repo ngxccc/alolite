@@ -618,4 +618,24 @@ describe("useSettingsStore & IpcClient port", () => {
     expect(updated.presentation.last_message_id).toBe("");
     expect(updated.presentation.last_message_ts).toBe(0);
   });
+
+  it("syncs active thread to backend on selectThread, setActiveSection, and removeThreadLocal", () => {
+    const calls: (string | null)[] = [];
+    setIpcClient({
+      ...getIpcClient(),
+      setActiveThread: (threadId) => {
+        calls.push(threadId);
+        return Promise.resolve();
+      },
+    });
+    try {
+      useChatStore.getState().selectThread("u_notify_1");
+      useUIStore.getState().setActiveSection("contacts");
+      useUIStore.getState().setActiveSection("chat");
+      useChatStore.getState().removeThreadLocal("u_notify_1");
+      expect(calls).toEqual(["u_notify_1", null, "u_notify_1", null]);
+    } finally {
+      resetIpcClient();
+    }
+  });
 });

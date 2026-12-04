@@ -1,12 +1,30 @@
 import { FolderOpen } from "lucide-react";
 import { openPathInOs, pickDirectory } from "@/shared/commands";
 import { Button } from "@/shared/ui/button";
-import { SectionHeading, SettingCard, SwitchRow } from "../primitives";
+import { RowDivider, SectionHeading, SettingCard, SwitchRow } from "../primitives";
 import type { SettingsTabProps } from "../types";
 
 export function GeneralTab({ settings, updateSettings }: SettingsTabProps) {
   return (
     <>
+      <SectionHeading>Thông báo</SectionHeading>
+      <SettingCard>
+        <SwitchRow
+          label="Hiển thị thông báo hệ thống"
+          desc="Gửi thông báo hệ điều hành khi có tin nhắn mới hoặc cuộc gọi đến."
+          checked={settings.enable_notifications}
+          onChange={(v) => updateSettings({ enable_notifications: v })}
+        />
+        <RowDivider />
+        <SwitchRow
+          label="Phát âm thanh thông báo"
+          desc="Phát âm thanh hệ thống mặc định kèm thông báo tin nhắn hoặc cuộc gọi đến."
+          checked={settings.play_notification_sound}
+          disabled={!settings.enable_notifications}
+          onChange={(v) => updateSettings({ play_notification_sound: v })}
+        />
+      </SettingCard>
+
       <SectionHeading>Khay hệ thống</SectionHeading>
       <SettingCard>
         <SwitchRow

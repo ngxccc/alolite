@@ -133,6 +133,8 @@ pub enum CoreEvent {
     LoginFailed(String),
     CaptchaRequired(CaptchaChallenge),
     ThreadsUpdated(Vec<Thread>),
+    /// Live incoming messages received over WebSocket (desktop notification trigger only).
+    WsMessagesReceived(Vec<Thread>),
     MessageSent {
         client_message_id: String,
         thread_id: String,
@@ -327,4 +329,11 @@ pub enum CoreEvent {
         mic_gain_pct: u8,
         speaker_gain_pct: u8,
     },
+}
+
+impl CoreEvent {
+    /// Returns `false` for desktop-internal events that should not be re-emitted to the webview.
+    pub fn should_forward_to_frontend(&self) -> bool {
+        !matches!(self, Self::WsMessagesReceived(_))
+    }
 }

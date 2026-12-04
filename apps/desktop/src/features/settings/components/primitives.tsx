@@ -9,20 +9,27 @@ export function SwitchRow({
   label,
   desc,
   checked,
+  disabled = false,
   onChange,
 }: {
   label: string;
   desc?: string;
   checked: boolean;
+  disabled?: boolean;
   onChange: (v: boolean) => void;
 }) {
   return (
-    <div className="flex min-h-11 items-center justify-between gap-4 px-4 py-2">
+    <div
+      className={cn(
+        "flex min-h-11 items-center justify-between gap-4 px-4 py-2",
+        disabled && "opacity-50",
+      )}
+    >
       <div className="min-w-0 flex-1">
         <div className="text-sm text-foreground">{label}</div>
         {desc ? <div className="mt-0.5 text-xs text-muted-foreground">{desc}</div> : null}
       </div>
-      <Switch size="lg" checked={checked} onCheckedChange={onChange} />
+      <Switch size="lg" checked={checked} disabled={disabled} onCheckedChange={onChange} />
     </div>
   );
 }

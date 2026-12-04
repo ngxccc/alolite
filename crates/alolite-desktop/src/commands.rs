@@ -9,11 +9,13 @@ use alolite_core::{
 };
 use tauri::State;
 
+use crate::notifications::NotificationController;
 use crate::tray::TrayController;
 
 pub struct AppCoreState {
     pub engine: Arc<CoreEngine>,
     pub tray: Option<Arc<TrayController>>,
+    pub notifications: Arc<NotificationController>,
 }
 
 #[tauri::command]
@@ -60,6 +62,9 @@ pub async fn bootstrap_state(
     if let Some(tray) = &state.tray {
         tray.seed_from_snapshot(&snapshot.threads, &snapshot.settings);
     }
+    state
+        .notifications
+        .seed_from_snapshot(&snapshot.threads, &snapshot.settings);
     Ok(snapshot)
 }
 
@@ -79,6 +84,9 @@ pub async fn save_settings(
     if let Some(tray) = &state.tray {
         tray.handle_core_event(&CoreEvent::SettingsUpdated(saved.clone()));
     }
+    state
+        .notifications
+        .handle_core_event(&CoreEvent::SettingsUpdated(saved.clone()));
     Ok(saved)
 }
 
@@ -159,4 +167,9 @@ pub fn take_pending_deep_link(
     state: State<'_, crate::deep_link::PendingDeepLinkState>,
 ) -> Option<crate::deep_link::DeepLinkAction> {
     state.take_pending()
+}
+
+#[tauri::command]
+pub fn set_active_thread(state: State<'_, AppCoreState>, thread_id: Option<String>) {
+    state.notifications.set_active_thread(thread_id);
 }
