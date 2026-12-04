@@ -80,11 +80,8 @@ impl CoreEngine {
                 )]
                 let _ = std::fs::write(&cache_path, &bytes);
             }
-            if !key.starts_with("ava_")
-                && !key.starts_with("hd_")
-                && (dyn_img.width() > 720 || dyn_img.height() > 720)
-            {
-                dyn_img = dyn_img.thumbnail(720, 720);
+            if !key.starts_with("ava_") && !key.starts_with("hd_") {
+                dyn_img = crate::services::thumbnail::resize_within_bounds(dyn_img, 720, 720);
             }
             let mut rgba = dyn_img.to_rgba8();
             if key.starts_with("ava_") {
