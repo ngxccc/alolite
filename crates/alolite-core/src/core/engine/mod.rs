@@ -261,6 +261,7 @@ pub struct CoreEngine {
     pub(super) contact_aliases: StdMutex<HashMap<String, String>>,
     pub(super) alias_sync_lock: Mutex<()>,
     pub(super) settings: SettingsOwner,
+    pub(super) media_pipeline: Arc<crate::services::media_pipeline::MediaDownloadPipeline>,
 }
 
 pub struct CoreEngineBuilder {
@@ -341,6 +342,10 @@ impl CoreEngineBuilder {
             .map(|l| l.uin.clone())
             .unwrap_or_default();
         let session_arc = Arc::new(Mutex::new(self.session));
+        let media_pipeline = Arc::new(crate::services::media_pipeline::MediaDownloadPipeline::new(
+            paths.media_cas_dir(),
+            crate::services::media_resources::ACTIVE_JOBS,
+        ));
         let store = StoreHandle::with_key_store(paths.clone(), self.db_path, uin, self.key_store);
         let signaling = Arc::new(SessionCallSignalingTransport::new(Arc::clone(&session_arc)));
         let call_manager = Arc::new(
@@ -385,6 +390,7 @@ impl CoreEngineBuilder {
             contact_aliases: StdMutex::new(HashMap::new()),
             alias_sync_lock: Mutex::new(()),
             settings: SettingsOwner::new(settings, settings_path, self.persist_settings),
+            media_pipeline,
         })
     }
 }

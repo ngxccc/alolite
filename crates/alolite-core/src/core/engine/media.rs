@@ -47,11 +47,16 @@ impl CoreEngine {
         } else {
             let client = { self.session.lock().await.http.clone() };
             let fetch_url = jxl_to_jpg_url(&url);
-            let body = match client.get(&fetch_url).send().await {
-                Ok(resp) if resp.status().is_success() => resp.bytes().await.ok(),
-                _ => None,
-            };
-            (body.map(|b| b.to_vec()), true)
+            let body = self
+                .media_pipeline
+                .fetch_bytes(
+                    &client,
+                    &fetch_url,
+                    crate::services::media_resources::PREVIEW_LIMIT,
+                )
+                .await
+                .ok();
+            (body, true)
         };
         let Some(bytes) = bytes_opt else {
             return;

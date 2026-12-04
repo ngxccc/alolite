@@ -95,6 +95,11 @@ impl AppPaths {
     }
 
     #[must_use]
+    pub fn media_cas_dir(&self) -> PathBuf {
+        self.data_dir.join("media_cas")
+    }
+
+    #[must_use]
     pub fn dump_dir(&self) -> PathBuf {
         self.data_dir.join("dump")
     }
