@@ -40,7 +40,6 @@ export type AppSettings = {
 	hidden_chat_pin_enabled: boolean,
 	split_priority_inbox: boolean,
 	excel_paste_mode: string,
-	double_click_to_reply: boolean,
 	show_typing_indicator: boolean,
 	send_message_key: string,
 	suggest_stickers_while_typing: boolean,

@@ -45,7 +45,6 @@ function makeSettings(): AppSettings {
     hidden_chat_pin_enabled: true,
     split_priority_inbox: false,
     excel_paste_mode: "ask",
-    double_click_to_reply: true,
     show_typing_indicator: true,
     send_message_key: "enter",
     suggest_stickers_while_typing: true,

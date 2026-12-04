@@ -7,12 +7,6 @@ export function MessagesTab({ settings, updateSettings }: SettingsTabProps) {
       <SectionHeading>Cài đặt tin nhắn</SectionHeading>
       <SettingCard>
         <SwitchRow
-          label="Nhấp đúp vào tin nhắn để trả lời"
-          checked={settings.double_click_to_reply}
-          onChange={(v) => updateSettings({ double_click_to_reply: v })}
-        />
-        <RowDivider />
-        <SwitchRow
           label="Hiển thị trạng thái đang soạn tin"
           checked={settings.show_typing_indicator}
           onChange={(v) => updateSettings({ show_typing_indicator: v })}
