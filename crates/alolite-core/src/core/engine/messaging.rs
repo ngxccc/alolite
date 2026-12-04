@@ -7,6 +7,7 @@ use super::CoreEngine;
 use crate::clock::unix_now;
 use crate::core::events::CoreEvent;
 use crate::protocol::messaging::attachments::send_attachment;
+use crate::protocol::messaging::gifs::send_gif_with_client_id;
 use crate::protocol::messaging::links::{
     extract_first_url, parse_link_metadata, send_link_message_with_mentions,
 };
@@ -19,7 +20,9 @@ use crate::protocol::messaging::send::{
 };
 use crate::protocol::messaging::stickers::send_sticker_with_client_id;
 use crate::protocol::messaging::unread::send_seen_v2;
-use crate::protocol::messaging::{ChatMessage, LinkMetadata, OutgoingMention, WireMessageRef};
+use crate::protocol::messaging::{
+    ChatMessage, GifItem, LinkMetadata, OutgoingMention, WireMessageRef,
+};
 use crate::protocol::session::SessionStatus;
 use crate::protocol::wire::{next_client_message_id, SendMessageReceipt};
 use crate::protocol::ActionAck;
@@ -421,6 +424,39 @@ impl CoreEngine {
                         "Không thể gửi nhãn dán vì phiên zpw_sek đã hết hạn",
                     )
                     .await;
+                }
+            }
+        }
+    }
+
+    pub async fn send_gif(self: &Arc<Self>, to_id: String, gif: GifItem, is_group: bool) {
+        let s = self.session.lock().await.clone();
+        let start_epoch = self.store.current_epoch();
+        let client_id = next_client_message_id();
+        let res = send_gif_with_client_id(&s, &to_id, &gif, is_group, client_id).await;
+        if self.store.current_epoch() != start_epoch {
+            return;
+        }
+        match res {
+            Ok(receipt) => {
+                self.emit(CoreEvent::GifSent {
+                    client_message_id: client_id.to_string(),
+                    thread_id: to_id,
+                    msg_id: receipt.msg_id,
+                    gif,
+                });
+            }
+            Err(e) => {
+                let err_s = e.to_string();
+                crate::logger::log_error("core::send_gif", &err_s);
+                self.emit(CoreEvent::SendFailed {
+                    thread_id: to_id,
+                    text: String::new(),
+                    error: err_s,
+                });
+                if SessionStatus::from_error(&e) == SessionStatus::Expired {
+                    self.handle_expired_session("Không thể gửi GIF vì phiên zpw_sek đã hết hạn")
+                        .await;
                 }
             }
         }

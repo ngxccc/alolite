@@ -15,6 +15,7 @@ import {
   sendAttachmentBytes,
   sendMessage,
   sendQuote,
+  sendGif,
   sendSticker,
   sendTyping,
   suggestComposerStickers,
@@ -450,6 +451,9 @@ export function Composer({ thread }: ComposerProps) {
             );
           }}
           onPickEmoji={handlePickEmoji}
+          onPickGif={(gif) => {
+            void sendGif(thread.id, gif, thread.is_group);
+          }}
         />
 
         <Tooltip>

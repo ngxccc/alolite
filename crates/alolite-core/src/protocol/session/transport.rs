@@ -90,6 +90,10 @@ impl Session {
         self.send(Method::POST, url, Some(body)).await
     }
 
+    pub async fn post_empty(&self, url: &str) -> Result<Value> {
+        self.send(Method::POST, url, None).await
+    }
+
     pub async fn post_multipart(
         &self,
         url: &str,

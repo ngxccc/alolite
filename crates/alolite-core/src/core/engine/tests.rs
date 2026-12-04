@@ -954,3 +954,93 @@ async fn switch_account_isolates_threads_db_cookies_and_drops_stale_ws_events() 
     assert_eq!(a_msgs.len(), 1);
     assert_eq!(a_msgs[0].msg_id, "m_a_1");
 }
+
+#[tokio::test]
+async fn gif_commands_respect_settings_and_auth_without_network() {
+    use std::sync::{Arc, Mutex as StdMutex};
+
+    use crate::common::data_dir::AppPaths;
+    use crate::core::events::{CoreEvent, CoreEventSink};
+    use crate::core::ipc::{CoreCommand, CoreErrorCode, CoreEventDto};
+    use crate::protocol::messaging::GifItem;
+
+    struct CollectSink(Arc<StdMutex<Vec<CoreEvent>>>);
+    impl CoreEventSink for CollectSink {
+        fn emit(&self, ev: CoreEvent) {
+            self.0.lock().unwrap().push(ev);
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(dir.path());
+    let session = Session::new(paths, false, false).unwrap();
+    let events = Arc::new(StdMutex::new(Vec::new()));
+    let engine = Arc::new(
+        CoreEngine::builder(session)
+            .db_path(":memory:")
+            .call_audio_mode(crate::core::CallAudioMode::Null)
+            .persist_settings(false)
+            .sink(Arc::new(CollectSink(Arc::clone(&events))))
+            .build(),
+    );
+
+    // SendGif must require authentication.
+    let sample_gif = GifItem {
+        id: "gif_1".into(),
+        url: "https://media.giphy.com/media/1/giphy.gif".into(),
+        thumb_url: "https://media.giphy.com/media/1/200w.gif".into(),
+        width: 320,
+        height: 240,
+    };
+    let err = engine
+        .dispatch_command(CoreCommand::SendGif {
+            to_id: "12345".into(),
+            gif: sample_gif.clone(),
+            is_group: false,
+        })
+        .await
+        .expect_err("unauthenticated SendGif must fail");
+    assert_eq!(err.code, CoreErrorCode::NotLoggedIn);
+
+    // Disabling enable_gif_search short-circuits both trending and search with empty results.
+    engine.update_settings_with(|s| {
+        s.enable_gif_search = false;
+    });
+    engine
+        .dispatch_command(CoreCommand::FetchTrendingGifs {
+            offset: 0,
+            limit: 12,
+        })
+        .await
+        .unwrap();
+    engine
+        .dispatch_command(CoreCommand::SearchGifs {
+            keyword: "cat".into(),
+            offset: 0,
+            limit: 12,
+        })
+        .await
+        .unwrap();
+
+    let captured = events.lock().unwrap();
+    assert!(captured.iter().any(|ev| matches!(
+        ev,
+        CoreEvent::TrendingGifsLoaded { items } if items.is_empty()
+    )));
+    assert!(captured.iter().any(|ev| matches!(
+        ev,
+        CoreEvent::GifSearchResults { keyword, items } if keyword == "cat" && items.is_empty()
+    )));
+
+    // CoreEventDto serialization round-trip for GifSent.
+    let dto = CoreEventDto::from(CoreEvent::GifSent {
+        client_message_id: "1731215400123".into(),
+        thread_id: "12345".into(),
+        msg_id: "90001".into(),
+        gif: sample_gif,
+    });
+    let val = serde_json::to_value(dto).unwrap();
+    assert_eq!(val["type"], "GifSent");
+    assert_eq!(val["payload"]["thread_id"], "12345");
+    assert_eq!(val["payload"]["gif"]["id"], "gif_1");
+}

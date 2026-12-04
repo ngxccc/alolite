@@ -54,7 +54,7 @@ export function PhotoMessageMedia({
   onOpenViewer: (texKey: string, fullUrl: string) => void;
 }) {
   const rawUrl = msg.link_url ?? (isGifUrl(msg.text) ? msg.text.trim() : "");
-  const isGif = isGifUrl(rawUrl) || isGifUrl(msg.link_title);
+  const isGif = msg.kind === "gif" || isGifUrl(rawUrl) || isGifUrl(msg.link_title);
   const initialSrc = isGif
     ? rawUrl || jxlToJpgUrl(msg.link_thumb ?? "")
     : jxlToJpgUrl(msg.link_thumb ?? rawUrl);
@@ -73,7 +73,7 @@ export function PhotoMessageMedia({
       {src && !loadFailed ? (
         <div className="relative">
           <Badge className="absolute top-2 left-2 z-10 h-auto rounded bg-black/60 px-1.5 py-0.5 text-xs font-bold text-white">
-            HD
+            {isGif ? "GIF" : "HD"}
           </Badge>
           <img
             src={src}

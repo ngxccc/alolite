@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use super::CoreEngine;
 use crate::core::events::{CoreEvent, CoreImageData};
+use crate::protocol::messaging::gifs::{fetch_trending_gifs, search_gifs};
 use crate::protocol::messaging::links::parse_link_metadata;
 use crate::protocol::messaging::stickers::{
     fetch_owned_sticker_packs, fetch_sticker_pack_items, fetch_sticker_store_packs,
@@ -175,6 +176,42 @@ impl CoreEngine {
             .await
             .unwrap_or_default();
         self.emit(CoreEvent::ComposerStickerSuggestions { keyword, items });
+    }
+
+    pub async fn fetch_trending_gifs(&self, offset: u32, limit: u32) {
+        if !self.settings().enable_gif_search {
+            self.emit(CoreEvent::TrendingGifsLoaded { items: Vec::new() });
+            return;
+        }
+        let s = self.session.lock().await.clone();
+        match fetch_trending_gifs(&s, offset, limit).await {
+            Ok(items) => self.emit(CoreEvent::TrendingGifsLoaded { items }),
+            Err(e) => {
+                crate::logger::log_error("core::fetch_trending_gifs", &e.to_string());
+                self.emit(CoreEvent::TrendingGifsLoaded { items: Vec::new() });
+            }
+        }
+    }
+
+    pub async fn search_gifs(&self, keyword: String, offset: u32, limit: u32) {
+        if !self.settings().enable_gif_search || keyword.trim().is_empty() {
+            self.emit(CoreEvent::GifSearchResults {
+                keyword,
+                items: Vec::new(),
+            });
+            return;
+        }
+        let s = self.session.lock().await.clone();
+        match search_gifs(&s, &keyword, offset, limit).await {
+            Ok(items) => self.emit(CoreEvent::GifSearchResults { keyword, items }),
+            Err(e) => {
+                crate::logger::log_error("core::search_gifs", &e.to_string());
+                self.emit(CoreEvent::GifSearchResults {
+                    keyword,
+                    items: Vec::new(),
+                });
+            }
+        }
     }
 
     pub async fn parse_link_preview(&self, url: &str) {

@@ -12,6 +12,7 @@ import type {
   CoreCommand,
   CoreEventDto,
   DevDiagnosticsSnapshot,
+  GifItem,
   ImportSummaryDto,
   OutgoingMention,
 } from "@/shared/types/ipc.generated";
@@ -179,6 +180,15 @@ export const ipc = {
         is_group: isGroup,
       },
     }),
+  sendGif: (toId: string, gif: GifItem, isGroup: boolean) =>
+    dispatch({
+      type: "SendGif",
+      payload: {
+        to_id: toId,
+        gif,
+        is_group: isGroup,
+      },
+    }),
   sendAttachmentFile: (toId: string, isGroup: boolean, path: string, caption: string) =>
     dispatch({
       type: "SendAttachmentFile",
@@ -208,6 +218,10 @@ export const ipc = {
   searchStickers: (keyword: string) => dispatch({ type: "SearchStickers", payload: { keyword } }),
   suggestComposerStickers: (keyword: string) =>
     dispatch({ type: "SuggestComposerStickers", payload: { keyword } }),
+  fetchTrendingGifs: (offset = 0, limit = 24) =>
+    dispatch({ type: "FetchTrendingGifs", payload: { offset, limit } }),
+  searchGifs: (keyword: string, offset = 0, limit = 24) =>
+    dispatch({ type: "SearchGifs", payload: { keyword, offset, limit } }),
   parseLinkPreview: (url: string) => dispatch({ type: "ParseLinkPreview", payload: { url } }),
   sendTyping: (threadId: string, isGroup: boolean) =>
     dispatch({

@@ -220,6 +220,26 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
     }
 
+    case "GifSent": {
+      const now = formatClockNow();
+      const finalId = event.payload.msg_id || `out_${event.payload.client_message_id}`;
+      const msg: ChatMessage = {
+        id: finalId,
+        client_message_id: event.payload.client_message_id,
+        kind: "gif",
+        sender: "Tôi",
+        text: "[GIF]",
+        time: now,
+        is_outgoing: true,
+        ts: Date.now(),
+        link_url: event.payload.gif.url,
+        link_thumb: event.payload.gif.thumb_url || event.payload.gif.url,
+      };
+      chat.reconcileSentMessageInThread(event.payload.thread_id, msg);
+      ui.setStatusMessage(`Đã gửi GIF lúc ${now}`);
+      return;
+    }
+
     case "AttachmentSent":
       chat.reconcileSentMessageInThread(event.payload.thread_id, event.payload.msg);
       ui.setStatusMessage(`Đã gửi đính kèm lúc ${formatClockNow()}`);
@@ -316,6 +336,14 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
 
     case "StickerSearchResults":
       media.setStickerSearchResults(event.payload.items);
+      return;
+
+    case "TrendingGifsLoaded":
+      media.setTrendingGifs(event.payload.items);
+      return;
+
+    case "GifSearchResults":
+      media.setGifSearchResults(event.payload.keyword, event.payload.items);
       return;
 
     case "StickerSuggestKeywordsLoaded":

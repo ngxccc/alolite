@@ -1,6 +1,6 @@
 import { getIpcClient } from "@/shared/api/ipc";
 import { useUIStore } from "@/stores";
-import type { ChatMessage, OutgoingMention } from "@/shared/types/ipc.generated";
+import type { ChatMessage, GifItem, OutgoingMention } from "@/shared/types/ipc.generated";
 
 export function sendMessage(
   toId: string,
@@ -161,6 +161,10 @@ export function sendSticker(
   isGroup: boolean,
 ): Promise<void> {
   return getIpcClient().sendSticker(toId, stickerId, cateId, stickerType, isGroup);
+}
+
+export function sendGif(toId: string, gif: GifItem, isGroup: boolean): Promise<void> {
+  return getIpcClient().sendGif(toId, gif, isGroup);
 }
 
 export function downloadFile(url: string, fileName: string, downloadDir: string): Promise<void> {

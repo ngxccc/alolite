@@ -9,7 +9,7 @@ use crate::common::logger::{LogEntry, ScanFinding};
 use crate::protocol::auth::login::CaptchaChallenge;
 use crate::protocol::messaging::unread::MuteControlEvent;
 use crate::protocol::messaging::{
-    ChatMessage, LinkMetadata, OutgoingMention, StickerItem, StickerPackInfo, Thread,
+    ChatMessage, GifItem, LinkMetadata, OutgoingMention, StickerItem, StickerPackInfo, Thread,
 };
 use crate::protocol::social::{FriendshipStatus, IncomingFriendRequest, PhoneLookupResult};
 use crate::services::account_manager::AccountProfile;
@@ -164,6 +164,12 @@ pub enum CoreEventDto {
         cate_id: u64,
         sticker_type: u32,
     },
+    GifSent {
+        client_message_id: String,
+        thread_id: String,
+        msg_id: String,
+        gif: GifItem,
+    },
     AttachmentSent {
         thread_id: String,
         msg: ChatMessage,
@@ -198,6 +204,13 @@ pub enum CoreEventDto {
     ComposerStickerSuggestions {
         keyword: String,
         items: Vec<StickerItem>,
+    },
+    TrendingGifsLoaded {
+        items: Vec<GifItem>,
+    },
+    GifSearchResults {
+        keyword: String,
+        items: Vec<GifItem>,
     },
     LinkPreviewReady {
         meta: LinkMetadata,
@@ -416,6 +429,17 @@ impl From<CoreEvent> for CoreEventDto {
                 cate_id,
                 sticker_type,
             },
+            CoreEvent::GifSent {
+                client_message_id,
+                thread_id,
+                msg_id,
+                gif,
+            } => Self::GifSent {
+                client_message_id,
+                thread_id,
+                msg_id,
+                gif,
+            },
             CoreEvent::AttachmentSent { thread_id, msg } => Self::AttachmentSent { thread_id, msg },
             CoreEvent::CallHistoryRecorded { thread_id, msg } => {
                 Self::CallHistoryRecorded { thread_id, msg }
@@ -447,6 +471,10 @@ impl From<CoreEvent> for CoreEventDto {
             },
             CoreEvent::ComposerStickerSuggestions { keyword, items } => {
                 Self::ComposerStickerSuggestions { keyword, items }
+            }
+            CoreEvent::TrendingGifsLoaded { items } => Self::TrendingGifsLoaded { items },
+            CoreEvent::GifSearchResults { keyword, items } => {
+                Self::GifSearchResults { keyword, items }
             }
             CoreEvent::LinkPreviewReady(meta) => Self::LinkPreviewReady { meta },
             CoreEvent::PhoneLookupSuccess(profile) => Self::PhoneLookupSuccess { profile },
@@ -955,6 +983,11 @@ pub enum CoreCommand {
         sticker_type: u32,
         is_group: bool,
     },
+    SendGif {
+        to_id: String,
+        gif: GifItem,
+        is_group: bool,
+    },
     SendAttachmentFile {
         to_id: String,
         is_group: bool,
@@ -979,6 +1012,19 @@ pub enum CoreCommand {
     },
     SuggestComposerStickers {
         keyword: String,
+    },
+    FetchTrendingGifs {
+        #[serde(default)]
+        offset: u32,
+        #[serde(default)]
+        limit: u32,
+    },
+    SearchGifs {
+        keyword: String,
+        #[serde(default)]
+        offset: u32,
+        #[serde(default)]
+        limit: u32,
     },
     ParseLinkPreview {
         url: String,

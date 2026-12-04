@@ -17,6 +17,7 @@ use alolite_core::core::ipc::{
     DevDiagnosticsSnapshot, ImportSummaryDto, PinnedPackMeta,
 };
 use alolite_core::core::settings::AppSettings;
+use alolite_core::protocol::messaging::gifs::GifItem;
 use alolite_core::protocol::messaging::links::LinkMetadata;
 use alolite_core::protocol::messaging::model::{
     DeliveryState, MessageKind, OutgoingMention, UnreadPolicy, WireMessageRef,
@@ -161,6 +162,7 @@ pub fn generate_ipc_typescript() -> String {
         .register::<UnreadState>()
         .register::<StickerItem>()
         .register::<StickerPackInfo>()
+        .register::<GifItem>()
         .register::<LinkMetadata>()
         .register::<ReactionSummary>()
         .register::<ReactionEvent>()

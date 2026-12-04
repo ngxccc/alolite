@@ -137,6 +137,14 @@ impl CoreEngine {
                 self.send_sticker(to_id, sticker_id, cate_id, sticker_type, is_group)
                     .await;
             }
+            CoreCommand::SendGif {
+                to_id,
+                gif,
+                is_group,
+            } => {
+                self.require_authenticated().await?;
+                self.send_gif(to_id, gif, is_group).await;
+            }
             CoreCommand::SendAttachmentFile {
                 to_id,
                 is_group,
@@ -166,6 +174,16 @@ impl CoreEngine {
             CoreCommand::SearchStickers { keyword } => self.search_stickers(keyword).await,
             CoreCommand::SuggestComposerStickers { keyword } => {
                 self.suggest_composer_stickers(keyword).await;
+            }
+            CoreCommand::FetchTrendingGifs { offset, limit } => {
+                self.fetch_trending_gifs(offset, limit).await;
+            }
+            CoreCommand::SearchGifs {
+                keyword,
+                offset,
+                limit,
+            } => {
+                self.search_gifs(keyword, offset, limit).await;
             }
             CoreCommand::ParseLinkPreview { url } => self.parse_link_preview(&url).await,
             CoreCommand::SendTyping {

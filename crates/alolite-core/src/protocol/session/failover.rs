@@ -83,6 +83,13 @@ impl Session {
         .await
     }
 
+    pub async fn post_endpoint_empty(&self, endpoint: &str, path_and_query: &str) -> Result<Value> {
+        self.request_with_candidates(endpoint, path_and_query, |url| async move {
+            self.post_empty(&url).await
+        })
+        .await
+    }
+
     /// Execute an authenticated `GET` against a [`crate::protocol::registry::CommandSpec`] (`INV-1`).
     pub async fn api_get(
         &self,
@@ -144,6 +151,19 @@ impl Session {
         let (pq, form) = spec.post_parts(self, params)?;
         let resp = self
             .post_endpoint_form(spec.domain.service_key(), &pq, form)
+            .await?;
+        Ok(self.maybe_decrypt(resp, self.session_key_bytes()).await)
+    }
+
+    /// Execute an authenticated `POST` with AES-encrypted `params` in the query string and an empty body (`INV-1`).
+    pub async fn api_post_query(
+        &self,
+        spec: crate::protocol::registry::CommandSpec,
+        params: Option<&Value>,
+    ) -> Result<Value> {
+        let pq = spec.query_path(self, params)?;
+        let resp = self
+            .post_endpoint_empty(spec.domain.service_key(), &pq)
             .await?;
         Ok(self.maybe_decrypt(resp, self.session_key_bytes()).await)
     }

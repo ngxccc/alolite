@@ -219,6 +219,10 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	cate_id: number,
 	sticker_type: number,
 	is_group: boolean,
+} } | { type: "SendGif"; payload: {
+	to_id: string,
+	gif: GifItem,
+	is_group: boolean,
 } } | { type: "SendAttachmentFile"; payload: {
 	to_id: string,
 	is_group: boolean,
@@ -237,6 +241,13 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	keyword: string,
 } } | { type: "SuggestComposerStickers"; payload: {
 	keyword: string,
+} } | { type: "FetchTrendingGifs"; payload: {
+	offset?: number,
+	limit?: number,
+} } | { type: "SearchGifs"; payload: {
+	keyword: string,
+	offset?: number,
+	limit?: number,
 } } | { type: "ParseLinkPreview"; payload: {
 	url: string,
 } } | { type: "SendTyping"; payload: {
@@ -372,6 +383,11 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	sticker_id: number,
 	cate_id: number,
 	sticker_type: number,
+} } | { type: "GifSent"; payload: {
+	client_message_id: string,
+	thread_id: string,
+	msg_id: string,
+	gif: GifItem,
 } } | { type: "AttachmentSent"; payload: {
 	thread_id: string,
 	msg: ChatMessage,
@@ -398,6 +414,11 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 } } | { type: "ComposerStickerSuggestions"; payload: {
 	keyword: string,
 	items: StickerItem[],
+} } | { type: "TrendingGifsLoaded"; payload: {
+	items: GifItem[],
+} } | { type: "GifSearchResults"; payload: {
+	keyword: string,
+	items: GifItem[],
 } } | { type: "LinkPreviewReady"; payload: {
 	meta: LinkMetadata,
 } } | { type: "PhoneLookupSuccess"; payload: {
@@ -540,6 +561,14 @@ export type DevDiagnosticsSnapshot = {
 export type FindingLevel = "Info" | "Warning" | "Critical";
 
 export type FriendshipStatus = "Unknown" | "Friend" | "OutgoingPending" | "IncomingPending" | "Stranger";
+
+export type GifItem = {
+	id: string,
+	url: string,
+	thumb_url: string,
+	width: number,
+	height: number,
+};
 
 export type ImportSummaryDto = {
 	threads_imported: number,

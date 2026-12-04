@@ -1,4 +1,5 @@
 pub mod attachments;
+pub mod gifs;
 pub mod links;
 pub mod model;
 pub mod polling;
@@ -8,6 +9,7 @@ pub mod stickers;
 pub mod threads;
 pub mod unread;
 
+pub use gifs::GifItem;
 pub use links::LinkMetadata;
 pub use model::{
     CallOutcome, DeliveryState, MessageKind, OutgoingMention, UnreadPolicy, WireMessageRef,

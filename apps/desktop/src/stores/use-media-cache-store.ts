@@ -1,6 +1,11 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import type { LinkMetadata, StickerItem, StickerPackInfo } from "@/shared/types/ipc.generated";
+import type {
+  GifItem,
+  LinkMetadata,
+  StickerItem,
+  StickerPackInfo,
+} from "@/shared/types/ipc.generated";
 
 export const DEFAULT_MEDIA_CACHE_LIMIT = 250;
 export const MAX_RECENT_STICKERS = 24;
@@ -48,6 +53,11 @@ export interface MediaCacheState {
   stickerSuggestKeywords: string[];
   stickerSuggestMaxWords: number;
   composerStickerSuggestions: StickerItem[];
+  trendingGifs: GifItem[];
+  trendingGifsLoading: boolean;
+  gifSearchQuery: string;
+  gifSearchResults: GifItem[];
+  gifSearchLoading: boolean;
   linkMetadataCache: Record<string, LinkMetadata | undefined>;
 
   putMedia: (key: string, dataUrl: string) => void;
@@ -67,6 +77,10 @@ export interface MediaCacheState {
   setStickerSearchLoading: (loading: boolean) => void;
   setStickerSuggestKeywords: (keywords: string[], maxWords?: number) => void;
   setComposerStickerSuggestions: (items: StickerItem[]) => void;
+  setTrendingGifs: (items: GifItem[]) => void;
+  setTrendingGifsLoading: (loading: boolean) => void;
+  setGifSearchResults: (keyword: string, items: GifItem[]) => void;
+  setGifSearchLoading: (loading: boolean) => void;
   setLinkMetadata: (url: string, meta: LinkMetadata) => void;
   resetMediaCache: () => void;
 }
@@ -90,6 +104,11 @@ export const useMediaCacheStore = create<MediaCacheState>()(
     stickerSuggestKeywords: [],
     stickerSuggestMaxWords: 4,
     composerStickerSuggestions: [],
+    trendingGifs: [],
+    trendingGifsLoading: false,
+    gifSearchQuery: "",
+    gifSearchResults: [],
+    gifSearchLoading: false,
     linkMetadataCache: {},
 
     putMedia: (key, dataUrl) =>
@@ -224,6 +243,29 @@ export const useMediaCacheStore = create<MediaCacheState>()(
         state.composerStickerSuggestions = items;
       }),
 
+    setTrendingGifs: (items) =>
+      set((state) => {
+        state.trendingGifs = items;
+        state.trendingGifsLoading = false;
+      }),
+
+    setTrendingGifsLoading: (loading) =>
+      set((state) => {
+        state.trendingGifsLoading = loading;
+      }),
+
+    setGifSearchResults: (keyword, items) =>
+      set((state) => {
+        state.gifSearchQuery = keyword;
+        state.gifSearchResults = items;
+        state.gifSearchLoading = false;
+      }),
+
+    setGifSearchLoading: (loading) =>
+      set((state) => {
+        state.gifSearchLoading = loading;
+      }),
+
     setLinkMetadata: (url, meta) =>
       set((state) => {
         state.linkMetadataCache[url] = meta;
@@ -248,6 +290,11 @@ export const useMediaCacheStore = create<MediaCacheState>()(
         state.stickerSearchResults = [];
         state.stickerSearchLoading = false;
         state.composerStickerSuggestions = [];
+        state.trendingGifs = [];
+        state.trendingGifsLoading = false;
+        state.gifSearchQuery = "";
+        state.gifSearchResults = [];
+        state.gifSearchLoading = false;
         state.linkMetadataCache = {};
       }),
   })),

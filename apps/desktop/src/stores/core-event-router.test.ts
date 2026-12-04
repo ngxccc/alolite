@@ -620,4 +620,76 @@ describe("coreEventRouter + feature domain invariants", () => {
     expect(useChatStore.getState().threads.map((t) => t.id)).toEqual(["u_100"]);
     expect(useChatStore.getState().selectedThreadId).toBeNull();
   });
+
+  it("routes TrendingGifsLoaded, GifSearchResults, and GifSent into media and chat stores", () => {
+    const settings = makeSettings();
+    const t1 = makeThread("u_gif", "Minh Anh", 1000);
+    bootstrapStores({
+      app_version: "0.0.1",
+      dev_mode: false,
+      logged_in: true,
+      uin: "999",
+      display_name: "Me",
+      avatar: null,
+      threads: [t1],
+      settings,
+      saved_accounts: [],
+      popular_stickers: [],
+      onion_stickers: [],
+      pinned_packs: [],
+      app_logo_data_url: "",
+      active_db_path: "test.db",
+      sync_running: false,
+      phone_sync_running: false,
+      inline_video_supported: true,
+      inline_video_reason: null,
+      voice_call_supported: true,
+      voice_call_reason: null,
+    });
+
+    const gif = {
+      id: "giphy_01",
+      url: "https://media.giphy.com/media/01/giphy.gif",
+      thumb_url: "https://media.giphy.com/media/01/200w.gif",
+      width: 480,
+      height: 270,
+    };
+
+    useMediaCacheStore.getState().setTrendingGifsLoading(true);
+    dispatchCoreEvent({
+      type: "TrendingGifsLoaded",
+      payload: { items: [gif] },
+    });
+    expect(useMediaCacheStore.getState().trendingGifs).toEqual([gif]);
+    expect(useMediaCacheStore.getState().trendingGifsLoading).toBe(false);
+
+    useMediaCacheStore.getState().setGifSearchLoading(true);
+    dispatchCoreEvent({
+      type: "GifSearchResults",
+      payload: { keyword: "cat", items: [gif] },
+    });
+    expect(useMediaCacheStore.getState().gifSearchQuery).toBe("cat");
+    expect(useMediaCacheStore.getState().gifSearchResults).toEqual([gif]);
+    expect(useMediaCacheStore.getState().gifSearchLoading).toBe(false);
+
+    dispatchCoreEvent({
+      type: "GifSent",
+      payload: {
+        client_message_id: "1731215400123",
+        thread_id: "u_gif",
+        msg_id: "88001",
+        gif,
+      },
+    });
+    const updated = useChatStore.getState().threads.find((t) => t.id === "u_gif");
+    const sent = updated?.messages.find((m) => m.id === "88001");
+    expect(sent?.kind).toBe("gif");
+    expect(sent?.text).toBe("[GIF]");
+    expect(sent?.link_url).toBe(gif.url);
+    expect(sent?.link_thumb).toBe(gif.thumb_url);
+
+    useMediaCacheStore.getState().resetMediaCache();
+    expect(useMediaCacheStore.getState().trendingGifs).toEqual([]);
+    expect(useMediaCacheStore.getState().gifSearchResults).toEqual([]);
+  });
 });

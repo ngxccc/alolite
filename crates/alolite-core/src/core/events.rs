@@ -6,7 +6,9 @@ use crate::core::settings::AppSettings;
 use crate::protocol::auth::login::CaptchaChallenge;
 use crate::protocol::auth::QrLogin;
 use crate::protocol::messaging::unread::MuteControlEvent;
-use crate::protocol::messaging::{ChatMessage, LinkMetadata, StickerItem, StickerPackInfo, Thread};
+use crate::protocol::messaging::{
+    ChatMessage, GifItem, LinkMetadata, StickerItem, StickerPackInfo, Thread,
+};
 use crate::protocol::social::{FriendshipStatus, IncomingFriendRequest, PhoneLookupResult};
 use crate::services::native_notifications::{AuthorizationStatus, NotificationError};
 use crate::services::updater::UpdateCheckResult;
@@ -145,6 +147,12 @@ pub enum CoreEvent {
         cate_id: u64,
         sticker_type: u32,
     },
+    GifSent {
+        client_message_id: String,
+        thread_id: String,
+        msg_id: String,
+        gif: GifItem,
+    },
     AttachmentSent {
         thread_id: String,
         msg: ChatMessage,
@@ -175,6 +183,13 @@ pub enum CoreEvent {
     ComposerStickerSuggestions {
         keyword: String,
         items: Vec<StickerItem>,
+    },
+    TrendingGifsLoaded {
+        items: Vec<GifItem>,
+    },
+    GifSearchResults {
+        keyword: String,
+        items: Vec<GifItem>,
     },
     LinkPreviewReady(LinkMetadata),
     PhoneLookupSuccess(PhoneLookupResult),
