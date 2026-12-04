@@ -38,20 +38,20 @@ Evidence tags: **[O]** Observed directly in static artifact inspection (metadata
 
 ### 2.2 Observed IPC Commands
 
-| Command                                             | Direction          | Primary Fields                                                                                | Purpose                                             |
-| :-------------------------------------------------- | :----------------- | :-------------------------------------------------------------------------------------------- | :-------------------------------------------------- |
-| `native-ready`                                      | Call -> Controller | `type: "update"`                                                                              | Signals local IPC channels are open                 |
-| `init`                                              | Controller -> Call | Base dir, user info, session, advanced options, devices, language, permission flags           | Bootstraps call UI and media config                 |
-| `makeCall`                                          | Controller -> Call | `partnerId`, `callId`, `callType`, `sessionId`                                                | Initiates outgoing call                             |
-| `endCall`                                           | Bidirectional      | `callId`, `reason`, `toId`                                                                    | Terminates active call                              |
-| `listDevice` / `getListDevice` / `updateListDevice` | Bidirectional      | Device descriptors                                                                            | Refreshes and synchronizes camera/mic/speaker lists |
-| `checkDevice`                                       | Controller -> Call | Device probe request                                                                          | Validates device availability and permissions       |
-| `updateCallState`                                   | Call -> Controller | `state`: `"free"` or `"incall"`, `callState`                                                  | Synchronizes call lock/activity state               |
-| `ringRingCall`                                      | Call -> Controller | Partner info, `callId`                                                                        | Triggers ringing / wake notification                |
-| `show` / `hide` / `exit`                            | Bidirectional      | `error`, `extendData`                                                                         | Controls call window visibility and shutdown        |
-| `updateLang` / `updateLocal` / `advancedOptions`    | Controller -> Call | Locale code, local profile, runtime flags                                                     | Updates UI locale, user metadata, and tuning flags  |
-| Screen share signals                                | Bidirectional      | `shareScreenId`, `hostCall`, `callId`, `status`, `userId`, `audioState`, `videoState`, `data` | Toggles and synchronizes screen sharing             |
-| Group signals                                       | Bidirectional      | `hostCall`, `groupId`, `partnerInfo`, `failedId`, `noise`, `interval`                         | Synchronizes room membership and host moderation    |
+| Command                                             | Direction          | Primary Fields                                                                                | Purpose                                                                             |
+| :-------------------------------------------------- | :----------------- | :-------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------- |
+| `native-ready`                                      | Call -> Controller | `type: "update"`                                                                              | Signals local IPC channels are open                                                 |
+| `init`                                              | Controller -> Call | Base dir, user info, session, advanced options, devices, language, permission flags           | Bootstraps call UI and media config                                                 |
+| `makeCall`                                          | Controller -> Call | `partnerId`, `callId`, `callType`, `sessionId`                                                | Initiates outgoing call                                                             |
+| `endCall`                                           | Bidirectional      | `callId`, `reason`, `toId`                                                                    | Terminates active call                                                              |
+| `listDevice` / `getListDevice` / `updateListDevice` | Bidirectional      | Device descriptors                                                                            | Refreshes and synchronizes camera/mic/speaker lists                                 |
+| `checkDevice`                                       | Controller -> Call | Device probe request                                                                          | Validates device availability and permissions                                       |
+| `updateCallState` [I]                               | Call -> Controller | `state`: `"free"` or `"incall"`, `callState`                                                  | Synchronizes call lock/activity state (inferred from `sendUpdateCallState` handler) |
+| `ringRingCall` [I]                                  | Call -> Controller | Partner info, `callId`                                                                        | Triggers ringing / wake notification (inferred from `sendRingRingCall` handler)     |
+| `show` / `hide` / `exit`                            | Bidirectional      | `error`, `extendData`                                                                         | Controls call window visibility and shutdown                                        |
+| `updateLang` / `updateLocal` / `advancedOptions`    | Controller -> Call | Locale code, local profile, runtime flags                                                     | Updates UI locale, user metadata, and tuning flags                                  |
+| Screen share signals                                | Bidirectional      | `shareScreenId`, `hostCall`, `callId`, `status`, `userId`, `audioState`, `videoState`, `data` | Toggles and synchronizes screen sharing                                             |
+| Group signals                                       | Bidirectional      | `hostCall`, `groupId`, `partnerInfo`, `failedId`, `noise`, `interval`                         | Synchronizes room membership and host moderation                                    |
 
 ---
 
@@ -67,7 +67,7 @@ Loaded via Qt INI settings from `<base_dir>/zalocall_config.ini`.
 | Audio                      | `audioSampleRate`, `audioChannel`, `audioBitrate`, `opusComplex`, `audioEngine`, `audioEchoCancellation`, `aecForMobile`, `aecOptimize`, `audioNoiseSuppression`, `audioHighPassFilter`, `audioGainControl`, `agcMode`, `agcMaxLevel`, `agcGain`, `agcTargetLevel`, `audioVoiceDetection`, `audioNSLevel`, `audioVDLevel`, `micSource` | Sample rate, Opus complexity, AEC/AGC/NS/HPF/VAD tuning             |
 | Screen Share               | `minShrScreenBr`, `maxShrScreenBr`, `minMbShrScreenBr`, `maxMbShrScreenBr`, `minShrScreenRes`, `maxShrScreenRes`, `shrScreenFps`                                                                                                                                                                                                       | Dedicated bitrate, resolution, and FPS bounds for screen share      |
 | Recovery & Security        | `keyFrameIntervalMs`, `videoNack`, `audioNack`, `videoFec`, `rembPacket`, `timebaseEncoding`, `frameDropper`, `maxPacketSize`, `maxRetryInitZRTP`, `timeSecTryNewZRTP`                                                                                                                                                                 | Keyframe cadence, NACK/FEC/REMB toggles, ZRTP init retries          |
-| Group & Diagnostics        | `maxUsers`, `gridMaxUserLow`, `gridMaxUserMedium`, `gridMaxUserHigh`, `joinTime`, `hostCall`, `groupId`, `appLog`, `recordPacket`, `logQualityChange`, `durationCheckNoReportSec`, `poorSignalTime`, `poorSignalPeriod`, `lossPkgRatePoor`, `lossPkgRateNormal`                                                                        | Group grid limits, telemetry thresholds, packet capture diagnostics |
+| Group & Diagnostics        | `maxUsers`, `gridMaxUser`, `gridMaxUserMedium`, `gridMaxUserHigh`, `joinTime`, `hostCall`, `groupId`, `appLog`, `recordPacket`, `logQualityChange`, `durationCheckNoReportSec`, `poorSignalTime`, `poorSignalPeriod`, `lossPkgRatePoor`, `lossPkgRateNormal`                                                                           | Group grid limits, telemetry thresholds, packet capture diagnostics |
 
 ---
 
@@ -84,7 +84,7 @@ Free -> Dialing -> Ringring -> Checking -> ZRTP success -> Connecting -> InCall 
 
 ### 4.2 Group Call States & Member Statuses
 
-- **Room States**: `Idle` -> `Requesting` -> `Joining` -> `InCall` -> `Leaving` -> `Ended`.
+- **Room States**: `Idle` -> `Requesting` -> `Joining` [I] -> `InCall` -> `Leaving` [I] -> `Ended` (`Joining`/`Leaving` observed as UI labels rather than `ZaloCall` binary literals).
 - **Member Statuses**: `Connecting`, `Ringing`, `Busy`, `Reject`, `NotPickup`, `NotRingRing`, `LeaveCall`, `InCall`, `Disconnected`.
 - **Group Invariants**:
   - Only the host (`hostCall` owner) may kick members or end the room for everyone [O, I].
@@ -144,4 +144,4 @@ The encoder selects the highest ladder tier $(w_i, h_i, f_i, b_i)$ satisfying $b
 - Exact default numeric values for `zalocall_config.ini` bitrate/timer thresholds and server-ranking weights.
 - Exact key derivation source, padding mode, and replay protection for the local `AES-128-CBC` IPC channel.
 - Whether `MCU` group mode or `VP8`/`VP9`/`AV1` codecs are ever negotiated in production sessions.
-- Role of `QtNetwork`/`QtWebSockets` and auxiliary `zocr_vision` library inside the Darwin bundle.
+- Runtime role of `QtNetwork`/`QtWebSockets` linked by Darwin `ZaloCall` (`libzocr_vision.dylib` is bundled in `ZaloHelper.app/Contents/Frameworks/` for screenshot/OCR alongside the `zocr` native addon and is not linked by `ZaloCall`).
