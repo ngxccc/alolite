@@ -72,10 +72,23 @@ async fn fetch_avatar_data_url(s: &Session, url: &str) -> Option<String> {
 }
 
 impl CoreEngine {
+    /// Migrates any plaintext SQLite history databases to SQLCipher via `StoreHandle`.
+    pub async fn migrate_all_history_dbs(&self) -> anyhow::Result<usize> {
+        self.store.migrate_all_history_dbs().await
+    }
+
     /// Loads `device.json` and `session.json` once on `spawn_blocking` (`INV-3`).
     pub async fn load_startup_session(&self) {
         self.startup_session_loaded
             .get_or_init(|| async {
+                if let Err(e) = self.store.migrate_all_history_dbs().await {
+                    crate::logger::log_tag(
+                        "store",
+                        crate::logger::LogLevel::Warn,
+                        &format!("failed to migrate plaintext history DBs to SQLCipher: {e}"),
+                    );
+                }
+
                 let s_snap = {
                     let s = self.session.lock().await;
                     if s.has_live_credentials() || s.login.is_some() {

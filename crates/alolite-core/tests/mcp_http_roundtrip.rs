@@ -49,9 +49,12 @@ fn build_test_engine_with_message(dir: &Path) -> Arc<CoreEngine> {
     let paths = AppPaths::new(dir);
     let db_path = dir.join("test_history.db");
     let db_str = db_path.to_string_lossy().into_owned();
+    let key_store = alolite_core::common::keyring_store::MasterKeyStore::with_backend(Arc::new(
+        alolite_core::common::keyring_store::InMemoryKeyringBackend::default(),
+    ));
 
     {
-        let mut store = MessageStore::open(&db_str).unwrap();
+        let mut store = MessageStore::open_with_keyring(&db_str, &key_store).unwrap();
         store
             .upsert_thread(&storage::StoredThread {
                 thread_id: "t_mcp".into(),
@@ -79,6 +82,7 @@ fn build_test_engine_with_message(dir: &Path) -> Arc<CoreEngine> {
     CoreEngine::builder(session)
         .paths(paths)
         .db_path(db_str)
+        .key_store(key_store)
         .call_audio_mode(CallAudioMode::Null)
         .persist_settings(false)
         .build()

@@ -30,12 +30,31 @@ try {
     }
 
     Write-Host "=== [2/3] Building Windows NSIS installer ==="
+    $OpenSslBin = if ($env:OPENSSL_BIN_DIR) { $env:OPENSSL_BIN_DIR } elseif ($env:OPENSSL_DIR) { Join-Path $env:OPENSSL_DIR "bin" } else { "" }
+    $CryptoDll = if ($OpenSslBin) { Get-ChildItem -Path $OpenSslBin -Filter "libcrypto-3-x64.dll" -ErrorAction SilentlyContinue | Select-Object -First 1 } else { $null }
+    if (-not $CryptoDll) {
+        throw "libcrypto-3-x64.dll not found under OPENSSL_BIN_DIR/OPENSSL_DIR; required at runtime by bundled-sqlcipher."
+    }
+    $StagedDllDir = Join-Path $RootDir "packaging\windows\staged-dlls"
+    New-Item -ItemType Directory -Force -Path $StagedDllDir | Out-Null
+    Copy-Item -Path $CryptoDll.FullName -Destination (Join-Path $StagedDllDir $CryptoDll.Name) -Force
+    $TauriConfigOverride = Join-Path $StagedDllDir "tauri.windows.conf.json"
+    @{
+        build = @{ beforeBuildCommand = "" }
+        bundle = @{
+            resources = @{
+                "../../packaging/windows/staged-dlls/libcrypto-3-x64.dll" = "./"
+            }
+        }
+    } | ConvertTo-Json -Depth 4 | Set-Content -Path $TauriConfigOverride -Encoding utf8
+
     Push-Location (Join-Path $RootDir "crates\alolite-desktop")
     try {
-        bunx @tauri-apps/cli@2 build --bundles nsis --ci --config ../../packaging/windows/tauri.ci.conf.json
+        bunx @tauri-apps/cli@2 build --bundles nsis --ci --config $TauriConfigOverride
         if ($LASTEXITCODE -ne 0) { throw "Tauri NSIS build failed with exit code $LASTEXITCODE" }
     } finally {
         Pop-Location
+        Remove-Item -Path $StagedDllDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 
     Write-Host "=== [3/3] Staging Windows installer in dist/ ==="

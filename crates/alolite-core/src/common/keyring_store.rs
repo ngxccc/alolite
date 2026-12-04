@@ -6,7 +6,9 @@ use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
+use hmac::{Hmac, KeyInit as HmacKeyInit, Mac};
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
 use zeroize::{Zeroize, Zeroizing};
 
 pub const KEYRING_SERVICE: &str = "alolite";
@@ -14,8 +16,90 @@ pub const MASTER_KEY_ACCOUNT: &str = "local-master-key";
 const MASTER_KEY_LEN: usize = 32;
 const GCM_NONCE_LEN: usize = 12;
 const ENCRYPTED_BLOB_VERSION: u8 = 1;
+const SQLCIPHER_HKDF_INFO: &[u8] = b"alolite/sqlcipher-history-db/v1";
+
+type HmacSha256 = Hmac<Sha256>;
+type MasterKeyCache = Arc<Mutex<Option<Zeroizing<[u8; MASTER_KEY_LEN]>>>>;
 
 static OS_KEYRING_INIT_LOCK: LazyLock<Arc<Mutex<()>>> = LazyLock::new(|| Arc::new(Mutex::new(())));
+// Cache the loaded OS Keyring master key in zeroized memory so hot-path DB opens avoid
+// spawning an OS thread and performing Secret-Service/Keychain IPC on every operation.
+static OS_KEYRING_CACHE: LazyLock<MasterKeyCache> = LazyLock::new(|| Arc::new(Mutex::new(None)));
+
+/// Validated, zeroized 64-character lowercase hex key for SQLCipher `PRAGMA key`.
+#[derive(Clone)]
+pub struct SqlCipherKey(Zeroizing<String>);
+
+impl SqlCipherKey {
+    #[must_use]
+    pub fn from_raw_key(raw: &[u8; MASTER_KEY_LEN]) -> Self {
+        let hex = crate::common::hex_lower(raw);
+        debug_assert_eq!(hex.len(), MASTER_KEY_LEN * 2);
+        Self(Zeroizing::new(hex))
+    }
+
+    pub fn from_hex(hex: impl Into<String>) -> Result<Self, KeyringError> {
+        let hex = Zeroizing::new(hex.into());
+        if hex.len() != MASTER_KEY_LEN * 2 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(KeyringError::InvalidKeyMaterial(
+                "SQLCipher key must be 64 ASCII hex characters".into(),
+            ));
+        }
+        Ok(Self(Zeroizing::new(hex.to_ascii_lowercase())))
+    }
+
+    #[must_use]
+    pub fn as_hex(&self) -> &str {
+        self.0.as_str()
+    }
+
+    #[must_use]
+    pub fn pragma_key_sql(&self) -> Zeroizing<String> {
+        Zeroizing::new(format!("PRAGMA key = \"x\'{}\'\";", self.0.as_str()))
+    }
+
+    #[must_use]
+    pub fn attach_encrypted_sql(&self, escaped_path: &str) -> Zeroizing<String> {
+        Zeroizing::new(format!(
+            "ATTACH DATABASE \'{escaped_path}\' AS encrypted KEY \"x\'{}\'\";",
+            self.0.as_str()
+        ))
+    }
+}
+
+impl fmt::Debug for SqlCipherKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SqlCipherKey(\"[REDACTED]\")")
+    }
+}
+
+/// RFC 5869 HKDF-SHA256 deriving a 32-byte (single-block) key.
+fn hkdf_sha256_derive_32(
+    salt: &[u8],
+    ikm: &[u8],
+    info: &[u8],
+) -> Result<Zeroizing<[u8; 32]>, KeyringError> {
+    let zero_salt = [0u8; 32];
+    let effective_salt = if salt.is_empty() {
+        &zero_salt[..]
+    } else {
+        salt
+    };
+    let mut extract = <HmacSha256 as HmacKeyInit>::new_from_slice(effective_salt)
+        .map_err(|_err| KeyringError::Crypto("HMAC-SHA256 extract init failed".into()))?;
+    extract.update(ikm);
+    let mut prk = Zeroizing::new([0u8; 32]);
+    prk.copy_from_slice(&extract.finalize().into_bytes());
+
+    let mut expand = <HmacSha256 as HmacKeyInit>::new_from_slice(&*prk)
+        .map_err(|_err| KeyringError::Crypto("HMAC-SHA256 expand init failed".into()))?;
+    expand.update(info);
+    expand.update(&[0x01]);
+    let mut okm = Zeroizing::new([0u8; 32]);
+    okm.copy_from_slice(&expand.finalize().into_bytes());
+    prk.zeroize();
+    Ok(okm)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyringError {
@@ -161,10 +245,14 @@ static TEST_KEYRING: LazyLock<Arc<InMemoryKeyringBackend>> =
 static TEST_KEYRING_INIT_LOCK: LazyLock<Arc<Mutex<()>>> =
     LazyLock::new(|| Arc::new(Mutex::new(())));
 
+#[cfg(test)]
+static TEST_KEYRING_CACHE: LazyLock<MasterKeyCache> = LazyLock::new(|| Arc::new(Mutex::new(None)));
+
 #[derive(Clone)]
 pub struct MasterKeyStore {
     backend: Arc<dyn MasterKeyBackend>,
     init_lock: Arc<Mutex<()>>,
+    key_cache: MasterKeyCache,
     service: String,
     account: String,
 }
@@ -176,6 +264,7 @@ impl Default for MasterKeyStore {
             Self {
                 backend: Arc::clone(&TEST_KEYRING) as Arc<dyn MasterKeyBackend>,
                 init_lock: Arc::clone(&TEST_KEYRING_INIT_LOCK),
+                key_cache: Arc::clone(&TEST_KEYRING_CACHE),
                 service: KEYRING_SERVICE.to_string(),
                 account: MASTER_KEY_ACCOUNT.to_string(),
             }
@@ -192,6 +281,7 @@ impl MasterKeyStore {
         Self {
             backend: Arc::new(OsKeyringBackend),
             init_lock: Arc::clone(&OS_KEYRING_INIT_LOCK),
+            key_cache: Arc::clone(&OS_KEYRING_CACHE),
             service: KEYRING_SERVICE.to_string(),
             account: MASTER_KEY_ACCOUNT.to_string(),
         }
@@ -201,22 +291,44 @@ impl MasterKeyStore {
         Self {
             backend,
             init_lock: Arc::new(Mutex::new(())),
+            key_cache: Arc::new(Mutex::new(None)),
             service: KEYRING_SERVICE.to_string(),
             account: MASTER_KEY_ACCOUNT.to_string(),
         }
     }
 
+    fn cached_master_key(&self) -> Option<Zeroizing<[u8; MASTER_KEY_LEN]>> {
+        self.key_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn store_cached_master_key(&self, key: &Zeroizing<[u8; MASTER_KEY_LEN]>) {
+        *self.key_cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(key.clone());
+    }
+
     pub fn get_or_create_master_key(
         &self,
     ) -> Result<Zeroizing<[u8; MASTER_KEY_LEN]>, KeyringError> {
+        if let Some(cached) = self.cached_master_key() {
+            return Ok(cached);
+        }
         if let Some(encoded) = self.backend.get_password(&self.service, &self.account)? {
-            return decode_master_key(encoded.as_str());
+            let key = decode_master_key(encoded.as_str())?;
+            self.store_cached_master_key(&key);
+            return Ok(key);
         }
 
         // Serialize check-then-act creation so concurrent callers never overwrite each other's key.
         let _guard = self.init_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(cached) = self.cached_master_key() {
+            return Ok(cached);
+        }
         if let Some(encoded) = self.backend.get_password(&self.service, &self.account)? {
-            return decode_master_key(encoded.as_str());
+            let key = decode_master_key(encoded.as_str())?;
+            self.store_cached_master_key(&key);
+            return Ok(key);
         }
 
         let mut key = Zeroizing::new([0u8; MASTER_KEY_LEN]);
@@ -225,12 +337,21 @@ impl MasterKeyStore {
         let encoded = Zeroizing::new(B64.encode(*key));
         self.backend
             .set_password(&self.service, &self.account, &encoded)?;
+        self.store_cached_master_key(&key);
         Ok(key)
     }
 
     pub fn delete_master_key(&self) -> Result<(), KeyringError> {
         let _guard = self.init_lock.lock().unwrap_or_else(|e| e.into_inner());
+        *self.key_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.backend.delete_password(&self.service, &self.account)
+    }
+
+    /// Derives a domain-separated 256-bit SQLCipher key from the OS Keyring master key via HKDF-SHA256.
+    pub fn sqlcipher_key(&self) -> Result<SqlCipherKey, KeyringError> {
+        let master = self.get_or_create_master_key()?;
+        let derived = hkdf_sha256_derive_32(&[], &*master, SQLCIPHER_HKDF_INFO)?;
+        Ok(SqlCipherKey::from_raw_key(&derived))
     }
 
     pub fn seal_bytes(&self, plaintext: &[u8]) -> Result<EncryptedBlob, KeyringError> {
@@ -444,5 +565,102 @@ mod tests {
         };
         let plain = store.open_bytes(&blob).unwrap();
         assert_eq!(&*plain, b"zpw_sek_kat");
+    }
+
+    #[test]
+    fn hkdf_sha256_matches_rfc5869_test_case_1_and_3() {
+        // RFC 5869 Appendix A.1 (first 32 bytes of 42-byte OKM).
+        let ikm = [0x0bu8; 22];
+        let salt = [
+            0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c,
+        ];
+        let info = [0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9];
+        let okm1 = hkdf_sha256_derive_32(&salt, &ikm, &info).unwrap();
+        assert_eq!(
+            crate::common::hex_lower(&*okm1),
+            "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf"
+        );
+
+        // RFC 5869 Appendix A.3 (empty salt, empty info; first 32 bytes of 42-byte OKM).
+        let okm3 = hkdf_sha256_derive_32(&[], &ikm, &[]).unwrap();
+        assert_eq!(
+            crate::common::hex_lower(&*okm3),
+            "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d"
+        );
+    }
+
+    #[test]
+    fn sqlcipher_key_is_domain_separated_and_redacted() {
+        let backend = Arc::new(InMemoryKeyringBackend::default());
+        let fixed_master = [0x42u8; MASTER_KEY_LEN];
+        backend
+            .set_password(
+                KEYRING_SERVICE,
+                MASTER_KEY_ACCOUNT,
+                &B64.encode(fixed_master),
+            )
+            .unwrap();
+        let store = MasterKeyStore::with_backend(backend);
+
+        let key_a = store.sqlcipher_key().unwrap();
+        let key_b = store.sqlcipher_key().unwrap();
+        assert_eq!(key_a.as_hex(), key_b.as_hex());
+        assert_ne!(key_a.as_hex(), crate::common::hex_lower(&fixed_master));
+        assert_eq!(format!("{key_a:?}"), "SqlCipherKey(\"[REDACTED]\")");
+        assert!(SqlCipherKey::from_hex("not-hex").is_err());
+        assert!(SqlCipherKey::from_hex("aa").is_err());
+    }
+
+    #[test]
+    fn master_key_store_caches_key_and_invalidates_on_delete() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CountingBackend {
+            inner: InMemoryKeyringBackend,
+            reads: AtomicUsize,
+        }
+
+        impl MasterKeyBackend for CountingBackend {
+            fn get_password(
+                &self,
+                service: &str,
+                account: &str,
+            ) -> Result<Option<Zeroizing<String>>, KeyringError> {
+                self.reads.fetch_add(1, Ordering::SeqCst);
+                self.inner.get_password(service, account)
+            }
+
+            fn set_password(
+                &self,
+                service: &str,
+                account: &str,
+                secret: &str,
+            ) -> Result<(), KeyringError> {
+                self.inner.set_password(service, account, secret)
+            }
+
+            fn delete_password(&self, service: &str, account: &str) -> Result<(), KeyringError> {
+                self.inner.delete_password(service, account)
+            }
+        }
+
+        let backend = Arc::new(CountingBackend {
+            inner: InMemoryKeyringBackend::default(),
+            reads: AtomicUsize::new(0),
+        });
+        let store = MasterKeyStore::with_backend(Arc::clone(&backend) as Arc<dyn MasterKeyBackend>);
+
+        let first = store.sqlcipher_key().unwrap();
+        let reads_after_first = backend.reads.load(Ordering::SeqCst);
+        let second = store.sqlcipher_key().unwrap();
+        let third = store.sqlcipher_key().unwrap();
+        assert_eq!(first.as_hex(), second.as_hex());
+        assert_eq!(second.as_hex(), third.as_hex());
+        assert_eq!(backend.reads.load(Ordering::SeqCst), reads_after_first);
+
+        store.delete_master_key().unwrap();
+        let after_delete = store.sqlcipher_key().unwrap();
+        assert_ne!(first.as_hex(), after_delete.as_hex());
+        assert!(backend.reads.load(Ordering::SeqCst) > reads_after_first);
     }
 }

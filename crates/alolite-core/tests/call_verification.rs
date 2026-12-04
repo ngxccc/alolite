@@ -187,6 +187,9 @@ async fn simultaneous_local_end_and_peer_409_teardown_is_idempotent() {
 
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
+    let key_store = alolite_core::common::keyring_store::MasterKeyStore::with_backend(Arc::new(
+        alolite_core::common::keyring_store::InMemoryKeyringBackend::default(),
+    ));
     let session = Session::new(
         alolite_core::AppPaths::new(std::env::temp_dir()),
         false,
@@ -195,6 +198,7 @@ async fn simultaneous_local_end_and_peer_409_teardown_is_idempotent() {
     .unwrap();
     let engine = CoreEngine::builder(session)
         .db_path(&db_str)
+        .key_store(key_store.clone())
         .sink(sink)
         .call_audio_mode(CallAudioMode::Null)
         .ring_timeout(Duration::from_secs(60))
@@ -235,7 +239,7 @@ async fn simultaneous_local_end_and_peer_409_teardown_is_idempotent() {
         .count();
     assert_eq!(history_events, 1);
 
-    let store = MessageStore::open(&db_str).unwrap();
+    let store = MessageStore::open_with_keyring(&db_str, &key_store).unwrap();
     let saved = store.messages_for("peer-adv4", 10).unwrap();
     assert_eq!(saved.len(), 1);
     assert_eq!(saved[0].msg_id, "call_40001");

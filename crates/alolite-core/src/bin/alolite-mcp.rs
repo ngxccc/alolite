@@ -59,6 +59,13 @@ async fn main() -> Result<()> {
     let engine = core::CoreEngine::builder(s)
         .call_audio_mode(core::CallAudioMode::Null)
         .build();
+    if let Err(e) = engine.migrate_all_history_dbs().await {
+        logger::log_tag(
+            "store",
+            logger::LogLevel::Warn,
+            &format!("failed to migrate plaintext history DBs to SQLCipher: {e}"),
+        );
+    }
     mcp::run_mcp_stdio_server(engine).await
 }
 

@@ -1,6 +1,6 @@
-# Database and migration standards (SQLite)
+# Database and migration standards (SQLite / SQLCipher)
 
-Persistence is local SQLite via `rusqlite` (bundled), owned by `crates/alolite-core/src/storage/` (`MessageStore`, `threads`, `messages`, `importer`, `sync_ingest`, `thread_cache`). There is no server database and `crates/alolite-core/src/protocol/` never imports `rusqlite`.
+Persistence is local SQLite encrypted at rest with bundled SQLCipher (`rusqlite` with `bundled-sqlcipher`), owned by `crates/alolite-core/src/storage/` (`MessageStore`, `threads`, `messages`, `importer`, `sync_ingest`, `thread_cache`). There is no server database and `crates/alolite-core/src/protocol/` never imports `rusqlite`.
 
 ---
 
@@ -21,9 +21,9 @@ The current tables are `messages (msg_id, thread_id, sender_id, sender_name, tex
 
 ---
 
-## 2. Connection setup
+## 2. Connection setup and encryption at rest
 
-Every opened connection MUST apply:
+Every file-backed `MessageStore` connection MUST apply SQLCipher keying first, using the HKDF-SHA256 domain-separated `SqlCipherKey` derived from `MasterKeyStore` (`PRAGMA key = "x'<64-hex>'"`), verify decryption (`SELECT count(*) FROM sqlite_master`), enforce `0600` file permissions on Unix, and then apply:
 
 ```sql
 PRAGMA journal_mode = WAL;      -- concurrent reads while the worker writes
@@ -35,7 +35,8 @@ PRAGMA foreign_keys = ON;
 Rules:
 
 - `MessageStore` is **not** shared across threads. The worker owns the connection; UI never touches SQLite directly (INV-3).
-- Open `:memory:` for tests and fixtures.
+- Open `:memory:` for unit tests and fixtures, or inject `MasterKeyStore::with_backend(Arc::new(InMemoryKeyringBackend::default()))` for file-backed integration tests so headless CI never requires a live OS Keyring.
+- External backup imports MUST open source files strictly read-only (`SQLITE_OPEN_READ_ONLY`, skipping `init_connection` / WAL / migrations) so user backup files are never mutated in place.
 - Do not hold a `Connection` across `.await`; run DB work inside `spawn_blocking` or a dedicated task.
 
 ---
@@ -60,7 +61,7 @@ Rules:
 - **Batch writes** inside one transaction (`conn.transaction()`), especially history sync.
 - **Upserts are idempotent.** Run `INSERT OR IGNORE`, then a targeted `UPDATE` keyed by `msg_id`.
 - **Bounded reads.** Always set `LIMIT`; never load an unbounded thread into memory.
-- Escape and quote identifiers defensively when building dynamic SQL.
+- Escape and quote identifiers defensively when building dynamic SQL; SQLCipher key pragmas must only accept validated `SqlCipherKey` values.
 
 ---
 
@@ -92,6 +93,14 @@ Rules:
 | Startup safety       | Migration failure aborts startup with a clear error; never run on a corrupted/unknown newer version.                         |
 | Backup               | Before a destructive migration, copy the DB file to `<name>.bak-<user_version>` when feasible.                               |
 
+### Plaintext-to-SQLCipher migration
+
+Existing unencrypted `SQLite format 3` history databases are migrated under both an in-process mutex and a cross-process file lock (`<db>.sqlcipher.lock`):
+
+1. Check `PRAGMA user_version <= CURRENT_SCHEMA_VERSION` before mutating or exporting anything.
+2. Run `PRAGMA wal_checkpoint(TRUNCATE)` and abort if `busy != 0`.
+3. Export via `sqlcipher_export('encrypted')` into a `0600` `.tmp` file guarded by RAII cleanup, copy `user_version`, verify decryption + `user_version`, atomically rename over the original file, and remove stale `-wal`/`-shm` sidecars.
+
 ### Expand and contract (SQLite adaptation)
 
 SQLite has limited `ALTER TABLE`; use the rebuild pattern:
@@ -104,7 +113,7 @@ Never rename or drop a column in the same release that stops writing to it.
 
 ### Unsupported-version guard
 
-If `user_version > CURRENT_SCHEMA_VERSION`, refuse to open the store and tell the user to upgrade the app. Do not write into a newer schema.
+If `user_version > CURRENT_SCHEMA_VERSION`, refuse to open or migrate the store and tell the user to upgrade the app. Do not write into a newer schema.
 
 ---
 
@@ -113,7 +122,8 @@ If `user_version > CURRENT_SCHEMA_VERSION`, refuse to open the store and tell th
 - Local history is user data, so deletion must execute a real `DELETE` rather than a soft delete unless the UI exposes a restore flow.
 - `session.json` is never stored in SQLite.
 - No raw credentials, cookies, or tokens in any column.
-- Tests use `:memory:` or temp files; never the user's real database.
+- File-backed history DBs are encrypted at rest with SQLCipher and restricted to `0600` permissions on Unix.
+- Tests use `:memory:` or temp files with an in-memory keyring backend; never the user's real database or OS Keyring.
 
 ---
 
@@ -123,4 +133,5 @@ If `user_version > CURRENT_SCHEMA_VERSION`, refuse to open the store and tell th
 - [ ] Migration bumps `user_version` atomically and handles fresh + existing DBs.
 - [ ] Hot-path query has explicit projections + `LIMIT` + an index if needed.
 - [ ] Writes are parameterized and idempotent.
+- [ ] File-backed DBs use `SqlCipherKey` + `0600` permissions; backup imports remain read-only.
 - [ ] No blocking DB call on the UI thread.

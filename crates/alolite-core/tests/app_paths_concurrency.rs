@@ -138,6 +138,7 @@ async fn concurrent_engines_isolate_sessions_settings_caches_and_stores_without_
 
         let engine = CoreEngine::builder(session)
             .paths(paths.clone())
+            .key_store(key_store.clone())
             .sink(Arc::new(NoopSink))
             .call_audio_mode(alolite_core::CallAudioMode::Null)
             .build();

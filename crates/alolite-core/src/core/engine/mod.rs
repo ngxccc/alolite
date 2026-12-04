@@ -13,6 +13,7 @@ use super::autoreply::{
 };
 use super::events::{CoreEvent, CoreEventSink, NoopEventSink};
 use crate::common::data_dir::AppPaths;
+use crate::common::keyring_store::MasterKeyStore;
 use crate::core::settings::AppSettings;
 use crate::protocol::messaging::polling::PollState;
 use crate::protocol::messaging::Thread;
@@ -262,6 +263,7 @@ pub struct CoreEngineBuilder {
     paths: AppPaths,
     sink: Arc<dyn CoreEventSink>,
     db_path: Option<String>,
+    key_store: MasterKeyStore,
     call_audio_mode: CallAudioMode,
     ring_timeout: Duration,
     media_watchdog_timeout: Duration,
@@ -286,6 +288,12 @@ impl CoreEngineBuilder {
     #[must_use]
     pub fn db_path(mut self, db_path: impl Into<String>) -> Self {
         self.db_path = Some(db_path.into());
+        self
+    }
+
+    #[must_use]
+    pub fn key_store(mut self, key_store: MasterKeyStore) -> Self {
+        self.key_store = key_store;
         self
     }
 
@@ -328,7 +336,7 @@ impl CoreEngineBuilder {
             .map(|l| l.uin.clone())
             .unwrap_or_default();
         let session_arc = Arc::new(Mutex::new(self.session));
-        let store = StoreHandle::new(paths.clone(), self.db_path, uin);
+        let store = StoreHandle::with_key_store(paths.clone(), self.db_path, uin, self.key_store);
         let signaling = Arc::new(SessionCallSignalingTransport::new(Arc::clone(&session_arc)));
         let call_manager = Arc::new(
             CallManager::with_wiring(
@@ -381,6 +389,7 @@ impl CoreEngine {
             paths,
             sink: Arc::new(NoopEventSink),
             db_path: None,
+            key_store: MasterKeyStore::default(),
             call_audio_mode: CallAudioMode::System,
             ring_timeout: call::DEFAULT_RING_TIMEOUT,
             media_watchdog_timeout: call::DEFAULT_MEDIA_WATCHDOG_TIMEOUT,

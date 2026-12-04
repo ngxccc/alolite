@@ -10,6 +10,7 @@ pub use payload::*;
 
 use super::models::{MessageStore, StoredMessage, StoredThread};
 use super::threads::persist_threads;
+use crate::common::keyring_store::MasterKeyStore;
 use crate::protocol::messaging::Thread;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,15 +20,85 @@ pub struct ImportReport {
     pub sources_read: Vec<String>,
 }
 
+fn copy_store_into_dst(
+    src_store: &MessageStore,
+    dst: &mut MessageStore,
+    file_path: &std::path::Path,
+    report: &mut ImportReport,
+) -> Result<()> {
+    let src_threads = src_store.all_threads().unwrap_or_default();
+    dst.conn.execute_batch("BEGIN")?;
+    let step = (|| -> Result<(usize, usize)> {
+        let mut t_cnt = 0;
+        let mut m_cnt = 0;
+        for st in &src_threads {
+            dst.upsert_thread(st)?;
+            t_cnt += 1;
+        }
+        let mut stmt = src_store.conn.prepare(
+            "SELECT msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json
+             FROM messages ORDER BY ts ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let is_out: i64 = row.get(7).unwrap_or(0);
+            Ok(StoredMessage {
+                msg_id: row.get(0)?,
+                thread_id: row.get(1)?,
+                sender_id: row.get(2).unwrap_or_default(),
+                sender_name: row.get(3).unwrap_or_default(),
+                text: row.get(4).unwrap_or_default(),
+                msg_type: row.get(5).unwrap_or_default(),
+                ts: row.get(6).unwrap_or(0),
+                is_outgoing: is_out != 0,
+                raw_json: row.get(8).unwrap_or_default(),
+            })
+        })?;
+        for r in rows {
+            let sm = r?;
+            if dst.upsert_message(&sm)? {
+                m_cnt += 1;
+            }
+        }
+        Ok((t_cnt, m_cnt))
+    })();
+    match step {
+        Ok((tc, mc)) => {
+            dst.conn.execute_batch("COMMIT")?;
+            report.threads_imported += tc;
+            report.messages_imported += mc;
+            report.sources_read.push(
+                file_path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into(),
+            );
+            Ok(())
+        }
+        Err(e) => {
+            drop(dst.conn.execute_batch("ROLLBACK"));
+            Err(e)
+        }
+    }
+}
+
 pub fn import_history_from_path(
     src: &std::path::Path,
     dst_db_path: impl AsRef<std::path::Path>,
+) -> Result<ImportReport> {
+    import_history_from_path_with_keyring(src, dst_db_path, &MasterKeyStore::default())
+}
+
+pub fn import_history_from_path_with_keyring(
+    src: &std::path::Path,
+    dst_db_path: impl AsRef<std::path::Path>,
+    key_store: &MasterKeyStore,
 ) -> Result<ImportReport> {
     let dst_db_path = dst_db_path.as_ref();
     if !src.exists() {
         anyhow::bail!("Đường dẫn nguồn không tồn tại: {}", src.display());
     }
-    let mut dst = MessageStore::open(dst_db_path)?;
+    let mut dst = MessageStore::open_with_keyring(dst_db_path, key_store)?;
     let mut report = ImportReport::default();
 
     let mut files_to_import = Vec::new();
@@ -79,60 +150,8 @@ pub fn import_history_from_path(
         }
         let bytes = std::fs::read(&file_path)?;
         if bytes.starts_with(b"SQLite format 3") {
-            let src_store = MessageStore::open(file_path.to_string_lossy().as_ref())?;
-            let src_threads = src_store.all_threads().unwrap_or_default();
-            dst.conn.execute_batch("BEGIN")?;
-            let step = (|| -> Result<(usize, usize)> {
-                let mut t_cnt = 0;
-                let mut m_cnt = 0;
-                for st in &src_threads {
-                    dst.upsert_thread(st)?;
-                    t_cnt += 1;
-                }
-                let mut stmt = src_store.conn.prepare(
-                    "SELECT msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json
-                     FROM messages ORDER BY ts ASC",
-                )?;
-                let rows = stmt.query_map([], |row| {
-                    let is_out: i64 = row.get(7).unwrap_or(0);
-                    Ok(StoredMessage {
-                        msg_id: row.get(0)?,
-                        thread_id: row.get(1)?,
-                        sender_id: row.get(2).unwrap_or_default(),
-                        sender_name: row.get(3).unwrap_or_default(),
-                        text: row.get(4).unwrap_or_default(),
-                        msg_type: row.get(5).unwrap_or_default(),
-                        ts: row.get(6).unwrap_or(0),
-                        is_outgoing: is_out != 0,
-                        raw_json: row.get(8).unwrap_or_default(),
-                    })
-                })?;
-                for r in rows {
-                    let sm = r?;
-                    if dst.upsert_message(&sm)? {
-                        m_cnt += 1;
-                    }
-                }
-                Ok((t_cnt, m_cnt))
-            })();
-            match step {
-                Ok((tc, mc)) => {
-                    dst.conn.execute_batch("COMMIT")?;
-                    report.threads_imported += tc;
-                    report.messages_imported += mc;
-                    report.sources_read.push(
-                        file_path
-                            .file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .into(),
-                    );
-                }
-                Err(e) => {
-                    drop(dst.conn.execute_batch("ROLLBACK"));
-                    return Err(e);
-                }
-            }
+            let src_store = MessageStore::open_unencrypted(&file_path)?;
+            copy_store_into_dst(&src_store, &mut dst, &file_path, &mut report)?;
         } else if let Ok(text) = std::str::from_utf8(&bytes) {
             if let Ok(threads) = serde_json::from_str::<Vec<Thread>>(text) {
                 let added = persist_threads(&mut dst, &threads)?;
@@ -185,6 +204,10 @@ pub fn import_history_from_path(
                     }
                     drop(std::fs::remove_file(&tmp_path));
                 }
+            } else if let Ok(src_store) =
+                MessageStore::open_with_keyring_readonly(&file_path, key_store)
+            {
+                copy_store_into_dst(&src_store, &mut dst, &file_path, &mut report)?;
             }
         }
     }
