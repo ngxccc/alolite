@@ -56,6 +56,7 @@ pub struct CoreBootstrapSnapshot {
     pub display_name: String,
     pub avatar: Option<String>,
     pub threads: Vec<Thread>,
+    pub contact_aliases: HashMap<String, String>,
     pub settings: AppSettings,
     pub saved_accounts: Vec<AccountProfile>,
     pub popular_stickers: Vec<StickerItem>,
@@ -245,6 +246,9 @@ pub enum CoreEventDto {
         online: Option<(bool, String)>,
     },
     FriendRequestsLoaded(Vec<IncomingFriendRequest>),
+    ContactAliasesSynced {
+        aliases: HashMap<String, String>,
+    },
     QuoteSent {
         client_message_id: String,
         thread_id: String,
@@ -543,6 +547,7 @@ impl From<CoreEvent> for CoreEventDto {
                 online,
             },
             CoreEvent::FriendRequestsLoaded(requests) => Self::FriendRequestsLoaded(requests),
+            CoreEvent::ContactAliasesSynced(aliases) => Self::ContactAliasesSynced { aliases },
             CoreEvent::QuoteSent {
                 client_message_id,
                 thread_id,
@@ -1156,6 +1161,10 @@ pub enum CoreCommand {
         user_name: String,
     },
     GetFriendRequests,
+    SetContactAlias {
+        friend_id: String,
+        alias: String,
+    },
     DismissRecommendation {
         user_id: String,
     },

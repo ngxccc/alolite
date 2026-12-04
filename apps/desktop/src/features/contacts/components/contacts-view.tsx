@@ -1,13 +1,15 @@
 import { useEffect, useState } from "react";
-import { Search, UserPlus, Users, UserCheck, ArrowUpDown } from "lucide-react";
+import { ArrowUpDown, Pencil, Search, UserCheck, UserPlus, Users } from "lucide-react";
 import {
   acceptFriend,
   addFriend,
   dismissRecommendation,
   getFriendRequests,
   rejectFriend,
+  setContactAlias,
   undoFriend,
 } from "@/shared/commands/contacts";
+import { ContactAliasDialog } from "@/shared/ui/contact-alias-dialog";
 import { Button } from "@/shared/ui/button";
 import { Card } from "@/shared/ui/card";
 import { Input } from "@/shared/ui/input";
@@ -74,6 +76,7 @@ export function ContactsView() {
   const contactsSearchQuery = useContactsStore((s) => s.contactsSearchQuery);
   const friendStatusMap = useContactsStore((s) => s.friendStatusByUid);
   const friendRequests = useContactsStore((s) => s.friendRequests);
+  const contactAliases = useContactsStore((s) => s.contactAliases);
 
   useEffect(() => {
     if (sub === "friend_requests") {
@@ -93,6 +96,7 @@ export function ContactsView() {
   const [pendingThreadId, setPendingThreadId] = useState<string | null>(null);
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState<string | null>(null);
+  const [aliasTarget, setAliasTarget] = useState<Thread | null>(null);
 
   const openThread = (threadId: string) => {
     const isHidden = settings?.hidden_threads.includes(threadId);
@@ -253,6 +257,7 @@ export function ContactsView() {
                 sortKey={sortKey}
                 onSort={setUserSortKey}
                 onSelectThread={openThread}
+                onEditAlias={setAliasTarget}
               />
             )}
           </div>
@@ -303,6 +308,18 @@ export function ContactsView() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {aliasTarget && (
+        <ContactAliasDialog
+          open={Boolean(aliasTarget)}
+          onOpenChange={(open) => {
+            if (!open) setAliasTarget(null);
+          }}
+          friendId={aliasTarget.id}
+          displayName={aliasTarget.name || aliasTarget.id}
+          currentAlias={contactAliases[aliasTarget.id] ?? ""}
+          onSave={setContactAlias}
+        />
+      )}
     </div>
   );
 }
@@ -316,6 +333,7 @@ interface ContactListPanelProps {
   sortKey: SortKey;
   onSort: (k: SortKey) => void;
   onSelectThread: (threadId: string) => void;
+  onEditAlias: (thread: Thread) => void;
 }
 
 function ContactListPanel({
@@ -327,6 +345,7 @@ function ContactListPanel({
   sortKey,
   onSort,
   onSelectThread,
+  onEditAlias,
 }: ContactListPanelProps) {
   const isGroups = sub === "groups";
   const captionLabel = TAB_CAPTION[sub];
@@ -428,6 +447,7 @@ function ContactListPanel({
                   thread={t}
                   mediaCache={mediaCache}
                   onSelectThread={onSelectThread}
+                  onEditAlias={onEditAlias}
                 />
               ))}
             </div>
@@ -444,26 +464,43 @@ interface RowProps {
   onSelectThread: (threadId: string) => void;
 }
 
-function FriendRow({ thread, mediaCache, onSelectThread }: RowProps) {
+function FriendRow({
+  thread,
+  mediaCache,
+  onSelectThread,
+  onEditAlias,
+}: RowProps & { onEditAlias: (thread: Thread) => void }) {
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      onClick={() => onSelectThread(thread.id)}
-      className="group flex h-14 w-full justify-start gap-3 rounded-none px-4 text-left font-normal hover:bg-foreground/5"
-    >
-      <UserAvatar
-        id={thread.id}
-        name={thread.name}
-        avatarUrl={thread.avatar}
-        isGroup={false}
-        size={40}
-        mediaCache={mediaCache}
-      />
-      <span className="min-w-0 flex-1 truncate text-base font-medium text-foreground">
-        {thread.name}
-      </span>
-    </Button>
+    <div className="group flex h-14 w-full items-center gap-1 pr-2 hover:bg-foreground/5">
+      <Button
+        type="button"
+        variant="ghost"
+        onClick={() => onSelectThread(thread.id)}
+        className="flex h-14 min-w-0 flex-1 justify-start gap-3 rounded-none px-4 text-left font-normal hover:bg-transparent"
+      >
+        <UserAvatar
+          id={thread.id}
+          name={thread.name}
+          avatarUrl={thread.avatar}
+          isGroup={false}
+          size={40}
+          mediaCache={mediaCache}
+        />
+        <span className="min-w-0 flex-1 truncate text-base font-medium text-foreground">
+          {thread.name}
+        </span>
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        aria-label={`Đặt biệt danh cho ${thread.name || thread.id}`}
+        onClick={() => onEditAlias(thread)}
+        className="h-8 w-8 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100"
+      >
+        <Pencil className="h-4 w-4" aria-hidden="true" />
+      </Button>
+    </div>
   );
 }
 

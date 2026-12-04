@@ -182,19 +182,13 @@ export function mergeThreadInto(existing: Thread, incoming: Thread): Thread {
       if (matchedKey !== key) {
         seen.delete(matchedKey);
       }
-      const prevNumeric = /^\d{6,}$/.test(prev.sender.trim());
       const incNonNumeric = Boolean(m.sender) && !/^\d{6,}$/.test(m.sender.trim());
       const resolvedKind = m.kind && m.kind !== "unknown" ? m.kind : prev.kind;
       seen.set(key, {
         ...prev,
         ...m,
         kind: resolvedKind,
-        sender:
-          prevNumeric && incNonNumeric
-            ? m.sender
-            : prev.sender && !prevNumeric
-              ? prev.sender
-              : m.sender,
+        sender: incNonNumeric ? m.sender : prev.sender || m.sender,
         sender_id: m.sender_id ?? prev.sender_id,
         reply_to_sender: m.reply_to_sender ?? prev.reply_to_sender,
       });

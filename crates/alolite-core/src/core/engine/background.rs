@@ -310,7 +310,7 @@ impl CoreEngine {
             .map(|l| l.send2me_id.clone())
             .unwrap_or_default();
         let transport = SessionSyncTransport(s_snap);
-        let outcome = MessageSyncPipeline::ingest_ws_event(
+        let mut outcome = MessageSyncPipeline::ingest_ws_event(
             &transport,
             &self.store,
             &self.known_threads,
@@ -342,7 +342,12 @@ impl CoreEngine {
             }
             self.handle_sync_control_event(s_snap, sync_ev).await;
         }
+        if outcome.has_alias_sync {
+            self.sync_contact_aliases_from_server(s_snap, &uin, expected_epoch, 4)
+                .await;
+        }
         if !outcome.threads.is_empty() && self.store.matches_account_epoch(&uin, expected_epoch) {
+            self.apply_cached_aliases_to_threads(&mut outcome.threads, &send2me_id);
             self.dispatch_autoreplies(s_snap, &outcome.threads).await;
             if self.store.matches_account_epoch(&uin, expected_epoch) {
                 self.emit(CoreEvent::ThreadsUpdated(outcome.threads));

@@ -143,6 +143,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       uin: "999",
       display_name: "Test",
       avatar: null,
+      contact_aliases: {},
       threads: [t1, t2],
       settings,
       saved_accounts: [],
@@ -210,6 +211,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       uin: "999",
       display_name: "Me",
       avatar: null,
+      contact_aliases: {},
       threads: [t1, t2],
       settings,
       saved_accounts: [],
@@ -266,6 +268,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       uin: "999",
       display_name: "Me",
       avatar: null,
+      contact_aliases: {},
       threads: [newer, older],
       settings,
       saved_accounts: [],
@@ -307,6 +310,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       uin: "999",
       display_name: "Me",
       avatar: null,
+      contact_aliases: {},
       threads: [baseThread],
       settings,
       saved_accounts: [],
@@ -479,6 +483,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       uin: "",
       display_name: "",
       avatar: null,
+      contact_aliases: {},
       threads: [],
       settings,
       saved_accounts: [],
@@ -631,6 +636,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       uin: "999",
       display_name: "Me",
       avatar: null,
+      contact_aliases: {},
       threads: [t1],
       settings,
       saved_accounts: [],
@@ -781,6 +787,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       uin: "999",
       display_name: "Me",
       avatar: null,
+      contact_aliases: {},
       threads: [pinnedThread, newerThread],
       settings,
       saved_accounts: [],
@@ -821,5 +828,41 @@ describe("coreEventRouter + feature domain invariants", () => {
       false,
     );
     expect(useChatStore.getState().threads.map((t) => t.id)).toEqual(["u_new", "u_old"]);
+  });
+
+  it("hydrates and updates contactAliases on bootstrapStores and ContactAliasesSynced", () => {
+    bootstrapStores({
+      app_version: "0.4.0",
+      dev_mode: false,
+      logged_in: true,
+      uin: "100",
+      display_name: "Me",
+      avatar: null,
+      threads: [],
+      contact_aliases: { "1001": "Anh Minh" },
+      settings: makeSettings(),
+      saved_accounts: [],
+      popular_stickers: [],
+      onion_stickers: [],
+      pinned_packs: [],
+      app_logo_data_url: "",
+      active_db_path: "",
+      sync_running: false,
+      phone_sync_running: false,
+      inline_video_supported: true,
+      inline_video_reason: null,
+      voice_call_supported: true,
+      voice_call_reason: null,
+    });
+    expect(useContactsStore.getState().contactAliases).toEqual({ "1001": "Anh Minh" });
+
+    dispatchCoreEvent({
+      type: "ContactAliasesSynced",
+      payload: { aliases: { "1001": "Minh Dev", "1002": "Em Lan" } },
+    });
+    expect(useContactsStore.getState().contactAliases).toEqual({
+      "1001": "Minh Dev",
+      "1002": "Em Lan",
+    });
   });
 });

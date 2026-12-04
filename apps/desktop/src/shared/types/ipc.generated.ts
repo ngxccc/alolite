@@ -150,6 +150,7 @@ export type CoreBootstrapSnapshot = {
 	display_name: string,
 	avatar: string | null,
 	threads: Thread[],
+	contact_aliases: { [key in string]: string },
 	settings: AppSettings,
 	saved_accounts: AccountProfile[],
 	popular_stickers: StickerItem[],
@@ -302,7 +303,10 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 } } | { type: "UndoFriend"; payload: {
 	user_id: string,
 	user_name: string,
-} } | { type: "GetFriendRequests" } | { type: "DismissRecommendation"; payload: {
+} } | { type: "GetFriendRequests" } | { type: "SetContactAlias"; payload: {
+	friend_id: string,
+	alias: string,
+} } | { type: "DismissRecommendation"; payload: {
 	user_id: string,
 } } | { type: "DownloadFile"; payload: {
 	url: string,
@@ -448,7 +452,9 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	user_id: string,
 	status: FriendshipStatus,
 	online: [boolean, string] | null,
-} } | { type: "FriendRequestsLoaded"; payload: IncomingFriendRequest[] } | { type: "QuoteSent"; payload: {
+} } | { type: "FriendRequestsLoaded"; payload: IncomingFriendRequest[] } | { type: "ContactAliasesSynced"; payload: {
+	aliases: { [key in string]: string },
+} } | { type: "QuoteSent"; payload: {
 	client_message_id: string,
 	thread_id: string,
 	text: string,

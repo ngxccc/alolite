@@ -20,6 +20,7 @@ export function bootstrapStores(snap: CoreBootstrapSnapshot): void {
   const ui = useUIStore.getState();
   const chat = useChatStore.getState();
   const call = useCallStore.getState();
+  const contacts = useContactsStore.getState();
   const media = useMediaCacheStore.getState();
 
   auth.setBootstrapped(true, snap.app_version);
@@ -54,6 +55,7 @@ export function bootstrapStores(snap: CoreBootstrapSnapshot): void {
     snap.settings.speaker_gain_percent,
   );
   call.setVoiceCallSupport(snap.voice_call_supported, snap.voice_call_reason ?? null);
+  contacts.setContactAliases(snap.contact_aliases);
   chat.setThreads(sorted);
   chat.selectThread(null);
   chat.setInfoDrawerOpen(snap.settings.info_drawer_open);
@@ -524,6 +526,10 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
 
     case "FriendRequestsLoaded":
       contacts.setFriendRequests(event.payload);
+      return;
+
+    case "ContactAliasesSynced":
+      contacts.setContactAliases(event.payload.aliases);
       return;
 
     case "CallStateChanged":

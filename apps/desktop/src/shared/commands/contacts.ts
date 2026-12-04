@@ -33,3 +33,7 @@ export function rejectFriend(userId: string, userName: string): Promise<void> {
 export function undoFriend(userId: string, userName: string): Promise<void> {
   return getIpcClient().undoFriend(userId, userName);
 }
+
+export function setContactAlias(friendId: string, alias: string): Promise<void> {
+  return getIpcClient().setContactAlias(friendId, alias);
+}

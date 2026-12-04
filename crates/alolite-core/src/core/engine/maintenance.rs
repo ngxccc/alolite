@@ -174,6 +174,7 @@ impl CoreEngine {
         if logged_in && !threads.is_empty() {
             let s_snap = self.session.lock().await.clone();
             crate::protocol::social::groups::resolve_thread_names(&s_snap, &mut threads).await;
+            self.apply_cached_aliases_to_threads(&mut threads, &send2me_id);
         }
         if !send2me_id.is_empty() {
             for t in threads.iter_mut() {
@@ -263,6 +264,7 @@ impl CoreEngine {
             display_name,
             avatar,
             threads,
+            contact_aliases: self.contact_aliases_snapshot(),
             settings,
             saved_accounts,
             popular_stickers,

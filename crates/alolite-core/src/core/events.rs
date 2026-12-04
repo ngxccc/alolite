@@ -217,6 +217,7 @@ pub enum CoreEvent {
         online: Option<(bool, String)>,
     },
     FriendRequestsLoaded(Vec<IncomingFriendRequest>),
+    ContactAliasesSynced(HashMap<String, String>),
     QuoteSent {
         client_message_id: String,
         thread_id: String,

@@ -11,6 +11,7 @@ import {
   ChevronDown,
   ChevronRight,
   FileText,
+  Pencil,
   Pin,
   Trash2,
   UserCheck,
@@ -24,8 +25,10 @@ import {
   addFriend,
   deleteThreadWithFeedback,
   rejectFriend,
+  setContactAlias,
   undoFriend,
 } from "@/shared/commands";
+import { ContactAliasDialog } from "@/shared/ui/contact-alias-dialog";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { Button } from "@/shared/ui/button";
 import {
@@ -84,10 +87,12 @@ export function InfoDrawer() {
   const toggleInfoDrawer = useChatStore((s) => s.toggleInfoDrawer);
   const friendStatusMap = useContactsStore((s) => s.friendStatusByUid);
   const userOnlineMap = useContactsStore((s) => s.userOnlineMap);
+  const contactAliases = useContactsStore((s) => s.contactAliases);
   const mediaCache = useMediaCacheStore((s) => s.mediaCache);
   const setImageViewerState = useUIStore((s) => s.setImageViewerState);
 
   const [membersExpanded, setMembersExpanded] = useState(true);
+  const [aliasDialogOpen, setAliasDialogOpen] = useState(false);
 
   const thread = threads.find((t) => t.id === selectedThreadId);
   if (!infoDrawerOpen || !thread) return null;
@@ -237,10 +242,22 @@ export function InfoDrawer() {
           size={56}
           mediaCache={mediaCache}
         />
-        <div className="mt-1 flex items-center gap-1.5">
-          <span className="max-w-55 truncate text-sm font-semibold text-foreground">
+        <div className="mt-1 flex items-center gap-1">
+          <span className="max-w-52 truncate text-sm font-semibold text-foreground">
             {thread.name || thread.id}
           </span>
+          {!thread.is_group && !isCloud && friendStatus !== "Stranger" && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Đặt biệt danh"
+              onClick={() => setAliasDialogOpen(true)}
+              className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
+            >
+              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+          )}
         </div>
 
         <div className="text-xs text-muted-foreground tabular-nums">
@@ -472,6 +489,16 @@ export function InfoDrawer() {
           Xóa cuộc trò chuyện
         </Button>
       </div>
+      {!thread.is_group && !isCloud && (
+        <ContactAliasDialog
+          open={aliasDialogOpen}
+          onOpenChange={setAliasDialogOpen}
+          friendId={thread.id}
+          displayName={thread.name || thread.id}
+          currentAlias={contactAliases[thread.id] ?? ""}
+          onSave={setContactAlias}
+        />
+      )}
     </aside>
   );
 }

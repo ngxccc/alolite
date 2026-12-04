@@ -146,6 +146,7 @@ impl CoreEngine {
         self.poll_failures.store(0, Ordering::Relaxed);
         self.poll_paused_until.store(0, Ordering::Relaxed);
         self.set_known_threads(Vec::new());
+        self.clear_contact_aliases();
     }
 
     /// Persists a cloned `Session` snapshot on `spawn_blocking` (`INV-3`) so OS Keyring IPC
@@ -769,6 +770,7 @@ impl CoreEngine {
     pub async fn wipe_local_data(&self) {
         self.store.wipe_local_data().await;
         self.set_known_threads(Vec::new());
+        self.clear_contact_aliases();
         remove_file_best_effort(self.paths.legacy_history_db()).await;
         remove_file_best_effort(self.paths.threads_cache_file()).await;
         self.emit(CoreEvent::LocalDataWiped);

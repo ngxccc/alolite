@@ -698,6 +698,10 @@ impl CoreEngine {
         if !self.store.matches_account_epoch(&start_uin, start_epoch) {
             return;
         }
+        if let Some(aliases) = outcome.aliases {
+            self.replace_contact_aliases(aliases.clone());
+            self.emit(CoreEvent::ContactAliasesSynced(aliases));
+        }
         if let Some(pinned) = outcome.pinned {
             self.apply_pinned_snapshot(&start_uin, start_epoch, pinned)
                 .await;
@@ -1089,12 +1093,13 @@ impl CoreEngine {
                             }
                         }
                         PollTickOutcome::Updated {
-                            threads,
+                            mut threads,
                             mute_events,
                             hidden_chat_events,
                             pinned_events,
                             sync_controls,
                             has_reset,
+                            has_alias_sync,
                         } => {
                             for sync_ev in sync_controls {
                                 if !self.store.matches_account_epoch(&uin, start_epoch) {
@@ -1124,7 +1129,17 @@ impl CoreEngine {
                                 self.apply_pinned_controls(&uin, start_epoch, pinned_events)
                                     .await;
                             }
+                            if has_alias_sync {
+                                self.sync_contact_aliases_from_server(&s, &uin, start_epoch, 4)
+                                    .await;
+                            }
                             if !threads.is_empty() {
+                                let send2me_id = s
+                                    .login
+                                    .as_ref()
+                                    .map(|l| l.send2me_id.as_str())
+                                    .unwrap_or_default();
+                                self.apply_cached_aliases_to_threads(&mut threads, send2me_id);
                                 self.dispatch_autoreplies(&s, &threads).await;
                                 if self.store.matches_account_epoch(&uin, start_epoch) {
                                     self.emit(CoreEvent::ThreadsUpdated(threads));

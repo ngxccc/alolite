@@ -350,6 +350,12 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.get_friend_requests().await;
             }
+            CoreCommand::SetContactAlias { friend_id, alias } => {
+                self.require_authenticated().await?;
+                self.set_contact_alias(friend_id, alias)
+                    .await
+                    .map_err(|e| CoreErrorDto::internal(e.to_string()))?;
+            }
             CoreCommand::DismissRecommendation { user_id } => {
                 self.require_authenticated().await?;
                 self.dismiss_recommendation(user_id).await;

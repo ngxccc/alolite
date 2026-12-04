@@ -17,6 +17,7 @@ export interface ContactsStoreState {
   friendStatusByUid: Record<string, FriendshipStatus | undefined>;
   userOnlineMap: Record<string, [boolean, string] | undefined>;
   friendRequests: IncomingFriendRequest[];
+  contactAliases: Record<string, string>;
 
   setContactsSubTab: (tab: ContactsSubTab) => void;
   setContactsSearchQuery: (query: string) => void;
@@ -27,6 +28,7 @@ export interface ContactsStoreState {
   setFriendStatus: (uid: string, status: FriendshipStatus) => void;
   setUserOnline: (uid: string, online: [boolean, string]) => void;
   setFriendRequests: (requests: IncomingFriendRequest[]) => void;
+  setContactAliases: (aliases: Record<string, string>) => void;
   removeFriendRequest: (uid: string) => void;
   resetPhoneLookup: () => void;
   resetContacts: () => void;
@@ -41,6 +43,7 @@ export const useContactsStore = create<ContactsStoreState>()(
     phoneLookupResult: null,
     phoneLookupError: null,
     friendRequests: [],
+    contactAliases: {},
     friendStatusByUid: {},
     userOnlineMap: {},
 
@@ -92,6 +95,11 @@ export const useContactsStore = create<ContactsStoreState>()(
         state.friendRequests = requests;
       }),
 
+    setContactAliases: (aliases) =>
+      set((state) => {
+        state.contactAliases = aliases;
+      }),
+
     removeFriendRequest: (uid) =>
       set((state) => {
         state.friendRequests = state.friendRequests.filter((r) => r.user_id !== uid);
@@ -114,6 +122,7 @@ export const useContactsStore = create<ContactsStoreState>()(
         state.phoneLookupError = null;
         state.friendStatusByUid = {};
         state.userOnlineMap = {};
+        state.contactAliases = {};
       }),
   })),
 );

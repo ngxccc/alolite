@@ -134,3 +134,172 @@ impl CoreEngine {
         }
     }
 }
+
+use std::collections::HashMap;
+
+use super::store_handle::StoreHandle;
+use crate::protocol::messaging::Thread;
+use crate::protocol::session::Session;
+use crate::protocol::social::aliases::{
+    apply_contact_aliases_to_threads, fetch_contact_aliases, remove_contact_alias,
+    update_contact_alias,
+};
+use crate::protocol::social::groups::get_mini_profiles;
+
+fn restore_original_names_for_uids(
+    threads: &mut [Thread],
+    restored: &HashMap<String, String>,
+    send2me_id: &str,
+) {
+    if restored.is_empty() {
+        return;
+    }
+    for t in threads.iter_mut() {
+        let is_cloud = !send2me_id.is_empty() && t.id == send2me_id;
+        if !t.is_group && !is_cloud && !t.name.contains("Cloud của tôi") {
+            if let Some(name) = restored.get(&t.id) {
+                t.name = name.clone();
+            }
+        }
+        for member in &mut t.presentation.members {
+            if let Some(name) = restored.get(&member.id) {
+                member.name = name.clone();
+            }
+        }
+        if !t.presentation.last_sender_id.is_empty() {
+            if let Some(name) = restored.get(&t.presentation.last_sender_id) {
+                t.presentation.last_sender = name.clone();
+            }
+        }
+        let msg_senders: HashMap<String, String> = t
+            .messages
+            .iter()
+            .filter_map(|m| {
+                let uid = m.sender_id.as_deref()?;
+                restored.get(uid).map(|name| (m.id.clone(), name.clone()))
+            })
+            .collect();
+        for msg in &mut t.messages {
+            if let Some(uid) = msg.sender_id.as_deref() {
+                if let Some(name) = restored.get(uid) {
+                    msg.sender = name.clone();
+                }
+            }
+            if let Some(reply_id) = msg.reply_to_id.as_deref() {
+                if let Some(name) = msg_senders.get(reply_id) {
+                    msg.reply_to_sender = Some(name.clone());
+                }
+            }
+        }
+    }
+}
+
+impl CoreEngine {
+    pub(super) async fn sync_contact_aliases_from_server(
+        &self,
+        s: &Session,
+        uin: &str,
+        expected_epoch: u64,
+        src: i32,
+    ) {
+        let new_aliases = match fetch_contact_aliases(s, src).await {
+            Ok(map) => map,
+            Err(e) => {
+                crate::logger::log_error("core::sync_contact_aliases", &e.to_string());
+                return;
+            }
+        };
+        if !self.store.matches_account_epoch(uin, expected_epoch) {
+            return;
+        }
+        let prev_aliases = self.contact_aliases_snapshot();
+        let removed_uids: Vec<String> = prev_aliases
+            .keys()
+            .filter(|uid| !new_aliases.contains_key(*uid))
+            .cloned()
+            .collect();
+
+        let restored = if removed_uids.is_empty() {
+            HashMap::new()
+        } else {
+            get_mini_profiles(s, &removed_uids)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|(uid, profile)| profile.display_name().map(|name| (uid, name)))
+                .collect()
+        };
+        if !self.store.matches_account_epoch(uin, expected_epoch) {
+            return;
+        }
+
+        self.replace_contact_aliases(new_aliases.clone());
+        let send2me_id = s
+            .login
+            .as_ref()
+            .map(|l| l.send2me_id.as_str())
+            .unwrap_or_default();
+        let mut threads = self.list_threads(StoreHandle::PRELOAD_MSGS).await;
+        if !self.store.matches_account_epoch(uin, expected_epoch) {
+            return;
+        }
+        restore_original_names_for_uids(&mut threads, &restored, send2me_id);
+        apply_contact_aliases_to_threads(&mut threads, &new_aliases, send2me_id);
+        self.store.persist_threads(threads.clone()).await;
+        self.set_known_threads_from_threads(&threads);
+        self.emit(CoreEvent::ContactAliasesSynced(new_aliases));
+        self.emit(CoreEvent::ThreadsUpdated(threads));
+    }
+
+    pub async fn set_contact_alias(&self, friend_id: String, alias: String) -> anyhow::Result<()> {
+        let friend_id = friend_id.trim().to_string();
+        if friend_id.is_empty() {
+            anyhow::bail!("Thiếu ID liên hệ");
+        }
+        let trimmed = alias.trim().to_string();
+        let s = self.session.lock().await.clone();
+        let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
+        let send2me_id = s
+            .login
+            .as_ref()
+            .map(|l| l.send2me_id.clone())
+            .unwrap_or_default();
+        let epoch = self.store.current_epoch();
+
+        let mut restored = HashMap::new();
+        if trimmed.is_empty() {
+            remove_contact_alias(&s, &friend_id).await?;
+            if let Ok(profiles) = get_mini_profiles(&s, std::slice::from_ref(&friend_id)).await {
+                if let Some(name) = profiles.get(&friend_id).and_then(|p| p.display_name()) {
+                    restored.insert(friend_id.clone(), name);
+                }
+            }
+        } else {
+            update_contact_alias(&s, &friend_id, &trimmed).await?;
+        }
+
+        if !self.store.matches_account_epoch(&uin, epoch) {
+            return Ok(());
+        }
+
+        let mut aliases = self.contact_aliases_snapshot();
+        if trimmed.is_empty() {
+            aliases.remove(&friend_id);
+        } else {
+            aliases.insert(friend_id.clone(), trimmed);
+        }
+        self.replace_contact_aliases(aliases.clone());
+
+        let mut threads = self.list_threads(StoreHandle::PRELOAD_MSGS).await;
+        if !self.store.matches_account_epoch(&uin, epoch) {
+            return Ok(());
+        }
+        restore_original_names_for_uids(&mut threads, &restored, &send2me_id);
+        apply_contact_aliases_to_threads(&mut threads, &aliases, &send2me_id);
+        self.store.persist_threads(threads.clone()).await;
+        self.set_known_threads_from_threads(&threads);
+        self.emit(CoreEvent::ContactAliasesSynced(aliases));
+        self.emit(CoreEvent::ThreadsUpdated(threads));
+        Ok(())
+    }
+}

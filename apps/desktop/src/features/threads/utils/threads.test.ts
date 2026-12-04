@@ -306,4 +306,39 @@ describe("threads domain utils", () => {
     const merged = mergeThreadInto(existing, incomingUnpinned);
     expect(merged.presentation.pinned).toBe(false);
   });
+
+  it("updates resolved non-numeric sender when contact alias changes", () => {
+    const existing: Thread = {
+      ...thread("g_1", 1000),
+      is_group: true,
+      messages: [
+        {
+          id: "m1",
+          sender: "Nguyen Van A",
+          sender_id: "1001",
+          text: "hello",
+          time: "10:00",
+          is_outgoing: false,
+          ts: 1000,
+        },
+      ],
+    };
+    const incoming: Thread = {
+      ...thread("g_1", 1000),
+      is_group: true,
+      messages: [
+        {
+          id: "m1",
+          sender: "Anh Minh",
+          sender_id: "1001",
+          text: "hello",
+          time: "10:00",
+          is_outgoing: false,
+          ts: 1000,
+        },
+      ],
+    };
+    const merged = mergeThreadInto(existing, incoming);
+    expect(merged.messages[0]?.sender).toBe("Anh Minh");
+  });
 });

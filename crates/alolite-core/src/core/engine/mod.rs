@@ -258,6 +258,7 @@ pub struct CoreEngine {
     pub(super) autoreply_io_lock: Mutex<()>,
     // Short-critical-section cache of GIF category id -> name for search fallback when server returns 212.
     pub(super) gif_category_names: StdMutex<HashMap<u64, String>>,
+    pub(super) contact_aliases: StdMutex<HashMap<String, String>>,
     pub(super) settings: SettingsOwner,
 }
 
@@ -380,6 +381,7 @@ impl CoreEngineBuilder {
             autoreply_rules: Arc::new(StdMutex::new(autoreply_rules)),
             autoreply_io_lock: Mutex::new(()),
             gif_category_names: StdMutex::new(HashMap::new()),
+            contact_aliases: StdMutex::new(HashMap::new()),
             settings: SettingsOwner::new(settings, settings_path, self.persist_settings),
         })
     }
@@ -515,6 +517,32 @@ impl CoreEngine {
 
     pub(super) fn known_threads_snapshot(&self) -> Vec<(String, String, bool)> {
         sync_pipeline::snapshot_known_threads(&self.known_threads)
+    }
+
+    pub(super) fn contact_aliases_snapshot(&self) -> HashMap<String, String> {
+        self.contact_aliases
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn replace_contact_aliases(&self, aliases: HashMap<String, String>) {
+        if let Ok(mut g) = self.contact_aliases.lock() {
+            *g = aliases;
+        }
+    }
+
+    pub(super) fn clear_contact_aliases(&self) {
+        if let Ok(mut g) = self.contact_aliases.lock() {
+            g.clear();
+        }
+    }
+
+    pub(super) fn apply_cached_aliases_to_threads(&self, threads: &mut [Thread], send2me_id: &str) {
+        let aliases = self.contact_aliases_snapshot();
+        crate::protocol::social::aliases::apply_contact_aliases_to_threads(
+            threads, &aliases, send2me_id,
+        );
     }
 
     pub async fn status(&self) -> CoreStatus {

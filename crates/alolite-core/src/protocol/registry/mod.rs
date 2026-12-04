@@ -545,10 +545,14 @@ pub mod social {
         CommandSpec::new(12030, ApiDomain::Profile, "/api/social/group/members");
     pub const PROFILE_LAST_ONLINE: CommandSpec =
         CommandSpec::new(12090, ApiDomain::Profile, "/api/social/profile/lastOnline");
-    pub const ALIAS_LIST_V2: CommandSpec =
-        CommandSpec::new(12205, ApiDomain::Alias, "/api/alias/list/v2");
+    pub const ALIAS_LIST: CommandSpec =
+        CommandSpec::new(12200, ApiDomain::Alias, "/api/alias/list");
     pub const ALIAS_UPDATE: CommandSpec =
         CommandSpec::new(12201, ApiDomain::Alias, "/api/alias/update");
+    pub const ALIAS_REMOVE: CommandSpec =
+        CommandSpec::new(12202, ApiDomain::Alias, "/api/alias/remove");
+    pub const ALIAS_LIST_V2: CommandSpec =
+        CommandSpec::new(12205, ApiDomain::Alias, "/api/alias/list/v2");
     pub const MSG_REACTION: CommandSpec =
         CommandSpec::new(12410, ApiDomain::Reaction, "/api/message/reaction");
     pub const GROUP_REACTION: CommandSpec =

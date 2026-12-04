@@ -308,6 +308,11 @@ export const ipc = {
       payload: { user_id: userId, user_name: userName },
     }),
   getFriendRequests: () => dispatch({ type: "GetFriendRequests" }),
+  setContactAlias: (friendId: string, alias: string) =>
+    dispatchStrict({
+      type: "SetContactAlias",
+      payload: { friend_id: friendId, alias },
+    }),
   dismissRecommendation: (userId: string) =>
     dispatch({ type: "DismissRecommendation", payload: { user_id: userId } }),
   saveSettings: (settings: AppSettings) => call<AppSettings>("save_settings", { settings }),

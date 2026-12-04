@@ -58,6 +58,10 @@ pub(super) trait SyncTransport: Send + Sync {
     ) -> impl Future<Output = anyhow::Result<MuteSnapshot>> + Send;
 
     fn get_pinned_refs(&self) -> impl Future<Output = anyhow::Result<Vec<PinnedThreadRef>>> + Send;
+
+    fn get_contact_aliases(
+        &self,
+    ) -> impl Future<Output = anyhow::Result<HashMap<String, String>>> + Send;
 }
 
 pub(super) struct SessionSyncTransport<'a>(pub(super) &'a Session);
@@ -109,6 +113,12 @@ impl SyncTransport for SessionSyncTransport<'_> {
     fn get_pinned_refs(&self) -> impl Future<Output = anyhow::Result<Vec<PinnedThreadRef>>> + Send {
         get_pinned_refs(self.0)
     }
+
+    fn get_contact_aliases(
+        &self,
+    ) -> impl Future<Output = anyhow::Result<HashMap<String, String>>> + Send {
+        crate::protocol::social::aliases::fetch_contact_aliases(self.0, 7)
+    }
 }
 
 pub(super) enum PollTickOutcome {
@@ -126,6 +136,7 @@ pub(super) enum PollTickOutcome {
         pinned_events: Vec<PinnedControlEvent>,
         sync_controls: Vec<MobileSyncControlEvent>,
         has_reset: bool,
+        has_alias_sync: bool,
     },
 }
 
@@ -135,6 +146,7 @@ pub(super) struct WsIngestOutcome {
     pub(super) hidden_chat_events: Vec<HiddenChatControlEvent>,
     pub(super) pinned_events: Vec<PinnedControlEvent>,
     pub(super) sync_controls: Vec<MobileSyncControlEvent>,
+    pub(super) has_alias_sync: bool,
     pub(super) stale_epoch: bool,
 }
 
@@ -143,6 +155,7 @@ pub(super) struct RefreshOutcome {
     pub(super) errors: Vec<String>,
     pub(super) mutes: Option<HashMap<String, i64>>,
     pub(super) pinned: Option<Vec<PinnedThreadRef>>,
+    pub(super) aliases: Option<HashMap<String, String>>,
     pub(super) mute_events: Vec<MuteControlEvent>,
     pub(super) hidden_chat_events: Vec<HiddenChatControlEvent>,
     pub(super) pinned_events: Vec<PinnedControlEvent>,
@@ -305,6 +318,7 @@ impl MessageSyncPipeline {
 
         let mut poll_err: Option<anyhow::Error> = None;
         let mut saw_reset = false;
+        let mut has_alias_sync = false;
         let mut sync_controls = Vec::new();
         let mut mute_events = Vec::new();
         let mut hidden_chat_events = Vec::new();
@@ -328,6 +342,7 @@ impl MessageSyncPipeline {
                             "getChatFromPolling returned has_reset; running preview sync",
                         );
                     }
+                    has_alias_sync |= batch.has_alias_sync;
                     sync_controls.extend(batch.sync_controls);
                     mute_events.extend(batch.mute_events);
                     hidden_chat_events.extend(batch.hidden_chat_events);
@@ -395,6 +410,7 @@ impl MessageSyncPipeline {
                     pinned_events,
                     sync_controls,
                     has_reset: saw_reset,
+                    has_alias_sync,
                 }
             }
         }
@@ -421,6 +437,7 @@ impl MessageSyncPipeline {
                 hidden_chat_events: Vec::new(),
                 pinned_events: Vec::new(),
                 sync_controls: Vec::new(),
+                has_alias_sync: false,
                 stale_epoch: true,
             };
         }
@@ -460,6 +477,7 @@ impl MessageSyncPipeline {
                         hidden_chat_events: Vec::new(),
                         pinned_events: Vec::new(),
                         sync_controls: Vec::new(),
+                        has_alias_sync: false,
                         stale_epoch: true,
                     };
                 }
@@ -484,6 +502,7 @@ impl MessageSyncPipeline {
                     hidden_chat_events: Vec::new(),
                     pinned_events: Vec::new(),
                     sync_controls: Vec::new(),
+                    has_alias_sync: false,
                     stale_epoch: true,
                 };
             }
@@ -502,6 +521,7 @@ impl MessageSyncPipeline {
                 hidden_chat_events: Vec::new(),
                 pinned_events: Vec::new(),
                 sync_controls: Vec::new(),
+                has_alias_sync: false,
                 stale_epoch: true,
             };
         }
@@ -512,6 +532,7 @@ impl MessageSyncPipeline {
             hidden_chat_events: batch.hidden_chat_events,
             pinned_events: batch.pinned_events,
             sync_controls: batch.sync_controls,
+            has_alias_sync: batch.has_alias_sync,
             stale_epoch: false,
         }
     }
@@ -537,6 +558,7 @@ impl MessageSyncPipeline {
                 errors: Vec::new(),
                 mutes: None,
                 pinned: None,
+                aliases: None,
                 mute_events: Vec::new(),
                 hidden_chat_events: Vec::new(),
                 pinned_events: Vec::new(),
@@ -668,6 +690,18 @@ impl MessageSyncPipeline {
 
         transport.resolve_thread_names(&mut list).await;
         finalize_bootstrap_threads(&mut list, uin);
+        let aliases = match transport.get_contact_aliases().await {
+            Ok(map) => {
+                crate::protocol::social::aliases::apply_contact_aliases_to_threads(
+                    &mut list, &map, send2me_id,
+                );
+                Some(map)
+            }
+            Err(e) => {
+                crate::logger::log_error("core::refresh_aliases", &e.to_string());
+                None
+            }
+        };
 
         let mutes = match transport.get_mute_snapshot(now_unix).await {
             Ok(mute_snap) => {
@@ -704,6 +738,7 @@ impl MessageSyncPipeline {
                 errors,
                 mutes: None,
                 pinned: None,
+                aliases: None,
                 mute_events: Vec::new(),
                 hidden_chat_events: Vec::new(),
                 pinned_events: Vec::new(),
@@ -720,6 +755,7 @@ impl MessageSyncPipeline {
             errors,
             mutes,
             pinned,
+            aliases,
             mute_events,
             hidden_chat_events,
             pinned_events,
@@ -758,6 +794,7 @@ mod tests {
         cloud_results: StdMutex<HashMap<String, CloudMessagesPage>>,
         mute_result: StdMutex<Option<anyhow::Result<MuteSnapshot>>>,
         pinned_result: StdMutex<Option<anyhow::Result<Vec<PinnedThreadRef>>>>,
+        aliases_result: StdMutex<Option<anyhow::Result<HashMap<String, String>>>>,
         on_poll: StdMutex<Option<Box<dyn FnMut() + Send>>>,
     }
 
@@ -776,6 +813,7 @@ mod tests {
                 cloud_results: StdMutex::new(HashMap::new()),
                 mute_result: StdMutex::new(None),
                 pinned_result: StdMutex::new(None),
+                aliases_result: StdMutex::new(None),
                 on_poll: StdMutex::new(None),
             }
         }
@@ -861,6 +899,14 @@ mod tests {
                 .unwrap()
                 .take()
                 .unwrap_or_else(|| Ok(Vec::new()))
+        }
+
+        async fn get_contact_aliases(&self) -> anyhow::Result<HashMap<String, String>> {
+            self.aliases_result
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap_or_else(|| Ok(HashMap::new()))
         }
     }
 
@@ -1570,5 +1616,79 @@ mod tests {
         );
         assert!(!collision_threads[0].presentation.pinned);
         assert!(collision_threads[1].presentation.pinned);
+    }
+
+    #[tokio::test]
+    async fn refresh_threads_applies_contact_aliases_to_threads_and_messages() {
+        let (_dir, _db_str, store) = test_store("aliases", "uin_alias");
+        let poll_state = Mutex::new(PollState::default());
+        let known_threads = StdMutex::new(Vec::new());
+        let transport = FakeSyncTransport::new(vec![], vec![]);
+        *transport.friends_result.lock().unwrap() = Some(Ok(vec![Thread {
+            id: "1001".into(),
+            name: "Nguyen Van A".into(),
+            ..Default::default()
+        }]));
+        *transport.aliases_result.lock().unwrap() = Some(Ok(HashMap::from([(
+            "1001".to_string(),
+            "Anh Minh".to_string(),
+        )])));
+
+        let outcome = MessageSyncPipeline::refresh_threads(
+            &transport,
+            SyncRefreshContext {
+                store: &store,
+                poll_state: &poll_state,
+                known_threads: &known_threads,
+                uin: "uin_alias",
+                send2me_id: "",
+                now_unix: 100,
+                reload_poll_state_always: false,
+            },
+            |_| {},
+        )
+        .await;
+
+        assert!(!outcome.stale_epoch);
+        assert_eq!(
+            outcome
+                .aliases
+                .as_ref()
+                .and_then(|m| m.get("1001"))
+                .map(String::as_str),
+            Some("Anh Minh")
+        );
+        assert_eq!(outcome.threads[0].name, "Anh Minh");
+    }
+
+    #[tokio::test]
+    async fn ingest_ws_event_propagates_has_alias_sync_flag() {
+        let (_dir, _db_str, store) = test_store("ws_alias", "uin_ws");
+        let known_threads = StdMutex::new(Vec::new());
+        let transport = FakeSyncTransport::new(vec![], vec![]);
+        let ev = WsEvent {
+            version: 1,
+            cmd: 601,
+            sub_cmd: 0,
+            payload: json!({
+                "data": {
+                    "alias": [{"act_type": "alias", "act": "{}"}]
+                }
+            }),
+            ws_cursor_snapshot: None,
+        };
+        let outcome = MessageSyncPipeline::ingest_ws_event(
+            &transport,
+            &store,
+            &known_threads,
+            "uin_ws",
+            store.current_epoch(),
+            "",
+            &ev,
+            100,
+        )
+        .await;
+        assert!(outcome.has_alias_sync);
+        assert!(!outcome.stale_epoch);
     }
 }
