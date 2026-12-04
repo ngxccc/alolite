@@ -2,18 +2,26 @@
 
 mod commands;
 mod events;
+mod launcher_badge;
+mod tray;
+mod tray_host;
 
 use std::sync::Arc;
 
+use alolite_core::core::desktop_tray::{parse_profile_arg, parse_start_hidden_flag};
 use alolite_core::session::Session;
 use alolite_core::{data_dir, logger, CoreEngine};
 use commands::AppCoreState;
 use events::TauriEventSink;
-use tauri::Manager;
+use tauri::{Manager, WindowEvent};
+use tray::TrayController;
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let start_hidden = parse_start_hidden_flag(&args);
+    let profile_name = parse_profile_arg(&args);
+
     let paths = data_dir::initialize(&args)?;
     logger::install_panic_hook(paths.crash_log_file());
 
@@ -46,16 +54,67 @@ async fn main() -> anyhow::Result<()> {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
+            let tray = match TrayController::new(app.handle(), profile_name, !start_hidden) {
+                Ok(ctrl) => Some(ctrl),
+                Err(err) => {
+                    logger::log_tag(
+                        "tray",
+                        logger::LogLevel::Warn,
+                        &format!("failed to initialize system tray: {err}"),
+                    );
+                    None
+                }
+            };
+
+            let should_stay_hidden =
+                start_hidden && tray.as_ref().is_some_and(|t| t.is_tray_available());
+
+            if should_stay_hidden {
+                if let Some(ctrl) = &tray {
+                    ctrl.hide_main_window();
+                }
+            } else if let Some(ctrl) = &tray {
+                ctrl.show_main_window();
+            } else if let Some(win) = app.get_webview_window("main") {
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+
             let sink = Arc::new(TauriEventSink {
                 app: app.handle().clone(),
+                tray: tray.clone(),
             });
             let engine = CoreEngine::builder(session).sink(sink).build();
             engine.start_background_loops(api_port);
-            app.manage(AppCoreState { engine });
+            app.manage(AppCoreState { engine, tray });
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<AppCoreState>();
+                let minimize = state.engine.settings().minimize_to_tray;
+                if minimize {
+                    if let Some(tray) = &state.tray {
+                        if tray.is_tray_available() {
+                            api.prevent_close();
+                            tray.hide_main_window();
+                            return;
+                        }
+                    }
+                }
+                if let Some(tray) = &state.tray {
+                    tray.clear_badges();
+                } else {
+                    launcher_badge::update_launcher_badge(window.app_handle(), 0);
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::dispatch_command,
+            commands::mark_thread_read_local,
             commands::bootstrap_state,
             commands::get_saved_accounts,
             commands::save_settings,

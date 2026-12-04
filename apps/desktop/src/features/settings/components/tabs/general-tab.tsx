@@ -1,12 +1,22 @@
 import { FolderOpen } from "lucide-react";
 import { openPathInOs, pickDirectory } from "@/shared/commands";
 import { Button } from "@/shared/ui/button";
-import { SectionHeading, SettingCard } from "../primitives";
+import { SectionHeading, SettingCard, SwitchRow } from "../primitives";
 import type { SettingsTabProps } from "../types";
 
 export function GeneralTab({ settings, updateSettings }: SettingsTabProps) {
   return (
     <>
+      <SectionHeading>Khay hệ thống</SectionHeading>
+      <SettingCard>
+        <SwitchRow
+          label="Thu nhỏ xuống khay hệ thống khi đóng"
+          desc="Giữ AloLite chạy nền để tiếp tục nhận tin nhắn khi bấm nút đóng cửa sổ."
+          checked={settings.minimize_to_tray}
+          onChange={(v) => updateSettings({ minimize_to_tray: v })}
+        />
+      </SettingCard>
+
       <SectionHeading>Thư mục tải xuống</SectionHeading>
       <SettingCard>
         <div className="px-4 py-3">

@@ -107,6 +107,10 @@ export function loadGroupHistory(
   return client.loadGroupHistory(threadId, isGroup, loadedCount, fetchOlderCloud);
 }
 
+export function markThreadReadLocal(threadId: string): Promise<void> {
+  return getIpcClient().markThreadReadLocal(threadId);
+}
+
 export function sendSeen(
   threadId: string,
   isGroup: boolean,

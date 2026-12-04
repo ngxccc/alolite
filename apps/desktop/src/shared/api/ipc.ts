@@ -234,6 +234,16 @@ export const ipc = {
       type: "SendTyping",
       payload: { thread_id: threadId, is_group: isGroup },
     }),
+  markThreadReadLocal: async (threadId: string): Promise<void> => {
+    if (!isTauriRuntime()) {
+      return;
+    }
+    try {
+      await invoke<void>("mark_thread_read_local", { threadId });
+    } catch {
+      // Best-effort tray badge sync; ignore when running outside desktop host.
+    }
+  },
   sendSeen: (threadId: string, isGroup: boolean, lastMsgId: string) =>
     dispatch({
       type: "SendSeen",

@@ -39,6 +39,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import {
   deleteThreadWithFeedback,
   lookupPhone,
+  markThreadReadLocal,
   markThreadUnread,
   sendSeen,
   setHiddenChatPin,
@@ -438,6 +439,7 @@ export function ThreadsSidebar() {
                           setInChatSearchOpen(false);
                           const hadUnread = threadUnreadCount(t) > 0 || t.unread.marked_unread;
                           selectThread(t.id);
+                          if (hadUnread) void markThreadReadLocal(t.id);
                           const last = t.messages.at(-1);
                           const newestNumeric =
                             t.messages.toReversed().find((m) => /^\d+$/.test(m.id))?.id ??

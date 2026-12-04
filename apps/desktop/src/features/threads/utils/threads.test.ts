@@ -6,6 +6,7 @@ const baseSettings: AppSettings = {
   show_all_contacts: false,
   language: "Tiếng Việt",
   autostart_on_boot: true,
+  minimize_to_tray: true,
   remember_login: true,
   download_dir: "/tmp",
   show_birthday: "Không hiện",

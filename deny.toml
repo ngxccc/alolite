@@ -20,6 +20,7 @@ allow = [
   "Zlib",
   "MPL-2.0",
   "CC0-1.0",
+  "Unlicense",
   "CDLA-Permissive-2.0",
 ]
 exceptions = [{ allow = ["blessing", "WTFPL"], crate = "sqlcipher-src" }]

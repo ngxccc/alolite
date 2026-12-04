@@ -4,12 +4,16 @@ use std::sync::Arc;
 use alolite_core::core::ipc::{CoreCommand, CoreErrorDto};
 use alolite_core::services::account_manager::AccountProfile;
 use alolite_core::{
-    AppSettings, CoreBootstrapSnapshot, CoreEngine, DevDiagnosticsSnapshot, ImportSummaryDto,
+    AppSettings, CoreBootstrapSnapshot, CoreEngine, CoreEvent, DevDiagnosticsSnapshot,
+    ImportSummaryDto,
 };
 use tauri::State;
 
+use crate::tray::TrayController;
+
 pub struct AppCoreState {
     pub engine: Arc<CoreEngine>,
+    pub tray: Option<Arc<TrayController>>,
 }
 
 #[tauri::command]
@@ -17,14 +21,34 @@ pub async fn dispatch_command(
     state: State<'_, AppCoreState>,
     cmd: CoreCommand,
 ) -> Result<(), CoreErrorDto> {
+    if let Some(tray) = &state.tray {
+        match &cmd {
+            CoreCommand::SendSeen { thread_id, .. } => tray.mark_thread_read(thread_id),
+            CoreCommand::MarkThreadUnread {
+                thread_id, unread, ..
+            } => tray.mark_thread_unread(thread_id, *unread),
+            _ => {}
+        }
+    }
     state.engine.dispatch_command(cmd).await
+}
+
+#[tauri::command]
+pub fn mark_thread_read_local(state: State<'_, AppCoreState>, thread_id: String) {
+    if let Some(tray) = &state.tray {
+        tray.mark_thread_read(&thread_id);
+    }
 }
 
 #[tauri::command]
 pub async fn bootstrap_state(
     state: State<'_, AppCoreState>,
 ) -> Result<CoreBootstrapSnapshot, String> {
-    Ok(state.engine.bootstrap_snapshot().await)
+    let snapshot = state.engine.bootstrap_snapshot().await;
+    if let Some(tray) = &state.tray {
+        tray.seed_from_snapshot(&snapshot.threads, &snapshot.settings);
+    }
+    Ok(snapshot)
 }
 
 #[tauri::command]
@@ -39,7 +63,11 @@ pub async fn save_settings(
     state: State<'_, AppCoreState>,
     settings: AppSettings,
 ) -> Result<AppSettings, String> {
-    Ok(state.engine.save_settings(settings))
+    let saved = state.engine.save_settings(settings);
+    if let Some(tray) = &state.tray {
+        tray.handle_core_event(&CoreEvent::SettingsUpdated(saved.clone()));
+    }
+    Ok(saved)
 }
 
 #[tauri::command]

@@ -248,6 +248,7 @@ function sampleSettings(overrides: Partial<AppSettings> = {}): AppSettings {
     show_all_contacts: false,
     language: "vi",
     autostart_on_boot: false,
+    minimize_to_tray: true,
     remember_login: true,
     download_dir: "/tmp/alolite-downloads",
     show_birthday: "all",
