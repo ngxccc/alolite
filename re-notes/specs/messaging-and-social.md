@@ -275,6 +275,7 @@ All Giphy catalog endpoints use `GET` with standard common query parameters and 
 |     `11295` | `/api/message/giphy/gifs`       | `{"cate_id":<u64>,"offset":<u32>,"limit":<u32>}`      | `data.data_list`      |
 |     `11296` | `/api/message/giphy/trending`   | `{"offset":<u32>,"limit":<u32>,"imei":"<client_id>"}` | `data.data_list`      |
 |     `11297` | `/api/message/giphy/search`     | `{"keyword":"<kw>","offset":<u32>,"limit":<u32>}`     | `data.data_list`      |
+|     `11298` | `/api/message/giphy/dicts`      | `{"offset":<u32>,"limit":<u32>}`                      | `data.data_list`      |
 |     `11299` | `/api/message/giphy/gifsbydict` | `{"dic_id":<u64>,"offset":<u32>,"limit":<u32>}`       | `data.data_list`      |
 
 Each entry in `data.data_list` carries:
@@ -287,9 +288,9 @@ Each entry in `data.data_list` carries:
 ### 10.2 Outbound Online GIF (`11292` 1:1, `11194` Group) [O, V]
 
 - **Endpoints**: `POST /api/message/gif` (`commandId: 11292`, 1:1) and `POST /api/group/gif` (`commandId: 11194`, group), both routed to `ApiDomain::File` (`zpw_service_map_v3.file`).
-- **Transport**: `POST` with `?` + standard common query parameters + `&params=<URL-encoded AES(JSON)>` and an empty request body (`null`).
+- **Transport**: `POST` with `?` + standard common query parameters + `&params=<URL-encoded AES(JSON)>`, `Content-Type: application/x-www-form-urlencoded`, and an empty request body.
 - **Encrypted inner JSON (`type: 0`, online Giphy GIF)**:
-  - Common fields: `thumb` (`normal.url` fallback `original.url`), `width` (`original.width`), `height` (`original.height`), `msg` (`""`), `type` (`0`; `type: 1` is reserved for chunked local GIF uploads), `href` (`original.url`), `contentId` (`id`), `src` (`-1` default source), `imei` (`<client_id>`), and `clientId` (JSON-stringified client message ID, e.g. `"1731215400123"`).
+  - Common fields: `thumb` (`normal.url` fallback `original.url`), `width` (`original.width`), `height` (`original.height`), `msg` (`""`), `type` (`0`; `type: 1` is reserved for chunked local GIF uploads), `href` (`original.url`), `contentId` (`id`), `src` (`-1` default source), `ttl` (`0`), and `clientId` (JSON-stringified client message ID, e.g. `"1731215400123"`).
   - 1:1 adds `toid: "<uid>"`.
   - Group adds `grid: "<clean_gid>"` (with any `g` prefix stripped) and `visibility: 0`.
 - **E2EE Boundary**: E2EE GIF delivery uses dedicated endpoints (`16011` `/api/e2ee/pc/message/gif`, `16113` `/api/e2ee/pc/group/gif`) and is outside standard non-E2EE online GIF send.

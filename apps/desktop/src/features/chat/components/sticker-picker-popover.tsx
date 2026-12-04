@@ -189,15 +189,20 @@ export function StickerPickerPopover({
   const stickerSearchLoading = useMediaCacheStore((s) => s.stickerSearchLoading);
   const trendingGifs = useMediaCacheStore((s) => s.trendingGifs);
   const trendingGifsLoading = useMediaCacheStore((s) => s.trendingGifsLoading);
+  const trendingGifsLoaded = useMediaCacheStore((s) => s.trendingGifsLoaded);
+  const trendingGifsError = useMediaCacheStore((s) => s.trendingGifsError);
+  const gifSearchQuery = useMediaCacheStore((s) => s.gifSearchQuery);
   const gifSearchResults = useMediaCacheStore((s) => s.gifSearchResults);
   const gifSearchLoading = useMediaCacheStore((s) => s.gifSearchLoading);
+  const gifSearchError = useMediaCacheStore((s) => s.gifSearchError);
 
   const recordRecentSticker = useMediaCacheStore((s) => s.recordRecentSticker);
   const recordRecentEmoji = useMediaCacheStore((s) => s.recordRecentEmoji);
   const setStickerStoreLoading = useMediaCacheStore((s) => s.setStickerStoreLoading);
   const setStickerSearchLoading = useMediaCacheStore((s) => s.setStickerSearchLoading);
   const setTrendingGifsLoading = useMediaCacheStore((s) => s.setTrendingGifsLoading);
-  const setGifSearchLoading = useMediaCacheStore((s) => s.setGifSearchLoading);
+  const beginGifSearch = useMediaCacheStore((s) => s.beginGifSearch);
+  const clearGifSearch = useMediaCacheStore((s) => s.clearGifSearch);
   const enableGifSearch = useSettingsStore((s) => s.settings?.enable_gif_search ?? true);
   const addLocalStickerPack = useMediaCacheStore((s) => s.addLocalStickerPack);
   const removeLocalStickerPack = useMediaCacheStore((s) => s.removeLocalStickerPack);
@@ -207,6 +212,7 @@ export function StickerPickerPopover({
 
   const [stickerQuery, setStickerQuery] = useState("");
   const [gifQuery, setGifQuery] = useState("");
+  const gifSearchTimerRef = useRef<number | null>(null);
   const [activeSectionKey, setActiveSectionKey] = useState<string>("recent");
 
   useEffect(() => {
@@ -234,7 +240,7 @@ export function StickerPickerPopover({
 
   useEffect(() => {
     if (!open || mode !== "gif" || !enableGifSearch) return;
-    if (trendingGifs.length === 0 && !trendingGifsLoading) {
+    if (!trendingGifsLoaded && !trendingGifsLoading) {
       setTrendingGifsLoading(true);
       void fetchTrendingGifs();
     }
@@ -242,21 +248,34 @@ export function StickerPickerPopover({
     open,
     mode,
     enableGifSearch,
-    trendingGifs.length,
+    trendingGifsLoaded,
     trendingGifsLoading,
     setTrendingGifsLoading,
   ]);
 
   useEffect(() => {
+    if (gifSearchTimerRef.current !== null) {
+      window.clearTimeout(gifSearchTimerRef.current);
+      gifSearchTimerRef.current = null;
+    }
     if (!open || mode !== "gif" || !enableGifSearch) return;
     const trimmed = gifQuery.trim();
-    if (!trimmed) return;
-    const timer = window.setTimeout(() => {
-      setGifSearchLoading(true);
+    if (!trimmed) {
+      clearGifSearch();
+      return;
+    }
+    gifSearchTimerRef.current = window.setTimeout(() => {
+      gifSearchTimerRef.current = null;
+      beginGifSearch(trimmed);
       void searchGifs(trimmed);
     }, 260);
-    return () => window.clearTimeout(timer);
-  }, [open, mode, enableGifSearch, gifQuery, setGifSearchLoading]);
+    return () => {
+      if (gifSearchTimerRef.current !== null) {
+        window.clearTimeout(gifSearchTimerRef.current);
+        gifSearchTimerRef.current = null;
+      }
+    };
+  }, [open, mode, enableGifSearch, gifQuery, beginGifSearch, clearGifSearch]);
 
   const resolvedPacks = useMemo<ResolvedPack[]>(() => {
     const packs: ResolvedPack[] = [];
@@ -573,17 +592,40 @@ export function StickerPickerPopover({
           <GifModeView
             enabled={enableGifSearch}
             query={gifQuery}
-            onQueryChange={setGifQuery}
+            onQueryChange={(val) => {
+              setGifQuery(val);
+              if (!val.trim()) {
+                clearGifSearch();
+              }
+            }}
             onSearchSubmit={(q) => {
               const trimmed = q.trim();
               if (!trimmed || !enableGifSearch) return;
-              setGifSearchLoading(true);
+              if (gifSearchTimerRef.current !== null) {
+                window.clearTimeout(gifSearchTimerRef.current);
+                gifSearchTimerRef.current = null;
+              }
+              beginGifSearch(trimmed);
               void searchGifs(trimmed);
+            }}
+            onRetry={() => {
+              if (!enableGifSearch) return;
+              const trimmed = gifQuery.trim();
+              if (trimmed) {
+                beginGifSearch(trimmed);
+                void searchGifs(trimmed);
+              } else {
+                setTrendingGifsLoading(true);
+                void fetchTrendingGifs();
+              }
             }}
             trendingGifs={trendingGifs}
             trendingLoading={trendingGifsLoading}
+            trendingError={trendingGifsError}
+            searchQuery={gifSearchQuery}
             searchResults={gifSearchResults}
             searchLoading={gifSearchLoading}
+            searchError={gifSearchError}
             onPickGif={handleSelectGif}
           />
         )}
@@ -963,25 +1005,36 @@ function GifModeView({
   query,
   onQueryChange,
   onSearchSubmit,
+  onRetry,
   trendingGifs,
   trendingLoading,
+  trendingError,
+  searchQuery,
   searchResults,
   searchLoading,
+  searchError,
   onPickGif,
 }: {
   enabled: boolean;
   query: string;
   onQueryChange: (val: string) => void;
   onSearchSubmit: (val: string) => void;
+  onRetry: () => void;
   trendingGifs: GifItem[];
   trendingLoading: boolean;
+  trendingError: string | null;
+  searchQuery: string;
   searchResults: GifItem[];
   searchLoading: boolean;
+  searchError: string | null;
   onPickGif: (gif: GifItem) => void;
 }) {
-  const isSearching = query.trim().length > 0;
-  const items = isSearching ? searchResults : trendingGifs;
-  const isLoading = isSearching ? searchLoading : trendingLoading;
+  const trimmedQuery = query.trim();
+  const isSearching = trimmedQuery.length > 0;
+  const searchMatchesQuery = searchQuery === trimmedQuery;
+  const items = isSearching ? (searchMatchesQuery ? searchResults : []) : trendingGifs;
+  const isLoading = isSearching ? searchLoading || !searchMatchesQuery : trendingLoading;
+  const activeError = isSearching ? searchError : trendingError;
 
   if (!enabled) {
     return (
@@ -1014,7 +1067,7 @@ function GifModeView({
                 onSearchSubmit(query);
               }
             }}
-            placeholder="Tìm GIF trên Giphy…"
+            placeholder="Tìm GIF…"
             aria-label="Tìm GIF"
             className="h-8 rounded-full bg-muted/60 pr-7 pl-8 text-xs"
           />
@@ -1040,6 +1093,16 @@ function GifModeView({
               <Loader2 className="size-5 animate-spin" aria-hidden="true" />
               <span>{isSearching ? "Đang tìm GIF…" : "Đang tải GIF thịnh hành…"}</span>
             </div>
+          ) : activeError ? (
+            <div className="flex h-48 flex-col items-center justify-center gap-2 px-4 text-center">
+              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                <Film className="size-4.5" aria-hidden="true" />
+              </div>
+              <p className="text-xs text-muted-foreground">{activeError}</p>
+              <Button type="button" variant="outline" size="xs" onClick={onRetry}>
+                Thử lại
+              </Button>
+            </div>
           ) : items.length === 0 ? (
             <div className="flex h-48 flex-col items-center justify-center gap-2 px-4 text-center">
               <div className="flex h-10 w-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
@@ -1051,16 +1114,22 @@ function GifModeView({
               <p className="text-xs text-muted-foreground">
                 {isSearching ? "Thử một từ khóa khác ngắn gọn hơn." : "Vui lòng thử lại sau."}
               </p>
+              {!isSearching ? (
+                <Button type="button" variant="outline" size="xs" onClick={onRetry}>
+                  Thử lại
+                </Button>
+              ) : null}
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-1.5">
-              {items.map((gif) => (
-                <button
-                  key={gif.id}
+              {items.map((gif, index) => (
+                <Button
+                  key={`${gif.id}-${index}`}
                   type="button"
+                  variant="ghost"
                   onClick={() => onPickGif(gif)}
-                  aria-label={`Gửi GIF ${gif.id}`}
-                  className="group relative overflow-hidden rounded-lg bg-muted/50 focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
+                  aria-label={`Gửi GIF ${index + 1}`}
+                  className="group relative h-28 w-full overflow-hidden rounded-lg bg-muted/50 p-0 hover:bg-muted/70"
                 >
                   <img
                     src={gif.thumb_url || gif.url}
@@ -1069,7 +1138,7 @@ function GifModeView({
                     decoding="async"
                     className="h-28 w-full object-cover transition-transform duration-150 group-hover:scale-105"
                   />
-                </button>
+                </Button>
               ))}
             </div>
           )}

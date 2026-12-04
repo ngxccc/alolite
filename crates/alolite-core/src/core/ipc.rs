@@ -207,10 +207,12 @@ pub enum CoreEventDto {
     },
     TrendingGifsLoaded {
         items: Vec<GifItem>,
+        error: Option<String>,
     },
     GifSearchResults {
         keyword: String,
         items: Vec<GifItem>,
+        error: Option<String>,
     },
     LinkPreviewReady {
         meta: LinkMetadata,
@@ -472,10 +474,18 @@ impl From<CoreEvent> for CoreEventDto {
             CoreEvent::ComposerStickerSuggestions { keyword, items } => {
                 Self::ComposerStickerSuggestions { keyword, items }
             }
-            CoreEvent::TrendingGifsLoaded { items } => Self::TrendingGifsLoaded { items },
-            CoreEvent::GifSearchResults { keyword, items } => {
-                Self::GifSearchResults { keyword, items }
+            CoreEvent::TrendingGifsLoaded { items, error } => {
+                Self::TrendingGifsLoaded { items, error }
             }
+            CoreEvent::GifSearchResults {
+                keyword,
+                items,
+                error,
+            } => Self::GifSearchResults {
+                keyword,
+                items,
+                error,
+            },
             CoreEvent::LinkPreviewReady(meta) => Self::LinkPreviewReady { meta },
             CoreEvent::PhoneLookupSuccess(profile) => Self::PhoneLookupSuccess { profile },
             CoreEvent::PhoneLookupFailed(error) => Self::PhoneLookupFailed { error },

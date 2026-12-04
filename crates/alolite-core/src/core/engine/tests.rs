@@ -1025,11 +1025,12 @@ async fn gif_commands_respect_settings_and_auth_without_network() {
     let captured = events.lock().unwrap();
     assert!(captured.iter().any(|ev| matches!(
         ev,
-        CoreEvent::TrendingGifsLoaded { items } if items.is_empty()
+        CoreEvent::TrendingGifsLoaded { items, error } if items.is_empty() && error.is_none()
     )));
     assert!(captured.iter().any(|ev| matches!(
         ev,
-        CoreEvent::GifSearchResults { keyword, items } if keyword == "cat" && items.is_empty()
+        CoreEvent::GifSearchResults { keyword, items, error }
+            if keyword == "cat" && items.is_empty() && error.is_none()
     )));
 
     // CoreEventDto serialization round-trip for GifSent.

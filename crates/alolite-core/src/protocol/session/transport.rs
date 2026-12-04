@@ -91,7 +91,7 @@ impl Session {
     }
 
     pub async fn post_empty(&self, url: &str) -> Result<Value> {
-        self.send(Method::POST, url, None).await
+        self.send(Method::POST, url, Some(String::new())).await
     }
 
     pub async fn post_multipart(

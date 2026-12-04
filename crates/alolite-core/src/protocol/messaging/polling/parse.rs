@@ -609,6 +609,7 @@ pub(super) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
         content = match msg_type.as_str() {
             "chat.sticker" | "sticker" | "5" => "[Nhãn dán]".to_string(),
             "chat.photo" | "photo" | "2" => "[Hình ảnh]".to_string(),
+            "chat.gif" | "gif" | "23" => "[GIF]".to_string(),
             "chat.voice" | "voice" | "3" => "[Tin nhắn thoại]".to_string(),
             "chat.video" | "video" | "4" => "[Video]".to_string(),
             "chat.file" | "file" | "19" => "[Tập tin]".to_string(),
@@ -676,7 +677,9 @@ pub(super) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
         return None;
     }
 
+    let kind = crate::protocol::messaging::MessageKind::from_wire_name(&msg_type);
     Some(ChatMessage {
+        kind,
         id: msg_id,
         client_message_id: wire.client_message_id(),
         wire_ref: WireMessageRef::from_raw(it),

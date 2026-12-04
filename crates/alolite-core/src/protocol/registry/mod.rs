@@ -566,16 +566,10 @@ pub mod sticker {
         ApiDomain::Sticker,
         "/api/message/sticker/category/sticker_detail",
     );
-    pub const GIPHY_CATES: CommandSpec =
-        CommandSpec::new(11294, ApiDomain::Sticker, "/api/message/giphy/cates");
-    pub const GIPHY_GIFS: CommandSpec =
-        CommandSpec::new(11295, ApiDomain::Sticker, "/api/message/giphy/gifs");
     pub const GIPHY_TRENDING: CommandSpec =
         CommandSpec::new(11296, ApiDomain::Sticker, "/api/message/giphy/trending");
     pub const GIPHY_SEARCH: CommandSpec =
         CommandSpec::new(11297, ApiDomain::Sticker, "/api/message/giphy/search");
-    pub const GIPHY_GIFS_BY_DICT: CommandSpec =
-        CommandSpec::new(11299, ApiDomain::Sticker, "/api/message/giphy/gifsbydict");
     pub const PERSONALIZED_LIST: CommandSpec = CommandSpec::new(
         11745,
         ApiDomain::Sticker,

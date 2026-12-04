@@ -160,19 +160,35 @@ export function mergeUnreadState(
 
 export function mergeThreadInto(existing: Thread, incoming: Thread): Thread {
   const seen = new Map<string, ChatMessage>();
+  const clientKeyToMapKey = new Map<string, string>();
   for (const m of existing.messages) {
     const key = m.id || m.client_message_id || `${m.ts}:${m.sender}:${m.text}`;
     seen.set(key, m);
+    if (m.client_message_id) {
+      clientKeyToMapKey.set(m.client_message_id, key);
+    }
   }
   for (const m of incoming.messages) {
     const key = m.id || m.client_message_id || `${m.ts}:${m.sender}:${m.text}`;
-    const prev = seen.get(key);
-    if (prev) {
+    let matchedKey = seen.has(key) ? key : undefined;
+    if (!matchedKey && m.client_message_id) {
+      const byClient = clientKeyToMapKey.get(m.client_message_id);
+      if (byClient?.startsWith("out_")) {
+        matchedKey = byClient;
+      }
+    }
+    const prev = matchedKey ? seen.get(matchedKey) : undefined;
+    if (prev && matchedKey) {
+      if (matchedKey !== key) {
+        seen.delete(matchedKey);
+      }
       const prevNumeric = /^\d{6,}$/.test(prev.sender.trim());
       const incNonNumeric = Boolean(m.sender) && !/^\d{6,}$/.test(m.sender.trim());
+      const resolvedKind = m.kind && m.kind !== "unknown" ? m.kind : prev.kind;
       seen.set(key, {
         ...prev,
         ...m,
+        kind: resolvedKind,
         sender:
           prevNumeric && incNonNumeric
             ? m.sender
@@ -184,6 +200,9 @@ export function mergeThreadInto(existing: Thread, incoming: Thread): Thread {
       });
     } else {
       seen.set(key, m);
+    }
+    if (m.client_message_id) {
+      clientKeyToMapKey.set(m.client_message_id, key);
     }
   }
   const merged = Array.from(seen.values()).sort(

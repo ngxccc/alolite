@@ -186,10 +186,12 @@ pub enum CoreEvent {
     },
     TrendingGifsLoaded {
         items: Vec<GifItem>,
+        error: Option<String>,
     },
     GifSearchResults {
         keyword: String,
         items: Vec<GifItem>,
+        error: Option<String>,
     },
     LinkPreviewReady(LinkMetadata),
     PhoneLookupSuccess(PhoneLookupResult),

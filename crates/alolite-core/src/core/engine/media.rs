@@ -9,6 +9,7 @@ use crate::protocol::messaging::stickers::{
     fetch_owned_sticker_packs, fetch_sticker_pack_items, fetch_sticker_store_packs,
     search_stickers_by_keyword,
 };
+use crate::protocol::session::SessionStatus;
 use crate::storage::jxl_to_jpg_url;
 
 impl CoreEngine {
@@ -178,38 +179,78 @@ impl CoreEngine {
         self.emit(CoreEvent::ComposerStickerSuggestions { keyword, items });
     }
 
-    pub async fn fetch_trending_gifs(&self, offset: u32, limit: u32) {
+    pub async fn fetch_trending_gifs(self: &Arc<Self>, offset: u32, limit: u32) {
         if !self.settings().enable_gif_search {
-            self.emit(CoreEvent::TrendingGifsLoaded { items: Vec::new() });
-            return;
-        }
-        let s = self.session.lock().await.clone();
-        match fetch_trending_gifs(&s, offset, limit).await {
-            Ok(items) => self.emit(CoreEvent::TrendingGifsLoaded { items }),
-            Err(e) => {
-                crate::logger::log_error("core::fetch_trending_gifs", &e.to_string());
-                self.emit(CoreEvent::TrendingGifsLoaded { items: Vec::new() });
-            }
-        }
-    }
-
-    pub async fn search_gifs(&self, keyword: String, offset: u32, limit: u32) {
-        if !self.settings().enable_gif_search || keyword.trim().is_empty() {
-            self.emit(CoreEvent::GifSearchResults {
-                keyword,
+            self.emit(CoreEvent::TrendingGifsLoaded {
                 items: Vec::new(),
+                error: None,
             });
             return;
         }
         let s = self.session.lock().await.clone();
-        match search_gifs(&s, &keyword, offset, limit).await {
-            Ok(items) => self.emit(CoreEvent::GifSearchResults { keyword, items }),
+        let start_epoch = self.store.current_epoch();
+        let res = fetch_trending_gifs(&s, offset, limit).await;
+        if self.store.current_epoch() != start_epoch {
+            return;
+        }
+        match res {
+            Ok(items) => self.emit(CoreEvent::TrendingGifsLoaded { items, error: None }),
+            Err(e) => {
+                crate::logger::log_error("core::fetch_trending_gifs", &e.to_string());
+                let expired = SessionStatus::from_error(&e) == SessionStatus::Expired;
+                self.emit(CoreEvent::TrendingGifsLoaded {
+                    items: Vec::new(),
+                    error: Some(if expired {
+                        "Phiên đăng nhập đã hết hạn, không thể tải GIF thịnh hành.".into()
+                    } else {
+                        "Không thể tải danh sách GIF thịnh hành. Vui lòng thử lại.".into()
+                    }),
+                });
+                if expired {
+                    self.handle_expired_session("Không thể tải GIF vì phiên zpw_sek đã hết hạn")
+                        .await;
+                }
+            }
+        }
+    }
+
+    pub async fn search_gifs(self: &Arc<Self>, keyword: String, offset: u32, limit: u32) {
+        if !self.settings().enable_gif_search || keyword.trim().is_empty() {
+            self.emit(CoreEvent::GifSearchResults {
+                keyword,
+                items: Vec::new(),
+                error: None,
+            });
+            return;
+        }
+        let s = self.session.lock().await.clone();
+        let start_epoch = self.store.current_epoch();
+        let res = search_gifs(&s, &keyword, offset, limit).await;
+        if self.store.current_epoch() != start_epoch {
+            return;
+        }
+        match res {
+            Ok(items) => self.emit(CoreEvent::GifSearchResults {
+                keyword,
+                items,
+                error: None,
+            }),
             Err(e) => {
                 crate::logger::log_error("core::search_gifs", &e.to_string());
+                let expired = SessionStatus::from_error(&e) == SessionStatus::Expired;
                 self.emit(CoreEvent::GifSearchResults {
                     keyword,
                     items: Vec::new(),
+                    error: Some(if expired {
+                        "Phiên đăng nhập đã hết hạn, không thể tìm kiếm GIF.".into()
+                    } else {
+                        "Không thể tìm kiếm GIF lúc này. Vui lòng thử lại.".into()
+                    }),
                 });
+                if expired {
+                    self.handle_expired_session("Không thể tìm GIF vì phiên zpw_sek đã hết hạn")
+                        .await;
+                }
             }
         }
     }

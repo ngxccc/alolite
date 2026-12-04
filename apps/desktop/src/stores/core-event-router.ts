@@ -339,11 +339,11 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
 
     case "TrendingGifsLoaded":
-      media.setTrendingGifs(event.payload.items);
+      media.setTrendingGifs(event.payload.items, event.payload.error);
       return;
 
     case "GifSearchResults":
-      media.setGifSearchResults(event.payload.keyword, event.payload.items);
+      media.setGifSearchResults(event.payload.keyword, event.payload.items, event.payload.error);
       return;
 
     case "StickerSuggestKeywordsLoaded":

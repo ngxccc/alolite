@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -5,8 +7,8 @@ use serde_json::{json, Value};
 use crate::protocol::registry::{self, CommandSpec};
 use crate::protocol::session::{Session, SessionError};
 use crate::protocol::wire::{
-    error_text, next_client_message_id, obj, require_login, strip_group_prefix, unwrap_data,
-    ErrorEnvelopeWireData, SendMessageReceipt, WireData,
+    error_text, field_str, next_client_message_id, obj, opt_url_str, require_login,
+    strip_group_prefix, unwrap_data, val_u64, ErrorEnvelopeWireData, SendMessageReceipt, WireData,
 };
 
 pub const DEFAULT_GIF_LIMIT: u32 = 24;
@@ -35,28 +37,22 @@ pub struct GiphyVariantWireData {
 
 impl GiphyVariantWireData {
     fn url_https(&self) -> Option<String> {
-        self.url
-            .as_ref()
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|s| s.replace("http://", "https://"))
-    }
-
-    fn dim(val: &Option<Value>) -> Option<u32> {
-        val.as_ref().and_then(|v| {
-            v.as_u64()
-                .and_then(|n| u32::try_from(n).ok())
-                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u32>().ok()))
-        })
+        let raw = opt_url_str(self.url.as_ref())?;
+        if let Some(rest) = raw.strip_prefix("http://") {
+            Some(format!("https://{rest}"))
+        } else if raw.starts_with("https://") {
+            Some(raw.to_string())
+        } else {
+            None
+        }
     }
 
     fn width(&self) -> Option<u32> {
-        Self::dim(&self.width)
+        val_u64(self.width.as_ref()).and_then(|n| u32::try_from(n).ok())
     }
 
     fn height(&self) -> Option<u32> {
-        Self::dim(&self.height)
+        val_u64(self.height.as_ref()).and_then(|n| u32::try_from(n).ok())
     }
 }
 
@@ -76,16 +72,6 @@ pub struct GiphyItemWireData {
 }
 
 impl GiphyItemWireData {
-    fn id_str(&self) -> Option<String> {
-        self.id.as_ref().and_then(|v| {
-            v.as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToString::to_string)
-                .or_else(|| v.as_u64().map(|n| n.to_string()))
-        })
-    }
-
     pub fn into_gif_item(self) -> Option<GifItem> {
         let orig_url = self
             .original
@@ -115,14 +101,21 @@ impl GiphyItemWireData {
             .as_ref()
             .and_then(GiphyVariantWireData::width)
             .or_else(|| self.normal.as_ref().and_then(GiphyVariantWireData::width))
+            .or_else(|| self.hd.as_ref().and_then(GiphyVariantWireData::width))
+            .or_else(|| self.preview.as_ref().and_then(GiphyVariantWireData::width))
             .unwrap_or(0);
         let height = self
             .original
             .as_ref()
             .and_then(GiphyVariantWireData::height)
             .or_else(|| self.normal.as_ref().and_then(GiphyVariantWireData::height))
+            .or_else(|| self.hd.as_ref().and_then(GiphyVariantWireData::height))
+            .or_else(|| self.preview.as_ref().and_then(GiphyVariantWireData::height))
             .unwrap_or(0);
-        let id = self.id_str().unwrap_or_else(|| url.clone());
+        let id = field_str(self.id.as_ref())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| url.clone());
 
         Some(GifItem {
             id,
@@ -134,7 +127,6 @@ impl GiphyItemWireData {
     }
 }
 
-/// Giphy catalog / search response payload (`data.data_list`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GiphyListWireData {
@@ -144,9 +136,11 @@ pub struct GiphyListWireData {
 
 impl GiphyListWireData {
     pub fn into_items(self) -> Vec<GifItem> {
+        let mut seen = HashSet::new();
         self.data_list
             .into_iter()
             .filter_map(GiphyItemWireData::into_gif_item)
+            .filter(|item| seen.insert(item.id.clone()))
             .collect()
     }
 }
@@ -174,7 +168,6 @@ pub(crate) fn build_send_gif_request(
     gif: &GifItem,
     is_group: bool,
     client_id: u64,
-    imei: &str,
 ) -> (CommandSpec, Value) {
     let thumb = if gif.thumb_url.trim().is_empty() {
         gif.url.as_str()
@@ -196,7 +189,7 @@ pub(crate) fn build_send_gif_request(
                 ("contentId", json!(gif.id)),
                 ("visibility", json!(0)),
                 ("src", json!(GIF_DEFAULT_SOURCE)),
-                ("imei", json!(imei)),
+                ("ttl", json!(0)),
                 ("grid", json!(clean_grid)),
                 ("clientId", json!(client_id_str)),
             ]),
@@ -213,7 +206,7 @@ pub(crate) fn build_send_gif_request(
                 ("href", json!(gif.url)),
                 ("contentId", json!(gif.id)),
                 ("src", json!(GIF_DEFAULT_SOURCE)),
-                ("imei", json!(imei)),
+                ("ttl", json!(0)),
                 ("toid", json!(to_id)),
                 ("clientId", json!(client_id_str)),
             ]),
@@ -278,7 +271,7 @@ pub async fn send_gif_with_client_id(
     if gif.url.trim().is_empty() {
         bail!("GIF URL must not be empty");
     }
-    let (spec, params) = build_send_gif_request(to_id, gif, is_group, client_id, &s.imei);
+    let (spec, params) = build_send_gif_request(to_id, gif, is_group, client_id);
     // Online GIF send delivers AES-encrypted `params` in the query string with an empty POST body.
     let resp = s.api_post_query(spec, Some(&params)).await?;
     let env = ErrorEnvelopeWireData::parse(&resp);
@@ -293,10 +286,12 @@ pub async fn send_gif_with_client_id(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::data_dir::AppPaths;
+    use crate::protocol::session::LoginInfo;
     use serde_json::json;
 
     #[test]
-    fn parse_giphy_list_extracts_items_and_upgrades_http_urls() {
+    fn parse_giphy_list_extracts_items_and_upgrades_http_prefix_when_valid() {
         let fixture = json!({
             "error_code": 0,
             "error_message": "Successful.",
@@ -305,7 +300,7 @@ mod tests {
                     {
                         "id": "gif_cat_01",
                         "original": {
-                            "url": "http://media.giphy.com/media/cat01/giphy.gif",
+                            "url": "http://media.giphy.com/media/cat01/giphy.gif?ref=http://example.com",
                             "width": 480,
                             "height": 270
                         },
@@ -313,6 +308,12 @@ mod tests {
                             "url": "http://media.giphy.com/media/cat01/200w.gif",
                             "width": 200,
                             "height": 112
+                        }
+                    },
+                    {
+                        "id": "gif_cat_01",
+                        "original": {
+                            "url": "https://media.giphy.com/media/cat01/dup.gif"
                         }
                     },
                     {
@@ -336,7 +337,7 @@ mod tests {
             items[0],
             GifItem {
                 id: "gif_cat_01".into(),
-                url: "https://media.giphy.com/media/cat01/giphy.gif".into(),
+                url: "https://media.giphy.com/media/cat01/giphy.gif?ref=http://example.com".into(),
                 thumb_url: "https://media.giphy.com/media/cat01/200w.gif".into(),
                 width: 480,
                 height: 270,
@@ -355,13 +356,25 @@ mod tests {
     }
 
     #[test]
-    fn parse_giphy_list_handles_double_encoded_data_and_skips_empty_entries() {
+    fn parse_giphy_list_rejects_unsafe_schemes_and_handles_double_encoded_data_when_nested() {
         let inner = json!({
             "data_list": [
                 { "id": "broken_empty" },
                 {
+                    "id": "unsafe_js",
+                    "original": { "url": "javascript:alert(1)" }
+                },
+                {
+                    "id": "unsafe_data",
+                    "original": { "url": "data:image/gif;base64,R0lGODlh" }
+                },
+                {
                     "id": 9981,
-                    "hd": { "url": "https://media.giphy.com/media/9981/hd.gif" }
+                    "hd": {
+                        "url": "https://media.giphy.com/media/9981/hd.gif",
+                        "width": 640,
+                        "height": 480
+                    }
                 }
             ]
         });
@@ -379,10 +392,12 @@ mod tests {
             items[0].thumb_url,
             "https://media.giphy.com/media/9981/hd.gif"
         );
+        assert_eq!(items[0].width, 640);
+        assert_eq!(items[0].height, 480);
     }
 
     #[test]
-    fn parse_giphy_list_propagates_nonzero_error_code() {
+    fn parse_giphy_list_returns_error_when_server_code_is_nonzero() {
         let fixture = json!({
             "error_code": 216,
             "error_message": "Rate limited"
@@ -392,7 +407,7 @@ mod tests {
     }
 
     #[test]
-    fn build_send_gif_request_1to1_matches_wire_contract() {
+    fn build_send_gif_request_matches_wire_contract_when_direct_thread() {
         let gif = GifItem {
             id: "giphy_abc".into(),
             url: "https://media.giphy.com/media/abc/giphy.gif".into(),
@@ -400,13 +415,13 @@ mod tests {
             width: 480,
             height: 360,
         };
-        let (spec, body) =
-            build_send_gif_request("123456789", &gif, false, 1_731_215_400_123, "imei-test");
+        let (spec, body) = build_send_gif_request("123456789", &gif, false, 1_731_215_400_123);
 
         assert_eq!(spec, registry::message::GIF);
         assert_eq!(body["toid"], "123456789");
         assert!(body.get("grid").is_none());
         assert!(body.get("visibility").is_none());
+        assert!(body.get("imei").is_none());
         assert_eq!(body["type"], 0);
         assert_eq!(body["msg"], "");
         assert_eq!(body["href"], gif.url);
@@ -415,12 +430,12 @@ mod tests {
         assert_eq!(body["height"], 360);
         assert_eq!(body["contentId"], "giphy_abc");
         assert_eq!(body["src"], -1);
-        assert_eq!(body["imei"], "imei-test");
+        assert_eq!(body["ttl"], 0);
         assert_eq!(body["clientId"], "1731215400123");
     }
 
     #[test]
-    fn build_send_gif_request_group_strips_prefix_and_sets_visibility() {
+    fn build_send_gif_request_strips_prefix_and_sets_visibility_when_group_thread() {
         let gif = GifItem {
             id: "giphy_xyz".into(),
             url: "https://media.giphy.com/media/xyz/giphy.gif".into(),
@@ -428,14 +443,49 @@ mod tests {
             width: 300,
             height: 200,
         };
-        let (spec, body) =
-            build_send_gif_request("g987654321", &gif, true, 1_731_215_400_999, "imei-group");
+        let (spec, body) = build_send_gif_request("g987654321", &gif, true, 1_731_215_400_999);
 
         assert_eq!(spec, registry::group::GIF);
         assert_eq!(body["grid"], "987654321");
         assert!(body.get("toid").is_none());
         assert_eq!(body["visibility"], 0);
+        assert_eq!(body["ttl"], 0);
         assert_eq!(body["thumb"], gif.url);
         assert_eq!(body["clientId"], "1731215400999");
+    }
+
+    #[tokio::test]
+    async fn search_gifs_returns_empty_without_network_when_keyword_is_blank() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = Session::new(AppPaths::new(dir.path()), false, false).unwrap();
+        let items = search_gifs(&session, "   ", 0, 0).await.unwrap();
+        assert!(items.is_empty());
+    }
+
+    #[tokio::test]
+    async fn send_gif_rejects_empty_url_when_authenticated() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = Session::new(AppPaths::new(dir.path()), false, false).unwrap();
+        session.zpw_sek = Some("sek_test".into());
+        session.secret_key = Some(vec![7u8; 32]);
+        session.login = Some(LoginInfo {
+            uin: "1001".into(),
+            display_name: "Test".into(),
+            zpw_sek: "sek_test".into(),
+            zpw_enk: String::new(),
+            send2me_id: String::new(),
+            avatar: String::new(),
+        });
+        let empty_gif = GifItem {
+            id: "empty".into(),
+            url: "   ".into(),
+            thumb_url: String::new(),
+            width: 0,
+            height: 0,
+        };
+        let err = send_gif_with_client_id(&session, "12345", &empty_gif, false, 1001)
+            .await
+            .expect_err("empty gif url must be rejected");
+        assert!(err.to_string().contains("GIF URL"));
     }
 }

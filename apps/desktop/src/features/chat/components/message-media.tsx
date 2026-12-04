@@ -81,7 +81,7 @@ export function PhotoMessageMedia({
             loading="lazy"
             decoding="async"
             onError={() => {
-              const fallback = jxlToJpgUrl(rawUrl);
+              const fallback = isGif ? jxlToJpgUrl(msg.link_thumb ?? "") : jxlToJpgUrl(rawUrl);
               if (fallback && fallback !== src) {
                 setSrc(fallback);
               } else {

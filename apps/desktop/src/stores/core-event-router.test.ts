@@ -658,17 +658,26 @@ describe("coreEventRouter + feature domain invariants", () => {
     useMediaCacheStore.getState().setTrendingGifsLoading(true);
     dispatchCoreEvent({
       type: "TrendingGifsLoaded",
-      payload: { items: [gif] },
+      payload: { items: [gif], error: null },
     });
     expect(useMediaCacheStore.getState().trendingGifs).toEqual([gif]);
     expect(useMediaCacheStore.getState().trendingGifsLoading).toBe(false);
+    expect(useMediaCacheStore.getState().trendingGifsLoaded).toBe(true);
 
-    useMediaCacheStore.getState().setGifSearchLoading(true);
+    // Out-of-order search results for an older query must be ignored.
+    useMediaCacheStore.getState().beginGifSearch("dog");
     dispatchCoreEvent({
       type: "GifSearchResults",
-      payload: { keyword: "cat", items: [gif] },
+      payload: { keyword: "cat", items: [gif], error: null },
     });
-    expect(useMediaCacheStore.getState().gifSearchQuery).toBe("cat");
+    expect(useMediaCacheStore.getState().gifSearchResults).toEqual([]);
+    expect(useMediaCacheStore.getState().gifSearchLoading).toBe(true);
+
+    dispatchCoreEvent({
+      type: "GifSearchResults",
+      payload: { keyword: "dog", items: [gif], error: null },
+    });
+    expect(useMediaCacheStore.getState().gifSearchQuery).toBe("dog");
     expect(useMediaCacheStore.getState().gifSearchResults).toEqual([gif]);
     expect(useMediaCacheStore.getState().gifSearchLoading).toBe(false);
 
@@ -681,6 +690,28 @@ describe("coreEventRouter + feature domain invariants", () => {
         gif,
       },
     });
+    // Server echo with unknown kind preserves kind: "gif".
+    dispatchCoreEvent({
+      type: "ThreadsUpdated",
+      payload: {
+        threads: [
+          makeThread("u_gif", "Minh Anh", 2000, [
+            {
+              id: "88001",
+              client_message_id: "1731215400123",
+              kind: "unknown",
+              sender: "Tôi",
+              text: "[GIF]",
+              time: "10:05",
+              is_outgoing: true,
+              ts: 2000,
+              link_url: gif.url,
+              link_thumb: gif.thumb_url,
+            },
+          ]),
+        ],
+      },
+    });
     const updated = useChatStore.getState().threads.find((t) => t.id === "u_gif");
     const sent = updated?.messages.find((m) => m.id === "88001");
     expect(sent?.kind).toBe("gif");
@@ -690,6 +721,7 @@ describe("coreEventRouter + feature domain invariants", () => {
 
     useMediaCacheStore.getState().resetMediaCache();
     expect(useMediaCacheStore.getState().trendingGifs).toEqual([]);
+    expect(useMediaCacheStore.getState().trendingGifsLoaded).toBe(false);
     expect(useMediaCacheStore.getState().gifSearchResults).toEqual([]);
   });
 });

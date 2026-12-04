@@ -416,9 +416,11 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	items: StickerItem[],
 } } | { type: "TrendingGifsLoaded"; payload: {
 	items: GifItem[],
+	error: string | null,
 } } | { type: "GifSearchResults"; payload: {
 	keyword: string,
 	items: GifItem[],
+	error: string | null,
 } } | { type: "LinkPreviewReady"; payload: {
 	meta: LinkMetadata,
 } } | { type: "PhoneLookupSuccess"; payload: {

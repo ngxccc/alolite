@@ -449,10 +449,15 @@ impl CoreEngine {
             Err(e) => {
                 let err_s = e.to_string();
                 crate::logger::log_error("core::send_gif", &err_s);
+                let user_err = if SessionStatus::from_error(&e) == SessionStatus::Expired {
+                    "Phiên đăng nhập đã hết hạn, không thể gửi GIF.".to_string()
+                } else {
+                    "Không thể gửi GIF. Vui lòng thử lại.".to_string()
+                };
                 self.emit(CoreEvent::SendFailed {
                     thread_id: to_id,
                     text: String::new(),
-                    error: err_s,
+                    error: user_err,
                 });
                 if SessionStatus::from_error(&e) == SessionStatus::Expired {
                     self.handle_expired_session("Không thể gửi GIF vì phiên zpw_sek đã hết hạn")

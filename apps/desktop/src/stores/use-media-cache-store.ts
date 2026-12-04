@@ -55,9 +55,13 @@ export interface MediaCacheState {
   composerStickerSuggestions: StickerItem[];
   trendingGifs: GifItem[];
   trendingGifsLoading: boolean;
+  trendingGifsLoaded: boolean;
+  trendingGifsError: string | null;
+  activeGifSearchQuery: string;
   gifSearchQuery: string;
   gifSearchResults: GifItem[];
   gifSearchLoading: boolean;
+  gifSearchError: string | null;
   linkMetadataCache: Record<string, LinkMetadata | undefined>;
 
   putMedia: (key: string, dataUrl: string) => void;
@@ -77,9 +81,11 @@ export interface MediaCacheState {
   setStickerSearchLoading: (loading: boolean) => void;
   setStickerSuggestKeywords: (keywords: string[], maxWords?: number) => void;
   setComposerStickerSuggestions: (items: StickerItem[]) => void;
-  setTrendingGifs: (items: GifItem[]) => void;
+  setTrendingGifs: (items: GifItem[], error?: string | null) => void;
   setTrendingGifsLoading: (loading: boolean) => void;
-  setGifSearchResults: (keyword: string, items: GifItem[]) => void;
+  beginGifSearch: (keyword: string) => void;
+  clearGifSearch: () => void;
+  setGifSearchResults: (keyword: string, items: GifItem[], error?: string | null) => void;
   setGifSearchLoading: (loading: boolean) => void;
   setLinkMetadata: (url: string, meta: LinkMetadata) => void;
   resetMediaCache: () => void;
@@ -106,9 +112,13 @@ export const useMediaCacheStore = create<MediaCacheState>()(
     composerStickerSuggestions: [],
     trendingGifs: [],
     trendingGifsLoading: false,
+    trendingGifsLoaded: false,
+    trendingGifsError: null,
+    activeGifSearchQuery: "",
     gifSearchQuery: "",
     gifSearchResults: [],
     gifSearchLoading: false,
+    gifSearchError: null,
     linkMetadataCache: {},
 
     putMedia: (key, dataUrl) =>
@@ -243,22 +253,52 @@ export const useMediaCacheStore = create<MediaCacheState>()(
         state.composerStickerSuggestions = items;
       }),
 
-    setTrendingGifs: (items) =>
+    setTrendingGifs: (items, error = null) =>
       set((state) => {
         state.trendingGifs = items;
         state.trendingGifsLoading = false;
+        state.trendingGifsLoaded = true;
+        state.trendingGifsError = error;
       }),
 
     setTrendingGifsLoading: (loading) =>
       set((state) => {
         state.trendingGifsLoading = loading;
+        if (loading) {
+          state.trendingGifsError = null;
+        }
       }),
 
-    setGifSearchResults: (keyword, items) =>
+    beginGifSearch: (keyword) =>
       set((state) => {
-        state.gifSearchQuery = keyword;
+        const normalized = keyword.trim();
+        state.activeGifSearchQuery = normalized;
+        state.gifSearchLoading = Boolean(normalized);
+        state.gifSearchError = null;
+        if (state.gifSearchQuery !== normalized) {
+          state.gifSearchResults = [];
+        }
+      }),
+
+    clearGifSearch: () =>
+      set((state) => {
+        state.activeGifSearchQuery = "";
+        state.gifSearchQuery = "";
+        state.gifSearchResults = [];
+        state.gifSearchLoading = false;
+        state.gifSearchError = null;
+      }),
+
+    setGifSearchResults: (keyword, items, error = null) =>
+      set((state) => {
+        const normalized = keyword.trim();
+        if (state.activeGifSearchQuery && normalized !== state.activeGifSearchQuery) {
+          return;
+        }
+        state.gifSearchQuery = normalized;
         state.gifSearchResults = items;
         state.gifSearchLoading = false;
+        state.gifSearchError = error;
       }),
 
     setGifSearchLoading: (loading) =>
@@ -292,9 +332,13 @@ export const useMediaCacheStore = create<MediaCacheState>()(
         state.composerStickerSuggestions = [];
         state.trendingGifs = [];
         state.trendingGifsLoading = false;
+        state.trendingGifsLoaded = false;
+        state.trendingGifsError = null;
+        state.activeGifSearchQuery = "";
         state.gifSearchQuery = "";
         state.gifSearchResults = [];
         state.gifSearchLoading = false;
+        state.gifSearchError = null;
         state.linkMetadataCache = {};
       }),
   })),
