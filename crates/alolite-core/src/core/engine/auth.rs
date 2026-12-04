@@ -624,7 +624,14 @@ impl CoreEngine {
         }
         remove_file_best_effort(self.paths.session_file()).await;
         remove_file_best_effort(self.paths.threads_cache_file()).await;
-        remove_file_best_effort(self.paths.legacy_history_db()).await;
+        let legacy_db = self.paths.legacy_history_db();
+        let mut legacy_wal = legacy_db.as_os_str().to_os_string();
+        legacy_wal.push("-wal");
+        let mut legacy_shm = legacy_db.as_os_str().to_os_string();
+        legacy_shm.push("-shm");
+        remove_file_best_effort(legacy_db).await;
+        remove_file_best_effort(std::path::PathBuf::from(legacy_wal)).await;
+        remove_file_best_effort(std::path::PathBuf::from(legacy_shm)).await;
         {
             let mut s = self.session.lock().await;
             s.logout();
@@ -776,7 +783,14 @@ impl CoreEngine {
         self.store.wipe_local_data().await;
         self.set_known_threads(Vec::new());
         self.clear_contact_aliases();
-        remove_file_best_effort(self.paths.legacy_history_db()).await;
+        let legacy_db = self.paths.legacy_history_db();
+        let mut legacy_wal = legacy_db.as_os_str().to_os_string();
+        legacy_wal.push("-wal");
+        let mut legacy_shm = legacy_db.as_os_str().to_os_string();
+        legacy_shm.push("-shm");
+        remove_file_best_effort(legacy_db).await;
+        remove_file_best_effort(std::path::PathBuf::from(legacy_wal)).await;
+        remove_file_best_effort(std::path::PathBuf::from(legacy_shm)).await;
         remove_file_best_effort(self.paths.threads_cache_file()).await;
         self.emit(CoreEvent::LocalDataWiped);
     }
@@ -805,7 +819,12 @@ impl CoreEngine {
     }
 
     pub fn delete_saved_account(&self, uin: &str) -> Result<(), String> {
-        self.store.invalidate_pool_for_uin(uin);
-        svc_delete_saved_account(&self.paths, uin).map_err(|e| e.to_string())
+        let valid_uin =
+            crate::common::data_dir::validate_account_id(uin).map_err(|e| e.to_string())?;
+        if self.store.active_uin() == valid_uin {
+            self.store.bump_epoch();
+        }
+        self.store.invalidate_pool_for_uin_blocking(valid_uin);
+        svc_delete_saved_account(&self.paths, valid_uin).map_err(|e| e.to_string())
     }
 }

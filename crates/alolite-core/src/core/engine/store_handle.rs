@@ -73,10 +73,37 @@ impl From<anyhow::Error> for StoreError {
 pub struct StoreHandle {
     inner: Arc<StdMutex<StoreLocation>>,
     key_store: MasterKeyStore,
-    // Serializes in-process SQLite writes inside `spawn_blocking` so concurrent sync/alias/WS
-    // persists never race on SQLite write locks.
+    // Serializes multi-step SQLite + threads_cache/filesystem mutations inside `spawn_blocking`.
     write_lock: Arc<StdMutex<()>>,
     pools: Arc<StdMutex<HashMap<PathBuf, Arc<SqliteStorePool>>>>,
+}
+
+fn hydrate_with_repairs(
+    pool: &SqliteStorePool,
+    threads: &mut Vec<Thread>,
+    limit: usize,
+) -> anyhow::Result<usize> {
+    let (loaded, repairs) = pool.read(|store| store.hydrate_threads_readonly(threads, limit))?;
+    if !repairs.is_empty() {
+        log_store_err(
+            "apply_hydrate_repairs",
+            pool.write(|store| {
+                store.apply_hydrate_repairs(&repairs);
+                Ok(())
+            }),
+        );
+    }
+    Ok(loaded)
+}
+
+fn remove_db_and_sidecars(db_path: &Path) {
+    let mut wal = db_path.as_os_str().to_os_string();
+    wal.push("-wal");
+    let mut shm = db_path.as_os_str().to_os_string();
+    shm.push("-shm");
+    drop(std::fs::remove_file(db_path));
+    drop(std::fs::remove_file(wal));
+    drop(std::fs::remove_file(shm));
 }
 
 impl StoreHandle {
@@ -123,30 +150,51 @@ impl StoreHandle {
             .clone()
     }
 
-    fn invalidate_pools(&self) {
+    fn detach_all_pools(&self) -> Vec<Arc<SqliteStorePool>> {
         let mut guard = self
             .pools
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for pool in guard.values() {
-            pool.invalidate();
-        }
-        guard.clear();
+        guard.drain().map(|(_, p)| p).collect()
     }
 
-    fn invalidate_pool(&self, db_path: &Path) {
+    fn detach_pool(&self, db_path: &Path) -> Option<Arc<SqliteStorePool>> {
         let mut guard = self
             .pools
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(pool) = guard.remove(db_path) {
-            pool.invalidate();
+        guard.remove(db_path)
+    }
+
+    /// Detaches all pools and drains/invalidates them off async worker threads (`INV-3`).
+    fn invalidate_pools_detached(&self) {
+        let detached = self.detach_all_pools();
+        if detached.is_empty() {
+            return;
+        }
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            rt.spawn_blocking(move || {
+                for pool in detached {
+                    pool.invalidate();
+                }
+            });
+        } else {
+            for pool in detached {
+                pool.invalidate();
+            }
         }
     }
 
-    pub(super) fn invalidate_pool_for_uin(&self, uin: &str) {
+    /// Synchronously drains and invalidates the pool for `uin` under `write_lock` (call on blocking thread or sync API).
+    pub(super) fn invalidate_pool_for_uin_blocking(&self, uin: &str) {
+        let _write_guard = self
+            .write_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let db_path = self.db_path_for_uin(uin);
-        self.invalidate_pool(&db_path);
+        if let Some(pool) = self.detach_pool(&db_path) {
+            pool.invalidate();
+        }
     }
 
     pub async fn migrate_all_history_dbs(&self) -> anyhow::Result<usize> {
@@ -155,8 +203,20 @@ impl StoreHandle {
             return Ok(0);
         }
         let paths = self.lock_inner().paths.clone();
+        let handle = self.clone();
         tokio::task::spawn_blocking(move || {
-            MessageStore::migrate_all_history_dbs_with_keyring(&paths, &key_store)
+            let _write_guard = handle
+                .write_lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for pool in handle.detach_all_pools() {
+                pool.invalidate();
+            }
+            let migrated = MessageStore::migrate_all_history_dbs_with_keyring(&paths, &key_store)?;
+            for pool in handle.detach_all_pools() {
+                pool.invalidate();
+            }
+            Ok(migrated)
         })
         .await?
     }
@@ -245,22 +305,28 @@ impl StoreHandle {
     }
 
     pub fn switch_account(&self, new_uin: impl Into<String>) -> u64 {
-        self.invalidate_pools();
-        let mut g = self.lock_inner();
-        g.active_uin = new_uin.into();
-        g.epoch = g.epoch.wrapping_add(1);
-        g.deleted_aliases.clear();
-        g.deleted_messages.clear();
-        g.epoch
+        let epoch = {
+            let mut g = self.lock_inner();
+            g.active_uin = new_uin.into();
+            g.epoch = g.epoch.wrapping_add(1);
+            g.deleted_aliases.clear();
+            g.deleted_messages.clear();
+            g.epoch
+        };
+        self.invalidate_pools_detached();
+        epoch
     }
 
     pub fn bump_epoch(&self) -> u64 {
-        self.invalidate_pools();
-        let mut g = self.lock_inner();
-        g.epoch = g.epoch.wrapping_add(1);
-        g.deleted_aliases.clear();
-        g.deleted_messages.clear();
-        g.epoch
+        let epoch = {
+            let mut g = self.lock_inner();
+            g.epoch = g.epoch.wrapping_add(1);
+            g.deleted_aliases.clear();
+            g.deleted_messages.clear();
+            g.epoch
+        };
+        self.invalidate_pools_detached();
+        epoch
     }
 
     pub async fn thread_count_for(&self, uin: &str) -> usize {
@@ -295,7 +361,7 @@ impl StoreHandle {
         let pool = self.pool_for(&db_path);
         tokio::task::spawn_blocking(move || {
             let mut threads = load_threads_cache(&paths, &uin);
-            if let Err(err) = pool.read(|store| store.hydrate_threads(&mut threads, preload_msgs)) {
+            if let Err(err) = hydrate_with_repairs(&pool, &mut threads, preload_msgs) {
                 crate::logger::log_error("core::store", &format!("hydrate_threads: {err}"));
             }
             threads
@@ -315,15 +381,11 @@ impl StoreHandle {
         let uin_owned = uin.to_string();
         tokio::task::spawn_blocking(move || {
             let mut threads = load_threads_cache(&paths, &uin_owned);
-            let mut ps = None;
             log_store_err(
                 "hydrate_threads",
-                pool.read(|store| {
-                    store.hydrate_threads(&mut threads, preload_msgs)?;
-                    ps = store.load_poll_state().ok().flatten();
-                    Ok(())
-                }),
+                hydrate_with_repairs(&pool, &mut threads, preload_msgs),
             );
+            let ps = pool.read(|store| store.load_poll_state()).ok().flatten();
             (threads, ps)
         })
         .await
@@ -338,6 +400,10 @@ impl StoreHandle {
         log_store_err(
             "persist_threads join",
             tokio::task::spawn_blocking(move || {
+                let _write_guard = handle
+                    .write_lock
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if handle.current_epoch() != epoch {
                     return;
                 }
@@ -500,11 +566,9 @@ impl StoreHandle {
         threads_persist: Vec<Thread>,
         ps_snap: PollState,
     ) -> Result<(), StoreError> {
-        let db_path = self.db_path_for_uin(uin);
-        let pool = self.pool_for(&db_path);
         let uin_owned = uin.to_string();
         let in_memory = self.is_in_memory();
-        self.run_epoch_guarded(uin, expected_epoch, move |paths, _db_path| {
+        self.run_epoch_guarded(uin, expected_epoch, move |paths, _db_path, pool| {
             log_store_err(
                 "persist_poll_batch",
                 pool.write(|store| {
@@ -527,13 +591,14 @@ impl StoreHandle {
     ) -> Result<R, StoreError>
     where
         R: Send + 'static,
-        F: FnOnce(AppPaths, PathBuf) -> Result<R, StoreError> + Send + 'static,
+        F: FnOnce(AppPaths, PathBuf, Arc<SqliteStorePool>) -> Result<R, StoreError>
+            + Send
+            + 'static,
     {
         if !self.matches_account_epoch(uin, expected_epoch) {
             return Err(StoreError::StaleEpoch);
         }
         let (paths, _) = self.paths_and_uin();
-        let db_path = self.db_path_for_uin(uin);
         let uin_owned = uin.to_string();
         let handle = self.clone();
         tokio::task::spawn_blocking(move || {
@@ -547,7 +612,9 @@ impl StoreHandle {
             if !handle.matches_account_epoch(&uin_owned, expected_epoch) {
                 return Err(StoreError::StaleEpoch);
             }
-            op(paths, db_path)
+            let db_path = handle.db_path_for_uin(&uin_owned);
+            let pool = handle.pool_for(&db_path);
+            op(paths, db_path, pool)
         })
         .await
         .map_err(|e| StoreError::Storage(anyhow::anyhow!("spawn_blocking join failed: {e}")))?
@@ -559,11 +626,9 @@ impl StoreHandle {
         expected_epoch: u64,
         threads_persist: Vec<Thread>,
     ) -> Result<(), StoreError> {
-        let db_path = self.db_path_for_uin(uin);
-        let pool = self.pool_for(&db_path);
         let uin_owned = uin.to_string();
         let in_memory = self.is_in_memory();
-        self.run_epoch_guarded(uin, expected_epoch, move |paths, _db_path| {
+        self.run_epoch_guarded(uin, expected_epoch, move |paths, _db_path, pool| {
             log_store_err(
                 "persist_alias_updates",
                 pool.write(|store| storage_persist_threads(store, &threads_persist)),
@@ -583,11 +648,9 @@ impl StoreHandle {
         threads_persist: Vec<Thread>,
         ps_snap: Option<PollState>,
     ) -> Result<(), StoreError> {
-        let db_path = self.db_path_for_uin(uin);
-        let pool = self.pool_for(&db_path);
         let uin_owned = uin.to_string();
         let in_memory = self.is_in_memory();
-        self.run_epoch_guarded(uin, expected_epoch, move |paths, _db_path| {
+        self.run_epoch_guarded(uin, expected_epoch, move |paths, _db_path, pool| {
             if let Err(err) = pool.write(|store| {
                 persist_threads_with_poll_state(store, &threads_persist, ps_snap.as_ref())
             }) {
@@ -625,7 +688,7 @@ impl StoreHandle {
         expected_epoch: u64,
         snapshot: Thread,
     ) -> Result<usize, StoreError> {
-        self.run_epoch_guarded(uin, expected_epoch, move |_paths, db_path| {
+        self.run_epoch_guarded(uin, expected_epoch, move |_paths, db_path, _pool| {
             persist_thread_snapshot(&db_path, &snapshot).map_err(StoreError::Storage)
         })
         .await
@@ -639,7 +702,7 @@ impl StoreHandle {
     ) -> Result<(usize, Vec<Thread>), StoreError> {
         let uin_owned = uin.to_string();
         let in_memory = self.is_in_memory();
-        self.run_epoch_guarded(uin, expected_epoch, move |paths, db_path| {
+        self.run_epoch_guarded(uin, expected_epoch, move |paths, db_path, _pool| {
             commit_phone_sync_to_store(&paths, &uin_owned, &db_path, &snapshot, !in_memory)
                 .map_err(StoreError::Storage)
         })
@@ -661,7 +724,7 @@ impl StoreHandle {
         raw_uid: Option<i64>,
     ) -> Result<(usize, Vec<Thread>), StoreError> {
         let my_uid = uin.to_string();
-        self.run_epoch_guarded(uin, expected_epoch, move |paths, db_path| {
+        self.run_epoch_guarded(uin, expected_epoch, move |paths, db_path, _pool| {
             commit_mobile_backup_to_store(
                 &paths,
                 &db_path,
@@ -685,7 +748,7 @@ impl StoreHandle {
         partitions: Vec<ParsedProtoPartition>,
     ) -> Result<usize, StoreError> {
         let my_uid = uin.to_string();
-        self.run_epoch_guarded(uin, expected_epoch, move |paths, db_path| {
+        self.run_epoch_guarded(uin, expected_epoch, move |paths, db_path, _pool| {
             commit_sync_v2_messages_to_store(&paths, &db_path, &my_uid, &my_name, partitions)
                 .map_err(StoreError::Storage)
         })
@@ -698,11 +761,9 @@ impl StoreHandle {
         expected_epoch: u64,
         threads: Vec<Thread>,
     ) -> Result<(), StoreError> {
-        let db_path = self.db_path_for_uin(uin);
-        let pool = self.pool_for(&db_path);
         let in_memory = self.is_in_memory();
         let uin_owned = uin.to_string();
-        self.run_epoch_guarded(uin, expected_epoch, move |paths, db_path| {
+        self.run_epoch_guarded(uin, expected_epoch, move |paths, db_path, pool| {
             if in_memory {
                 log_store_err(
                     "persist_resolved_thread_names_in_store",
@@ -731,7 +792,7 @@ impl StoreHandle {
         let res = tokio::task::spawn_blocking(move || {
             log_store_err(
                 "preload_account_history",
-                pool.read(|store| store.hydrate_threads(&mut moved, limit)),
+                hydrate_with_repairs(&pool, &mut moved, limit),
             );
             moved
         })
@@ -772,11 +833,9 @@ impl StoreHandle {
         threads_persist: Vec<Thread>,
         ws_state: Option<WsQueueState>,
     ) -> Result<(), StoreError> {
-        let db_path = self.db_path_for_uin(uin);
-        let pool = self.pool_for(&db_path);
         let uin_owned = uin.to_string();
         let in_memory = self.is_in_memory();
-        self.run_epoch_guarded(uin, expected_epoch, move |paths, _db_path| {
+        self.run_epoch_guarded(uin, expected_epoch, move |paths, _db_path, pool| {
             log_store_err(
                 "persist_ws_batch",
                 pool.write(|store| {
@@ -809,7 +868,7 @@ impl StoreHandle {
             }];
             log_store_err(
                 "load_group_history",
-                pool.read(|store| store.hydrate_threads(&mut t_list, limit)),
+                hydrate_with_repairs(&pool, &mut t_list, limit),
             );
             t_list.into_iter().find(|x| x.id == gid_clone)
         })
@@ -824,9 +883,7 @@ impl StoreHandle {
         expected_epoch: u64,
         t_save: Thread,
     ) -> Result<(), StoreError> {
-        let db_path = self.db_path_for_uin(uin);
-        let pool = self.pool_for(&db_path);
-        self.run_epoch_guarded(uin, expected_epoch, move |_paths, _db_path| {
+        self.run_epoch_guarded(uin, expected_epoch, move |_paths, _db_path, pool| {
             log_store_err(
                 "persist_single_thread",
                 pool.write(|store| storage_persist_threads(store, std::slice::from_ref(&t_save))),
@@ -906,13 +963,11 @@ impl StoreHandle {
         if aliases.is_empty() {
             return Ok(());
         }
-        let db_path = self.db_path_for_uin(uin);
-        let pool = self.pool_for(&db_path);
         let uin_owned = uin.to_string();
         let in_memory = self.is_in_memory();
         let aliases_for_seq = aliases.clone();
         let res = self
-            .run_epoch_guarded(uin, expected_epoch, move |paths, _db_path| {
+            .run_epoch_guarded(uin, expected_epoch, move |paths, _db_path, pool| {
                 pool.write(|store| store.delete_thread_aliases(&aliases))
                     .map_err(StoreError::Storage)?;
                 if !in_memory {
@@ -947,15 +1002,14 @@ impl StoreHandle {
         if aliases.is_empty() {
             return Ok(());
         }
-        let (_, uin, db_path, expected_epoch) = self.snapshot_location();
-        let pool = self.pool_for(&db_path);
+        let (_, uin, _, expected_epoch) = self.snapshot_location();
         let uin_owned = uin.clone();
         let in_memory = self.is_in_memory();
         let aliases_for_seq = aliases.clone();
         let mid = msg_id.to_string();
         let mid_for_seq = mid.clone();
         let res = self
-            .run_epoch_guarded(&uin, expected_epoch, move |paths, _db_path| {
+            .run_epoch_guarded(&uin, expected_epoch, move |paths, _db_path, pool| {
                 pool.write(|store| store.delete_message_aliases(&aliases, &mid, ts))
                     .map_err(StoreError::Storage)?;
                 if !in_memory {
@@ -1109,12 +1163,22 @@ impl StoreHandle {
     ) -> anyhow::Result<ImportReport> {
         let key_store = self.key_store.clone();
         let db_path = self.active_db_path();
-        let res = tokio::task::spawn_blocking(move || {
-            storage_import_history(&src_path, &db_path, &key_store)
+        let handle = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let _write_guard = handle
+                .write_lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(pool) = handle.detach_pool(&db_path) {
+                pool.invalidate();
+            }
+            let res = storage_import_history(&src_path, &db_path, &key_store);
+            if let Some(pool) = handle.detach_pool(&db_path) {
+                pool.invalidate();
+            }
+            res
         })
-        .await?;
-        self.invalidate_pool(&self.active_db_path());
-        res
+        .await?
     }
 
     pub async fn wipe_local_data(&self) {
@@ -1123,17 +1187,22 @@ impl StoreHandle {
             return;
         }
         let (paths, uin, db_path, _) = self.snapshot_location();
+        let handle = self.clone();
         log_store_err(
             "wipe_local_data join",
             tokio::task::spawn_blocking(move || {
-                let mut wal = db_path.as_os_str().to_os_string();
-                wal.push("-wal");
-                let mut shm = db_path.as_os_str().to_os_string();
-                shm.push("-shm");
-                drop(std::fs::remove_file(&db_path));
-                drop(std::fs::remove_file(wal));
-                drop(std::fs::remove_file(shm));
+                let _write_guard = handle
+                    .write_lock
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                for pool in handle.detach_all_pools() {
+                    pool.invalidate();
+                }
+                remove_db_and_sidecars(&db_path);
                 save_threads_cache(&paths, &uin, &[]);
+                if let Some(pool) = handle.detach_pool(&db_path) {
+                    pool.invalidate();
+                }
             })
             .await,
         );

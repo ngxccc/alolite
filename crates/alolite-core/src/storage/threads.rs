@@ -181,6 +181,19 @@ pub(super) fn upsert_thread_on_conn(conn: &rusqlite::Connection, t: &StoredThrea
     Ok(())
 }
 
+/// Deferred SQLite self-healing repairs collected during read-only thread hydration.
+#[derive(Debug, Default, Clone)]
+pub struct HydrateRepairs {
+    pub cloud_migrations: Vec<(String, String)>,
+    pub reset_last_ts_ids: Vec<String>,
+}
+
+impl HydrateRepairs {
+    pub fn is_empty(&self) -> bool {
+        self.cloud_migrations.is_empty() && self.reset_last_ts_ids.is_empty()
+    }
+}
+
 impl MessageStore {
     pub fn delete_thread(&mut self, thread_id: &str) -> Result<()> {
         if thread_id.is_empty() {
@@ -428,6 +441,39 @@ impl MessageStore {
         threads: &mut Vec<Thread>,
         limit_per_thread: usize,
     ) -> Result<usize> {
+        let (loaded, repairs) = self.hydrate_threads_readonly(threads, limit_per_thread)?;
+        if !repairs.is_empty() {
+            self.apply_hydrate_repairs(&repairs);
+        }
+        Ok(loaded)
+    }
+
+    pub fn apply_hydrate_repairs(&self, repairs: &HydrateRepairs) {
+        for (old_id, live_id) in &repairs.cloud_migrations {
+            drop(self.conn.execute(
+                "UPDATE messages SET thread_id = ?1 WHERE thread_id = ?2",
+                params![live_id, old_id],
+            ));
+            drop(
+                self.conn
+                    .execute("DELETE FROM threads WHERE thread_id = ?1", params![old_id]),
+            );
+        }
+        for tid in &repairs.reset_last_ts_ids {
+            drop(self.conn.execute(
+                "UPDATE threads SET last_ts = 0 WHERE thread_id = ?1",
+                params![tid],
+            ));
+        }
+    }
+
+    /// Read-only hydration safe for `query_only = ON` pooled connections; returns deferred SQL repairs.
+    pub fn hydrate_threads_readonly(
+        &self,
+        threads: &mut Vec<Thread>,
+        limit_per_thread: usize,
+    ) -> Result<(usize, HydrateRepairs)> {
+        let mut repairs = HydrateRepairs::default();
         deduplicate_threads(threads, None);
 
         let unreads = self.load_thread_unreads().unwrap_or_default();
@@ -465,14 +511,7 @@ impl MessageStore {
                     .find(|t| !t.is_group && t.name.contains("Cloud của tôi"))
                     .map(|t| t.id.clone())
                 {
-                    drop(self.conn.execute(
-                        "UPDATE messages SET thread_id = ?1 WHERE thread_id = ?2",
-                        params![live_id, st.thread_id],
-                    ));
-                    drop(self.conn.execute(
-                        "DELETE FROM threads WHERE thread_id = ?1",
-                        params![st.thread_id],
-                    ));
+                    repairs.cloud_migrations.push((st.thread_id, live_id));
                 }
             } else {
                 let muted = stored_unread.is_muted();
@@ -518,10 +557,7 @@ impl MessageStore {
             if t.messages.len() != before && t.messages.is_empty() {
                 t.preview.clear();
                 t.time.clear();
-                drop(self.conn.execute(
-                    "UPDATE threads SET last_ts = 0 WHERE thread_id = ?1",
-                    params![t.id],
-                ));
+                repairs.reset_last_ts_ids.push(t.id.clone());
             }
             let saved_msgs = self.messages_for(&t.id, limit_per_thread)?;
             for sm in saved_msgs {
@@ -721,7 +757,7 @@ impl MessageStore {
         drop(owner_of);
         tx.commit()?;
         deduplicate_threads(threads, None);
-        Ok(loaded_count)
+        Ok((loaded_count, repairs))
     }
 }
 

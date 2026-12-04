@@ -311,26 +311,37 @@ pub fn collect_history_db_paths(paths: &AppPaths) -> Vec<PathBuf> {
     candidates
 }
 
+pub(crate) fn is_in_memory_path(path: &Path) -> bool {
+    let s = path.to_string_lossy();
+    s.is_empty() || s == ":memory:" || s.starts_with("file::memory:")
+}
+
 fn configure_connection_pragmas(conn: &Connection, read_only: bool) -> Result<()> {
     if read_only {
+        // SQLCipher disables mmap I/O; keep per-reader cache bounded (~4 MiB).
         conn.execute_batch(
             "PRAGMA busy_timeout = 5000;
              PRAGMA query_only = ON;
-             PRAGMA foreign_keys = ON;
-             PRAGMA mmap_size = 268435456;
-             PRAGMA cache_size = -64000;
+             PRAGMA cache_size = -4000;
              PRAGMA temp_store = MEMORY;",
         )?;
     } else {
         conn.execute_batch(
             "PRAGMA busy_timeout = 5000;
-             PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
              PRAGMA foreign_keys = ON;
-             PRAGMA mmap_size = 268435456;
-             PRAGMA cache_size = -64000;
+             PRAGMA cache_size = -16000;
              PRAGMA temp_store = MEMORY;",
         )?;
+        let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
+        let lower = mode.to_ascii_lowercase();
+        if lower != "wal" && lower != "memory" {
+            crate::logger::log_tag(
+                "storage",
+                crate::logger::LogLevel::Warn,
+                &format!("SQLite journal_mode fell back to '{mode}' instead of WAL"),
+            );
+        }
     }
     Ok(())
 }
@@ -342,7 +353,7 @@ impl MessageStore {
 
     pub fn open_with_keyring(path: impl AsRef<Path>, key_store: &MasterKeyStore) -> Result<Self> {
         let path = path.as_ref();
-        if path == Path::new(":memory:") {
+        if is_in_memory_path(path) {
             return Self::init_connection(Connection::open_in_memory()?);
         }
 
@@ -383,6 +394,14 @@ impl MessageStore {
         )?;
         configure_connection_pragmas(&conn, true)?;
         Ok(Self { conn })
+    }
+
+    pub(crate) fn is_autocommit(&self) -> bool {
+        self.conn.is_autocommit()
+    }
+
+    pub(crate) fn checkpoint_truncate_best_effort(&self) {
+        drop(self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);"));
     }
 
     pub fn migrate_all_history_dbs(paths: &AppPaths) -> Result<usize> {
