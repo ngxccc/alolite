@@ -317,7 +317,7 @@ impl NotificationController {
                 .map(|s| s.engine.paths().stickers_cache_dir());
 
             #[cfg(target_os = "linux")]
-            let show_res: Result<Result<(), String>, tokio::task::JoinError> = {
+            let show_res = {
                 let app_icon_dir = icon_cache_dir.clone();
                 let app_icon = tokio::task::spawn_blocking(move || {
                     alolite_core::core::desktop_notifications::ensure_notification_app_icon_file(
