@@ -287,13 +287,14 @@ pub fn default_screen_capture_backend() -> Box<dyn ScreenCaptureBackend> {
     #[cfg(all(target_os = "linux", feature = "call"))]
     {
         if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-            return Box::new(XdgPortalScreenCapture::new());
+            Box::new(XdgPortalScreenCapture::new())
+        } else {
+            Box::new(FfmpegScreenCapture::new(1280, 720, 15))
         }
-        return Box::new(FfmpegScreenCapture::new(1280, 720, 15));
     }
     #[cfg(all(target_os = "windows", feature = "call"))]
     {
-        return Box::new(FfmpegScreenCapture::new(1280, 720, 15));
+        Box::new(FfmpegScreenCapture::new(1280, 720, 15))
     }
     #[cfg(not(all(
         feature = "call",
