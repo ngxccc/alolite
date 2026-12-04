@@ -3,6 +3,36 @@
 Generated at release time from merged pull requests, by `bun run release`.
 Do not edit by hand; the sections come from the same generator as the GitHub release.
 
+## 0.4.1 - 2026-12-04
+
+<!-- Release notes generated using configuration in .github/release.yml at 68a9d57d258da8d17e7d42b45f8d1c7c518282f9 -->
+
+## What's Changed
+
+### Features
+
+- feat(desktop): add system tray, unread badge, minimize-to-tray, and --start-hidden by @ngxccc in https://github.com/ngxccc/alolite/pull/225
+- feat(desktop): register zalo:// deep-link handler with single-instance IPC by @ngxccc in https://github.com/ngxccc/alolite/pull/230
+- feat(desktop): persist and restore window geometry with window-state by @ngxccc in https://github.com/ngxccc/alolite/pull/231
+- feat(desktop): send native OS notifications for live WS messages and calls by @ngxccc in https://github.com/ngxccc/alolite/pull/234
+
+### Bug Fixes
+
+- fix(ui): disable default browser context menu on non-input areas by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/222
+- fix(ui): parse and render multi: composite group avatars by @ngxccc in https://github.com/ngxccc/alolite/pull/226
+- fix(chat,ui): sync, display, and edit contact alias names by @ngxccc in https://github.com/ngxccc/alolite/pull/224
+- fix(chat): persist delete-for-me removal in thread cache and prevent resurrection by @ngxccc in https://github.com/ngxccc/alolite/pull/227
+
+### Performance
+
+- perf(store): enable SQLite WAL pragmas and separate read/write connection pool by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/229
+
+### Maintenance
+
+- ci(ci): add issue self-assign and maintainer triage workflows by @ngxccc in https://github.com/ngxccc/alolite/pull/232
+
+**Full Changelog**: https://github.com/ngxccc/alolite/compare/v0.4.0...v0.4.1
+
 ## 0.4.0 - 2026-12-04
 
 <!-- Release notes generated using configuration in .github/release.yml at 25692702e1fa143ad3107df4603a38ebdb35d2df -->
