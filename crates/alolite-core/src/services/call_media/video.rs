@@ -994,7 +994,7 @@ mod native_openh264 {
 
     impl OpenH264Encoder {
         pub fn new(width: u32, height: u32, bitrate_bps: u32, fps: u32) -> Result<Self> {
-            if width == 0 || height == 0 || width % 2 != 0 || height % 2 != 0 || fps == 0 {
+            if width == 0 || height == 0 || !width.is_multiple_of(2) || !height.is_multiple_of(2) || fps == 0 {
                 bail!("invalid OpenH264 encoder dimensions {width}x{height}@{fps}");
             }
             // SAFETY: width, height, bitrate_bps, and fps are validated positive/even above.
@@ -1206,7 +1206,7 @@ impl V4l2FfmpegCamera {
         if !is_valid_v4l2_device_id(device_id) {
             bail!("invalid V4L2 camera device id: {device_id}");
         }
-        if width == 0 || height == 0 || width % 2 != 0 || height % 2 != 0 || fps == 0 {
+        if width == 0 || height == 0 || !width.is_multiple_of(2) || !height.is_multiple_of(2) || fps == 0 {
             bail!("invalid camera dimensions {width}x{height}@{fps}");
         }
         let size_arg = format!("{width}x{height}");
@@ -1265,6 +1265,10 @@ impl V4l2FfmpegCamera {
                     }
                     let ts = frame_index.saturating_mul(frame_step_ms);
                     frame_index = frame_index.saturating_add(1);
+                    #[allow(
+                        clippy::let_underscore_must_use,
+                        reason = "best-effort non-blocking frame send on bounded capture channel"
+                    )]
                     let _ = tx.try_send(I420Frame {
                         width,
                         height,
