@@ -3,7 +3,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 
 use super::zrtp::{
     P2pBody, P2pKind, P2pSignalSubCmd, ReqForwardSubCmd, ZRTPPacket, ZrtpCmd, MSG_AUDIO_RTCP_UP,
-    MSG_AUDIO_RTP_UP, MSG_VIDEO_RTP_UP,
+    MSG_AUDIO_RTP_UP, MSG_VIDEO_RTCP_UP, MSG_VIDEO_RTP_UP,
 };
 
 pub const RELAY_STREAK_TEARDOWN_THRESHOLD: u32 = 25;
@@ -333,6 +333,21 @@ impl P2pController {
         } else {
             P2pOutbound::ToRelay(ZRTPPacket::RelayMediaUp {
                 msg_type: MSG_AUDIO_RTCP_UP,
+                server_token: self.server_token,
+                payload: rtcp_payload,
+            })
+        }
+    }
+
+    pub fn build_outbound_video_rtcp(&self, rtcp_payload: Vec<u8>) -> P2pOutbound {
+        if let P2pState::Active { peer_addr, .. } = self.state {
+            P2pOutbound::ToPeer(
+                peer_addr,
+                ZRTPPacket::p2p_video_rtcp(self.own_role, self.call_id, rtcp_payload),
+            )
+        } else {
+            P2pOutbound::ToRelay(ZRTPPacket::RelayMediaUp {
+                msg_type: MSG_VIDEO_RTCP_UP,
                 server_token: self.server_token,
                 payload: rtcp_payload,
             })

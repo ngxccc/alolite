@@ -135,12 +135,12 @@ fn compile_webrtc_apm() {
 #[cfg(feature = "call")]
 fn compile_openh264() {
     println!("cargo:rerun-if-changed=src/services/call_media/c_openh264.cpp");
+    println!("cargo:rerun-if-env-changed=PKG_CONFIG_PATH");
 
     let mut build = cc::Build::new();
     build
         .cpp(true)
         .std("c++17")
-        .warnings(false)
         .file("src/services/call_media/c_openh264.cpp");
 
     if let Ok(lib) = pkg_config::Config::new().probe("openh264") {
@@ -149,12 +149,6 @@ fn compile_openh264() {
         }
         build.define("HAS_OPENH264", None);
         build.compile("alolite_openh264");
-        for dir in &lib.link_paths {
-            println!("cargo:rustc-link-search=native={}", dir.display());
-        }
-        for name in &lib.libs {
-            println!("cargo:rustc-link-lib={name}");
-        }
     } else {
         println!("cargo:warning=openh264 not found via pkg-config; compiling OpenH264 stubs");
         build.compile("alolite_openh264");

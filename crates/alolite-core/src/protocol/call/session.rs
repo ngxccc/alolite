@@ -187,6 +187,10 @@ impl CallSession {
         self.camera_enabled
     }
 
+    pub fn set_video(&mut self, is_video: bool) {
+        self.is_video = is_video;
+    }
+
     pub fn apply(&mut self, event: CallEvent) -> Result<Vec<CallEffect>> {
         match event {
             CallEvent::StartOutgoing {

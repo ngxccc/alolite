@@ -37,6 +37,15 @@ pub trait CallSignalingTransport: Send + Sync {
 
     fn request_call<'a>(&'a self, peer_id: &'a str) -> BoxFuture<'a, Result<CallSignalWireData>>;
 
+    fn request_call_with_type<'a>(
+        &'a self,
+        peer_id: &'a str,
+        call_type: u8,
+    ) -> BoxFuture<'a, Result<CallSignalWireData>> {
+        let _ = call_type;
+        self.request_call(peer_id)
+    }
+
     #[allow(
         clippy::too_many_arguments,
         reason = "mirrors Zalo 11300/12006 signaling wire frame fields"
@@ -48,6 +57,7 @@ pub trait CallSignalingTransport: Send + Sync {
         call_id: u32,
         sess_id: &'a str,
         is_muted: bool,
+        is_camera_enabled: bool,
         is_ending: bool,
         ext: ExtendData,
     ) -> BoxFuture<'a, Result<()>>;
@@ -105,9 +115,17 @@ impl CallSignalingTransport for SessionCallSignalingTransport {
     }
 
     fn request_call<'a>(&'a self, peer_id: &'a str) -> BoxFuture<'a, Result<CallSignalWireData>> {
+        self.request_call_with_type(peer_id, 0)
+    }
+
+    fn request_call_with_type<'a>(
+        &'a self,
+        peer_id: &'a str,
+        call_type: u8,
+    ) -> BoxFuture<'a, Result<CallSignalWireData>> {
         Box::pin(async move {
             let s = self.snapshot();
-            request_call(&s, peer_id, 0, &ExtendData::default()).await
+            request_call(&s, peer_id, call_type, &ExtendData::default()).await
         })
     }
 
@@ -118,6 +136,7 @@ impl CallSignalingTransport for SessionCallSignalingTransport {
         call_id: u32,
         sess_id: &'a str,
         is_muted: bool,
+        is_camera_enabled: bool,
         is_ending: bool,
         ext: ExtendData,
     ) -> BoxFuture<'a, Result<()>> {
@@ -155,7 +174,7 @@ impl CallSignalingTransport for SessionCallSignalingTransport {
                 CallSignalCode::Conf => {
                     // In Zalo's 12006 `/api/voicecall/conf` contract, `isOnMic: 1` means mic is muted
                     // on the peer's UI and `0` clears the mute indicator.
-                    send_conf(&s, peer_id, call_id, false, is_muted, None).await?;
+                    send_conf(&s, peer_id, call_id, is_camera_enabled, is_muted, None).await?;
                 }
                 _ => {}
             }
@@ -236,6 +255,7 @@ impl CallSignalingTransport for NoopCallSignalingTransport {
         _call_id: u32,
         _sess_id: &'a str,
         _is_muted: bool,
+        _is_camera_enabled: bool,
         _is_ending: bool,
         _ext: ExtendData,
     ) -> BoxFuture<'a, Result<()>> {
@@ -317,6 +337,7 @@ struct CallManagerState {
     selected_mic_id: Option<String>,
     selected_speaker_id: Option<String>,
     peer_muted: bool,
+    peer_camera_enabled: bool,
     mic_test_handle: Option<MicTestHandle>,
     audio_device_opened_count: usize,
     ended_call_ids: std::collections::VecDeque<(u32, Instant)>,
@@ -643,6 +664,27 @@ impl CallManager {
         peer_name: Option<String>,
         peer_avatar: Option<String>,
     ) -> Result<()> {
+        self.start_call_with_type(peer_id, peer_name, peer_avatar, false)
+            .await
+    }
+
+    pub async fn start_video_call(
+        self: &Arc<Self>,
+        peer_id: String,
+        peer_name: Option<String>,
+        peer_avatar: Option<String>,
+    ) -> Result<()> {
+        self.start_call_with_type(peer_id, peer_name, peer_avatar, true)
+            .await
+    }
+
+    async fn start_call_with_type(
+        self: &Arc<Self>,
+        peer_id: String,
+        peer_name: Option<String>,
+        peer_avatar: Option<String>,
+        is_video: bool,
+    ) -> Result<()> {
         self.ensure_voice_call_supported()?;
         {
             let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -651,7 +693,12 @@ impl CallManager {
             }
         }
 
-        let resp = match self.signaling.request_call(&peer_id).await {
+        let call_type = u8::from(is_video);
+        let resp = match self
+            .signaling
+            .request_call_with_type(&peer_id, call_type)
+            .await
+        {
             Ok(r) => r,
             Err(err) => {
                 crate::logger::log_error("call::signal", &format!("start_call failed: {err}"));
@@ -699,6 +746,8 @@ impl CallManager {
                 peer_id,
                 srtp_mode,
             })?;
+            g.session.set_video(is_video);
+            g.peer_camera_enabled = false;
             g.peer_name = peer_name;
             g.peer_avatar = peer_avatar;
             g.local_media_uid = local_media_uid;
@@ -957,13 +1006,7 @@ impl CallManager {
 
         let effects = match code {
             CallSignalCode::RequestCall => {
-                if signal.is_video_call() {
-                    crate::logger::log_error(
-                        "call::signal",
-                        &format!("ignored unsupported video call invite call_id={call_id}"),
-                    );
-                    return;
-                }
+                let is_video = signal.is_video_call();
                 let peer_id = signal
                     .caller_id_str()
                     .or_else(|| signal.callee_id_str())
@@ -1000,6 +1043,8 @@ impl CallManager {
                 match res {
                     Ok(effs) => {
                         if was_idle && g.session.state() == CallState::IncomingRinging {
+                            g.session.set_video(is_video);
+                            g.peer_camera_enabled = false;
                             g.peer_name = resolved_name;
                             g.peer_avatar = resolved_avatar;
                             g.local_media_uid = local_media_uid;
@@ -1088,12 +1133,26 @@ impl CallManager {
                 return;
             }
             CallSignalCode::Conf => {
-                if let Some(peer_muted) = signal.peer_muted_update() {
+                let peer_muted_upd = signal.peer_muted_update();
+                let peer_cam_upd = signal.peer_camera_update();
+                if peer_muted_upd.is_some() || peer_cam_upd.is_some() {
                     let changed = {
                         let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                        if g.session.call_id() == Some(call_id) && g.peer_muted != peer_muted {
-                            g.peer_muted = peer_muted;
-                            true
+                        if g.session.call_id() == Some(call_id) {
+                            let mut any = false;
+                            if let Some(peer_muted) = peer_muted_upd {
+                                if g.peer_muted != peer_muted {
+                                    g.peer_muted = peer_muted;
+                                    any = true;
+                                }
+                            }
+                            if let Some(peer_cam) = peer_cam_upd {
+                                if g.peer_camera_enabled != peer_cam {
+                                    g.peer_camera_enabled = peer_cam;
+                                    any = true;
+                                }
+                            }
+                            any
                         } else {
                             false
                         }
@@ -1252,6 +1311,7 @@ impl CallManager {
                         .unwrap_or_default();
                     g.remember_ended_call(cid);
                     g.peer_muted = false;
+                    g.peer_camera_enabled = false;
                     g.peer_name = None;
                     g.peer_avatar = None;
                     g.local_media_uid = None;
@@ -1319,7 +1379,7 @@ impl CallManager {
     }
 
     async fn dispatch_outbound_signal(&self, sig: CallSignalCode) {
-        let (call_id, sess_id, peer_id, is_muted, is_ending, ext) = {
+        let (call_id, sess_id, peer_id, is_muted, is_camera_enabled, is_ending, ext) = {
             let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let (server_addr, extra_info) =
                 if matches!(sig, CallSignalCode::Request | CallSignalCode::Answer) {
@@ -1336,6 +1396,7 @@ impl CallManager {
                 g.session.sess_id().unwrap_or_default().to_string(),
                 g.session.peer_id().unwrap_or_default().to_string(),
                 g.session.is_muted(),
+                g.session.is_camera_enabled(),
                 g.session.state() == CallState::Ending,
                 ExtendData {
                     server_addr,
@@ -1353,7 +1414,16 @@ impl CallManager {
 
         let res = self
             .signaling
-            .send_signal(sig, &peer_id, call_id, &sess_id, is_muted, is_ending, ext)
+            .send_signal(
+                sig,
+                &peer_id,
+                call_id,
+                &sess_id,
+                is_muted,
+                is_camera_enabled,
+                is_ending,
+                ext,
+            )
             .await;
 
         crate::logger::call_debug(&format!(
@@ -1527,6 +1597,14 @@ impl CallManager {
                             speaker_gain_pct,
                         });
                     }
+                    MediaLoopEvent::VideoFrame {
+                        width,
+                        height,
+                        i420,
+                        is_keyframe,
+                    } => {
+                        let _ = (width, height, i420, is_keyframe);
+                    }
                 }
             }
         });
@@ -1584,6 +1662,23 @@ impl CoreEngine {
 
     pub async fn set_call_held(self: &Arc<Self>, held: bool) -> Result<()> {
         self.call_manager.set_held(held).await
+    }
+
+    pub async fn start_video_call(
+        self: &Arc<Self>,
+        peer_id: String,
+        peer_name: Option<String>,
+        peer_avatar: Option<String>,
+    ) -> Result<()> {
+        let (resolved_name, resolved_avatar) =
+            self.resolve_call_peer(&peer_id, peer_name, peer_avatar);
+        self.call_manager
+            .start_video_call(peer_id, resolved_name, resolved_avatar)
+            .await
+    }
+
+    pub async fn set_call_camera_enabled(self: &Arc<Self>, enabled: bool) -> Result<()> {
+        self.call_manager.set_camera_enabled(enabled).await
     }
 
     /// `None` or `"default"` selects the system default device.
@@ -2869,6 +2964,7 @@ mod tests {
             _call_id: u32,
             _sess_id: &'a str,
             _is_muted: bool,
+            _is_camera_enabled: bool,
             _is_ending: bool,
             _ext: ExtendData,
         ) -> BoxFuture<'a, Result<()>> {
@@ -3021,5 +3117,71 @@ mod tests {
             assert!(sys_mgr.answer_call(false).await.is_err());
             assert!(signaling.requested.lock().unwrap().is_empty());
         }
+    }
+
+    #[tokio::test]
+    async fn call_manager_accepts_incoming_video_invite_and_tracks_camera_conf() {
+        let signaling = Arc::new(FakeCallSignalingTransport::default());
+        let sink = Arc::new(RecordingCallSink(StdMutex::new(Vec::new())));
+        let mgr = Arc::new(CallManager::with_wiring(
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+            Duration::from_millis(50),
+            CallAudioMode::Null,
+            Arc::clone(&signaling) as Arc<dyn CallSignalingTransport>,
+            None,
+            Arc::clone(&sink) as Arc<dyn CoreEventSink>,
+        ));
+
+        mgr.handle_signal_with_peer(
+            CallSignalWireData::from_value(&serde_json::json!({
+                "cmd": 401,
+                "callId": 9300,
+                "sessId": "sess-9300",
+                "callerId": "peer-video",
+                "isVideo": 1,
+                "extendData": { "srtpMode": 0 }
+            })),
+            Some((Some("Peer Video".into()), None)),
+        )
+        .await;
+
+        let snap = mgr.snapshot();
+        assert_eq!(snap.phase, CallPhase::IncomingRinging);
+        assert!(snap.is_video);
+
+        mgr.answer_call(true).await.unwrap();
+        let ready_effs = {
+            let mut g = mgr.state.lock().unwrap();
+            g.session
+                .apply(CallEvent::MediaReady { call_id: 9300 })
+                .unwrap()
+        };
+        mgr.execute_call_effects(ready_effs).await;
+        assert_eq!(mgr.snapshot().phase, CallPhase::Active);
+
+        mgr.set_camera_enabled(true).await.unwrap();
+        assert!(mgr.snapshot().is_camera_enabled);
+        assert!(signaling
+            .sent
+            .lock()
+            .unwrap()
+            .contains(&CallSignalCode::Conf));
+
+        mgr.handle_signal_with_peer(
+            CallSignalWireData::from_value(&serde_json::json!({
+                "cmd": 604,
+                "callId": 9300,
+                "act": "onoff_camera",
+                "params": { "type": 1 }
+            })),
+            None,
+        )
+        .await;
+        assert!(mgr.state.lock().unwrap().peer_camera_enabled);
+
+        mgr.end_call().await.unwrap();
+        assert_eq!(mgr.snapshot().phase, CallPhase::Idle);
+        assert!(!mgr.state.lock().unwrap().peer_camera_enabled);
     }
 }

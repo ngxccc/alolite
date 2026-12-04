@@ -135,7 +135,7 @@ pub fn nal_units(annex_b: &[u8]) -> Vec<&[u8]> {
         } else {
             annex_b.len()
         };
-        while end > st && annex_b[end - 1] == 0 {
+        if idx + 1 < starts.len() && end > st && annex_b[end - 1] == 0 {
             end -= 1;
         }
         if end > st {
@@ -148,7 +148,7 @@ pub fn nal_units(annex_b: &[u8]) -> Vec<&[u8]> {
 #[must_use]
 pub fn avc_codec_string(annex_b: &[u8]) -> Option<String> {
     let mut i = 0;
-    while i + 7 < annex_b.len() {
+    while i + 6 < annex_b.len() {
         if annex_b[i] == 0
             && annex_b[i + 1] == 0
             && annex_b[i + 2] == 1
@@ -219,7 +219,7 @@ impl<'a> BitReader<'a> {
 /// Parses coded picture dimensions `(width, height)` from an H.264 SPS (NAL 7) or subset SPS (NAL 15).
 #[must_use]
 pub fn sps_size(nal: &[u8]) -> Option<(u32, u32)> {
-    if nal.len() < 4 {
+    if nal.len() < 4 || !matches!(nal[0] & 0x1f, 7 | 15) {
         return None;
     }
     let mut rbsp = Vec::with_capacity(nal.len());
@@ -240,6 +240,9 @@ pub fn sps_size(nal: &[u8]) -> Option<(u32, u32)> {
         100 | 110 | 122 | 244 | 44 | 83 | 86 | 118 | 128 | 138 | 139 | 134 | 135
     ) {
         chroma_format_idc = r.read_ue()?;
+        if chroma_format_idc > 3 {
+            return None;
+        }
         if chroma_format_idc == 3 {
             let _ = r.read_bit()?;
         }
@@ -277,6 +280,9 @@ pub fn sps_size(nal: &[u8]) -> Option<(u32, u32)> {
         let _ = r.read_se()?;
         let _ = r.read_se()?;
         let num_ref = r.read_ue()?;
+        if num_ref > 255 {
+            return None;
+        }
         for _ in 0..num_ref {
             let _ = r.read_se()?;
         }
@@ -310,9 +316,13 @@ pub fn sps_size(nal: &[u8]) -> Option<(u32, u32)> {
     Some((width, height))
 }
 
+const MAX_PARTS_PER_FRAME: usize = 256;
+const MAX_FRAME_BYTES: usize = 2 * 1024 * 1024;
+
 #[derive(Debug)]
 struct PendingFrame {
     parts: BTreeMap<u64, Vec<u8>>,
+    total_bytes: usize,
     key: bool,
     end: Option<u64>,
     order_seq: u64,
@@ -334,6 +344,8 @@ pub struct VideoAssembler {
     next_order_seq: u64,
     ready: BTreeMap<u64, ReadyFrame>,
     last_idx: Option<u64>,
+    inferred_roc: u32,
+    last_raw_seq: Option<u16>,
     started: bool,
     need_key: bool,
     sps: Option<Vec<u8>>,
@@ -357,6 +369,8 @@ impl VideoAssembler {
             next_order_seq: 0,
             ready: BTreeMap::new(),
             last_idx: None,
+            inferred_roc: 0,
+            last_raw_seq: None,
             started: false,
             need_key: false,
             sps: None,
@@ -368,12 +382,39 @@ impl VideoAssembler {
 
     pub fn push(&mut self, pkt: &VideoRtpPacket, now_ms: u64) -> Vec<AssembledVideoFrame> {
         let mut emitted = Vec::new();
-        if (!self.group && pkt.pt != VIDEO_KEY_PT && pkt.pt != VIDEO_DELTA_PT)
-            || pkt.payload.is_empty()
-        {
+        let allowed_pt = if self.group {
+            pkt.pt != VIDEO_FEC_PT && (96..=127).contains(&pkt.pt)
+        } else {
+            pkt.pt == VIDEO_KEY_PT || pkt.pt == VIDEO_DELTA_PT
+        };
+        if !allowed_pt || pkt.payload.is_empty() {
             return emitted;
         }
-        let idx = (u64::from(pkt.roc) << 16) | u64::from(pkt.seq);
+
+        let effective_roc = if pkt.roc > 0 {
+            self.inferred_roc = pkt.roc;
+            self.last_raw_seq = Some(pkt.seq);
+            pkt.roc
+        } else {
+            let roc = match self.last_raw_seq {
+                Some(prev) if pkt.seq < 0x4000 && prev > 0xc000 => {
+                    self.inferred_roc = self.inferred_roc.saturating_add(1);
+                    self.inferred_roc
+                }
+                Some(prev) if pkt.seq > 0xc000 && prev < 0x4000 => {
+                    self.inferred_roc.saturating_sub(1)
+                }
+                _ => self.inferred_roc,
+            };
+            if self.last_raw_seq.is_none_or(|prev| {
+                let d = pkt.seq.wrapping_sub(prev);
+                d > 0 && d < 0x8000
+            }) {
+                self.last_raw_seq = Some(pkt.seq);
+            }
+            roc
+        };
+        let idx = (u64::from(effective_roc) << 16) | u64::from(pkt.seq);
         if self.last_idx.is_some_and(|last| idx <= last) {
             return emitted;
         }
@@ -394,11 +435,23 @@ impl VideoAssembler {
         self.next_order_seq = self.next_order_seq.saturating_add(1);
         let entry = self.pending.entry(pkt.ts).or_insert_with(|| PendingFrame {
             parts: BTreeMap::new(),
+            total_bytes: 0,
             key: false,
             end: None,
             order_seq,
         });
-        entry.parts.insert(idx, pkt.payload.clone());
+        if entry.parts.len() >= MAX_PARTS_PER_FRAME
+            || entry.total_bytes.saturating_add(pkt.payload.len()) > MAX_FRAME_BYTES
+        {
+            self.pending.remove(&pkt.ts);
+            self.stats.dropped += 1;
+            self.gap_detected = true;
+            return emitted;
+        }
+        if let Some(prev_payload) = entry.parts.insert(idx, pkt.payload.clone()) {
+            entry.total_bytes = entry.total_bytes.saturating_sub(prev_payload.len());
+        }
+        entry.total_bytes = entry.total_bytes.saturating_add(pkt.payload.len());
         if pkt.pt == VIDEO_KEY_PT {
             entry.key = true;
         }
@@ -429,18 +482,28 @@ impl VideoAssembler {
         let Some((&first_idx, first_payload)) = f.parts.iter().next() else {
             return;
         };
-        if is_video_fragment(first_payload) && first_payload[1] != 0x80 {
-            return;
-        }
-        let mut prev = first_idx;
-        for &idx in f.parts.keys().skip(1) {
-            if idx != prev + 1 {
+        if first_idx == end_idx {
+            if is_video_fragment(first_payload) {
                 return;
             }
-            prev = idx;
-        }
-        if prev != end_idx {
-            return;
+        } else {
+            if !is_video_fragment(first_payload) || first_payload[1] != 0x80 {
+                return;
+            }
+            let mut prev = first_idx;
+            for (&idx, payload) in f.parts.iter().skip(1) {
+                if idx != prev + 1 || !is_video_fragment(payload) {
+                    return;
+                }
+                let expected_flag = if idx == end_idx { 0x40 } else { 0x00 };
+                if payload[1] != expected_flag {
+                    return;
+                }
+                prev = idx;
+            }
+            if prev != end_idx {
+                return;
+            }
         }
 
         let Some(f) = self.pending.remove(&ts) else {
@@ -467,8 +530,8 @@ impl VideoAssembler {
         }
         let mut key = f.key;
 
+        let units = nal_units(&data);
         if self.group {
-            let units = nal_units(&data);
             key = units.iter().any(|u| {
                 let t = u[0] & 0x1f;
                 t == 7 || t == 5
@@ -497,21 +560,69 @@ impl VideoAssembler {
                     _ => {}
                 }
             }
-            if kept.len() != units.len() {
-                let mut rebuilt = Vec::with_capacity(data.len());
-                for u in &kept {
-                    rebuilt.extend_from_slice(&START_CODE);
-                    rebuilt.extend_from_slice(u);
+            let needs_prefix =
+                key && self.sps.is_some() && (!has_sps || (!has_pps && self.pps.is_some()));
+            if kept.len() != units.len() || needs_prefix {
+                let mut rebuilt = Vec::with_capacity(data.len() + 128);
+                if needs_prefix && !has_sps {
+                    if let Some(sps) = self.sps.as_deref() {
+                        rebuilt.extend_from_slice(&START_CODE);
+                        rebuilt.extend_from_slice(sps);
+                    }
+                }
+                if needs_prefix && has_sps && !has_pps {
+                    // Emit new SPS first, then cached PPS, then remaining NALs.
+                    for u in &kept {
+                        if (u[0] & 0x1f) == 7 {
+                            rebuilt.extend_from_slice(&START_CODE);
+                            rebuilt.extend_from_slice(u);
+                        }
+                    }
+                    if let Some(pps) = self.pps.as_deref() {
+                        rebuilt.extend_from_slice(&START_CODE);
+                        rebuilt.extend_from_slice(pps);
+                    }
+                    for u in &kept {
+                        if (u[0] & 0x1f) != 7 {
+                            rebuilt.extend_from_slice(&START_CODE);
+                            rebuilt.extend_from_slice(u);
+                        }
+                    }
+                } else {
+                    if needs_prefix && !has_pps {
+                        if let Some(pps) = self.pps.as_deref() {
+                            rebuilt.extend_from_slice(&START_CODE);
+                            rebuilt.extend_from_slice(pps);
+                        }
+                    }
+                    for u in &kept {
+                        rebuilt.extend_from_slice(&START_CODE);
+                        rebuilt.extend_from_slice(u);
+                    }
                 }
                 data = rebuilt;
             }
-            if key && self.sps.is_some() && (!has_sps || (!has_pps && self.pps.is_some())) {
-                let mut prefixed = Vec::with_capacity(data.len() + 128);
-                if !has_sps {
-                    if let Some(sps) = self.sps.as_deref() {
-                        prefixed.extend_from_slice(&START_CODE);
-                        prefixed.extend_from_slice(sps);
+        } else {
+            let mut has_sps = false;
+            let mut has_pps = false;
+            for u in &units {
+                match u[0] & 0x1f {
+                    7 => {
+                        self.sps = Some((*u).to_vec());
+                        has_sps = true;
                     }
+                    8 => {
+                        self.pps = Some((*u).to_vec());
+                        has_pps = true;
+                    }
+                    _ => {}
+                }
+            }
+            if key && !has_sps && self.sps.is_some() {
+                let mut prefixed = Vec::with_capacity(data.len() + 128);
+                if let Some(sps) = self.sps.as_deref() {
+                    prefixed.extend_from_slice(&START_CODE);
+                    prefixed.extend_from_slice(sps);
                 }
                 if !has_pps {
                     if let Some(pps) = self.pps.as_deref() {
@@ -682,6 +793,7 @@ pub fn select_video_tier(
 pub trait VideoEncoderBackend: Send {
     fn encode_i420(&mut self, frame: &I420Frame) -> Result<Option<EncodedVideoFrame>>;
     fn force_keyframe(&mut self);
+    fn set_bitrate(&mut self, _bitrate_bps: u32) {}
 }
 
 pub trait VideoDecoderBackend: Send {
@@ -702,10 +814,17 @@ impl VideoEncoderBackend for NullVideoEncoder {
         let is_keyframe = self.force_key || self.encoded_count == 0;
         self.force_key = false;
         self.encoded_count += 1;
-        let nal_type = if is_keyframe { 0x65 } else { 0x41 };
+        let annex_b = if is_keyframe {
+            vec![
+                0, 0, 0, 1, 0x67, 0x42, 0xe0, 0x1e, 0x8d, 0x68, 0x14, 0x05, 0xff, 0x2e, 0x00, 0x00,
+                0x00, 0x01, 0x68, 0xce, 0x3c, 0x80, 0, 0, 0, 1, 0x65, 0x88, 0x84,
+            ]
+        } else {
+            vec![0, 0, 0, 1, 0x41, 0x9a, 0x24]
+        };
         Ok(Some(EncodedVideoFrame {
             is_keyframe,
-            annex_b: vec![0, 0, 0, 1, nal_type, 0x88, 0x84],
+            annex_b,
         }))
     }
 
@@ -783,8 +902,11 @@ pub fn list_camera_devices() -> Vec<CameraDeviceInfo> {
         };
         let mut devices = Vec::new();
         for entry in entries.flatten() {
-            let name_file = entry.path().join("name");
             let dev_name = entry.file_name().to_string_lossy().into_owned();
+            if !dev_name.starts_with("video") {
+                continue;
+            }
+            let name_file = entry.path().join("name");
             let label = std::fs::read_to_string(name_file)
                 .map_or_else(|_| dev_name.clone(), |s| s.trim().to_string());
             devices.push(CameraDeviceInfo {
@@ -853,8 +975,17 @@ mod native_openh264 {
         unsafe { alolite_openh264_available() == 1 }
     }
 
+    extern "C" {
+        fn alolite_h264_encoder_set_bitrate(
+            enc: *mut AloliteH264Encoder,
+            bitrate_bps: c_int,
+        ) -> c_int;
+    }
+
     pub struct OpenH264Encoder {
         raw: *mut AloliteH264Encoder,
+        width: u32,
+        height: u32,
         scratch: Vec<u8>,
     }
 
@@ -863,12 +994,15 @@ mod native_openh264 {
 
     impl OpenH264Encoder {
         pub fn new(width: u32, height: u32, bitrate_bps: u32, fps: u32) -> Result<Self> {
-            // SAFETY: pure C++ constructor taking validated integer parameters.
+            if width == 0 || height == 0 || width % 2 != 0 || height % 2 != 0 || fps == 0 {
+                bail!("invalid OpenH264 encoder dimensions {width}x{height}@{fps}");
+            }
+            // SAFETY: width, height, bitrate_bps, and fps are validated positive/even above.
             let raw = unsafe {
                 alolite_h264_encoder_create(
                     c_int::try_from(width)?,
                     c_int::try_from(height)?,
-                    c_int::try_from(bitrate_bps)?,
+                    c_int::try_from(bitrate_bps.max(1))?,
                     c_int::try_from(fps)?,
                 )
             };
@@ -877,6 +1011,8 @@ mod native_openh264 {
             }
             Ok(Self {
                 raw,
+                width,
+                height,
                 scratch: vec![0u8; 512 * 1024],
             })
         }
@@ -894,34 +1030,59 @@ mod native_openh264 {
 
     impl VideoEncoderBackend for OpenH264Encoder {
         fn encode_i420(&mut self, frame: &I420Frame) -> Result<Option<EncodedVideoFrame>> {
+            if frame.width != self.width || frame.height != self.height {
+                bail!(
+                    "OpenH264 encoder expected {}x{}, got {}x{}",
+                    self.width,
+                    self.height,
+                    frame.width,
+                    frame.height
+                );
+            }
+            if frame.data.len() < I420Frame::expected_len(self.width, self.height) {
+                bail!("I420 frame buffer smaller than expected");
+            }
             let mut is_key: c_int = 0;
-            // SAFETY: `self.raw` is non-null and input/output slice lengths are passed accurately.
-            let len = unsafe {
-                alolite_h264_encoder_encode(
-                    self.raw,
-                    frame.data.as_ptr(),
-                    c_int::try_from(frame.data.len())?,
-                    self.scratch.as_mut_ptr(),
-                    c_int::try_from(self.scratch.len())?,
-                    &raw mut is_key,
-                )
-            };
-            if len < 0 {
-                bail!("OpenH264 encode failed");
+            loop {
+                // SAFETY: `self.raw` is non-null and input/output slice lengths are passed accurately.
+                let len = unsafe {
+                    alolite_h264_encoder_encode(
+                        self.raw,
+                        frame.data.as_ptr(),
+                        c_int::try_from(frame.data.len())?,
+                        self.scratch.as_mut_ptr(),
+                        c_int::try_from(self.scratch.len())?,
+                        &raw mut is_key,
+                    )
+                };
+                if len == -2 && self.scratch.len() < 4 * 1024 * 1024 {
+                    self.scratch.resize(self.scratch.len() * 2, 0);
+                    continue;
+                }
+                if len < 0 {
+                    bail!("OpenH264 encode failed");
+                }
+                if len == 0 {
+                    return Ok(None);
+                }
+                let n = usize::try_from(len)?;
+                return Ok(Some(EncodedVideoFrame {
+                    is_keyframe: is_key != 0,
+                    annex_b: self.scratch[..n].to_vec(),
+                }));
             }
-            if len == 0 {
-                return Ok(None);
-            }
-            let n = usize::try_from(len)?;
-            Ok(Some(EncodedVideoFrame {
-                is_keyframe: is_key != 0,
-                annex_b: self.scratch[..n].to_vec(),
-            }))
         }
 
         fn force_keyframe(&mut self) {
             // SAFETY: `self.raw` is valid for `&mut self`.
             unsafe { alolite_h264_encoder_force_keyframe(self.raw) };
+        }
+
+        fn set_bitrate(&mut self, bitrate_bps: u32) {
+            if let Ok(br) = c_int::try_from(bitrate_bps.max(1)) {
+                // SAFETY: `self.raw` is valid for `&mut self` and `br` is positive.
+                let _ = unsafe { alolite_h264_encoder_set_bitrate(self.raw, br) };
+            }
         }
     }
 
@@ -959,6 +1120,9 @@ mod native_openh264 {
 
     impl VideoDecoderBackend for OpenH264Decoder {
         fn decode_annex_b(&mut self, annex_b: &[u8]) -> Result<Option<I420Frame>> {
+            if annex_b.is_empty() {
+                return Ok(None);
+            }
             let mut w: c_int = 0;
             let mut h: c_int = 0;
             // SAFETY: `self.raw` is non-null and input/output slice lengths and out-ptrs are valid.
@@ -973,6 +1137,33 @@ mod native_openh264 {
                     &raw mut h,
                 )
             };
+            if len == -2 && w > 0 && h > 0 && w <= 3840 && h <= 2160 {
+                let needed = I420Frame::expected_len(u32::try_from(w)?, u32::try_from(h)?);
+                if needed > self.scratch.len() {
+                    self.scratch.resize(needed, 0);
+                    // SAFETY: `self.raw` is non-null and resized `scratch` fits `w * h * 3 / 2`.
+                    let retry = unsafe {
+                        alolite_h264_decoder_decode(
+                            self.raw,
+                            annex_b.as_ptr(),
+                            c_int::try_from(annex_b.len())?,
+                            self.scratch.as_mut_ptr(),
+                            c_int::try_from(self.scratch.len())?,
+                            &raw mut w,
+                            &raw mut h,
+                        )
+                    };
+                    if retry > 0 {
+                        let n = usize::try_from(retry)?;
+                        return Ok(Some(I420Frame {
+                            width: u32::try_from(w)?,
+                            height: u32::try_from(h)?,
+                            data: self.scratch[..n].to_vec(),
+                            timestamp_ms: 0,
+                        }));
+                    }
+                }
+            }
             if len < 0 {
                 bail!("OpenH264 decode failed");
             }
@@ -994,21 +1185,32 @@ mod native_openh264 {
 pub use native_openh264::{is_openh264_available, OpenH264Decoder, OpenH264Encoder};
 
 #[cfg(alolite_call_native)]
+fn is_valid_v4l2_device_id(device_id: &str) -> bool {
+    device_id
+        .strip_prefix("/dev/video")
+        .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
+}
+
+#[cfg(alolite_call_native)]
 pub struct V4l2FfmpegCamera {
-    child: std::process::Child,
-    stdout: std::process::ChildStdout,
-    width: u32,
-    height: u32,
-    frame_buf: Vec<u8>,
-    frame_index: u64,
+    stop_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    rx: std::sync::mpsc::Receiver<I420Frame>,
+    reader_thread: Option<std::thread::JoinHandle<()>>,
 }
 
 #[cfg(alolite_call_native)]
 impl V4l2FfmpegCamera {
     pub fn open(device_id: &str, width: u32, height: u32, fps: u32) -> Result<Self> {
+        use std::io::Read;
         use std::process::{Command, Stdio};
+        if !is_valid_v4l2_device_id(device_id) {
+            bail!("invalid V4L2 camera device id: {device_id}");
+        }
+        if width == 0 || height == 0 || width % 2 != 0 || height % 2 != 0 || fps == 0 {
+            bail!("invalid camera dimensions {width}x{height}@{fps}");
+        }
         let size_arg = format!("{width}x{height}");
-        let fps_arg = fps.max(1).to_string();
+        let fps_arg = fps.to_string();
         let mut child = Command::new("ffmpeg")
             .args([
                 "-hide_banner",
@@ -1032,16 +1234,60 @@ impl V4l2FfmpegCamera {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()?;
-        let Some(stdout) = child.stdout.take() else {
+        let Some(mut stdout) = child.stdout.take() else {
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort child process cleanup when stdout is missing"
+            )]
+            let _ = child.kill();
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort child wait when stdout is missing"
+            )]
+            let _ = child.wait();
             bail!("ffmpeg camera stdout pipe missing");
         };
+
+        let stop_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_clone = std::sync::Arc::clone(&stop_flag);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<I420Frame>(2);
+        let expected_len = I420Frame::expected_len(width, height);
+        let frame_step_ms = u64::from(1000 / fps.max(1));
+
+        let reader_thread = std::thread::Builder::new()
+            .name("alolite-v4l2-cam".to_string())
+            .spawn(move || {
+                let mut buf = vec![0u8; expected_len];
+                let mut frame_index: u64 = 0;
+                while !stop_clone.load(std::sync::atomic::Ordering::Acquire) {
+                    if stdout.read_exact(&mut buf).is_err() {
+                        break;
+                    }
+                    let ts = frame_index.saturating_mul(frame_step_ms);
+                    frame_index = frame_index.saturating_add(1);
+                    let _ = tx.try_send(I420Frame {
+                        width,
+                        height,
+                        data: buf.clone(),
+                        timestamp_ms: ts,
+                    });
+                }
+                #[allow(
+                    clippy::let_underscore_must_use,
+                    reason = "best-effort ffmpeg process kill on capture thread exit"
+                )]
+                let _ = child.kill();
+                #[allow(
+                    clippy::let_underscore_must_use,
+                    reason = "best-effort ffmpeg process reap on capture thread exit"
+                )]
+                let _ = child.wait();
+            })?;
+
         Ok(Self {
-            child,
-            stdout,
-            width,
-            height,
-            frame_buf: vec![0u8; I420Frame::expected_len(width, height)],
-            frame_index: 0,
+            stop_flag,
+            rx,
+            reader_thread: Some(reader_thread),
         })
     }
 }
@@ -1049,36 +1295,25 @@ impl V4l2FfmpegCamera {
 #[cfg(alolite_call_native)]
 impl Drop for V4l2FfmpegCamera {
     fn drop(&mut self) {
-        #[allow(
-            clippy::let_underscore_must_use,
-            reason = "best-effort child process termination on camera close"
-        )]
-        let _ = self.child.kill();
-        #[allow(
-            clippy::let_underscore_must_use,
-            reason = "best-effort child process wait on camera close"
-        )]
-        let _ = self.child.wait();
+        self.stop_flag
+            .store(true, std::sync::atomic::Ordering::Release);
+        if let Some(handle) = self.reader_thread.take() {
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort camera reader thread join on close"
+            )]
+            let _ = handle.join();
+        }
     }
 }
 
 #[cfg(alolite_call_native)]
 impl CameraBackend for V4l2FfmpegCamera {
     fn read_i420_frame(&mut self) -> Result<Option<I420Frame>> {
-        use std::io::Read;
-        match self.stdout.read_exact(&mut self.frame_buf) {
-            Ok(()) => {
-                let ts = self.frame_index.saturating_mul(42);
-                self.frame_index = self.frame_index.saturating_add(1);
-                Ok(Some(I420Frame {
-                    width: self.width,
-                    height: self.height,
-                    data: self.frame_buf.clone(),
-                    timestamp_ms: ts,
-                }))
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::UnexpectedEof => Ok(None),
-            Err(err) => Err(err.into()),
+        match self.rx.try_recv() {
+            Ok(frame) => Ok(Some(frame)),
+            Err(std::sync::mpsc::TryRecvError::Empty) => Ok(None),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Ok(None),
         }
     }
 }
@@ -1171,6 +1406,20 @@ impl VideoCallPipeline {
 
     pub fn take_keyframe_request(&mut self) -> bool {
         std::mem::take(&mut self.assembler.gap_detected)
+    }
+
+    #[must_use]
+    pub fn adapt_quality(
+        &mut self,
+        est_bw_bps: u32,
+        max_w: u32,
+        max_h: u32,
+        max_fps: u32,
+    ) -> VideoQualityTier {
+        let target = compute_target_bitrate(est_bw_bps, 15, 120_000, 1_500_000);
+        let tier = select_video_tier(target, max_w, max_h, max_fps);
+        self.encoder.set_bitrate(tier.target_bitrate_bps);
+        tier
     }
 }
 
@@ -1377,5 +1626,170 @@ mod tests {
         assert_eq!(select_video_tier(high, 1280, 720, 30).width, 1280);
         // Capped by max_width = 640
         assert_eq!(select_video_tier(high, 640, 480, 30).width, 640);
+    }
+
+    #[test]
+    fn video_assembler_drops_frame_exceeding_max_parts_oom_guard() {
+        let mut asm = VideoAssembler::new(false);
+        for i in 0..=MAX_PARTS_PER_FRAME {
+            let pkt = VideoRtpPacket {
+                ts: 9000,
+                pt: VIDEO_KEY_PT,
+                marker: i == MAX_PARTS_PER_FRAME,
+                payload: vec![0x80, 0x00, 0x00, 0x01, 0x65],
+                seq: (i + 1) as u16,
+                roc: 0,
+            };
+            assert!(asm.push(&pkt, 100).is_empty());
+        }
+        assert!(asm.stats.dropped >= 1);
+    }
+
+    #[test]
+    fn video_assembler_rejects_invalid_fragment_flags() {
+        let mut asm = VideoAssembler::new(false);
+        // Prime keyframe first
+        let key = VideoRtpPacket {
+            ts: 1000,
+            pt: VIDEO_KEY_PT,
+            marker: true,
+            payload: vec![0, 0, 0, 1, 0x65, 0x11],
+            seq: 1,
+            roc: 0,
+        };
+        assert_eq!(asm.push(&key, 10).len(), 1);
+
+        // Multi-part frame with invalid flag 0x00 in middle packet (neither 0x80 nor 0x40)
+        // when first packet wasn't 0x80.
+        let p1 = VideoRtpPacket {
+            ts: 2000,
+            pt: VIDEO_DELTA_PT,
+            marker: false,
+            payload: vec![0x80, 0x00, 0x00, 0x00, 0x01, 0x41, 0x22],
+            seq: 2,
+            roc: 0,
+        };
+        let p2 = VideoRtpPacket {
+            ts: 2000,
+            pt: VIDEO_DELTA_PT,
+            marker: true,
+            payload: vec![0x80, 0x40, 0x33],
+            seq: 3,
+            roc: 0,
+        };
+        assert!(asm.push(&p1, 20).is_empty());
+        assert!(asm.push(&p2, 20).is_empty());
+        assert!(asm.poll_flush(20).is_empty());
+    }
+
+    #[test]
+    fn video_assembler_infers_roc_on_seq_wraparound() {
+        let mut asm = VideoAssembler::new(false);
+        let p0 = VideoRtpPacket {
+            ts: 1000,
+            pt: VIDEO_KEY_PT,
+            marker: true,
+            payload: vec![0, 0, 0, 1, 0x65, 0x01],
+            seq: 65534,
+            roc: 0,
+        };
+        let p1 = VideoRtpPacket {
+            ts: 2000,
+            pt: VIDEO_DELTA_PT,
+            marker: true,
+            payload: vec![0, 0, 0, 1, 0x41, 0x02],
+            seq: 65535,
+            roc: 0,
+        };
+        let p2 = VideoRtpPacket {
+            ts: 3000,
+            pt: VIDEO_DELTA_PT,
+            marker: true,
+            payload: vec![0, 0, 0, 1, 0x41, 0x03],
+            seq: 0,
+            roc: 0,
+        };
+        let p3 = VideoRtpPacket {
+            ts: 4000,
+            pt: VIDEO_DELTA_PT,
+            marker: true,
+            payload: vec![0, 0, 0, 1, 0x41, 0x04],
+            seq: 1,
+            roc: 0,
+        };
+        assert_eq!(asm.push(&p0, 10).len(), 1);
+        assert_eq!(asm.push(&p1, 20).len(), 1);
+        let out2 = asm.push(&p2, 30);
+        let out3 = asm.push(&p3, 40);
+        assert_eq!(out2.len(), 1);
+        assert_eq!(out2[0].ts, 3000);
+        assert_eq!(out3.len(), 1);
+        assert_eq!(out3[0].ts, 4000);
+        assert!(!asm.gap_detected);
+    }
+
+    #[test]
+    fn avc_codec_string_and_sps_size_edge_cases() {
+        let sps_7 = [0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00];
+        assert_eq!(avc_codec_string(&sps_7), None);
+
+        // Non-SPS NAL (type 5 IDR) must be rejected by sps_size.
+        assert_eq!(sps_size(&[0x65, 0x42, 0xc0, 0x1e]), None);
+    }
+
+    #[test]
+    fn video_assembler_sps_pps_ordering_and_adapt_quality() {
+        let mut asm = VideoAssembler::new(false);
+        // First keyframe caches SPS1 + PPS1
+        let mut kf1 = Vec::new();
+        kf1.extend_from_slice(&[0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e]);
+        kf1.extend_from_slice(&[0, 0, 0, 1, 0x68, 0xce, 0x3c, 0x80]);
+        kf1.extend_from_slice(&[0, 0, 0, 1, 0x65, 0x88]);
+        let out1 = asm.push(
+            &VideoRtpPacket {
+                ts: 1000,
+                pt: VIDEO_KEY_PT,
+                marker: true,
+                payload: kf1,
+                seq: 1,
+                roc: 0,
+            },
+            10,
+        );
+        assert_eq!(out1.len(), 1);
+
+        // Second keyframe has only IDR -> cached SPS then PPS prepended in order.
+        let out2 = asm.push(
+            &VideoRtpPacket {
+                ts: 2000,
+                pt: VIDEO_KEY_PT,
+                marker: true,
+                payload: vec![0, 0, 0, 1, 0x65, 0x99],
+                seq: 2,
+                roc: 0,
+            },
+            20,
+        );
+        let units2 = nal_units(&out2[0].data);
+        assert_eq!(
+            units2.iter().map(|u| u[0] & 0x1f).collect::<Vec<_>>(),
+            vec![7, 8, 5]
+        );
+
+        let mut pipe = VideoCallPipeline::new(
+            Box::new(NullCameraBackend {
+                width: 320,
+                height: 240,
+                frame_index: 0,
+            }),
+            Box::new(NullVideoEncoder::default()),
+            Box::new(NullVideoDecoder {
+                width: 320,
+                height: 240,
+            }),
+            false,
+        );
+        let tier = pipe.adapt_quality(300_000, 5, 120_000, 1_500_000);
+        assert!(tier.target_bitrate_bps >= 120_000 && tier.target_bitrate_bps <= 1_500_000);
     }
 }

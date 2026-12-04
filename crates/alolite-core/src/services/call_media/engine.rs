@@ -93,6 +93,12 @@ pub enum MediaLoopEvent {
         mic_gain_pct: u8,
         speaker_gain_pct: u8,
     },
+    VideoFrame {
+        width: u32,
+        height: u32,
+        i420: Vec<u8>,
+        is_keyframe: bool,
+    },
 }
 
 #[derive(Clone)]
@@ -476,6 +482,17 @@ impl CallMediaEngine {
         let mut srtp_rx = srtp_key
             .as_ref()
             .and_then(|k| SrtpContext::from_combined(k.as_bytes()).ok());
+        let mut video_srtp_tx = srtp_key
+            .as_ref()
+            .and_then(|k| SrtpContext::from_combined(k.as_bytes()).ok());
+        let mut video_srtp_rx = srtp_key
+            .as_ref()
+            .and_then(|k| SrtpContext::from_combined(k.as_bytes()).ok());
+        let mut video_decoder = create_video_decoder();
+        let mut video_encoder: Option<Box<dyn super::video::VideoEncoderBackend>> = None;
+        let mut video_camera: Option<Box<dyn super::video::CameraBackend>> = None;
+        let mut video_tx_seq: u16 = 1;
+        let mut video_tx_ts: u32 = 0;
 
         let mut encoder = create_opus_encoder();
         let mut opus_out_buf = [0u8; 512];
@@ -512,6 +529,7 @@ impl CallMediaEngine {
         let mut watchdog_tick = tokio::time::interval(Duration::from_millis(200));
         let mut levels_tick = tokio::time::interval(Duration::from_millis(100));
         let mut stats_tick = tokio::time::interval(Duration::from_secs(1));
+        let mut video_tick = tokio::time::interval(Duration::from_millis(42));
         let mut tx_rtp: u64 = 0;
         let mut tx_enc_err: u64 = 0;
         let mut tx_srtp_err: u64 = 0;
@@ -532,7 +550,14 @@ impl CallMediaEngine {
                             held_flag.store(h, Ordering::Relaxed);
                         }
                         MediaLoopCmd::SetCameraEnabled(enabled) => {
-                            camera_flag.store(enabled, Ordering::Relaxed);
+                            let prev = camera_flag.swap(enabled, Ordering::Relaxed);
+                            if enabled && !prev {
+                                video_camera = Some(create_video_camera(audio_mode));
+                                video_encoder = Some(create_video_encoder());
+                            } else if !enabled && prev {
+                                video_camera = None;
+                                video_encoder = None;
+                            }
                         }
                         MediaLoopCmd::SetDevices { mic_id, speaker_id } => {
                             let (mic_changed, spk_changed) = {
@@ -632,13 +657,20 @@ impl CallMediaEngine {
                                 if !held_flag.load(Ordering::Relaxed)
                                     && decode_video_rtp_packet(
                                         &payload,
-                                        srtp_rx.as_mut(),
+                                        video_srtp_rx.as_mut(),
                                         &mut video_assembler,
+                                        video_decoder.as_mut(),
+                                        &event_tx,
                                         &srtp_drop_count,
                                         now_ms(),
                                     )
                                 {
                                     last_rx_at = Instant::now();
+                                    if std::mem::take(&mut video_assembler.gap_detected) {
+                                        let pli = build_rtcp_pli(uid, peer_uid);
+                                        let out = p2p.build_outbound_video_rtcp(pli);
+                                        dispatch_p2p_outbound(&transport, relay_addr, vec![out]).await;
+                                    }
                                 }
                             } else {
                                 rx_relay_other += 1;
@@ -685,18 +717,32 @@ impl CallMediaEngine {
                                     if !held_flag.load(Ordering::Relaxed)
                                         && decode_video_rtp_packet(
                                             &payload,
-                                            srtp_rx.as_mut(),
+                                            video_srtp_rx.as_mut(),
                                             &mut video_assembler,
+                                            video_decoder.as_mut(),
+                                            &event_tx,
                                             &srtp_drop_count,
                                             now_ms(),
                                         )
                                     {
                                         last_rx_at = Instant::now();
+                                        if std::mem::take(&mut video_assembler.gap_detected) {
+                                            let pli = build_rtcp_pli(uid, peer_uid);
+                                            let out = p2p.build_outbound_video_rtcp(pli);
+                                            dispatch_p2p_outbound(&transport, relay_addr, vec![out])
+                                                .await;
+                                        }
                                     }
                                 }
-                                P2pRxOutcome::Handled
-                                | P2pRxOutcome::AudioRtcp(_)
-                                | P2pRxOutcome::VideoRtcp(_) => {
+                                P2pRxOutcome::VideoRtcp(rtcp_payload) => {
+                                    last_rx_at = Instant::now();
+                                    if is_rtcp_keyframe_request(&rtcp_payload) {
+                                        if let Some(enc) = video_encoder.as_mut() {
+                                            enc.force_keyframe();
+                                        }
+                                    }
+                                }
+                                P2pRxOutcome::Handled | P2pRxOutcome::AudioRtcp(_) => {
                                     last_rx_at = Instant::now();
                                 }
                                 P2pRxOutcome::Drop => {}
@@ -774,6 +820,53 @@ impl CallMediaEngine {
                         srtp_tx.is_some(),
                         srtp_rx.is_some(),
                     ));
+                }
+                _ = video_tick.tick() => {
+                    if camera_flag.load(Ordering::Relaxed) && !held_flag.load(Ordering::Relaxed) {
+                        if let (Some(cam), Some(enc)) = (video_camera.as_mut(), video_encoder.as_mut()) {
+                            if let Ok(Some(frame)) = cam.read_i420_frame() {
+                                if let Ok(Some(encoded)) = enc.encode_i420(&frame) {
+                                    let pt = if encoded.is_keyframe {
+                                        super::video::VIDEO_KEY_PT
+                                    } else {
+                                        super::video::VIDEO_DELTA_PT
+                                    };
+                                    let chunks = super::video::packetize_h264_frame(
+                                        &encoded.annex_b,
+                                        super::video::MAX_VIDEO_CHUNK,
+                                    );
+                                    let count = chunks.len();
+                                    let mut outbound_pkts = Vec::with_capacity(count);
+                                    for (idx, chunk) in chunks.into_iter().enumerate() {
+                                        let seq = video_tx_seq;
+                                        video_tx_seq = video_tx_seq.wrapping_add(1);
+                                        let rtp = build_video_rtp(
+                                            seq,
+                                            video_tx_ts,
+                                            pt,
+                                            idx + 1 == count,
+                                            uid.max(1),
+                                            &chunk,
+                                        );
+                                        let wire = if let Some(ctx) = video_srtp_tx.as_mut() {
+                                            match ctx.protect_rtp(&rtp) {
+                                                Ok(p) => p,
+                                                Err(_) => {
+                                                    tx_srtp_err += 1;
+                                                    continue;
+                                                }
+                                            }
+                                        } else {
+                                            rtp
+                                        };
+                                        outbound_pkts.push(p2p.build_outbound_video(wire));
+                                    }
+                                    video_tx_ts = video_tx_ts.wrapping_add(3750);
+                                    dispatch_p2p_outbound(&transport, relay_addr, outbound_pkts).await;
+                                }
+                            }
+                        }
+                    }
                 }
                 _ = watchdog_tick.tick() => {
                     // Do not fire MediaWatchdogTimeout while the call is intentionally held,
@@ -900,11 +993,15 @@ pub fn parse_video_rtp(rtp: &[u8]) -> Option<super::video::VideoRtpPacket> {
         off += 4 + ext_words * 4;
     }
     let mut end = rtp.len();
-    if (rtp[0] & 0x20) != 0 && end > off {
-        let pad = usize::from(rtp[end - 1]);
-        if pad > 0 && end >= off + pad {
-            end -= pad;
+    if (rtp[0] & 0x20) != 0 {
+        if end <= off {
+            return None;
         }
+        let pad = usize::from(rtp[end - 1]);
+        if pad == 0 || end < off + pad {
+            return None;
+        }
+        end -= pad;
     }
     if off > end {
         return None;
@@ -923,6 +1020,8 @@ fn decode_video_rtp_packet(
     payload: &[u8],
     srtp_rx: Option<&mut SrtpContext>,
     assembler: &mut super::video::VideoAssembler,
+    decoder: &mut dyn super::video::VideoDecoderBackend,
+    event_tx: &mpsc::UnboundedSender<MediaLoopEvent>,
     srtp_drop_count: &AtomicU64,
     now_ms: u64,
 ) -> bool {
@@ -940,8 +1039,74 @@ fn decode_video_rtp_packet(
     let Some(pkt) = parse_video_rtp(&rtp_bytes) else {
         return false;
     };
-    let _assembled = assembler.push(&pkt, now_ms);
+    for assembled in assembler.push(&pkt, now_ms) {
+        if let Ok(Some(frame)) = decoder.decode_annex_b(&assembled.data) {
+            let _ = event_tx.send(MediaLoopEvent::VideoFrame {
+                width: frame.width,
+                height: frame.height,
+                i420: frame.data,
+                is_keyframe: assembled.key,
+            });
+        }
+    }
     true
+}
+
+fn create_video_decoder() -> Box<dyn super::video::VideoDecoderBackend> {
+    #[cfg(alolite_call_native)]
+    if super::video::is_openh264_available() {
+        if let Ok(dec) = super::video::OpenH264Decoder::new() {
+            return Box::new(dec);
+        }
+    }
+    Box::new(super::video::NullVideoDecoder::default())
+}
+
+fn create_video_encoder() -> Box<dyn super::video::VideoEncoderBackend> {
+    #[cfg(alolite_call_native)]
+    if super::video::is_openh264_available() {
+        if let Ok(enc) = super::video::OpenH264Encoder::new(
+            super::video::DEFAULT_VIDEO_WIDTH,
+            super::video::DEFAULT_VIDEO_HEIGHT,
+            500_000,
+            super::video::DEFAULT_VIDEO_FPS,
+        ) {
+            return Box::new(enc);
+        }
+    }
+    Box::new(super::video::NullVideoEncoder::default())
+}
+
+fn create_video_camera(audio_mode: CallAudioMode) -> Box<dyn super::video::CameraBackend> {
+    #[cfg(alolite_call_native)]
+    if audio_mode == CallAudioMode::System {
+        if let Some(dev) = super::video::list_camera_devices().into_iter().next() {
+            if let Ok(cam) = super::video::V4l2FfmpegCamera::open(
+                &dev.id,
+                super::video::DEFAULT_VIDEO_WIDTH,
+                super::video::DEFAULT_VIDEO_HEIGHT,
+                super::video::DEFAULT_VIDEO_FPS,
+            ) {
+                return Box::new(cam);
+            }
+        }
+    }
+    let _ = audio_mode;
+    Box::new(super::video::NullCameraBackend::default())
+}
+
+fn build_rtcp_pli(sender_ssrc: u32, media_ssrc: u32) -> Vec<u8> {
+    let mut pkt = Vec::with_capacity(12);
+    pkt.push(0x81); // V=2, FMT=1 (PLI)
+    pkt.push(206); // PSFB
+    pkt.extend_from_slice(&2u16.to_be_bytes());
+    pkt.extend_from_slice(&sender_ssrc.to_be_bytes());
+    pkt.extend_from_slice(&media_ssrc.to_be_bytes());
+    pkt
+}
+
+fn is_rtcp_keyframe_request(rtcp: &[u8]) -> bool {
+    rtcp.len() >= 8 && (rtcp[0] >> 6) == 2 && rtcp[1] == 206 && matches!(rtcp[0] & 0x1f, 1 | 4)
 }
 
 pub fn build_minimal_rtp(seq: u16, ssrc: u32, payload: &[u8]) -> Vec<u8> {
@@ -1705,5 +1870,84 @@ mod tests {
         assert_eq!(parsed.pt, super::super::video::VIDEO_KEY_PT);
         assert!(parsed.marker);
         assert_eq!(parsed.payload, payload);
+    }
+
+    #[test]
+    fn parse_video_rtp_rejects_invalid_padding() {
+        let mut rtp = build_video_rtp(
+            1,
+            1000,
+            super::super::video::VIDEO_KEY_PT,
+            true,
+            999,
+            &[0x00, 0x00, 0x00, 0x01, 0x65],
+        );
+        // Set P bit (0x20) and bogus padding length = 250 (> payload).
+        rtp[0] |= 0x20;
+        *rtp.last_mut().unwrap() = 250;
+        assert!(parse_video_rtp(&rtp).is_none());
+
+        // Padding length == 0 is also invalid per RFC 3550.
+        *rtp.last_mut().unwrap() = 0;
+        assert!(parse_video_rtp(&rtp).is_none());
+    }
+
+    #[test]
+    fn rtcp_pli_roundtrip_and_detection() {
+        let pli = build_rtcp_pli(100, 200);
+        assert_eq!(pli.len(), 12);
+        assert!(is_rtcp_keyframe_request(&pli));
+        // Non-PLI RTCP (SR PT=200) must not trigger keyframe request.
+        let sr = build_audio_rtcp_sr_sdes(100, 1_700_000_000_000, 160, 1, 50);
+        assert!(!is_rtcp_keyframe_request(&sr));
+    }
+
+    #[test]
+    fn decode_video_rtp_packet_with_srtp_emits_video_frame() {
+        let key_bytes = [0x42u8; 30];
+        let mut srtp_tx = SrtpContext::from_combined(&key_bytes).unwrap();
+        let mut srtp_rx = SrtpContext::from_combined(&key_bytes).unwrap();
+        let mut assembler = super::super::video::VideoAssembler::new(false);
+        let mut decoder = super::super::video::NullVideoDecoder {
+            width: 320,
+            height: 240,
+        };
+        let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+        let drops = AtomicU64::new(0);
+
+        let rtp = build_video_rtp(
+            1,
+            90_000,
+            super::super::video::VIDEO_KEY_PT,
+            true,
+            1001,
+            &[0x00, 0x00, 0x00, 0x01, 0x65, 0x88],
+        );
+        let protected = srtp_tx.protect_rtp(&rtp).unwrap();
+        let ok = decode_video_rtp_packet(
+            &protected,
+            Some(&mut srtp_rx),
+            &mut assembler,
+            &mut decoder,
+            &ev_tx,
+            &drops,
+            1000,
+        );
+        assert!(ok);
+        assert_eq!(drops.load(Ordering::Relaxed), 0);
+        let ev = ev_rx.try_recv().expect("expected VideoFrame event");
+        match ev {
+            MediaLoopEvent::VideoFrame {
+                width,
+                height,
+                is_keyframe,
+                ..
+            } => {
+                assert_eq!(width, 320);
+                assert_eq!(height, 240);
+                assert!(is_keyframe);
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
     }
 }

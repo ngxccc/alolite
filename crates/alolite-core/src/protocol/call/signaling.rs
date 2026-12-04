@@ -400,6 +400,24 @@ impl CallSignalWireData {
         (raw == 0 || raw == 1).then_some(raw == 1)
     }
 
+    /// Remote peer camera state (`Some(true)` = camera on; `isOnCam: 1` means camera on).
+    pub fn peer_camera_update(&self) -> Option<bool> {
+        if self.signal_code() != Some(CallSignalCode::Conf) {
+            return None;
+        }
+        let act = wire::field_str(self.act.as_ref());
+        if let Some(ref a) = act {
+            if a != "onoff_camera" {
+                return None;
+            }
+            let raw = wire::val_u64(self.conf_type.as_ref())
+                .or_else(|| wire::val_u64(self.status.as_ref()))?;
+            return Some(raw == 1);
+        }
+        let raw = wire::val_u64(self.is_on_cam.as_ref())?;
+        (raw == 0 || raw == 1).then_some(raw == 1)
+    }
+
     pub fn call_id_u32(&self) -> Option<u32> {
         wire::val_u64(self.call_id.as_ref()).and_then(|v| u32::try_from(v).ok())
     }
