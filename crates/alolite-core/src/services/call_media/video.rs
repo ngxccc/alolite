@@ -621,6 +621,72 @@ impl VideoAssembler {
     }
 }
 
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VideoQualityTier {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub target_bitrate_bps: u32,
+}
+
+/// Standard ZRTC 1-1 camera quality ladder (from clean-room behavioral spec).
+pub const DEFAULT_VIDEO_LADDER: [VideoQualityTier; 3] = [
+    VideoQualityTier {
+        width: 352,
+        height: 288,
+        fps: 15,
+        target_bitrate_bps: 180_000,
+    },
+    VideoQualityTier {
+        width: 640,
+        height: 480,
+        fps: 24,
+        target_bitrate_bps: 500_000,
+    },
+    VideoQualityTier {
+        width: 1280,
+        height: 720,
+        fps: 30,
+        target_bitrate_bps: 1_200_000,
+    },
+];
+
+/// Computes `B_target = clamp(B_est * (1 - headroom), B_min, B_max)` in bps.
+#[must_use]
+pub fn compute_target_bitrate(
+    estimated_bps: u32,
+    headroom_pct: u8,
+    min_bps: u32,
+    max_bps: u32,
+) -> u32 {
+    let keep_pct = u64::from(100u8.saturating_sub(headroom_pct.min(50)));
+    let scaled = (u64::from(estimated_bps) * keep_pct) / 100;
+    let clamped = scaled.clamp(u64::from(min_bps), u64::from(max_bps.max(min_bps)));
+    u32::try_from(clamped).unwrap_or(max_bps)
+}
+
+/// Selects the highest quality tier fitting within `allocated_bps` and max dimensions/fps.
+#[must_use]
+pub fn select_video_tier(
+    allocated_bps: u32,
+    max_width: u32,
+    max_height: u32,
+    max_fps: u32,
+) -> VideoQualityTier {
+    let mut chosen = DEFAULT_VIDEO_LADDER[0];
+    for tier in DEFAULT_VIDEO_LADDER {
+        if tier.target_bitrate_bps <= allocated_bps
+            && tier.width <= max_width
+            && tier.height <= max_height
+            && tier.fps <= max_fps
+        {
+            chosen = tier;
+        }
+    }
+    chosen
+}
+
 pub trait VideoEncoderBackend: Send {
     fn encode_i420(&mut self, frame: &I420Frame) -> Result<Option<EncodedVideoFrame>>;
     fn force_keyframe(&mut self);
@@ -1107,6 +1173,10 @@ impl VideoCallPipeline {
     pub fn assembler_stats(&self) -> VideoAssemblerStats {
         self.assembler.stats
     }
+
+    pub fn take_keyframe_request(&mut self) -> bool {
+        std::mem::take(&mut self.assembler.gap_detected)
+    }
 }
 
 #[cfg(test)]
@@ -1296,5 +1366,21 @@ mod tests {
         assert_eq!(decoded.len(), 1);
         assert_eq!(decoded[0].width, 320);
         assert_eq!(decoded[0].height, 240);
+    }
+
+    #[test]
+    fn adaptive_video_ladder_selects_tier_within_bandwidth_and_bounds() {
+        let low = compute_target_bitrate(200_000, 15, 120_000, 1_500_000);
+        assert_eq!(low, 170_000);
+        assert_eq!(select_video_tier(low, 1280, 720, 30).width, 352);
+
+        let mid = compute_target_bitrate(650_000, 15, 120_000, 1_500_000);
+        assert_eq!(select_video_tier(mid, 1280, 720, 30).width, 640);
+
+        let high = compute_target_bitrate(1_800_000, 15, 120_000, 1_500_000);
+        assert_eq!(high, 1_500_000);
+        assert_eq!(select_video_tier(high, 1280, 720, 30).width, 1280);
+        // Capped by max_width = 640
+        assert_eq!(select_video_tier(high, 640, 480, 30).width, 640);
     }
 }
