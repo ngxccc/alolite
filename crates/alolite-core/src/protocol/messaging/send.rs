@@ -48,11 +48,8 @@ pub fn extract_zalo_rtf_text_properties(raw: &str) -> (String, Option<String>) {
         while !rest.is_empty() {
             let mut matched_span = false;
             for (delim, st_tag) in [("`", ""), ("**", "b"), ("__", "u"), ("~~", "s"), ("*", "i")] {
-                if rest.starts_with(delim) {
-                    let dlen = delim.len();
-                    let after = &rest[dlen..];
-                    if let Some(end_pos) = after.find(delim) {
-                        let inner = &after[..end_pos];
+                if let Some(after) = rest.strip_prefix(delim) {
+                    if let Some((inner, tail)) = after.split_once(delim) {
                         if !inner.is_empty() && !inner.contains('\n') {
                             let span_start = out_text.encode_utf16().count();
                             let span_len = inner.encode_utf16().count();
@@ -64,7 +61,7 @@ pub fn extract_zalo_rtf_text_properties(raw: &str) -> (String, Option<String>) {
                                     "st": st_tag,
                                 }));
                             }
-                            rest = &after[end_pos + dlen..];
+                            rest = tail;
                             matched_span = true;
                             break;
                         }

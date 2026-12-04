@@ -406,7 +406,7 @@ fn read_scrubbed_tail(path: &Path, max_bytes: usize) -> Option<String> {
     file.read_to_end(&mut buf).ok()?;
     let raw = String::from_utf8_lossy(&buf);
     let trimmed = if truncated {
-        raw.find('\n').map_or(raw.as_ref(), |idx| &raw[idx + 1..])
+        raw.split_once('\n').map_or(raw.as_ref(), |(_, rest)| rest)
     } else {
         raw.as_ref()
     };

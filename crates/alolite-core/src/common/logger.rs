@@ -394,7 +394,10 @@ pub fn scrub_sensitive_log_text(msg: &str) -> Cow<'_, str> {
             while key_start > cursor && !is_key_boundary(bytes[key_start - 1]) {
                 key_start -= 1;
             }
-            let key_lower = msg[key_start..i].to_ascii_lowercase();
+            let key_lower = msg
+                .get(key_start..i)
+                .unwrap_or_default()
+                .to_ascii_lowercase();
             if !key_lower.is_empty() && SENSITIVE_PARAM_KEYS.iter().any(|s| key_lower.contains(s)) {
                 let mut val_end = i + 1;
                 while val_end < bytes.len() && !is_value_terminator(bytes[val_end]) {
@@ -403,7 +406,7 @@ pub fn scrub_sensitive_log_text(msg: &str) -> Cow<'_, str> {
                 if out.is_empty() {
                     out.reserve(msg.len());
                 }
-                out.push_str(&msg[cursor..=i]);
+                out.push_str(msg.get(cursor..=i).unwrap_or_default());
                 out.push_str("<redacted>");
                 cursor = val_end;
                 i = val_end;
@@ -416,7 +419,7 @@ pub fn scrub_sensitive_log_text(msg: &str) -> Cow<'_, str> {
     if cursor == 0 {
         Cow::Borrowed(msg)
     } else {
-        out.push_str(&msg[cursor..]);
+        out.push_str(msg.get(cursor..).unwrap_or_default());
         Cow::Owned(out)
     }
 }

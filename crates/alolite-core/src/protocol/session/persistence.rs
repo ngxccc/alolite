@@ -80,12 +80,12 @@ pub fn official_imei() -> String {
     let variant = ['8', '9', 'a', 'b'][(hex.as_bytes()[16] as usize) % 4];
     let uuid = format!(
         "{}-{}-4{}-{}{}-{}",
-        &hex[0..8],
-        &hex[8..12],
-        &hex[13..16],
+        hex.get(0..8).unwrap_or_default(),
+        hex.get(8..12).unwrap_or_default(),
+        hex.get(13..16).unwrap_or_default(),
         variant,
-        &hex[17..20],
-        &hex[20..32]
+        hex.get(17..20).unwrap_or_default(),
+        hex.get(20..32).unwrap_or_default()
     );
     format!("{uuid}-{}", crate::crypto::md5_hex(ZALO_UA))
 }

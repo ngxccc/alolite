@@ -410,8 +410,8 @@ pub(crate) async fn get_raw(s: &Session, url: &str) -> Result<(u16, String, Opti
     let mut sek = None;
     for val in resp.headers().get_all("set-cookie") {
         if let Ok(sc) = val.to_str() {
-            if let Some(pos) = sc.find("zpw_sek=") {
-                let token = sc[pos + 8..].split(';').next().unwrap_or("").trim();
+            if let Some((_, rest)) = sc.split_once("zpw_sek=") {
+                let token = rest.split(';').next().unwrap_or("").trim();
                 if !token.is_empty() && token != "EXPIRED" {
                     sek = Some(token.to_string());
                 }

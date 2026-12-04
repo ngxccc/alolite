@@ -315,8 +315,8 @@ mod tests {
     fn hex_to_bytes<const N: usize>(hex: &str) -> [u8; N] {
         assert_eq!(hex.len(), N * 2);
         let mut out = [0u8; N];
-        for i in 0..N {
-            out[i] = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap();
+        for (i, chunk) in hex.as_bytes().as_chunks::<2>().0.iter().enumerate() {
+            out[i] = u8::from_str_radix(std::str::from_utf8(chunk).unwrap(), 16).unwrap();
         }
         out
     }

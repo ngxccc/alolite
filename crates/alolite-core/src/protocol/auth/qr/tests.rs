@@ -142,27 +142,21 @@ fn trusted_companion_qr_linking_and_confirm_url_construction() {
     ))
     .unwrap();
 
-    let kat_pub: [u8; 33] = {
-        let b: Vec<u8> = (0..66)
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&kat["mePub"].as_str().unwrap()[i..i + 2], 16).unwrap())
-            .collect();
-        b.try_into().unwrap()
+    let decode_hex = |s: &str| -> Vec<u8> {
+        s.as_bytes()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap(), 16).unwrap())
+            .collect()
     };
-    let kat_priv: [u8; 32] = {
-        let b: Vec<u8> = (0..64)
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&kat["mePriv"].as_str().unwrap()[i..i + 2], 16).unwrap())
-            .collect();
-        b.try_into().unwrap()
-    };
-    let kat_sec: [u8; 32] = {
-        let b: Vec<u8> = (0..64)
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&kat["sec"].as_str().unwrap()[i..i + 2], 16).unwrap())
-            .collect();
-        b.try_into().unwrap()
-    };
+    let kat_pub: [u8; 33] = decode_hex(kat["mePub"].as_str().unwrap())
+        .try_into()
+        .unwrap();
+    let kat_priv: [u8; 32] = decode_hex(kat["mePriv"].as_str().unwrap())
+        .try_into()
+        .unwrap();
+    let kat_sec: [u8; 32] = decode_hex(kat["sec"].as_str().unwrap()).try_into().unwrap();
 
     let keypair = super::trust::IdentityKeyPair::from_raw(kat_pub, kat_priv);
     let secret = super::trust::LinkingSecretKey::from_bytes(kat_sec);
@@ -186,14 +180,8 @@ fn trusted_companion_qr_linking_and_confirm_url_construction() {
     assert_eq!(q.payload(), Some(qr2.as_str()));
 
     use base64::{engine::general_purpose::STANDARD as B64, Engine};
-    let raw_data: Vec<u8> = (0..kat["proof_data"].as_str().unwrap().len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&kat["proof_data"].as_str().unwrap()[i..i + 2], 16).unwrap())
-        .collect();
-    let raw_mac: Vec<u8> = (0..kat["proof_mac"].as_str().unwrap().len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&kat["proof_mac"].as_str().unwrap()[i..i + 2], 16).unwrap())
-        .collect();
+    let raw_data = decode_hex(kat["proof_data"].as_str().unwrap());
+    let raw_mac = decode_hex(kat["proof_mac"].as_str().unwrap());
 
     let scan_mock = json!({
         "display_name": "Test User",

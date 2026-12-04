@@ -162,8 +162,7 @@ pub fn disambiguate_device_names(devices: &mut [AudioDeviceInfo]) {
 
 fn device_id_hint(id: &str) -> Option<String> {
     let lower = id.to_ascii_lowercase();
-    if let Some(pos) = lower.rfind("hdmi-stereo-extra") {
-        let rest = &lower[pos + "hdmi-stereo-extra".len()..];
+    if let Some((_, rest)) = lower.rsplit_once("hdmi-stereo-extra") {
         let num: usize = rest
             .chars()
             .take_while(|c| c.is_ascii_digit())

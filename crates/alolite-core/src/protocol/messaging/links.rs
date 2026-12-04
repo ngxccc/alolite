@@ -25,9 +25,12 @@ pub fn extract_first_url(text: &str) -> Option<String> {
     let pos = trimmed
         .find("https://")
         .or_else(|| trimmed.find("http://"))?;
-    let after = &trimmed[pos..];
-    let end = after.find(char::is_whitespace).unwrap_or(after.len());
-    let url = after[..end].trim_end_matches([')', ']', ',', ';']);
+    let after = trimmed.get(pos..)?;
+    let url = after
+        .split(char::is_whitespace)
+        .next()
+        .unwrap_or(after)
+        .trim_end_matches([')', ']', ',', ';']);
     (url.len() >= 10).then(|| url.to_string())
 }
 
@@ -114,12 +117,16 @@ fn parse_opengraph_html_bytes(url: &str, raw_bytes: &[u8]) -> Option<LinkMetadat
 
     let mut cursor = html.as_ref();
     while let Some(start) = cursor.find('<') {
-        let after = &cursor[start..];
+        let Some(after) = cursor.get(start..) else {
+            break;
+        };
         let Some(end) = after.find('>') else {
             break;
         };
-        let tag = &after[..=end];
-        cursor = &after[end + 1..];
+        let Some(tag) = after.get(..=end) else {
+            break;
+        };
+        cursor = after.get(end + 1..).unwrap_or("");
 
         let tag_bytes = tag.as_bytes();
         let is_meta_tag = tag_bytes

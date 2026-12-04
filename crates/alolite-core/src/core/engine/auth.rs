@@ -23,6 +23,10 @@ fn log_auth_err<T, E: std::fmt::Display>(context: &str, res: Result<T, E>) {
     }
 }
 
+async fn remove_file_best_effort(path: std::path::PathBuf) {
+    drop(tokio::task::spawn_blocking(move || std::fs::remove_file(path)).await);
+}
+
 async fn fetch_avatar_data_url(s: &Session, url: &str) -> Option<String> {
     use base64::Engine;
 
@@ -134,7 +138,7 @@ impl CoreEngine {
             let mut ps = self.poll_state.lock().await;
             *ps = PollState::default();
         }
-        drop(std::fs::remove_file(self.paths.threads_cache_file()));
+        remove_file_best_effort(self.paths.threads_cache_file()).await;
         {
             let mut sl = self.session.lock().await;
             sl.mark_expired();
@@ -535,9 +539,9 @@ impl CoreEngine {
                 task.abort();
             }
         }
-        drop(std::fs::remove_file(self.paths.session_file()));
-        drop(std::fs::remove_file(self.paths.threads_cache_file()));
-        drop(std::fs::remove_file(self.paths.legacy_history_db()));
+        remove_file_best_effort(self.paths.session_file()).await;
+        remove_file_best_effort(self.paths.threads_cache_file()).await;
+        remove_file_best_effort(self.paths.legacy_history_db()).await;
         {
             let mut s = self.session.lock().await;
             s.logout();
@@ -662,8 +666,8 @@ impl CoreEngine {
     pub async fn wipe_local_data(&self) {
         self.store.wipe_local_data().await;
         self.set_known_threads(Vec::new());
-        drop(std::fs::remove_file(self.paths.legacy_history_db()));
-        drop(std::fs::remove_file(self.paths.threads_cache_file()));
+        remove_file_best_effort(self.paths.legacy_history_db()).await;
+        remove_file_best_effort(self.paths.threads_cache_file()).await;
         self.emit(CoreEvent::LocalDataWiped);
     }
 

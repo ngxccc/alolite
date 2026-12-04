@@ -13,13 +13,28 @@ use crate::storage::jxl_to_jpg_url;
 impl CoreEngine {
     pub async fn fetch_sticker_image(&self, key: String, url: String) {
         let cache_dir = self.paths.stickers_cache_dir();
-        drop(std::fs::create_dir_all(&cache_dir));
         let cache_path = cache_dir.join(format!("{key}.png"));
+        let disk_path = cache_path.clone();
+        let local_url =
+            (!url.starts_with("http://") && !url.starts_with("https://")).then(|| url.clone());
+        let local_read = tokio::task::spawn_blocking(move || {
+            drop(std::fs::create_dir_all(&cache_dir));
+            if let Ok(disk_bytes) = std::fs::read(&disk_path) {
+                Some(disk_bytes)
+            } else if let Some(path) = local_url {
+                std::fs::read(&path).ok()
+            } else {
+                None
+            }
+        })
+        .await
+        .ok()
+        .flatten();
 
-        let (bytes_opt, from_network) = if let Ok(disk_bytes) = std::fs::read(&cache_path) {
+        let (bytes_opt, from_network) = if let Some(disk_bytes) = local_read {
             (Some(disk_bytes), false)
         } else if !url.starts_with("http://") && !url.starts_with("https://") {
-            (std::fs::read(&url).ok(), false)
+            (None, false)
         } else {
             let client = { self.session.lock().await.clone().http };
             let fetch_url = jxl_to_jpg_url(&url);

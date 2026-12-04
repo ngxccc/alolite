@@ -436,11 +436,12 @@ pub fn build_synced_message_content(
         if let Some(bn_raw) = bin_net_opt {
             let s_latin = String::from_utf8_lossy(bn_raw);
             if let Some(pos) = s_latin.find("maps.app.goo.gl") {
-                let sub = &s_latin[pos..];
-                let end_url = sub.find(['"', '}', '\\', ' ', '\0']).unwrap_or(sub.len());
-                let url = format!("https://{}", &sub[..end_url]);
-                meta.insert("link_url".into(), json!(url));
-                text = format!("Chia sẻ vị trí trực tiếp: {url}");
+                if let Some(sub) = s_latin.get(pos..) {
+                    let slug = sub.split(['"', '}', '\\', ' ', '\0']).next().unwrap_or("");
+                    let url = format!("https://{slug}");
+                    meta.insert("link_url".into(), json!(url));
+                    text = format!("Chia sẻ vị trí trực tiếp: {url}");
+                }
             }
         }
     }
