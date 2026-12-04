@@ -32,5 +32,8 @@ url = "2"
 tauri-plugin-deep-link = "2"
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+notify-rust = "4"
+
 [lints]
 workspace = true

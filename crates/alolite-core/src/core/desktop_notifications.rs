@@ -738,6 +738,61 @@ fn encode_notification_avatar_png(bytes: &[u8], dest: &std::path::Path) -> bool 
     true
 }
 
+/// Resolves a local sender/thread avatar PNG path when `show_avatar` is enabled.
+/// Returns `None` if disabled or no cached/fetched avatar is available.
+pub async fn prepare_notification_avatar_file(
+    icon_cache_dir: &std::path::Path,
+    stickers_cache_dir: Option<&std::path::Path>,
+    thread_id: &str,
+    avatar_url: Option<&str>,
+    show_avatar: bool,
+) -> Option<std::path::PathBuf> {
+    if !show_avatar {
+        return None;
+    }
+    if let Some(stickers_dir) = stickers_cache_dir {
+        let sticker_ava = stickers_dir.join(format!("ava_{thread_id}.png"));
+        if sticker_ava.is_file() {
+            return Some(sticker_ava);
+        }
+    }
+    if let Some(raw_url) = avatar_url
+        .map(str::trim)
+        .filter(|u| !u.is_empty() && !u.ends_with("/default"))
+    {
+        let as_path = std::path::Path::new(raw_url);
+        if as_path.is_file() {
+            return Some(as_path.to_path_buf());
+        }
+        if raw_url.starts_with("http://") || raw_url.starts_with("https://") {
+            let cached = cached_notification_avatar_path(icon_cache_dir, raw_url);
+            if cached.is_file() {
+                return Some(cached);
+            }
+            let fetch_url = crate::storage::jxl_to_jpg_url(raw_url);
+            if let Ok(resp) = notification_http_client().get(&fetch_url).send().await {
+                if resp.status().is_success() {
+                    if let Ok(bytes) = resp.bytes().await {
+                        if bytes.len() <= 2 * 1024 * 1024 {
+                            let dest = cached.clone();
+                            let raw_vec = bytes.to_vec();
+                            if tokio::task::spawn_blocking(move || {
+                                encode_notification_avatar_png(&raw_vec, &dest)
+                            })
+                            .await
+                            .unwrap_or(false)
+                            {
+                                return Some(cached);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Resolves the best local icon PNG path for an OS notification:
 /// 1. Cached or fetched sender/thread avatar when `show_avatar` is enabled.
 /// 2. Embedded AloLite app icon (`alolite-notification-icon.png`) as fallback.
@@ -748,47 +803,16 @@ pub async fn prepare_notification_icon_file(
     avatar_url: Option<&str>,
     show_avatar: bool,
 ) -> Option<std::path::PathBuf> {
-    if show_avatar {
-        if let Some(stickers_dir) = stickers_cache_dir {
-            let sticker_ava = stickers_dir.join(format!("ava_{thread_id}.png"));
-            if sticker_ava.is_file() {
-                return Some(sticker_ava);
-            }
-        }
-        if let Some(raw_url) = avatar_url
-            .map(str::trim)
-            .filter(|u| !u.is_empty() && !u.ends_with("/default"))
-        {
-            let as_path = std::path::Path::new(raw_url);
-            if as_path.is_file() {
-                return Some(as_path.to_path_buf());
-            }
-            if raw_url.starts_with("http://") || raw_url.starts_with("https://") {
-                let cached = cached_notification_avatar_path(icon_cache_dir, raw_url);
-                if cached.is_file() {
-                    return Some(cached);
-                }
-                let fetch_url = crate::storage::jxl_to_jpg_url(raw_url);
-                if let Ok(resp) = notification_http_client().get(&fetch_url).send().await {
-                    if resp.status().is_success() {
-                        if let Ok(bytes) = resp.bytes().await {
-                            if bytes.len() <= 2 * 1024 * 1024 {
-                                let dest = cached.clone();
-                                let raw_vec = bytes.to_vec();
-                                if tokio::task::spawn_blocking(move || {
-                                    encode_notification_avatar_png(&raw_vec, &dest)
-                                })
-                                .await
-                                .unwrap_or(false)
-                                {
-                                    return Some(cached);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    if let Some(avatar) = prepare_notification_avatar_file(
+        icon_cache_dir,
+        stickers_cache_dir,
+        thread_id,
+        avatar_url,
+        show_avatar,
+    )
+    .await
+    {
+        return Some(avatar);
     }
 
     let dir = icon_cache_dir.to_path_buf();

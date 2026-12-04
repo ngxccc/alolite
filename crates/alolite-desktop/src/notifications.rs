@@ -1,5 +1,6 @@
-//! Native OS notifications bridge (`org.freedesktop.Notifications` on Linux D-Bus,
-//! Windows Toast on Windows) powered by `tauri-plugin-notification`.
+//! Native OS notifications bridge (`org.freedesktop.Notifications` via `notify-rust` on Linux
+//! D-Bus with `appname = "AloLite"` and `image-path` avatar hint; `tauri-plugin-notification` on
+//! Windows/macOS).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -10,9 +11,13 @@ use alolite_core::core::desktop_notifications::{
 };
 use alolite_core::protocol::messaging::Thread;
 use alolite_core::{logger, AppSettings, CoreEvent};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
+#[cfg(not(target_os = "linux"))]
+use tauri::Emitter;
+#[cfg(not(target_os = "linux"))]
 use tauri_plugin_notification::NotificationExt;
 
+#[cfg(not(target_os = "linux"))]
 use crate::deep_link::{self, DeepLinkAction, PendingDeepLinkState};
 
 const MAX_TRACKED_TARGETS: usize = 256;
@@ -72,54 +77,62 @@ pub struct NotificationController {
     tracker: Mutex<DesktopNotificationTracker>,
     // In-memory notification ID -> thread target map; acquired independently of `tracker` and never held across OS IPC.
     targets: Arc<Mutex<ActiveTargets>>,
+    #[cfg(target_os = "linux")]
+    linux_handles: Arc<Mutex<HashMap<i32, notify_rust::NotificationHandle>>>,
     next_id: AtomicI32,
 }
 
 impl NotificationController {
     pub fn new(app: &AppHandle) -> Arc<Self> {
         let targets = Arc::new(Mutex::new(ActiveTargets::default()));
-        let targets_for_action = Arc::clone(&targets);
-        let app_for_action = app.clone();
 
-        if let Err(err) = app.notification().on_action(move |performed| {
-            let target = performed.notification().and_then(|notif| {
-                let from_map = targets_for_action
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .remove_id(notif.id());
-                from_map.or_else(|| target_from_extra(notif.extra()))
-            });
+        #[cfg(not(target_os = "linux"))]
+        {
+            let targets_for_action = Arc::clone(&targets);
+            let app_for_action = app.clone();
 
-            deep_link::focus_main_window(&app_for_action);
+            if let Err(err) = app.notification().on_action(move |performed| {
+                let target = performed.notification().and_then(|notif| {
+                    let from_map = targets_for_action
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .remove_id(notif.id());
+                    from_map.or_else(|| target_from_extra(notif.extra()))
+                });
 
-            if let Some(target) = target {
-                if !target.thread_id.is_empty() {
-                    let action = DeepLinkAction::OpenThread {
-                        thread_id: target.thread_id,
-                        is_group: target.is_group,
-                    };
-                    if let Some(state) = app_for_action.try_state::<PendingDeepLinkState>() {
-                        state.record_or_emit(&app_for_action, action);
-                    } else if let Err(emit_err) = app_for_action.emit("deep-link", action) {
-                        logger::log_error(
-                            "notifications",
-                            &format!("emit deep-link on notification click: {emit_err}"),
-                        );
+                deep_link::focus_main_window(&app_for_action);
+
+                if let Some(target) = target {
+                    if !target.thread_id.is_empty() {
+                        let action = DeepLinkAction::OpenThread {
+                            thread_id: target.thread_id,
+                            is_group: target.is_group,
+                        };
+                        if let Some(state) = app_for_action.try_state::<PendingDeepLinkState>() {
+                            state.record_or_emit(&app_for_action, action);
+                        } else if let Err(emit_err) = app_for_action.emit("deep-link", action) {
+                            logger::log_error(
+                                "notifications",
+                                &format!("emit deep-link on notification click: {emit_err}"),
+                            );
+                        }
                     }
                 }
+            }) {
+                logger::log_tag(
+                    "notifications",
+                    logger::LogLevel::Warn,
+                    &format!("failed to register notification click handler: {err}"),
+                );
             }
-        }) {
-            logger::log_tag(
-                "notifications",
-                logger::LogLevel::Warn,
-                &format!("failed to register notification click handler: {err}"),
-            );
         }
 
         Arc::new(Self {
             app: app.clone(),
             tracker: Mutex::new(DesktopNotificationTracker::new()),
             targets,
+            #[cfg(target_os = "linux")]
+            linux_handles: Arc::new(Mutex::new(HashMap::new())),
             next_id: AtomicI32::new(1),
         })
     }
@@ -162,16 +175,39 @@ impl NotificationController {
             .unwrap_or_default();
 
         if !dismissed_ids.is_empty() {
-            let app = self.app.clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                if let Err(err) = app.notification().remove_active(dismissed_ids) {
-                    logger::log_tag(
-                        "notifications",
-                        logger::LogLevel::Debug,
-                        &format!("remove_active on thread open: {err}"),
-                    );
+            #[cfg(target_os = "linux")]
+            {
+                let handles_to_close: Vec<_> = {
+                    let mut guard = self
+                        .linux_handles
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    dismissed_ids
+                        .iter()
+                        .filter_map(|id| guard.remove(id))
+                        .collect()
+                };
+                if !handles_to_close.is_empty() {
+                    tauri::async_runtime::spawn_blocking(move || {
+                        for handle in handles_to_close {
+                            handle.close();
+                        }
+                    });
                 }
-            });
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let app = self.app.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    if let Err(err) = app.notification().remove_active(dismissed_ids) {
+                        logger::log_tag(
+                            "notifications",
+                            logger::LogLevel::Debug,
+                            &format!("remove_active on thread open: {err}"),
+                        );
+                    }
+                });
+            }
         }
     }
 
@@ -187,16 +223,36 @@ impl NotificationController {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clear();
-            let app = self.app.clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                if let Err(err) = app.notification().remove_all_active() {
-                    logger::log_tag(
-                        "notifications",
-                        logger::LogLevel::Debug,
-                        &format!("remove_all_active on session reset: {err}"),
-                    );
+            #[cfg(target_os = "linux")]
+            {
+                let handles_to_close: Vec<_> = {
+                    let mut guard = self
+                        .linux_handles
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    guard.drain().map(|(_, handle)| handle).collect()
+                };
+                if !handles_to_close.is_empty() {
+                    tauri::async_runtime::spawn_blocking(move || {
+                        for handle in handles_to_close {
+                            handle.close();
+                        }
+                    });
                 }
-            });
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let app = self.app.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    if let Err(err) = app.notification().remove_all_active() {
+                        logger::log_tag(
+                            "notifications",
+                            logger::LogLevel::Debug,
+                            &format!("remove_all_active on session reset: {err}"),
+                        );
+                    }
+                });
+            }
         }
 
         let focus = self.current_window_focus();
@@ -248,6 +304,9 @@ impl NotificationController {
             .show_avatar_enabled();
         let app = self.app.clone();
         let targets = Arc::clone(&self.targets);
+        #[cfg(target_os = "linux")]
+        let linux_handles = Arc::clone(&self.linux_handles);
+
         tauri::async_runtime::spawn(async move {
             let icon_cache_dir = app
                 .path()
@@ -256,43 +315,103 @@ impl NotificationController {
             let stickers_cache_dir = app
                 .try_state::<crate::commands::AppCoreState>()
                 .map(|s| s.engine.paths().stickers_cache_dir());
-            let icon_path =
-                alolite_core::core::desktop_notifications::prepare_notification_icon_file(
-                    &icon_cache_dir,
-                    stickers_cache_dir.as_deref(),
-                    &note.target.thread_id,
-                    note.avatar_url.as_deref(),
-                    show_avatar,
-                )
-                .await;
 
-            let app_for_show = app.clone();
-            let show_res = tauri::async_runtime::spawn_blocking(move || {
-                let builder = app_for_show
-                    .notification()
-                    .builder()
-                    .id(id)
-                    .title(&note.title)
-                    .body(&note.body)
-                    .extra("thread_id", &note.target.thread_id)
-                    .extra("is_group", note.target.is_group);
+            #[cfg(target_os = "linux")]
+            let show_res: Result<Result<(), String>, tokio::task::JoinError> = {
+                let app_icon_dir = icon_cache_dir.clone();
+                let app_icon = tokio::task::spawn_blocking(move || {
+                    alolite_core::core::desktop_notifications::ensure_notification_app_icon_file(
+                        &app_icon_dir,
+                    )
+                    .ok()
+                })
+                .await
+                .ok()
+                .flatten();
 
-                let builder = if let Some(path) = icon_path.as_deref() {
-                    builder.icon(path.to_string_lossy().as_ref())
-                } else {
-                    builder
-                };
+                let avatar_path =
+                    alolite_core::core::desktop_notifications::prepare_notification_avatar_file(
+                        &icon_cache_dir,
+                        stickers_cache_dir.as_deref(),
+                        &note.target.thread_id,
+                        note.avatar_url.as_deref(),
+                        show_avatar,
+                    )
+                    .await;
 
-                #[cfg(windows)]
-                let builder = if note.play_sound {
-                    builder.sound("Default")
-                } else {
-                    builder
-                };
+                let title = note.title.clone();
+                let body = note.body.clone();
+                let handles_for_insert = Arc::clone(&linux_handles);
+                tauri::async_runtime::spawn_blocking(move || {
+                    let mut notif = notify_rust::Notification::new();
+                    notif.appname("AloLite").summary(&title).body(&body);
+                    if let Some(path) = app_icon.as_deref() {
+                        notif.icon(path.to_string_lossy().as_ref());
+                    }
+                    if let Some(path) = avatar_path.as_deref() {
+                        notif.hint(notify_rust::Hint::ImagePath(
+                            path.to_string_lossy().into_owned(),
+                        ));
+                    }
+                    match notif.show() {
+                        Ok(handle) => {
+                            let mut guard = handles_for_insert
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            if guard.len() >= MAX_TRACKED_TARGETS {
+                                if let Some(&oldest_id) = guard.keys().min() {
+                                    guard.remove(&oldest_id);
+                                }
+                            }
+                            guard.insert(id, handle);
+                            Ok(())
+                        }
+                        Err(err) => Err(err.to_string()),
+                    }
+                })
+                .await
+            };
 
-                builder.show()
-            })
-            .await;
+            #[cfg(not(target_os = "linux"))]
+            let show_res = {
+                let icon_path =
+                    alolite_core::core::desktop_notifications::prepare_notification_icon_file(
+                        &icon_cache_dir,
+                        stickers_cache_dir.as_deref(),
+                        &note.target.thread_id,
+                        note.avatar_url.as_deref(),
+                        show_avatar,
+                    )
+                    .await;
+
+                let app_for_show = app.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    let builder = app_for_show
+                        .notification()
+                        .builder()
+                        .id(id)
+                        .title(&note.title)
+                        .body(&note.body)
+                        .extra("thread_id", &note.target.thread_id)
+                        .extra("is_group", note.target.is_group);
+
+                    let builder = if let Some(path) = icon_path.as_deref() {
+                        builder.icon(path.to_string_lossy().as_ref())
+                    } else {
+                        builder
+                    };
+
+                    #[cfg(windows)]
+                    let builder = if note.play_sound {
+                        builder.sound("Default")
+                    } else {
+                        builder
+                    };
+
+                    builder.show()
+                })
+                .await
+            };
 
             match show_res {
                 Ok(Ok(())) =>
@@ -405,6 +524,7 @@ fn play_linux_notification_sound(app: &AppHandle) {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 fn target_from_extra(
     extra: &HashMap<String, serde_json::Value>,
 ) -> Option<NotificationActionTarget> {

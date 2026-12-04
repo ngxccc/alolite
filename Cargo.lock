@@ -133,6 +133,7 @@ version = "0.4.1"
 dependencies = [
  "alolite-core",
  "anyhow",
+ "notify-rust",
  "serde",
  "serde_json",
  "tauri",
