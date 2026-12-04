@@ -6,7 +6,7 @@ use reqwest::header::{HeaderMap, HeaderValue, ORIGIN, REFERER};
 use reqwest::{Client, Method};
 use serde_json::Value;
 
-use super::privacy::{is_url_blocked_by_privacy, truncate};
+use super::privacy::truncate;
 use super::status::SessionError;
 use super::{Session, ZALO_UA};
 pub(crate) fn build_http_client(jar: &Arc<Jar>) -> Result<Client> {
@@ -164,7 +164,7 @@ impl Session {
 
     pub(crate) async fn send(&self, m: Method, url: &str, body: Option<String>) -> Result<Value> {
         let start = std::time::Instant::now();
-        if is_url_blocked_by_privacy(url) {
+        if self.privacy.is_url_blocked(url) {
             let method = m.as_str().to_string();
             let safe_url = self.logged_url(url);
             crate::logger::log_request(

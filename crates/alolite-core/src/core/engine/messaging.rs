@@ -45,7 +45,7 @@ impl CoreEngine {
         text: &str,
         is_group: bool,
     ) -> Result<SendMessageReceipt> {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         let client_id = next_client_message_id();
         if is_group {
             send_group_message_with_client_id(&s, to_id, text, client_id).await
@@ -61,7 +61,7 @@ impl CoreEngine {
         is_group: bool,
         mentions: Vec<OutgoingMention>,
     ) {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         let start_epoch = self.store.current_epoch();
         let client_id = next_client_message_id();
         if let Some(found_url) = extract_first_url(&text) {
@@ -174,7 +174,7 @@ impl CoreEngine {
         is_group: bool,
         mentions: Vec<OutgoingMention>,
     ) {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         let start_epoch = self.store.current_epoch();
         let client_id = next_client_message_id();
         let res = send_quote_message_with_mentions(
@@ -212,7 +212,7 @@ impl CoreEngine {
         target_is_group: bool,
         msg: ChatMessage,
     ) {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         let start_epoch = self.store.current_epoch();
         let client_id = next_client_message_id();
         let res =
@@ -258,7 +258,7 @@ impl CoreEngine {
     }
 
     pub async fn react(&self, to_id: String, is_group: bool, msg: ChatMessage, reaction: String) {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         let start_epoch = self.store.current_epoch();
         let res = send_reaction(&s, &to_id, is_group, &msg, &reaction).await;
         if self.store.current_epoch() != start_epoch {
@@ -304,7 +304,7 @@ impl CoreEngine {
     }
 
     pub async fn delete_for_me(&self, to_id: String, is_group: bool, mut msg: ChatMessage) {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         let start_epoch = self.store.current_epoch();
         let aliases = super::threads::thread_id_aliases(&to_id, is_group);
         if is_group && !msg.is_outgoing {
@@ -367,7 +367,7 @@ impl CoreEngine {
     }
 
     pub async fn recall_message(&self, to_id: String, is_group: bool, msg: ChatMessage) {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         let start_epoch = self.store.current_epoch();
         let local_only =
             msg.id.is_empty() || msg.id.starts_with("out_") || msg.id.starts_with("local_");
@@ -411,7 +411,7 @@ impl CoreEngine {
         sticker_type: u32,
         is_group: bool,
     ) {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         let start_epoch = self.store.current_epoch();
         let client_id = next_client_message_id();
         let res = send_sticker_with_client_id(
@@ -457,7 +457,7 @@ impl CoreEngine {
     }
 
     pub async fn send_gif(self: &Arc<Self>, to_id: String, gif: GifItem, is_group: bool) {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         let start_epoch = self.store.current_epoch();
         let client_id = next_client_message_id();
         let res = send_gif_with_client_id(&s, &to_id, &gif, is_group, client_id).await;
@@ -549,7 +549,7 @@ impl CoreEngine {
                     return;
                 }
             };
-            let s = self.session.lock().await.clone();
+            let s = self.session_snapshot();
             let client_id = next_client_message_id();
             let res = send_gif_bytes_chunked_with_meta(
                 &s,
@@ -591,7 +591,7 @@ impl CoreEngine {
             }
             return;
         }
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         let res = send_attachment(&s, &to_id, is_group, &path, &caption).await;
         if self.store.current_epoch() != start_epoch {
             return;
@@ -616,7 +616,7 @@ impl CoreEngine {
     }
 
     pub async fn send_typing(&self, thread_id: &str, is_group: bool) {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         if let Err(err) = send_typing_indicator(&s, thread_id, is_group).await {
             crate::logger::log_error("messaging", &format!("send_typing_indicator: {err}"));
         }
@@ -624,7 +624,7 @@ impl CoreEngine {
 
     pub async fn send_seen(&self, thread_id: &str, is_group: bool, last_msg_id: &str) {
         self.store.mark_thread_seen(thread_id, last_msg_id).await;
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         if let Err(err) = send_seen_v2(&s, thread_id, is_group, last_msg_id).await {
             crate::logger::log_error("messaging", &format!("send_seen_v2: {err}"));
         }

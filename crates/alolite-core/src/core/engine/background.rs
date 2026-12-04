@@ -9,7 +9,6 @@ use super::CoreEngine;
 use crate::clock::unix_now;
 use crate::core::autoreply::match_autoreply_rule;
 use crate::core::events::CoreEvent;
-use crate::protocol::auth::login;
 use crate::protocol::messaging::attachments::dispatch_file_done_controls;
 use crate::protocol::messaging::send::{
     send_group_message_with_client_id, send_message_with_client_id,
@@ -109,10 +108,7 @@ impl CoreEngine {
             let engine = Arc::clone(self);
             tokio::spawn(async move {
                 engine.load_startup_session().await;
-                let has_credentials = {
-                    let s = engine.session.lock().await;
-                    s.has_live_credentials()
-                };
+                let has_credentials = engine.lock_session().has_live_credentials();
                 if !has_credentials {
                     return;
                 }
@@ -120,13 +116,8 @@ impl CoreEngine {
                 if !engine.is_session_verified() {
                     return;
                 }
-                {
-                    let mut s = engine.session.lock().await;
-                    if let Err(err) = login::fetch_and_apply_server_info(&mut s).await {
-                        crate::logger::log_error("auth", &format!("fetch server info: {err}"));
-                    }
-                }
-                let s = engine.session.lock().await.clone();
+                engine.fetch_and_apply_server_info_unlocked().await;
+                let s = engine.session_snapshot();
                 let (kw_res, owned_res) = tokio::join!(
                     fetch_sticker_suggest_keyword_set(&s),
                     fetch_owned_sticker_packs(&s),
@@ -179,7 +170,7 @@ impl CoreEngine {
                 let mut ws_epoch = 0u64;
                 let mut ws_session: Option<Session> = None;
                 loop {
-                    let s_snap = engine.session.lock().await.clone();
+                    let s_snap = engine.session_snapshot();
                     // The socket authenticates with the same cookie, so it must not be opened
                     // before the server accepted the credentials; a restored-but-dead
                     // `zpw_sek` otherwise produces a rejected handshake on every reconnect.

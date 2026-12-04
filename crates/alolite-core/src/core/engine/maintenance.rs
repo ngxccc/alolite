@@ -86,11 +86,12 @@ impl CoreEngine {
             self.load_startup_session().await;
         }
         let settings = self.settings();
-        settings.apply_privacy_blockers();
+        let privacy = std::sync::Arc::clone(&self.lock_session().privacy);
+        settings.apply_privacy_blockers(&privacy);
         self.apply_call_audio_settings(&settings);
 
         let (logged_in, uin, mut display_name, mut avatar, send2me_id) = {
-            let s = self.session.lock().await;
+            let s = self.lock_session();
             // Authenticated endpoints need the cookie plus the AES key; a snapshot holding
             // only `login` cannot work, so it must not unlock the chat UI.
             let logged_in = s.has_live_credentials() && !s.is_expired_marked();
@@ -110,7 +111,7 @@ impl CoreEngine {
         };
         if logged_in && avatar.is_none() {
             let start_epoch = self.store.current_epoch();
-            let mut s_probe = self.session.lock().await.clone();
+            let mut s_probe = self.session_snapshot();
             let start_sek = s_probe.zpw_sek.clone();
             if let Some((uid, name)) = s_probe.sync_profile_me().await {
                 let synced_avatar = s_probe
@@ -120,7 +121,7 @@ impl CoreEngine {
                     .filter(|a| !a.is_empty());
                 if let Some(ava) = synced_avatar.as_deref() {
                     let (updated_ava, session_snap) = {
-                        let mut sl = self.session.lock().await;
+                        let mut sl = self.lock_session();
                         if sl.zpw_sek == start_sek
                             && self.store.matches_account_epoch(&uin, start_epoch)
                             && (uid == uin || uin.is_empty())
@@ -144,17 +145,8 @@ impl CoreEngine {
                                 false,
                             )
                             .await;
-                        if let Err(err) =
-                            crate::services::account_manager::save_current_account_snapshot(
-                                &self.paths,
-                                &uid,
-                            )
-                        {
-                            crate::logger::log_error(
-                                "maintenance",
-                                &format!("save_current_account_snapshot: {err}"),
-                            );
-                        }
+                        self.save_account_snapshot_async(uid.clone(), "maintenance")
+                            .await;
                         if updated_ava.is_some() {
                             avatar = updated_ava;
                         }
@@ -172,7 +164,7 @@ impl CoreEngine {
             Vec::new()
         };
         if logged_in && !threads.is_empty() {
-            let s_snap = self.session.lock().await.clone();
+            let s_snap = self.session_snapshot();
             crate::protocol::social::groups::resolve_thread_names(&s_snap, &mut threads).await;
             self.apply_cached_aliases_to_threads(&mut threads, &send2me_id);
         }
@@ -216,8 +208,19 @@ impl CoreEngine {
                 .collect(),
         );
 
-        let saved_accounts =
-            crate::services::account_manager::list_saved_accounts(&self.paths, &uin);
+        let paths_for_accounts = self.paths.clone();
+        let uin_for_accounts = uin.clone();
+        let custom_stickers_path = self.paths.custom_stickers_file();
+        let (saved_accounts, custom_packs) = tokio::task::spawn_blocking(move || {
+            let accounts = crate::services::account_manager::list_saved_accounts(
+                &paths_for_accounts,
+                &uin_for_accounts,
+            );
+            let packs = load_custom_sticker_packs(custom_stickers_path);
+            (accounts, packs)
+        })
+        .await
+        .unwrap_or_default();
         let db_path = self
             .store
             .db_path_for_uin(&uin)
@@ -225,7 +228,6 @@ impl CoreEngine {
             .into_owned();
         let popular_stickers = POPULAR_STICKERS.iter().map(|p| p.to_item()).collect();
         let onion_stickers = ONION_STICKERS.iter().map(|p| p.to_item()).collect();
-        let custom_packs = load_custom_sticker_packs(self.paths.custom_stickers_file());
         let mut pinned_packs = Vec::new();
         for custom in &custom_packs {
             if let Some(items) = builtin_pack_stickers(custom.cate_id, &custom_packs) {
@@ -282,7 +284,8 @@ impl CoreEngine {
     }
 
     pub fn save_settings(&self, settings: AppSettings) -> AppSettings {
-        settings.apply_privacy_blockers();
+        let privacy = std::sync::Arc::clone(&self.lock_session().privacy);
+        settings.apply_privacy_blockers(&privacy);
         self.apply_call_audio_settings(&settings);
         self.update_settings_with(|current| *current = settings)
     }

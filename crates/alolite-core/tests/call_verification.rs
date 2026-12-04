@@ -56,7 +56,11 @@ async fn concurrent_incoming_401_invites_enforce_single_call_invariant() {
         .echo_probe_timeout(Duration::from_millis(50))
         .persist_settings(false)
         .build();
-    let s_snap = engine.session_arc().lock().await.clone();
+    let s_snap = engine
+        .session_arc()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
 
     let mut handles = Vec::new();
     for i in 0..8u32 {
@@ -112,7 +116,11 @@ async fn duplicate_401_delivery_deduplicates_without_resetting_ring_state() {
         .call_audio_mode(CallAudioMode::Null)
         .persist_settings(false)
         .build();
-    let s_snap = engine.session_arc().lock().await.clone();
+    let s_snap = engine
+        .session_arc()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
 
     engine
         .handle_voip_signal(&s_snap, make_signal(401, 20_001, "peer-dup"))
@@ -161,7 +169,11 @@ async fn start_call_while_call_active_is_rejected_by_inv7() {
         .call_audio_mode(CallAudioMode::Null)
         .persist_settings(false)
         .build();
-    let s_snap = engine.session_arc().lock().await.clone();
+    let s_snap = engine
+        .session_arc()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
 
     engine
         .handle_voip_signal(&s_snap, make_signal(401, 30_001, "peer-1"))
@@ -206,7 +218,11 @@ async fn simultaneous_local_end_and_peer_409_teardown_is_idempotent() {
         .echo_probe_timeout(Duration::from_millis(50))
         .persist_settings(false)
         .build();
-    let s_snap = engine.session_arc().lock().await.clone();
+    let s_snap = engine
+        .session_arc()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
 
     engine
         .handle_voip_signal(&s_snap, make_signal(401, 40_001, "peer-adv4"))
@@ -272,7 +288,11 @@ async fn active_call_media_loop_never_blocks_session_mutex() {
         .echo_probe_timeout(Duration::from_millis(20))
         .persist_settings(false)
         .build();
-    let s_snap = engine.session_arc().lock().await.clone();
+    let s_snap = engine
+        .session_arc()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
 
     let sig = CallSignalWireData::from_value(&json!({
         "cmd": 401,
@@ -290,7 +310,18 @@ async fn active_call_media_loop_never_blocks_session_mutex() {
     engine.handle_voip_signal(&s_snap, sig).await;
     engine.answer_call(true).await.unwrap();
 
-    let _session_guard = engine.session_arc().lock().await;
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let session_arc = Arc::clone(engine.session_arc());
+    let holder = std::thread::spawn(move || {
+        let _session_guard = session_arc
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        locked_tx.send(()).unwrap();
+        release_rx.recv().unwrap();
+    });
+    locked_rx.recv().unwrap();
+
     let snap = tokio::time::timeout(Duration::from_millis(500), async { engine.call_snapshot() })
         .await
         .expect("call_snapshot must not block on CoreEngine::session");
@@ -346,7 +377,8 @@ async fn active_call_media_loop_never_blocks_session_mutex() {
         }
     ));
 
-    drop(_session_guard);
+    release_tx.send(()).unwrap();
+    holder.join().unwrap();
     engine.end_call().await.unwrap();
     assert_eq!(engine.call_snapshot().phase, CallPhase::Idle);
 }
@@ -364,7 +396,11 @@ async fn headless_mode_ignores_incoming_401_and_rejects_answer() {
         .call_audio_mode(CallAudioMode::Null)
         .persist_settings(false)
         .build();
-    let s_snap = engine.session_arc().lock().await.clone();
+    let s_snap = engine
+        .session_arc()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
 
     engine
         .handle_voip_signal(&s_snap, make_signal(401, 60_001, "peer-headless"))
@@ -561,7 +597,11 @@ async fn media_loop_drops_malformed_udp_and_invalid_srtp_without_mutating_call_s
         .echo_probe_timeout(Duration::from_millis(20))
         .persist_settings(false)
         .build();
-    let s_snap = engine.session_arc().lock().await.clone();
+    let s_snap = engine
+        .session_arc()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
 
     let sig = CallSignalWireData::from_value(&json!({
         "cmd": 401,
@@ -678,7 +718,11 @@ async fn malformed_json_signaling_and_extend_data_fail_safely_without_panic() {
         .call_audio_mode(CallAudioMode::Null)
         .persist_settings(false)
         .build();
-    let s_snap = engine.session_arc().lock().await.clone();
+    let s_snap = engine
+        .session_arc()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
 
     let malformed_401 = CallSignalWireData::from_value(&json!({
         "cmd": 401,
@@ -781,7 +825,11 @@ async fn call_lifecycle_logs_contain_zero_raw_srtp_keys_or_unredacted_ips() {
         .echo_probe_timeout(Duration::from_millis(20))
         .persist_settings(false)
         .build();
-    let s_snap = engine.session_arc().lock().await.clone();
+    let s_snap = engine
+        .session_arc()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
 
     let sig = CallSignalWireData::from_value(&json!({
         "cmd": 401,

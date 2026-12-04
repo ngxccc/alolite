@@ -141,14 +141,23 @@ pub enum LoginPasswordOutcome {
     CaptchaRequired(CaptchaChallenge),
 }
 
-pub async fn login_by_password(
-    s: &mut Session,
+#[derive(Debug, Clone)]
+pub enum LoginPasswordRpcOutcome {
+    Success {
+        ack: crate::protocol::wire::ActionAck,
+        config: Option<Box<LoginConfigWireData>>,
+    },
+    CaptchaRequired(CaptchaChallenge),
+}
+
+pub async fn login_by_password_rpc(
+    s: &Session,
     phone: &str,
     password: &str,
     iso: &str,
     captcha_token: Option<&str>,
     captcha_answer: Option<&str>,
-) -> Result<LoginPasswordOutcome> {
+) -> Result<LoginPasswordRpcOutcome> {
     let salt = random_salt();
     let pwd = encrypt_password(phone, &s.imei, password, &salt)?;
     let client_time = unix_now();
@@ -208,7 +217,7 @@ pub async fn login_by_password(
                 .and_then(Value::as_u64)
                 .unwrap_or(300);
             if !token.is_empty() && !captcha_img.is_empty() {
-                return Ok(LoginPasswordOutcome::CaptchaRequired(CaptchaChallenge {
+                return Ok(LoginPasswordRpcOutcome::CaptchaRequired(CaptchaChallenge {
                     token,
                     captcha_img,
                     expiration_time,
@@ -220,7 +229,14 @@ pub async fn login_by_password(
         anyhow::bail!("login error {code}: {}", env.message());
     }
 
-    if let Some(cfg) = &env.data {
+    Ok(LoginPasswordRpcOutcome::Success {
+        ack: crate::protocol::wire::ActionAck::from_wire(&resp),
+        config: env.data.map(Box::new),
+    })
+}
+
+pub fn apply_login_password_config(s: &mut Session, config: Option<&LoginConfigWireData>) {
+    if let Some(cfg) = config {
         apply_login_config(s, cfg);
     }
     // The cookie minted by the login edge is authoritative; the `zpw_sek` echoed in the
@@ -228,9 +244,25 @@ pub async fn login_by_password(
     if let Some(sek) = s.take_server_zpw_sek() {
         s.set_zpw_sek(sek);
     }
-    Ok(LoginPasswordOutcome::Success(
-        crate::protocol::wire::ActionAck::from_wire(&resp),
-    ))
+}
+
+pub async fn login_by_password(
+    s: &mut Session,
+    phone: &str,
+    password: &str,
+    iso: &str,
+    captcha_token: Option<&str>,
+    captcha_answer: Option<&str>,
+) -> Result<LoginPasswordOutcome> {
+    match login_by_password_rpc(s, phone, password, iso, captcha_token, captcha_answer).await? {
+        LoginPasswordRpcOutcome::Success { ack, config } => {
+            apply_login_password_config(s, config.as_deref());
+            Ok(LoginPasswordOutcome::Success(ack))
+        }
+        LoginPasswordRpcOutcome::CaptchaRequired(challenge) => {
+            Ok(LoginPasswordOutcome::CaptchaRequired(challenge))
+        }
+    }
 }
 
 pub async fn get_login_captcha(s: &Session) -> Result<CaptchaChallenge> {
@@ -348,19 +380,18 @@ pub async fn fetch_and_apply_server_info(s: &mut Session) -> Result<()> {
     Ok(())
 }
 
-pub async fn fetch_and_apply_login_info(s: &mut Session) -> Result<()> {
-    let info = get_login_info(s).await?;
+pub fn apply_login_info_response(s: &mut Session, info: &Value) {
     let server_sek = s.take_server_zpw_sek();
     // Credentials established by the login step outrank this hydration call: only fill the
     // gaps, never replace a token the server has already accepted.
     let live_sek = s.zpw_sek.clone().filter(|v| !v.is_empty());
     let live_key = s.secret_key.clone();
     if live_sek.is_none() {
-        if let Some(sek) = super::qr::extract_zpw_sek(&info) {
+        if let Some(sek) = super::qr::extract_zpw_sek(info) {
             s.set_zpw_sek(sek);
         }
     }
-    let env = LoginResponseWireData::from_value(&info);
+    let env = LoginResponseWireData::from_value(info);
     if let Some(cfg) = &env.data {
         apply_login_config(s, cfg);
     }
@@ -370,6 +401,11 @@ pub async fn fetch_and_apply_login_info(s: &mut Session) -> Result<()> {
     if let Some(key) = live_key {
         s.secret_key = Some(key);
     }
+}
+
+pub async fn fetch_and_apply_login_info(s: &mut Session) -> Result<()> {
+    let info = get_login_info(s).await?;
+    apply_login_info_response(s, &info);
     Ok(())
 }
 

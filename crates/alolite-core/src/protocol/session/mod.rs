@@ -25,10 +25,7 @@ mod tests;
 
 pub use domains::Domains;
 pub use persistence::{detect_device_name, official_imei, DeviceIdentity, LoginInfo, SavedSession};
-pub use privacy::{
-    is_url_blocked_by_privacy, privacy_blocker_state, redact_secret, redact_url,
-    set_privacy_blocker, truncate, urlencode,
-};
+pub use privacy::{redact_secret, redact_url, truncate, urlencode, PrivacyPolicy};
 pub use status::{SessionError, SessionStatus, AUTH_ERROR_CODES};
 pub(crate) use transport::build_http_client;
 
@@ -85,6 +82,8 @@ pub struct Session {
     pub file_done: FileDoneRegistry,
     #[zeroize(skip)]
     pub(crate) ws_outbound: Arc<StdMutex<Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>>>>,
+    #[zeroize(skip)]
+    pub privacy: Arc<PrivacyPolicy>,
 }
 
 impl Session {
@@ -114,6 +113,7 @@ impl Session {
             known_uids: Vec::new(),
             file_done: FileDoneRegistry::default(),
             ws_outbound: Arc::new(StdMutex::new(None)),
+            privacy: Arc::new(PrivacyPolicy::default()),
         })
     }
 

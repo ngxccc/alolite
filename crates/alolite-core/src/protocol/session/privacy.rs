@@ -1,45 +1,77 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
-static PRIVACY_BLOCK_TYPING: AtomicBool = AtomicBool::new(false);
-static PRIVACY_BLOCK_DELIVERED: AtomicBool = AtomicBool::new(false);
-static PRIVACY_BLOCK_SEEN: AtomicBool = AtomicBool::new(false);
-
-pub fn set_privacy_blocker(block_typing: bool, block_delivered: bool, block_seen: bool) {
-    PRIVACY_BLOCK_TYPING.store(block_typing, Ordering::Relaxed);
-    PRIVACY_BLOCK_DELIVERED.store(block_delivered, Ordering::Relaxed);
-    PRIVACY_BLOCK_SEEN.store(block_seen, Ordering::Relaxed);
+#[derive(Debug, Default)]
+pub struct PrivacyPolicy {
+    block_typing: AtomicBool,
+    block_delivered: AtomicBool,
+    block_seen: AtomicBool,
 }
 
-pub fn privacy_blocker_state() -> (bool, bool, bool) {
-    (
-        PRIVACY_BLOCK_TYPING.load(Ordering::Relaxed),
-        PRIVACY_BLOCK_DELIVERED.load(Ordering::Relaxed),
-        PRIVACY_BLOCK_SEEN.load(Ordering::Relaxed),
-    )
-}
+impl PrivacyPolicy {
+    #[must_use]
+    pub fn new(block_typing: bool, block_delivered: bool, block_seen: bool) -> Self {
+        Self {
+            block_typing: AtomicBool::new(block_typing),
+            block_delivered: AtomicBool::new(block_delivered),
+            block_seen: AtomicBool::new(block_seen),
+        }
+    }
 
-pub fn is_url_blocked_by_privacy(url: &str) -> bool {
-    if PRIVACY_BLOCK_TYPING.load(Ordering::Relaxed)
-        && (url.contains("/api/message/typing") || url.contains("/api/group/typing"))
-    {
-        return true;
+    pub fn set(&self, block_typing: bool, block_delivered: bool, block_seen: bool) {
+        self.block_typing.store(block_typing, Ordering::Relaxed);
+        self.block_delivered
+            .store(block_delivered, Ordering::Relaxed);
+        self.block_seen.store(block_seen, Ordering::Relaxed);
     }
-    if PRIVACY_BLOCK_DELIVERED.load(Ordering::Relaxed)
-        && (url.contains("/api/message/delivered")
-            || url.contains("/api/group/delivered")
-            || url.contains("/api/e2ee/pc/t/message/delivered"))
-    {
-        return true;
+
+    #[must_use]
+    pub fn state(&self) -> (bool, bool, bool) {
+        (
+            self.block_typing.load(Ordering::Relaxed),
+            self.block_delivered.load(Ordering::Relaxed),
+            self.block_seen.load(Ordering::Relaxed),
+        )
     }
-    if PRIVACY_BLOCK_SEEN.load(Ordering::Relaxed)
-        && (url.contains("/api/message/seen")
-            || url.contains("/api/group/seen")
-            || url.contains("/api/e2ee/pc/t/message/seen")
-            || url.contains("/api/e2ee/pc/t/group/seen"))
-    {
-        return true;
+
+    #[must_use]
+    pub fn block_typing(&self) -> bool {
+        self.block_typing.load(Ordering::Relaxed)
     }
-    false
+
+    #[must_use]
+    pub fn block_delivered(&self) -> bool {
+        self.block_delivered.load(Ordering::Relaxed)
+    }
+
+    #[must_use]
+    pub fn block_seen(&self) -> bool {
+        self.block_seen.load(Ordering::Relaxed)
+    }
+
+    #[must_use]
+    pub fn is_url_blocked(&self, url: &str) -> bool {
+        if self.block_typing()
+            && (url.contains("/api/message/typing") || url.contains("/api/group/typing"))
+        {
+            return true;
+        }
+        if self.block_delivered()
+            && (url.contains("/api/message/delivered")
+                || url.contains("/api/group/delivered")
+                || url.contains("/api/e2ee/pc/t/message/delivered"))
+        {
+            return true;
+        }
+        if self.block_seen()
+            && (url.contains("/api/message/seen")
+                || url.contains("/api/group/seen")
+                || url.contains("/api/e2ee/pc/t/message/seen")
+                || url.contains("/api/e2ee/pc/t/group/seen"))
+        {
+            return true;
+        }
+        false
+    }
 }
 
 pub fn redact_url(url: &str) -> String {
@@ -103,33 +135,43 @@ mod tests {
 
     #[test]
     fn privacy_blocker_intercepts_typing_delivered_and_seen_endpoints() {
-        set_privacy_blocker(false, false, false);
-        assert!(!is_url_blocked_by_privacy(
-            "https://tt-chat1-wpa.chat.zalo.me/api/message/typing?zpw_ver=694"
-        ));
-        assert!(!is_url_blocked_by_privacy(
-            "https://tt-chat1-wpa.chat.zalo.me/api/message/seenv2?zpw_ver=694"
-        ));
+        let policy = PrivacyPolicy::default();
+        assert_eq!(policy.state(), (false, false, false));
+        assert!(!policy
+            .is_url_blocked("https://tt-chat1-wpa.chat.zalo.me/api/message/typing?zpw_ver=694"));
+        assert!(!policy
+            .is_url_blocked("https://tt-chat1-wpa.chat.zalo.me/api/message/seenv2?zpw_ver=694"));
 
-        set_privacy_blocker(true, false, true);
-        assert!(is_url_blocked_by_privacy(
-            "https://tt-chat1-wpa.chat.zalo.me/api/message/typing?zpw_ver=694"
-        ));
-        assert!(is_url_blocked_by_privacy(
-            "https://tt-group-wpa.chat.zalo.me/api/group/typing?zpw_ver=694"
-        ));
-        assert!(is_url_blocked_by_privacy(
-            "https://tt-chat1-wpa.chat.zalo.me/api/message/seenv2?zpw_ver=694"
-        ));
-        assert!(is_url_blocked_by_privacy(
-            "https://tt-group-wpa.chat.zalo.me/api/group/seenv2?zpw_ver=694"
-        ));
-        assert!(!is_url_blocked_by_privacy(
+        policy.set(true, false, true);
+        assert!(policy
+            .is_url_blocked("https://tt-chat1-wpa.chat.zalo.me/api/message/typing?zpw_ver=694"));
+        assert!(
+            policy.is_url_blocked("https://tt-group-wpa.chat.zalo.me/api/group/typing?zpw_ver=694")
+        );
+        assert!(policy
+            .is_url_blocked("https://tt-chat1-wpa.chat.zalo.me/api/message/seenv2?zpw_ver=694"));
+        assert!(
+            policy.is_url_blocked("https://tt-group-wpa.chat.zalo.me/api/group/seenv2?zpw_ver=694")
+        );
+        assert!(!policy.is_url_blocked(
             "https://tt-chat1-wpa.chat.zalo.me/api/message/deliveredv2?zpw_ver=694"
         ));
-        assert!(!is_url_blocked_by_privacy(
-            "https://tt-chat1-wpa.chat.zalo.me/api/message/sms?zpw_ver=694"
-        ));
-        set_privacy_blocker(false, false, false);
+        assert!(
+            !policy.is_url_blocked("https://tt-chat1-wpa.chat.zalo.me/api/message/sms?zpw_ver=694")
+        );
+    }
+
+    #[test]
+    fn privacy_policies_are_isolated_per_instance() {
+        let policy_a = PrivacyPolicy::default();
+        let policy_b = PrivacyPolicy::default();
+
+        policy_a.set(true, true, true);
+        assert_eq!(policy_a.state(), (true, true, true));
+        assert_eq!(policy_b.state(), (false, false, false));
+        assert!(policy_a
+            .is_url_blocked("https://tt-chat1-wpa.chat.zalo.me/api/message/typing?zpw_ver=694"));
+        assert!(!policy_b
+            .is_url_blocked("https://tt-chat1-wpa.chat.zalo.me/api/message/typing?zpw_ver=694"));
     }
 }

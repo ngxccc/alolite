@@ -227,7 +227,7 @@ impl CoreEngine {
     }
 
     pub async fn pin_thread(&self, thread_id: &str, is_group: bool, pin: bool) -> Result<()> {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         self.pin_thread_with(
             &SessionThreadMutationTransport(&s),
             thread_id,
@@ -265,7 +265,7 @@ impl CoreEngine {
 
     pub async fn mark_thread_unread(&self, thread_id: &str, is_group: bool, unread: bool) {
         self.store.mark_thread_unread(thread_id, unread).await;
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         if let Err(err) = set_unread_mark(&s, thread_id, is_group, unread).await {
             crate::logger::log_error("threads", &format!("set_unread_mark: {err}"));
         }
@@ -278,7 +278,7 @@ impl CoreEngine {
         duration_sec: i64,
         mute: bool,
     ) -> Result<()> {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         self.mute_thread_with(
             &SessionThreadMutationTransport(&s),
             thread_id,
@@ -366,7 +366,7 @@ impl CoreEngine {
     }
 
     pub async fn hide_thread(&self, thread_id: &str, is_group: bool, hide: bool) -> Result<()> {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         self.hide_thread_with(
             &SessionThreadMutationTransport(&s),
             thread_id,
@@ -410,7 +410,7 @@ impl CoreEngine {
         is_group: bool,
         last_cli_msg_id: &str,
     ) -> Result<()> {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         self.delete_thread_with(
             &SessionThreadMutationTransport(&s),
             thread_id,
@@ -566,7 +566,7 @@ impl CoreEngine {
     }
 
     pub async fn refresh_threads(self: &Arc<Self>, manual: bool) {
-        let mut s = self.session.lock().await.clone();
+        let mut s = self.session_snapshot();
         let start_epoch = self.store.current_epoch();
         let start_sek = s.zpw_sek.clone();
         let start_uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
@@ -625,7 +625,7 @@ impl CoreEngine {
                 .filter(|a| !a.is_empty());
             let mut u_ava = None;
             let session_snap = {
-                let mut sl = self.session.lock().await;
+                let mut sl = self.lock_session();
                 if sl.zpw_sek != start_sek
                     || !self.store.matches_account_epoch(&start_uin, start_epoch)
                 {
@@ -642,15 +642,8 @@ impl CoreEngine {
                 let _ = self
                     .persist_session_snapshot(snap, "save_to_file after profile sync", false)
                     .await;
-                if let Err(err) = crate::services::account_manager::save_current_account_snapshot(
-                    &self.paths,
-                    &uid,
-                ) {
-                    crate::logger::log_error(
-                        "threads",
-                        &format!("save_current_account_snapshot: {err}"),
-                    );
-                }
+                self.save_account_snapshot_async(uid.clone(), "threads")
+                    .await;
                 self.emit(CoreEvent::LoginSuccess {
                     name,
                     uin: uid,
@@ -1056,7 +1049,7 @@ impl CoreEngine {
         if self.is_polling.swap(true, Ordering::SeqCst) {
             return;
         }
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         let start_epoch = self.store.current_epoch();
         if s.has_live_credentials() && self.is_session_verified() {
             let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
@@ -1161,7 +1154,7 @@ impl CoreEngine {
             return;
         }
         self.sync_state.cloud_cancel.store(false, Ordering::Relaxed);
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         let start_epoch = self.store.current_epoch();
         let start_uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
         let total = threads.len();
@@ -1206,7 +1199,7 @@ impl CoreEngine {
         have: usize,
         fetch_older_cloud: bool,
     ) {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         if s.login.is_none() {
             return;
         }
@@ -1385,7 +1378,7 @@ impl CoreEngine {
         self.sync_state.disarm_auto_phone_sync();
         self.sync_state.reset_mobile_imported_count();
         self.sync_state.phone_cancel.store(false, Ordering::Relaxed);
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
         let epoch = self.store.current_epoch();
         let sink = Arc::clone(&self.sink);

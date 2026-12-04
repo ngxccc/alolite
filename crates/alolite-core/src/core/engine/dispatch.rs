@@ -18,7 +18,7 @@ fn hash_hidden_pin(pin: &str) -> String {
 
 impl CoreEngine {
     async fn require_authenticated(&self) -> Result<(), CoreErrorDto> {
-        let has_creds = self.session.lock().await.has_live_credentials();
+        let has_creds = self.lock_session().has_live_credentials();
         if has_creds {
             Ok(())
         } else {
@@ -44,6 +44,7 @@ impl CoreEngine {
             CoreCommand::AddNewAccount => self.add_new_account().await,
             CoreCommand::DeleteSavedAccount { uin } => {
                 self.delete_saved_account(&uin)
+                    .await
                     .map_err(CoreErrorDto::internal)?;
             }
             CoreCommand::WipeLocalData => self.wipe_local_data().await,
@@ -257,7 +258,7 @@ impl CoreEngine {
                     return Err(CoreErrorDto::internal("Mã PIN phải gồm đúng 4 chữ số"));
                 }
                 let hash = hash_hidden_pin(trimmed);
-                let s = self.session.lock().await.clone();
+                let s = self.session_snapshot();
                 let ack = crate::messaging::threads::mutations::update_hidden_pin(&s, &hash)
                     .await
                     .map_err(|e| {
@@ -281,7 +282,7 @@ impl CoreEngine {
             }
             CoreCommand::ResetHiddenChatPin => {
                 self.require_authenticated().await?;
-                let s = self.session.lock().await.clone();
+                let s = self.session_snapshot();
                 let ack = crate::messaging::threads::mutations::reset_hidden_pin(&s)
                     .await
                     .map_err(|e| {
@@ -519,7 +520,7 @@ mod tests {
             .call_audio_mode(crate::core::CallAudioMode::Null)
             .persist_settings(false)
             .build();
-        let s_snap = engine.session_arc().lock().await.clone();
+        let s_snap = engine.session_snapshot();
 
         engine
             .dispatch_command(CoreCommand::SetCallVolume {

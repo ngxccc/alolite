@@ -8,7 +8,7 @@ use crate::protocol::social::friends::{
 
 impl CoreEngine {
     pub async fn check_friend_status(&self, user_id: String) {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         let status_res = check_friendship_status(&s, &user_id).await;
         let online_opt = get_user_online_status(&s, &user_id).await.ok();
         if let Ok(status) = status_res {
@@ -21,7 +21,7 @@ impl CoreEngine {
     }
 
     pub async fn accept_friend(&self, user_id: String, user_name: String) {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         match accept_friend_request(&s, &user_id).await {
             Ok(_) => {
                 self.emit(CoreEvent::FriendStatusChecked {
@@ -42,7 +42,7 @@ impl CoreEngine {
     }
 
     pub async fn reject_friend(&self, user_id: String, user_name: String) {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         if reject_friend_request(&s, &user_id).await.is_ok() {
             self.emit(CoreEvent::FriendStatusChecked {
                 user_id,
@@ -56,7 +56,7 @@ impl CoreEngine {
     }
 
     pub async fn undo_friend(&self, user_id: String, user_name: String) {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         if undo_friend_request(&s, &user_id).await.is_ok() {
             self.emit(CoreEvent::FriendStatusChecked {
                 user_id,
@@ -70,7 +70,7 @@ impl CoreEngine {
     }
 
     pub async fn add_friend(&self, user_id: String, user_name: String) {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         if accept_friend_request(&s, &user_id).await.is_ok() {
             self.emit(CoreEvent::FriendStatusChecked {
                 user_id,
@@ -102,7 +102,7 @@ impl CoreEngine {
     }
 
     pub async fn lookup_phone(&self, phone: String) {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         match find_user_by_phone(&s, &phone).await {
             Ok(profile) => self.emit(CoreEvent::PhoneLookupSuccess(profile)),
             Err(e) => {
@@ -113,7 +113,7 @@ impl CoreEngine {
     }
 
     pub async fn dismiss_recommendation(&self, user_id: String) {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         if dismiss_friend_recommendation(&s, &user_id).await.is_ok() {
             self.emit(CoreEvent::FriendStatusChecked {
                 user_id,
@@ -124,7 +124,7 @@ impl CoreEngine {
     }
 
     pub async fn get_friend_requests(&self) {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         match get_incoming_friend_requests(&s).await {
             Ok(requests) => self.emit(CoreEvent::FriendRequestsLoaded(requests)),
             Err(e) => {
@@ -338,7 +338,7 @@ impl CoreEngine {
         }
         let trimmed = alias.trim().to_string();
         let _alias_guard = self.alias_sync_lock.lock().await;
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
         let send2me_id = s
             .login

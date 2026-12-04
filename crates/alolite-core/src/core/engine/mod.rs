@@ -240,7 +240,10 @@ impl SettingsOwner {
 
 pub struct CoreEngine {
     pub(super) paths: AppPaths,
-    pub(super) session: Arc<Mutex<Session>>,
+    // Tier 4 sync lock: critical sections only read/write in-memory Session fields (never I/O),
+    // and StdMutex makes holding a guard across `.await` a compile-time `!Send` error while
+    // preserving `ZeroizeOnDrop` secret hygiene.
+    pub(super) session: Arc<StdMutex<Session>>,
     pub(super) startup_session_loaded: tokio::sync::OnceCell<()>,
     pub(super) poll_state: Arc<Mutex<PollState>>,
     pub(super) known_threads: Arc<StdMutex<Vec<(String, String, bool)>>>,
@@ -345,7 +348,14 @@ impl CoreEngineBuilder {
             .as_ref()
             .map(|l| l.uin.clone())
             .unwrap_or_default();
-        let session_arc = Arc::new(Mutex::new(self.session));
+        let settings_path = paths.settings_file();
+        let settings = if self.persist_settings {
+            AppSettings::load(&settings_path)
+        } else {
+            AppSettings::default()
+        };
+        settings.apply_privacy_blockers(&self.session.privacy);
+        let session_arc = Arc::new(StdMutex::new(self.session));
         let media_pipeline = Arc::new(crate::services::media_pipeline::MediaDownloadPipeline::new(
             paths.media_cas_dir(),
             crate::services::media_resources::ACTIVE_JOBS,
@@ -366,12 +376,6 @@ impl CoreEngineBuilder {
         );
         let autoreply_rules =
             AutoReplyRuleSet::from_rules(load_autoreply_rules(paths.autoreply_file()));
-        let settings_path = paths.settings_file();
-        let settings = if self.persist_settings {
-            AppSettings::load(&settings_path)
-        } else {
-            AppSettings::default()
-        };
         Arc::new(CoreEngine {
             paths,
             session: session_arc,
@@ -501,8 +505,18 @@ impl CoreEngine {
         .await
     }
 
-    pub fn session_arc(&self) -> &Arc<Mutex<Session>> {
+    pub fn session_arc(&self) -> &Arc<StdMutex<Session>> {
         &self.session
+    }
+
+    pub(super) fn lock_session(&self) -> std::sync::MutexGuard<'_, Session> {
+        self.session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(super) fn session_snapshot(&self) -> Session {
+        self.lock_session().clone()
     }
 
     pub fn emit(&self, event: CoreEvent) {
@@ -559,7 +573,7 @@ impl CoreEngine {
 
     pub async fn status(&self) -> CoreStatus {
         let (logged_in, uin, display_name) = {
-            let s = self.session.lock().await;
+            let s = self.lock_session();
             let logged = s.has_live_credentials() && !s.is_expired_marked();
             let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
             let dname = s

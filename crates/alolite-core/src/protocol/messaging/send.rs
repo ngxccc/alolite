@@ -618,7 +618,7 @@ pub async fn send_typing_indicator(
     is_group: bool,
 ) -> Result<ActionAck> {
     require_login(s)?;
-    if crate::session::privacy_blocker_state().0 {
+    if s.privacy.block_typing() {
         return Ok(ActionAck::ok());
     }
     let clean = strip_group_prefix(thread_id).trim_start_matches('u').trim();

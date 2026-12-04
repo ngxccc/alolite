@@ -194,15 +194,25 @@ fn parse_opengraph_html_bytes(url: &str, raw_bytes: &[u8]) -> Option<LinkMetadat
     })
 }
 
+fn shared_opengraph_client() -> Option<&'static reqwest::Client> {
+    static CLIENT: std::sync::OnceLock<Option<reqwest::Client>> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .cookie_store(false)
+                .timeout(std::time::Duration::from_millis(3800))
+                .redirect(reqwest::redirect::Policy::limited(5))
+                .build()
+                .ok()
+        })
+        .as_ref()
+}
+
 pub async fn scrape_opengraph_metadata(url: &str) -> Option<LinkMetadata> {
     if is_binary_document_or_media_url(url) {
         return None;
     }
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_millis(3800))
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .build()
-        .ok()?;
+    let client = shared_opengraph_client()?;
     let resp = client
         .get(url)
         .header(
@@ -473,5 +483,12 @@ mod tests {
         assert!(is_binary_document_or_media_url(
             "https://f10-zpc.zdn.vn/dl/file/bao_cao.docx?token=123"
         ));
+    }
+
+    #[test]
+    fn shared_opengraph_client_reuses_single_instance() {
+        let first = shared_opengraph_client().expect("shared client builds");
+        let second = shared_opengraph_client().expect("shared client reuses");
+        assert!(std::ptr::eq(first, second));
     }
 }

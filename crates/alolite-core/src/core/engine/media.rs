@@ -46,7 +46,7 @@ impl CoreEngine {
         } else if !url.starts_with("http://") && !url.starts_with("https://") {
             (None, false)
         } else {
-            let client = { self.session.lock().await.http.clone() };
+            let client = self.lock_session().http.clone();
             let body = self
                 .media_pipeline
                 .fetch_bytes(
@@ -129,7 +129,7 @@ impl CoreEngine {
     }
 
     pub async fn fetch_sticker_store(&self) {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         match fetch_sticker_store_packs(&s).await {
             Ok(packs) => self.emit(CoreEvent::StickerStoreLoaded(packs)),
             Err(e) => {
@@ -143,7 +143,7 @@ impl CoreEngine {
     }
 
     pub async fn fetch_owned_sticker_packs(&self) {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         match fetch_owned_sticker_packs(&s).await {
             Ok(packs) => self.emit(CoreEvent::OwnedStickerPacksLoaded(packs)),
             Err(e) => {
@@ -154,7 +154,7 @@ impl CoreEngine {
     }
 
     pub async fn fetch_sticker_pack(&self, cate_id: u64, name: String) {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         match fetch_sticker_pack_items(&s, cate_id, &name).await {
             Ok(items) => self.emit(CoreEvent::StickerPackItemsLoaded {
                 cate_id,
@@ -171,7 +171,7 @@ impl CoreEngine {
     }
 
     pub async fn search_stickers(&self, keyword: String) {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         match search_stickers_by_keyword(&s, &keyword).await {
             Ok(items) => {
                 self.emit(CoreEvent::StickerSearchResults { keyword, items });
@@ -187,7 +187,7 @@ impl CoreEngine {
     }
 
     pub async fn suggest_composer_stickers(&self, keyword: String) {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         let items = search_stickers_by_keyword(&s, &keyword)
             .await
             .unwrap_or_default();
@@ -206,7 +206,7 @@ impl CoreEngine {
             return;
         }
         let effective_limit = if limit == 0 { DEFAULT_GIF_LIMIT } else { limit };
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         let start_epoch = self.store.current_epoch();
         let res = fetch_trending_gifs(&s, offset, effective_limit).await;
         if self.store.current_epoch() != start_epoch {
@@ -256,7 +256,7 @@ impl CoreEngine {
             return;
         }
         let effective_limit = if limit == 0 { DEFAULT_GIF_LIMIT } else { limit };
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         let start_epoch = self.store.current_epoch();
         let res = search_gifs(&s, &keyword, offset, effective_limit).await;
         if self.store.current_epoch() != start_epoch {
@@ -303,7 +303,7 @@ impl CoreEngine {
             });
             return;
         }
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         let start_epoch = self.store.current_epoch();
         let res = fetch_gif_categories(&s, 0, 30).await;
         if self.store.current_epoch() != start_epoch {
@@ -349,7 +349,7 @@ impl CoreEngine {
             return;
         }
         let effective_limit = if limit == 0 { DEFAULT_GIF_LIMIT } else { limit };
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         let start_epoch = self.store.current_epoch();
         let res = fetch_gifs_by_category(&s, cate_id, offset, effective_limit).await;
         if self.store.current_epoch() != start_epoch {
@@ -413,7 +413,7 @@ impl CoreEngine {
     }
 
     pub async fn parse_link_preview(&self, url: &str) {
-        let s = self.session.lock().await.clone();
+        let s = self.session_snapshot();
         if let Ok(meta) = parse_link_metadata(&s, url).await {
             self.emit(CoreEvent::LinkPreviewReady(meta));
         }
@@ -426,7 +426,7 @@ impl CoreEngine {
             )));
             return;
         };
-        let client = { self.session.lock().await.http.clone() };
+        let client = self.lock_session().http.clone();
         let res =
             download_attachment_with_original_name(&client, &url, &file_name, &download_dir).await;
         self.emit(CoreEvent::FileDownloaded(res));

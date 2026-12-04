@@ -141,11 +141,7 @@ impl AppSettings {
         }
     }
 
-    pub fn apply_privacy_blockers(&self) {
-        crate::session::set_privacy_blocker(
-            self.block_typing,
-            self.block_delivered,
-            self.block_seen,
-        );
+    pub fn apply_privacy_blockers(&self, policy: &crate::protocol::session::PrivacyPolicy) {
+        policy.set(self.block_typing, self.block_delivered, self.block_seen);
     }
 }

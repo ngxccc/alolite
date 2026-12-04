@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::mpsc;
 
 use super::store_handle::StoreHandle;
 use super::CoreEngine;
@@ -77,23 +77,26 @@ pub trait CallSignalingTransport: Send + Sync {
 }
 
 pub struct SessionCallSignalingTransport {
-    session: Arc<Mutex<Session>>,
+    session: Arc<StdMutex<Session>>,
 }
 
 impl SessionCallSignalingTransport {
-    pub fn new(session: Arc<Mutex<Session>>) -> Self {
+    pub fn new(session: Arc<StdMutex<Session>>) -> Self {
         Self { session }
     }
 
-    async fn snapshot(&self) -> Session {
-        self.session.lock().await.clone()
+    fn snapshot(&self) -> Session {
+        self.session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 }
 
 impl CallSignalingTransport for SessionCallSignalingTransport {
     fn local_uid_u32(&self) -> BoxFuture<'_, u32> {
         Box::pin(async move {
-            let s = self.snapshot().await;
+            let s = self.snapshot();
             s.login
                 .as_ref()
                 .and_then(|l| l.uin.parse::<u64>().ok())
@@ -103,7 +106,7 @@ impl CallSignalingTransport for SessionCallSignalingTransport {
 
     fn request_call<'a>(&'a self, peer_id: &'a str) -> BoxFuture<'a, Result<CallSignalWireData>> {
         Box::pin(async move {
-            let s = self.snapshot().await;
+            let s = self.snapshot();
             request_call(&s, peer_id, 0, &ExtendData::default()).await
         })
     }
@@ -119,7 +122,7 @@ impl CallSignalingTransport for SessionCallSignalingTransport {
         ext: ExtendData,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            let s = self.snapshot().await;
+            let s = self.snapshot();
             if !s.has_live_credentials() {
                 return Ok(());
             }
@@ -167,7 +170,7 @@ impl CallSignalingTransport for SessionCallSignalingTransport {
         sess_id: &'a str,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            let s = self.snapshot().await;
+            let s = self.snapshot();
             if !s.has_live_credentials() {
                 return Ok(());
             }
@@ -184,7 +187,7 @@ impl CallSignalingTransport for SessionCallSignalingTransport {
         duration_secs: u64,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            let s = self.snapshot().await;
+            let s = self.snapshot();
             if !s.has_live_credentials() {
                 return Ok(());
             }
@@ -201,7 +204,7 @@ impl CallSignalingTransport for SessionCallSignalingTransport {
         sess_id: &'a str,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            let s = self.snapshot().await;
+            let s = self.snapshot();
             if !s.has_live_credentials() {
                 return Ok(());
             }
@@ -1729,7 +1732,11 @@ mod tests {
             .call_audio_mode(CallAudioMode::Null)
             .persist_settings(false)
             .build();
-        let s_snap = engine.session_arc().lock().await.clone();
+        let s_snap = engine
+            .session_arc()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
 
         engine
             .handle_voip_signal(&s_snap, test_signal(401, 1001, "peer-1"))
@@ -1755,7 +1762,11 @@ mod tests {
             .call_audio_mode(CallAudioMode::Null)
             .persist_settings(false)
             .build();
-        let s_snap = engine.session_arc().lock().await.clone();
+        let s_snap = engine
+            .session_arc()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
 
         engine
             .handle_voip_signal(&s_snap, test_signal(401, 2001, "peer-1"))
@@ -1805,7 +1816,11 @@ mod tests {
             .echo_probe_timeout(Duration::from_millis(50))
             .persist_settings(false)
             .build();
-        let s_snap = engine.session_arc().lock().await.clone();
+        let s_snap = engine
+            .session_arc()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
 
         engine
             .handle_voip_signal(&s_snap, test_signal(401, 3001, "peer-1"))
@@ -1845,7 +1860,11 @@ mod tests {
             .echo_probe_timeout(Duration::from_millis(20))
             .persist_settings(false)
             .build();
-        let s_snap = engine.session_arc().lock().await.clone();
+        let s_snap = engine
+            .session_arc()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
 
         engine
             .handle_voip_signal(&s_snap, test_signal(401, 4001, "peer-1"))
@@ -1882,13 +1901,20 @@ mod tests {
             .call_audio_mode(CallAudioMode::Null)
             .persist_settings(false)
             .build();
-        let s_snap = engine.session_arc().lock().await.clone();
+        let s_snap = engine
+            .session_arc()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
 
         engine
             .handle_voip_signal(&s_snap, test_signal(401, 5001, "peer-1"))
             .await;
 
-        let _session_guard = engine.session_arc().lock().await;
+        let _session_guard = engine
+            .session_arc()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         assert_eq!(engine.call_snapshot().phase, CallPhase::IncomingRinging);
         drop(_session_guard);
 
@@ -1922,7 +1948,11 @@ mod tests {
             .echo_probe_timeout(Duration::from_millis(20))
             .persist_settings(false)
             .build();
-        let s_snap = engine.session_arc().lock().await.clone();
+        let s_snap = engine
+            .session_arc()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
 
         let sig = CallSignalWireData::from_value(&json!({
             "cmd": 401,
@@ -2020,7 +2050,11 @@ mod tests {
             .echo_probe_timeout(Duration::from_millis(20))
             .persist_settings(false)
             .build();
-        let s_snap = engine.session_arc().lock().await.clone();
+        let s_snap = engine
+            .session_arc()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
 
         engine
             .handle_voip_signal(&s_snap, test_signal(401, 6001, "peer-hist-1"))
@@ -2244,7 +2278,11 @@ mod tests {
             .echo_probe_timeout(Duration::from_millis(500))
             .persist_settings(false)
             .build();
-        let s_snap = engine.session_arc().lock().await.clone();
+        let s_snap = engine
+            .session_arc()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
 
         let start_effects = {
             let mut g = engine.call_manager.state.lock().unwrap();
@@ -2367,7 +2405,11 @@ mod tests {
             .echo_probe_timeout(Duration::from_millis(200))
             .persist_settings(false)
             .build();
-        let s_snap = engine.session_arc().lock().await.clone();
+        let s_snap = engine
+            .session_arc()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
 
         let start_effects = {
             let mut g = engine.call_manager.state.lock().unwrap();
@@ -2450,7 +2492,11 @@ mod tests {
             .echo_probe_timeout(Duration::from_millis(50))
             .persist_settings(false)
             .build();
-        let s_snap = engine.session_arc().lock().await.clone();
+        let s_snap = engine
+            .session_arc()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
 
         let sig = CallSignalWireData::from_value(&json!({
             "cmd": 401,
@@ -2587,7 +2633,11 @@ mod tests {
             .echo_probe_timeout(Duration::from_millis(500))
             .persist_settings(false)
             .build();
-        let _s_snap = engine.session_arc().lock().await.clone();
+        let _s_snap = engine
+            .session_arc()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
 
         let start_effects = {
             let mut g = engine.call_manager.state.lock().unwrap();
@@ -2650,7 +2700,11 @@ mod tests {
             .echo_probe_timeout(Duration::from_millis(500))
             .persist_settings(false)
             .build();
-        let s_snap = engine.session_arc().lock().await.clone();
+        let s_snap = engine
+            .session_arc()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
 
         engine
             .handle_voip_signal(&s_snap, test_signal(401, 8001, "peer-multi-1"))
@@ -2728,7 +2782,11 @@ mod tests {
             75
         );
 
-        let s_snap = engine.session_arc().lock().await.clone();
+        let s_snap = engine
+            .session_arc()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         engine
             .handle_voip_signal(&s_snap, test_signal(401, 8100, "peer-mute-1"))
             .await;

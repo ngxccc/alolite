@@ -165,7 +165,11 @@ async fn handle_ws_event_routes_through_pipeline_for_inv6_unreads_and_known_thre
     engine.store.mark_thread_seen("peer_1", "1000").await;
     engine.set_known_threads(vec![("peer_1".into(), "Alice".into(), false)]);
 
-    let s_snap = engine.session_arc().lock().await.clone();
+    let s_snap = engine
+        .session_arc()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
     let ev = WsEvent {
         cmd: ws::PUSH_MSG_1_1,
         sub_cmd: 0,
@@ -365,7 +369,14 @@ async fn load_startup_session_and_bootstrap_snapshot_hydrate_session_and_threads
     assert_eq!(snap.threads[0].id, "peer_start");
     assert_eq!(snap.threads[0].messages.len(), 1);
     assert_eq!(snap.threads[0].messages[0].text, "Loaded inside CoreEngine");
-    assert_eq!(engine.session_arc().lock().await.imei, "a".repeat(69));
+    assert_eq!(
+        engine
+            .session_arc()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .imei,
+        "a".repeat(69)
+    );
 }
 
 #[tokio::test]
@@ -414,8 +425,18 @@ async fn persist_call_audio_settings_serializes_without_blocking_or_session_lock
         .sink(Arc::new(DesktopTestSink))
         .build();
 
-    // Hold CoreEngine::session mutex across call audio updates to prove INV-9 isolation.
-    let _session_guard = engine.session_arc().lock().await;
+    // Hold CoreEngine::session mutex on a separate OS thread across call audio updates to prove INV-9 isolation.
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let session_arc = Arc::clone(engine.session_arc());
+    let holder = std::thread::spawn(move || {
+        let _session_guard = session_arc
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        locked_tx.send(()).unwrap();
+        release_rx.recv().unwrap();
+    });
+    locked_rx.recv().unwrap();
 
     tokio::time::timeout(
         Duration::from_millis(50),
@@ -429,6 +450,8 @@ async fn persist_call_audio_settings_serializes_without_blocking_or_session_lock
     engine.set_call_audio_config(true, false, 88, 112);
 
     engine.flush_settings().await;
+    release_tx.send(()).unwrap();
+    holder.join().unwrap();
     let persisted = AppSettings::load(paths.settings_file());
     assert_eq!(persisted.selected_mic_device, "mic-studio");
     assert_eq!(persisted.selected_speaker_device, "spk-desk");
@@ -510,7 +533,12 @@ async fn builder_respects_explicit_app_paths_and_call_audio_mode() {
         .build();
     assert_eq!(null_engine.paths().data_dir(), explicit_paths.data_dir());
     assert_eq!(
-        null_engine.session_arc().lock().await.paths().data_dir(),
+        null_engine
+            .session_arc()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .paths()
+            .data_dir(),
         explicit_paths.data_dir()
     );
     assert_eq!(null_engine.call_audio_mode(), CallAudioMode::Null);
@@ -523,7 +551,12 @@ async fn builder_respects_explicit_app_paths_and_call_audio_mode() {
         .build();
     assert_eq!(system_engine.paths().data_dir(), explicit_paths.data_dir());
     assert_eq!(
-        system_engine.session_arc().lock().await.paths().data_dir(),
+        system_engine
+            .session_arc()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .paths()
+            .data_dir(),
         explicit_paths.data_dir()
     );
     assert_eq!(system_engine.call_audio_mode(), CallAudioMode::System);
@@ -901,7 +934,10 @@ async fn switch_account_isolates_threads_db_cookies_and_drops_stale_ws_events() 
 
     // 2. Session cookies and secret_key from Account A are gone.
     {
-        let s_now = engine.session_arc().lock().await;
+        let s_now = engine
+            .session_arc()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         assert_eq!(s_now.secret_key, None);
         let cookies = s_now
             .jar
@@ -1045,4 +1081,30 @@ async fn gif_commands_respect_settings_and_auth_without_network() {
     assert_eq!(val["type"], "GifSent");
     assert_eq!(val["payload"]["thread_id"], "12345");
     assert_eq!(val["payload"]["gif"]["id"], "gif_1");
+}
+
+#[test]
+fn core_engine_instances_have_isolated_privacy_policies() {
+    let dir_a = tempfile::tempdir().unwrap();
+    let dir_b = tempfile::tempdir().unwrap();
+    let engine_a =
+        CoreEngine::builder(Session::new(AppPaths::new(dir_a.path()), false, false).unwrap())
+            .persist_settings(false)
+            .build();
+    let engine_b =
+        CoreEngine::builder(Session::new(AppPaths::new(dir_b.path()), false, false).unwrap())
+            .persist_settings(false)
+            .build();
+
+    let settings_a = AppSettings {
+        block_typing: true,
+        block_seen: true,
+        ..Default::default()
+    };
+    engine_a.save_settings(settings_a);
+
+    let policy_a = engine_a.session_snapshot().privacy.state();
+    let policy_b = engine_b.session_snapshot().privacy.state();
+    assert_eq!(policy_a, (true, false, true));
+    assert_eq!(policy_b, (false, false, false));
 }

@@ -232,7 +232,7 @@ pub async fn send_seen_v2(
     last_msg_id: &str,
 ) -> anyhow::Result<crate::protocol::wire::ActionAck> {
     crate::protocol::wire::require_login(s)?;
-    if crate::session::privacy_blocker_state().2 {
+    if s.privacy.block_seen() {
         return Ok(crate::protocol::wire::ActionAck::ok());
     }
     let clean = crate::protocol::wire::strip_group_prefix(thread_id)
