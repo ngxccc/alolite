@@ -726,13 +726,41 @@ impl CoreEngine {
         }
     }
 
-    pub(super) async fn apply_hidden_chat_snapshot(&self, snapshot: HiddenChatSnapshot) {
+    pub(super) async fn write_hidden_pin_file(&self, pin_hash: String) -> std::io::Result<()> {
         let pin_path = self.paths.data_dir().join("hidden_pin.sha256");
+        tokio::task::spawn_blocking(move || std::fs::write(&pin_path, &pin_hash))
+            .await
+            .unwrap_or_else(|e| Err(std::io::Error::other(e)))
+    }
+
+    pub(super) async fn remove_hidden_pin_file(&self) {
+        let pin_path = self.paths.data_dir().join("hidden_pin.sha256");
+        match tokio::task::spawn_blocking(move || std::fs::remove_file(&pin_path)).await {
+            Ok(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
+                crate::logger::log_error("core::remove_hidden_pin_file", &e.to_string());
+            }
+            Err(e) => {
+                crate::logger::log_error("core::remove_hidden_pin_file", &e.to_string());
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) async fn read_hidden_pin_file(&self) -> String {
+        let pin_path = self.paths.data_dir().join("hidden_pin.sha256");
+        tokio::task::spawn_blocking(move || std::fs::read_to_string(&pin_path).unwrap_or_default())
+            .await
+            .unwrap_or_default()
+    }
+
+    pub(super) async fn apply_hidden_chat_snapshot(&self, snapshot: HiddenChatSnapshot) {
         let has_pin = if let Some(pin_hash) = snapshot.pin_hash {
-            let _ = std::fs::write(&pin_path, &pin_hash);
+            if let Err(e) = self.write_hidden_pin_file(pin_hash).await {
+                crate::logger::log_error("core::write_hidden_pin_file", &e.to_string());
+            }
             true
         } else {
-            let _ = std::fs::remove_file(&pin_path);
+            self.remove_hidden_pin_file().await;
             false
         };
 
@@ -774,7 +802,6 @@ impl CoreEngine {
         if events.is_empty() {
             return;
         }
-        let pin_path = self.paths.data_dir().join("hidden_pin.sha256");
         let mut pin_configured: Option<bool> = None;
         let mut hidden_set = self.settings().hidden_threads;
 
@@ -806,11 +833,13 @@ impl CoreEngine {
                     }
                 }
                 HiddenChatControlEvent::ChangePin { pin_hash } => {
-                    let _ = std::fs::write(&pin_path, &pin_hash);
+                    if let Err(e) = self.write_hidden_pin_file(pin_hash).await {
+                        crate::logger::log_error("core::write_hidden_pin_file", &e.to_string());
+                    }
                     pin_configured = Some(true);
                 }
                 HiddenChatControlEvent::Reset => {
-                    let _ = std::fs::remove_file(&pin_path);
+                    self.remove_hidden_pin_file().await;
                     for prev_id in hidden_set.drain() {
                         let is_group = prev_id.starts_with('g') || prev_id.starts_with("group_");
                         self.store

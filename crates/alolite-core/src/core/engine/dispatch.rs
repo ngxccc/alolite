@@ -242,8 +242,8 @@ impl CoreEngine {
                         .unwrap_or_else(|| format!("Cập nhật mã PIN thất bại (mã {code})"));
                     return Err(CoreErrorDto::internal(msg));
                 }
-                let pin_path = self.paths.data_dir().join("hidden_pin.sha256");
-                std::fs::write(&pin_path, &hash)
+                self.write_hidden_pin_file(hash)
+                    .await
                     .map_err(|e| CoreErrorDto::internal(format!("Không thể lưu mã PIN: {e}")))?;
                 let updated = self.update_settings_with(|settings| {
                     settings.hidden_chat_pin_configured = true;
@@ -266,8 +266,7 @@ impl CoreEngine {
                         .unwrap_or_else(|| format!("Đặt lại mã PIN thất bại (mã {code})"));
                     return Err(CoreErrorDto::internal(msg));
                 }
-                let pin_path = self.paths.data_dir().join("hidden_pin.sha256");
-                let _ = std::fs::remove_file(&pin_path);
+                self.remove_hidden_pin_file().await;
                 let prev_hidden = self.settings().hidden_threads;
                 for prev_id in &prev_hidden {
                     let is_group = prev_id.starts_with('g') || prev_id.starts_with("group_");
@@ -280,8 +279,7 @@ impl CoreEngine {
                 self.emit(crate::core::events::CoreEvent::SettingsUpdated(updated));
             }
             CoreCommand::VerifyHiddenChatPin { pin } => {
-                let pin_path = self.paths.data_dir().join("hidden_pin.sha256");
-                let stored = std::fs::read_to_string(&pin_path).unwrap_or_default();
+                let stored = self.read_hidden_pin_file().await;
                 if stored.is_empty() || stored.trim() != hash_hidden_pin(pin.trim()) {
                     return Err(CoreErrorDto::internal("Mã PIN không đúng"));
                 }
