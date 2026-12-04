@@ -137,7 +137,7 @@ fn raw_query_param(url: &Url, keys: &[&str]) -> Option<String> {
         }
         let (raw_k, raw_v) = pair.split_once('=').unwrap_or((pair, ""));
         let key = percent_decode_preserve_plus(raw_k);
-        if keys.iter().any(|target| key.eq_ignore_ascii_case(&target)) {
+        if keys.iter().any(|target| key.eq_ignore_ascii_case(target)) {
             let val = percent_decode_preserve_plus(raw_v);
             let trimmed = val.trim();
             if !trimmed.is_empty() {

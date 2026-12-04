@@ -147,16 +147,13 @@ async fn main() -> anyhow::Result<()> {
 
             if !has_custom_profile {
                 if let Some(raw_url) = initial_deep_link.as_deref() {
-                    drop(deep_link::dispatch_deep_link_url(app.handle(), raw_url));
+                    let _ = deep_link::dispatch_deep_link_url(app.handle(), raw_url);
                 }
 
                 let app_handle = app.handle().clone();
                 app.deep_link().on_open_url(move |event| {
                     if let Some(first) = event.urls().first() {
-                        drop(deep_link::dispatch_deep_link_url(
-                            &app_handle,
-                            first.as_str(),
-                        ));
+                        let _ = deep_link::dispatch_deep_link_url(&app_handle, first.as_str());
                     }
                 });
             }
