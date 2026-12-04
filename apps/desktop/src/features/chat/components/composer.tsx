@@ -12,6 +12,7 @@ import {
   loadGroupHistory,
   parseLinkPreview,
   pickAndSendAttachment,
+  pickAndSendGifFile,
   sendAttachmentBytes,
   sendMessage,
   sendQuote,
@@ -453,6 +454,10 @@ export function Composer({ thread }: ComposerProps) {
           onPickEmoji={handlePickEmoji}
           onPickGif={(gif) => {
             void sendGif(thread.id, gif, thread.is_group);
+          }}
+          onPickGifFile={() => {
+            setStickerOpen(false);
+            void pickAndSendGifFile(thread.id, thread.is_group);
           }}
         />
 

@@ -399,24 +399,28 @@ export const ipc = {
 
   async pickFile(options?: {
     imagesOnly?: boolean;
+    gifOnly?: boolean;
     directory?: boolean;
     title?: string;
   }): Promise<string | null> {
     if (!isTauriRuntime()) {
       throw new Error("Ứng dụng cần chạy bên trong cửa sổ Tauri AloLite.");
     }
-    const res = await openDialog({
-      multiple: false,
-      directory: Boolean(options?.directory),
-      title: options?.title,
-      filters: options?.imagesOnly
+    const filters = options?.gifOnly
+      ? [{ name: "Ảnh GIF", extensions: ["gif"] }]
+      : options?.imagesOnly
         ? [
             {
               name: "Hình ảnh",
               extensions: ["png", "jpg", "jpeg", "gif", "webp"],
             },
           ]
-        : undefined,
+        : undefined;
+    const res = await openDialog({
+      multiple: false,
+      directory: Boolean(options?.directory),
+      title: options?.title,
+      filters,
     });
     return typeof res === "string" ? res : null;
   },

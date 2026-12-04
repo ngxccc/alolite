@@ -38,18 +38,19 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
         />
         <div className="flex flex-col gap-1.5 border-t border-border px-4 py-3">
           <div className="text-sm font-medium text-foreground">
-            Khóa API tìm kiếm GIF mở rộng (tùy chọn)
+            Khóa API Google Tenor v2 mở rộng (tùy chọn)
           </div>
           <p className="text-xs text-muted-foreground">
-            Để trống sẽ dùng kho GIF mặc định. Nhập khóa API mở rộng để tìm thêm nhiều GIF ngoài kho
-            mặc định, hoặc dán trực tiếp liên kết HTTPS của ảnh GIF vào ô tìm kiếm.
+            Để trống sẽ dùng kho GIF mặc định của Zalo (Giphy). Nhập khóa Google Tenor API v2
+            (tenor.googleapis.com) để tìm thêm nhiều GIF ngoài kho mặc định, hoặc dán trực tiếp liên
+            kết HTTPS của ảnh GIF vào ô tìm kiếm.
           </p>
           <Input
             type="password"
             value={settings.gif_external_api_key}
             onChange={(e) => updateSettings({ gif_external_api_key: e.target.value })}
-            placeholder="Nhập khóa API mở rộng (không bắt buộc)…"
-            aria-label="Khóa API tìm kiếm GIF mở rộng"
+            placeholder="Nhập khóa Google Tenor API v2 (không bắt buộc)…"
+            aria-label="Khóa API Google Tenor v2 tìm kiếm GIF"
           />
         </div>
       </SettingCard>

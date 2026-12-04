@@ -56,6 +56,17 @@ export async function pickAndSendAttachment(
   return true;
 }
 
+export async function pickAndSendGifFile(toId: string, isGroup: boolean): Promise<boolean> {
+  const client = getIpcClient();
+  const picked = await client.pickFile({
+    gifOnly: true,
+    title: "Chọn ảnh GIF để gửi",
+  });
+  if (!picked) return false;
+  await client.sendAttachmentFile(toId, isGroup, picked, "");
+  return true;
+}
+
 export function sendTyping(threadId: string, isGroup: boolean): Promise<void> {
   return getIpcClient().sendTyping(threadId, isGroup);
 }

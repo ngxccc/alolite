@@ -22,6 +22,7 @@ import {
   Smile,
   Trash2,
   Trophy,
+  Upload,
   Users,
   Utensils,
   X,
@@ -166,6 +167,7 @@ interface StickerPickerPopoverProps {
   onPickSticker: (item: StickerItem) => void;
   onPickEmoji: (emoji: string) => void;
   onPickGif: (gif: GifItem) => void;
+  onPickGifFile?: () => void;
 }
 
 export function StickerPickerPopover({
@@ -174,6 +176,7 @@ export function StickerPickerPopover({
   onPickSticker,
   onPickEmoji,
   onPickGif,
+  onPickGifFile,
 }: StickerPickerPopoverProps) {
   const [mode, setMode] = useState<PickerMode>("sticker");
   const [subView, setSubView] = useState<SubView>(null);
@@ -687,6 +690,7 @@ export function StickerPickerPopover({
             searchHasMore={gifSearchHasMore}
             searchError={gifSearchError}
             onPickGif={handleSelectGif}
+            onPickGifFile={onPickGifFile}
           />
         )}
       </PopoverContent>
@@ -1065,17 +1069,72 @@ function parseDirectGifUrl(raw: string): GifItem | null {
   if (!/^https:\/\//i.test(trimmed)) return null;
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol !== "https:") return null;
+    if (parsed.protocol !== "https:" || !parsed.hostname) return null;
+    // Reconstruct canonical HTTPS URL without credentials/hash to prevent DOM XSS taint propagation.
+    const safeUrl = `https://${parsed.host}${parsed.pathname}${parsed.search}`;
+    if (!safeUrl.startsWith("https://") || /[<>"'\s]/.test(safeUrl)) return null;
     return {
-      id: `url_${trimmed}`,
-      url: trimmed,
-      thumb_url: trimmed,
+      id: `url_${safeUrl}`,
+      url: safeUrl,
+      thumb_url: safeUrl,
       width: 0,
       height: 0,
     };
   } catch {
     return null;
   }
+}
+
+function GifThumb({
+  gif,
+  index,
+  labelPrefix,
+  onPickGif,
+}: {
+  gif: GifItem;
+  index: number;
+  labelPrefix: string;
+  onPickGif: (gif: GifItem) => void;
+}) {
+  const initialSrc = gif.thumb_url || gif.url;
+  const [src, setSrc] = useState(initialSrc);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setSrc(gif.thumb_url || gif.url);
+    setFailed(false);
+  }, [gif.thumb_url, gif.url]);
+
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      onClick={() => onPickGif(gif)}
+      aria-label={`${labelPrefix} ${index + 1}`}
+      className="relative h-28 w-full overflow-hidden rounded-lg bg-muted/50 p-0 hover:bg-muted/70"
+    >
+      {failed || !src ? (
+        <div className="flex h-full w-full items-center justify-center text-muted-foreground">
+          <Film className="size-5" aria-hidden="true" />
+        </div>
+      ) : (
+        <img
+          src={src}
+          alt="GIF"
+          loading="lazy"
+          decoding="async"
+          onError={() => {
+            if (src !== gif.url && gif.url) {
+              setSrc(gif.url);
+            } else {
+              setFailed(true);
+            }
+          }}
+          className="h-28 w-full object-cover"
+        />
+      )}
+    </Button>
+  );
 }
 
 function GifGrid({
@@ -1090,22 +1149,13 @@ function GifGrid({
   return (
     <div className="grid grid-cols-2 gap-1.5">
       {items.map((gif, index) => (
-        <Button
+        <GifThumb
           key={`${gif.id}-${index}`}
-          type="button"
-          variant="ghost"
-          onClick={() => onPickGif(gif)}
-          aria-label={`${labelPrefix} ${index + 1}`}
-          className="group relative h-28 w-full overflow-hidden rounded-lg bg-muted/50 p-0 hover:bg-muted/70"
-        >
-          <img
-            src={gif.thumb_url || gif.url}
-            alt="GIF"
-            loading="lazy"
-            decoding="async"
-            className="h-28 w-full object-cover transition-transform duration-150 group-hover:scale-105"
-          />
-        </Button>
+          gif={gif}
+          index={index}
+          labelPrefix={labelPrefix}
+          onPickGif={onPickGif}
+        />
       ))}
     </div>
   );
@@ -1136,6 +1186,7 @@ function GifModeView({
   searchHasMore,
   searchError,
   onPickGif,
+  onPickGifFile,
 }: {
   enabled: boolean;
   query: string;
@@ -1161,9 +1212,14 @@ function GifModeView({
   searchHasMore: boolean;
   searchError: string | null;
   onPickGif: (gif: GifItem) => void;
+  onPickGifFile?: () => void;
 }) {
   const trimmedQuery = query.trim();
   const directUrlGif = parseDirectGifUrl(trimmedQuery);
+  const [directPreviewError, setDirectPreviewError] = useState(false);
+  useEffect(() => {
+    setDirectPreviewError(false);
+  }, [directUrlGif?.url]);
   const isSearching = trimmedQuery.length > 0 && !directUrlGif;
   const searchMatchesQuery = searchQuery === trimmedQuery;
 
@@ -1220,8 +1276,8 @@ function GifModeView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="shrink-0 px-2.5 pt-2.5 pb-1.5">
-        <div className="relative flex items-center">
+      <div className="flex shrink-0 items-center gap-1.5 px-2.5 pt-2.5 pb-1.5">
+        <div className="relative flex min-w-0 flex-1 items-center">
           <Search
             className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground"
             aria-hidden="true"
@@ -1256,10 +1312,36 @@ function GifModeView({
             </Button>
           ) : null}
         </div>
+        {onPickGifFile ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon-sm"
+                  aria-label="Chọn file GIF từ máy"
+                  onClick={onPickGifFile}
+                  className="h-8 w-8 shrink-0 rounded-full"
+                >
+                  <Upload className="size-3.5" aria-hidden="true" />
+                </Button>
+              }
+            />
+            <TooltipContent>Chọn file .gif từ máy</TooltipContent>
+          </Tooltip>
+        ) : null}
       </div>
 
       {!isSearching && !directUrlGif ? (
-        <div className="flex shrink-0 items-center gap-1 overflow-x-auto px-2.5 pb-1.5">
+        <div
+          className="flex shrink-0 items-center gap-1 overflow-x-auto px-2.5 pb-1.5"
+          onWheel={(e) => {
+            if (e.deltaY !== 0 && Math.abs(e.deltaX) < Math.abs(e.deltaY)) {
+              e.currentTarget.scrollLeft += e.deltaY;
+            }
+          }}
+        >
           {recentGifs.length > 0 ? (
             <Button
               type="button"
@@ -1307,13 +1389,21 @@ function GifModeView({
                 variant="ghost"
                 onClick={() => onPickGif(directUrlGif)}
                 aria-label="Gửi GIF từ liên kết"
-                className="group relative h-36 w-full overflow-hidden rounded-lg bg-muted/50 p-0 hover:bg-muted/70"
+                className="relative h-36 w-full overflow-hidden rounded-lg bg-muted/50 p-0 hover:bg-muted/70"
               >
-                <img
-                  src={directUrlGif.url}
-                  alt="Xem trước GIF từ liên kết"
-                  className="h-36 w-full object-contain transition-transform duration-150 group-hover:scale-105"
-                />
+                {directPreviewError ? (
+                  <div className="flex h-36 w-full flex-col items-center justify-center gap-1.5 px-3 text-center text-xs text-muted-foreground">
+                    <Film className="size-5" aria-hidden="true" />
+                    <span>Không thể tải ảnh xem trước từ liên kết này</span>
+                  </div>
+                ) : (
+                  <img
+                    src={directUrlGif.url}
+                    alt="Xem trước GIF từ liên kết"
+                    onError={() => setDirectPreviewError(true)}
+                    className="h-36 w-full object-contain"
+                  />
+                )}
               </Button>
               <Button
                 type="button"
