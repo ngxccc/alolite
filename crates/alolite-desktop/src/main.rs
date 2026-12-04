@@ -17,7 +17,12 @@ use deep_link::PendingDeepLinkState;
 use events::TauriEventSink;
 use tauri::{Manager, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
+use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 use tray::TrayController;
+
+const WINDOW_STATE_FLAGS: StateFlags = StateFlags::SIZE
+    .union(StateFlags::POSITION)
+    .union(StateFlags::MAXIMIZED);
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> anyhow::Result<()> {
@@ -71,6 +76,11 @@ async fn main() -> anyhow::Result<()> {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(
+            tauri_plugin_window_state::Builder::new()
+                .with_state_flags(WINDOW_STATE_FLAGS)
+                .build(),
+        )
         .manage(PendingDeepLinkState::default())
         .setup(move |app| {
             let tray = match TrayController::new(app.handle(), profile_name, !start_hidden) {
@@ -164,6 +174,7 @@ async fn main() -> anyhow::Result<()> {
                         if let Some(tray) = &state.tray {
                             if tray.is_tray_available() {
                                 api.prevent_close();
+                                drop(window.app_handle().save_window_state(WINDOW_STATE_FLAGS));
                                 tray.hide_main_window();
                                 return;
                             }
