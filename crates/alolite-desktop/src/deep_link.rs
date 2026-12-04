@@ -66,12 +66,31 @@ pub fn focus_main_window(app: &AppHandle) {
         }
     }
     if let Some(win) = app.get_webview_window("main") {
-        drop(win.unminimize());
-        drop(win.show());
-        drop(win.set_focus());
+        if let Err(err) = win.unminimize() {
+            logger::log_tag(
+                "deep-link",
+                logger::LogLevel::Warn,
+                &format!("unminimize main window: {err}"),
+            );
+        }
+        if let Err(err) = win.show() {
+            logger::log_tag(
+                "deep-link",
+                logger::LogLevel::Warn,
+                &format!("show main window: {err}"),
+            );
+        }
+        if let Err(err) = win.set_focus() {
+            logger::log_tag(
+                "deep-link",
+                logger::LogLevel::Warn,
+                &format!("focus main window: {err}"),
+            );
+        }
     }
 }
 
+#[must_use = "returns false when the URL is not a recognized zalo:// deep link"]
 pub fn dispatch_deep_link_url(app: &AppHandle, raw_url: &str) -> bool {
     let Some(action) = parse_zalo_deep_link(raw_url) else {
         return false;

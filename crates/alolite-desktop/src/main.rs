@@ -141,19 +141,43 @@ async fn main() -> anyhow::Result<()> {
             } else if let Some(ctrl) = &tray {
                 ctrl.show_main_window();
             } else if let Some(win) = app.get_webview_window("main") {
-                drop(win.show());
-                drop(win.set_focus());
+                if let Err(err) = win.show() {
+                    logger::log_tag(
+                        "desktop",
+                        logger::LogLevel::Warn,
+                        &format!("show main window: {err}"),
+                    );
+                }
+                if let Err(err) = win.set_focus() {
+                    logger::log_tag(
+                        "desktop",
+                        logger::LogLevel::Warn,
+                        &format!("focus main window: {err}"),
+                    );
+                }
             }
 
             if !has_custom_profile {
                 if let Some(raw_url) = initial_deep_link.as_deref() {
-                    let _ = deep_link::dispatch_deep_link_url(app.handle(), raw_url);
+                    if !deep_link::dispatch_deep_link_url(app.handle(), raw_url) {
+                        logger::log_tag(
+                            "deep-link",
+                            logger::LogLevel::Warn,
+                            "ignored unrecognized initial deep-link URL",
+                        );
+                    }
                 }
 
                 let app_handle = app.handle().clone();
                 app.deep_link().on_open_url(move |event| {
                     if let Some(first) = event.urls().first() {
-                        let _ = deep_link::dispatch_deep_link_url(&app_handle, first.as_str());
+                        if !deep_link::dispatch_deep_link_url(&app_handle, first.as_str()) {
+                            logger::log_tag(
+                                "deep-link",
+                                logger::LogLevel::Warn,
+                                "ignored unrecognized runtime deep-link URL",
+                            );
+                        }
                     }
                 });
             }
@@ -171,7 +195,15 @@ async fn main() -> anyhow::Result<()> {
                         if let Some(tray) = &state.tray {
                             if tray.is_tray_available() {
                                 api.prevent_close();
-                                drop(window.app_handle().save_window_state(WINDOW_STATE_FLAGS));
+                                if let Err(err) =
+                                    window.app_handle().save_window_state(WINDOW_STATE_FLAGS)
+                                {
+                                    logger::log_tag(
+                                        "desktop",
+                                        logger::LogLevel::Warn,
+                                        &format!("save window state on close-to-tray: {err}"),
+                                    );
+                                }
                                 tray.hide_main_window();
                                 return;
                             }
