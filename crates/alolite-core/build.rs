@@ -143,7 +143,10 @@ fn compile_openh264() {
         .std("c++17")
         .file("src/services/call_media/c_openh264.cpp");
 
-    if let Ok(lib) = pkg_config::Config::new().cargo_metadata(false).probe("openh264") {
+    if let Ok(lib) = pkg_config::Config::new()
+        .cargo_metadata(false)
+        .probe("openh264")
+    {
         for inc in &lib.include_paths {
             build.include(inc);
         }
