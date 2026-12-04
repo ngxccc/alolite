@@ -3,9 +3,9 @@
 //! Supports XDG Desktop Portal (`ashpd::desktop::screencast::Screencast`) on
 //! Wayland/X11, `ffmpeg` `x11grab`/`gdigrab` fallbacks, and `NullScreenCapture` for CI tests.
 
-use anyhow::Result;
 #[cfg(feature = "call")]
 use anyhow::bail;
+use anyhow::Result;
 
 use super::video::I420Frame;
 
@@ -298,10 +298,7 @@ pub fn default_screen_capture_backend() -> Box<dyn ScreenCaptureBackend> {
     {
         Box::new(FfmpegScreenCapture::new(1280, 720, 15))
     }
-    #[cfg(not(all(
-        feature = "call",
-        any(target_os = "linux", target_os = "windows")
-    )))]
+    #[cfg(not(all(feature = "call", any(target_os = "linux", target_os = "windows"))))]
     {
         Box::new(NullScreenCapture::default())
     }
