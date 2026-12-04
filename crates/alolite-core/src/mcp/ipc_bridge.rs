@@ -680,11 +680,9 @@ impl LocalIpcClient {
                 }
                 stdout.write_all(out_line.as_bytes()).await?;
                 stdout.flush().await?;
-                drop(
-                    pending_responses.fetch_update(Ordering::AcqRel, Ordering::Acquire, |c| {
-                        Some(c.saturating_sub(1))
-                    }),
-                );
+                if pending_responses.load(Ordering::Acquire) > 0 {
+                    pending_responses.fetch_sub(1, Ordering::AcqRel);
+                }
                 drain_notify.notify_waiters();
             }
         };
@@ -778,11 +776,9 @@ impl LocalIpcClient {
                     stdout.flush()
                 })
                 .await??;
-                drop(
-                    pending_responses.fetch_update(Ordering::AcqRel, Ordering::Acquire, |c| {
-                        Some(c.saturating_sub(1))
-                    }),
-                );
+                if pending_responses.load(Ordering::Acquire) > 0 {
+                    pending_responses.fetch_sub(1, Ordering::AcqRel);
+                }
                 drain_notify.notify_waiters();
             }
             Ok::<(), anyhow::Error>(())
