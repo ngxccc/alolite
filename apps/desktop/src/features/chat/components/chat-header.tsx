@@ -1,4 +1,4 @@
-import { PanelRight, Phone, Star, Users } from "lucide-react";
+import { PanelLeft, PanelRight, Phone, Star, Users } from "lucide-react";
 import type { Thread } from "@/shared/types/ipc.generated";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { Badge } from "@/shared/ui/badge";
@@ -26,6 +26,8 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
   const inChatSearchQuery = useUIStore((s) => s.inChatSearchQuery);
   const setInChatSearchOpen = useUIStore((s) => s.setInChatSearchOpen);
   const setInChatSearchQuery = useUIStore((s) => s.setInChatSearchQuery);
+  const threadsSidebarOpen = useUIStore((s) => s.threadsSidebarOpen);
+  const toggleThreadsSidebar = useUIStore((s) => s.toggleThreadsSidebar);
   const filterStarredOnly = useChatStore((s) => s.filterStarredOnly);
   const toggleFilterStarredOnly = useChatStore((s) => s.toggleFilterStarredOnly);
   const infoDrawerOpen = useChatStore((s) => s.infoDrawerOpen);
@@ -38,47 +40,78 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
 
   return (
     <header className="flex h-16 shrink-0 items-center justify-between border-b border-border bg-background px-5">
-      <div className="flex min-w-0 items-center gap-3">
-        <UserAvatar
-          id={thread.id}
-          name={thread.name}
-          avatarUrl={thread.avatar}
-          isGroup={thread.is_group}
-          size={38}
-          mediaCache={mediaCache}
-        />
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h1 className="truncate text-sm font-semibold text-foreground">
-              {thread.name || thread.id}
-            </h1>
-            {thread.is_group && thread.presentation.member_count ? (
-              <Badge
-                variant="secondary"
-                className="shrink-0 border-border text-[11px] font-medium text-muted-foreground tabular-nums"
+      <div className="flex min-w-0 items-center gap-2">
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label={
+                  threadsSidebarOpen ? "Ẩn danh sách hội thoại" : "Hiện danh sách hội thoại"
+                }
+                aria-pressed={threadsSidebarOpen}
+                className="h-8 w-8 shrink-0 text-muted-foreground hover:text-foreground"
+                onClick={toggleThreadsSidebar}
               >
-                {thread.presentation.member_count} thành viên
-              </Badge>
-            ) : null}
+                <PanelLeft className="h-4.5 w-4.5" aria-hidden="true" />
+              </Button>
+            }
+          />
+          <TooltipContent>
+            {threadsSidebarOpen ? "Ẩn danh sách hội thoại" : "Hiện danh sách hội thoại"}
+          </TooltipContent>
+        </Tooltip>
+
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={toggleInfoDrawer}
+          aria-label={thread.is_group ? "Thông tin nhóm" : "Thông tin hội thoại"}
+          className="flex h-auto min-w-0 cursor-pointer items-center gap-3 rounded-md px-1.5 py-1 text-left hover:bg-accent/50"
+        >
+          <UserAvatar
+            id={thread.id}
+            name={thread.name}
+            avatarUrl={thread.avatar}
+            isGroup={thread.is_group}
+            size={38}
+            mediaCache={mediaCache}
+          />
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1 className="truncate text-sm font-semibold text-foreground">
+                {thread.name || thread.id}
+              </h1>
+              {thread.is_group && thread.presentation.member_count ? (
+                <Badge
+                  variant="secondary"
+                  className="shrink-0 border-border text-[11px] font-medium text-muted-foreground tabular-nums"
+                >
+                  {thread.presentation.member_count} thành viên
+                </Badge>
+              ) : null}
+            </div>
+            <div
+              className={cn(
+                "flex items-center gap-1 text-xs",
+                onlineInfo?.[0] ? "font-medium text-online" : "text-muted-foreground",
+              )}
+            >
+              {thread.is_group ? (
+                <>
+                  <Users className="h-3 w-3 shrink-0" />
+                  <span className="truncate">Nhóm trò chuyện</span>
+                </>
+              ) : thread.name.includes("Cloud của tôi") ? (
+                "Lưu trữ đám mây cá nhân"
+              ) : (
+                onlineInfo?.[1] || (friendStatus === "Stranger" ? "Người lạ" : "Trực tuyến")
+              )}
+            </div>
           </div>
-          <div
-            className={cn(
-              "flex items-center gap-1 text-xs",
-              onlineInfo?.[0] ? "font-medium text-online" : "text-muted-foreground",
-            )}
-          >
-            {thread.is_group ? (
-              <>
-                <Users className="h-3 w-3 shrink-0" />
-                <span className="truncate">Nhóm trò chuyện</span>
-              </>
-            ) : thread.name.includes("Cloud của tôi") ? (
-              "Lưu trữ đám mây cá nhân"
-            ) : (
-              onlineInfo?.[1] || (friendStatus === "Stranger" ? "Người lạ" : "Trực tuyến")
-            )}
-          </div>
-        </div>
+        </Button>
       </div>
 
       <div className="flex shrink-0 items-center gap-1">

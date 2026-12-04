@@ -25,6 +25,7 @@ export interface UIState {
 
   inChatSearchOpen: boolean;
   inChatSearchQuery: string;
+  threadsSidebarOpen: boolean;
 
   updateChecking: boolean;
   updateInfo: UpdateCheckResult | null;
@@ -56,6 +57,8 @@ export interface UIState {
 
   setInChatSearchOpen: (open: boolean) => void;
   setInChatSearchQuery: (query: string) => void;
+  setThreadsSidebarOpen: (open: boolean) => void;
+  toggleThreadsSidebar: () => void;
 
   setUpdateChecking: (checking: boolean) => void;
   setUpdateCheckFinished: (
@@ -98,6 +101,7 @@ export const useUIStore = create<UIState>()(
 
     inChatSearchOpen: false,
     inChatSearchQuery: "",
+    threadsSidebarOpen: true,
 
     updateChecking: false,
     updateInfo: null,
@@ -178,6 +182,16 @@ export const useUIStore = create<UIState>()(
     setInChatSearchQuery: (query) =>
       set((state) => {
         state.inChatSearchQuery = query;
+      }),
+
+    setThreadsSidebarOpen: (open) =>
+      set((state) => {
+        state.threadsSidebarOpen = open;
+      }),
+
+    toggleThreadsSidebar: () =>
+      set((state) => {
+        state.threadsSidebarOpen = !state.threadsSidebarOpen;
       }),
 
     setUpdateChecking: (checking) =>

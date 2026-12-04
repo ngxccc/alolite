@@ -832,7 +832,6 @@ describe("coreEventRouter + feature domain invariants", () => {
     expect(useChatStore.getState().threads.map((t) => t.id)).toEqual(["u_new", "u_old"]);
   });
 
-<<<<<<< HEAD
   it("hydrates and updates contactAliases on bootstrapStores and ContactAliasesSynced", () => {
     bootstrapStores({
       app_version: "0.4.0",

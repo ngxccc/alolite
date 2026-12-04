@@ -73,10 +73,7 @@ function RailBtn({
       >
         {children}
         {badge != null && badge > 0 && (
-          <Badge
-            variant="destructive"
-            className="absolute -top-1 -right-1 h-4 min-w-4 border-transparent bg-destructive px-1 text-[10px] leading-none font-semibold text-destructive-foreground tabular-nums"
-          >
+          <Badge className="absolute -top-1 -right-1 h-4 min-w-4 border-transparent bg-red-600 px-1 text-[10px] leading-none font-semibold text-white tabular-nums ring-2 ring-rail">
             {badge > 99 ? "99+" : badge}
           </Badge>
         )}
@@ -191,6 +188,8 @@ export function NavRail() {
   const setActiveSection = useUIStore((s) => s.setActiveSection);
   const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);
   const setInChatSearchOpen = useUIStore((s) => s.setInChatSearchOpen);
+  const setThreadsSidebarOpen = useUIStore((s) => s.setThreadsSidebarOpen);
+  const toggleThreadsSidebar = useUIStore((s) => s.toggleThreadsSidebar);
   const showToast = useUIStore((s) => s.showToast);
   const threads = useChatStore((s) => s.threads);
   const settings = useSettingsStore((s) => s.settings);
@@ -243,7 +242,14 @@ export function NavRail() {
           <RailBtn
             active={activeSection === "chat"}
             label="Tin nhắn"
-            onClick={() => setActiveSection("chat")}
+            onClick={() => {
+              if (activeSection === "chat") {
+                toggleThreadsSidebar();
+              } else {
+                setActiveSection("chat");
+                setThreadsSidebarOpen(true);
+              }
+            }}
             badge={totalUnread}
           >
             <MessageSquare

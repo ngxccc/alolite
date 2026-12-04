@@ -232,7 +232,7 @@ export function InfoDrawer() {
           size="icon-sm"
           aria-label="Đóng thông tin"
           onClick={toggleInfoDrawer}
-          className="absolute right-3 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground lg:hidden"
+          className="absolute right-3 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
         >
           <X className="h-4 w-4" />
         </Button>

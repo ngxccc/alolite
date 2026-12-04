@@ -95,6 +95,7 @@ export function ThreadsSidebar() {
   const setPhoneLookupOpen = useUIStore((s) => s.setPhoneLookupOpen);
   const setActiveSection = useUIStore((s) => s.setActiveSection);
   const setInChatSearchOpen = useUIStore((s) => s.setInChatSearchOpen);
+  const threadsSidebarOpen = useUIStore((s) => s.threadsSidebarOpen);
   const setPhoneLookupLoading = useContactsStore((s) => s.setPhoneLookupLoading);
   const setPhoneLookupError = useContactsStore((s) => s.setPhoneLookupError);
   const userOnlineMap = useContactsStore((s) => s.userOnlineMap);
@@ -208,6 +209,10 @@ export function ThreadsSidebar() {
       void hideThread(target.id, target.is_group);
     }
   };
+
+  if (!threadsSidebarOpen) {
+    return null;
+  }
 
   return (
     <section
@@ -501,11 +506,11 @@ export function ThreadsSidebar() {
                           {pinned ? <Pin className="h-3 w-3 text-muted-foreground" /> : null}
                           {muted ? <BellOff className="h-3 w-3 text-muted-foreground" /> : null}
                           {unread > 0 ? (
-                            <Badge className="h-4 min-w-4 px-1 text-[10px] font-semibold tabular-nums">
+                            <Badge className="h-4 min-w-4 border-transparent bg-red-600 px-1 text-[10px] leading-none font-semibold text-white tabular-nums">
                               {unread > 99 ? "99+" : unread}
                             </Badge>
                           ) : t.unread.marked_unread ? (
-                            <span className="h-2 w-2 rounded-full bg-primary" />
+                            <span className="h-2 w-2 rounded-full bg-red-600" />
                           ) : null}
                         </div>
                       </div>
