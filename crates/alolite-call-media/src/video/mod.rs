@@ -1349,7 +1349,13 @@ impl VideoCallPipeline {
             prev.close();
         }
         if let Some(next) = screen.as_mut() {
-            let _ = next.open();
+            if let Err(err) = next.open() {
+                crate::logger::log_tag(
+                    "call::video",
+                    crate::logger::LogLevel::Warn,
+                    &format!("screen capture open failed: {err}"),
+                );
+            }
         }
         self.screen = screen;
     }
