@@ -28,9 +28,18 @@ use crate::protocol::messaging::{
 use crate::protocol::session::SessionStatus;
 use crate::protocol::wire::{next_client_message_id, SendMessageReceipt};
 use crate::protocol::ActionAck;
-use crate::storage::StoredMessage;
+use crate::storage::{MessageCursor, MessagePage, StoredMessage};
 
 impl CoreEngine {
+    pub async fn get_messages_page(
+        &self,
+        thread_id: &str,
+        cursor: Option<MessageCursor>,
+        limit: usize,
+    ) -> Result<MessagePage> {
+        self.store.messages_page(thread_id, cursor, limit).await
+    }
+
     pub async fn get_messages(&self, thread_id: &str, limit: usize) -> Result<Vec<StoredMessage>> {
         self.store.messages_for(thread_id, limit).await
     }

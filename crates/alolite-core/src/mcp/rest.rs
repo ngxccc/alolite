@@ -7,6 +7,7 @@ use super::actions;
 use super::jsonrpc::handle_mcp_request;
 use crate::core::{AutoReplyRule, CoreEngine};
 use crate::protocol::wire::opt_str;
+use crate::storage::MessageCursor;
 
 fn parse_json_body<T: serde::de::DeserializeOwned + Default>(
     body: &str,
@@ -116,7 +117,17 @@ pub async fn handle_rest_request(
                 .get("limit")
                 .and_then(|s| s.parse::<usize>().ok())
                 .unwrap_or(100);
-            let (err, val) = actions::get_messages(engine, tid, limit).await;
+            let cursor = query_params
+                .get("before_ts")
+                .and_then(|s| s.parse::<i64>().ok())
+                .map(|before_ts| MessageCursor {
+                    before_ts,
+                    before_msg_id: query_params
+                        .get("before_msg_id")
+                        .filter(|id| !id.is_empty())
+                        .cloned(),
+                });
+            let (err, val) = actions::get_messages(engine, tid, cursor, limit).await;
             (if err { 400 } else { 200 }, val)
         }
         ("GET", "/api/v1/search") => {

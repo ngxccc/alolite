@@ -974,4 +974,39 @@ describe("coreEventRouter + feature domain invariants", () => {
     );
     expect(normalizeAvatarUrl("asset://localhost/ava_1.png")).toBe("asset://localhost/ava_1.png");
   });
+
+  it("tracks local cursor pagination state on ThreadHistoryPageLoaded and resets on session reset", () => {
+    dispatchCoreEvent({
+      type: "ThreadHistoryPageLoaded",
+      payload: {
+        thread_id: "thread-page-1",
+        has_more_local: true,
+        next_before_ts: 1700000123000,
+        next_before_msg_id: "msg-0099",
+      },
+    });
+    expect(useChatStore.getState().localHistoryPageByThread["thread-page-1"]).toEqual({
+      hasMore: true,
+      beforeTs: 1700000123000,
+      beforeMsgId: "msg-0099",
+    });
+
+    dispatchCoreEvent({
+      type: "ThreadHistoryPageLoaded",
+      payload: {
+        thread_id: "thread-page-1",
+        has_more_local: false,
+        next_before_ts: null,
+        next_before_msg_id: null,
+      },
+    });
+    expect(useChatStore.getState().localHistoryPageByThread["thread-page-1"]).toEqual({
+      hasMore: false,
+      beforeTs: null,
+      beforeMsgId: null,
+    });
+
+    useChatStore.getState().resetChatSession();
+    expect(useChatStore.getState().localHistoryPageByThread).toEqual({});
+  });
 });

@@ -347,6 +347,14 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       ui.showToast("Đã hiển thị toàn bộ lịch sử hội thoại này", "info");
       return;
 
+    case "ThreadHistoryPageLoaded":
+      chat.setLocalHistoryPage(event.payload.thread_id, {
+        hasMore: event.payload.has_more_local,
+        beforeTs: event.payload.next_before_ts,
+        beforeMsgId: event.payload.next_before_msg_id,
+      });
+      return;
+
     case "StickerImageReady": {
       const src = resolveMediaAssetSrc(event.payload.path, nextMediaAssetVersion());
       if (src) {

@@ -12,7 +12,7 @@ use anyhow::Result;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use super::models::{MessageStore, StoredMessage, StoredThread};
+use super::models::{MessageCursor, MessageStore, StoredMessage, StoredThread};
 
 /// `messages.raw_json` schema; newest `raw_json` wins on upsert.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -566,106 +566,7 @@ impl MessageStore {
             }
             let saved_msgs = self.messages_for(&t.id, limit_per_thread)?;
             for sm in saved_msgs {
-                let time = if sm.ts > 0 {
-                    crate::clock::message_time(sm.ts)
-                } else {
-                    String::new()
-                };
-                let mut sticker_id = None;
-                let mut sticker_cate_id = None;
-                let mut sticker_type = None;
-                let mut reply_to_id = None;
-                let mut reply_to_sender = None;
-                let mut reply_to_text = None;
-                let mut reactions = Vec::new();
-                let mut is_pinned = false;
-                let mut is_starred = false;
-                let mut link_url = None;
-                let mut link_title = None;
-                let mut link_desc = None;
-                let mut link_thumb = None;
-                let mut link_src = None;
-                let mut call_outcome = None;
-                let mut call_duration_secs = None;
-                let mut client_message_id = String::new();
-                let mut wire_ref = WireMessageRef::default();
-                if !sm.raw_json.is_empty() {
-                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&sm.raw_json) {
-                        let cached = CachedMessageWireData::from_value(&val);
-                        sticker_id = cached.sticker_id();
-                        sticker_cate_id = cached.sticker_cate_id();
-                        sticker_type = cached.sticker_type();
-                        reply_to_id = cached.reply_to_id();
-                        reply_to_sender = cached.reply_to_sender();
-                        reply_to_text = cached.reply_to_text();
-                        let r_summaries =
-                            crate::protocol::messaging::reactions::parse_reactions(&val);
-                        if !r_summaries.is_empty() {
-                            reactions =
-                                crate::protocol::messaging::reactions::legacy_emojis(&r_summaries);
-                        } else {
-                            reactions = cached.reactions();
-                        }
-                        is_pinned = cached.is_pinned();
-                        is_starred = cached.is_starred();
-                        link_url = cached.link_url();
-                        link_title = cached.link_title();
-                        link_desc = cached.link_desc();
-                        link_thumb = cached.link_thumb();
-                        link_src = cached.link_src();
-                        call_outcome = cached.call_outcome();
-                        call_duration_secs = cached.call_duration_secs();
-                        if let Some(cid) = cached.client_message_id() {
-                            client_message_id = cid;
-                        }
-                        if let Some(mentions) = cached.mentions() {
-                            wire_ref.fields.insert("mentions".into(), mentions);
-                        }
-                    }
-                }
-                let sender_id_opt = if !sm.sender_id.is_empty() {
-                    Some(sm.sender_id.clone())
-                } else if sm.sender_name.chars().all(|c| c.is_ascii_digit())
-                    && !sm.sender_name.is_empty()
-                {
-                    Some(sm.sender_name.clone())
-                } else {
-                    None
-                };
-                let cm = ChatMessage {
-                    kind: MessageKind::from_wire_name(&sm.msg_type),
-                    id: sm.msg_id,
-                    sender: if !sm.sender_name.is_empty() {
-                        sm.sender_name
-                    } else {
-                        sm.sender_id
-                    },
-                    sender_id: sender_id_opt,
-                    text: sm.text,
-                    time,
-                    is_outgoing: sm.is_outgoing,
-                    ts: sm.ts,
-                    sticker_id,
-                    sticker_cate_id,
-                    sticker_type,
-                    reply_to_id,
-                    reply_to_sender,
-                    reply_to_text,
-                    reactions,
-                    is_pinned,
-                    is_starred,
-                    link_url,
-                    link_title,
-                    link_desc,
-                    link_thumb,
-                    link_src,
-                    call_outcome,
-                    call_duration_secs,
-
-                    client_message_id,
-                    wire_ref,
-                    ..Default::default()
-                };
+                let cm = stored_message_to_chat_message(sm);
                 if let Some(existing) = t.messages.iter_mut().find(|existing| {
                     (!existing.id.is_empty() && existing.id == cm.id)
                         || (existing.text == cm.text
@@ -763,6 +664,221 @@ impl MessageStore {
         tx.commit()?;
         deduplicate_threads(threads, None);
         Ok((loaded_count, repairs))
+    }
+
+    /// Hydrates a single thread with one cursor-paginated page from SQLite without scanning other threads.
+    pub fn hydrate_thread_page_readonly(
+        &self,
+        thread_id: &str,
+        is_group: bool,
+        cursor: Option<&MessageCursor>,
+        limit: usize,
+    ) -> Result<(Thread, bool, Option<MessageCursor>)> {
+        let stored_meta = self.find_thread_meta(thread_id, is_group)?;
+        let resolved_id = stored_meta
+            .as_ref()
+            .map(|st| st.thread_id.as_str())
+            .unwrap_or(thread_id);
+        let stored_unread = self
+            .load_thread_unread_single(resolved_id)?
+            .unwrap_or_default();
+        let page = self.messages_page(resolved_id, cursor, limit)?;
+        let mut messages: Vec<ChatMessage> = page
+            .messages
+            .into_iter()
+            .map(stored_message_to_chat_message)
+            .collect();
+        messages.sort_by_key(|m| {
+            if m.ts > 0 && m.ts < 10_000_000_000 {
+                m.ts.saturating_mul(1000)
+            } else {
+                m.ts
+            }
+        });
+
+        let resolved_is_group = stored_meta
+            .as_ref()
+            .map_or(is_group, |st| st.is_group || is_group);
+        let name = stored_meta
+            .as_ref()
+            .map(|st| st.name.as_str())
+            .filter(|n| !n.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("Người dùng {thread_id}"));
+        let muted = stored_unread.is_muted();
+
+        let mut thread = Thread {
+            presentation: Default::default(),
+            unread: stored_unread,
+            id: thread_id.to_string(),
+            name,
+            preview: String::new(),
+            time: String::new(),
+            avatar: None,
+            is_group: resolved_is_group,
+            messages,
+            pinned_messages: Vec::new(),
+        };
+        thread.presentation.muted = muted;
+        if cursor.is_none() {
+            if let Some(newest) = thread.messages.last() {
+                if !newest.text.is_empty() {
+                    thread.preview = newest.text.replace('\n', " ");
+                }
+                if !newest.time.is_empty() {
+                    thread.time = newest.time.clone();
+                }
+                thread.presentation.last_message_ts = newest.ts;
+                if !newest.id.is_empty() {
+                    thread.presentation.last_message_id = newest.id.clone();
+                }
+                if !newest.sender.is_empty() {
+                    thread.presentation.last_sender = newest.sender.clone();
+                }
+                thread.presentation.last_outgoing = newest.is_outgoing;
+            }
+        }
+        Ok((thread, page.has_more, page.next_cursor))
+    }
+
+    fn find_thread_meta(&self, thread_id: &str, is_group: bool) -> Result<Option<StoredThread>> {
+        let exact = self
+            .conn
+            .query_row(
+                "SELECT thread_id, name, is_group, last_ts FROM threads WHERE thread_id = ?1",
+                params![thread_id],
+                |row| {
+                    let is_group_num: i64 = row.get(2).unwrap_or(0);
+                    Ok(StoredThread {
+                        thread_id: row.get(0)?,
+                        name: row.get(1).unwrap_or_default(),
+                        is_group: is_group_num != 0,
+                        last_ts: row.get(3).unwrap_or(0),
+                    })
+                },
+            )
+            .optional()?;
+        if exact.is_some() || !is_group {
+            return Ok(exact);
+        }
+        let clean = strip_group_prefix(thread_id);
+        let mut stmt = self.conn.prepare(
+            "SELECT thread_id, name, is_group, last_ts FROM threads WHERE is_group != 0",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let is_group_num: i64 = row.get(2).unwrap_or(0);
+            Ok(StoredThread {
+                thread_id: row.get(0)?,
+                name: row.get(1).unwrap_or_default(),
+                is_group: is_group_num != 0,
+                last_ts: row.get(3).unwrap_or(0),
+            })
+        })?;
+        for r in rows {
+            let st = r?;
+            if strip_group_prefix(&st.thread_id) == clean {
+                return Ok(Some(st));
+            }
+        }
+        Ok(None)
+    }
+}
+
+pub(crate) fn stored_message_to_chat_message(sm: StoredMessage) -> ChatMessage {
+    let time = if sm.ts > 0 {
+        crate::clock::message_time(sm.ts)
+    } else {
+        String::new()
+    };
+    let mut sticker_id = None;
+    let mut sticker_cate_id = None;
+    let mut sticker_type = None;
+    let mut reply_to_id = None;
+    let mut reply_to_sender = None;
+    let mut reply_to_text = None;
+    let mut reactions = Vec::new();
+    let mut is_pinned = false;
+    let mut is_starred = false;
+    let mut link_url = None;
+    let mut link_title = None;
+    let mut link_desc = None;
+    let mut link_thumb = None;
+    let mut link_src = None;
+    let mut call_outcome = None;
+    let mut call_duration_secs = None;
+    let mut client_message_id = String::new();
+    let mut wire_ref = WireMessageRef::default();
+    if !sm.raw_json.is_empty() {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&sm.raw_json) {
+            let cached = CachedMessageWireData::from_value(&val);
+            sticker_id = cached.sticker_id();
+            sticker_cate_id = cached.sticker_cate_id();
+            sticker_type = cached.sticker_type();
+            reply_to_id = cached.reply_to_id();
+            reply_to_sender = cached.reply_to_sender();
+            reply_to_text = cached.reply_to_text();
+            let r_summaries = crate::protocol::messaging::reactions::parse_reactions(&val);
+            if !r_summaries.is_empty() {
+                reactions = crate::protocol::messaging::reactions::legacy_emojis(&r_summaries);
+            } else {
+                reactions = cached.reactions();
+            }
+            is_pinned = cached.is_pinned();
+            is_starred = cached.is_starred();
+            link_url = cached.link_url();
+            link_title = cached.link_title();
+            link_desc = cached.link_desc();
+            link_thumb = cached.link_thumb();
+            link_src = cached.link_src();
+            call_outcome = cached.call_outcome();
+            call_duration_secs = cached.call_duration_secs();
+            if let Some(cid) = cached.client_message_id() {
+                client_message_id = cid;
+            }
+            if let Some(mentions) = cached.mentions() {
+                wire_ref.fields.insert("mentions".into(), mentions);
+            }
+        }
+    }
+    let sender_id_opt = if !sm.sender_id.is_empty() {
+        Some(sm.sender_id.clone())
+    } else if sm.sender_name.chars().all(|c| c.is_ascii_digit()) && !sm.sender_name.is_empty() {
+        Some(sm.sender_name.clone())
+    } else {
+        None
+    };
+    ChatMessage {
+        kind: MessageKind::from_wire_name(&sm.msg_type),
+        id: sm.msg_id,
+        sender: if !sm.sender_name.is_empty() {
+            sm.sender_name
+        } else {
+            sm.sender_id
+        },
+        sender_id: sender_id_opt,
+        text: sm.text,
+        time,
+        is_outgoing: sm.is_outgoing,
+        ts: sm.ts,
+        sticker_id,
+        sticker_cate_id,
+        sticker_type,
+        reply_to_id,
+        reply_to_sender,
+        reply_to_text,
+        reactions,
+        is_pinned,
+        is_starred,
+        link_url,
+        link_title,
+        link_desc,
+        link_thumb,
+        link_src,
+        call_outcome,
+        call_duration_secs,
+        client_message_id,
+        wire_ref,
+        ..Default::default()
     }
 }
 

@@ -22,6 +22,7 @@ export function ChatArea() {
   const filterStarredOnly = useChatStore((s) => s.filterStarredOnly);
   const renderLimitByThread = useChatStore((s) => s.renderLimitByThread);
   const historyReachedStart = useChatStore((s) => s.historyReachedStart);
+  const localHistoryPageByThread = useChatStore((s) => s.localHistoryPageByThread);
   const quoteHighlightId = useChatStore((s) => s.quoteHighlightId);
   const toggleInfoDrawer = useChatStore((s) => s.toggleInfoDrawer);
   const inChatSearchOpen = useUIStore((s) => s.inChatSearchOpen);
@@ -94,6 +95,7 @@ export function ChatArea() {
   const totalCount = thread.messages.length;
   const renderLimit = renderLimitByThread[thread.id] ?? 150;
   const canShowMoreLocal = totalCount > renderLimit;
+  const localHistoryPage = localHistoryPageByThread[thread.id];
   const reachedStart = Boolean(historyReachedStart[thread.id]);
 
   let prevDay = "";
@@ -118,6 +120,7 @@ export function ChatArea() {
         <ChatHistoryBanners
           thread={thread}
           canShowMoreLocal={canShowMoreLocal}
+          localHistoryPage={localHistoryPage}
           reachedStart={reachedStart}
         />
 

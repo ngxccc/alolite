@@ -1,7 +1,7 @@
 use anyhow::Result;
 use rusqlite::params;
 
-use super::models::{MessageStore, StoredMessage};
+use super::models::{MessageCursor, MessagePage, MessageStore, StoredMessage};
 use crate::common::strip_vn_diacritics;
 
 impl MessageStore {
@@ -189,39 +189,127 @@ impl MessageStore {
             .ok()
     }
 
-    pub fn messages_for(&self, thread_id: &str, limit: usize) -> Result<Vec<StoredMessage>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json
-             FROM (
-                 SELECT msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json
-                 FROM messages
-                 WHERE thread_id = ?1
-                 ORDER BY ts DESC
-                 LIMIT ?2
-             ) ORDER BY ts ASC",
-        )?;
-
-        let rows = stmt.query_map(params![thread_id, limit as i64], |row| {
-            let is_outgoing_num: i64 = row.get(7)?;
-            Ok(StoredMessage {
-                msg_id: row.get(0)?,
-                thread_id: row.get(1)?,
-                sender_id: row.get(2).unwrap_or_default(),
-                sender_name: row.get(3).unwrap_or_default(),
-                text: row.get(4).unwrap_or_default(),
-                msg_type: row.get(5).unwrap_or_default(),
-                ts: row.get(6)?,
-                is_outgoing: is_outgoing_num != 0,
-                raw_json: row.get(8).unwrap_or_default(),
-            })
-        })?;
-
-        let mut list = Vec::new();
-        for r in rows {
-            list.push(r?);
+    /// Returns up to `limit` messages strictly older than `cursor` (or newest if `None`),
+    /// ordered chronologically (`ts ASC, msg_id ASC`) with `has_more` and `next_cursor`.
+    pub fn messages_page(
+        &self,
+        thread_id: &str,
+        cursor: Option<&MessageCursor>,
+        limit: usize,
+    ) -> Result<MessagePage> {
+        if limit == 0 {
+            return Ok(MessagePage {
+                messages: Vec::new(),
+                has_more: false,
+                next_cursor: None,
+            });
         }
-        Ok(list)
+        let fetch_limit = limit.saturating_add(1).min(i64::MAX as usize) as i64;
+        let mut list = Vec::with_capacity(limit.min(512).saturating_add(1));
+
+        match cursor {
+            None => {
+                let mut stmt = self.conn.prepare(
+                    "SELECT msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json
+                     FROM messages
+                     WHERE thread_id = ?1
+                     ORDER BY ts DESC, msg_id DESC
+                     LIMIT ?2",
+                )?;
+                let rows = stmt.query_map(params![thread_id, fetch_limit], map_stored_message)?;
+                for r in rows {
+                    list.push(r?);
+                }
+            }
+            Some(c) => {
+                let before_id = c.before_msg_id.as_deref().filter(|id| !id.is_empty());
+                if let Some(mid) = before_id {
+                    let mut stmt = self.conn.prepare(
+                        "SELECT msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json
+                         FROM messages
+                         WHERE thread_id = ?1 AND (ts, msg_id) < (?2, ?3)
+                         ORDER BY ts DESC, msg_id DESC
+                         LIMIT ?4",
+                    )?;
+                    let rows = stmt.query_map(
+                        params![thread_id, c.before_ts, mid, fetch_limit],
+                        map_stored_message,
+                    )?;
+                    for r in rows {
+                        list.push(r?);
+                    }
+                } else {
+                    let mut stmt = self.conn.prepare(
+                        "SELECT msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json
+                         FROM messages
+                         WHERE thread_id = ?1 AND ts < ?2
+                         ORDER BY ts DESC, msg_id DESC
+                         LIMIT ?3",
+                    )?;
+                    let rows = stmt.query_map(
+                        params![thread_id, c.before_ts, fetch_limit],
+                        map_stored_message,
+                    )?;
+                    for r in rows {
+                        list.push(r?);
+                    }
+                }
+            }
+        }
+
+        let has_more = list.len() > limit;
+        if has_more {
+            list.truncate(limit);
+        }
+        list.reverse();
+        let next_cursor = if has_more {
+            list.first().map(|m| MessageCursor {
+                before_ts: m.ts,
+                before_msg_id: Some(m.msg_id.clone()),
+            })
+        } else {
+            None
+        };
+
+        Ok(MessagePage {
+            messages: list,
+            has_more,
+            next_cursor,
+        })
     }
+
+    pub fn messages_before(
+        &self,
+        thread_id: &str,
+        before_ts: i64,
+        before_msg_id: Option<&str>,
+        limit: usize,
+    ) -> Result<MessagePage> {
+        let cursor = MessageCursor {
+            before_ts,
+            before_msg_id: before_msg_id.map(str::to_string),
+        };
+        self.messages_page(thread_id, Some(&cursor), limit)
+    }
+
+    pub fn messages_for(&self, thread_id: &str, limit: usize) -> Result<Vec<StoredMessage>> {
+        Ok(self.messages_page(thread_id, None, limit)?.messages)
+    }
+}
+
+fn map_stored_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredMessage> {
+    let is_outgoing_num: i64 = row.get(7)?;
+    Ok(StoredMessage {
+        msg_id: row.get(0)?,
+        thread_id: row.get(1)?,
+        sender_id: row.get(2).unwrap_or_default(),
+        sender_name: row.get(3).unwrap_or_default(),
+        text: row.get(4).unwrap_or_default(),
+        msg_type: row.get(5).unwrap_or_default(),
+        ts: row.get(6)?,
+        is_outgoing: is_outgoing_num != 0,
+        raw_json: row.get(8).unwrap_or_default(),
+    })
 }
 
 fn build_fts5_match_query(query: &str) -> Option<String> {
@@ -571,7 +659,7 @@ mod tests {
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(ver, 3);
+        assert_eq!(ver, crate::storage::CURRENT_SCHEMA_VERSION);
         let hits = store
             .search_messages("du lieu lich su tieng viet", 10)
             .unwrap();
@@ -633,5 +721,185 @@ mod tests {
             p95 < 10.0,
             "expected FTS5 p95 < 10 ms on 100k rows, got {p95:.3} ms"
         );
+    }
+
+    #[test]
+    fn messages_page_paginates_full_history_with_same_ts_tie_breaking() {
+        let mut store = MessageStore::open(":memory:").unwrap();
+        let rows = [
+            ("m01", 1000),
+            ("m02", 2000),
+            ("m03", 2000),
+            ("m04", 2000),
+            ("m05", 3000),
+            ("m06", 4000),
+            ("m07", 5000),
+        ];
+        for (id, ts) in rows {
+            store
+                .upsert_message(&StoredMessage {
+                    msg_id: id.into(),
+                    thread_id: "t-page".into(),
+                    sender_id: "u1".into(),
+                    sender_name: "Alice".into(),
+                    text: format!("msg {id}"),
+                    msg_type: "chat.text".into(),
+                    ts,
+                    is_outgoing: false,
+                    raw_json: String::new(),
+                })
+                .unwrap();
+        }
+        // Unrelated thread must not bleed into pages
+        store
+            .upsert_message(&StoredMessage {
+                msg_id: "other-1".into(),
+                thread_id: "t-other".into(),
+                sender_id: "u2".into(),
+                sender_name: "Bob".into(),
+                text: "other".into(),
+                msg_type: "chat.text".into(),
+                ts: 2500,
+                is_outgoing: false,
+                raw_json: String::new(),
+            })
+            .unwrap();
+
+        let p1 = store.messages_page("t-page", None, 3).unwrap();
+        assert_eq!(
+            p1.messages
+                .iter()
+                .map(|m| m.msg_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["m05", "m06", "m07"]
+        );
+        assert!(p1.has_more);
+        assert_eq!(
+            p1.next_cursor,
+            Some(MessageCursor {
+                before_ts: 3000,
+                before_msg_id: Some("m05".into()),
+            })
+        );
+
+        let p2 = store
+            .messages_page("t-page", p1.next_cursor.as_ref(), 2)
+            .unwrap();
+        assert_eq!(
+            p2.messages
+                .iter()
+                .map(|m| m.msg_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["m03", "m04"]
+        );
+        assert!(p2.has_more);
+        assert_eq!(
+            p2.next_cursor,
+            Some(MessageCursor {
+                before_ts: 2000,
+                before_msg_id: Some("m03".into()),
+            })
+        );
+
+        let p3 = store
+            .messages_page("t-page", p2.next_cursor.as_ref(), 3)
+            .unwrap();
+        assert_eq!(
+            p3.messages
+                .iter()
+                .map(|m| m.msg_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["m01", "m02"]
+        );
+        assert!(!p3.has_more);
+        assert_eq!(p3.next_cursor, None);
+    }
+
+    #[test]
+    fn messages_page_ts_only_cursor_and_edge_cases() {
+        let mut store = MessageStore::open(":memory:").unwrap();
+        for (id, ts) in [("m1", 1000), ("m2", 2000), ("m3", 3000)] {
+            store
+                .upsert_message(&StoredMessage {
+                    msg_id: id.into(),
+                    thread_id: "t-ts".into(),
+                    sender_id: "u1".into(),
+                    sender_name: "Alice".into(),
+                    text: id.into(),
+                    msg_type: "chat.text".into(),
+                    ts,
+                    is_outgoing: false,
+                    raw_json: String::new(),
+                })
+                .unwrap();
+        }
+
+        let page = store.messages_before("t-ts", 3000, None, 10).unwrap();
+        assert_eq!(
+            page.messages
+                .iter()
+                .map(|m| m.msg_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["m1", "m2"]
+        );
+        assert!(!page.has_more);
+        assert_eq!(page.next_cursor, None);
+
+        let zero = store.messages_page("t-ts", None, 0).unwrap();
+        assert!(zero.messages.is_empty());
+        assert!(!zero.has_more);
+        assert_eq!(zero.next_cursor, None);
+
+        let missing = store.messages_page("t-missing", None, 50).unwrap();
+        assert!(missing.messages.is_empty());
+        assert!(!missing.has_more);
+        assert_eq!(missing.next_cursor, None);
+    }
+
+    #[test]
+    fn messages_page_query_plan_uses_composite_index_without_temp_btree() {
+        let store = MessageStore::open(":memory:").unwrap();
+        let queries = [
+            "EXPLAIN QUERY PLAN
+             SELECT msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json
+             FROM messages
+             WHERE thread_id = 't1'
+             ORDER BY ts DESC, msg_id DESC
+             LIMIT 51",
+            "EXPLAIN QUERY PLAN
+             SELECT msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json
+             FROM messages
+             WHERE thread_id = 't1' AND ts < 5000
+             ORDER BY ts DESC, msg_id DESC
+             LIMIT 51",
+            "EXPLAIN QUERY PLAN
+             SELECT msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json
+             FROM messages
+             WHERE thread_id = 't1' AND (ts, msg_id) < (5000, 'm500')
+             ORDER BY ts DESC, msg_id DESC
+             LIMIT 51",
+        ];
+
+        for sql in queries {
+            let mut stmt = store.conn.prepare(sql).unwrap();
+            let details: Vec<String> = stmt
+                .query_map([], |row| row.get::<_, String>(3))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+            let joined = details.join(" | ");
+            assert!(
+                joined.contains("idx_messages_thread_ts_id"),
+                "expected idx_messages_thread_ts_id in plan, got: {joined}"
+            );
+            assert!(
+                !joined.to_ascii_uppercase().contains("TEMP B-TREE"),
+                "unexpected TEMP B-TREE in plan: {joined}"
+            );
+            assert!(
+                !joined.to_ascii_uppercase().contains("SCAN MESSAGES"),
+                "unexpected full table scan in plan: {joined}"
+            );
+        }
     }
 }

@@ -310,6 +310,12 @@ pub enum CoreEvent {
     FileDownloaded(Result<(String, String), String>),
     LoggedOut,
     HistoryReachedStart(String),
+    ThreadHistoryPageLoaded {
+        thread_id: String,
+        has_more_local: bool,
+        next_before_ts: Option<i64>,
+        next_before_msg_id: Option<String>,
+    },
     AccountSwitched {
         uin: String,
         name: String,

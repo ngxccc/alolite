@@ -184,6 +184,9 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	is_group: boolean,
 	have: number,
 	fetch_older_cloud: boolean,
+	before_ts?: number | null,
+	before_msg_id?: string | null,
+	limit?: number | null,
 } } | { type: "SyncHistory"; payload: {
 	threads: ([string, string, boolean])[],
 } } | { type: "CancelCloudSync" } | { type: "SyncPhoneMessages"; payload: {
@@ -544,6 +547,11 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	error: string | null,
 } } | { type: "LoggedOut" } | { type: "HistoryReachedStart"; payload: {
 	thread_id: string,
+} } | { type: "ThreadHistoryPageLoaded"; payload: {
+	thread_id: string,
+	has_more_local: boolean,
+	next_before_ts: number | null,
+	next_before_msg_id: string | null,
 } } | { type: "AccountSwitched"; payload: {
 	uin: string,
 	name: string,

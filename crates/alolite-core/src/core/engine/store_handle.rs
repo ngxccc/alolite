@@ -17,7 +17,8 @@ use crate::storage::{
     persist_threads_with_ws_state, save_threads_cache, thread_cache::merge_threads_into_cache,
     thread_cache::remove_cached_message, thread_cache::remove_cached_thread,
     thread_cache::update_cached_thread_presentation, thread_cache::update_cached_thread_unread,
-    ConvArchive, ImportReport, MessageStore, SqliteStorePool, StoredMessage,
+    ConvArchive, ImportReport, MessageCursor, MessagePage, MessageStore, SqliteStorePool,
+    StoredMessage,
 };
 
 fn log_store_err<T, E: std::fmt::Display>(op: &str, res: Result<T, E>) {
@@ -873,6 +874,37 @@ impl StoreHandle {
         .await
     }
 
+    pub async fn load_thread_history_page_for(
+        &self,
+        uin: &str,
+        thread_id: &str,
+        is_group: bool,
+        cursor: Option<MessageCursor>,
+        limit: usize,
+    ) -> Option<(Thread, bool, Option<MessageCursor>)> {
+        let db_path = self.db_path_for_uin(uin);
+        let pool = self.pool_for(&db_path);
+        let tid_clone = thread_id.to_string();
+        tokio::task::spawn_blocking(move || {
+            let res = pool.read(|store| {
+                store.hydrate_thread_page_readonly(&tid_clone, is_group, cursor.as_ref(), limit)
+            });
+            match res {
+                Ok(page) => Some(page),
+                Err(err) => {
+                    crate::logger::log_error(
+                        "core::store",
+                        &format!("load_thread_history_page: {err}"),
+                    );
+                    None
+                }
+            }
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
     pub async fn load_group_history_for(
         &self,
         uin: &str,
@@ -880,24 +912,9 @@ impl StoreHandle {
         is_group: bool,
         limit: usize,
     ) -> Option<Thread> {
-        let db_path = self.db_path_for_uin(uin);
-        let pool = self.pool_for(&db_path);
-        let gid_clone = group_id.to_string();
-        tokio::task::spawn_blocking(move || {
-            let mut t_list = vec![Thread {
-                id: gid_clone.clone(),
-                is_group,
-                ..Default::default()
-            }];
-            log_store_err(
-                "load_group_history",
-                hydrate_with_repairs(&pool, &mut t_list, limit),
-            );
-            t_list.into_iter().find(|x| x.id == gid_clone)
-        })
-        .await
-        .ok()
-        .flatten()
+        self.load_thread_history_page_for(uin, group_id, is_group, None, limit)
+            .await
+            .map(|(thread, _, _)| thread)
     }
 
     pub async fn persist_single_thread_for(
@@ -916,16 +933,29 @@ impl StoreHandle {
         .await
     }
 
+    pub async fn messages_page(
+        &self,
+        thread_id: &str,
+        cursor: Option<MessageCursor>,
+        limit: usize,
+    ) -> anyhow::Result<MessagePage> {
+        let db_path = self.active_db_path();
+        let pool = self.pool_for(&db_path);
+        let tid = thread_id.to_string();
+        tokio::task::spawn_blocking(move || {
+            pool.read(|store| store.messages_page(&tid, cursor.as_ref(), limit))
+        })
+        .await?
+    }
+
     pub async fn messages_for(
         &self,
         thread_id: &str,
         limit: usize,
     ) -> anyhow::Result<Vec<StoredMessage>> {
-        let db_path = self.active_db_path();
-        let pool = self.pool_for(&db_path);
-        let tid = thread_id.to_string();
-        tokio::task::spawn_blocking(move || pool.read(|store| store.messages_for(&tid, limit)))
-            .await?
+        self.messages_page(thread_id, None, limit)
+            .await
+            .map(|p| p.messages)
     }
 
     pub async fn search_messages(

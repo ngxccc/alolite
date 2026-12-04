@@ -1,4 +1,5 @@
 use crate::core::{AutoReplyRule, CoreEngine};
+use crate::storage::MessageCursor;
 use serde_json::{json, Value};
 
 pub async fn status(engine: &CoreEngine) -> Value {
@@ -34,10 +35,23 @@ pub async fn list_threads(engine: &CoreEngine, limit: usize) -> Value {
     json!({ "threads": items })
 }
 
-pub async fn get_messages(engine: &CoreEngine, thread_id: &str, limit: usize) -> (bool, Value) {
+pub async fn get_messages(
+    engine: &CoreEngine,
+    thread_id: &str,
+    cursor: Option<MessageCursor>,
+    limit: usize,
+) -> (bool, Value) {
     let clamped = limit.min(500);
-    match engine.get_messages(thread_id, clamped).await {
-        Ok(msgs) => (false, json!({ "thread_id": thread_id, "messages": msgs })),
+    match engine.get_messages_page(thread_id, cursor, clamped).await {
+        Ok(page) => (
+            false,
+            json!({
+                "thread_id": thread_id,
+                "messages": page.messages,
+                "has_more": page.has_more,
+                "next_cursor": page.next_cursor,
+            }),
+        ),
         Err(e) => (true, json!({ "error": e.to_string() })),
     }
 }

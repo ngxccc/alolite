@@ -362,6 +362,12 @@ pub enum CoreEventDto {
     HistoryReachedStart {
         thread_id: String,
     },
+    ThreadHistoryPageLoaded {
+        thread_id: String,
+        has_more_local: bool,
+        next_before_ts: Option<i64>,
+        next_before_msg_id: Option<String>,
+    },
     AccountSwitched {
         uin: String,
         name: String,
@@ -730,6 +736,17 @@ impl From<CoreEvent> for CoreEventDto {
             },
             CoreEvent::LoggedOut => Self::LoggedOut,
             CoreEvent::HistoryReachedStart(thread_id) => Self::HistoryReachedStart { thread_id },
+            CoreEvent::ThreadHistoryPageLoaded {
+                thread_id,
+                has_more_local,
+                next_before_ts,
+                next_before_msg_id,
+            } => Self::ThreadHistoryPageLoaded {
+                thread_id,
+                has_more_local,
+                next_before_ts,
+                next_before_msg_id,
+            },
             CoreEvent::AccountSwitched {
                 uin,
                 name,
@@ -1044,6 +1061,12 @@ pub enum CoreCommand {
         is_group: bool,
         have: usize,
         fetch_older_cloud: bool,
+        #[serde(default)]
+        before_ts: Option<i64>,
+        #[serde(default)]
+        before_msg_id: Option<String>,
+        #[serde(default)]
+        limit: Option<usize>,
     },
     SyncHistory {
         threads: Vec<(String, String, bool)>,

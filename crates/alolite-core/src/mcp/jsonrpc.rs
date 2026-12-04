@@ -6,7 +6,8 @@ use serde_json::{json, Value};
 
 use super::actions;
 use crate::core::CoreEngine;
-use crate::protocol::wire::{opt_str, WireData};
+use crate::protocol::wire::{opt_str, val_i64, WireData};
+use crate::storage::MessageCursor;
 
 /// Notifications (requests without `id`) produce no response.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -66,6 +67,10 @@ pub struct ToolArgsWireData {
     pub limit: Option<Value>,
     #[serde(rename = "thread_id")]
     pub thread_id: Option<Value>,
+    #[serde(rename = "before_ts")]
+    pub before_ts: Option<Value>,
+    #[serde(rename = "before_msg_id")]
+    pub before_msg_id: Option<Value>,
     #[serde(rename = "query")]
     pub query: Option<Value>,
     #[serde(rename = "to_id")]
@@ -95,6 +100,17 @@ impl ToolArgsWireData {
 
     pub fn thread_id(&self) -> Option<&str> {
         opt_str(self.thread_id.as_ref())
+    }
+
+    pub fn message_cursor(&self) -> Option<MessageCursor> {
+        let before_ts = val_i64(self.before_ts.as_ref())?;
+        let before_msg_id = opt_str(self.before_msg_id.as_ref())
+            .filter(|id| !id.is_empty())
+            .map(str::to_string);
+        Some(MessageCursor {
+            before_ts,
+            before_msg_id,
+        })
     }
 
     pub fn query(&self) -> Option<&str> {
@@ -247,7 +263,9 @@ pub async fn handle_mcp_request(engine: &CoreEngine, req: &Value) -> Option<Valu
                             "type": "object",
                             "properties": {
                                 "thread_id": { "type": "string", "description": "ID hội thoại hoặc nhóm" },
-                                "limit": { "type": "integer", "description": "Số tin nhắn gần nhất (mặc định 50)" }
+                                "limit": { "type": "integer", "description": "Số tin nhắn gần nhất (mặc định 50)" },
+                                "before_ts": { "type": "integer", "description": "Cursor timestamp (ms) để tải tin nhắn cũ hơn" },
+                                "before_msg_id": { "type": "string", "description": "Cursor msg_id đi kèm before_ts để tách các tin cùng timestamp" }
                             },
                             "required": ["thread_id"]
                         }
@@ -337,7 +355,8 @@ async fn execute_tool_call(engine: &CoreEngine, name: &str, args: &Value) -> (bo
                 );
             };
             let limit = tool_args.limit(50, 500);
-            actions::get_messages(engine, tid, limit).await
+            let cursor = tool_args.message_cursor();
+            actions::get_messages(engine, tid, cursor, limit).await
         }
         "zalo_search_messages" => {
             let Some(q) = tool_args.query() else {

@@ -28,6 +28,7 @@ use crate::protocol::sync::{
     fetch_phone_messages, fetch_thread_history, format_phone_sync_final_message, SyncState,
 };
 use crate::protocol::wire::{strip_group_prefix, ActionAck};
+use crate::storage::MessageCursor;
 
 pub(super) fn apply_synced_profile(
     session: &mut Session,
@@ -1205,12 +1206,19 @@ impl CoreEngine {
         }
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors CoreCommand::LoadGroupHistory cursor pagination fields"
+    )]
     pub async fn load_group_history(
         &self,
         group_id: String,
         is_group: bool,
         have: usize,
         fetch_older_cloud: bool,
+        before_ts: Option<i64>,
+        before_msg_id: Option<String>,
+        limit: Option<usize>,
     ) {
         let s = self.session_snapshot();
         if s.login.is_none() {
@@ -1227,18 +1235,55 @@ impl CoreEngine {
             return;
         }
         let start_delete_seq = self.store.delete_seq();
-        let mut t_opt = self
+        let cursor = before_ts.map(|ts| MessageCursor {
+            before_ts: ts,
+            before_msg_id: before_msg_id.filter(|id| !id.is_empty()),
+        });
+        let page_limit = limit.unwrap_or(150).clamp(1, 500);
+        let Some((mut t, has_more_local, next_cursor)) = self
             .store
-            .load_group_history_for(
+            .load_thread_history_page_for(
                 uin,
                 &group_id,
                 is_group && !is_send2me,
-                (have + 300).max(500),
+                cursor.clone(),
+                page_limit,
             )
-            .await;
-        let Some(mut t) = t_opt.take() else {
+            .await
+        else {
             return;
         };
+
+        // Pure local cursor pagination: return older SQLite rows without network fetches or DB re-writes.
+        if cursor.is_some() && !fetch_older_cloud {
+            let deleted_in_flight = self.store.deleted_aliases_since(start_delete_seq);
+            if deleted_in_flight.iter().any(|alias| alias == &t.id) {
+                return;
+            }
+            let deleted_msgs_in_flight = self.store.deleted_messages_since(start_delete_seq);
+            if !deleted_msgs_in_flight.is_empty() {
+                for (alias, msg_id, ts) in &deleted_msgs_in_flight {
+                    if alias == &t.id {
+                        crate::storage::thread_cache::strip_message_from_thread(
+                            &mut t, msg_id, *ts,
+                        );
+                    }
+                }
+            }
+            if !self.store.matches_account_epoch(uin, epoch) {
+                return;
+            }
+            if !t.messages.is_empty() {
+                self.emit(CoreEvent::ThreadsUpdated(vec![t]));
+            }
+            self.emit(CoreEvent::ThreadHistoryPageLoaded {
+                thread_id: group_id,
+                has_more_local,
+                next_before_ts: next_cursor.as_ref().map(|c| c.before_ts),
+                next_before_msg_id: next_cursor.and_then(|c| c.before_msg_id),
+            });
+            return;
+        }
 
         if !is_group && !is_send2me && (fetch_older_cloud || t.messages.is_empty()) {
             let mut one_list = vec![t.clone()];
@@ -1359,6 +1404,14 @@ impl CoreEngine {
                 return;
             }
             self.emit(CoreEvent::ThreadsUpdated(vec![t]));
+        }
+        if self.store.matches_account_epoch(uin, epoch) {
+            self.emit(CoreEvent::ThreadHistoryPageLoaded {
+                thread_id: group_id.clone(),
+                has_more_local,
+                next_before_ts: next_cursor.as_ref().map(|c| c.before_ts),
+                next_before_msg_id: next_cursor.and_then(|c| c.before_msg_id),
+            });
         }
         if fetch_older_cloud && self.store.matches_account_epoch(uin, epoch) {
             if cnt <= have {

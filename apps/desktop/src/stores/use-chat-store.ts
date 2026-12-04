@@ -29,6 +29,10 @@ export interface ChatStoreState {
   threadFilter: "all" | "direct" | "groups";
   searchQuery: string;
   historyReachedStart: Record<string, boolean | undefined>;
+  localHistoryPageByThread: Record<
+    string,
+    { hasMore: boolean; beforeTs: number | null; beforeMsgId: string | null } | undefined
+  >;
   renderLimitByThread: Record<string, number | undefined>;
 
   replyingTo: ChatMessage | null;
@@ -59,6 +63,10 @@ export interface ChatStoreState {
   setRenderLimit: (threadId: string, limit: number) => void;
   expandRenderLimit: (threadId: string, step?: number) => void;
   setHistoryReachedStart: (threadId: string, reached: boolean) => void;
+  setLocalHistoryPage: (
+    threadId: string,
+    page: { hasMore: boolean; beforeTs: number | null; beforeMsgId: string | null },
+  ) => void;
   toggleLocalStar: (threadId: string, msgId: string) => void;
 
   mergeThreadsUpdate: (updates: Thread[]) => void;
@@ -113,6 +121,7 @@ export const useChatStore = create<ChatStoreState>()(
     threadFilter: "all",
     searchQuery: "",
     historyReachedStart: {},
+    localHistoryPageByThread: {},
     renderLimitByThread: {},
 
     replyingTo: null,
@@ -210,6 +219,11 @@ export const useChatStore = create<ChatStoreState>()(
     setHistoryReachedStart: (threadId, reached) =>
       set((state) => {
         state.historyReachedStart[threadId] = reached;
+      }),
+
+    setLocalHistoryPage: (threadId, page) =>
+      set((state) => {
+        state.localHistoryPageByThread[threadId] = page;
       }),
 
     toggleLocalStar: (threadId, msgId) =>
@@ -434,6 +448,7 @@ export const useChatStore = create<ChatStoreState>()(
         syncThreadsIndex(state);
         state.selectedThreadId = null;
         state.historyReachedStart = {};
+        state.localHistoryPageByThread = {};
         state.renderLimitByThread = {};
         state.replyingTo = null;
         state.forwardMsg = null;

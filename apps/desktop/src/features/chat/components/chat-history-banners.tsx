@@ -4,28 +4,54 @@ import type { Thread } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
 import { useChatStore } from "@/stores";
 
+interface LocalHistoryPageState {
+  hasMore: boolean;
+  beforeTs: number | null;
+  beforeMsgId: string | null;
+}
+
 interface ChatHistoryBannersProps {
   thread: Thread;
   canShowMoreLocal: boolean;
+  localHistoryPage?: LocalHistoryPageState;
   reachedStart: boolean;
 }
 
 export function ChatHistoryBanners({
   thread,
   canShowMoreLocal,
+  localHistoryPage,
   reachedStart,
 }: ChatHistoryBannersProps) {
   const expandRenderLimit = useChatStore((s) => s.expandRenderLimit);
-  if (!canShowMoreLocal && reachedStart) return null;
+  const hasMoreInStore = Boolean(localHistoryPage?.hasMore && localHistoryPage.beforeTs !== null);
+  const showLocalButton = canShowMoreLocal || hasMoreInStore;
+  if (!showLocalButton && reachedStart) return null;
+
+  const handleLoadMoreLocal = () => {
+    expandRenderLimit(thread.id, 150);
+    if (
+      !canShowMoreLocal &&
+      hasMoreInStore &&
+      localHistoryPage &&
+      localHistoryPage.beforeTs !== null
+    ) {
+      void loadGroupHistory(thread.id, thread.is_group, thread.messages.length, false, {
+        beforeTs: localHistoryPage.beforeTs,
+        beforeMsgId: localHistoryPage.beforeMsgId,
+        limit: 150,
+      });
+    }
+  };
 
   return (
     <div className="mb-3 flex flex-col items-center gap-2">
-      {canShowMoreLocal ? (
+      {showLocalButton ? (
         <Button
           type="button"
           variant="ghost"
           className="flex h-auto cursor-pointer items-center gap-1.5 self-center rounded-full bg-[rgba(255,255,255,0.05)] px-4 py-1 text-xs text-muted-foreground transition hover:bg-[rgba(255,255,255,0.09)] active:scale-95"
-          onClick={() => expandRenderLimit(thread.id, 150)}
+          onClick={handleLoadMoreLocal}
         >
           <ChevronUp className="h-3 w-3" />
           Xem thêm tin cũ trong máy

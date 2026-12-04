@@ -27,6 +27,21 @@ pub struct StoredThread {
     pub last_ts: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MessageCursor {
+    pub before_ts: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_msg_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MessagePage {
+    pub messages: Vec<StoredMessage>,
+    pub has_more: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<MessageCursor>,
+}
+
 pub struct MessageStore {
     pub conn: Connection,
 }

@@ -28,7 +28,7 @@ pub use threads::{
     persist_threads, persist_threads_with_poll_state, persist_threads_with_ws_state,
 };
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 3;
+pub const CURRENT_SCHEMA_VERSION: i64 = 4;
 
 const SQLITE_PLAINTEXT_HEADER: &[u8] = b"SQLite format 3\0";
 
@@ -533,6 +533,9 @@ impl MessageStore {
         if user_version < 3 {
             migrate_v3(&conn)?;
         }
+        if user_version < 4 {
+            migrate_v4(&conn)?;
+        }
 
         Ok(Self { conn })
     }
@@ -666,6 +669,19 @@ fn migrate_v3(conn: &Connection) -> Result<()> {
         let _ = conn.execute_batch("ROLLBACK");
     }
     res
+}
+
+fn migrate_v4(conn: &Connection) -> Result<()> {
+    // Supports cursor-based history pagination:
+    // WHERE thread_id = ?1 AND (ts, msg_id) < (?2, ?3) ORDER BY ts DESC, msg_id DESC LIMIT ?4
+    conn.execute_batch(
+        "BEGIN;
+         CREATE INDEX IF NOT EXISTS idx_messages_thread_ts_id
+             ON messages(thread_id, ts DESC, msg_id DESC);
+         PRAGMA user_version = 4;
+         COMMIT;",
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1457,7 +1473,7 @@ mod tests {
     }
 
     #[test]
-    fn call_message_roundtrips_outcome_and_duration_without_v3_migration() {
+    fn call_message_roundtrips_outcome_and_duration_without_extra_schema_columns() {
         use crate::protocol::messaging::{CallOutcome, ChatMessage, MessageKind};
 
         let mut store = MessageStore::open(":memory:").unwrap();

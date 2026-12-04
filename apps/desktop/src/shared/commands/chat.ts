@@ -96,15 +96,22 @@ export function forwardMessage(
   return getIpcClient().forwardMessage(targetId, isGroup, msg);
 }
 
+export interface LocalHistoryCursor {
+  beforeTs?: number | null;
+  beforeMsgId?: string | null;
+  limit?: number | null;
+}
+
 export function loadGroupHistory(
   threadId: string,
   isGroup: boolean,
   loadedCount: number,
   fetchOlderCloud = false,
+  cursor?: LocalHistoryCursor,
 ): Promise<void> {
   const client = getIpcClient();
   if (!client.isTauriRuntime()) return Promise.resolve();
-  return client.loadGroupHistory(threadId, isGroup, loadedCount, fetchOlderCloud);
+  return client.loadGroupHistory(threadId, isGroup, loadedCount, fetchOlderCloud, cursor);
 }
 
 export function markThreadReadLocal(threadId: string): Promise<void> {

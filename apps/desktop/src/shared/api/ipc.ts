@@ -117,7 +117,13 @@ export const ipc = {
   deleteSavedAccount: (uin: string) => dispatch({ type: "DeleteSavedAccount", payload: { uin } }),
   wipeLocalData: () => dispatch({ type: "WipeLocalData" }),
   refreshThreads: (manual = false) => dispatch({ type: "RefreshThreads", payload: { manual } }),
-  loadGroupHistory: (groupId: string, isGroup: boolean, have: number, fetchOlderCloud = false) =>
+  loadGroupHistory: (
+    groupId: string,
+    isGroup: boolean,
+    have: number,
+    fetchOlderCloud = false,
+    cursor?: { beforeTs?: number | null; beforeMsgId?: string | null; limit?: number | null },
+  ) =>
     dispatch({
       type: "LoadGroupHistory",
       payload: {
@@ -125,6 +131,9 @@ export const ipc = {
         is_group: isGroup,
         have,
         fetch_older_cloud: fetchOlderCloud,
+        ...(cursor?.beforeTs != null ? { before_ts: cursor.beforeTs } : {}),
+        ...(cursor?.beforeMsgId ? { before_msg_id: cursor.beforeMsgId } : {}),
+        ...(cursor?.limit != null ? { limit: cursor.limit } : {}),
       },
     }),
   syncHistory: (threads: [string, string, boolean][]) =>
