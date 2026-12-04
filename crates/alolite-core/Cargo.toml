@@ -65,6 +65,9 @@ tokio = { version = "1", default-features = false, features = [
 # Local SQLite Storage
 rusqlite = { version = "0.44", default-features = false, features = ["bundled-sqlcipher", "cache"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.11", optional = true }
+
 [dev-dependencies]
 alolite-protocol = { path = "../alolite-protocol", features = ["test-utils"] }
 alolite-common = { path = "../alolite-common", features = ["test-utils"] }
