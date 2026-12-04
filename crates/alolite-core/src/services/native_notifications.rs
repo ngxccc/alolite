@@ -5,6 +5,12 @@ use std::{
 };
 use tokio::io::AsyncReadExt;
 
+impl From<std::io::Error> for NotificationError {
+    fn from(_: std::io::Error) -> Self {
+        Self::Io
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AuthorizationStatus {
     NotDetermined,
@@ -88,7 +94,13 @@ async fn invoke(
                 .stderr(Stdio::null())
                 .kill_on_drop(true)
                 .spawn()
-                .map_err(|_| NotificationError::HelperUnavailable)?
+                .map_err(|err| {
+                    crate::logger::log_error(
+                        "notifications",
+                        &format!("spawn helper failed: {err}"),
+                    );
+                    NotificationError::HelperUnavailable
+                })?
         }
         Err(_) => return Err(NotificationError::HelperUnavailable),
     };
@@ -100,21 +112,25 @@ async fn invoke(
             .ok_or(NotificationError::Io)?
             .take(4097)
             .read_to_end(&mut output)
-            .await
-            .map_err(|_| NotificationError::Io)?;
+            .await?;
         if output.len() > 4096 {
             return Err(NotificationError::InvalidResponse);
         }
-        if !child
-            .wait()
-            .await
-            .map_err(|_| NotificationError::Io)?
-            .success()
-        {
+        if !child.wait().await?.success() {
             return Err(NotificationError::InvalidResponse);
         }
-        parse_status(std::str::from_utf8(&output).map_err(|_| NotificationError::InvalidResponse)?)
+        #[allow(
+            clippy::map_err_ignore,
+            reason = "Raw helper output must not leak into NotificationError"
+        )]
+        let status =
+            std::str::from_utf8(&output).map_err(|_| NotificationError::InvalidResponse)?;
+        parse_status(status)
     };
+    #[allow(
+        clippy::map_err_ignore,
+        reason = "tokio Elapsed maps directly to NotificationError::Timeout"
+    )]
     tokio::time::timeout(deadline, operation)
         .await
         .map_err(|_| NotificationError::Timeout)?

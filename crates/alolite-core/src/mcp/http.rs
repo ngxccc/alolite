@@ -71,10 +71,15 @@ async fn read_http_request<R: AsyncRead + Unpin>(
     for line in head.lines().skip(1) {
         if let Some((name, val)) = line.split_once(':') {
             if name.trim().eq_ignore_ascii_case("content-length") {
-                content_length = val
+                #[allow(
+                    clippy::map_err_ignore,
+                    reason = "ParseIntError maps to fixed HttpReadError::MalformedContentLength"
+                )]
+                let parsed = val
                     .trim()
                     .parse::<usize>()
                     .map_err(|_| HttpReadError::MalformedContentLength)?;
+                content_length = parsed;
                 if content_length > MAX_HTTP_BODY_BYTES {
                     return Err(HttpReadError::PayloadTooLarge);
                 }
@@ -156,13 +161,13 @@ pub async fn serve_http_listener(
                 Err(HttpReadError::PayloadTooLarge) => {
                     let body_str = json!({ "ok": false, "error": "Payload Too Large" }).to_string();
                     let resp = json_http_response("413 Payload Too Large", &body_str, false);
-                    let _ = stream.write_all(resp.as_bytes()).await;
+                    drop(stream.write_all(resp.as_bytes()).await);
                     return;
                 }
                 Err(HttpReadError::HeaderTooLarge | HttpReadError::MalformedContentLength) => {
                     let body_str = json!({ "ok": false, "error": "Bad Request" }).to_string();
                     let resp = json_http_response("400 Bad Request", &body_str, false);
-                    let _ = stream.write_all(resp.as_bytes()).await;
+                    drop(stream.write_all(resp.as_bytes()).await);
                     return;
                 }
                 Err(HttpReadError::EmptyOrClosed) => return,
@@ -170,7 +175,7 @@ pub async fn serve_http_listener(
 
             if req.method == "OPTIONS" {
                 let cors = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization\r\nContent-Length: 0\r\n\r\n";
-                let _ = stream.write_all(cors.as_bytes()).await;
+                drop(stream.write_all(cors.as_bytes()).await);
                 return;
             }
 
@@ -186,7 +191,7 @@ pub async fn serve_http_listener(
                         body_str.len(),
                         body_str
                     );
-                    let _ = stream.write_all(resp.as_bytes()).await;
+                    drop(stream.write_all(resp.as_bytes()).await);
                     return;
                 }
             }
@@ -202,7 +207,7 @@ pub async fn serve_http_listener(
             };
             let body_str = serde_json::to_string(&json_val).unwrap_or_else(|_| "{}".into());
             let resp = json_http_response(status_text, &body_str, true);
-            let _ = stream.write_all(resp.as_bytes()).await;
+            drop(stream.write_all(resp.as_bytes()).await);
         });
     }
 }

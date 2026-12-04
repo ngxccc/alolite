@@ -661,9 +661,9 @@ fn decode_control_request_body(cmd: u16, sub_cmd: u8, payload: &[u8]) -> Result<
                 Ok(ControlBody::Empty)
             }
             8 => {
-                let arr: [u8; 8] = payload
-                    .try_into()
-                    .map_err(|_| anyhow::anyhow!("REQ_FORWARD subCmd 8 expects 8 bytes"))?;
+                let arr: [u8; 8] = payload.try_into().map_err(|err| {
+                    anyhow::anyhow!("REQ_FORWARD subCmd 8 expects 8 bytes: {err}")
+                })?;
                 Ok(ControlBody::ForwardPrime(arr))
             }
             10 => {

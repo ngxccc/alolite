@@ -169,7 +169,7 @@ fn gcm_decrypt(key: &[u8], blob: &[u8]) -> Result<Vec<u8>> {
     }
     let nonce: &aes_gcm::Nonce<U16> = (&blob[..16])
         .try_into()
-        .map_err(|_| anyhow!("invalid nonce length"))?;
+        .map_err(|err| anyhow!("invalid nonce length: {err}"))?;
     let payload = Payload {
         msg: &blob[32..],
         aad: &blob[16..32],
@@ -652,13 +652,13 @@ async fn run_once(
                         return Err(anyhow!("auth rejected: {text}"));
                     }
                     authed = true;
-                    let _ = tx.send(WsEvent {
+                    drop(tx.send(WsEvent {
                         cmd,
                         sub_cmd,
                         version,
                         payload: auth.clone(),
                         ws_cursor_snapshot: None,
-                    });
+                    }));
 
                     for (qcmd, qsub) in queues_from_auth(&auth) {
                         let id = format!("req_{req_id}");
@@ -701,11 +701,12 @@ async fn run_once(
                             "lastId": "1",
                             "reqId": id,
                         });
-                        let _ = ws
-                            .send(Message::Binary(
+                        drop(
+                            ws.send(Message::Binary(
                                 encode_frame(ws::GET_MSG, 0, 1, Some(&get_req)).into(),
                             ))
-                            .await;
+                            .await,
+                        );
                         trace(format!("-> get_msg 570_0 {id}"));
                     }
                 }
@@ -724,24 +725,25 @@ async fn run_once(
                         .unwrap_or_else(|| json!([]));
                     let id = format!("req_{req_id}");
                     req_id += 1;
-                    let _ = ws
-                        .send(Message::Binary(
+                    drop(
+                        ws.send(Message::Binary(
                             pull_next_frame(cmd, sub_cmd, &id, last_id, pre_ids).into(),
                         ))
-                        .await;
+                        .await,
+                    );
                     trace(format!("-> pull next {qkey} {id}"));
                 }
                 let ws_cursor_snapshot = queue_state.lock().ok().and_then(|mut st| {
                     st.update_from_payload(cmd, sub_cmd, &payload)
                         .then(|| st.clone())
                 });
-                let _ = tx.send(WsEvent {
+                drop(tx.send(WsEvent {
                     cmd,
                     sub_cmd,
                     version,
                     payload,
                     ws_cursor_snapshot,
-                });
+                }));
             }
         }
     }

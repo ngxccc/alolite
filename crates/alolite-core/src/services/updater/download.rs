@@ -125,5 +125,5 @@ pub async fn download_release(
     };
     tokio::time::timeout(limits.timeout, transfer)
         .await
-        .map_err(|_| "Tải gói cập nhật quá thời gian cho phép".to_string())?
+        .map_err(|err| format!("Tải gói cập nhật quá thời gian cho phép: {err}"))?
 }

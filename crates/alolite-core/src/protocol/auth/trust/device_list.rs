@@ -118,6 +118,10 @@ pub struct JsDeviceList {
 
 impl JsDeviceList {
     pub fn from_json(json: &str) -> Result<Self> {
+        #[allow(
+            clippy::map_err_ignore,
+            reason = "TrustError parity requires fixed device_list_struct message"
+        )]
         serde_json::from_str(json).map_err(|_| TrustError::device_list_struct())
     }
 
@@ -253,6 +257,10 @@ impl ParsedList {
 }
 
 fn parse_list(bytes: &[u8]) -> Result<ParsedList> {
+    #[allow(
+        clippy::map_err_ignore,
+        reason = "TrustError parity requires fixed data_encoding message"
+    )]
     let mut wire =
         DeviceList::decode(bytes).map_err(|_| TrustError::data_encoding("device_list"))?;
     let received = wire

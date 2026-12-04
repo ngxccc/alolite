@@ -168,7 +168,7 @@ impl UnreadState {
         if let Some(last) = messages
             .iter()
             .filter(|m| numeric_id(&m.id).is_some())
-            .max_by(|a, b| compare_ids(&a.id, &b.id).unwrap())
+            .max_by(|a, b| compare_ids(&a.id, &b.id).unwrap_or(std::cmp::Ordering::Equal))
         {
             self.advance_seen(&last.id);
             self.marked_unread = false;

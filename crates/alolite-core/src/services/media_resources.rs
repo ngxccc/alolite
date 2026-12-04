@@ -63,6 +63,11 @@ impl std::fmt::Display for MediaError {
     }
 }
 impl std::error::Error for MediaError {}
+impl From<std::io::Error> for MediaError {
+    fn from(_: std::io::Error) -> Self {
+        Self::Io
+    }
+}
 fn network_error(error: reqwest::Error) -> MediaError {
     if error.is_timeout() {
         MediaError::Timeout
@@ -134,6 +139,10 @@ pub async fn fetch_bounded(
         )
         .await
     };
+    #[allow(
+        clippy::map_err_ignore,
+        reason = "tokio Elapsed maps directly to MediaError::Timeout"
+    )]
     let bytes = tokio::time::timeout(Duration::from_secs(30), operation)
         .await
         .map_err(|_| MediaError::Timeout)??;
@@ -166,7 +175,7 @@ impl AtomicPrivateFile {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let file = options.open(&partial).map_err(|_| MediaError::Io)?;
+        let file = options.open(&partial)?;
         Ok(Self {
             partial,
             destination: destination.to_owned(),
@@ -175,20 +184,13 @@ impl AtomicPrivateFile {
         })
     }
     pub fn write_all(&mut self, bytes: &[u8]) -> Result<(), MediaError> {
-        self.file
-            .as_mut()
-            .ok_or(MediaError::Io)?
-            .write_all(bytes)
-            .map_err(|_| MediaError::Io)
+        self.file.as_mut().ok_or(MediaError::Io)?.write_all(bytes)?;
+        Ok(())
     }
     pub fn commit(mut self) -> Result<(), MediaError> {
-        self.file
-            .as_ref()
-            .ok_or(MediaError::Io)?
-            .sync_all()
-            .map_err(|_| MediaError::Io)?;
+        self.file.as_ref().ok_or(MediaError::Io)?.sync_all()?;
         drop(self.file.take());
-        std::fs::rename(&self.partial, &self.destination).map_err(|_| MediaError::Io)?;
+        std::fs::rename(&self.partial, &self.destination)?;
         self.committed = true;
         Ok(())
     }
@@ -197,7 +199,7 @@ impl Drop for AtomicPrivateFile {
     fn drop(&mut self) {
         drop(self.file.take());
         if !self.committed {
-            let _ = std::fs::remove_file(&self.partial);
+            drop(std::fs::remove_file(&self.partial));
         }
     }
 }
@@ -257,12 +259,11 @@ impl PrivateMediaCache {
         let directory = root.join(crate::common::hex_lower(&Sha256::digest(
             account.as_bytes(),
         )));
-        std::fs::create_dir_all(&directory).map_err(|_| MediaError::Io)?;
+        std::fs::create_dir_all(&directory)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700))
-                .map_err(|_| MediaError::Io)?;
+            std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700))?;
         }
         Ok(Self {
             directory,
@@ -277,16 +278,16 @@ impl PrivateMediaCache {
     }
     pub fn touch(&self, key: &MediaKey) -> Result<(), MediaError> {
         let path = self.path_for(key)?;
-        let file = std::fs::File::open(path).map_err(|_| MediaError::Io)?;
-        file.set_times(std::fs::FileTimes::new().set_modified(std::time::SystemTime::now()))
-            .map_err(|_| MediaError::Io)
+        let file = std::fs::File::open(path)?;
+        file.set_times(std::fs::FileTimes::new().set_modified(std::time::SystemTime::now()))?;
+        Ok(())
     }
     /// Only cache-owned regular .media files are candidates; saved originals are not tracked.
     pub fn prune(&self) -> Result<u64, MediaError> {
         let mut entries = Vec::new();
         let mut total = 0u64;
-        for entry in std::fs::read_dir(&self.directory).map_err(|_| MediaError::Io)? {
-            let entry = entry.map_err(|_| MediaError::Io)?;
+        for entry in std::fs::read_dir(&self.directory)? {
+            let entry = entry?;
             let name = entry.file_name();
             let name = name.to_string_lossy();
             if name.len() != 70
@@ -298,10 +299,7 @@ impl PrivateMediaCache {
             {
                 continue;
             }
-            let meta = entry
-                .path()
-                .symlink_metadata()
-                .map_err(|_| MediaError::Io)?;
+            let meta = entry.path().symlink_metadata()?;
             if !meta.is_file() {
                 continue;
             }
@@ -317,7 +315,7 @@ impl PrivateMediaCache {
             if total <= DISK_BUDGET {
                 break;
             }
-            std::fs::remove_file(path).map_err(|_| MediaError::Io)?;
+            std::fs::remove_file(path)?;
             total -= size;
         }
         Ok(total)

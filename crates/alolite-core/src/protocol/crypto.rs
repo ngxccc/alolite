@@ -14,12 +14,12 @@ pub fn encode_aes(key: &[u8], text: &str) -> anyhow::Result<String> {
         16 => {
             let enc = cbc::Encryptor::<Aes128>::new_from_slices(key, &ZERO_IV)?;
             enc.encrypt_padded::<Pkcs7>(&mut buf, text.len())
-                .map_err(|_| anyhow::anyhow!("AES-128 padding failed"))?
+                .map_err(|err| anyhow::anyhow!("AES-128 padding failed: {err:?}"))?
         }
         32 => {
             let enc = cbc::Encryptor::<Aes256>::new_from_slices(key, &ZERO_IV)?;
             enc.encrypt_padded::<Pkcs7>(&mut buf, text.len())
-                .map_err(|_| anyhow::anyhow!("AES-256 padding failed"))?
+                .map_err(|err| anyhow::anyhow!("AES-256 padding failed: {err:?}"))?
         }
         len => anyhow::bail!("Invalid AES key length: {len} (expected 16 or 32)"),
     };
@@ -33,13 +33,15 @@ pub fn decode_aes(key: &[u8], b64: &str) -> anyhow::Result<String> {
     let pt = match key.len() {
         16 => {
             let dec = cbc::Decryptor::<Aes128>::new_from_slices(key, &ZERO_IV)?;
-            dec.decrypt_padded::<Pkcs7>(&mut buf)
-                .map_err(|_| anyhow::anyhow!("AES-128 unpad failed (wrong key or not PKCS7)"))?
+            dec.decrypt_padded::<Pkcs7>(&mut buf).map_err(|err| {
+                anyhow::anyhow!("AES-128 unpad failed (wrong key or not PKCS7): {err:?}")
+            })?
         }
         32 => {
             let dec = cbc::Decryptor::<Aes256>::new_from_slices(key, &ZERO_IV)?;
-            dec.decrypt_padded::<Pkcs7>(&mut buf)
-                .map_err(|_| anyhow::anyhow!("AES-256 unpad failed (wrong key or not PKCS7)"))?
+            dec.decrypt_padded::<Pkcs7>(&mut buf).map_err(|err| {
+                anyhow::anyhow!("AES-256 unpad failed (wrong key or not PKCS7): {err:?}")
+            })?
         }
         len => anyhow::bail!("Invalid AES key length: {len} (expected 16 or 32)"),
     };
@@ -66,6 +68,10 @@ pub fn md5_hex_bytes(bytes: &[u8]) -> String {
     let out = h.finalize();
     out.iter().fold(String::with_capacity(32), |mut acc, b| {
         use std::fmt::Write;
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "fmt::Write for String is infallible"
+        )]
         let _ = write!(acc, "{b:02x}");
         acc
     })

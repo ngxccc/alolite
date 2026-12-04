@@ -2,6 +2,22 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct WireError;
 
+impl From<std::array::TryFromSliceError> for WireError {
+    fn from(_: std::array::TryFromSliceError) -> Self {
+        Self
+    }
+}
+impl From<std::num::TryFromIntError> for WireError {
+    fn from(_: std::num::TryFromIntError) -> Self {
+        Self
+    }
+}
+impl From<std::string::FromUtf8Error> for WireError {
+    fn from(_: std::string::FromUtf8Error) -> Self {
+        Self
+    }
+}
+
 type WireResult<T> = Result<T, WireError>;
 
 enum Value<'a> {
@@ -47,10 +63,10 @@ fn for_each_field<'a>(
                 }
                 let (head, rest) = buf.split_at(8);
                 buf = rest;
-                Value::Fixed64(u64::from_le_bytes(head.try_into().map_err(|_| WireError)?))
+                Value::Fixed64(u64::from_le_bytes(head.try_into()?))
             }
             2 => {
-                let len = usize::try_from(read_varint(&mut buf)?).map_err(|_| WireError)?;
+                let len = usize::try_from(read_varint(&mut buf)?)?;
                 if buf.len() < len {
                     return Err(WireError);
                 }
@@ -70,7 +86,7 @@ fn for_each_field<'a>(
 }
 
 fn utf8(bytes: &[u8]) -> WireResult<String> {
-    String::from_utf8(bytes.to_vec()).map_err(|_| WireError)
+    Ok(String::from_utf8(bytes.to_vec())?)
 }
 
 fn put_varint(out: &mut Vec<u8>, mut value: u64) {

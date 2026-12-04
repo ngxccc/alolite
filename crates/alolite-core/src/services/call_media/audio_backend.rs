@@ -344,8 +344,8 @@ mod pulse {
 
     impl PulsePlayback {
         pub fn open(playback_dev: Option<&str>) -> Result<Self> {
-            let app_name = CString::new("AloLite").expect("static string");
-            let pb_stream = CString::new("ZRTC Playback").expect("static string");
+            let app_name = c"AloLite";
+            let pb_stream = c"ZRTC Playback";
             let pb_dev_c = playback_dev.map(CString::new).transpose()?;
             let ss = PulseAudioBackend::sample_spec();
             let pb_attr = PulseAudioBackend::playback_buffer_attr();
@@ -418,8 +418,8 @@ mod pulse {
 
     impl PulseCapture {
         pub fn open(capture_dev: Option<&str>) -> Result<Self> {
-            let app_name = CString::new("AloLite").expect("static string");
-            let cap_stream = CString::new("ZRTC Capture").expect("static string");
+            let app_name = c"AloLite";
+            let cap_stream = c"ZRTC Capture";
             let cap_dev_c = capture_dev.map(CString::new).transpose()?;
             let ss = PulseAudioBackend::sample_spec();
             let cap_attr = PulseAudioBackend::capture_buffer_attr();
@@ -525,9 +525,9 @@ mod pulse {
         }
 
         pub fn open(playback_dev: Option<&str>, capture_dev: Option<&str>) -> Result<Self> {
-            let app_name = CString::new("AloLite").expect("static string");
-            let pb_stream = CString::new("ZRTC Playback").expect("static string");
-            let cap_stream = CString::new("ZRTC Capture").expect("static string");
+            let app_name = c"AloLite";
+            let pb_stream = c"ZRTC Playback";
+            let cap_stream = c"ZRTC Capture";
             let pb_dev_c = playback_dev.map(CString::new).transpose()?;
             let cap_dev_c = capture_dev.map(CString::new).transpose()?;
 
@@ -683,7 +683,7 @@ mod pulse {
             if mainloop.is_null() {
                 anyhow::bail!("failed to create PulseAudio mainloop");
             }
-            let app_name = CString::new("AloLite").expect("static string");
+            let app_name = c"AloLite";
             // SAFETY: `mainloop` is valid and non-null.
             let api = unsafe { pa_mainloop_get_api(mainloop) };
             // SAFETY: `api` and `app_name` are valid.

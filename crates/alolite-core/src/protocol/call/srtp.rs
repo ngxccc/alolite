@@ -252,6 +252,10 @@ fn apply_aes_cm(
 }
 
 fn compute_auth_tag(auth_key: &[u8; 20], data: &[u8], roc: u32) -> [u8; SRTP_AUTH_TAG_LEN] {
+    #[allow(
+        clippy::expect_used,
+        reason = "HMAC-SHA1 accepts any key length; 20-byte slice cannot fail"
+    )]
     let mut mac =
         <HmacSha1 as KeyInit>::new_from_slice(auth_key).expect("HMAC-SHA1 accepts 20-byte key");
     mac.update(data);

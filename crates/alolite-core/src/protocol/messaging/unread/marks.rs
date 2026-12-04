@@ -168,7 +168,7 @@ pub fn parse_manual_unread_marks(response: &Value) -> anyhow::Result<Vec<ManualU
     let decoded;
     let data = if let Some(text) = raw.as_str() {
         decoded = serde_json::from_str::<Value>(text)
-            .map_err(|_| anyhow::anyhow!("Invalid manual unread payload"))?;
+            .map_err(|err| anyhow::anyhow!("Invalid manual unread payload: {err}"))?;
         &decoded
     } else {
         raw

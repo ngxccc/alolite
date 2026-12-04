@@ -80,6 +80,10 @@ pub(super) struct PrivateKey([u8; 32]);
 
 impl PrivateKey {
     pub(super) fn parse(bytes: &[u8]) -> Result<Self> {
+        #[allow(
+            clippy::map_err_ignore,
+            reason = "TrustError::bad_key_length reports slice length"
+        )]
         let raw = <[u8; PRIVATE_KEY_LEN]>::try_from(bytes)
             .map_err(|_| TrustError::bad_key_length(bytes.len()))?;
         Ok(Self(raw))
@@ -146,6 +150,10 @@ impl PrivateKey {
 }
 
 pub(super) fn fill_random(buf: &mut [u8]) -> Result<()> {
+    #[allow(
+        clippy::map_err_ignore,
+        reason = "getrandom::Error maps to fixed InternalError"
+    )]
     getrandom::fill(buf).map_err(|_| {
         TrustError::new(
             super::error::ErrorCode::InternalError,

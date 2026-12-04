@@ -99,9 +99,9 @@ pub async fn fetch_sync_v2_messages(s: &Session, url: &str) -> Result<Vec<Parsed
     }
 
     let bytes = resp.bytes().await?;
-    let decompressed = zstd::decode_all(std::io::Cursor::new(&bytes)).map_err(|_| {
+    let decompressed = zstd::decode_all(std::io::Cursor::new(&bytes)).map_err(|err| {
         anyhow::anyhow!(
-            "Gói Sync v2 đang mã hoá zprotoSync2 (hãy dùng luồng đồng bộ tiêu chuẩn pull_mobile_msg)"
+            "Gói Sync v2 đang mã hoá zprotoSync2 (hãy dùng luồng đồng bộ tiêu chuẩn pull_mobile_msg): {err}"
         )
     })?;
     parse_sync_chunk(&decompressed)

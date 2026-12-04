@@ -137,6 +137,10 @@ pub fn get_relink_id(
 }
 
 fn new_mac(key: &[u8]) -> Result<HmacSha256> {
+    #[allow(
+        clippy::map_err_ignore,
+        reason = "TrustError::bad_secret_size reports key length"
+    )]
     HmacSha256::new_from_slice(key).map_err(|_| TrustError::bad_secret_size(SECRET_NAME, key.len()))
 }
 
@@ -167,6 +171,10 @@ pub fn create_companion_linking_proof(
     check_secret(linking_secret)?;
     let wire_platform = platform.companion_wire()?;
 
+    #[allow(
+        clippy::map_err_ignore,
+        reason = "TrustError parity requires fixed data_encoding message"
+    )]
     let data = LinkingData::decode(linking_data)
         .map_err(|_| TrustError::data_encoding("primary_linking_data"))?;
     let mut metadata = data
@@ -177,6 +185,10 @@ pub fn create_companion_linking_proof(
     mac.update(linking_data);
     mac.update(&metadata.primary_ik_public);
     // `verify_slice` compares in constant time.
+    #[allow(
+        clippy::map_err_ignore,
+        reason = "MAC mismatch maps to fixed TrustError::linking_mac"
+    )]
     mac.verify_slice(linking_hmac)
         .map_err(|_| TrustError::linking_mac())?;
 

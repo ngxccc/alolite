@@ -107,7 +107,7 @@ pub fn decrypt_and_unpack_zdb4_container(
     let key_32: &[u8; 32] = hex_key
         .as_bytes()
         .try_into()
-        .map_err(|_| anyhow::anyhow!("derived ZDB4.0 key length mismatch"))?;
+        .map_err(|err| anyhow::anyhow!("derived ZDB4.0 key length mismatch: {err}"))?;
 
     type Aes256CbcDec = cbc::Decryptor<aes::Aes256>;
     const CHUNK_SIZE: usize = 65_536;

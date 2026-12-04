@@ -2,6 +2,10 @@
     clippy::print_stdout,
     reason = "Cargo build script directives must be printed to stdout"
 )]
+#![allow(
+    clippy::expect_used,
+    reason = "Build script must fail fast when required native dependencies are missing"
+)]
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(alolite_call_native)");
