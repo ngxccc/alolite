@@ -348,3 +348,95 @@ export function checkCoreEngineAsyncBlockingFs(repoRoot: string): ArchitectureVi
   }
   return violations;
 }
+
+const TAKE_ONLY_RE = /^[a-zA-Z_][a-zA-Z0-9_.]*\.take\(\)$/;
+
+export function evaluateDropCallSwallowing(
+  relPath: string,
+  source: string,
+): ArchitectureViolation[] {
+  const violations: ArchitectureViolation[] = [];
+  const lines = source.split("\n");
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = (lines[i] ?? "").trim();
+    if (trimmed.startsWith("//")) {
+      continue;
+    }
+    if (trimmed.startsWith("#[cfg(test)]")) {
+      break;
+    }
+
+    const match = /\bdrop\s*\(/.exec(trimmed);
+    if (!match) {
+      continue;
+    }
+
+    let depth = 0;
+    let started = false;
+    let inner = "";
+    for (let j = i; j < Math.min(lines.length, i + 15); j += 1) {
+      const lineText = (lines[j] ?? "").replace(/\/\/.*$/, "");
+      const startCol = j === i ? lineText.indexOf("drop") : 0;
+      for (let k = Math.max(0, startCol); k < lineText.length; k += 1) {
+        const ch = lineText[k];
+        if (ch === "(") {
+          if (started) {
+            inner += ch;
+          }
+          depth += 1;
+          started = true;
+        } else if (ch === ")") {
+          depth -= 1;
+          if (depth === 0) {
+            break;
+          }
+          if (started) {
+            inner += ch;
+          }
+        } else if (started) {
+          inner += ch;
+        }
+      }
+      if (started && depth === 0) {
+        break;
+      }
+      if (started) {
+        inner += " ";
+      }
+    }
+
+    const compact = inner.trim().replaceAll(/\s+/g, " ");
+    if (!compact || TAKE_ONLY_RE.test(compact)) {
+      continue;
+    }
+    if (compact.includes("(") || compact.includes(".await")) {
+      violations.push({
+        rule: "no-drop-call-swallow",
+        location: `${relPath}:${i + 1}`,
+        message:
+          'do not use `drop(...)` to swallow a call\'s return value/Result; handle or log the error, or use `#[allow(clippy::let_underscore_must_use, reason = "...")] let _ = ...;` for best-effort cleanup',
+      });
+    }
+  }
+
+  return violations;
+}
+
+export function checkDropCallErrorSwallowing(repoRoot: string): ArchitectureViolation[] {
+  const violations: ArchitectureViolation[] = [];
+  const srcRoots = [
+    path.join(repoRoot, "crates/alolite-core/src"),
+    path.join(repoRoot, "crates/alolite-desktop/src"),
+  ];
+  for (const srcRoot of srcRoots) {
+    for (const filePath of walkFiles(srcRoot, (p) => p.endsWith(".rs"))) {
+      if (path.basename(filePath) === "tests.rs") {
+        continue;
+      }
+      const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
+      violations.push(...evaluateDropCallSwallowing(rel, readFileSync(filePath, "utf8")));
+    }
+  }
+  return violations;
+}

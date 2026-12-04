@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   checkAppPathsBoundary,
+  checkDropCallErrorSwallowing,
   checkStoreHandleBoundary,
   checkTauriCommandBlockingReads,
   evaluateRustLineRules,
@@ -241,6 +242,43 @@ describe("rust boundary guardrails", () => {
     const hits = checkCoreEngineAsyncBlockingFs(fakeRepo);
     expect(hits.map((h: { location: string }) => h.location)).toEqual([
       "crates/alolite-core/src/core/engine/sample.rs:2",
+    ]);
+  });
+
+  it("checkDropCallErrorSwallowing flags drop(<call>) while allowing guard/take drops and #[cfg(test)]", () => {
+    const fakeRepo = mkdtempSync(path.join(tmpdir(), "alolite-drop-call-"));
+    tempRepos.push(fakeRepo);
+    mkdirSync(path.join(fakeRepo, "crates/alolite-core/src"), { recursive: true });
+    mkdirSync(path.join(fakeRepo, "crates/alolite-desktop/src"), { recursive: true });
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-core/src/sample.rs"),
+      [
+        "fn ok_drops(guard: MutexGuard<()>, mut file: Option<File>) {",
+        "  drop(guard);",
+        "  drop(file.take());",
+        "}",
+        "fn bad_drops() {",
+        "  drop(std::fs::remove_file(&p));",
+        "  drop(",
+        "    tokio::task::spawn_blocking(move || {}).await",
+        "  );",
+        "}",
+        "#[cfg(test)]",
+        "mod tests {",
+        "  fn test_ok() { drop(std::fs::remove_file(&p)); }",
+        "}",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-desktop/src/win.rs"),
+      "fn show() { drop(win.show()); }\n",
+    );
+
+    const hits = checkDropCallErrorSwallowing(fakeRepo);
+    expect(hits.map((h) => h.location)).toEqual([
+      "crates/alolite-core/src/sample.rs:6",
+      "crates/alolite-core/src/sample.rs:7",
+      "crates/alolite-desktop/src/win.rs:1",
     ]);
   });
 });
