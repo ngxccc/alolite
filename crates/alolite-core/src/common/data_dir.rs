@@ -437,7 +437,11 @@ pub fn write_private_atomic(path: &Path, contents: &[u8]) -> Result<()> {
     })();
     if result.is_err() {
         // Preserve the original failure if best-effort temporary cleanup also fails.
-        drop(std::fs::remove_file(&temporary));
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort temp cleanup must not mask primary error"
+        )]
+        let _ = std::fs::remove_file(&temporary);
     }
     result
 }

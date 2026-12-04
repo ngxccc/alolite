@@ -21,10 +21,14 @@ impl MessageStore {
             ],
         )?;
         if rows == 0 && !msg.raw_json.is_empty() {
-            drop(self.conn.execute(
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort raw_json backfill on duplicate msg_id"
+            )]
+            let _ = self.conn.execute(
                 "UPDATE messages SET raw_json = ?1, msg_type = ?2, text = ?4 WHERE msg_id = ?3",
                 params![msg.raw_json, msg.msg_type, msg.msg_id, msg.text],
-            ));
+            );
         }
         Ok(rows > 0)
     }

@@ -156,12 +156,14 @@ impl TrayController {
                 applied_count = target;
 
                 let c_for_tray = Arc::clone(&c);
-                drop(
-                    tokio::task::spawn_blocking(move || {
-                        c_for_tray.apply_tray_visuals(target);
-                    })
-                    .await,
-                );
+                #[allow(
+                    clippy::let_underscore_must_use,
+                    reason = "best-effort tray icon update task"
+                )]
+                let _ = tokio::task::spawn_blocking(move || {
+                    c_for_tray.apply_tray_visuals(target);
+                })
+                .await;
                 launcher_badge::update_launcher_badge_async(&c.app, target).await;
             }
         });
@@ -184,18 +186,36 @@ impl TrayController {
 
     pub fn show_main_window(&self) {
         if let Some(win) = self.app.get_webview_window("main") {
-            drop(win.unminimize());
-            drop(win.show());
-            drop(win.set_focus());
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort tray window restore"
+            )]
+            {
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
         }
-        drop(self.toggle_item.set_text(LABEL_HIDE));
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort tray menu label sync"
+        )]
+        let _ = self.toggle_item.set_text(LABEL_HIDE);
     }
 
     pub fn hide_main_window(&self) {
         if let Some(win) = self.app.get_webview_window("main") {
-            drop(win.hide());
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort tray window hide"
+            )]
+            let _ = win.hide();
         }
-        drop(self.toggle_item.set_text(LABEL_SHOW));
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort tray menu label sync"
+        )]
+        let _ = self.toggle_item.set_text(LABEL_SHOW);
     }
 
     /// Re-syncs the Show/Hide tray menu label after OS taskbar minimize/restore/focus events.
@@ -204,10 +224,13 @@ impl TrayController {
             return;
         };
         let shown = win.is_visible().unwrap_or(false) && !win.is_minimized().unwrap_or(false);
-        drop(
-            self.toggle_item
-                .set_text(if shown { LABEL_HIDE } else { LABEL_SHOW }),
-        );
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort tray menu label sync"
+        )]
+        let _ = self
+            .toggle_item
+            .set_text(if shown { LABEL_HIDE } else { LABEL_SHOW });
     }
 
     pub fn seed_from_snapshot(&self, threads: &[Thread], settings: &AppSettings) {
@@ -260,20 +283,24 @@ impl TrayController {
     fn apply_tray_visuals(&self, count: u32) {
         let icon = self.compositor.tray_icon_for_count(count);
         let tauri_img = Image::new_owned(icon.rgba, icon.width, icon.height);
-        drop(self.tray.set_icon(Some(tauri_img)));
-        #[cfg(target_os = "linux")]
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort tray icon/title/tooltip update"
+        )]
         {
-            drop(
-                self.tray
-                    .set_title(Some(format_tray_title(self.profile.as_deref()))),
-            );
-            drop(self.tray.set_tooltip(format_tray_unread_summary(count)));
+            let _ = self.tray.set_icon(Some(tauri_img));
+            #[cfg(target_os = "linux")]
+            {
+                let _ = self
+                    .tray
+                    .set_title(Some(format_tray_title(self.profile.as_deref())));
+                let _ = self.tray.set_tooltip(format_tray_unread_summary(count));
+            }
+            #[cfg(not(target_os = "linux"))]
+            let _ = self
+                .tray
+                .set_tooltip(Some(format_tray_tooltip(self.profile.as_deref(), count)));
         }
-        #[cfg(not(target_os = "linux"))]
-        drop(
-            self.tray
-                .set_tooltip(Some(format_tray_tooltip(self.profile.as_deref(), count))),
-        );
     }
 }
 
@@ -283,14 +310,18 @@ fn toggle_window_visibility(app: &AppHandle, toggle_item: &MenuItem<Wry>) {
     };
     let is_visible = win.is_visible().unwrap_or(false);
     let is_minimized = win.is_minimized().unwrap_or(false);
+    #[allow(
+        clippy::let_underscore_must_use,
+        reason = "best-effort tray window toggle and menu label sync"
+    )]
     if is_visible && !is_minimized {
-        drop(win.hide());
-        drop(toggle_item.set_text(LABEL_SHOW));
+        let _ = win.hide();
+        let _ = toggle_item.set_text(LABEL_SHOW);
     } else {
-        drop(win.unminimize());
-        drop(win.show());
-        drop(win.set_focus());
-        drop(toggle_item.set_text(LABEL_HIDE));
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        let _ = toggle_item.set_text(LABEL_HIDE);
     }
 }
 
@@ -299,22 +330,26 @@ fn quit_application(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         if let Some(state) = handle.try_state::<AppCoreState>() {
             let engine = Arc::clone(&state.engine);
-            drop(
-                tokio::time::timeout(
-                    std::time::Duration::from_secs(1),
-                    engine.dispatch_command(alolite_core::core::ipc::CoreCommand::EndCall),
-                )
-                .await,
-            );
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort call teardown before process exit"
+            )]
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(1),
+                engine.dispatch_command(alolite_core::core::ipc::CoreCommand::EndCall),
+            )
+            .await;
         }
         let h_for_clear = handle.clone();
-        drop(
-            tokio::task::spawn_blocking(move || {
-                launcher_badge::clear_launcher_badge_sync(&h_for_clear);
-                logger::flush_log_file();
-            })
-            .await,
-        );
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort badge/log flush before process exit"
+        )]
+        let _ = tokio::task::spawn_blocking(move || {
+            launcher_badge::clear_launcher_badge_sync(&h_for_clear);
+            logger::flush_log_file();
+        })
+        .await;
         handle.exit(0);
     });
 }

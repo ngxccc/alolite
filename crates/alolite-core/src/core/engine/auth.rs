@@ -24,7 +24,11 @@ fn log_auth_err<T, E: std::fmt::Display>(context: &str, res: Result<T, E>) {
 }
 
 async fn remove_file_best_effort(path: std::path::PathBuf) {
-    drop(tokio::task::spawn_blocking(move || std::fs::remove_file(path)).await);
+    #[allow(
+        clippy::let_underscore_must_use,
+        reason = "best-effort async temp file cleanup"
+    )]
+    let _ = tokio::task::spawn_blocking(move || std::fs::remove_file(path)).await;
 }
 
 async fn fetch_avatar_data_url(s: &Session, url: &str) -> Option<String> {

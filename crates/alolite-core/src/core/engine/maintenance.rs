@@ -312,7 +312,11 @@ impl CoreEngine {
 
     pub async fn open_path_in_os(&self, path: PathBuf) -> std::result::Result<(), String> {
         tokio::task::spawn_blocking(move || {
-            drop(std::fs::create_dir_all(&path));
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort directory creation before OS opener reports path errors"
+            )]
+            let _ = std::fs::create_dir_all(&path);
             #[cfg(target_os = "windows")]
             let mut cmd = {
                 let mut c = std::process::Command::new("explorer");

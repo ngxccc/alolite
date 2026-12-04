@@ -115,7 +115,11 @@ where
             let deadline = std::time::Instant::now() + Duration::from_secs(90);
             while std::time::Instant::now() < deadline {
                 if sync_state.phone_cancel.load(Ordering::Relaxed) {
-                    drop(cancel_phone_sync(s, &pub_key).await);
+                    #[allow(
+                        clippy::let_underscore_must_use,
+                        reason = "best-effort phone sync cancellation signal"
+                    )]
+                    let _ = cancel_phone_sync(s, &pub_key).await;
                     return Ok(PhoneFetchOutcome {
                         before_total,
                         cancelled: true,
@@ -168,7 +172,11 @@ where
             let finish_deadline = std::time::Instant::now() + Duration::from_secs(180);
             while std::time::Instant::now() < finish_deadline {
                 if sync_state.phone_cancel.load(Ordering::Relaxed) {
-                    drop(cancel_phone_sync(s, &pub_key).await);
+                    #[allow(
+                        clippy::let_underscore_must_use,
+                        reason = "best-effort phone sync cancellation signal"
+                    )]
+                    let _ = cancel_phone_sync(s, &pub_key).await;
                     return Ok(PhoneFetchOutcome {
                         before_total,
                         cancelled: true,
@@ -188,7 +196,11 @@ where
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
         } else {
-            drop(cancel_phone_sync(s, &pub_key).await);
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort phone sync cancellation signal"
+            )]
+            let _ = cancel_phone_sync(s, &pub_key).await;
             return Err(anyhow::anyhow!(
                 "Hết thời gian chờ xác nhận trên điện thoại (90s) — không nhận được phản hồi từ thiết bị di động."
             ));
@@ -198,7 +210,11 @@ where
     on_progress(0.22, "Đang nhận tin nhắn hàng đợi…".to_string());
     for batch_idx in 0..5 {
         if sync_state.phone_cancel.load(Ordering::Relaxed) {
-            drop(cancel_phone_sync(s, &pub_key).await);
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort phone sync cancellation signal"
+            )]
+            let _ = cancel_phone_sync(s, &pub_key).await;
             return Ok(PhoneFetchOutcome {
                 before_total,
                 cancelled: true,
@@ -241,7 +257,11 @@ where
     let total_chunks = chunks.len().max(1);
     for (idx, chunk) in chunks.into_iter().enumerate() {
         if sync_state.phone_cancel.load(Ordering::Relaxed) {
-            drop(cancel_phone_sync(s, &pub_key).await);
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort phone sync cancellation signal"
+            )]
+            let _ = cancel_phone_sync(s, &pub_key).await;
             break;
         }
         if let Ok(preview_batch) = get_last_msgs(s, chunk).await {
@@ -274,7 +294,11 @@ where
     let total_cm = cm_targets.len().max(1);
     for (pos, tidx) in cm_targets.into_iter().enumerate() {
         if sync_state.phone_cancel.load(Ordering::Relaxed) {
-            drop(cancel_phone_sync(s, &pub_key).await);
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort phone sync cancellation signal"
+            )]
+            let _ = cancel_phone_sync(s, &pub_key).await;
             break;
         }
         let (tid, tname) = {

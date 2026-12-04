@@ -45,10 +45,11 @@ pub fn extract_conv_archives_from_entries(
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        drop(std::fs::set_permissions(
-            &temp_dir,
-            std::fs::Permissions::from_mode(0o700),
-        ));
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort 0700 chmod on scratch sync directory"
+        )]
+        let _ = std::fs::set_permissions(&temp_dir, std::fs::Permissions::from_mode(0o700));
     }
     let scratch_db = temp_dir.join("conv.sqlite");
 
@@ -149,7 +150,11 @@ pub fn extract_conv_archives_from_entries(
             });
         }
     }
-    drop(std::fs::remove_dir_all(&temp_dir));
+    #[allow(
+        clippy::let_underscore_must_use,
+        reason = "best-effort sync scratch directory cleanup"
+    )]
+    let _ = std::fs::remove_dir_all(&temp_dir);
     Ok((archives, fids, gids))
 }
 
@@ -331,7 +336,11 @@ pub fn commit_conv_archives_to_store(
             n
         }
         Err(e) => {
-            drop(store.conn.execute_batch("ROLLBACK"));
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort rollback must not mask original ingest error"
+            )]
+            let _ = store.conn.execute_batch("ROLLBACK");
             return Err(e);
         }
     };
@@ -473,7 +482,11 @@ pub fn commit_sync_v2_messages_to_store(
     save_threads_cache(paths, uin, &cached_threads);
 
     for temp_file in paths.sync_v2_temp_files() {
-        drop(std::fs::remove_file(temp_file));
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort sync v2 temp file cleanup"
+        )]
+        let _ = std::fs::remove_file(temp_file);
     }
 
     Ok(imported)

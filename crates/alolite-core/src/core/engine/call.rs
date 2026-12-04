@@ -896,7 +896,11 @@ impl CallManager {
             g.mic_test_handle.take()
         };
         if let Some(h) = handle {
-            drop(tokio::task::spawn_blocking(move || h.stop()).await);
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "mic test teardown ignores JoinError if task already stopped"
+            )]
+            let _ = tokio::task::spawn_blocking(move || h.stop()).await;
         }
         self.emit_mic_test_reset();
     }

@@ -41,7 +41,11 @@ pub fn db_path_for_account(paths: &AppPaths, uin: &str) -> PathBuf {
     if uin.is_empty() {
         paths.legacy_history_db()
     } else {
-        drop(std::fs::create_dir_all(paths.accounts_dir()));
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort accounts directory creation before path construction"
+        )]
+        let _ = std::fs::create_dir_all(paths.accounts_dir());
         paths.account_history_db(uin)
     }
 }

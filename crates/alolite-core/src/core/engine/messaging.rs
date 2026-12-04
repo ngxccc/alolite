@@ -670,6 +670,10 @@ impl CoreEngine {
         }
         self.send_attachment_file(to_id, is_group, temp_path.clone(), caption)
             .await;
-        drop(tokio::task::spawn_blocking(move || std::fs::remove_file(&temp_path)).await);
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort cleanup of temporary paste image"
+        )]
+        let _ = tokio::task::spawn_blocking(move || std::fs::remove_file(&temp_path)).await;
     }
 }

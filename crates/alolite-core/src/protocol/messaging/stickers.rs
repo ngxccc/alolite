@@ -486,7 +486,11 @@ async fn fetch_sticker_catalog_raw(s: &Session) -> Result<Vec<(StickerPackInfo, 
 
 pub async fn fetch_sticker_store_packs(s: &Session) -> Result<Vec<StickerPackInfo>> {
     let cache_dir = s.paths.stickers_cache_dir();
-    drop(std::fs::create_dir_all(&cache_dir));
+    #[allow(
+        clippy::let_underscore_must_use,
+        reason = "best-effort sticker cache directory creation"
+    )]
+    let _ = std::fs::create_dir_all(&cache_dir);
     let cache_path = cache_dir.join("store_packs.json");
     if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
         if let Ok(cached) = serde_json::from_str::<Vec<StickerPackInfo>>(&raw_cache) {
@@ -505,7 +509,11 @@ pub async fn fetch_sticker_store_packs(s: &Session) -> Result<Vec<StickerPackInf
 
     packs.sort_by_key(|p| Reverse(p.id));
     if let Ok(txt) = serde_json::to_string(&packs) {
-        drop(std::fs::write(&cache_path, txt));
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort sticker cache write"
+        )]
+        let _ = std::fs::write(&cache_path, txt);
     }
     Ok(packs)
 }
@@ -530,7 +538,11 @@ pub async fn fetch_sticker_category_info(
 
 pub async fn fetch_owned_sticker_packs(s: &Session) -> Result<Vec<StickerPackInfo>> {
     let cache_dir = s.paths.stickers_cache_dir();
-    drop(std::fs::create_dir_all(&cache_dir));
+    #[allow(
+        clippy::let_underscore_must_use,
+        reason = "best-effort sticker cache directory creation"
+    )]
+    let _ = std::fs::create_dir_all(&cache_dir);
     let cache_path = cache_dir.join("owned_packs.json");
     let now = unix_now_secs();
     let cached_fallback = std::fs::read_to_string(&cache_path)
@@ -604,7 +616,11 @@ pub async fn fetch_owned_sticker_packs(s: &Session) -> Result<Vec<StickerPackInf
             packs: resolved.clone(),
         };
         if let Ok(txt) = serde_json::to_string(&entry) {
-            drop(std::fs::write(&cache_path, txt));
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort sticker cache write"
+            )]
+            let _ = std::fs::write(&cache_path, txt);
         }
     }
     Ok(resolved)
@@ -627,7 +643,11 @@ pub async fn fetch_sticker_pack_items(
     }
 
     let cache_dir = s.paths.stickers_cache_dir();
-    drop(std::fs::create_dir_all(&cache_dir));
+    #[allow(
+        clippy::let_underscore_must_use,
+        reason = "best-effort sticker cache directory creation"
+    )]
+    let _ = std::fs::create_dir_all(&cache_dir);
     let cache_path = cache_dir.join(format!("pack_{cate_id}.json"));
     if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
         if let Ok(cached) = serde_json::from_str::<Vec<StickerItem>>(&raw_cache) {
@@ -662,7 +682,11 @@ pub async fn fetch_sticker_pack_items(
 
     if !items.is_empty() {
         if let Ok(txt) = serde_json::to_string(&items) {
-            drop(std::fs::write(&cache_path, txt));
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort sticker cache write"
+            )]
+            let _ = std::fs::write(&cache_path, txt);
         }
     }
     Ok(items)
@@ -784,7 +808,11 @@ pub fn canonical_vn_sticker_queries(keyword: &str) -> Vec<String> {
 
 pub async fn fetch_sticker_suggest_keyword_set(s: &Session) -> Result<StickerSuggestKeywordSet> {
     let cache_dir = s.paths.stickers_cache_dir();
-    drop(std::fs::create_dir_all(&cache_dir));
+    #[allow(
+        clippy::let_underscore_must_use,
+        reason = "best-effort sticker cache directory creation"
+    )]
+    let _ = std::fs::create_dir_all(&cache_dir);
     let cache_path = cache_dir.join("suggest_keywords_v3.json");
     if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
         if let Ok(cached) = serde_json::from_str::<StickerSuggestKeywordSet>(&raw_cache) {
@@ -823,7 +851,11 @@ pub async fn fetch_sticker_suggest_keyword_set(s: &Session) -> Result<StickerSug
     };
     if !result.keywords.is_empty() {
         if let Ok(txt) = serde_json::to_string(&result) {
-            drop(std::fs::write(&cache_path, txt));
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort sticker cache write"
+            )]
+            let _ = std::fs::write(&cache_path, txt);
         }
     }
     Ok(result)
@@ -931,7 +963,11 @@ pub async fn search_stickers_by_keyword(s: &Session, keyword: &str) -> Result<Ve
         return Ok(Vec::new());
     }
     let cache_dir = s.paths.stickers_cache_dir();
-    drop(std::fs::create_dir_all(&cache_dir));
+    #[allow(
+        clippy::let_underscore_must_use,
+        reason = "best-effort sticker cache directory creation"
+    )]
+    let _ = std::fs::create_dir_all(&cache_dir);
     let cache_path = cache_dir.join(format!("suggest_v2_{}.json", md5_hex(&kw)));
     if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
         if let Ok(cached) = serde_json::from_str::<Vec<StickerItem>>(&raw_cache) {
@@ -1017,7 +1053,11 @@ pub async fn search_stickers_by_keyword(s: &Session, keyword: &str) -> Result<Ve
 
     if !out.is_empty() {
         if let Ok(txt) = serde_json::to_string(&out) {
-            drop(std::fs::write(&cache_path, txt));
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort sticker cache write"
+            )]
+            let _ = std::fs::write(&cache_path, txt);
         }
     }
     Ok(out)

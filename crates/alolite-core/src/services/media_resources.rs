@@ -199,7 +199,11 @@ impl Drop for AtomicPrivateFile {
     fn drop(&mut self) {
         drop(self.file.take());
         if !self.committed {
-            drop(std::fs::remove_file(&self.partial));
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort partial file cleanup on Drop"
+            )]
+            let _ = std::fs::remove_file(&self.partial);
         }
     }
 }

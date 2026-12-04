@@ -16,6 +16,10 @@ impl CoreEventSink for TauriEventSink {
             tray.handle_core_event(&event);
         }
         let dto = CoreEventDto::from(event);
-        drop(self.app.emit("core-event", dto));
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort Tauri event emit; webview may be closing"
+        )]
+        let _ = self.app.emit("core-event", dto);
     }
 }

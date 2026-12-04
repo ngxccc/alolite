@@ -42,7 +42,11 @@ fn update_windows_overlay(app: &AppHandle, count: u32) {
     let overlay =
         alolite_core::core::desktop_tray::BadgeIconCompositor::overlay_badge_for_count(count)
             .map(|icon| tauri::image::Image::new_owned(icon.rgba, icon.width, icon.height));
-    drop(win.set_overlay_icon(overlay));
+    #[allow(
+        clippy::let_underscore_must_use,
+        reason = "best-effort Windows taskbar overlay badge update"
+    )]
+    let _ = win.set_overlay_icon(overlay);
 }
 
 #[cfg(target_os = "linux")]
@@ -64,7 +68,11 @@ async fn update_linux_launcher_async(app: &AppHandle, count: u32) {
         } else {
             None
         };
-        drop(win.set_badge_count(badge));
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort launcher badge count update"
+        )]
+        let _ = win.set_badge_count(badge);
     }
 
     if GDBUS_MISSING.load(Ordering::Relaxed) {
@@ -97,7 +105,11 @@ async fn update_linux_launcher_async(app: &AppHandle, count: u32) {
 #[cfg(target_os = "linux")]
 fn clear_linux_launcher_sync(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
-        drop(win.set_badge_count(None));
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort Linux launcher badge clear on exit"
+        )]
+        let _ = win.set_badge_count(None);
     }
     if GDBUS_MISSING.load(Ordering::Relaxed) {
         return;
@@ -130,6 +142,10 @@ fn update_macos_badge(app: &AppHandle, count: u32) {
         } else {
             None
         };
-        drop(win.set_badge_count(badge));
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort launcher badge count update"
+        )]
+        let _ = win.set_badge_count(badge);
     }
 }

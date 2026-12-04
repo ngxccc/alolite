@@ -449,21 +449,26 @@ impl MessageStore {
     }
 
     pub fn apply_hydrate_repairs(&self, repairs: &HydrateRepairs) {
-        for (old_id, live_id) in &repairs.cloud_migrations {
-            drop(self.conn.execute(
-                "UPDATE messages SET thread_id = ?1 WHERE thread_id = ?2",
-                params![live_id, old_id],
-            ));
-            drop(
-                self.conn
-                    .execute("DELETE FROM threads WHERE thread_id = ?1", params![old_id]),
-            );
-        }
-        for tid in &repairs.reset_last_ts_ids {
-            drop(self.conn.execute(
-                "UPDATE threads SET last_ts = 0 WHERE thread_id = ?1",
-                params![tid],
-            ));
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort hydration repair queries"
+        )]
+        {
+            for (old_id, live_id) in &repairs.cloud_migrations {
+                let _ = self.conn.execute(
+                    "UPDATE messages SET thread_id = ?1 WHERE thread_id = ?2",
+                    params![live_id, old_id],
+                );
+                let _ = self
+                    .conn
+                    .execute("DELETE FROM threads WHERE thread_id = ?1", params![old_id]);
+            }
+            for tid in &repairs.reset_last_ts_ids {
+                let _ = self.conn.execute(
+                    "UPDATE threads SET last_ts = 0 WHERE thread_id = ?1",
+                    params![tid],
+                );
+            }
         }
     }
 

@@ -170,9 +170,15 @@ pub fn start_at_path(
             }
 
             if let Ok(mut inner) = writer.into_inner() {
-                drop(inner.seek(SeekFrom::Start(0)));
-                drop(write_wav_header(&mut inner, data_bytes));
-                drop(inner.flush());
+                #[allow(
+                    clippy::let_underscore_must_use,
+                    reason = "best-effort WAV header finalization on dump shutdown"
+                )]
+                {
+                    let _ = inner.seek(SeekFrom::Start(0));
+                    let _ = write_wav_header(&mut inner, data_bytes);
+                    let _ = inner.flush();
+                }
             }
         })
         .ok()?;

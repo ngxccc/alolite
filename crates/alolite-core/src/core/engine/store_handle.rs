@@ -101,9 +101,15 @@ fn remove_db_and_sidecars(db_path: &Path) {
     wal.push("-wal");
     let mut shm = db_path.as_os_str().to_os_string();
     shm.push("-shm");
-    drop(std::fs::remove_file(db_path));
-    drop(std::fs::remove_file(wal));
-    drop(std::fs::remove_file(shm));
+    #[allow(
+        clippy::let_underscore_must_use,
+        reason = "best-effort cleanup of SQLite db and sidecar files"
+    )]
+    {
+        let _ = std::fs::remove_file(db_path);
+        let _ = std::fs::remove_file(wal);
+        let _ = std::fs::remove_file(shm);
+    }
 }
 
 impl StoreHandle {

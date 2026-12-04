@@ -76,7 +76,11 @@ fn copy_store_into_dst(
             Ok(())
         }
         Err(e) => {
-            drop(dst.conn.execute_batch("ROLLBACK"));
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort rollback must not mask import error"
+            )]
+            let _ = dst.conn.execute_batch("ROLLBACK");
             Err(e)
         }
     }
@@ -195,14 +199,22 @@ pub fn import_history_from_path_with_keyring(
                 let tmp_path = tmp_dir.join(tmp_name);
                 if std::fs::write(&tmp_path, &decrypted_bytes).is_ok() {
                     if let Ok(src_conn) = Connection::open(&tmp_path) {
-                        drop(import_official_zalo_pc_db(
+                        #[allow(
+                            clippy::let_underscore_must_use,
+                            reason = "best-effort per-file official DB import continues across files"
+                        )]
+                        let _ = import_official_zalo_pc_db(
                             &src_conn,
                             &mut dst,
                             &file_path,
                             &mut report,
-                        ));
+                        );
                     }
-                    drop(std::fs::remove_file(&tmp_path));
+                    #[allow(
+                        clippy::let_underscore_must_use,
+                        reason = "best-effort decrypted temp DB cleanup"
+                    )]
+                    let _ = std::fs::remove_file(&tmp_path);
                 }
             } else if let Ok(src_store) =
                 MessageStore::open_with_keyring_readonly(&file_path, key_store)
@@ -213,7 +225,11 @@ pub fn import_history_from_path_with_keyring(
     }
 
     if src.is_dir() {
-        drop(scan_and_import_zalo_data_dir(src, &mut dst, &mut report));
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort Zalo data directory scan; per-file errors recorded in report"
+        )]
+        let _ = scan_and_import_zalo_data_dir(src, &mut dst, &mut report);
     }
 
     Ok(report)
@@ -261,9 +277,17 @@ fn scan_and_import_zalo_data_dir(
                 let tmp_p = std::env::temp_dir().join(format!("idx_{}.db", std::process::id()));
                 if std::fs::write(&tmp_p, &dec).is_ok() {
                     if let Ok(conn) = Connection::open(&tmp_p) {
-                        drop(query_names_from_index_db(&conn, &mut id_to_name));
+                        #[allow(
+                            clippy::let_underscore_must_use,
+                            reason = "best-effort contact name index lookup"
+                        )]
+                        let _ = query_names_from_index_db(&conn, &mut id_to_name);
                     }
-                    drop(std::fs::remove_file(&tmp_p));
+                    #[allow(
+                        clippy::let_underscore_must_use,
+                        reason = "best-effort temp index DB cleanup"
+                    )]
+                    let _ = std::fs::remove_file(&tmp_p);
                 }
             }
         }
@@ -296,7 +320,11 @@ fn scan_and_import_zalo_data_dir(
                                                 thread_id.starts_with('g'),
                                             )
                                         });
-                                    drop(import_message_table(
+                                    #[allow(
+                                        clippy::let_underscore_must_use,
+                                        reason = "best-effort per-thread message table import"
+                                    )]
+                                    let _ = import_message_table(
                                         &conn,
                                         dst,
                                         &thread_id,
@@ -304,9 +332,13 @@ fn scan_and_import_zalo_data_dir(
                                         is_group,
                                         &cipher_key,
                                         report,
-                                    ));
+                                    );
                                 }
-                                drop(std::fs::remove_file(&tmp_p));
+                                #[allow(
+                                    clippy::let_underscore_must_use,
+                                    reason = "best-effort temp message DB cleanup"
+                                )]
+                                let _ = std::fs::remove_file(&tmp_p);
                             }
                         }
                     }

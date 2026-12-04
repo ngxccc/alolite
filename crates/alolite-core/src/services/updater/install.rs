@@ -35,7 +35,11 @@ fn staging_file(destination: &Path) -> Result<(PathBuf, File), String> {
 
 fn remove_staging(path: &Path) {
     // Cleanup must not hide the primary download/install failure.
-    drop(fs::remove_file(path));
+    #[allow(
+        clippy::let_underscore_must_use,
+        reason = "best-effort staging cleanup must not mask primary error"
+    )]
+    let _ = fs::remove_file(path);
 }
 
 /// Dropping an uncommitted transaction preserves the original executable.

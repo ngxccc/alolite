@@ -401,7 +401,11 @@ impl MessageStore {
     }
 
     pub(crate) fn checkpoint_truncate_best_effort(&self) {
-        drop(self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);"));
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort WAL checkpoint on idle/teardown"
+        )]
+        let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
     }
 
     pub fn migrate_all_history_dbs(paths: &AppPaths) -> Result<usize> {

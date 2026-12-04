@@ -652,13 +652,17 @@ async fn run_once(
                         return Err(anyhow!("auth rejected: {text}"));
                     }
                     authed = true;
-                    drop(tx.send(WsEvent {
+                    #[allow(
+                        clippy::let_underscore_must_use,
+                        reason = "ws event receiver may have been dropped on shutdown"
+                    )]
+                    let _ = tx.send(WsEvent {
                         cmd,
                         sub_cmd,
                         version,
                         payload: auth.clone(),
                         ws_cursor_snapshot: None,
-                    }));
+                    });
 
                     for (qcmd, qsub) in queues_from_auth(&auth) {
                         let id = format!("req_{req_id}");
@@ -701,12 +705,15 @@ async fn run_once(
                             "lastId": "1",
                             "reqId": id,
                         });
-                        drop(
-                            ws.send(Message::Binary(
+                        #[allow(
+                            clippy::let_underscore_must_use,
+                            reason = "best-effort ws frame send; socket loop handles disconnects"
+                        )]
+                        let _ = ws
+                            .send(Message::Binary(
                                 encode_frame(ws::GET_MSG, 0, 1, Some(&get_req)).into(),
                             ))
-                            .await,
-                        );
+                            .await;
                         trace(format!("-> get_msg 570_0 {id}"));
                     }
                 }
@@ -725,25 +732,32 @@ async fn run_once(
                         .unwrap_or_else(|| json!([]));
                     let id = format!("req_{req_id}");
                     req_id += 1;
-                    drop(
-                        ws.send(Message::Binary(
+                    #[allow(
+                        clippy::let_underscore_must_use,
+                        reason = "best-effort ws frame send; socket loop handles disconnects"
+                    )]
+                    let _ = ws
+                        .send(Message::Binary(
                             pull_next_frame(cmd, sub_cmd, &id, last_id, pre_ids).into(),
                         ))
-                        .await,
-                    );
+                        .await;
                     trace(format!("-> pull next {qkey} {id}"));
                 }
                 let ws_cursor_snapshot = queue_state.lock().ok().and_then(|mut st| {
                     st.update_from_payload(cmd, sub_cmd, &payload)
                         .then(|| st.clone())
                 });
-                drop(tx.send(WsEvent {
+                #[allow(
+                    clippy::let_underscore_must_use,
+                    reason = "ws event receiver may have been dropped on shutdown"
+                )]
+                let _ = tx.send(WsEvent {
                     cmd,
                     sub_cmd,
                     version,
                     payload,
                     ws_cursor_snapshot,
-                }));
+                });
             }
         }
     }
