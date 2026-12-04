@@ -41,7 +41,7 @@ pub fn db_path_for_account(paths: &AppPaths, uin: &str) -> PathBuf {
     if uin.is_empty() {
         paths.legacy_history_db()
     } else {
-        let _ = std::fs::create_dir_all(paths.accounts_dir());
+        drop(std::fs::create_dir_all(paths.accounts_dir()));
         paths.account_history_db(uin)
     }
 }

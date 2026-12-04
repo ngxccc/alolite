@@ -66,7 +66,9 @@ async fn compose_import_mobile_backup(
     store
         .persist_resolved_names_for(&uin, epoch, hydrated_threads)
         .await?;
-    let _ = clean_sync(s, &downloaded.pub_key_b64).await;
+    if let Err(err) = clean_sync(s, &downloaded.pub_key_b64).await {
+        crate::logger::log_error("sync", &format!("clean_sync mobile backup: {err}"));
+    }
     if store.matches_account_epoch(&uin, epoch) {
         sync_state.set_latest_mobile_temp_key("");
         sync_state.clear_sync_keys();
@@ -93,7 +95,9 @@ async fn compose_import_sync_v2_messages(
         .await?;
     if store.matches_account_epoch(&uin, epoch) {
         if let Some(pub_k) = sync_state.get_sync_public_key() {
-            let _ = clean_sync(s, &pub_k).await;
+            if let Err(err) = clean_sync(s, &pub_k).await {
+                crate::logger::log_error("sync", &format!("clean_sync v2: {err}"));
+            }
         }
     }
     Ok(count)
@@ -118,7 +122,9 @@ impl CoreEngine {
                 }
                 {
                     let mut s = engine.session.lock().await;
-                    let _ = login::fetch_and_apply_server_info(&mut s).await;
+                    if let Err(err) = login::fetch_and_apply_server_info(&mut s).await {
+                        crate::logger::log_error("auth", &format!("fetch server info: {err}"));
+                    }
                 }
                 let s = engine.session.lock().await.clone();
                 let (kw_res, owned_res) = tokio::join!(
@@ -157,7 +163,9 @@ impl CoreEngine {
             let engine = Arc::clone(self);
             tokio::spawn(async move {
                 engine.load_startup_session().await;
-                let _ = crate::mcp::run_local_http_server(engine, port).await;
+                if let Err(err) = crate::mcp::run_local_http_server(engine, port).await {
+                    crate::logger::log_error("mcp", &format!("run_local_http_server: {err}"));
+                }
             });
         }
 
@@ -501,7 +509,9 @@ impl CoreEngine {
                             .sync_state
                             .set_last_mobile_sync_status(Some(note.clone()));
                         engine.emit(CoreEvent::StatusUpdate(note));
-                        let _ = fetch_sync_v2_meta(&s_sync, &url).await;
+                        if let Err(err) = fetch_sync_v2_meta(&s_sync, &url).await {
+                            crate::logger::log_error("sync", &format!("fetch_sync_v2_meta: {err}"));
+                        }
                     } else if batch_type == 1 {
                         let note = "Đang tải và giải mã gói tin nhắn từ điện thoại…".to_string();
                         engine

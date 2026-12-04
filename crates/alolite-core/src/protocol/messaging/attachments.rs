@@ -471,7 +471,7 @@ impl FileDoneRegistry {
         for (file_id, url) in events {
             match reg.waiters.remove(&file_id) {
                 Some(tx) => {
-                    let _ = tx.send(url);
+                    drop(tx.send(url));
                 }
                 None => {
                     reg.early.insert(file_id, (url, Instant::now()));
@@ -492,7 +492,7 @@ impl FileDoneRegistry {
         match self.inner.lock() {
             Ok(mut reg) => match reg.early.remove(file_id) {
                 Some((url, _)) => {
-                    let _ = tx.send(url);
+                    drop(tx.send(url));
                 }
                 None => {
                     reg.waiters.insert(file_id.to_string(), tx);
@@ -690,9 +690,12 @@ pub async fn send_attachment(
             file_path.display().to_string()
         };
         let cache_dir = s.paths.stickers_cache_dir();
-        let _ = std::fs::create_dir_all(&cache_dir);
+        drop(std::fs::create_dir_all(&cache_dir));
         let cache_key = format!("thumb_{}", md5_hex(&final_thumb));
-        let _ = std::fs::write(cache_dir.join(format!("{cache_key}.png")), &file_bytes);
+        drop(std::fs::write(
+            cache_dir.join(format!("{cache_key}.png")),
+            &file_bytes,
+        ));
 
         let msg_id = send_resp
             .get("data")

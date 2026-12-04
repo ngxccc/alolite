@@ -1,3 +1,9 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "Integration test helpers"
+)]
+
 use alolite_core::protocol::auth::trust::*;
 
 fn hex(s: &str) -> Vec<u8> {

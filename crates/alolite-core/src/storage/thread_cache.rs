@@ -239,12 +239,26 @@ fn save_threads_cache_unlocked(paths: &AppPaths, active_uin: &str, threads: &[Th
         if !active_uin.is_empty() {
             let dest = paths.account_threads_cache_file(active_uin);
             if crate::common::data_dir::ensure_parent_dir(&dest).is_ok() {
-                let _ = crate::common::data_dir::write_private_atomic(&dest, text.as_bytes());
+                if let Err(err) =
+                    crate::common::data_dir::write_private_atomic(&dest, text.as_bytes())
+                {
+                    crate::logger::log_error(
+                        "storage::thread_cache",
+                        &format!("write_private_atomic: {err}"),
+                    );
+                }
             }
         } else {
             let dest = paths.threads_cache_file();
             if crate::common::data_dir::ensure_parent_dir(&dest).is_ok() {
-                let _ = crate::common::data_dir::write_private_atomic(&dest, text.as_bytes());
+                if let Err(err) =
+                    crate::common::data_dir::write_private_atomic(&dest, text.as_bytes())
+                {
+                    crate::logger::log_error(
+                        "storage::thread_cache",
+                        &format!("write_private_atomic: {err}"),
+                    );
+                }
             }
         }
     }
@@ -353,7 +367,7 @@ mod tests {
         assert!(updated_111[0].unread.marked_unread);
         assert_eq!(updated_111[0].unread.last_seen_id.as_deref(), Some("500"));
 
-        let _ = std::fs::remove_dir_all(&root);
+        drop(std::fs::remove_dir_all(&root));
     }
 
     #[test]

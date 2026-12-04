@@ -1,3 +1,10 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::let_underscore_must_use,
+    reason = "Integration test helpers"
+)]
+
 use alolite_core::services::updater::{
     download_release, install_release, stage_portable_release, validate_asset_name, DownloadLimits,
     DownloadRequest, InstallTarget,

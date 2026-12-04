@@ -38,6 +38,10 @@ fn encode_hex_upper(key: &[u8], text: &str) -> Result<String> {
     let raw = B64.decode(b64)?;
     Ok(raw.iter().fold(String::new(), |mut acc, b| {
         use std::fmt::Write;
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "fmt::Write for String is infallible"
+        )]
         let _ = write!(acc, "{b:02X}");
         acc
     }))

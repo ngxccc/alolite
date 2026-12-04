@@ -149,7 +149,9 @@ impl Session {
                 return;
             }
         }
-        let _ = self.save_device_identity(path);
+        if let Err(err) = self.save_device_identity(path) {
+            crate::logger::log_error("session", &format!("save_device_identity: {err}"));
+        }
     }
 
     fn reset_account_state_inner(&mut self, rebuild_http: bool) {
@@ -389,7 +391,7 @@ mod tests {
         )
         .unwrap();
         let loaded = s.load_from_file(path.to_str().unwrap());
-        let _ = std::fs::remove_file(&path);
+        drop(std::fs::remove_file(&path));
         loaded.unwrap();
 
         for (key, actual) in [
@@ -454,7 +456,7 @@ mod tests {
         assert_eq!(s2.imei, stable_imei);
         assert_eq!(s2.logged_uids_csv(), "46784157848677799");
 
-        let _ = std::fs::remove_dir_all(&root);
+        drop(std::fs::remove_dir_all(&root));
     }
 
     #[test]

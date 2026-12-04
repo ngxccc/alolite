@@ -17,6 +17,12 @@ use crate::services::account_manager::{
     switch_to_account, AccountProfile,
 };
 
+fn log_auth_err<T, E: std::fmt::Display>(context: &str, res: Result<T, E>) {
+    if let Err(err) = res {
+        crate::logger::log_error("auth", &format!("{context}: {err}"));
+    }
+}
+
 async fn fetch_avatar_data_url(s: &Session, url: &str) -> Option<String> {
     use base64::Engine;
 
@@ -128,11 +134,14 @@ impl CoreEngine {
             let mut ps = self.poll_state.lock().await;
             *ps = PollState::default();
         }
-        let _ = std::fs::remove_file(self.paths.threads_cache_file());
+        drop(std::fs::remove_file(self.paths.threads_cache_file()));
         {
             let mut sl = self.session.lock().await;
             sl.mark_expired();
-            let _ = sl.save_to_file(self.paths.session_file());
+            log_auth_err(
+                "save expired session",
+                sl.save_to_file(self.paths.session_file()),
+            );
             sl.logout();
         }
         // Do not mint a new QR automatically: login is a user action, and the desktop
@@ -164,7 +173,10 @@ impl CoreEngine {
             }
             {
                 let mut s = engine.session.lock().await;
-                let _ = login::fetch_and_apply_server_info(&mut s).await;
+                log_auth_err(
+                    "fetch server info",
+                    login::fetch_and_apply_server_info(&mut s).await,
+                );
             }
             engine.emit(CoreEvent::StatusUpdate("Đang xin mã QR mới…".into()));
 
@@ -226,9 +238,18 @@ impl CoreEngine {
                             Ok(confirmed) => {
                                 let mut s = engine.session.lock().await;
                                 confirmed.apply_to_session(&mut s, &q);
-                                let _ = s.save_to_file(engine.paths.session_file());
-                                let _ = login::fetch_and_apply_login_info(&mut s).await;
-                                let _ = s.sync_profile_me().await;
+                                log_auth_err(
+                                    "save confirmed session",
+                                    s.save_to_file(engine.paths.session_file()),
+                                );
+                                log_auth_err(
+                                    "fetch login info after QR",
+                                    login::fetch_and_apply_login_info(&mut s).await,
+                                );
+                                log_auth_err(
+                                    "sync profile after QR",
+                                    s.sync_profile_me().await.ok_or("returned empty profile"),
+                                );
                                 if let (Some(li), Some(url)) =
                                     (&mut s.login, scanned_avatar_url.as_deref())
                                 {
@@ -236,8 +257,14 @@ impl CoreEngine {
                                         li.avatar = url.to_string();
                                     }
                                 }
-                                let _ = s.save_to_file(engine.paths.session_file());
-                                let _ = s.save_device_identity(engine.paths.device_file());
+                                log_auth_err(
+                                    "save session after QR sync",
+                                    s.save_to_file(engine.paths.session_file()),
+                                );
+                                log_auth_err(
+                                    "save device identity after QR",
+                                    s.save_device_identity(engine.paths.device_file()),
+                                );
                                 let s_clone = s.clone();
                                 drop(s);
 
@@ -325,10 +352,22 @@ impl CoreEngine {
         .await
         {
             Ok(login::LoginPasswordOutcome::Success(_)) => {
-                let _ = login::fetch_and_apply_login_info(&mut s).await;
-                let _ = s.sync_profile_me().await;
-                let _ = s.save_to_file(self.paths.session_file());
-                let _ = s.save_device_identity(self.paths.device_file());
+                log_auth_err(
+                    "fetch login info after password",
+                    login::fetch_and_apply_login_info(&mut s).await,
+                );
+                log_auth_err(
+                    "sync profile after password",
+                    s.sync_profile_me().await.ok_or("returned empty profile"),
+                );
+                log_auth_err(
+                    "save session after password",
+                    s.save_to_file(self.paths.session_file()),
+                );
+                log_auth_err(
+                    "save device identity after password",
+                    s.save_device_identity(self.paths.device_file()),
+                );
                 let s_clone = s.clone();
                 drop(s);
                 self.finish_authenticated_bootstrap(s_clone).await;
@@ -400,7 +439,10 @@ impl CoreEngine {
         }
         self.set_session_verified(true);
         self.sync_state.arm_auto_phone_sync();
-        let _ = save_current_account_snapshot(&self.paths, &uin);
+        log_auth_err(
+            "save account snapshot",
+            save_current_account_snapshot(&self.paths, &uin),
+        );
         let name = s
             .login
             .as_ref()
@@ -482,7 +524,10 @@ impl CoreEngine {
             s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default()
         };
         if !cur_uin.is_empty() {
-            let _ = save_current_account_snapshot(&self.paths, &cur_uin);
+            log_auth_err(
+                "save account snapshot",
+                save_current_account_snapshot(&self.paths, &cur_uin),
+            );
         }
         {
             let mut guard = self.current_qr_task.lock().await;
@@ -490,13 +535,16 @@ impl CoreEngine {
                 task.abort();
             }
         }
-        let _ = std::fs::remove_file(self.paths.session_file());
-        let _ = std::fs::remove_file(self.paths.threads_cache_file());
-        let _ = std::fs::remove_file(self.paths.legacy_history_db());
+        drop(std::fs::remove_file(self.paths.session_file()));
+        drop(std::fs::remove_file(self.paths.threads_cache_file()));
+        drop(std::fs::remove_file(self.paths.legacy_history_db()));
         {
             let mut s = self.session.lock().await;
             s.logout();
-            let _ = s.save_device_identity(self.paths.device_file());
+            log_auth_err(
+                "save device identity on logout",
+                s.save_device_identity(self.paths.device_file()),
+            );
         }
         {
             let mut ps = self.poll_state.lock().await;
@@ -614,8 +662,8 @@ impl CoreEngine {
     pub async fn wipe_local_data(&self) {
         self.store.wipe_local_data().await;
         self.set_known_threads(Vec::new());
-        let _ = std::fs::remove_file(self.paths.legacy_history_db());
-        let _ = std::fs::remove_file(self.paths.threads_cache_file());
+        drop(std::fs::remove_file(self.paths.legacy_history_db()));
+        drop(std::fs::remove_file(self.paths.threads_cache_file()));
         self.emit(CoreEvent::LocalDataWiped);
     }
 
@@ -625,7 +673,10 @@ impl CoreEngine {
             s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default()
         };
         if !cur_uin.is_empty() {
-            let _ = save_current_account_snapshot(&self.paths, &cur_uin);
+            log_auth_err(
+                "save account snapshot",
+                save_current_account_snapshot(&self.paths, &cur_uin),
+            );
         }
         self.logout().await;
         self.request_qr().await;

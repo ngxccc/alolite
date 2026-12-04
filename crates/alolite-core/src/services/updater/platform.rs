@@ -30,19 +30,21 @@ pub fn notify_os_new_update(latest_version: &str, current_version: &str, release
 
     #[cfg(target_os = "linux")]
     {
-        let _ = std::process::Command::new("notify-send")
-            .args([
-                "-a",
-                "AloLite",
-                "-i",
-                "software-update-available",
-                &title,
-                &body,
-            ])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
+        drop(
+            std::process::Command::new("notify-send")
+                .args([
+                    "-a",
+                    "AloLite",
+                    "-i",
+                    "software-update-available",
+                    &title,
+                    &body,
+                ])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn(),
+        );
     }
 
     #[cfg(target_os = "windows")]
@@ -170,7 +172,7 @@ where
                 .map(|h| PathBuf::from(h).join("Downloads"))
         })
         .unwrap_or_else(|| PathBuf::from("."));
-    let _ = fs::create_dir_all(&dl_dir);
+    drop(fs::create_dir_all(&dl_dir));
     let dest_path = dl_dir.join(asset_name);
 
     install_release(

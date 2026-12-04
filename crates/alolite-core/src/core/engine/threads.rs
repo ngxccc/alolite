@@ -264,7 +264,9 @@ impl CoreEngine {
     pub async fn mark_thread_unread(&self, thread_id: &str, is_group: bool, unread: bool) {
         self.store.mark_thread_unread(thread_id, unread).await;
         let s = self.session.lock().await.clone();
-        let _ = set_unread_mark(&s, thread_id, is_group, unread).await;
+        if let Err(err) = set_unread_mark(&s, thread_id, is_group, unread).await {
+            crate::logger::log_error("threads", &format!("set_unread_mark: {err}"));
+        }
     }
 
     pub async fn mute_thread(
@@ -623,15 +625,25 @@ impl CoreEngine {
                 }
                 if uid == start_uin || start_uin.is_empty() {
                     u_ava = apply_synced_profile(&mut sl, &uid, &name, synced_avatar.as_deref());
-                    let _ = sl.save_to_file(self.paths.session_file());
+                    if let Err(err) = sl.save_to_file(self.paths.session_file()) {
+                        crate::logger::log_error(
+                            "threads",
+                            &format!("save_to_file after profile sync: {err}"),
+                        );
+                    }
                     should_emit_login = true;
                 }
             }
             if should_emit_login {
-                let _ = crate::services::account_manager::save_current_account_snapshot(
+                if let Err(err) = crate::services::account_manager::save_current_account_snapshot(
                     &self.paths,
                     &uid,
-                );
+                ) {
+                    crate::logger::log_error(
+                        "threads",
+                        &format!("save_current_account_snapshot: {err}"),
+                    );
+                }
                 self.emit(CoreEvent::LoginSuccess {
                     name,
                     uin: uid,

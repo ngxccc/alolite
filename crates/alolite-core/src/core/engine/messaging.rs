@@ -468,13 +468,17 @@ impl CoreEngine {
 
     pub async fn send_typing(&self, thread_id: &str, is_group: bool) {
         let s = self.session.lock().await.clone();
-        let _ = send_typing_indicator(&s, thread_id, is_group).await;
+        if let Err(err) = send_typing_indicator(&s, thread_id, is_group).await {
+            crate::logger::log_error("messaging", &format!("send_typing_indicator: {err}"));
+        }
     }
 
     pub async fn send_seen(&self, thread_id: &str, is_group: bool, last_msg_id: &str) {
         self.store.mark_thread_seen(thread_id, last_msg_id).await;
         let s = self.session.lock().await.clone();
-        let _ = send_seen_v2(&s, thread_id, is_group, last_msg_id).await;
+        if let Err(err) = send_seen_v2(&s, thread_id, is_group, last_msg_id).await {
+            crate::logger::log_error("messaging", &format!("send_seen_v2: {err}"));
+        }
     }
 
     pub async fn send_attachment_bytes(
@@ -517,6 +521,6 @@ impl CoreEngine {
         }
         self.send_attachment_file(to_id, is_group, temp_path.clone(), caption)
             .await;
-        let _ = tokio::task::spawn_blocking(move || std::fs::remove_file(&temp_path)).await;
+        drop(tokio::task::spawn_blocking(move || std::fs::remove_file(&temp_path)).await);
     }
 }

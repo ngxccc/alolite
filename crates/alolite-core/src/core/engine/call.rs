@@ -896,7 +896,7 @@ impl CallManager {
             g.mic_test_handle.take()
         };
         if let Some(h) = handle {
-            let _ = tokio::task::spawn_blocking(move || h.stop()).await;
+            drop(tokio::task::spawn_blocking(move || h.stop()).await);
         }
         self.emit_mic_test_reset();
     }
@@ -1680,6 +1680,10 @@ impl CoreEngine {
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::let_underscore_must_use,
+    reason = "Test cleanup and mock relay sockets"
+)]
 mod tests {
     use super::*;
     use crate::core::events::CoreEventSink;

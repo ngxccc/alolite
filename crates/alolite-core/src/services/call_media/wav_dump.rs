@@ -170,9 +170,9 @@ pub fn start_at_path(
             }
 
             if let Ok(mut inner) = writer.into_inner() {
-                let _ = inner.seek(SeekFrom::Start(0));
-                let _ = write_wav_header(&mut inner, data_bytes);
-                let _ = inner.flush();
+                drop(inner.seek(SeekFrom::Start(0)));
+                drop(write_wav_header(&mut inner, data_bytes));
+                drop(inner.flush());
             }
         })
         .ok()?;
@@ -265,7 +265,7 @@ mod tests {
         handle.join().expect("join wav dumper");
 
         let bytes = fs::read(&wav_path).expect("read wav");
-        let _ = fs::remove_dir_all(&temp_dir);
+        drop(fs::remove_dir_all(&temp_dir));
 
         let expected_data = (FRAME_SAMPLES * 3 * 2) as u32;
         assert_eq!(bytes.len(), 44 + expected_data as usize);

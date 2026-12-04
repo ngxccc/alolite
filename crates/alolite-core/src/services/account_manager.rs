@@ -144,29 +144,31 @@ pub fn switch_to_account(paths: &AppPaths, current_uin: &str, target_uin: &str) 
     if !current_uin.is_empty() && current_uin != target_uin {
         validate_account_id(current_uin)?;
         // Best-effort snapshot of the outgoing account; target switch proceeds even if live session was removed.
-        let _ = save_current_account_snapshot(paths, current_uin);
+        if let Err(err) = save_current_account_snapshot(paths, current_uin) {
+            crate::logger::log_error("account_manager", &format!("save snapshot: {err}"));
+        }
     }
     let target_bytes = std::fs::read(&target_session)?;
     let session_file = paths.session_file();
     crate::common::data_dir::ensure_parent_dir(&session_file)?;
     crate::common::data_dir::write_private_atomic(&session_file, &target_bytes)?;
     // Best-effort cleanup of legacy shared cache so stale threads never surface on empty UIN.
-    let _ = std::fs::remove_file(paths.threads_cache_file());
+    drop(std::fs::remove_file(paths.threads_cache_file()));
     Ok(())
 }
 
 pub fn delete_saved_account(paths: &AppPaths, uin: &str) -> Result<()> {
     let uin = validate_account_id(uin)?;
-    let _ = std::fs::remove_file(paths.account_session_file(uin));
-    let _ = std::fs::remove_file(paths.account_threads_cache_file(uin));
+    drop(std::fs::remove_file(paths.account_session_file(uin)));
+    drop(std::fs::remove_file(paths.account_threads_cache_file(uin)));
     let db_path = paths.account_history_db(uin);
     let mut wal = db_path.as_os_str().to_os_string();
     wal.push("-wal");
     let mut shm = db_path.as_os_str().to_os_string();
     shm.push("-shm");
-    let _ = std::fs::remove_file(&db_path);
-    let _ = std::fs::remove_file(wal);
-    let _ = std::fs::remove_file(shm);
+    drop(std::fs::remove_file(&db_path));
+    drop(std::fs::remove_file(wal));
+    drop(std::fs::remove_file(shm));
     Ok(())
 }
 

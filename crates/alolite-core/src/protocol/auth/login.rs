@@ -19,6 +19,10 @@ pub fn encrypt_password(phone: &str, imei: &str, password: &str, salt: &str) -> 
     h.update(format!("{PW_KEY}-{phone}-{imei}-{salt}").as_bytes());
     let hex = h.finalize().iter().fold(String::new(), |mut acc, b| {
         use std::fmt::Write;
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "fmt::Write for String is infallible"
+        )]
         let _ = write!(acc, "{b:02X}");
         acc
     });

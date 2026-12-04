@@ -1,3 +1,10 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::let_underscore_must_use,
+    reason = "Integration test helpers"
+)]
+
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 

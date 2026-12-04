@@ -562,5 +562,5 @@ fn dump_exchange_writes_into_injected_app_paths_dump_dir() {
 
     let dump_file = paths.dump_dir().join("01-social-profile-me.json");
     assert!(dump_file.exists());
-    let _ = std::fs::remove_dir_all(&root);
+    drop(std::fs::remove_dir_all(&root));
 }

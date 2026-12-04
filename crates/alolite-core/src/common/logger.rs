@@ -1,3 +1,8 @@
+#![allow(
+    clippy::let_underscore_must_use,
+    reason = "Logger sink I/O and shutdown handoff are best-effort and cannot recursively log"
+)]
+
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;

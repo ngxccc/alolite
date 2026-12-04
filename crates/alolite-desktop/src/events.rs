@@ -8,6 +8,6 @@ pub struct TauriEventSink {
 impl CoreEventSink for TauriEventSink {
     fn emit(&self, event: CoreEvent) {
         let dto = CoreEventDto::from(event);
-        let _ = self.app.emit("core-event", dto);
+        drop(self.app.emit("core-event", dto));
     }
 }

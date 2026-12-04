@@ -79,6 +79,6 @@ mod tests {
         assert_eq!(status, 200);
         assert_eq!(search_val["results"].as_array().unwrap().len(), 1);
 
-        let _ = std::fs::remove_file(&db_file);
+        drop(std::fs::remove_file(&db_file));
     }
 }

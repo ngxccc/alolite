@@ -437,7 +437,7 @@ pub fn write_private_atomic(path: &Path, contents: &[u8]) -> Result<()> {
     })();
     if result.is_err() {
         // Preserve the original failure if best-effort temporary cleanup also fails.
-        let _ = std::fs::remove_file(&temporary);
+        drop(std::fs::remove_file(&temporary));
     }
     result
 }

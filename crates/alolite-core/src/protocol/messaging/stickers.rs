@@ -486,7 +486,7 @@ async fn fetch_sticker_catalog_raw(s: &Session) -> Result<Vec<(StickerPackInfo, 
 
 pub async fn fetch_sticker_store_packs(s: &Session) -> Result<Vec<StickerPackInfo>> {
     let cache_dir = s.paths.stickers_cache_dir();
-    let _ = std::fs::create_dir_all(&cache_dir);
+    drop(std::fs::create_dir_all(&cache_dir));
     let cache_path = cache_dir.join("store_packs.json");
     if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
         if let Ok(cached) = serde_json::from_str::<Vec<StickerPackInfo>>(&raw_cache) {
@@ -505,7 +505,7 @@ pub async fn fetch_sticker_store_packs(s: &Session) -> Result<Vec<StickerPackInf
 
     packs.sort_by_key(|p| Reverse(p.id));
     if let Ok(txt) = serde_json::to_string(&packs) {
-        let _ = std::fs::write(&cache_path, txt);
+        drop(std::fs::write(&cache_path, txt));
     }
     Ok(packs)
 }
@@ -530,7 +530,7 @@ pub async fn fetch_sticker_category_info(
 
 pub async fn fetch_owned_sticker_packs(s: &Session) -> Result<Vec<StickerPackInfo>> {
     let cache_dir = s.paths.stickers_cache_dir();
-    let _ = std::fs::create_dir_all(&cache_dir);
+    drop(std::fs::create_dir_all(&cache_dir));
     let cache_path = cache_dir.join("owned_packs.json");
     let now = unix_now_secs();
     let cached_fallback = std::fs::read_to_string(&cache_path)
@@ -604,7 +604,7 @@ pub async fn fetch_owned_sticker_packs(s: &Session) -> Result<Vec<StickerPackInf
             packs: resolved.clone(),
         };
         if let Ok(txt) = serde_json::to_string(&entry) {
-            let _ = std::fs::write(&cache_path, txt);
+            drop(std::fs::write(&cache_path, txt));
         }
     }
     Ok(resolved)
@@ -627,7 +627,7 @@ pub async fn fetch_sticker_pack_items(
     }
 
     let cache_dir = s.paths.stickers_cache_dir();
-    let _ = std::fs::create_dir_all(&cache_dir);
+    drop(std::fs::create_dir_all(&cache_dir));
     let cache_path = cache_dir.join(format!("pack_{cate_id}.json"));
     if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
         if let Ok(cached) = serde_json::from_str::<Vec<StickerItem>>(&raw_cache) {
@@ -662,7 +662,7 @@ pub async fn fetch_sticker_pack_items(
 
     if !items.is_empty() {
         if let Ok(txt) = serde_json::to_string(&items) {
-            let _ = std::fs::write(&cache_path, txt);
+            drop(std::fs::write(&cache_path, txt));
         }
     }
     Ok(items)
@@ -784,7 +784,7 @@ pub fn canonical_vn_sticker_queries(keyword: &str) -> Vec<String> {
 
 pub async fn fetch_sticker_suggest_keyword_set(s: &Session) -> Result<StickerSuggestKeywordSet> {
     let cache_dir = s.paths.stickers_cache_dir();
-    let _ = std::fs::create_dir_all(&cache_dir);
+    drop(std::fs::create_dir_all(&cache_dir));
     let cache_path = cache_dir.join("suggest_keywords_v3.json");
     if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
         if let Ok(cached) = serde_json::from_str::<StickerSuggestKeywordSet>(&raw_cache) {
@@ -823,7 +823,7 @@ pub async fn fetch_sticker_suggest_keyword_set(s: &Session) -> Result<StickerSug
     };
     if !result.keywords.is_empty() {
         if let Ok(txt) = serde_json::to_string(&result) {
-            let _ = std::fs::write(&cache_path, txt);
+            drop(std::fs::write(&cache_path, txt));
         }
     }
     Ok(result)
@@ -931,7 +931,7 @@ pub async fn search_stickers_by_keyword(s: &Session, keyword: &str) -> Result<Ve
         return Ok(Vec::new());
     }
     let cache_dir = s.paths.stickers_cache_dir();
-    let _ = std::fs::create_dir_all(&cache_dir);
+    drop(std::fs::create_dir_all(&cache_dir));
     let cache_path = cache_dir.join(format!("suggest_v2_{}.json", md5_hex(&kw)));
     if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
         if let Ok(cached) = serde_json::from_str::<Vec<StickerItem>>(&raw_cache) {
@@ -1017,7 +1017,7 @@ pub async fn search_stickers_by_keyword(s: &Session, keyword: &str) -> Result<Ve
 
     if !out.is_empty() {
         if let Ok(txt) = serde_json::to_string(&out) {
-            let _ = std::fs::write(&cache_path, txt);
+            drop(std::fs::write(&cache_path, txt));
         }
     }
     Ok(out)
@@ -1198,7 +1198,7 @@ mod tests {
 
         let tmp =
             std::env::temp_dir().join(format!("alolite_owned_packs_test_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
+        drop(std::fs::remove_dir_all(&tmp));
         let mut s = Session::new(
             crate::common::data_dir::AppPaths::new(tmp.clone()),
             false,
@@ -1222,7 +1222,7 @@ mod tests {
         assert!(paths[0].starts_with("/api/message/sticker/personalized/list"));
         assert!(paths[1].starts_with("/api/message/sticker/category/list/v2"));
         assert!(paths[2].starts_with("/api/message/sticker/category/detail"));
-        let _ = std::fs::remove_dir_all(&tmp);
+        drop(std::fs::remove_dir_all(&tmp));
     }
 
     #[tokio::test]

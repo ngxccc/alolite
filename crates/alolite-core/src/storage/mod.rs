@@ -121,7 +121,7 @@ fn migrate_v2(conn: &Connection) -> Result<()> {
     if res.is_ok() {
         conn.execute_batch("COMMIT")?;
     } else {
-        let _ = conn.execute_batch("ROLLBACK");
+        drop(conn.execute_batch("ROLLBACK"));
     }
     res
 }
@@ -483,7 +483,7 @@ mod tests {
 
         let temp_dir =
             std::env::temp_dir().join(format!("test_store_import_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&temp_dir);
+        drop(std::fs::remove_dir_all(&temp_dir));
         std::fs::create_dir_all(&temp_dir).unwrap();
 
         let src_json = temp_dir.join("threads_cache.json");
@@ -519,7 +519,7 @@ mod tests {
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].text, "Text from JSON");
 
-        let _ = std::fs::remove_dir_all(&temp_dir);
+        drop(std::fs::remove_dir_all(&temp_dir));
     }
 
     #[test]
@@ -911,7 +911,7 @@ mod tests {
 
         let err = MessageStore::open(db_str).err().unwrap();
         assert!(err.to_string().contains("99"));
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(std::fs::remove_dir_all(&dir));
     }
 
     #[test]

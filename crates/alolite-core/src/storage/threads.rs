@@ -463,14 +463,14 @@ impl MessageStore {
                     .find(|t| !t.is_group && t.name.contains("Cloud của tôi"))
                     .map(|t| t.id.clone())
                 {
-                    let _ = self.conn.execute(
+                    drop(self.conn.execute(
                         "UPDATE messages SET thread_id = ?1 WHERE thread_id = ?2",
                         params![live_id, st.thread_id],
-                    );
-                    let _ = self.conn.execute(
+                    ));
+                    drop(self.conn.execute(
                         "DELETE FROM threads WHERE thread_id = ?1",
                         params![st.thread_id],
-                    );
+                    ));
                 }
             } else {
                 let muted = stored_unread.is_muted();
@@ -516,10 +516,10 @@ impl MessageStore {
             if t.messages.len() != before && t.messages.is_empty() {
                 t.preview.clear();
                 t.time.clear();
-                let _ = self.conn.execute(
+                drop(self.conn.execute(
                     "UPDATE threads SET last_ts = 0 WHERE thread_id = ?1",
                     params![t.id],
-                );
+                ));
             }
             let saved_msgs = self.messages_for(&t.id, limit_per_thread)?;
             for sm in saved_msgs {
@@ -894,7 +894,9 @@ pub fn load_history_into_threads(
     limit_per_thread: usize,
 ) {
     if let Ok(store) = MessageStore::open(path) {
-        let _ = store.hydrate_threads(threads, limit_per_thread);
+        if let Err(err) = store.hydrate_threads(threads, limit_per_thread) {
+            crate::logger::log_error("storage::threads", &format!("hydrate_threads: {err}"));
+        }
     }
 }
 
@@ -944,7 +946,12 @@ pub fn persist_account_threads_with_poll_state(
 ) {
     let db_path = super::models::db_path_for_account(paths, uin);
     if let Ok(mut store) = MessageStore::open(&db_path) {
-        let _ = persist_threads_with_poll_state(&mut store, threads, poll_state);
+        if let Err(err) = persist_threads_with_poll_state(&mut store, threads, poll_state) {
+            crate::logger::log_error(
+                "storage::threads",
+                &format!("persist_threads_with_poll_state: {err}"),
+            );
+        }
     }
     super::thread_cache::save_threads_cache(paths, uin, threads);
 }

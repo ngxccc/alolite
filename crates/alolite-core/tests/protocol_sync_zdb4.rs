@@ -1,3 +1,5 @@
+#![allow(clippy::let_underscore_must_use, reason = "Integration test helpers")]
+
 use std::collections::HashMap;
 use std::io::Cursor;
 

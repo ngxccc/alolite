@@ -21,25 +21,26 @@ impl MessageStore {
             ],
         )?;
         if rows == 0 && !msg.raw_json.is_empty() {
-            let _ = self.conn.execute(
+            drop(self.conn.execute(
                 "UPDATE messages SET raw_json = ?1, msg_type = ?2, text = ?4 WHERE msg_id = ?3",
                 params![msg.raw_json, msg.msg_type, msg.msg_id, msg.text],
-            );
+            ));
         }
         Ok(rows > 0)
     }
 
     pub fn delete_message(&mut self, thread_id: &str, msg_id: &str, ts: i64) -> Result<()> {
         if !msg_id.is_empty() {
-            let _ = self
-                .conn
-                .execute("DELETE FROM messages WHERE msg_id = ?1", params![msg_id]);
+            drop(
+                self.conn
+                    .execute("DELETE FROM messages WHERE msg_id = ?1", params![msg_id]),
+            );
         }
         if ts > 0 && !thread_id.is_empty() {
-            let _ = self.conn.execute(
+            drop(self.conn.execute(
                 "DELETE FROM messages WHERE thread_id = ?1 AND ts = ?2",
                 params![thread_id, ts],
-            );
+            ));
         }
         Ok(())
     }

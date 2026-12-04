@@ -132,7 +132,12 @@ impl CoreEngine {
                                 &name,
                                 Some(ava),
                             );
-                            let _ = sl.save_to_file(self.paths.session_file());
+                            if let Err(err) = sl.save_to_file(self.paths.session_file()) {
+                                crate::logger::log_error(
+                                    "maintenance",
+                                    &format!("save_to_file after profile sync: {err}"),
+                                );
+                            }
                             updated_snapshot = true;
                             out
                         } else {
@@ -140,10 +145,17 @@ impl CoreEngine {
                         }
                     };
                     if updated_snapshot {
-                        let _ = crate::services::account_manager::save_current_account_snapshot(
-                            &self.paths,
-                            &uid,
-                        );
+                        if let Err(err) =
+                            crate::services::account_manager::save_current_account_snapshot(
+                                &self.paths,
+                                &uid,
+                            )
+                        {
+                            crate::logger::log_error(
+                                "maintenance",
+                                &format!("save_current_account_snapshot: {err}"),
+                            );
+                        }
                         if updated_ava.is_some() {
                             avatar = updated_ava;
                         }
@@ -299,7 +311,7 @@ impl CoreEngine {
 
     pub async fn open_path_in_os(&self, path: PathBuf) -> std::result::Result<(), String> {
         tokio::task::spawn_blocking(move || {
-            let _ = std::fs::create_dir_all(&path);
+            drop(std::fs::create_dir_all(&path));
             #[cfg(target_os = "windows")]
             let mut cmd = {
                 let mut c = std::process::Command::new("explorer");

@@ -13,7 +13,7 @@ use crate::storage::jxl_to_jpg_url;
 impl CoreEngine {
     pub async fn fetch_sticker_image(&self, key: String, url: String) {
         let cache_dir = self.paths.stickers_cache_dir();
-        let _ = std::fs::create_dir_all(&cache_dir);
+        drop(std::fs::create_dir_all(&cache_dir));
         let cache_path = cache_dir.join(format!("{key}.png"));
 
         let (bytes_opt, from_network) = if let Ok(disk_bytes) = std::fs::read(&cache_path) {
@@ -34,64 +34,66 @@ impl CoreEngine {
         };
 
         let sink = Arc::clone(&self.sink);
-        let _ = tokio::task::spawn_blocking(move || {
-            let Ok(mut dyn_img) = image::load_from_memory(&bytes) else {
-                if !from_network {
-                    let _ = std::fs::remove_file(&cache_path);
-                }
-                return;
-            };
-            if from_network {
-                let _ = std::fs::write(&cache_path, &bytes);
-            }
-            if !key.starts_with("ava_")
-                && !key.starts_with("hd_")
-                && (dyn_img.width() > 720 || dyn_img.height() > 720)
-            {
-                dyn_img = dyn_img.thumbnail(720, 720);
-            }
-            let mut rgba = dyn_img.to_rgba8();
-            if key.starts_with("ava_") {
-                let side = rgba.width().min(rgba.height()).clamp(32, 160);
-                let x0 = (rgba.width() - side) / 2;
-                let y0 = (rgba.height() - side) / 2;
-                let cropped = image::imageops::crop_imm(&rgba, x0, y0, side, side).to_image();
-                rgba = if side > 128 {
-                    image::imageops::resize(
-                        &cropped,
-                        128,
-                        128,
-                        image::imageops::FilterType::Triangle,
-                    )
-                } else {
-                    cropped
+        drop(
+            tokio::task::spawn_blocking(move || {
+                let Ok(mut dyn_img) = image::load_from_memory(&bytes) else {
+                    if !from_network {
+                        drop(std::fs::remove_file(&cache_path));
+                    }
+                    return;
                 };
-                let w = rgba.width() as f32;
-                let h = rgba.height() as f32;
-                let cx = (w - 1.0) * 0.5;
-                let cy = (h - 1.0) * 0.5;
-                let r = w.min(h) * 0.5;
-                for (x, y, px) in rgba.enumerate_pixels_mut() {
-                    let dx = x as f32 - cx;
-                    let dy = y as f32 - cy;
-                    let dist = (dx * dx + dy * dy).sqrt();
-                    let cov = (r + 0.5 - dist).clamp(0.0, 1.0);
-                    px.0[3] = ((px.0[3] as f32) * cov).round() as u8;
+                if from_network {
+                    drop(std::fs::write(&cache_path, &bytes));
                 }
-            }
-            let width = rgba.width();
-            let height = rgba.height();
-            let pixels = rgba.into_raw();
-            sink.emit(CoreEvent::StickerImageReady {
-                key,
-                image: CoreImageData {
-                    width,
-                    height,
-                    rgba: pixels,
-                },
-            });
-        })
-        .await;
+                if !key.starts_with("ava_")
+                    && !key.starts_with("hd_")
+                    && (dyn_img.width() > 720 || dyn_img.height() > 720)
+                {
+                    dyn_img = dyn_img.thumbnail(720, 720);
+                }
+                let mut rgba = dyn_img.to_rgba8();
+                if key.starts_with("ava_") {
+                    let side = rgba.width().min(rgba.height()).clamp(32, 160);
+                    let x0 = (rgba.width() - side) / 2;
+                    let y0 = (rgba.height() - side) / 2;
+                    let cropped = image::imageops::crop_imm(&rgba, x0, y0, side, side).to_image();
+                    rgba = if side > 128 {
+                        image::imageops::resize(
+                            &cropped,
+                            128,
+                            128,
+                            image::imageops::FilterType::Triangle,
+                        )
+                    } else {
+                        cropped
+                    };
+                    let w = rgba.width() as f32;
+                    let h = rgba.height() as f32;
+                    let cx = (w - 1.0) * 0.5;
+                    let cy = (h - 1.0) * 0.5;
+                    let r = w.min(h) * 0.5;
+                    for (x, y, px) in rgba.enumerate_pixels_mut() {
+                        let dx = x as f32 - cx;
+                        let dy = y as f32 - cy;
+                        let dist = (dx * dx + dy * dy).sqrt();
+                        let cov = (r + 0.5 - dist).clamp(0.0, 1.0);
+                        px.0[3] = ((px.0[3] as f32) * cov).round() as u8;
+                    }
+                }
+                let width = rgba.width();
+                let height = rgba.height();
+                let pixels = rgba.into_raw();
+                sink.emit(CoreEvent::StickerImageReady {
+                    key,
+                    image: CoreImageData {
+                        width,
+                        height,
+                        rgba: pixels,
+                    },
+                });
+            })
+            .await,
+        );
     }
 
     pub async fn fetch_sticker_store(&self) {
@@ -223,7 +225,7 @@ async fn download_attachment_with_original_name(
     let dir = PathBuf::from(download_dir);
     let resolved_name_clone = resolved_name.clone();
     tokio::task::spawn_blocking(move || {
-        let _ = std::fs::create_dir_all(&dir);
+        drop(std::fs::create_dir_all(&dir));
         let mut dest_path = dir.join(&resolved_name_clone);
         let mut counter = 1;
         let file_stem = Path::new(&resolved_name_clone)

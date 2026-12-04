@@ -129,7 +129,7 @@ pub fn import_history_from_path(
                     );
                 }
                 Err(e) => {
-                    let _ = dst.conn.execute_batch("ROLLBACK");
+                    drop(dst.conn.execute_batch("ROLLBACK"));
                     return Err(e);
                 }
             }
@@ -176,21 +176,21 @@ pub fn import_history_from_path(
                 let tmp_path = tmp_dir.join(tmp_name);
                 if std::fs::write(&tmp_path, &decrypted_bytes).is_ok() {
                     if let Ok(src_conn) = Connection::open(&tmp_path) {
-                        let _ = import_official_zalo_pc_db(
+                        drop(import_official_zalo_pc_db(
                             &src_conn,
                             &mut dst,
                             &file_path,
                             &mut report,
-                        );
+                        ));
                     }
-                    let _ = std::fs::remove_file(&tmp_path);
+                    drop(std::fs::remove_file(&tmp_path));
                 }
             }
         }
     }
 
     if src.is_dir() {
-        let _ = scan_and_import_zalo_data_dir(src, &mut dst, &mut report);
+        drop(scan_and_import_zalo_data_dir(src, &mut dst, &mut report));
     }
 
     Ok(report)
@@ -238,9 +238,9 @@ fn scan_and_import_zalo_data_dir(
                 let tmp_p = std::env::temp_dir().join(format!("idx_{}.db", std::process::id()));
                 if std::fs::write(&tmp_p, &dec).is_ok() {
                     if let Ok(conn) = Connection::open(&tmp_p) {
-                        let _ = query_names_from_index_db(&conn, &mut id_to_name);
+                        drop(query_names_from_index_db(&conn, &mut id_to_name));
                     }
-                    let _ = std::fs::remove_file(&tmp_p);
+                    drop(std::fs::remove_file(&tmp_p));
                 }
             }
         }
@@ -273,7 +273,7 @@ fn scan_and_import_zalo_data_dir(
                                                 thread_id.starts_with('g'),
                                             )
                                         });
-                                    let _ = import_message_table(
+                                    drop(import_message_table(
                                         &conn,
                                         dst,
                                         &thread_id,
@@ -281,9 +281,9 @@ fn scan_and_import_zalo_data_dir(
                                         is_group,
                                         &cipher_key,
                                         report,
-                                    );
+                                    ));
                                 }
-                                let _ = std::fs::remove_file(&tmp_p);
+                                drop(std::fs::remove_file(&tmp_p));
                             }
                         }
                     }

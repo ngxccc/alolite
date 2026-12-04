@@ -187,10 +187,12 @@ impl SettingsOwner {
             };
             let path_clone = path.clone();
             let writer_clone = Arc::clone(&writer);
-            let _ = tokio::task::spawn_blocking(move || {
-                writer_clone(&next, &path_clone);
-            })
-            .await;
+            drop(
+                tokio::task::spawn_blocking(move || {
+                    writer_clone(&next, &path_clone);
+                })
+                .await,
+            );
         }
     }
 
