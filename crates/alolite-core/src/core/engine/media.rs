@@ -4,8 +4,8 @@ use std::sync::Arc;
 use super::CoreEngine;
 use crate::core::events::{CoreEvent, CoreImageData};
 use crate::protocol::messaging::gifs::{
-    fetch_external_trending_gifs, fetch_gif_categories, fetch_gifs_by_category,
-    fetch_trending_gifs, search_external_gifs, search_gifs, DEFAULT_GIF_LIMIT,
+    fetch_gif_categories, fetch_gifs_by_category, fetch_trending_gifs, search_gifs,
+    DEFAULT_GIF_LIMIT,
 };
 use crate::protocol::messaging::links::parse_link_metadata;
 use crate::protocol::messaging::stickers::{
@@ -197,20 +197,12 @@ impl CoreEngine {
         let s = self.session.lock().await.clone();
         let start_epoch = self.store.current_epoch();
         let res = fetch_trending_gifs(&s, offset, effective_limit).await;
-        let ext_items = if offset == 0 && !settings.gif_external_api_key.trim().is_empty() {
-            fetch_external_trending_gifs(&s.http, &settings.gif_external_api_key, effective_limit)
-                .await
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
         if self.store.current_epoch() != start_epoch {
             return;
         }
         match res {
-            Ok(mut items) => {
+            Ok(items) => {
                 let has_more = items.len() >= effective_limit as usize;
-                items.extend(ext_items);
                 self.emit(CoreEvent::TrendingGifsLoaded {
                     items,
                     offset,
@@ -220,15 +212,6 @@ impl CoreEngine {
             }
             Err(e) => {
                 crate::logger::log_error("core::fetch_trending_gifs", &e.to_string());
-                if !ext_items.is_empty() {
-                    self.emit(CoreEvent::TrendingGifsLoaded {
-                        items: ext_items,
-                        offset,
-                        has_more: false,
-                        error: None,
-                    });
-                    return;
-                }
                 let expired = SessionStatus::from_error(&e) == SessionStatus::Expired;
                 self.emit(CoreEvent::TrendingGifsLoaded {
                     items: Vec::new(),
@@ -264,25 +247,12 @@ impl CoreEngine {
         let s = self.session.lock().await.clone();
         let start_epoch = self.store.current_epoch();
         let res = search_gifs(&s, &keyword, offset, effective_limit).await;
-        let ext_items = if offset == 0 && !settings.gif_external_api_key.trim().is_empty() {
-            search_external_gifs(
-                &s.http,
-                &settings.gif_external_api_key,
-                &keyword,
-                effective_limit,
-            )
-            .await
-            .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
         if self.store.current_epoch() != start_epoch {
             return;
         }
         match res {
-            Ok(mut items) => {
+            Ok(items) => {
                 let has_more = items.len() >= effective_limit as usize;
-                items.extend(ext_items);
                 self.emit(CoreEvent::GifSearchResults {
                     keyword,
                     items,
@@ -293,16 +263,6 @@ impl CoreEngine {
             }
             Err(e) => {
                 crate::logger::log_error("core::search_gifs", &e.to_string());
-                if !ext_items.is_empty() {
-                    self.emit(CoreEvent::GifSearchResults {
-                        keyword,
-                        items: ext_items,
-                        offset,
-                        has_more: false,
-                        error: None,
-                    });
-                    return;
-                }
                 let expired = SessionStatus::from_error(&e) == SessionStatus::Expired;
                 self.emit(CoreEvent::GifSearchResults {
                     keyword,
@@ -376,7 +336,6 @@ impl CoreEngine {
             });
             return;
         }
-        let settings = self.settings();
         let effective_limit = if limit == 0 { DEFAULT_GIF_LIMIT } else { limit };
         let s = self.session.lock().await.clone();
         let start_epoch = self.store.current_epoch();
@@ -398,36 +357,10 @@ impl CoreEngine {
                     .and_then(|map| map.get(&cate_id).cloned());
                 if let Some(name) = cate_name.filter(|n| !n.trim().is_empty()) {
                     let fallback = search_gifs(&s, &name, offset, effective_limit).await;
-                    let ext_items =
-                        if offset == 0 && !settings.gif_external_api_key.trim().is_empty() {
-                            search_external_gifs(
-                                &s.http,
-                                &settings.gif_external_api_key,
-                                &name,
-                                effective_limit,
-                            )
-                            .await
-                            .unwrap_or_default()
-                        } else {
-                            Vec::new()
-                        };
                     if self.store.current_epoch() != start_epoch {
                         return;
                     }
-                    match fallback {
-                        Ok(mut items) => {
-                            items.extend(ext_items);
-                            Ok(items)
-                        }
-                        Err(fallback_err) if !ext_items.is_empty() => {
-                            crate::logger::log_error(
-                                "core::fetch_gifs_by_category_fallback",
-                                &fallback_err.to_string(),
-                            );
-                            Ok(ext_items)
-                        }
-                        Err(fallback_err) => Err(fallback_err),
-                    }
+                    fallback
                 } else {
                     Err(e)
                 }

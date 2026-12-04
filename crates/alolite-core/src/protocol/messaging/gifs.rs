@@ -20,7 +20,6 @@ const GIF_SEND_TYPE_CHUNKED: u8 = 1;
 const GIF_DEFAULT_SOURCE: i32 = -1;
 const GIF_CHUNK_SIZE: usize = 512_000;
 pub const MAX_EXTERNAL_GIF_BYTES: usize = 15 * 1024 * 1024;
-const TENOR_V2_BASE: &str = "https://tenor.googleapis.com/v2";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub struct GifItem {
@@ -264,83 +263,6 @@ pub(crate) fn parse_giphy_categories_response(resp: &Value) -> Result<Vec<GifCat
     Ok(GiphyCategoryListWireData::from_value(data).into_categories())
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-struct TenorMediaFormatWireData {
-    url: Option<Value>,
-    dims: Option<Vec<Value>>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-struct TenorMediaFormatsWireData {
-    gif: Option<TenorMediaFormatWireData>,
-    tinygif: Option<TenorMediaFormatWireData>,
-    mediumgif: Option<TenorMediaFormatWireData>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-struct TenorResultWireData {
-    id: Option<Value>,
-    media_formats: Option<TenorMediaFormatsWireData>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-struct TenorV2ResponseWireData {
-    results: Vec<TenorResultWireData>,
-}
-
-pub(crate) fn parse_external_gif_response(resp: &Value) -> Vec<GifItem> {
-    let parsed = TenorV2ResponseWireData::from_value(resp);
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for entry in parsed.results {
-        let Some(formats) = entry.media_formats else {
-            continue;
-        };
-        let full = formats.gif.as_ref().or(formats.mediumgif.as_ref());
-        let thumb = formats
-            .tinygif
-            .as_ref()
-            .or(formats.mediumgif.as_ref())
-            .or(full);
-        let Some(url) = full.and_then(|f| normalize_https_url(f.url.as_ref())) else {
-            continue;
-        };
-        let thumb_url = thumb
-            .and_then(|f| normalize_https_url(f.url.as_ref()))
-            .unwrap_or_else(|| url.clone());
-        let dims = full.and_then(|f| f.dims.as_deref()).unwrap_or(&[]);
-        let width = dims
-            .first()
-            .and_then(|v| val_u64(Some(v)))
-            .and_then(|n| u32::try_from(n).ok())
-            .unwrap_or(0);
-        let height = dims
-            .get(1)
-            .and_then(|v| val_u64(Some(v)))
-            .and_then(|n| u32::try_from(n).ok())
-            .unwrap_or(0);
-        let raw_id = field_str(entry.id.as_ref())
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| url.clone());
-        let id = format!("ext_{raw_id}");
-        if seen.insert(id.clone()) {
-            out.push(GifItem {
-                id,
-                url,
-                thumb_url,
-                width,
-                height,
-            });
-        }
-    }
-    out
-}
-
 pub(crate) fn build_send_gif_request(
     to_id: &str,
     gif: &GifItem,
@@ -555,67 +477,6 @@ pub async fn search_gifs(
         .api_get(registry::sticker::GIPHY_SEARCH, Some(&params))
         .await?;
     parse_giphy_list_response(&resp)
-}
-
-pub async fn fetch_external_trending_gifs(
-    http: &reqwest::Client,
-    api_key: &str,
-    limit: u32,
-) -> Result<Vec<GifItem>> {
-    let key = api_key.trim();
-    if key.is_empty() {
-        return Ok(Vec::new());
-    }
-    let effective_limit = if limit == 0 { DEFAULT_GIF_LIMIT } else { limit };
-    let limit_str = effective_limit.to_string();
-    let url = reqwest::Url::parse_with_params(
-        &format!("{TENOR_V2_BASE}/featured"),
-        &[
-            ("key", key),
-            ("client_key", "alolite"),
-            ("media_filter", "gif,tinygif"),
-            ("limit", limit_str.as_str()),
-        ],
-    )?;
-    let resp = http.get(url).send().await?;
-    if !resp.status().is_success() {
-        bail!("External GIF trending HTTP {}", resp.status());
-    }
-    let body = resp.bytes().await?;
-    let val: Value = serde_json::from_slice(&body)?;
-    Ok(parse_external_gif_response(&val))
-}
-
-pub async fn search_external_gifs(
-    http: &reqwest::Client,
-    api_key: &str,
-    keyword: &str,
-    limit: u32,
-) -> Result<Vec<GifItem>> {
-    let key = api_key.trim();
-    let trimmed = keyword.trim();
-    if key.is_empty() || trimmed.is_empty() {
-        return Ok(Vec::new());
-    }
-    let effective_limit = if limit == 0 { DEFAULT_GIF_LIMIT } else { limit };
-    let limit_str = effective_limit.to_string();
-    let url = reqwest::Url::parse_with_params(
-        &format!("{TENOR_V2_BASE}/search"),
-        &[
-            ("q", trimmed),
-            ("key", key),
-            ("client_key", "alolite"),
-            ("media_filter", "gif,tinygif"),
-            ("limit", limit_str.as_str()),
-        ],
-    )?;
-    let resp = http.get(url).send().await?;
-    if !resp.status().is_success() {
-        bail!("External GIF search HTTP {}", resp.status());
-    }
-    let body = resp.bytes().await?;
-    let val: Value = serde_json::from_slice(&body)?;
-    Ok(parse_external_gif_response(&val))
 }
 
 async fn upload_gif_thumb(
@@ -961,40 +822,6 @@ mod tests {
         assert_eq!(cates[0].thumb_url, "https://cdn.zdn.vn/c1.png");
         assert_eq!(cates[1].id, 2);
         assert_eq!(cates[1].name, "Cảm xúc");
-    }
-
-    #[test]
-    fn parse_external_gif_response_extracts_https_items_and_dims_when_valid() {
-        let fixture = json!({
-            "results": [
-                {
-                    "id": "1234567890",
-                    "media_formats": {
-                        "gif": {
-                            "url": "https://media.tenor.com/abc/tenor.gif",
-                            "dims": [498, 280]
-                        },
-                        "tinygif": {
-                            "url": "https://media.tenor.com/abc/tiny.gif",
-                            "dims": [220, 124]
-                        }
-                    }
-                },
-                {
-                    "id": "bad_scheme",
-                    "media_formats": {
-                        "gif": { "url": "javascript:alert(1)" }
-                    }
-                }
-            ]
-        });
-        let items = parse_external_gif_response(&fixture);
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0].id, "ext_1234567890");
-        assert_eq!(items[0].url, "https://media.tenor.com/abc/tenor.gif");
-        assert_eq!(items[0].thumb_url, "https://media.tenor.com/abc/tiny.gif");
-        assert_eq!(items[0].width, 498);
-        assert_eq!(items[0].height, 280);
     }
 
     #[test]

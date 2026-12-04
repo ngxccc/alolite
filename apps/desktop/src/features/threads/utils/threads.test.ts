@@ -34,7 +34,6 @@ const baseSettings: AppSettings = {
   suggest_stickers_while_typing: true,
   suggest_mentions: true,
   enable_gif_search: true,
-  gif_external_api_key: "",
   enable_sticker_keyword_search: true,
   selected_mic_device: "",
   selected_speaker_device: "",

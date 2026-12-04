@@ -46,7 +46,6 @@ export type AppSettings = {
 	suggest_stickers_while_typing: boolean,
 	suggest_mentions: boolean,
 	enable_gif_search: boolean,
-	gif_external_api_key: string,
 	enable_sticker_keyword_search: boolean,
 	selected_mic_device: string,
 	selected_speaker_device: string,
