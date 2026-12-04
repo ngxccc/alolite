@@ -309,6 +309,34 @@ Local or external GIFs outside Giphy/Zalo CDN are uploaded in two stages on `Api
 
 ---
 
-## 11. Open Questions [U]
+## 11. Contact Aliases (`alias` / `12200..12202`, `12205`) [O, V]
+
+Contact nicknames target the `alias` domain (`zpw_service_map_v3.alias`, fallback `tt-alias-wpa.chat.zalo.me`) using `GET` requests with standard common query parameters and `&params=<URL-encoded AES(JSON)>`.
+
+### 11.1 Alias Endpoint Summary [O, V]
+
+| `commandId` | Endpoint path        | Encrypted `params` payload                                       | Purpose                                   |
+| ----------: | :------------------- | :--------------------------------------------------------------- | :---------------------------------------- |
+|     `12200` | `/api/alias/list`    | `{"page":<u32>,"count":<u32>,"imei":"<client_id>"}`              | Legacy paginated alias list               |
+|     `12201` | `/api/alias/update`  | `{"friendId":"<uid>","alias":"<nickname>","imei":"<client_id>"}` | Set or update a friend's alias            |
+|     `12202` | `/api/alias/remove`  | `{"friendId":"<uid>"}`                                           | Remove a friend's alias                   |
+|     `12205` | `/api/alias/list/v2` | `{"page":<u32>,"count":<u32>,"src":<i32>,"imei":"<client_id>"}`  | Paginated alias list v2 (with sync `src`) |
+
+### 11.2 Pagination, Precedence & Error Codes [O, V]
+
+- **List Response (`12200` / `12205`)**: `data` contains `{"items":[{"userId":"<uid>","alias":"<nickname>"},...],"updateTime":<u64>,"hasMore":<bool>}`.
+- **Pagination**: `page` is 1-based (`page = 1, 2, ...`, `count = 100` max). Clients continue fetching while `hasMore === true` (or while `items.length === count` if `hasMore` is omitted).
+- **Precedence & Filtering**: Entries where `userId == self_uin` or `alias` is empty are ignored. Display name precedence is `aliasName > phonebookName > zaloName / displayName`.
+- **Sync `src` values (`12205`)**: `-1` default, `4` real-time update signal, `5` periodic sync, `7` login/initial sync.
+- **Mutation Error Codes (`12201`)**: `237` (alias list full), `221` (rate-limited / too many requests), `239` (strangers not supported — friends only).
+
+### 11.3 Real-Time Sync (WS `cmd=601` `CTRL_PUSH_CTRL`) [O, V]
+
+- Delivered under control key `"alias"` or `"profile"` as an array of event objects.
+- Any entry with `act_type == "alias"` signals that aliases were added, updated, or removed on another device and triggers a full `12205` (`src = 4`) refresh.
+
+---
+
+## 12. Open Questions [U]
 
 - Complete per-field schemas for infrequently called `Group` (`57` endpoints) and `File` (`43` endpoints) families remain partially mapped and should be documented on demand as each command is exercised.
