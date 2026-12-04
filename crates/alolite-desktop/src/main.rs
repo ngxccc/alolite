@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod deep_link;
 mod events;
 mod launcher_badge;
 mod tray;
@@ -12,8 +13,10 @@ use alolite_core::core::desktop_tray::{parse_profile_arg, parse_start_hidden_fla
 use alolite_core::session::Session;
 use alolite_core::{data_dir, logger, CoreEngine};
 use commands::AppCoreState;
+use deep_link::PendingDeepLinkState;
 use events::TauriEventSink;
 use tauri::{Manager, WindowEvent};
+use tauri_plugin_deep_link::DeepLinkExt;
 use tray::TrayController;
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
@@ -50,9 +53,27 @@ async fn main() -> anyhow::Result<()> {
 
     let session = Session::new(paths, dump, dump_raw)?;
 
-    tauri::Builder::default()
+    let has_custom_profile = args
+        .iter()
+        .any(|a| a == "--profile" || a.starts_with("--profile=") || a == "--data-dir");
+
+    let mut builder = tauri::Builder::default();
+    if !has_custom_profile {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            deep_link::focus_main_window(app);
+            if let Some(raw_url) =
+                deep_link::extract_first_zalo_url_from_args(argv.iter().map(String::as_str))
+            {
+                drop(deep_link::dispatch_deep_link_url(app, raw_url));
+            }
+        }));
+    }
+
+    builder
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .manage(PendingDeepLinkState::default())
         .setup(move |app| {
             let tray = match TrayController::new(app.handle(), profile_name, !start_hidden) {
                 Ok(ctrl) => Some(ctrl),
@@ -78,6 +99,38 @@ async fn main() -> anyhow::Result<()> {
             } else if let Some(win) = app.get_webview_window("main") {
                 drop(win.show());
                 drop(win.set_focus());
+            }
+
+            #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
+            if !has_custom_profile {
+                if let Err(err) = app.deep_link().register_all() {
+                    logger::log_error("deep-link", &format!("register_all: {err}"));
+                }
+            }
+
+            if !has_custom_profile {
+                if let Ok(Some(urls)) = app.deep_link().get_current() {
+                    if let Some(first) = urls.first() {
+                        drop(deep_link::dispatch_deep_link_url(
+                            app.handle(),
+                            first.as_str(),
+                        ));
+                    }
+                } else if let Some(raw_url) =
+                    deep_link::extract_first_zalo_url_from_args(args.iter().map(String::as_str))
+                {
+                    drop(deep_link::dispatch_deep_link_url(app.handle(), raw_url));
+                }
+
+                let app_handle = app.handle().clone();
+                app.deep_link().on_open_url(move |event| {
+                    if let Some(first) = event.urls().first() {
+                        drop(deep_link::dispatch_deep_link_url(
+                            &app_handle,
+                            first.as_str(),
+                        ));
+                    }
+                });
             }
 
             let sink = Arc::new(TauriEventSink {
@@ -136,6 +189,7 @@ async fn main() -> anyhow::Result<()> {
             commands::list_audio_devices,
             commands::open_path_in_os,
             commands::spawn_multi_profile,
+            commands::take_pending_deep_link,
         ])
         .run(tauri::generate_context!())
         .map_err(|e| anyhow::anyhow!("Không thể khởi chạy AloLite Tauri: {e}"))?;

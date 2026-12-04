@@ -153,3 +153,10 @@ pub fn spawn_multi_profile(profile: String) -> Result<(), String> {
     cmd.arg("--profile").arg(clean);
     cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
+
+#[tauri::command]
+pub fn take_pending_deep_link(
+    state: State<'_, crate::deep_link::PendingDeepLinkState>,
+) -> Option<crate::deep_link::DeepLinkAction> {
+    state.take_pending()
+}

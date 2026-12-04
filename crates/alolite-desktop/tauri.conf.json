@@ -26,6 +26,13 @@
       "csp": "default-src 'self' data: blob:; img-src 'self' data: blob: https:; media-src 'self' data: blob: https://*.dlmd.me https://*.mdchat.me https://*.zalo.me https://*.zdn.vn https://*.zaloapp.com https://*.zadn.vn; style-src 'self' 'unsafe-inline'"
     }
   },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["zalo"]
+      }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": "all",

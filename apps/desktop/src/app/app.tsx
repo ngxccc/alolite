@@ -25,6 +25,7 @@ import { IncomingCallModal } from "@/features/call/components/incoming-call-moda
 import {
   bootstrapStores,
   dispatchCoreEvent,
+  handleDeepLinkAction,
   useAuthStore,
   useMediaCacheStore,
   useSettingsStore,
@@ -69,6 +70,7 @@ export function App() {
     }
 
     let unlisten: (() => void) | undefined;
+    let unlistenDeepLink: (() => void) | undefined;
     let active = true;
 
     void client
@@ -85,10 +87,28 @@ export function App() {
       .catch((err) => setBootError(String(err)));
 
     void client
+      .onDeepLink((action) => {
+        if (active) handleDeepLinkAction(action);
+      })
+      .then((fn) => {
+        if (active) {
+          unlistenDeepLink = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch((err) => setBootError(String(err)));
+
+    void client
       .bootstrapState()
       .then((snapshot) => {
         if (active) {
           bootstrapStores(snapshot);
+          void client.takePendingDeepLink().then((pending) => {
+            if (active && pending) {
+              handleDeepLinkAction(pending);
+            }
+          });
           if (snapshot.logged_in && snapshot.settings.auto_check_updates) {
             void checkForUpdates(true);
           }
@@ -99,6 +119,7 @@ export function App() {
     return () => {
       active = false;
       unlisten?.();
+      unlistenDeepLink?.();
       setIpcErrorHandler(null);
     };
   }, []);

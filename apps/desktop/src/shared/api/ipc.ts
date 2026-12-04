@@ -34,6 +34,12 @@ export function formatIpcError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+export type DeepLinkAction =
+  | { kind: "focus_only" }
+  | { kind: "open_thread"; thread_id: string; is_group: boolean }
+  | { kind: "lookup_phone"; phone: string }
+  | { kind: "unsupported"; raw_url: string; reason: string };
+
 type IpcErrorHandler = (message: string) => void;
 let ipcErrorHandler: IpcErrorHandler | null = null;
 
@@ -75,6 +81,17 @@ export const ipc = {
   },
 
   dispatch,
+
+  onDeepLink(handler: (action: DeepLinkAction) => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return Promise.reject(new Error("Ứng dụng cần chạy bên trong cửa sổ Tauri AloLite."));
+    }
+    return listen<DeepLinkAction>("deep-link", (ev) => handler(ev.payload));
+  },
+  takePendingDeepLink: (): Promise<DeepLinkAction | null> =>
+    isTauriRuntime()
+      ? call<DeepLinkAction | null>("take_pending_deep_link")
+      : Promise.resolve(null),
 
   bootstrapState: () => call<CoreBootstrapSnapshot>("bootstrap_state"),
   requestQr: () => dispatch({ type: "RequestQr" }),

@@ -7,6 +7,7 @@ import type {
   CoreEventDto,
 } from "@/shared/types/ipc.generated";
 import { formatClockNow } from "@/shared/utils/text";
+import { consumePendingDeepLinkPhoneLookup } from "./deep-link";
 import { useAuthStore } from "./use-auth-store";
 import { useCallStore } from "./use-call-store";
 import { useChatStore } from "./use-chat-store";
@@ -515,15 +516,33 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       ui.setUpdateApplied(event.payload.version);
       return;
 
-    case "PhoneLookupSuccess":
-      contacts.setPhoneLookupResult(event.payload.profile);
-      if (event.payload.profile.friendship) {
-        contacts.setFriendStatus(event.payload.profile.user_id, event.payload.profile.friendship);
+    case "PhoneLookupSuccess": {
+      const profile = event.payload.profile;
+      contacts.setPhoneLookupResult(profile);
+      if (profile.friendship) {
+        contacts.setFriendStatus(profile.user_id, profile.friendship);
+      }
+      if (consumePendingDeepLinkPhoneLookup()) {
+        const existingThread = chat.threads.find((t) => !t.is_group && t.id === profile.user_id);
+        if (
+          existingThread &&
+          (profile.friendship === "Friend" || existingThread.messages.length > 0)
+        ) {
+          ui.setActiveSection("chat");
+          ui.setInChatSearchOpen(false);
+          chat.selectThread(existingThread.id);
+        } else {
+          ui.setPhoneLookupOpen(true);
+        }
       }
       return;
+    }
 
     case "PhoneLookupFailed":
       contacts.setPhoneLookupError(event.payload.error);
+      if (consumePendingDeepLinkPhoneLookup()) {
+        ui.setPhoneLookupOpen(true);
+      }
       return;
 
     case "FriendStatusChecked":
