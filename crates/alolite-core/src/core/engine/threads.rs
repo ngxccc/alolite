@@ -299,7 +299,14 @@ impl CoreEngine {
         let ack = transport
             .set_muted(thread_id, is_group, duration_sec, mute)
             .await?;
-        ensure_ack_ok(ack, "Tắt thông báo hội thoại")?;
+        ensure_ack_ok(
+            ack,
+            if mute {
+                "Tắt thông báo hội thoại"
+            } else {
+                "Bật lại thông báo hội thoại"
+            },
+        )?;
 
         let now = unix_now();
         let (muted, muted_until, settings_until) = if mute && duration_sec != 0 {

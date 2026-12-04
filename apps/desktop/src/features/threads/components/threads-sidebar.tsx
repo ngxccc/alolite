@@ -1,3 +1,7 @@
+import {
+  buildMuteDurationOptions,
+  computeMuteUntilSec,
+} from "@/features/threads/utils/mute-presets";
 import { useEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -152,12 +156,8 @@ export function ThreadsSidebar() {
   };
 
   const toggleMute = (thread: Thread, durationSec: number, mute: boolean) => {
-    const untilMs = mute
-      ? durationSec > 0
-        ? Math.floor(Date.now() / 1000) + durationSec
-        : -1
-      : null;
-    void muteThread(thread.id, thread.is_group, durationSec, mute, untilMs);
+    const untilSec = mute ? computeMuteUntilSec(durationSec) : null;
+    void muteThread(thread.id, thread.is_group, mute ? durationSec : -1, mute, untilSec);
   };
 
   const toggleHide = (thread: Thread) => {
@@ -537,18 +537,18 @@ export function ThreadsSidebar() {
                       )}
                     </ContextMenuItem>
                     {muted ? (
-                      <ContextMenuItem onClick={() => toggleMute(t, 0, false)}>
+                      <ContextMenuItem onClick={() => toggleMute(t, -1, false)}>
                         <BellOff className="h-4 w-4" /> Bật lại thông báo
                       </ContextMenuItem>
                     ) : (
-                      <>
-                        <ContextMenuItem onClick={() => toggleMute(t, 3600, true)}>
-                          <BellOff className="h-4 w-4" /> Tắt thông báo 1 giờ
+                      buildMuteDurationOptions().map((opt) => (
+                        <ContextMenuItem
+                          key={opt.id}
+                          onClick={() => toggleMute(t, opt.durationSec, true)}
+                        >
+                          <BellOff className="h-4 w-4" /> Tắt TB: {opt.label}
                         </ContextMenuItem>
-                        <ContextMenuItem onClick={() => toggleMute(t, -1, true)}>
-                          <BellOff className="h-4 w-4" /> Tắt đến khi bật lại
-                        </ContextMenuItem>
-                      </>
+                      ))
                     )}
                     <ContextMenuItem onClick={() => toggleHide(t)}>
                       {hiddenSet.has(t.id) || t.presentation.hidden ? (

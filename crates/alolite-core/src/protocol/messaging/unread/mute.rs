@@ -179,6 +179,34 @@ pub fn extract_mute_map(
     Some(map)
 }
 
+const MUTE_ACTION_SET: i64 = 1;
+const MUTE_ACTION_UNSET: i64 = 3;
+
+pub(crate) fn build_set_mute_payload(
+    thread_id: &str,
+    is_group: bool,
+    duration_sec: i64,
+    mute: bool,
+    start_time: i64,
+    imei: &str,
+) -> Value {
+    let clean = crate::protocol::wire::strip_group_prefix(thread_id).trim();
+    // Unmute requires action=3 and duration=-1; action=2 is rejected as invalid params.
+    let (action, duration) = if mute {
+        (MUTE_ACTION_SET, duration_sec)
+    } else {
+        (MUTE_ACTION_UNSET, -1)
+    };
+    serde_json::json!({
+        "toid": clean,
+        "duration": duration,
+        "action": action,
+        "startTime": start_time,
+        "muteType": if is_group { 2 } else { 1 },
+        "imei": imei
+    })
+}
+
 pub async fn set_mute_conversation(
     s: &crate::protocol::session::Session,
     thread_id: &str,
@@ -187,15 +215,14 @@ pub async fn set_mute_conversation(
     mute: bool,
 ) -> anyhow::Result<crate::protocol::wire::ActionAck> {
     crate::protocol::wire::require_login(s)?;
-    let clean = crate::protocol::wire::strip_group_prefix(thread_id).trim();
-    let body = serde_json::json!({
-        "toid": clean,
-        "duration": duration_sec,
-        "action": if mute { 1 } else { 2 },
-        "startTime": crate::clock::unix_now(),
-        "muteType": if is_group { 2 } else { 1 },
-        "imei": s.imei
-    });
+    let body = build_set_mute_payload(
+        thread_id,
+        is_group,
+        duration_sec,
+        mute,
+        crate::clock::unix_now(),
+        &s.imei,
+    );
     let dec = s
         .api_post(crate::protocol::registry::social::SET_MUTE, Some(&body))
         .await?;
@@ -484,5 +511,37 @@ mod tests {
         assert_eq!(events[1].thread_id, "g987654321");
         assert_eq!(events[1].muted_until, Some(now + 3600));
         assert!(!events[2].muted);
+    }
+
+    #[test]
+    fn set_mute_payload_uses_action_3_and_negative_one_duration_when_unmuting() {
+        let peer_unmute = build_set_mute_payload("10001", false, 0, false, 1_700_000_000, "imei-1");
+        assert_eq!(peer_unmute["toid"], "10001");
+        assert_eq!(peer_unmute["action"], 3);
+        assert_eq!(peer_unmute["duration"], -1);
+        assert_eq!(peer_unmute["muteType"], 1);
+        assert_eq!(peer_unmute["startTime"], 1_700_000_000);
+        assert_eq!(peer_unmute["imei"], "imei-1");
+
+        let group_unmute =
+            build_set_mute_payload("g98765", true, 3600, false, 1_700_000_000, "imei-1");
+        assert_eq!(group_unmute["toid"], "98765");
+        assert_eq!(group_unmute["action"], 3);
+        assert_eq!(group_unmute["duration"], -1);
+        assert_eq!(group_unmute["muteType"], 2);
+    }
+
+    #[test]
+    fn set_mute_payload_uses_action_1_and_preserves_duration_when_muting() {
+        let timed = build_set_mute_payload("g555", true, 900, true, 1_700_000_000, "imei-1");
+        assert_eq!(timed["toid"], "555");
+        assert_eq!(timed["action"], 1);
+        assert_eq!(timed["duration"], 900);
+        assert_eq!(timed["muteType"], 2);
+
+        let indefinite = build_set_mute_payload("10001", false, -1, true, 1_700_000_000, "imei-1");
+        assert_eq!(indefinite["action"], 1);
+        assert_eq!(indefinite["duration"], -1);
+        assert_eq!(indefinite["muteType"], 1);
     }
 }
