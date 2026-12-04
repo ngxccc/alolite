@@ -155,7 +155,28 @@ Implemented in `crates/alolite-core/src/protocol/messaging/` and tested in `crat
 
 All sticker catalog and suggestion endpoints target the `sticker` domain (`zpw_service_map_v3.sticker`), use `GET` with standard common query parameters, and pass AES-encrypted JSON in `&params=` (except `11748` which omits `params`).
 
-### 7.1 Owned Sticker Packs & Catalog Resolution [O, V]
+### 7.1 Sticker Domain Endpoint Summary [O, V]
+
+| `commandId` | Endpoint path                                  | Encrypted `params` payload                                                   | Purpose                                        |
+| ----------: | :--------------------------------------------- | :--------------------------------------------------------------------------- | :--------------------------------------------- |
+|     `11155` | `/api/message/sticker/category/list`           | `""`                                                                         | Legacy v1 sticker category list                |
+|     `11156` | `/api/message/sticker/category/detail`         | `{"cid":<cateId>}`                                                           | Single category metadata (private/missing)     |
+|     `11279` | `/api/message/sticker/sticker_detail`          | `{"sid":<stickerId>}`                                                        | Single sticker descriptor                      |
+|     `11284` | `/api/message/sticker/category/sticker_detail` | `{"cid":"<cateId>"}` (`cid` as string)                                       | All sticker descriptors in a category          |
+|     `11740` | `/api/message/sticker/suggest/keywords`        | `{"imei":"<client_id>"}`                                                     | Composer suggestion keyword dictionary         |
+|     `11741` | `/api/message/sticker/suggest/stickers`        | `{"keyword":"<kw>","gif":1,"guggy":0\|1,"imei":"<id>"[,zmd_type,zmd_class]}` | Suggested stickers/GIFs/Guggies for a keyword  |
+|     `11742` | `/api/message/effects`                         | `{"effect_ids":[<id>,...]}`                                                  | Batch sticker effect metadata                  |
+|     `11743` | `/api/message/effect/get`                      | `{"id":<effectId>,"size":130}`                                               | Single sticker effect descriptor               |
+|     `11745` | `/api/message/sticker/personalized/list`       | `{"imei":"<client_id>"}`                                                     | Owned/personalized sticker pack list           |
+|     `11746` | `/api/message/sticker/personalized/update`     | `{"version":<u64>,"sticker_cates":[<cateId>,...],"imei":"<client_id>"}`      | Add, remove, or reorder owned sticker packs    |
+|     `11747` | `/api/message/sticker/search`                  | `{"keyword":"<kw>","limit":<u32>,"srcType":<u32>,"imei":"<client_id>"}`      | Sticker search (default `limit=10, srcType=0`) |
+|     `11748` | `/api/message/sticker/recommended`             | _(none; omits `&params=`)_                                                   | Recommended sticker categories                 |
+|     `11751` | `/api/message/sticker/suggestion`              | `{"imei":"<client_id>"}`                                                     | Greeting ("hello") sticker suggestions         |
+|     `12015` | `/api/message/sticker/tenor/mapping`           | `{"imei":"<client_id>"}`                                                     | Tenor-to-Zalo sticker mapping table            |
+|     `12020` | `/api/message/sticker/category/list/v2`        | `""`                                                                         | Catalog v2 bootstrap (`dataUrl`, `cs`, `data`) |
+|     `12190` | `/api/message/sticker/ai/list`                 | `{"imei":"<client_id>"}`                                                     | AI-generated sticker list                      |
+
+### 7.2 Owned Sticker Packs & Catalog Resolution [O, V]
 
 - **Owned Pack List (`11745` `GET /api/message/sticker/personalized/list`)**:
   - Request `params`: `{"imei":"<client_id>"}`.
@@ -177,7 +198,7 @@ All sticker catalog and suggestion endpoints target the `sticker` domain (`zpw_s
 - **Multi-Device Sync**:
   - Control events with `act == "sync"` carry `{"version":<u64>,"stickerCates":[<cateId>,...]}`. Clients apply the update only when `incoming.version > local.version`, triggering a `11745` refetch if `stickerCates` is absent or empty.
 
-### 7.2 Keyword-Driven Composer Suggestions (`11740`, `11741`) [O, V]
+### 7.3 Keyword-Driven Composer Suggestions (`11740`, `11741`) [O, V]
 
 - **Keyword Dictionary (`11740` `GET /api/message/sticker/suggest/keywords`)**:
   - Request `params`: `{"imei":"<client_id>"}`. Refreshed when server config `ver_sticker_giphy_suggest` differs from the locally stored `ver_sticker_suggest`.
