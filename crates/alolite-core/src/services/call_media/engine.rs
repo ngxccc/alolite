@@ -70,6 +70,7 @@ pub enum MediaLoopCmd {
     SetMuted(bool),
     SetHeld(bool),
     SetCameraEnabled(bool),
+    SetScreenShareEnabled(bool),
     SetDevices {
         mic_id: Option<String>,
         speaker_id: Option<String>,
@@ -433,6 +434,7 @@ impl CallMediaEngine {
         let muted_flag = Arc::new(AtomicBool::new(false));
         let held_flag = Arc::new(AtomicBool::new(false));
         let camera_flag = Arc::new(AtomicBool::new(false));
+        let screen_share_flag = Arc::new(AtomicBool::new(false));
         let mut video_assembler = super::video::VideoAssembler::new(false);
         let reopen_mic_flag = Arc::new(AtomicBool::new(false));
         let reopen_spk_flag = Arc::new(AtomicBool::new(false));
@@ -558,6 +560,9 @@ impl CallMediaEngine {
                                 video_camera = None;
                                 video_encoder = None;
                             }
+                        }
+                        MediaLoopCmd::SetScreenShareEnabled(enabled) => {
+                            screen_share_flag.store(enabled, Ordering::Relaxed);
                         }
                         MediaLoopCmd::SetDevices { mic_id, speaker_id } => {
                             let (mic_changed, spk_changed) = {
