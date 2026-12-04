@@ -928,6 +928,79 @@ impl StoreHandle {
         res
     }
 
+    pub async fn resolve_group_sender_id(
+        &self,
+        aliases: Vec<String>,
+        msg_id: String,
+        sender_name: String,
+    ) -> Option<String> {
+        if aliases.is_empty() {
+            return None;
+        }
+        let key_store = self.key_store.clone();
+        let (paths, uin, db_path, expected_epoch) = self.snapshot_location();
+        let in_memory = self.is_in_memory();
+        let handle = self.clone();
+        tokio::task::spawn_blocking(move || {
+            if handle.current_epoch() != expected_epoch {
+                return None;
+            }
+            let is_numeric_uid = |s: &str| {
+                let t = s.trim();
+                !t.is_empty() && t != "0" && t.chars().all(|c| c.is_ascii_digit())
+            };
+            if let Ok(store) = MessageStore::open_with_keyring(&db_path, &key_store) {
+                for alias in &aliases {
+                    if let Ok(msgs) = store.messages_for(alias, 200) {
+                        if let Some(uid) = msgs
+                            .iter()
+                            .find(|m| !msg_id.is_empty() && m.msg_id == msg_id)
+                            .map(|m| m.sender_id.trim().to_string())
+                            .filter(|s| is_numeric_uid(s))
+                        {
+                            return Some(uid);
+                        }
+                    }
+                }
+            }
+            if !in_memory {
+                let threads = load_threads_cache(&paths, &uin);
+                for t in threads
+                    .iter()
+                    .filter(|t| aliases.iter().any(|a| a == &t.id))
+                {
+                    if let Some(uid) = t
+                        .messages
+                        .iter()
+                        .find(|m| !msg_id.is_empty() && m.id == msg_id)
+                        .and_then(|m| m.sender_id.as_deref())
+                        .map(str::trim)
+                        .filter(|s| is_numeric_uid(s))
+                    {
+                        return Some(uid.to_string());
+                    }
+                    let target_name = sender_name.trim();
+                    if !target_name.is_empty() {
+                        let matches: Vec<&str> = t
+                            .presentation
+                            .members
+                            .iter()
+                            .filter(|m| m.name.trim() == target_name && is_numeric_uid(&m.id))
+                            .map(|m| m.id.trim())
+                            .collect();
+                        if matches.len() == 1 {
+                            return Some(matches[0].to_string());
+                        }
+                    }
+                }
+            }
+            None
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
     pub async fn mark_thread_seen(&self, thread_id: &str, last_msg_id: &str) {
         let key_store = self.key_store.clone();
         let (paths, uin, db_path, epoch) = self.snapshot_location();

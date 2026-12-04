@@ -655,6 +655,8 @@ pub(super) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
     let display_sender = wire.display_sender().unwrap_or_else(|| uid_from.clone());
 
     let is_outgoing = uid_from == "0" || uid_from.is_empty() || wire.is_outgoing_flag();
+    let sender_id =
+        (!is_outgoing && !uid_from.is_empty() && uid_from != "0").then(|| uid_from.clone());
 
     let ts = wire.timestamp();
 
@@ -684,6 +686,7 @@ pub(super) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
         client_message_id: wire.client_message_id(),
         wire_ref: WireMessageRef::from_raw(it),
         sender: display_sender,
+        sender_id,
         text: content,
         time,
         is_outgoing,
@@ -860,5 +863,22 @@ mod tests {
             .unwrap();
             assert_eq!(m.text, expected);
         }
+    }
+
+    #[test]
+    fn parse_message_item_preserves_sender_id_when_display_name_present() {
+        let msg = parse_chat_message(&json!({
+            "msgId": "88001",
+            "cliMsgId": "1710000000777",
+            "uidFrom": "800099",
+            "dName": "Group Member Name",
+            "content": "hello group",
+            "ts": 1710000000888_i64
+        }))
+        .unwrap();
+        assert_eq!(msg.sender, "Group Member Name");
+        assert_eq!(msg.sender_id.as_deref(), Some("800099"));
+        assert_eq!(msg.client_message_id, "1710000000777");
+        assert!(!msg.is_outgoing);
     }
 }

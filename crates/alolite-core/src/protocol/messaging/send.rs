@@ -469,10 +469,40 @@ pub async fn delete_message_for_me(
     } else {
         to_id.trim()
     };
+    let is_numeric_uid = |s: &str| {
+        let t = s.trim();
+        !t.is_empty() && t != "0" && t.chars().all(|c| c.is_ascii_digit())
+    };
+    let wire_sender_uid = ["uidFrom", "fromUid", "fromId", "senderId"]
+        .iter()
+        .find_map(|key| {
+            msg.wire_ref
+                .fields
+                .get(*key)
+                .and_then(|v| match v {
+                    Value::String(s) => Some(s.trim().to_string()),
+                    Value::Number(n) => Some(n.to_string()),
+                    _ => None,
+                })
+                .filter(|s| is_numeric_uid(s))
+        });
+    let owner_id_owned: String;
     let owner_id = if msg.is_outgoing {
         login.uin.as_str()
     } else if !is_group {
         dest_id
+    } else if let Some(uid) = msg
+        .sender_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|uid| is_numeric_uid(uid))
+    {
+        uid
+    } else if let Some(uid) = wire_sender_uid {
+        owner_id_owned = uid;
+        owner_id_owned.as_str()
+    } else if is_numeric_uid(&msg.sender) {
+        msg.sender.trim()
     } else if let Some(uid) = msg
         .sender_id
         .as_deref()
@@ -483,8 +513,19 @@ pub async fn delete_message_for_me(
     } else {
         msg.sender.trim()
     };
+    let wire_cli_id = ["cliMsgId", "clientId", "client_message_id"]
+        .iter()
+        .find_map(|key| {
+            msg.wire_ref.fields.get(*key).and_then(|v| match v {
+                Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+                Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            })
+        });
     let cli_id = if !msg.client_message_id.trim().is_empty() {
         msg.client_message_id.trim().to_string()
+    } else if let Some(cid) = wire_cli_id {
+        cid
     } else if msg.ts > 0 {
         msg.ts.to_string()
     } else {
@@ -1229,5 +1270,93 @@ mod tests {
         assert_eq!(p3["msgs"][0]["cliMsgId"], "1710000000444");
         assert_eq!(p3["msgs"][0]["ownerId"], "900001");
         assert_eq!(p3["msgs"][0]["destId"], "555001");
+    }
+
+    #[tokio::test]
+    async fn delete_message_for_me_recovers_group_member_uid_and_cli_id_from_wire_ref() {
+        use std::collections::BTreeMap;
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        let key = b"1234567890123456".to_vec();
+        let ok_enc = serde_json::json!({
+            "error_code": 0,
+            "data": crate::crypto::encode_aes(&key, r#"{"error_code":0,"data":{"status":0}}"#).unwrap()
+        })
+        .to_string();
+
+        let fixture = std::thread::spawn(move || {
+            listener.set_nonblocking(false).unwrap();
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut buf = [0u8; 8192];
+            let n = stream.read(&mut buf).unwrap();
+            let raw = String::from_utf8_lossy(&buf[..n]).to_string();
+            let body = raw.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                ok_enc.len(),
+                ok_enc
+            );
+            stream.write_all(resp.as_bytes()).unwrap();
+            body
+        });
+
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let mut s = Session::new(
+            crate::common::data_dir::AppPaths::new(tmp_dir.path()),
+            false,
+            false,
+        )
+        .unwrap();
+        let mut login = crate::session::LoginInfo::default();
+        login.uin = "900001".into();
+        s.login = Some(login);
+        s.imei = "imei-test-82".into();
+        s.secret_key = Some(key.clone());
+        s.domains.skip_builtin_candidates = true;
+        s.domains.group = host;
+
+        let mut fields = BTreeMap::new();
+        fields.insert("uidFrom".to_string(), json!("800004"));
+        fields.insert("cliMsgId".to_string(), json!("1710000000555"));
+        let msg = ChatMessage {
+            id: "7005".into(),
+            client_message_id: String::new(),
+            sender: "Alice Display Name".into(),
+            sender_id: Some("Alice Display Name".into()),
+            ts: 1710000000999,
+            is_outgoing: false,
+            wire_ref: crate::protocol::messaging::WireMessageRef {
+                fields,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        assert!(delete_message_for_me(&s, "group_555001", true, &msg)
+            .await
+            .unwrap()
+            .is_ok());
+
+        let raw_body = fixture.join().unwrap();
+        let parsed = reqwest::Url::parse(&format!("http://localhost/?{raw_body}")).unwrap();
+        let enc = parsed
+            .query_pairs()
+            .find(|(k, _)| k == "params")
+            .map(|(_, v)| v.into_owned())
+            .unwrap();
+        let plain = crate::crypto::decode_aes(&key, &enc).unwrap();
+        let p: Value = serde_json::from_str(&plain).unwrap();
+        assert_eq!(p["grid"], "555001");
+        assert_eq!(p["onlyMe"], 1);
+        assert_eq!(p["msgs"][0]["ownerId"], "800004");
+        assert_eq!(p["msgs"][0]["destId"], "555001");
+        assert_eq!(p["msgs"][0]["cliMsgId"], "1710000000555");
     }
 }

@@ -303,9 +303,24 @@ impl CoreEngine {
         }
     }
 
-    pub async fn delete_for_me(&self, to_id: String, is_group: bool, msg: ChatMessage) {
+    pub async fn delete_for_me(&self, to_id: String, is_group: bool, mut msg: ChatMessage) {
         let s = self.session.lock().await.clone();
         let start_epoch = self.store.current_epoch();
+        let aliases = super::threads::thread_id_aliases(&to_id, is_group);
+        if is_group && !msg.is_outgoing {
+            let has_numeric_sender = msg.sender_id.as_deref().map(str::trim).is_some_and(|u| {
+                !u.is_empty() && u != "0" && u.chars().all(|c| c.is_ascii_digit())
+            });
+            if !has_numeric_sender {
+                if let Some(uid) = self
+                    .store
+                    .resolve_group_sender_id(aliases.clone(), msg.id.clone(), msg.sender.clone())
+                    .await
+                {
+                    msg.sender_id = Some(uid);
+                }
+            }
+        }
         let local_only =
             msg.id.is_empty() || msg.id.starts_with("out_") || msg.id.starts_with("local_");
         let res = if local_only {
@@ -318,7 +333,6 @@ impl CoreEngine {
         }
         match res {
             Ok(ack) if ack.is_ok() => {
-                let aliases = super::threads::thread_id_aliases(&to_id, is_group);
                 match self.store.delete_message(aliases, &msg.id, msg.ts).await {
                     Ok(()) => {
                         self.emit(CoreEvent::MessageDeleted {

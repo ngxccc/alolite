@@ -170,8 +170,12 @@ impl From<&ChatMessage> for StoredMessage {
                 .filter(|uid| !uid.is_empty())
             {
                 uid.to_string()
+            } else if !m.sender.trim().is_empty()
+                && m.sender.trim().chars().all(|c| c.is_ascii_digit())
+            {
+                m.sender.trim().to_string()
             } else {
-                m.sender.clone()
+                String::new()
             },
             sender_name: m.sender.clone(),
             text: m.text.clone(),

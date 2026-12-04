@@ -282,7 +282,7 @@ pub fn commit_conv_archives_to_store(
                     continue;
                 }
 
-                let (text, msg_type, raw_json) = build_synced_message_content(
+                let (text, msg_type, mut raw_json) = build_synced_message_content(
                     r.msg_type_num,
                     r.content_opt.as_deref(),
                     r.bin_net_opt.as_deref(),
@@ -290,6 +290,20 @@ pub fn commit_conv_archives_to_store(
                 );
                 if text.is_empty() && raw_json.is_empty() {
                     continue;
+                }
+                if r.cli_msg_id > 0 {
+                    if raw_json.is_empty() {
+                        raw_json = serde_json::json!({
+                            "client_message_id": r.cli_msg_id.to_string()
+                        })
+                        .to_string();
+                    } else if let Ok(serde_json::Value::Object(mut map)) =
+                        serde_json::from_str::<serde_json::Value>(&raw_json)
+                    {
+                        map.entry("client_message_id")
+                            .or_insert_with(|| serde_json::json!(r.cli_msg_id.to_string()));
+                        raw_json = serde_json::Value::Object(map).to_string();
+                    }
                 }
 
                 let sm = StoredMessage {
@@ -417,11 +431,22 @@ pub fn commit_sync_v2_messages_to_store(
                 m.client_id.to_string()
             };
 
+            let raw_json = if m.client_id > 0 {
+                serde_json::json!({
+                    "client_message_id": m.client_id.to_string()
+                })
+                .to_string()
+            } else {
+                String::new()
+            };
+
             let sm = StoredMessage {
                 msg_id,
                 thread_id: thread_id.clone(),
                 sender_id: if is_outgoing {
                     uin.to_string()
+                } else if !m.sender_id.is_empty() && m.sender_id != "0" {
+                    m.sender_id.clone()
                 } else {
                     thread_id.clone()
                 },
@@ -430,7 +455,7 @@ pub fn commit_sync_v2_messages_to_store(
                 msg_type: "webchat".into(),
                 ts: m.timestamp as i64,
                 is_outgoing,
-                raw_json: String::new(),
+                raw_json,
             };
 
             if store.upsert_message(&sm).unwrap_or(false) {
@@ -618,5 +643,35 @@ mod tests {
         assert_eq!(mem_hydrated.len(), 2);
         assert!(!mem_paths.threads_cache_file().exists());
         assert!(!mem_paths.account_threads_cache_file("uin-mem").exists());
+    }
+
+    #[test]
+    fn commit_sync_v2_preserves_group_member_sender_id_and_client_id() {
+        use crate::protocol::sync::v2_proto::{ParsedProtoMsg, ParsedProtoPartition};
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path());
+        let db_path = dir.path().join("sync-v2-group.db");
+        let partitions = vec![ParsedProtoPartition {
+            id: "group_555001".into(),
+            messages: vec![ParsedProtoMsg {
+                client_id: 1710000000123,
+                global_id: "9001001".into(),
+                sender_id: "800042".into(),
+                content: "group member msg".into(),
+                timestamp: 1710000000200,
+                ..Default::default()
+            }],
+        }];
+
+        let imported =
+            commit_sync_v2_messages_to_store(&paths, &db_path, "900001", "Me", partitions).unwrap();
+        assert_eq!(imported, 1);
+
+        let store = MessageStore::open(&db_path).unwrap();
+        let msgs = store.messages_for("group_555001", 10).unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].sender_id, "800042");
+        assert!(msgs[0].raw_json.contains("1710000000123"));
     }
 }
