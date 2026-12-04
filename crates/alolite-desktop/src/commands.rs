@@ -13,6 +13,8 @@ use crate::tray::TrayController;
 
 pub struct AppCoreState {
     pub engine: Arc<CoreEngine>,
+    // Short critical section used only to `.take()` the server on `RunEvent::Exit` without `.await`.
+    pub ipc_server: std::sync::Mutex<Option<alolite_core::mcp::LocalIpcServer>>,
     pub tray: Option<Arc<TrayController>>,
     pub notifications: Arc<NotificationController>,
 }

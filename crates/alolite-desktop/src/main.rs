@@ -75,6 +75,8 @@ async fn main() -> anyhow::Result<()> {
     };
 
     let session = Session::new(paths, dump, dump_raw)?;
+    let rt_handle = tokio::runtime::Handle::current();
+    let rt_handle_for_setup = rt_handle.clone();
 
     let mut builder = tauri::Builder::default();
     if !has_custom_profile {
@@ -118,6 +120,31 @@ async fn main() -> anyhow::Result<()> {
                 notifications: Arc::clone(&notifications),
             });
             let engine = CoreEngine::builder(session).sink(sink).build();
+            let ipc_server = {
+                let _rt_guard = rt_handle_for_setup.enter();
+                match alolite_core::mcp::LocalIpcServer::try_bind(
+                    engine.paths(),
+                    Arc::clone(&engine),
+                ) {
+                    Ok(Some(server)) => Some(server),
+                    Ok(None) => {
+                        logger::log_tag(
+                            "ipc",
+                            logger::LogLevel::Warn,
+                            "another CoreEngine owner already holds the lock for this data_dir; continuing without local IPC bridge",
+                        );
+                        None
+                    }
+                    Err(err) => {
+                        logger::log_tag(
+                            "ipc",
+                            logger::LogLevel::Warn,
+                            &format!("failed to bind local IPC server: {err}"),
+                        );
+                        None
+                    }
+                }
+            };
             // Scope the Tauri asset protocol strictly (non-recursively) to the active profile's
             // rendered PNG directory; `media-src` CSP intentionally omits `asset:` because Linux
             // GStreamer can bypass asset protocol scope checks.
@@ -165,6 +192,7 @@ async fn main() -> anyhow::Result<()> {
             }
             app.manage(AppCoreState {
                 engine,
+                ipc_server: std::sync::Mutex::new(ipc_server),
                 tray: tray.clone(),
                 notifications,
             });
@@ -302,16 +330,32 @@ async fn main() -> anyhow::Result<()> {
         .build(tauri::generate_context!())
         .map_err(|e| anyhow::anyhow!("Không thể khởi chạy AloLite Tauri: {e}"))?;
 
-    let rt_handle = tokio::runtime::Handle::current();
     app.run(move |app_handle, event| {
         if let RunEvent::Exit = event {
             // Shutdown runs on `RunEvent::Exit` (after the window has closed) so
             // `WindowEvent::CloseRequested` never blocks the UI thread (INV-3).
             if let Some(state) = app_handle.try_state::<AppCoreState>() {
                 let engine = Arc::clone(&state.engine);
+                let ipc_server = state
+                    .ipc_server
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take();
                 let (done_tx, done_rx) = std::sync::mpsc::channel();
                 rt_handle.spawn(async move {
-                    engine.shutdown(Duration::from_millis(600)).await;
+                    if let Some(server) = ipc_server {
+                        if tokio::time::timeout(Duration::from_millis(200), server.shutdown())
+                            .await
+                            .is_err()
+                        {
+                            logger::log_tag(
+                                "ipc",
+                                logger::LogLevel::Warn,
+                                "local IPC server shutdown exceeded 200ms; falling back to Drop cleanup",
+                            );
+                        }
+                    }
+                    engine.shutdown(Duration::from_millis(550)).await;
                     #[allow(
                         clippy::let_underscore_must_use,
                         reason = "receiver may have timed out before shutdown finished"

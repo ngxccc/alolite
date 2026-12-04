@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use alolite_core::session::Session;
 use alolite_core::{core, data_dir, logger, mcp};
 use anyhow::Result;
@@ -28,7 +26,7 @@ async fn main() -> Result<()> {
     let (dump, dump_raw) = logger::parse_http_dump_flags(&args);
     let _log_guard = logger::init_cli_logging(&args, &paths)?;
 
-    match mcp::elect_owner_or_attach(&paths, || {
+    mcp::run_mcp_stdio_with_election(&paths, || {
         let mut s = Session::new(paths.clone(), dump, dump_raw)?;
         s.load_or_init_device_identity(paths.device_file());
         if let Err(e) = s.load_from_file(paths.session_file()) {
@@ -54,25 +52,7 @@ async fn main() -> Result<()> {
             .call_audio_mode(core::CallAudioMode::Null)
             .build())
     })
-    .await?
-    {
-        mcp::OwnerOrClient::Owner(server) => {
-            let engine = Arc::clone(server.engine());
-            if let Err(e) = engine.migrate_all_history_dbs().await {
-                logger::log_tag(
-                    "store",
-                    logger::LogLevel::Warn,
-                    &format!("failed to migrate plaintext history DBs to SQLCipher: {e}"),
-                );
-            }
-            let res = mcp::run_mcp_stdio_server(engine).await;
-            server.shutdown().await;
-            res
-        }
-        mcp::OwnerOrClient::Client(client) => {
-            client.forward_stdio().await
-        }
-    }
+    .await
 }
 
 #[allow(

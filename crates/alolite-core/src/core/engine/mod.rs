@@ -258,6 +258,7 @@ pub struct CoreEngine {
     pub(super) session_verified: Arc<AtomicBool>,
     // Drops overlapping password logins so a concurrent submit never invalidates the first token server-side.
     pub(super) login_in_flight: Arc<AtomicBool>,
+    pub(super) background_loops_started: AtomicBool,
     pub(super) current_qr_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     // INV-9: isolated from CoreEngine::session mutex.
     pub(super) call_manager: Arc<CallManager>,
@@ -393,6 +394,7 @@ impl CoreEngineBuilder {
             poll_paused_until: Arc::new(AtomicU64::new(0)),
             session_verified: Arc::new(AtomicBool::new(false)),
             login_in_flight: Arc::new(AtomicBool::new(false)),
+            background_loops_started: AtomicBool::new(false),
             current_qr_task: Mutex::new(None),
             call_manager,
             sync_state: Arc::new(SyncState::default()),
@@ -428,6 +430,11 @@ impl CoreEngine {
     #[must_use]
     pub fn call_audio_mode(&self) -> CallAudioMode {
         self.call_manager.audio_mode()
+    }
+
+    #[must_use]
+    pub fn background_loops_started(&self) -> bool {
+        self.background_loops_started.load(Ordering::Acquire)
     }
 
     #[must_use]

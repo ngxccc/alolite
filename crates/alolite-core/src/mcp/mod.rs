@@ -6,8 +6,8 @@ pub mod rest;
 
 pub use http::{run_local_http_server, serve_http_listener, DEFAULT_API_PORT};
 pub use ipc_bridge::{
-    elect_owner_or_attach, CoreOwnerLock, IpcEndpoint, LocalIpcClient, LocalIpcServer,
-    OwnerOrClient,
+    elect_owner_or_attach, run_mcp_io_with_election, run_mcp_stdio_with_election, CoreOwnerLock,
+    IpcEndpoint, LocalIpcClient, LocalIpcServer, OwnerOrClient,
 };
 pub use jsonrpc::{
     handle_mcp_request, run_mcp_stdio_server, serve_mcp_io, McpParamsWireData, McpRequestWireData,

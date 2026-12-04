@@ -5,18 +5,19 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{oneshot, Semaphore};
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::common::data_dir::AppPaths;
 use crate::core::CoreEngine;
 use crate::logger::{self, LogLevel};
-use crate::mcp::serve_mcp_io;
+use crate::mcp::{run_mcp_stdio_server, serve_mcp_io};
 
 const MAX_LOCAL_IPC_CLIENTS: usize = 64;
 const MAX_IPC_LINE_BYTES: usize = 16 * 1024 * 1024;
 const ATTACH_RETRY_TOTAL: Duration = Duration::from_secs(3);
+const HEADLESS_ENGINE_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 const ATTACH_RETRY_INTERVAL: Duration = Duration::from_millis(25);
 #[cfg(windows)]
 const PIPE_BUSY_TIMEOUT: Duration = Duration::from_secs(2);
@@ -842,6 +843,65 @@ where
                 tokio::time::sleep(ATTACH_RETRY_INTERVAL).await;
             }
         }
+    }
+}
+
+async fn prepare_headless_owner(engine: &Arc<CoreEngine>) {
+    if let Err(e) = engine.migrate_all_history_dbs().await {
+        logger::log_tag(
+            "store",
+            LogLevel::Warn,
+            &format!("failed to migrate plaintext history DBs to SQLCipher: {e}"),
+        );
+    }
+    engine.start_background_loops(None);
+}
+
+async fn shutdown_headless_owner(server: LocalIpcServer, engine: &CoreEngine) {
+    server.shutdown().await;
+    engine.shutdown(HEADLESS_ENGINE_SHUTDOWN_TIMEOUT).await;
+}
+
+/// Runs MCP over stdio by attaching to a running `CoreEngine` owner or hosting a headless owner
+/// with background sync loops enabled until stdin closes.
+pub async fn run_mcp_stdio_with_election<F>(paths: &AppPaths, build_engine: F) -> Result<()>
+where
+    F: FnOnce() -> Result<Arc<CoreEngine>>,
+{
+    match elect_owner_or_attach(paths, build_engine).await? {
+        OwnerOrClient::Owner(server) => {
+            let engine = Arc::clone(server.engine());
+            prepare_headless_owner(&engine).await;
+            let res = run_mcp_stdio_server(Arc::clone(&engine)).await;
+            shutdown_headless_owner(server, &engine).await;
+            res
+        }
+        OwnerOrClient::Client(client) => client.forward_stdio().await,
+    }
+}
+
+/// Runs MCP over arbitrary async streams using the same owner-election and headless-sync lifecycle
+/// as `run_mcp_stdio_with_election`.
+pub async fn run_mcp_io_with_election<F, R, W>(
+    paths: &AppPaths,
+    build_engine: F,
+    reader: R,
+    writer: W,
+) -> Result<()>
+where
+    F: FnOnce() -> Result<Arc<CoreEngine>>,
+    R: AsyncRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    match elect_owner_or_attach(paths, build_engine).await? {
+        OwnerOrClient::Owner(server) => {
+            let engine = Arc::clone(server.engine());
+            prepare_headless_owner(&engine).await;
+            let res = serve_mcp_io(Arc::clone(&engine), reader, writer).await;
+            shutdown_headless_owner(server, &engine).await;
+            res
+        }
+        OwnerOrClient::Client(client) => client.forward_io(reader, writer).await,
     }
 }
 

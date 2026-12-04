@@ -1,3 +1,4 @@
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -105,6 +106,16 @@ async fn compose_import_sync_v2_messages(
 
 impl CoreEngine {
     pub fn start_background_loops(self: &Arc<Self>, api_port: Option<u16>) {
+        if self.lifecycle.is_shutdown() {
+            return;
+        }
+        if self
+            .background_loops_started
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
         {
             let engine = Arc::clone(self);
             let mut root_rx = self.lifecycle.root_rx();
@@ -128,27 +139,29 @@ impl CoreEngine {
                     _ = wait_cancelled(&mut root_rx) => return,
                     _ = engine.fetch_and_apply_server_info_unlocked() => {}
                 }
-                let s = engine.session_snapshot();
-                let (kw_res, owned_res) = tokio::select! {
-                    _ = wait_cancelled(&mut root_rx) => return,
-                    pair = async {
-                        tokio::join!(
-                            fetch_sticker_suggest_keyword_set(&s),
-                            fetch_owned_sticker_packs(&s),
-                        )
-                    } => pair,
-                };
-                if let Ok(kw_set) = kw_res {
-                    if !kw_set.keywords.is_empty() {
-                        engine.emit(CoreEvent::StickerSuggestKeywordsLoaded {
-                            keywords: kw_set.keywords,
-                            max_words: kw_set.max_words,
-                        });
+                if !engine.sink.is_headless() {
+                    let s = engine.session_snapshot();
+                    let (kw_res, owned_res) = tokio::select! {
+                        _ = wait_cancelled(&mut root_rx) => return,
+                        pair = async {
+                            tokio::join!(
+                                fetch_sticker_suggest_keyword_set(&s),
+                                fetch_owned_sticker_packs(&s),
+                            )
+                        } => pair,
+                    };
+                    if let Ok(kw_set) = kw_res {
+                        if !kw_set.keywords.is_empty() {
+                            engine.emit(CoreEvent::StickerSuggestKeywordsLoaded {
+                                keywords: kw_set.keywords,
+                                max_words: kw_set.max_words,
+                            });
+                        }
                     }
-                }
-                if let Ok(packs) = owned_res {
-                    if !packs.is_empty() {
-                        engine.emit(CoreEvent::OwnedStickerPacksLoaded(packs));
+                    if let Ok(packs) = owned_res {
+                        if !packs.is_empty() {
+                            engine.emit(CoreEvent::OwnedStickerPacksLoaded(packs));
+                        }
                     }
                 }
             });
@@ -374,7 +387,7 @@ impl CoreEngine {
             });
         }
 
-        {
+        if !self.sink.is_headless() {
             let engine = Arc::clone(self);
             let mut root_rx = self.lifecycle.root_rx();
             self.lifecycle.spawn_background(async move {
