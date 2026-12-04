@@ -63,7 +63,7 @@ impl CoreEngine {
             reason = "background media decode emits result via CoreEventSink"
         )]
         let _ = tokio::task::spawn_blocking(move || {
-            let Ok(mut dyn_img) = image::load_from_memory(&bytes) else {
+            let Ok(mut dyn_img) = crate::services::thumbnail::decode_bounded_image(&bytes) else {
                 if !from_network {
                     #[allow(
                         clippy::let_underscore_must_use,

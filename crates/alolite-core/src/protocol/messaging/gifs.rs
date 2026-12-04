@@ -1,8 +1,6 @@
 use std::collections::HashSet;
-use std::io::Cursor;
 
 use anyhow::{bail, Result};
-use image::ImageEncoder as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -380,32 +378,23 @@ pub(crate) fn extract_gif_thumbnail_and_dims(
     fallback_width: u32,
     fallback_height: u32,
 ) -> Result<(Vec<u8>, u32, u32)> {
-    let img = image::load_from_memory(gif_bytes)?;
+    let (jpeg_buf, orig_w, orig_h) = crate::services::thumbnail::generate_thumbnail_jpeg_sync(
+        gif_bytes,
+        crate::services::thumbnail::DEFAULT_THUMBNAIL_MAX_WIDTH,
+        crate::services::thumbnail::DEFAULT_THUMBNAIL_MAX_HEIGHT,
+        80,
+    )
+    .map_err(|err| anyhow::anyhow!("không thể tạo ảnh xem trước GIF: {err:?}"))?;
     let width = if fallback_width > 0 {
         fallback_width
     } else {
-        img.width()
+        orig_w
     };
     let height = if fallback_height > 0 {
         fallback_height
     } else {
-        img.height()
+        orig_h
     };
-    let thumb = if img.width() > 320 || img.height() > 320 {
-        img.thumbnail(320, 320)
-    } else {
-        img
-    };
-    let rgb = thumb.to_rgb8();
-    let mut jpeg_buf = Vec::new();
-    let mut cursor = Cursor::new(&mut jpeg_buf);
-    let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut cursor, 80);
-    encoder.write_image(
-        rgb.as_raw(),
-        rgb.width(),
-        rgb.height(),
-        image::ExtendedColorType::Rgb8,
-    )?;
     Ok((jpeg_buf, width, height))
 }
 
@@ -560,12 +549,17 @@ pub async fn send_gif_bytes_chunked_with_meta(
     if gif_bytes.is_empty() {
         bail!("GIF payload is empty");
     }
-    let (thumb_jpeg, width, height) =
-        extract_gif_thumbnail_and_dims(gif_bytes, fallback_dims.0, fallback_dims.1)?;
+    let bytes_for_prep = gif_bytes.to_vec();
+    let (thumb_jpeg, width, height, checksum) = tokio::task::spawn_blocking(move || {
+        let (thumb, w, h) =
+            extract_gif_thumbnail_and_dims(&bytes_for_prep, fallback_dims.0, fallback_dims.1)?;
+        let checksum = md5_hex_bytes(&bytes_for_prep);
+        Ok::<_, anyhow::Error>((thumb, w, h, checksum))
+    })
+    .await
+    .map_err(|err| anyhow::anyhow!("gif thumbnail task failed: {err}"))??;
     let thumb_client_id = next_client_message_id();
     let thumb_url = upload_gif_thumb(s, &thumb_jpeg, thumb_client_id, is_group).await?;
-
-    let checksum = md5_hex_bytes(gif_bytes);
     let chunks: Vec<&[u8]> = gif_bytes.chunks(GIF_CHUNK_SIZE).collect();
     let total_chunk = chunks.len();
     let safe_name = if file_name.trim().is_empty() {

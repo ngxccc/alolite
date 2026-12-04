@@ -533,10 +533,6 @@ pub async fn send_attachment(
     caption: &str,
 ) -> Result<ChatMessage> {
     require_login(s)?;
-    let file_bytes = std::fs::read(file_path)?;
-    if file_bytes.is_empty() {
-        anyhow::bail!("Tập tin rỗng (0 byte)");
-    }
     let file_name = file_path
         .file_name()
         .and_then(|n| n.to_str())
@@ -552,6 +548,21 @@ pub async fn send_attachment(
         ext.as_str(),
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp"
     );
+    let path_owned = file_path.to_path_buf();
+    let (file_bytes, image_dims) = tokio::task::spawn_blocking(move || {
+        let bytes = std::fs::read(&path_owned)?;
+        let dims = if is_image {
+            crate::services::thumbnail::probe_image_dimensions(&bytes)
+        } else {
+            None
+        };
+        Ok::<_, anyhow::Error>((bytes, dims))
+    })
+    .await
+    .map_err(|err| anyhow::anyhow!("attachment read task failed: {err}"))??;
+    if file_bytes.is_empty() {
+        anyhow::bail!("Tập tin rỗng (0 byte)");
+    }
     let is_video = matches!(ext.as_str(), "mp4" | "mov" | "mkv" | "webm" | "avi");
 
     let file_host = domain_or(&s.domains.file, crate::endpoints::FILE_FALLBACK_HOST);
@@ -567,9 +578,7 @@ pub async fn send_attachment(
     let target_type = if is_group { 11 } else { 2 };
 
     if is_image {
-        let (width, height) = image::load_from_memory(&file_bytes)
-            .map(|img| (img.width(), img.height()))
-            .unwrap_or((800, 600));
+        let (width, height) = image_dims.unwrap_or((800, 600));
         let mime = match ext.as_str() {
             "png" => "image/png",
             "webp" => "image/webp",

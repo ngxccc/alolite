@@ -248,32 +248,46 @@ impl CoreEngine {
                 let s_snap = engine.session.lock().await.clone();
                 match qr::request_qr(&s_snap, "vi").await {
                     Ok(mut q) => {
-                        let Ok((w, h, pixels)) = q.rgba() else {
+                        let q_for_decode = q.clone();
+                        let engine_for_qr = Arc::clone(&engine);
+                        let emitted = tokio::task::spawn_blocking(move || {
+                            let Ok((w, h, pixels)) = q_for_decode.rgba() else {
+                                return false;
+                            };
+                            engine_for_qr.emit(CoreEvent::QrReady {
+                                qr_login: q_for_decode,
+                                qr_image: CoreImageData {
+                                    width: w,
+                                    height: h,
+                                    rgba: pixels,
+                                },
+                            });
+                            true
+                        })
+                        .await
+                        .unwrap_or(false);
+                        if !emitted {
                             engine.emit(CoreEvent::LoginFailed(
                                 "Máy chủ Zalo không trả về dữ liệu mã QR".into(),
                             ));
                             break;
-                        };
-                        engine.emit(CoreEvent::QrReady {
-                            qr_login: q.clone(),
-                            qr_image: CoreImageData {
-                                width: w,
-                                height: h,
-                                rgba: pixels,
-                            },
-                        });
+                        }
 
                         let scan_res = qr::wait_for_scan_with(&s_snap, &mut q, |next_q| {
-                            if let Ok((w, h, pixels)) = next_q.rgba() {
-                                engine.emit(CoreEvent::QrReady {
-                                    qr_login: next_q.clone(),
-                                    qr_image: CoreImageData {
-                                        width: w,
-                                        height: h,
-                                        rgba: pixels,
-                                    },
-                                });
-                            }
+                            let q_next = next_q.clone();
+                            let engine_next = Arc::clone(&engine);
+                            tokio::task::spawn_blocking(move || {
+                                if let Ok((w, h, pixels)) = q_next.rgba() {
+                                    engine_next.emit(CoreEvent::QrReady {
+                                        qr_login: q_next,
+                                        qr_image: CoreImageData {
+                                            width: w,
+                                            height: h,
+                                            rgba: pixels,
+                                        },
+                                    });
+                                }
+                            });
                         })
                         .await;
                         let Ok(scanned) = scan_res else {
