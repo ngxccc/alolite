@@ -26,7 +26,7 @@ export function GeneralTab({ settings, updateSettings }: SettingsTabProps) {
         <RowDivider />
         <SwitchRow
           label="Hiển thị ảnh đại diện trong thông báo"
-          desc="Dùng ảnh đại diện người gửi/nhóm làm icon thông báo (tự dùng icon AloLite nếu chưa có)."
+          desc="Hiển thị ảnh đại diện người gửi/nhóm kèm thông báo khi hệ điều hành hỗ trợ."
           checked={settings.notification_show_avatar}
           disabled={!settings.enable_notifications}
           onChange={(v) => updateSettings({ notification_show_avatar: v })}

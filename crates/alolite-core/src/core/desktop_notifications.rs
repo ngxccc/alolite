@@ -49,6 +49,7 @@ pub struct DesktopNotification {
     pub title: String,
     pub body: String,
     pub play_sound: bool,
+    pub show_avatar: bool,
     pub avatar_url: Option<String>,
     pub target: NotificationActionTarget,
 }
@@ -447,6 +448,7 @@ impl DesktopNotificationTracker {
                 title,
                 body,
                 play_sound: self.play_notification_sound,
+                show_avatar: self.notification_show_avatar,
                 avatar_url,
                 target: NotificationActionTarget {
                     thread_id: thread.id.clone(),
@@ -512,6 +514,7 @@ impl DesktopNotificationTracker {
             title,
             body: "Cuộc gọi thoại đến".to_string(),
             play_sound: self.play_notification_sound,
+            show_avatar: self.notification_show_avatar,
             avatar_url,
             target: NotificationActionTarget {
                 thread_id: peer_id.to_string(),
@@ -659,27 +662,66 @@ pub fn ensure_notification_chime_wav_file(
 }
 
 const NOTIFICATION_APP_ICON_BYTES: &[u8] = include_bytes!("../../../../assets/app_icon.png");
+const NOTIFICATION_AVATAR_MAX_DOWNLOAD_BYTES: usize = 2 * 1024 * 1024;
+const NOTIFICATION_AVATAR_MAX_REDIRECTS: usize = 5;
+const NOTIFICATION_AVATARS_MAX_BYTES: u64 = 32 * 1024 * 1024;
+const NOTIFICATION_AVATARS_MAX_FILES: usize = 512;
+const NOTIFICATION_AVATARS_PRUNE_INTERVAL: u64 = 32;
+const NOTIFICATION_STALE_TMP_AGE: std::time::Duration = std::time::Duration::from_secs(300);
+
+static NOTIFICATION_AVATAR_WRITE_COUNT: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// Escapes Pango/HTML markup metacharacters (`&`, `<`, `>`) for Freedesktop D-Bus notification
+/// bodies so untrusted message text cannot inject tags or trigger daemon XML parse failures.
+#[must_use]
+pub fn escape_freedesktop_notification_markup(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
 
 fn notification_http_client() -> &'static reqwest::Client {
     static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
     CLIENT.get_or_init(|| {
+        let policy = reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= NOTIFICATION_AVATAR_MAX_REDIRECTS {
+                return attempt.stop();
+            }
+            if crate::services::media_pipeline::validate_media_url(attempt.url().as_str()).is_err()
+            {
+                return attempt.error("blocked redirect target");
+            }
+            attempt.follow()
+        });
         reqwest::Client::builder()
+            .redirect(policy)
             .timeout(std::time::Duration::from_millis(1500))
             .build()
             .unwrap_or_else(|_err| reqwest::Client::new())
     })
 }
 
-/// Ensures the AloLite notification app icon PNG exists in `dir` and returns its path.
+/// Ensures the AloLite notification app icon PNG exists in `dir` with private permissions and
+/// atomic writes, and returns its path.
 pub fn ensure_notification_app_icon_file(
     dir: &std::path::Path,
 ) -> std::io::Result<std::path::PathBuf> {
-    std::fs::create_dir_all(dir)?;
     let path = dir.join("alolite-notification-icon.png");
+    crate::common::data_dir::ensure_parent_dir(&path)
+        .map_err(|err| std::io::Error::other(err.to_string()))?;
     let up_to_date = std::fs::metadata(&path)
         .is_ok_and(|meta| meta.is_file() && meta.len() == NOTIFICATION_APP_ICON_BYTES.len() as u64);
     if !up_to_date {
-        std::fs::write(&path, NOTIFICATION_APP_ICON_BYTES)?;
+        crate::common::data_dir::write_private_atomic(&path, NOTIFICATION_APP_ICON_BYTES)
+            .map_err(|err| std::io::Error::other(err.to_string()))?;
     }
     Ok(path)
 }
@@ -696,9 +738,98 @@ pub fn cached_notification_avatar_path(
         .join(format!("ava_{short}.png"))
 }
 
+fn safe_rendered_avatar_cache_path(
+    rendered_media_dir: &std::path::Path,
+    thread_id: &str,
+) -> std::path::PathBuf {
+    let stem = crate::common::data_dir::safe_media_cache_stem(&format!("ava_{thread_id}"));
+    rendered_media_dir.join(format!("{stem}.png"))
+}
+
+fn prune_notification_avatars_with_limits(
+    cache_dir: &std::path::Path,
+    max_bytes: u64,
+    max_files: usize,
+    stale_tmp_age: std::time::Duration,
+) {
+    let Ok(entries) = std::fs::read_dir(cache_dir) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    let mut png_files: Vec<(std::path::PathBuf, u64, std::time::SystemTime)> = Vec::new();
+    let mut total_bytes: u64 = 0;
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+        if name_str.starts_with(".session-tmp") || name_str.ends_with(".tmp") {
+            if now
+                .duration_since(modified)
+                .is_ok_and(|age| age >= stale_tmp_age)
+            {
+                #[allow(
+                    clippy::let_underscore_must_use,
+                    reason = "best-effort stale notification avatar temp cleanup"
+                )]
+                let _ = std::fs::remove_file(&path);
+            }
+            continue;
+        }
+        if name_str.ends_with(".png") {
+            let size = meta.len();
+            total_bytes = total_bytes.saturating_add(size);
+            png_files.push((path, size, modified));
+        }
+    }
+
+    if total_bytes <= max_bytes && png_files.len() <= max_files {
+        return;
+    }
+
+    png_files.sort_by_key(|(_, _, modified)| *modified);
+    let mut remaining_files = png_files.len();
+    for (path, size, _) in png_files {
+        if total_bytes <= max_bytes && remaining_files <= max_files {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total_bytes = total_bytes.saturating_sub(size);
+            remaining_files = remaining_files.saturating_sub(1);
+        }
+    }
+}
+
+fn maybe_prune_notification_avatars(cache_dir: &std::path::Path) {
+    let count = NOTIFICATION_AVATAR_WRITE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if count.is_multiple_of(NOTIFICATION_AVATARS_PRUNE_INTERVAL) {
+        prune_notification_avatars_with_limits(
+            cache_dir,
+            NOTIFICATION_AVATARS_MAX_BYTES,
+            NOTIFICATION_AVATARS_MAX_FILES,
+            NOTIFICATION_STALE_TMP_AGE,
+        );
+    }
+}
+
 fn encode_notification_avatar_png(bytes: &[u8], dest: &std::path::Path) -> bool {
-    let Ok(dyn_img) = image::load_from_memory(bytes) else {
-        return false;
+    let dyn_img = match crate::services::thumbnail::decode_bounded_image(bytes) {
+        Ok(img) => img,
+        Err(err) => {
+            crate::logger::log_tag(
+                "notifications",
+                crate::logger::LogLevel::Debug,
+                &format!("rejected notification avatar image: {err:?}"),
+            );
+            return false;
+        }
     };
     let rgba = dyn_img.to_rgba8();
     let side = rgba.width().min(rgba.height()).max(1);
@@ -710,39 +841,56 @@ fn encode_notification_avatar_png(bytes: &[u8], dest: &std::path::Path) -> bool 
     } else {
         cropped
     };
-    if let Some(parent) = dest.parent() {
-        if std::fs::create_dir_all(parent).is_err() {
-            return false;
-        }
-    }
-    let tmp = dest.with_extension(format!("{}.tmp", std::process::id()));
-    if image::DynamicImage::ImageRgba8(resized)
-        .save_with_format(&tmp, image::ImageFormat::Png)
-        .is_err()
-    {
-        #[allow(
-            clippy::let_underscore_must_use,
-            reason = "best-effort temp file cleanup on avatar encode error"
-        )]
-        let _ = std::fs::remove_file(&tmp);
+
+    let mut png_bytes = Vec::new();
+    if let Err(err) = image::DynamicImage::ImageRgba8(resized).write_to(
+        &mut std::io::Cursor::new(&mut png_bytes),
+        image::ImageFormat::Png,
+    ) {
+        crate::logger::log_tag(
+            "notifications",
+            crate::logger::LogLevel::Warn,
+            &format!("failed to encode notification avatar png: {err}"),
+        );
         return false;
     }
-    if std::fs::rename(&tmp, dest).is_err() {
-        #[allow(
-            clippy::let_underscore_must_use,
-            reason = "best-effort temp file cleanup on avatar rename error"
-        )]
-        let _ = std::fs::remove_file(&tmp);
-        return dest.is_file();
+
+    if let Err(err) = crate::common::data_dir::ensure_parent_dir(dest) {
+        crate::logger::log_tag(
+            "notifications",
+            crate::logger::LogLevel::Warn,
+            &format!("failed to prepare notification avatar dir: {err}"),
+        );
+        return false;
+    }
+    if let Err(err) = crate::common::data_dir::write_private_atomic(dest, &png_bytes) {
+        crate::logger::log_tag(
+            "notifications",
+            crate::logger::LogLevel::Warn,
+            &format!(
+                "failed to write notification avatar {}: {err}",
+                dest.display()
+            ),
+        );
+        return false;
+    }
+    if let Some(parent) = dest.parent() {
+        maybe_prune_notification_avatars(parent);
     }
     true
+}
+
+async fn is_existing_file(path: &std::path::Path) -> bool {
+    tokio::fs::metadata(path)
+        .await
+        .is_ok_and(|meta| meta.is_file())
 }
 
 /// Resolves a local sender/thread avatar PNG path when `show_avatar` is enabled.
 /// Returns `None` if disabled or no cached/fetched avatar is available.
 pub async fn prepare_notification_avatar_file(
     icon_cache_dir: &std::path::Path,
-    stickers_cache_dir: Option<&std::path::Path>,
+    rendered_media_cache_dir: Option<&std::path::Path>,
     thread_id: &str,
     avatar_url: Option<&str>,
     show_avatar: bool,
@@ -750,42 +898,85 @@ pub async fn prepare_notification_avatar_file(
     if !show_avatar {
         return None;
     }
-    if let Some(stickers_dir) = stickers_cache_dir {
-        let sticker_ava = stickers_dir.join(format!("ava_{thread_id}.png"));
-        if sticker_ava.is_file() {
-            return Some(sticker_ava);
-        }
-    }
-    if let Some(raw_url) = avatar_url
+
+    let trimmed_url = avatar_url
         .map(str::trim)
-        .filter(|u| !u.is_empty() && !u.ends_with("/default"))
-    {
-        let as_path = std::path::Path::new(raw_url);
-        if as_path.is_file() {
-            return Some(as_path.to_path_buf());
-        }
+        .filter(|u| !u.is_empty() && !u.ends_with("/default"));
+
+    // 1. Prefer URL-keyed notification avatar cache when an HTTP(S) avatar URL is provided so
+    //    updated contact avatars are reflected immediately without serving stale thread PNGs.
+    if let Some(raw_url) = trimmed_url {
         if raw_url.starts_with("http://") || raw_url.starts_with("https://") {
             let cached = cached_notification_avatar_path(icon_cache_dir, raw_url);
-            if cached.is_file() {
+            if is_existing_file(&cached).await {
                 return Some(cached);
             }
+        }
+    }
+
+    // 2. Reuse the UI's sanitized rendered avatar cache (`stickers_cache/v2/ava_<safe>.png`).
+    if let Some(rendered_dir) = rendered_media_cache_dir {
+        let rendered_ava = safe_rendered_avatar_cache_path(rendered_dir, thread_id);
+        if is_existing_file(&rendered_ava).await {
+            return Some(rendered_ava);
+        }
+    }
+
+    // 3. Fetch remote HTTP(S) avatars through SSRF validation, bounded streaming, and pixel-bomb
+    //    limits. Local filesystem paths in `avatar_url` are intentionally rejected.
+    if let Some(raw_url) = trimmed_url {
+        if raw_url.starts_with("http://") || raw_url.starts_with("https://") {
             let fetch_url = crate::storage::jxl_to_jpg_url(raw_url);
-            if let Ok(resp) = notification_http_client().get(&fetch_url).send().await {
-                if resp.status().is_success() {
-                    if let Ok(bytes) = resp.bytes().await {
-                        if bytes.len() <= 2 * 1024 * 1024 {
-                            let dest = cached.clone();
-                            let raw_vec = bytes.to_vec();
-                            if tokio::task::spawn_blocking(move || {
-                                encode_notification_avatar_png(&raw_vec, &dest)
-                            })
-                            .await
-                            .unwrap_or(false)
-                            {
-                                return Some(cached);
-                            }
-                        }
-                    }
+            if let Err(err) = crate::services::media_pipeline::validate_media_url(&fetch_url) {
+                crate::logger::log_tag(
+                    "notifications",
+                    crate::logger::LogLevel::Warn,
+                    &format!("blocked unsafe notification avatar url: {err:?}"),
+                );
+                return None;
+            }
+            let cached = cached_notification_avatar_path(icon_cache_dir, raw_url);
+            let resp = match notification_http_client().get(&fetch_url).send().await {
+                Ok(resp) => resp,
+                Err(err) => {
+                    crate::logger::log_tag(
+                        "notifications",
+                        crate::logger::LogLevel::Debug,
+                        &format!("notification avatar fetch failed: {err}"),
+                    );
+                    return None;
+                }
+            };
+            let raw_vec = match crate::services::media_resources::read_bounded_response(
+                resp,
+                NOTIFICATION_AVATAR_MAX_DOWNLOAD_BYTES,
+            )
+            .await
+            {
+                Ok(bytes) => bytes,
+                Err(err) => {
+                    crate::logger::log_tag(
+                        "notifications",
+                        crate::logger::LogLevel::Debug,
+                        &format!("notification avatar download rejected: {err:?}"),
+                    );
+                    return None;
+                }
+            };
+            let dest = cached.clone();
+            match tokio::task::spawn_blocking(move || {
+                encode_notification_avatar_png(&raw_vec, &dest)
+            })
+            .await
+            {
+                Ok(true) => return Some(cached),
+                Ok(false) => {}
+                Err(err) => {
+                    crate::logger::log_tag(
+                        "notifications",
+                        crate::logger::LogLevel::Warn,
+                        &format!("notification avatar encode task failed: {err}"),
+                    );
                 }
             }
         }
@@ -798,14 +989,14 @@ pub async fn prepare_notification_avatar_file(
 /// 2. Embedded AloLite app icon (`alolite-notification-icon.png`) as fallback.
 pub async fn prepare_notification_icon_file(
     icon_cache_dir: &std::path::Path,
-    stickers_cache_dir: Option<&std::path::Path>,
+    rendered_media_cache_dir: Option<&std::path::Path>,
     thread_id: &str,
     avatar_url: Option<&str>,
     show_avatar: bool,
 ) -> Option<std::path::PathBuf> {
     if let Some(avatar) = prepare_notification_avatar_file(
         icon_cache_dir,
-        stickers_cache_dir,
+        rendered_media_cache_dir,
         thread_id,
         avatar_url,
         show_avatar,
@@ -816,10 +1007,25 @@ pub async fn prepare_notification_icon_file(
     }
 
     let dir = icon_cache_dir.to_path_buf();
-    tokio::task::spawn_blocking(move || ensure_notification_app_icon_file(&dir).ok())
-        .await
-        .ok()
-        .flatten()
+    match tokio::task::spawn_blocking(move || ensure_notification_app_icon_file(&dir)).await {
+        Ok(Ok(path)) => Some(path),
+        Ok(Err(err)) => {
+            crate::logger::log_tag(
+                "notifications",
+                crate::logger::LogLevel::Debug,
+                &format!("prepare notification app icon failed: {err}"),
+            );
+            None
+        }
+        Err(err) => {
+            crate::logger::log_tag(
+                "notifications",
+                crate::logger::LogLevel::Warn,
+                &format!("prepare notification app icon task failed: {err}"),
+            );
+            None
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1505,5 +1711,150 @@ mod tests {
             dir.path().join("alolite-notification-icon.png")
         );
         assert!(disabled_ava.is_file());
+    }
+
+    #[test]
+    fn app_settings_defaults_notification_show_avatar_true_when_omitted() {
+        let parsed: AppSettings = serde_json::from_str("{}").unwrap();
+        assert!(parsed.notification_show_avatar);
+    }
+
+    #[test]
+    fn escape_freedesktop_notification_markup_escapes_xml_metacharacters() {
+        assert_eq!(
+            escape_freedesktop_notification_markup("<b>Hi</b> & <3 > ok"),
+            "&lt;b&gt;Hi&lt;/b&gt; &amp; &lt;3 &gt; ok"
+        );
+    }
+
+    #[test]
+    fn incoming_call_propagates_avatar_from_event_or_thread_meta_when_enabled() {
+        let mut tracker = DesktopNotificationTracker::new();
+        let settings = AppSettings {
+            enable_notifications: true,
+            notification_show_avatar: true,
+            ..Default::default()
+        };
+        tracker.seed_from_snapshot(
+            &[Thread {
+                id: "peer_1".into(),
+                name: "Bob".into(),
+                avatar: Some("https://s120-ava-talk.zdn.vn/bob.jpg".into()),
+                ..Default::default()
+            }],
+            &settings,
+        );
+
+        let call_event = CoreEvent::CallStateChanged {
+            phase: crate::core::events::CallPhase::IncomingRinging,
+            call_id: Some(77),
+            peer_id: Some("peer_1".into()),
+            peer_name: Some("Bob".into()),
+            peer_avatar: None,
+            is_incoming: true,
+            is_muted: false,
+            is_held: false,
+            peer_muted: false,
+            started_at_ms: None,
+            end_reason: None,
+        };
+        let notes = tracker.handle_event_at(&call_event, WindowFocusState::default(), 200);
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].show_avatar);
+        assert_eq!(
+            notes[0].avatar_url.as_deref(),
+            Some("https://s120-ava-talk.zdn.vn/bob.jpg")
+        );
+    }
+
+    #[tokio::test]
+    async fn prepare_notification_avatar_rejects_traversal_local_paths_and_ssrf() {
+        let dir = tempfile::tempdir().unwrap();
+        let rendered_dir = dir.path().join("stickers_cache").join("v2");
+        std::fs::create_dir_all(&rendered_dir).unwrap();
+
+        // Create a decoy PNG outside rendered_dir that traversal would try to reach.
+        let escaped = dir.path().join("stickers_cache").join("secret.png");
+        std::fs::write(&escaped, NOTIFICATION_APP_ICON_BYTES).unwrap();
+
+        let traversal = prepare_notification_avatar_file(
+            dir.path(),
+            Some(&rendered_dir),
+            "/../secret",
+            None,
+            true,
+        )
+        .await;
+        assert!(traversal.is_none());
+
+        // Local file path passed as avatar_url must never be returned.
+        let local_attempt = prepare_notification_avatar_file(
+            dir.path(),
+            Some(&rendered_dir),
+            "t_local",
+            Some(escaped.to_string_lossy().as_ref()),
+            true,
+        )
+        .await;
+        assert!(local_attempt.is_none());
+
+        // Private/loopback SSRF URLs must be rejected before network access.
+        for blocked in [
+            "http://127.0.0.1/avatar.png",
+            "http://169.254.169.254/latest/meta-data",
+            "http://localhost/avatar.png",
+            "file:///etc/passwd",
+        ] {
+            let res = prepare_notification_avatar_file(
+                dir.path(),
+                Some(&rendered_dir),
+                "t_ssrf",
+                Some(blocked),
+                true,
+            )
+            .await;
+            assert!(res.is_none(), "expected {blocked} to be rejected");
+        }
+    }
+
+    #[test]
+    fn encode_notification_avatar_png_rejects_corrupt_bytes_and_writes_valid_png() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("notification-avatars").join("ava_test.png");
+        assert!(!encode_notification_avatar_png(b"not an image", &dest));
+        assert!(!dest.exists());
+
+        assert!(encode_notification_avatar_png(
+            NOTIFICATION_APP_ICON_BYTES,
+            &dest
+        ));
+        assert!(dest.is_file());
+        let bytes = std::fs::read(&dest).unwrap();
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
+
+    #[test]
+    fn prune_notification_avatars_evicts_oldest_and_stale_temps() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..4 {
+            let p = dir.path().join(format!("ava_{i}.png"));
+            std::fs::write(&p, NOTIFICATION_APP_ICON_BYTES).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let stale_tmp = dir.path().join(".session-tmp-123-0");
+        std::fs::write(&stale_tmp, b"partial").unwrap();
+
+        prune_notification_avatars_with_limits(
+            dir.path(),
+            u64::MAX,
+            2,
+            std::time::Duration::from_secs(0),
+        );
+
+        assert!(!stale_tmp.exists());
+        assert!(!dir.path().join("ava_0.png").exists());
+        assert!(!dir.path().join("ava_1.png").exists());
+        assert!(dir.path().join("ava_2.png").exists());
+        assert!(dir.path().join("ava_3.png").exists());
     }
 }
