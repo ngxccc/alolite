@@ -1,6 +1,8 @@
 import {
-  buildMuteDurationOptions,
+  MUTE_DURATION_PRESETS,
   computeMuteUntilSec,
+  resolveMuteDurationSec,
+  type MuteDurationPresetId,
 } from "@/features/threads/utils/mute-presets";
 import { useState } from "react";
 import {
@@ -122,7 +124,8 @@ export function InfoDrawer() {
     void muteThread(thread.id, thread.is_group, -1, false, null);
   };
 
-  const handleMuteForDuration = (durationSec: number) => {
+  const handleMuteForPreset = (presetId: MuteDurationPresetId) => {
+    const durationSec = resolveMuteDurationSec(presetId);
     void muteThread(
       thread.id,
       thread.is_group,
@@ -137,17 +140,19 @@ export function InfoDrawer() {
     label,
     onClick,
     active = false,
+    ...rest
   }: {
     icon: React.ReactNode;
     label: string;
     onClick?: () => void;
     active?: boolean;
-  }) => (
+  } & Omit<React.ComponentProps<typeof Button>, "children" | "onClick" | "variant" | "type">) => (
     <Button
       type="button"
       variant="ghost"
       onClick={onClick}
       className="group flex h-auto cursor-pointer flex-col items-center gap-1.5 p-0 hover:bg-transparent"
+      {...rest}
     >
       <div
         className={cn(
@@ -169,7 +174,7 @@ export function InfoDrawer() {
     <div className="grid grid-cols-2 gap-1 px-3 py-4">
       {muted ? (
         <ActionBtn
-          icon={<BellOff className="h-5 w-5" />}
+          icon={<BellOff className="h-5 w-5" aria-hidden="true" />}
           label="Bật TB"
           onClick={handleUnmute}
           active
@@ -178,23 +183,15 @@ export function InfoDrawer() {
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
-              <Button
-                type="button"
-                variant="ghost"
-                className="group flex h-auto cursor-pointer flex-col items-center gap-1.5 p-0 hover:bg-transparent"
+              <ActionBtn
+                icon={<Bell className="h-5 w-5" aria-hidden="true" />}
+                label="Tắt thông báo"
               />
             }
-          >
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-secondary text-foreground/80 transition-colors group-hover:bg-secondary/70">
-              <Bell className="h-5 w-5" />
-            </div>
-            <span className="text-xs leading-tight text-muted-foreground group-hover:text-foreground">
-              Tắt thông báo
-            </span>
-          </DropdownMenuTrigger>
+          />
           <DropdownMenuContent align="center">
-            {buildMuteDurationOptions().map((opt) => (
-              <DropdownMenuItem key={opt.id} onClick={() => handleMuteForDuration(opt.durationSec)}>
+            {MUTE_DURATION_PRESETS.map((opt) => (
+              <DropdownMenuItem key={opt.id} onClick={() => handleMuteForPreset(opt.id)}>
                 {opt.label}
               </DropdownMenuItem>
             ))}
@@ -202,7 +199,7 @@ export function InfoDrawer() {
         </DropdownMenu>
       )}
       <ActionBtn
-        icon={<Pin className="h-5 w-5" />}
+        icon={<Pin className="h-5 w-5" aria-hidden="true" />}
         label={pinned ? "Bỏ ghim" : "Ghim"}
         onClick={handleTogglePin}
         active={pinned}

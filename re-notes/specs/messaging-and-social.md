@@ -250,7 +250,7 @@ Notification muting targets the `profile` domain (`zpw_service_map_v3.profile`) 
   - `toid`: raw peer or group ID with any `g` prefix stripped.
   - `action`: **`1`** (`SET_MUTE`) to mute, **`3`** (`UNSET_MUTE`) to unmute. Sending `action: 2` is rejected by the server with invalid-parameter errors.
   - `muteType`: `1` for 1-1 conversations, `2` for groups.
-  - `duration`: mute length in seconds (`-1` for indefinite mute; unmute requests also send `-1`). Standard desktop presets include `3600` (1 hour), `14400` (4 hours), seconds until next `08:00` local time, and `-1` (until manually re-enabled).
+  - `duration`: mute length in seconds (`-1` for indefinite mute; unmute requests also send `-1`). Standard desktop presets include `3600` (1 hour), `14400` (4 hours), seconds until next `08:00` local time, and `-1` (until manually re-enabled); any positive finite duration in seconds (e.g. `900` for 15 minutes) is also accepted.
   - `startTime`: current Unix timestamp in seconds.
 - **Fetch Muted Snapshot (`11280` `GET /api/social/profile/getmute`)**:
   - Query: `?` + common params + `&params=<URL-encoded AES({"imei":"<client_id>"})>`.

@@ -1,6 +1,7 @@
 import {
-  buildMuteDurationOptions,
+  MUTE_DURATION_PRESETS,
   computeMuteUntilSec,
+  resolveMuteDurationSec,
 } from "@/features/threads/utils/mute-presets";
 import { useEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -538,15 +539,15 @@ export function ThreadsSidebar() {
                     </ContextMenuItem>
                     {muted ? (
                       <ContextMenuItem onClick={() => toggleMute(t, -1, false)}>
-                        <BellOff className="h-4 w-4" /> Bật lại thông báo
+                        <BellOff className="h-4 w-4" aria-hidden="true" /> Bật lại thông báo
                       </ContextMenuItem>
                     ) : (
-                      buildMuteDurationOptions().map((opt) => (
+                      MUTE_DURATION_PRESETS.map((opt) => (
                         <ContextMenuItem
                           key={opt.id}
-                          onClick={() => toggleMute(t, opt.durationSec, true)}
+                          onClick={() => toggleMute(t, resolveMuteDurationSec(opt.id), true)}
                         >
-                          <BellOff className="h-4 w-4" /> Tắt TB: {opt.label}
+                          Tắt TB: {opt.label}
                         </ContextMenuItem>
                       ))
                     )}

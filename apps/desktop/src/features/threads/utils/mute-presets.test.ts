@@ -1,5 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { buildMuteDurationOptions, computeMuteUntilSec, secondsUntilNext8Am } from "./mute-presets";
+import {
+  MUTE_DURATION_PRESETS,
+  computeMuteUntilSec,
+  resolveMuteDurationSec,
+  secondsUntilNext8Am,
+} from "./mute-presets";
 
 describe("mute-presets", () => {
   it("computes seconds until 08:00 same day when before 08:00", () => {
@@ -15,11 +20,20 @@ describe("mute-presets", () => {
     expect(secondsUntilNext8Am(evening)).toBe(10 * 3600);
   });
 
-  it("returns 5 standard mute presets including 15m, 1h, 4h, until 8am, and indefinite", () => {
-    const now = new Date(2026, 11, 4, 7, 0, 0);
-    const opts = buildMuteDurationOptions(now);
-    expect(opts.map((o) => o.id)).toEqual(["15m", "1h", "4h", "until_8am", "indefinite"]);
-    expect(opts.map((o) => o.durationSec)).toEqual([900, 3600, 14400, 3600, -1]);
+  it("resolves all 5 static presets dynamically at call time", () => {
+    const morning = new Date(2026, 11, 4, 7, 0, 0);
+    const later = new Date(2026, 11, 4, 9, 0, 0);
+    expect(MUTE_DURATION_PRESETS.map((o) => o.id)).toEqual([
+      "15m",
+      "1h",
+      "4h",
+      "until_8am",
+      "indefinite",
+    ]);
+    expect(MUTE_DURATION_PRESETS.map((o) => resolveMuteDurationSec(o.id, morning))).toEqual([
+      900, 3600, 14400, 3600, -1,
+    ]);
+    expect(resolveMuteDurationSec("until_8am", later)).toBe(23 * 3600);
   });
 
   it("computes mute-until timestamp for finite vs indefinite durations", () => {

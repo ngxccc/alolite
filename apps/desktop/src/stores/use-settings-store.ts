@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import type { AppSettings, AutoReplyRule, CoreEventDto } from "@/shared/types/ipc.generated";
+import { useChatStore } from "./use-chat-store";
 import { useUIStore } from "./use-ui-store";
 
 type MuteEventItem = Extract<
@@ -105,26 +106,29 @@ export const useSettingsStore = create<SettingsStoreState>()(
       }
     },
 
-    muteThread: async (threadId, isGroup, durationSec, mute, untilMs) => {
+    muteThread: async (threadId, isGroup, durationSec, mute, untilSec) => {
       const prev = get().settings;
       if (!prev) return;
       const muted_threads = { ...prev.muted_threads };
-      if (!mute || untilMs === null) {
+      if (!mute || untilSec === null) {
         delete muted_threads[threadId];
       } else {
-        muted_threads[threadId] = untilMs;
+        muted_threads[threadId] = untilSec;
       }
+      const next = { ...prev, muted_threads };
       set((state) => {
         if (state.settings) {
           state.settings.muted_threads = muted_threads;
         }
       });
+      useChatStore.getState().applySettingsSync(next);
       try {
         await getIpcClient().muteThread(threadId, isGroup, durationSec, mute);
       } catch (err) {
         set((state) => {
           state.settings = prev;
         });
+        useChatStore.getState().applySettingsSync(prev);
         useUIStore.getState().showToast(formatIpcError(err), "error");
       }
     },
