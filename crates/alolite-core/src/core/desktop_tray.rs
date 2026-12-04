@@ -58,14 +58,24 @@ pub fn format_badge_label(count: u32) -> Option<String> {
     }
 }
 
-/// Formats the tray tooltip text in Vietnamese, including optional profile name and unread count.
-pub fn format_tray_tooltip(profile: Option<&str>, unread_count: u32) -> String {
-    let base = match profile.map(str::trim).filter(|p| !p.is_empty()) {
+/// Formats the base tray title (`AloLite` or `AloLite (<profile>)`).
+pub fn format_tray_title(profile: Option<&str>) -> String {
+    match profile.map(str::trim).filter(|p| !p.is_empty()) {
         Some(p) => format!("AloLite ({p})"),
         None => "AloLite".to_string(),
-    };
-    match format_badge_label(unread_count) {
-        Some(label) => format!("{base} — {label} tin nhắn chưa đọc"),
+    }
+}
+
+/// Formats the unread summary line in Vietnamese, or `None` when `unread_count == 0`.
+pub fn format_tray_unread_summary(unread_count: u32) -> Option<String> {
+    format_badge_label(unread_count).map(|label| format!("{label} tin nhắn chưa đọc"))
+}
+
+/// Formats the tray tooltip text in Vietnamese, including optional profile name and unread count.
+pub fn format_tray_tooltip(profile: Option<&str>, unread_count: u32) -> String {
+    let base = format_tray_title(profile);
+    match format_tray_unread_summary(unread_count) {
+        Some(summary) => format!("{base} — {summary}"),
         None => base,
     }
 }
@@ -389,15 +399,15 @@ pub struct BadgeIconCompositor {
 }
 
 impl BadgeIconCompositor {
-    /// Decodes a PNG byte slice and scales it to `target_size x target_size` (minimum 16px).
+    /// Decodes a PNG byte slice, trims transparent/shadow padding, and scales to `target_size x target_size` (minimum 16px).
     pub fn from_png_bytes(png_bytes: &[u8], target_size: u32) -> anyhow::Result<Self> {
         let size = target_size.max(16);
-        let img = image::load_from_memory_with_format(png_bytes, ImageFormat::Png)?;
-        let resized = if img.width() == size && img.height() == size {
-            img.to_rgba8()
+        let img = image::load_from_memory_with_format(png_bytes, ImageFormat::Png)?.to_rgba8();
+        let trimmed = trim_icon_padding(&img);
+        let resized = if trimmed.width() == size && trimmed.height() == size {
+            trimmed
         } else {
-            img.resize_exact(size, size, FilterType::Lanczos3)
-                .to_rgba8()
+            image::imageops::resize(&trimmed, size, size, FilterType::Lanczos3)
         };
         Ok(Self {
             base: RgbaIcon {
@@ -483,6 +493,56 @@ impl BadgeIconCompositor {
         draw_bitmap_text(&mut icon, &label, tx, ty, glyph_scale, [255, 255, 255, 255]);
         Some(icon)
     }
+}
+
+fn alpha_bounds(img: &image::RgbaImage, min_alpha: u8) -> Option<(u32, u32, u32, u32)> {
+    let (w, h) = img.dimensions();
+    let mut min_x = w;
+    let mut min_y = h;
+    let mut max_x = 0u32;
+    let mut max_y = 0u32;
+    let mut found = false;
+
+    for y in 0..h {
+        for x in 0..w {
+            if img.get_pixel(x, y)[3] >= min_alpha {
+                found = true;
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+
+    found.then_some((min_x, min_y, max_x, max_y))
+}
+
+fn trim_icon_padding(img: &image::RgbaImage) -> image::RgbaImage {
+    let (w, h) = img.dimensions();
+    // Desktop app icons often include drop-shadow padding (~15-20% per side); crop to solid
+    // foreground bounds so the tray glyph fills its small 16-24px slot.
+    let Some((min_x, min_y, max_x, max_y)) =
+        alpha_bounds(img, 160).or_else(|| alpha_bounds(img, 1))
+    else {
+        return img.clone();
+    };
+
+    if min_x == 0 && min_y == 0 && max_x + 1 == w && max_y + 1 == h {
+        return img.clone();
+    }
+
+    let bw = max_x - min_x + 1;
+    let bh = max_y - min_y + 1;
+    let side = bw.max(bh);
+    let cx = min_x + bw / 2;
+    let cy = min_y + bh / 2;
+    let x0 = cx.saturating_sub(side / 2).min(w.saturating_sub(side));
+    let y0 = cy.saturating_sub(side / 2).min(h.saturating_sub(side));
+    let crop_w = side.min(w - x0);
+    let crop_h = side.min(h - y0);
+
+    image::imageops::crop_imm(img, x0, y0, crop_w, crop_h).to_image()
 }
 
 fn blend_pixel(icon: &mut RgbaIcon, x: i32, y: i32, color: [u8; 4]) {
@@ -790,6 +850,7 @@ mod tests {
                 make_thread("shared_group", &["10"], false),
                 make_thread("hidden_id", &["20"], false),
             ],
+            contact_aliases: HashMap::new(),
         });
         assert_eq!(count, Some(2));
     }
@@ -834,5 +895,32 @@ mod tests {
             .0
             .iter()
             .any(|px| px[0] > 200 && px[3] > 200));
+    }
+
+    #[test]
+    fn badge_icon_compositor_trims_transparent_and_shadow_padding() {
+        let mut img = image::RgbaImage::from_pixel(128, 128, image::Rgba([0, 0, 0, 0]));
+        // Outer soft shadow (alpha < 160) around a centered 80x80 opaque icon.
+        for y in 12..116 {
+            for x in 12..116 {
+                img.put_pixel(x, y, image::Rgba([0, 0, 0, 80]));
+            }
+        }
+        for y in 24..104 {
+            for x in 24..104 {
+                img.put_pixel(x, y, image::Rgba([37, 99, 235, 255]));
+            }
+        }
+        let mut png_bytes = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png_bytes), ImageFormat::Png)
+            .expect("encode padded png");
+
+        let comp = BadgeIconCompositor::from_png_bytes(&png_bytes, 64).expect("decode padded png");
+        let base = comp.base_icon();
+        assert_eq!(base.width, 64);
+        assert_eq!(base.height, 64);
+        // Corner pixel should now be the opaque blue icon, not transparent/shadow margin.
+        assert!(base.rgba[3] > 200);
+        assert!(base.rgba[2] > 200);
     }
 }

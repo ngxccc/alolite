@@ -4,9 +4,11 @@
 use std::sync::{Arc, Mutex};
 
 use alolite_core::clock;
-use alolite_core::core::desktop_tray::{
-    format_tray_tooltip, BadgeIconCompositor, UnreadBadgeTracker,
-};
+#[cfg(not(target_os = "linux"))]
+use alolite_core::core::desktop_tray::format_tray_tooltip;
+#[cfg(target_os = "linux")]
+use alolite_core::core::desktop_tray::{format_tray_title, format_tray_unread_summary};
+use alolite_core::core::desktop_tray::{BadgeIconCompositor, UnreadBadgeTracker};
 use alolite_core::protocol::messaging::Thread;
 use alolite_core::{logger, AppSettings, CoreEvent};
 use tauri::image::Image;
@@ -62,13 +64,11 @@ impl TrayController {
         let quit_item = MenuItem::with_id(app, MENU_QUIT_ID, LABEL_QUIT, true, None::<&str>)?;
         let menu = Menu::with_items(app, &[&toggle_item, &separator, &quit_item])?;
 
-        let tooltip = format_tray_tooltip(profile.as_deref(), 0);
         let toggle_for_menu = toggle_item.clone();
         let toggle_for_click = toggle_item.clone();
 
-        let tray = TrayIconBuilder::with_id(TRAY_ID)
+        let builder = TrayIconBuilder::with_id(TRAY_ID)
             .icon(base_image)
-            .tooltip(tooltip)
             .menu(&menu)
             .show_menu_on_left_click(false)
             .on_menu_event(move |app_handle, event| match event.id().as_ref() {
@@ -85,8 +85,14 @@ impl TrayController {
                 {
                     toggle_window_visibility(tray_icon.app_handle(), &toggle_for_click);
                 }
-            })
-            .build(app)?;
+            });
+
+        #[cfg(target_os = "linux")]
+        let builder = builder.title(format_tray_title(profile.as_deref()));
+        #[cfg(not(target_os = "linux"))]
+        let builder = builder.tooltip(format_tray_tooltip(profile.as_deref(), 0));
+
+        let tray = builder.build(app)?;
 
         let (count_tx, mut count_rx) = watch::channel(0u32);
         let ctrl = Arc::new(Self {
@@ -128,7 +134,7 @@ impl TrayController {
                                             .unwrap_or_else(std::sync::PoisonError::into_inner);
                                         guard.total_unread()
                                     };
-                                    drop(c.count_tx.send(refreshed));
+                                    c.publish_unread_count(refreshed);
                                 }
                                 true
                             }
@@ -173,7 +179,7 @@ impl TrayController {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let count = guard.apply_settings(settings);
-        drop(self.count_tx.send(count));
+        self.publish_unread_count(count);
     }
 
     pub fn show_main_window(&self) {
@@ -210,7 +216,7 @@ impl TrayController {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let count = guard.seed_from_snapshot(threads, settings);
-        drop(self.count_tx.send(count));
+        self.publish_unread_count(count);
     }
 
     pub fn handle_core_event(&self, event: &CoreEvent) {
@@ -219,7 +225,7 @@ impl TrayController {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(count) = guard.apply_event(event) {
-            drop(self.count_tx.send(count));
+            self.publish_unread_count(count);
         }
     }
 
@@ -229,7 +235,7 @@ impl TrayController {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let count = guard.mark_thread_read(thread_id, seen_id);
-        drop(self.count_tx.send(count));
+        self.publish_unread_count(count);
     }
 
     pub fn mark_thread_unread(&self, thread_id: &str, unread: bool) {
@@ -238,13 +244,32 @@ impl TrayController {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let count = guard.mark_thread_unread(thread_id, unread);
-        drop(self.count_tx.send(count));
+        self.publish_unread_count(count);
+    }
+
+    fn publish_unread_count(&self, count: u32) {
+        if let Err(err) = self.count_tx.send(count) {
+            logger::log_tag(
+                "tray",
+                logger::LogLevel::Warn,
+                &format!("tray unread watch channel closed: {err}"),
+            );
+        }
     }
 
     fn apply_tray_visuals(&self, count: u32) {
         let icon = self.compositor.tray_icon_for_count(count);
         let tauri_img = Image::new_owned(icon.rgba, icon.width, icon.height);
         drop(self.tray.set_icon(Some(tauri_img)));
+        #[cfg(target_os = "linux")]
+        {
+            drop(
+                self.tray
+                    .set_title(Some(format_tray_title(self.profile.as_deref()))),
+            );
+            drop(self.tray.set_tooltip(format_tray_unread_summary(count)));
+        }
+        #[cfg(not(target_os = "linux"))]
         drop(
             self.tray
                 .set_tooltip(Some(format_tray_tooltip(self.profile.as_deref(), count))),
