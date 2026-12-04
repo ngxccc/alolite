@@ -54,9 +54,7 @@ export function MessageBubble({
   resolveReplySenderName,
   setRef,
 }: MessageBubbleProps) {
-  const doubleClickToReply = useSettingsStore((s) => s.settings?.double_click_to_reply ?? false);
   const downloadDir = useSettingsStore((s) => s.settings?.download_dir ?? "");
-  const setReplyingTo = useChatStore((s) => s.setReplyingTo);
   const reactToMessage = useChatStore((s) => s.reactToMessage);
   const mediaCache = useMediaCacheStore((s) => s.mediaCache);
   const inlineVideoSupported = useUIStore((s) => s.inlineVideoSupported);
@@ -75,9 +73,11 @@ export function MessageBubble({
     !callCard &&
     isPhotoMessage(msg) &&
     Boolean(msg.link_thumb ?? msg.link_url ?? isGifUrl(msg.text));
+  const isVideoBubble =
+    !isRecalled && !msg.sticker_id && !callCard && isVideoMessage(msg) && Boolean(msg.link_url);
   const isFileBubble =
     !isRecalled && !msg.sticker_id && !callCard && isFileMessage(msg) && Boolean(msg.link_url);
-  const isFlushMedia = (isPhotoBubble || isFileBubble) && !msg.reply_to_text;
+  const isFlushMedia = (isPhotoBubble || isVideoBubble || isFileBubble) && !msg.reply_to_text;
   const bubbleVariant = msg.is_outgoing ? "sent" : "received";
 
   const handleReaction = (reaction: string) => {
@@ -90,11 +90,6 @@ export function MessageBubble({
     <ChatBubble
       ref={setRef}
       variant={bubbleVariant}
-      onDoubleClick={() => {
-        if (doubleClickToReply && !isRecalled) {
-          setReplyingTo(msg);
-        }
-      }}
       className={cn(highlighted && "rounded-lg bg-primary/10 p-1 ring-2 ring-primary/60")}
     >
       {!msg.is_outgoing && senderInfo ? (
@@ -164,11 +159,12 @@ export function MessageBubble({
             <StickerMessageMedia msg={msg} />
           ) : callCard ? (
             <CallCardMedia callCard={callCard} />
-          ) : isVideoMessage(msg) && msg.link_url ? (
+          ) : isVideoBubble ? (
             <VideoMessageMedia
               msg={msg}
               mentionNames={mentionNames}
               downloadDir={downloadDir}
+              flush={isFlushMedia}
               inlineVideoSupported={inlineVideoSupported}
               inlineVideoReason={inlineVideoReason}
               onNotify={(message) => showToast(message)}

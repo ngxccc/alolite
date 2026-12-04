@@ -3,12 +3,14 @@ import {
   Download,
   ExternalLink,
   FileText,
+  ImageOff,
   Phone,
   PhoneIncoming,
   PhoneMissed,
   PhoneOff,
   PhoneOutgoing,
   Play,
+  RotateCw,
   Video,
 } from "lucide-react";
 import { downloadFile, openExternalUrl } from "@/shared/commands";
@@ -35,7 +37,7 @@ export function StickerMessageMedia({ msg }: { msg: ChatMessage }) {
       alt={msg.text}
       loading="lazy"
       decoding="async"
-      className="h-32 w-32 object-contain transition-transform select-none hover:scale-105"
+      className="h-32 w-32 object-contain transition-transform select-none"
     />
   );
 }
@@ -58,15 +60,17 @@ export function PhotoMessageMedia({
     : jxlToJpgUrl(msg.link_thumb ?? rawUrl);
   const fullUrl = rawUrl || initialSrc;
   const [src, setSrc] = useState(initialSrc);
+  const [loadFailed, setLoadFailed] = useState(false);
   const key = `img_${msg.id || msg.ts}`;
 
   useEffect(() => {
     setSrc(initialSrc);
+    setLoadFailed(false);
   }, [initialSrc]);
 
   return (
     <div className="flex flex-col">
-      {src ? (
+      {src && !loadFailed ? (
         <div className="relative">
           <Badge className="absolute top-2 left-2 z-10 h-auto rounded bg-black/60 px-1.5 py-0.5 text-xs font-bold text-white">
             HD
@@ -80,6 +84,8 @@ export function PhotoMessageMedia({
               const fallback = jxlToJpgUrl(rawUrl);
               if (fallback && fallback !== src) {
                 setSrc(fallback);
+              } else {
+                setLoadFailed(true);
               }
             }}
             onClick={() => onOpenViewer(key, fullUrl)}
@@ -90,10 +96,40 @@ export function PhotoMessageMedia({
           />
         </div>
       ) : (
-        <div className={flush ? "p-3" : ""}>
-          <Button variant="outline" size="sm" onClick={() => onOpenViewer(key, fullUrl)}>
-            Xem hình ảnh
-          </Button>
+        <div
+          className={cn(
+            "flex min-h-32 min-w-52 flex-col items-center justify-center gap-2 bg-muted/60 px-4 py-5 text-center",
+            !flush && "rounded-[6px] border border-border",
+          )}
+        >
+          <ImageOff className="size-6 text-muted-foreground" aria-hidden="true" />
+          <span className="text-xs text-muted-foreground">Không thể tải hình ảnh</span>
+          <div className="flex items-center gap-1.5">
+            {initialSrc ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => {
+                  setSrc(initialSrc);
+                  setLoadFailed(false);
+                }}
+              >
+                <RotateCw className="mr-1 size-3" aria-hidden="true" />
+                Thử lại
+              </Button>
+            ) : null}
+            {fullUrl ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => onOpenViewer(key, fullUrl)}
+              >
+                Xem ảnh
+              </Button>
+            ) : null}
+          </div>
         </div>
       )}
       {!shouldHideMediaCaption(msg) ? (
@@ -112,6 +148,7 @@ export function VideoMessageMedia({
   msg,
   mentionNames,
   downloadDir,
+  flush = false,
   inlineVideoSupported,
   inlineVideoReason,
   onNotify,
@@ -119,6 +156,7 @@ export function VideoMessageMedia({
   msg: ChatMessage;
   mentionNames?: readonly string[];
   downloadDir: string;
+  flush?: boolean;
   inlineVideoSupported: boolean;
   inlineVideoReason: string | null;
   onNotify: (message: string) => void;
@@ -126,6 +164,7 @@ export function VideoMessageMedia({
   const [playing, setPlaying] = useState(false);
   const [playbackError, setPlaybackError] = useState(false);
   const [blockedClick, setBlockedClick] = useState(false);
+  const [posterFailed, setPosterFailed] = useState(false);
   const videoUrl = msg.link_url ?? "";
   const posterUrl = msg.link_thumb ? jxlToJpgUrl(msg.link_thumb) : undefined;
   const fileName =
@@ -139,14 +178,15 @@ export function VideoMessageMedia({
     setPlaying(false);
     setPlaybackError(false);
     setBlockedClick(false);
-  }, [videoUrl]);
+    setPosterFailed(false);
+  }, [videoUrl, posterUrl]);
 
   const unsupportedMessage =
     inlineVideoReason ??
     "Thiếu GStreamer (gst-plugins-good / gst-libav) nên không thể phát video trực tiếp.";
 
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className={cn("flex flex-col", !flush && "gap-1.5")}>
       {videoUrl && inlineVideoSupported && playing && !playbackError ? (
         <video
           src={videoUrl}
@@ -160,7 +200,10 @@ export function VideoMessageMedia({
             setPlaybackError(true);
             onNotify("Không thể phát trực tiếp video này — hãy thử mở ngoài hoặc tải về.");
           }}
-          className="max-h-75 max-w-85 rounded-[6px] bg-black/90 object-contain"
+          className={cn(
+            "max-h-75 max-w-85 bg-black/90 object-contain",
+            flush ? "w-full" : "rounded-[6px]",
+          )}
         />
       ) : videoUrl ? (
         <Button
@@ -180,17 +223,21 @@ export function VideoMessageMedia({
               setPlaying(true);
             }
           }}
-          className="group/vid relative flex h-auto min-h-37.5 max-w-80 min-w-55 cursor-pointer items-center justify-center overflow-hidden rounded-[6px] border border-border bg-black/80 p-0"
+          className={cn(
+            "group/vid relative flex h-auto min-h-37.5 max-w-80 min-w-55 cursor-pointer items-center justify-center overflow-hidden bg-black/80 p-0",
+            flush ? "w-full rounded-none border-0" : "rounded-[6px] border border-border",
+          )}
         >
           <Badge className="absolute top-2 left-2 z-10 h-auto rounded bg-black/60 px-1.5 py-0.5 text-xs font-bold text-white">
             HD
           </Badge>
-          {posterUrl ? (
+          {posterUrl && !posterFailed ? (
             <img
               src={posterUrl}
               alt={fileName}
               loading="lazy"
               decoding="async"
+              onError={() => setPosterFailed(true)}
               className="max-h-65 w-full object-cover opacity-85 transition group-hover/vid:opacity-100"
             />
           ) : null}
@@ -213,7 +260,7 @@ export function VideoMessageMedia({
           msg={msg}
           mentionNames={mentionNames}
           as="span"
-          className="text-base select-text"
+          className={cn("text-base select-text", flush && "px-3 pt-1.5")}
         />
       ) : null}
       {videoUrl ? (
@@ -221,7 +268,10 @@ export function VideoMessageMedia({
           type="button"
           variant="ghost"
           size="xs"
-          className="flex h-auto w-fit items-center gap-1 p-0 text-xs text-muted-foreground hover:bg-transparent hover:text-foreground"
+          className={cn(
+            "flex h-auto w-fit items-center gap-1 p-0 text-xs text-muted-foreground hover:bg-transparent hover:text-foreground",
+            flush && "px-3 pt-1.5 pb-0.5",
+          )}
           onClick={() => void downloadFile(videoUrl, fileName, downloadDir)}
         >
           <Download className="h-3.5 w-3.5" />
@@ -318,7 +368,7 @@ export function LinkPreviewCard({ msg }: { msg: ChatMessage }) {
           src={msg.link_thumb}
           alt={msg.link_title ?? ""}
           loading="lazy"
-          className="mb-2 w-full rounded-[4px] object-cover"
+          className="mb-2 w-full rounded-lg object-cover"
           style={{ maxHeight: 140 }}
         />
       ) : null}
