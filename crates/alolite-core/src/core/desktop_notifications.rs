@@ -1430,7 +1430,7 @@ mod tests {
             ..Default::default()
         };
         let notes = tracker.handle_event_at(
-            &CoreEvent::ThreadsUpdated(vec![thread]),
+            &CoreEvent::WsMessagesReceived(vec![thread]),
             WindowFocusState::default(),
             100,
         );
@@ -1450,7 +1450,7 @@ mod tests {
             ..Default::default()
         };
         let notes2 = tracker.handle_event_at(
-            &CoreEvent::ThreadsUpdated(vec![thread2]),
+            &CoreEvent::WsMessagesReceived(vec![thread2]),
             WindowFocusState::default(),
             101,
         );
