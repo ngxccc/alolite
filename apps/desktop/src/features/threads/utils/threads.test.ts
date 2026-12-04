@@ -25,6 +25,7 @@ const baseSettings: AppSettings = {
   use_avatar_as_wallpaper: false,
   enable_notifications: true,
   play_notification_sound: false,
+  notification_show_avatar: true,
   quick_messages_enabled: true,
   hidden_chat_pin_enabled: true,
   hidden_chat_pin_configured: false,

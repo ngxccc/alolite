@@ -27,6 +27,8 @@ pub struct AppSettings {
     pub use_avatar_as_wallpaper: bool,
     pub enable_notifications: bool,
     pub play_notification_sound: bool,
+    #[serde(default = "default_true")]
+    pub notification_show_avatar: bool,
     pub quick_messages_enabled: bool,
     pub hidden_chat_pin_enabled: bool,
     #[serde(default)]
@@ -93,6 +95,7 @@ impl Default for AppSettings {
             use_avatar_as_wallpaper: false,
             enable_notifications: true,
             play_notification_sound: false,
+            notification_show_avatar: true,
             quick_messages_enabled: true,
             hidden_chat_pin_enabled: true,
             hidden_chat_pin_configured: false,
@@ -144,4 +147,8 @@ impl AppSettings {
     pub fn apply_privacy_blockers(&self, policy: &crate::protocol::session::PrivacyPolicy) {
         policy.set(self.block_typing, self.block_delivered, self.block_seen);
     }
+}
+
+fn default_true() -> bool {
+    true
 }

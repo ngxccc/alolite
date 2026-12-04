@@ -49,12 +49,14 @@ pub struct DesktopNotification {
     pub title: String,
     pub body: String,
     pub play_sound: bool,
+    pub avatar_url: Option<String>,
     pub target: NotificationActionTarget,
 }
 
 #[derive(Debug, Clone, Default)]
 struct ThreadNotificationMeta {
     name: String,
+    avatar: Option<String>,
     is_group: bool,
     unread_muted: bool,
     unread_muted_until: Option<i64>,
@@ -67,6 +69,7 @@ impl ThreadNotificationMeta {
     fn from_thread(thread: &Thread) -> Self {
         Self {
             name: thread.name.clone(),
+            avatar: thread.avatar.clone(),
             is_group: thread.is_group,
             unread_muted: thread.unread.muted,
             unread_muted_until: thread.unread.muted_until,
@@ -79,6 +82,13 @@ impl ThreadNotificationMeta {
     fn merge_thread(&mut self, incoming: &Thread) {
         if !incoming.name.trim().is_empty() {
             self.name = incoming.name.clone();
+        }
+        if incoming
+            .avatar
+            .as_deref()
+            .is_some_and(|a| !a.trim().is_empty())
+        {
+            self.avatar = incoming.avatar.clone();
         }
         self.is_group = incoming.is_group;
         if incoming.unread.settings_fresh {
@@ -121,6 +131,7 @@ impl ThreadNotificationMeta {
 pub struct DesktopNotificationTracker {
     enable_notifications: bool,
     play_notification_sound: bool,
+    notification_show_avatar: bool,
     muted_threads: HashMap<String, i64>,
     hidden_threads: HashSet<String>,
     thread_meta: HashMap<String, ThreadNotificationMeta>,
@@ -141,6 +152,7 @@ impl DesktopNotificationTracker {
         Self {
             enable_notifications: true,
             play_notification_sound: false,
+            notification_show_avatar: true,
             muted_threads: HashMap::new(),
             hidden_threads: HashSet::new(),
             thread_meta: HashMap::new(),
@@ -158,6 +170,7 @@ impl DesktopNotificationTracker {
     pub fn apply_settings_at(&mut self, settings: &AppSettings, now_unix: i64) {
         self.enable_notifications = settings.enable_notifications;
         self.play_notification_sound = settings.play_notification_sound;
+        self.notification_show_avatar = settings.notification_show_avatar;
         self.muted_threads = settings.muted_threads.clone();
         self.hidden_threads = settings.hidden_threads.clone();
         for (id, meta) in &mut self.thread_meta {
@@ -204,6 +217,10 @@ impl DesktopNotificationTracker {
 
     pub fn play_sound_enabled(&self) -> bool {
         self.play_notification_sound
+    }
+
+    pub fn show_avatar_enabled(&self) -> bool {
+        self.notification_show_avatar
     }
 
     pub fn handle_event(
@@ -409,12 +426,28 @@ impl DesktopNotificationTracker {
             } else {
                 base_body
             };
+            let avatar_url = if self.notification_show_avatar {
+                thread
+                    .avatar
+                    .as_deref()
+                    .or_else(|| {
+                        self.thread_meta
+                            .get(&thread.id)
+                            .and_then(|meta| meta.avatar.as_deref())
+                    })
+                    .map(str::trim)
+                    .filter(|url| !url.is_empty())
+                    .map(str::to_string)
+            } else {
+                None
+            };
             out.push(DesktopNotification {
                 dedup_key: dedup_key.clone(),
                 kind: NotificationKind::Message,
                 title,
                 body,
                 play_sound: self.play_notification_sound,
+                avatar_url,
                 target: NotificationActionTarget {
                     thread_id: thread.id.clone(),
                     is_group: thread.is_group,
@@ -463,12 +496,23 @@ impl DesktopNotificationTracker {
         } else {
             "Cuộc gọi đến".to_string()
         };
+        let avatar_url = if self.notification_show_avatar {
+            self.thread_meta
+                .get(peer_id)
+                .and_then(|meta| meta.avatar.as_deref())
+                .map(str::trim)
+                .filter(|url| !url.is_empty())
+                .map(str::to_string)
+        } else {
+            None
+        };
         Some(DesktopNotification {
             dedup_key,
             kind: NotificationKind::IncomingCall,
             title,
             body: "Cuộc gọi thoại đến".to_string(),
             play_sound: self.play_notification_sound,
+            avatar_url,
             target: NotificationActionTarget {
                 thread_id: peer_id.to_string(),
                 is_group: false,
@@ -612,6 +656,146 @@ pub fn ensure_notification_chime_wav_file(
     let path = dir.join("alolite-notification-chime.wav");
     std::fs::write(&path, synthesize_notification_chime_wav())?;
     Ok(path)
+}
+
+const NOTIFICATION_APP_ICON_BYTES: &[u8] = include_bytes!("../../../../assets/app_icon.png");
+
+fn notification_http_client() -> &'static reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(std::time::Duration::from_millis(1500))
+            .build()
+            .unwrap_or_else(|_err| reqwest::Client::new())
+    })
+}
+
+/// Ensures the AloLite notification app icon PNG exists in `dir` and returns its path.
+pub fn ensure_notification_app_icon_file(
+    dir: &std::path::Path,
+) -> std::io::Result<std::path::PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join("alolite-notification-icon.png");
+    let up_to_date = std::fs::metadata(&path)
+        .is_ok_and(|meta| meta.is_file() && meta.len() == NOTIFICATION_APP_ICON_BYTES.len() as u64);
+    if !up_to_date {
+        std::fs::write(&path, NOTIFICATION_APP_ICON_BYTES)?;
+    }
+    Ok(path)
+}
+
+#[must_use]
+pub fn cached_notification_avatar_path(
+    dir: &std::path::Path,
+    avatar_url: &str,
+) -> std::path::PathBuf {
+    use sha2::{Digest, Sha256};
+    let hash = crate::common::hex_lower(&Sha256::digest(avatar_url.as_bytes()));
+    let short = hash.get(..16).unwrap_or("0000000000000000");
+    dir.join("notification-avatars")
+        .join(format!("ava_{short}.png"))
+}
+
+fn encode_notification_avatar_png(bytes: &[u8], dest: &std::path::Path) -> bool {
+    let Ok(dyn_img) = image::load_from_memory(bytes) else {
+        return false;
+    };
+    let rgba = dyn_img.to_rgba8();
+    let side = rgba.width().min(rgba.height()).max(1);
+    let x0 = (rgba.width() - side) / 2;
+    let y0 = (rgba.height() - side) / 2;
+    let cropped = image::imageops::crop_imm(&rgba, x0, y0, side, side).to_image();
+    let resized = if side != 128 {
+        image::imageops::resize(&cropped, 128, 128, image::imageops::FilterType::Triangle)
+    } else {
+        cropped
+    };
+    if let Some(parent) = dest.parent() {
+        if std::fs::create_dir_all(parent).is_err() {
+            return false;
+        }
+    }
+    let tmp = dest.with_extension(format!("{}.tmp", std::process::id()));
+    if image::DynamicImage::ImageRgba8(resized)
+        .save_with_format(&tmp, image::ImageFormat::Png)
+        .is_err()
+    {
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort temp file cleanup on avatar encode error"
+        )]
+        let _ = std::fs::remove_file(&tmp);
+        return false;
+    }
+    if std::fs::rename(&tmp, dest).is_err() {
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort temp file cleanup on avatar rename error"
+        )]
+        let _ = std::fs::remove_file(&tmp);
+        return dest.is_file();
+    }
+    true
+}
+
+/// Resolves the best local icon PNG path for an OS notification:
+/// 1. Cached or fetched sender/thread avatar when `show_avatar` is enabled.
+/// 2. Embedded AloLite app icon (`alolite-notification-icon.png`) as fallback.
+pub async fn prepare_notification_icon_file(
+    icon_cache_dir: &std::path::Path,
+    stickers_cache_dir: Option<&std::path::Path>,
+    thread_id: &str,
+    avatar_url: Option<&str>,
+    show_avatar: bool,
+) -> Option<std::path::PathBuf> {
+    if show_avatar {
+        if let Some(stickers_dir) = stickers_cache_dir {
+            let sticker_ava = stickers_dir.join(format!("ava_{thread_id}.png"));
+            if sticker_ava.is_file() {
+                return Some(sticker_ava);
+            }
+        }
+        if let Some(raw_url) = avatar_url
+            .map(str::trim)
+            .filter(|u| !u.is_empty() && !u.ends_with("/default"))
+        {
+            let as_path = std::path::Path::new(raw_url);
+            if as_path.is_file() {
+                return Some(as_path.to_path_buf());
+            }
+            if raw_url.starts_with("http://") || raw_url.starts_with("https://") {
+                let cached = cached_notification_avatar_path(icon_cache_dir, raw_url);
+                if cached.is_file() {
+                    return Some(cached);
+                }
+                let fetch_url = crate::storage::jxl_to_jpg_url(raw_url);
+                if let Ok(resp) = notification_http_client().get(&fetch_url).send().await {
+                    if resp.status().is_success() {
+                        if let Ok(bytes) = resp.bytes().await {
+                            if bytes.len() <= 2 * 1024 * 1024 {
+                                let dest = cached.clone();
+                                let raw_vec = bytes.to_vec();
+                                if tokio::task::spawn_blocking(move || {
+                                    encode_notification_avatar_png(&raw_vec, &dest)
+                                })
+                                .await
+                                .unwrap_or(false)
+                                {
+                                    return Some(cached);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let dir = icon_cache_dir.to_path_buf();
+    tokio::task::spawn_blocking(move || ensure_notification_app_icon_file(&dir).ok())
+        .await
+        .ok()
+        .flatten()
 }
 
 #[cfg(test)]
@@ -1214,5 +1398,86 @@ mod tests {
             .max()
             .unwrap_or(0);
         assert!(peak > 1_000, "chime should have audible non-zero amplitude");
+    }
+
+    #[test]
+    fn ensure_notification_app_icon_file_writes_valid_png_and_is_idempotent() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = ensure_notification_app_icon_file(dir.path()).unwrap();
+        assert!(first.is_file());
+        let bytes = std::fs::read(&first).unwrap();
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        let second = ensure_notification_app_icon_file(dir.path()).unwrap();
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn notification_tracker_populates_avatar_url_only_when_setting_enabled() {
+        let mut tracker = DesktopNotificationTracker::new();
+        let mut settings = AppSettings::default();
+        settings.enable_notifications = true;
+        settings.notification_show_avatar = true;
+        tracker.apply_settings(&settings);
+
+        let thread = Thread {
+            id: "u_ava".into(),
+            name: "Alice".into(),
+            avatar: Some("https://s120-ava-talk.zdn.vn/a.jpg".into()),
+            messages: vec![sample_msg("m1", "Alice", "hello", false)],
+            ..Default::default()
+        };
+        let notes = tracker.handle_event_at(
+            &CoreEvent::ThreadsUpdated(vec![thread]),
+            WindowFocusState::default(),
+            100,
+        );
+        assert_eq!(notes.len(), 1);
+        assert_eq!(
+            notes[0].avatar_url.as_deref(),
+            Some("https://s120-ava-talk.zdn.vn/a.jpg")
+        );
+
+        settings.notification_show_avatar = false;
+        tracker.apply_settings(&settings);
+        let thread2 = Thread {
+            id: "u_ava".into(),
+            name: "Alice".into(),
+            avatar: Some("https://s120-ava-talk.zdn.vn/a.jpg".into()),
+            messages: vec![sample_msg("m2", "Alice", "hello 2", false)],
+            ..Default::default()
+        };
+        let notes2 = tracker.handle_event_at(
+            &CoreEvent::ThreadsUpdated(vec![thread2]),
+            WindowFocusState::default(),
+            101,
+        );
+        assert_eq!(notes2.len(), 1);
+        assert!(notes2[0].avatar_url.is_none());
+    }
+
+    #[tokio::test]
+    async fn prepare_notification_icon_file_prefers_cached_avatar_and_falls_back_to_app_icon() {
+        let dir = tempfile::tempdir().unwrap();
+        let stickers_dir = dir.path().join("stickers");
+        std::fs::create_dir_all(&stickers_dir).unwrap();
+        let cached_ava = stickers_dir.join("ava_t_123.png");
+        std::fs::write(&cached_ava, NOTIFICATION_APP_ICON_BYTES).unwrap();
+
+        let with_ava =
+            prepare_notification_icon_file(dir.path(), Some(&stickers_dir), "t_123", None, true)
+                .await
+                .unwrap();
+        assert_eq!(with_ava, cached_ava);
+
+        let disabled_ava =
+            prepare_notification_icon_file(dir.path(), Some(&stickers_dir), "t_123", None, false)
+                .await
+                .unwrap();
+        assert_eq!(
+            disabled_ava,
+            dir.path().join("alolite-notification-icon.png")
+        );
+        assert!(disabled_ava.is_file());
     }
 }

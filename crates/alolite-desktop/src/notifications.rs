@@ -241,44 +241,92 @@ impl NotificationController {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(id, note.target.clone());
 
+        let show_avatar = self
+            .tracker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .show_avatar_enabled();
         let app = self.app.clone();
         let targets = Arc::clone(&self.targets);
-        tauri::async_runtime::spawn_blocking(move || {
-            let builder = app
-                .notification()
-                .builder()
-                .id(id)
-                .title(&note.title)
-                .body(&note.body)
-                .extra("thread_id", &note.target.thread_id)
-                .extra("is_group", note.target.is_group);
+        tauri::async_runtime::spawn(async move {
+            let icon_cache_dir = app
+                .path()
+                .app_cache_dir()
+                .unwrap_or_else(|_err| std::env::temp_dir());
+            let stickers_cache_dir = app
+                .try_state::<crate::commands::AppCoreState>()
+                .map(|s| s.engine.paths().stickers_cache_dir());
+            let icon_path =
+                alolite_core::core::desktop_notifications::prepare_notification_icon_file(
+                    &icon_cache_dir,
+                    stickers_cache_dir.as_deref(),
+                    &note.target.thread_id,
+                    note.avatar_url.as_deref(),
+                    show_avatar,
+                )
+                .await;
 
-            #[cfg(windows)]
-            let builder = if note.play_sound {
-                builder.sound("Default")
-            } else {
-                builder
-            };
+            let app_for_show = app.clone();
+            let show_res = tauri::async_runtime::spawn_blocking(move || {
+                let builder = app_for_show
+                    .notification()
+                    .builder()
+                    .id(id)
+                    .title(&note.title)
+                    .body(&note.body)
+                    .extra("thread_id", &note.target.thread_id)
+                    .extra("is_group", note.target.is_group);
 
-            if let Err(err) = builder.show() {
-                targets
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .remove_id(id);
-                logger::log_tag(
-                    "notifications",
-                    logger::LogLevel::Warn,
-                    &format!("failed to show OS notification: {err}"),
-                );
-                return;
-            }
+                let builder = if let Some(path) = icon_path.as_deref() {
+                    builder.icon(path.to_string_lossy().as_ref())
+                } else {
+                    builder
+                };
 
-            #[cfg(target_os = "linux")]
-            if note.play_sound {
-                let app_for_sound = app.clone();
-                tauri::async_runtime::spawn_blocking(move || {
-                    play_linux_notification_sound(&app_for_sound);
-                });
+                #[cfg(windows)]
+                let builder = if note.play_sound {
+                    builder.sound("Default")
+                } else {
+                    builder
+                };
+
+                builder.show()
+            })
+            .await;
+
+            match show_res {
+                Ok(Ok(())) =>
+                {
+                    #[cfg(target_os = "linux")]
+                    if note.play_sound {
+                        let app_for_sound = app.clone();
+                        tauri::async_runtime::spawn_blocking(move || {
+                            play_linux_notification_sound(&app_for_sound);
+                        });
+                    }
+                }
+                Ok(Err(err)) => {
+                    targets
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .remove_id(id);
+                    logger::log_tag(
+                        "notifications",
+                        logger::LogLevel::Warn,
+                        &format!("failed to show OS notification: {err}"),
+                    );
+                }
+                Err(err) => {
+                    targets
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .remove_id(id);
+                    logger::log_tag(
+                        "notifications",
+                        logger::LogLevel::Warn,
+                        &format!("notification show task panicked: {err}"),
+                    );
+                }
             }
         });
     }

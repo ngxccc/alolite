@@ -37,6 +37,7 @@ export type AppSettings = {
 	use_avatar_as_wallpaper: boolean,
 	enable_notifications: boolean,
 	play_notification_sound: boolean,
+	notification_show_avatar: boolean,
 	quick_messages_enabled: boolean,
 	hidden_chat_pin_enabled: boolean,
 	hidden_chat_pin_configured: boolean,

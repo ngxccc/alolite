@@ -23,6 +23,14 @@ export function GeneralTab({ settings, updateSettings }: SettingsTabProps) {
           disabled={!settings.enable_notifications}
           onChange={(v) => updateSettings({ play_notification_sound: v })}
         />
+        <RowDivider />
+        <SwitchRow
+          label="Hiển thị ảnh đại diện trong thông báo"
+          desc="Dùng ảnh đại diện người gửi/nhóm làm icon thông báo (tự dùng icon AloLite nếu chưa có)."
+          checked={settings.notification_show_avatar}
+          disabled={!settings.enable_notifications}
+          onChange={(v) => updateSettings({ notification_show_avatar: v })}
+        />
       </SettingCard>
 
       <SectionHeading>Khay hệ thống</SectionHeading>
