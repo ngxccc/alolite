@@ -6,6 +6,7 @@ import {
   checkAppPathsBoundary,
   checkCoreEngineAsyncBlockingFs,
   checkDropCallErrorSwallowing,
+  checkEventSinkNoDirectWindowQueries,
   checkNoDesktopInCore,
   checkNoUnpooledStoreOpen,
   checkStoreHandleBoundary,
@@ -487,6 +488,85 @@ describe("rust boundary guardrails", () => {
       {
         rule: "no-desktop-in-core",
         location: "crates/alolite-core/src/core/mod.rs:3",
+      },
+    ]);
+  });
+
+  it("checkEventSinkNoDirectWindowQueries flags window/menu calls inside handle_core_event and CoreEventSink::emit", () => {
+    const fakeRepo = mkdtempSync(path.join(tmpdir(), "alolite-event-sink-window-"));
+    tempRepos.push(fakeRepo);
+    mkdirSync(path.join(fakeRepo, "crates/alolite-desktop/src"), { recursive: true });
+
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-desktop/src/notifications.rs"),
+      [
+        "impl NotificationController {",
+        "  pub fn handle_core_event(&self, event: &CoreEvent) {",
+        "    // win.is_focused() in comment is ignored",
+        "    let _ = win.is_focused();",
+        "    let _ = win.is_visible();",
+        "    let _ = win.is_minimized();",
+        "  }",
+        "  fn query_window_focus(&self) {",
+        "    let _ = win.is_focused();",
+        "  }",
+        "}",
+        "#[cfg(test)]",
+        "mod tests {",
+        "  fn handle_core_event() { let _ = win.is_focused(); }",
+        "}",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-desktop/src/tray.rs"),
+      [
+        "impl TrayController {",
+        "  pub fn handle_core_event(&self, event: &CoreEvent) {",
+        "    let _ = self.item.set_checked(true);",
+        '    let _ = self.item.set_text("on");',
+        "  }",
+        "  pub fn sync_visibility_label(&self) {",
+        '    let _ = self.item.set_text("off");',
+        "  }",
+        "}",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-desktop/src/events.rs"),
+      [
+        "impl CoreEventSink for TauriEventSink {",
+        "  fn emit(&self, event: CoreEvent) {",
+        "    let _ = win.is_focused();",
+        "  }",
+        "}",
+      ].join("\n"),
+    );
+
+    const hits = checkEventSinkNoDirectWindowQueries(fakeRepo);
+    expect(hits.map((h) => ({ rule: h.rule, location: h.location }))).toEqual([
+      {
+        rule: "event-sink-no-direct-window-queries",
+        location: "crates/alolite-desktop/src/events.rs:3",
+      },
+      {
+        rule: "event-sink-no-direct-window-queries",
+        location: "crates/alolite-desktop/src/notifications.rs:4",
+      },
+      {
+        rule: "event-sink-no-direct-window-queries",
+        location: "crates/alolite-desktop/src/notifications.rs:5",
+      },
+      {
+        rule: "event-sink-no-direct-window-queries",
+        location: "crates/alolite-desktop/src/notifications.rs:6",
+      },
+      {
+        rule: "event-sink-no-direct-window-queries",
+        location: "crates/alolite-desktop/src/tray.rs:3",
+      },
+      {
+        rule: "event-sink-no-direct-window-queries",
+        location: "crates/alolite-desktop/src/tray.rs:4",
       },
     ]);
   });

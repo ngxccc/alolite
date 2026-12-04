@@ -190,6 +190,17 @@ impl UnreadBadgeTracker {
                 }
                 Some(self.total_unread_at(now))
             }
+            CoreEvent::ThreadReadStateChanged {
+                thread_id,
+                last_seen_id,
+                marked_unread,
+            } => {
+                if *marked_unread {
+                    Some(self.mark_thread_unread(thread_id, true))
+                } else {
+                    Some(self.mark_thread_read(thread_id, last_seen_id.as_deref()))
+                }
+            }
             CoreEvent::SettingsUpdated(_)
             | CoreEvent::MuteSnapshotSynced(_)
             | CoreEvent::MuteEventsReceived(_) => Some(self.total_unread_at(now)),
@@ -823,5 +834,56 @@ mod tests {
         // Corner pixel should now be the opaque blue icon, not transparent/shadow margin.
         assert!(base.rgba[3] > 200);
         assert!(base.rgba[2] > 200);
+    }
+
+    #[test]
+    fn thread_read_state_changed_updates_unread_badge_and_prevents_stale_resurrection() {
+        let mut tracker = UnreadBadgeTracker::new();
+        tracker.seed_from_snapshot(
+            &[
+                make_thread("t1", &["10", "11"], false),
+                make_thread("t2", &["20"], false),
+            ],
+            &AppSettings::default(),
+        );
+        assert_eq!(tracker.total_unread_at(1_000), 3);
+
+        // Canonical send_seen event clears t1 and advances last_seen_id to 11.
+        assert_eq!(
+            tracker.apply_event(&CoreEvent::ThreadReadStateChanged {
+                thread_id: "t1".into(),
+                last_seen_id: Some("11".into()),
+                marked_unread: false,
+            }),
+            Some(1)
+        );
+
+        // Stale non-fresh poll with old IDs must not resurrect t1.
+        let mut stale = make_thread("t1", &["10", "11"], false);
+        stale.unread.fresh = false;
+        assert_eq!(
+            tracker.apply_event(&CoreEvent::ThreadsUpdated(vec![stale])),
+            Some(1)
+        );
+
+        // Canonical mark_thread_unread(true) adds 1 to the badge.
+        assert_eq!(
+            tracker.apply_event(&CoreEvent::ThreadReadStateChanged {
+                thread_id: "t1".into(),
+                last_seen_id: None,
+                marked_unread: true,
+            }),
+            Some(2)
+        );
+
+        // Canonical mark_thread_read_local clears t2 without an explicit last_seen_id.
+        assert_eq!(
+            tracker.apply_event(&CoreEvent::ThreadReadStateChanged {
+                thread_id: "t2".into(),
+                last_seen_id: None,
+                marked_unread: false,
+            }),
+            Some(1)
+        );
     }
 }

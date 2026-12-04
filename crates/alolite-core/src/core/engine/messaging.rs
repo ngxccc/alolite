@@ -624,6 +624,12 @@ impl CoreEngine {
 
     pub async fn send_seen(&self, thread_id: &str, is_group: bool, last_msg_id: &str) {
         self.store.mark_thread_seen(thread_id, last_msg_id).await;
+        let last_seen_id = (!last_msg_id.trim().is_empty()).then(|| last_msg_id.trim().to_string());
+        self.emit(CoreEvent::ThreadReadStateChanged {
+            thread_id: thread_id.to_string(),
+            last_seen_id,
+            marked_unread: false,
+        });
         let s = self.session_snapshot();
         if let Err(err) = send_seen_v2(&s, thread_id, is_group, last_msg_id).await {
             crate::logger::log_error("messaging", &format!("send_seen_v2: {err}"));

@@ -1,6 +1,7 @@
 //! System tray icon, context menu (Show/Hide, Quit), window visibility toggling,
 //! and serialized real-time unread badge synchronization.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[cfg(not(target_os = "linux"))]
@@ -34,13 +35,20 @@ const LABEL_NOTIFICATIONS_ON: &str = "Thông báo tin nhắn: Bật";
 const LABEL_NOTIFICATIONS_OFF: &str = "Thông báo tin nhắn: Tắt";
 const LABEL_QUIT: &str = "Thoát AloLite";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TrayDesiredState {
+    unread_count: u32,
+    notifications_enabled: bool,
+}
+
 pub struct TrayController {
     app: AppHandle,
     profile: Option<String>,
     compositor: BadgeIconCompositor,
     host_monitor: Arc<TrayHostMonitor>,
     tracker: Mutex<UnreadBadgeTracker>,
-    count_tx: watch::Sender<u32>,
+    state_tx: watch::Sender<TrayDesiredState>,
+    seeded: AtomicBool,
     toggle_item: MenuItem<Wry>,
     notifications_item: CheckMenuItem<Wry>,
     tray: TrayIcon<Wry>,
@@ -113,24 +121,29 @@ impl TrayController {
 
         let tray = builder.build(app)?;
 
-        let (count_tx, mut count_rx) = watch::channel(0u32);
+        let initial_state = TrayDesiredState {
+            unread_count: 0,
+            notifications_enabled: true,
+        };
+        let (state_tx, mut state_rx) = watch::channel(initial_state);
         let ctrl = Arc::new(Self {
             app: app.clone(),
             profile,
             compositor,
             host_monitor,
             tracker: Mutex::new(UnreadBadgeTracker::new()),
-            count_tx,
+            state_tx,
+            seeded: AtomicBool::new(false),
             toggle_item,
             notifications_item,
             tray,
         });
 
-        // Single serialized consumer coalesces badge bursts, offloads blocking tray main-thread
-        // round-trips onto `spawn_blocking`, and wakes when a temporary mute expires.
+        // Single serialized consumer coalesces badge/menu bursts, offloads blocking tray
+        // main-thread round-trips onto `spawn_blocking`, and wakes when a temporary mute expires.
         let weak = Arc::downgrade(&ctrl);
         tauri::async_runtime::spawn(async move {
-            let mut applied_count: u32 = 0;
+            let mut applied = initial_state;
             loop {
                 let next_expiry = weak.upgrade().and_then(|c| {
                     let guard = c
@@ -144,7 +157,7 @@ impl TrayController {
                     Some(until) => {
                         let wait_secs = (until - clock::unix_now()).max(1) as u64;
                         tokio::select! {
-                            res = count_rx.changed() => res.is_ok(),
+                            res = state_rx.changed() => res.is_ok(),
                             () = tokio::time::sleep(std::time::Duration::from_secs(wait_secs)) => {
                                 if let Some(c) = weak.upgrade() {
                                     let refreshed = {
@@ -154,13 +167,13 @@ impl TrayController {
                                             .unwrap_or_else(std::sync::PoisonError::into_inner);
                                         guard.total_unread()
                                     };
-                                    c.publish_unread_count(refreshed);
+                                    c.publish_desired_state(Some(refreshed), None);
                                 }
                                 true
                             }
                         }
                     }
-                    None => count_rx.changed().await.is_ok(),
+                    None => state_rx.changed().await.is_ok(),
                 };
 
                 if !changed {
@@ -169,22 +182,34 @@ impl TrayController {
                 let Some(c) = weak.upgrade() else {
                     break;
                 };
-                let target = *count_rx.borrow_and_update();
-                if target == applied_count {
+                let target = *state_rx.borrow_and_update();
+                if target == applied {
                     continue;
                 }
-                applied_count = target;
+                let count_changed = target.unread_count != applied.unread_count;
+                let notif_changed = target.notifications_enabled != applied.notifications_enabled;
+                applied = target;
 
                 let c_for_tray = Arc::clone(&c);
                 #[allow(
                     clippy::let_underscore_must_use,
-                    reason = "best-effort tray icon update task"
+                    reason = "best-effort tray icon and menu update task"
                 )]
                 let _ = tokio::task::spawn_blocking(move || {
-                    c_for_tray.apply_tray_visuals(target);
+                    if count_changed {
+                        c_for_tray.apply_tray_visuals(target.unread_count);
+                    }
+                    if notif_changed {
+                        sync_notifications_item(
+                            &c_for_tray.notifications_item,
+                            target.notifications_enabled,
+                        );
+                    }
                 })
                 .await;
-                launcher_badge::update_launcher_badge_async(&c.app, target).await;
+                if count_changed {
+                    launcher_badge::update_launcher_badge_async(&c.app, target.unread_count).await;
+                }
             }
         });
 
@@ -196,17 +221,14 @@ impl TrayController {
     }
 
     pub fn apply_initial_settings(&self, settings: &AppSettings) {
-        self.sync_notifications_checked(settings.enable_notifications);
-        let mut guard = self
-            .tracker
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let count = guard.apply_settings(settings);
-        self.publish_unread_count(count);
-    }
-
-    fn sync_notifications_checked(&self, enabled: bool) {
-        sync_notifications_item(&self.notifications_item, enabled);
+        let count = {
+            let mut guard = self
+                .tracker
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.apply_settings(settings)
+        };
+        self.publish_desired_state(Some(count), Some(settings.enable_notifications));
     }
 
     pub fn show_main_window(&self) {
@@ -258,55 +280,58 @@ impl TrayController {
             .set_text(if shown { LABEL_HIDE } else { LABEL_SHOW });
     }
 
-    pub fn seed_from_snapshot(&self, threads: &[Thread], settings: &AppSettings) {
-        self.sync_notifications_checked(settings.enable_notifications);
-        let mut guard = self
-            .tracker
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let count = guard.seed_from_snapshot(threads, settings);
-        self.publish_unread_count(count);
+    pub fn seed_from_snapshot_once(&self, threads: &[Thread], settings: &AppSettings) {
+        if self.seeded.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let count = {
+            let mut guard = self
+                .tracker
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.seed_from_snapshot(threads, settings)
+        };
+        self.publish_desired_state(Some(count), Some(settings.enable_notifications));
     }
 
     pub fn handle_core_event(&self, event: &CoreEvent) {
-        if let CoreEvent::SettingsUpdated(settings) = event {
-            self.sync_notifications_checked(settings.enable_notifications);
-        }
-        let mut guard = self
-            .tracker
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(count) = guard.apply_event(event) {
-            self.publish_unread_count(count);
+        let notifications_enabled = match event {
+            CoreEvent::SettingsUpdated(settings) => Some(settings.enable_notifications),
+            _ => None,
+        };
+        let unread_count = {
+            let mut guard = self
+                .tracker
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.apply_event(event)
+        };
+        if unread_count.is_some() || notifications_enabled.is_some() {
+            self.publish_desired_state(unread_count, notifications_enabled);
         }
     }
 
-    pub fn mark_thread_read(&self, thread_id: &str, seen_id: Option<&str>) {
-        let mut guard = self
-            .tracker
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let count = guard.mark_thread_read(thread_id, seen_id);
-        self.publish_unread_count(count);
-    }
-
-    pub fn mark_thread_unread(&self, thread_id: &str, unread: bool) {
-        let mut guard = self
-            .tracker
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let count = guard.mark_thread_unread(thread_id, unread);
-        self.publish_unread_count(count);
-    }
-
-    fn publish_unread_count(&self, count: u32) {
-        if let Err(err) = self.count_tx.send(count) {
-            logger::log_tag(
-                "tray",
-                logger::LogLevel::Warn,
-                &format!("tray unread watch channel closed: {err}"),
-            );
-        }
+    fn publish_desired_state(
+        &self,
+        unread_count: Option<u32>,
+        notifications_enabled: Option<bool>,
+    ) {
+        self.state_tx.send_if_modified(|state| {
+            let mut changed = false;
+            if let Some(count) = unread_count {
+                if state.unread_count != count {
+                    state.unread_count = count;
+                    changed = true;
+                }
+            }
+            if let Some(enabled) = notifications_enabled {
+                if state.notifications_enabled != enabled {
+                    state.notifications_enabled = enabled;
+                    changed = true;
+                }
+            }
+            changed
+        });
     }
 
     fn apply_tray_visuals(&self, count: u32) {

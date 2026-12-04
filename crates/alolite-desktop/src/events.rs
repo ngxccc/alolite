@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use alolite_core::{CoreEvent, CoreEventDto, CoreEventSink};
+use alolite_core::{CoreEvent, CoreEventSink};
 use tauri::{AppHandle, Emitter};
 
 use crate::notifications::NotificationController;
@@ -18,14 +18,12 @@ impl CoreEventSink for TauriEventSink {
             tray.handle_core_event(&event);
         }
         self.notifications.handle_core_event(&event);
-        if !event.should_forward_to_frontend() {
-            return;
+        if let Some(dto) = event.into_dto() {
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort Tauri event emit; webview may be closing"
+            )]
+            let _ = self.app.emit("core-event", dto);
         }
-        let dto = CoreEventDto::from(event);
-        #[allow(
-            clippy::let_underscore_must_use,
-            reason = "best-effort Tauri event emit; webview may be closing"
-        )]
-        let _ = self.app.emit("core-event", dto);
     }
 }

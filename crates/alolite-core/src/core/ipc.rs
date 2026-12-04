@@ -428,6 +428,9 @@ impl From<CoreEvent> for CoreEventDto {
             CoreEvent::ThreadsUpdated(threads) | CoreEvent::WsMessagesReceived(threads) => {
                 Self::ThreadsUpdated { threads }
             }
+            CoreEvent::ThreadReadStateChanged { .. } => Self::ThreadsUpdated {
+                threads: Vec::new(),
+            },
             CoreEvent::MessageSent {
                 client_message_id,
                 thread_id,

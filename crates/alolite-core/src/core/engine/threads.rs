@@ -266,10 +266,23 @@ impl CoreEngine {
 
     pub async fn mark_thread_unread(&self, thread_id: &str, is_group: bool, unread: bool) {
         self.store.mark_thread_unread(thread_id, unread).await;
+        self.emit(CoreEvent::ThreadReadStateChanged {
+            thread_id: thread_id.to_string(),
+            last_seen_id: None,
+            marked_unread: unread,
+        });
         let s = self.session_snapshot();
         if let Err(err) = set_unread_mark(&s, thread_id, is_group, unread).await {
             crate::logger::log_error("threads", &format!("set_unread_mark: {err}"));
         }
+    }
+
+    pub fn mark_thread_read_local(&self, thread_id: &str) {
+        self.emit(CoreEvent::ThreadReadStateChanged {
+            thread_id: thread_id.to_string(),
+            last_seen_id: None,
+            marked_unread: false,
+        });
     }
 
     pub async fn mute_thread(
@@ -1776,6 +1789,16 @@ mod tests {
         initial.muted_threads.insert("g12345".into(), -1);
         initial.muted_threads.insert("peer_stale".into(), -1);
         engine.save_settings(initial);
+        assert_eq!(
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|e| matches!(e, CoreEvent::SettingsUpdated(_)))
+                .count(),
+            1
+        );
+        events.lock().unwrap().clear();
 
         let remote = [("g12345".to_string(), -1)]
             .into_iter()

@@ -4,8 +4,7 @@ use std::sync::Arc;
 use alolite_core::core::ipc::{CoreCommand, CoreErrorDto};
 use alolite_core::services::account_manager::AccountProfile;
 use alolite_core::{
-    AppSettings, CoreBootstrapSnapshot, CoreEngine, CoreEvent, DevDiagnosticsSnapshot,
-    ImportSummaryDto,
+    AppSettings, CoreBootstrapSnapshot, CoreEngine, DevDiagnosticsSnapshot, ImportSummaryDto,
 };
 use tauri::State;
 
@@ -23,35 +22,12 @@ pub async fn dispatch_command(
     state: State<'_, AppCoreState>,
     cmd: CoreCommand,
 ) -> Result<(), CoreErrorDto> {
-    let post_tray_update = match &cmd {
-        CoreCommand::SendSeen {
-            thread_id,
-            last_msg_id,
-            ..
-        } => Some((thread_id.clone(), Some(last_msg_id.clone()), None)),
-        CoreCommand::MarkThreadUnread {
-            thread_id, unread, ..
-        } => Some((thread_id.clone(), None, Some(*unread))),
-        _ => None,
-    };
-
-    state.engine.dispatch_command(cmd).await?;
-
-    if let (Some(tray), Some((thread_id, seen_id, mark_unread))) = (&state.tray, post_tray_update) {
-        if let Some(unread) = mark_unread {
-            tray.mark_thread_unread(&thread_id, unread);
-        } else {
-            tray.mark_thread_read(&thread_id, seen_id.as_deref());
-        }
-    }
-    Ok(())
+    state.engine.dispatch_command(cmd).await
 }
 
 #[tauri::command]
 pub fn mark_thread_read_local(state: State<'_, AppCoreState>, thread_id: String) {
-    if let Some(tray) = &state.tray {
-        tray.mark_thread_read(&thread_id, None);
-    }
+    state.engine.mark_thread_read_local(&thread_id);
 }
 
 #[tauri::command]
@@ -60,11 +36,11 @@ pub async fn bootstrap_state(
 ) -> Result<CoreBootstrapSnapshot, String> {
     let snapshot = state.engine.bootstrap_snapshot().await;
     if let Some(tray) = &state.tray {
-        tray.seed_from_snapshot(&snapshot.threads, &snapshot.settings);
+        tray.seed_from_snapshot_once(&snapshot.threads, &snapshot.settings);
     }
     state
         .notifications
-        .seed_from_snapshot(&snapshot.threads, &snapshot.settings);
+        .seed_from_snapshot_once(&snapshot.threads, &snapshot.settings);
     Ok(snapshot)
 }
 
@@ -80,14 +56,7 @@ pub async fn save_settings(
     state: State<'_, AppCoreState>,
     settings: AppSettings,
 ) -> Result<AppSettings, String> {
-    let saved = state.engine.save_settings(settings);
-    if let Some(tray) = &state.tray {
-        tray.handle_core_event(&CoreEvent::SettingsUpdated(saved.clone()));
-    }
-    state
-        .notifications
-        .handle_core_event(&CoreEvent::SettingsUpdated(saved.clone()));
-    Ok(saved)
+    Ok(state.engine.save_settings(settings))
 }
 
 #[tauri::command]

@@ -150,7 +150,19 @@ async fn main() -> anyhow::Result<()> {
                 ctrl.apply_initial_settings(&initial_settings);
             }
             notifications.apply_initial_settings(&initial_settings);
-            engine.start_background_loops(api_port);
+            {
+                let engine_for_seed = Arc::clone(&engine);
+                let tray_for_seed = tray.clone();
+                let notifications_for_seed = Arc::clone(&notifications);
+                tauri::async_runtime::spawn(async move {
+                    let (threads, settings) = engine_for_seed.initial_host_seed().await;
+                    if let Some(ctrl) = &tray_for_seed {
+                        ctrl.seed_from_snapshot_once(&threads, &settings);
+                    }
+                    notifications_for_seed.seed_from_snapshot_once(&threads, &settings);
+                    engine_for_seed.start_background_loops(api_port);
+                });
+            }
             app.manage(AppCoreState {
                 engine,
                 tray: tray.clone(),

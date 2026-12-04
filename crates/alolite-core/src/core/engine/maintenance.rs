@@ -283,11 +283,67 @@ impl CoreEngine {
         }
     }
 
+    /// Loads persisted local threads and settings for host controllers (tray/notifications)
+    /// without performing network I/O so startup pre-seeding can run before background loops.
+    pub async fn initial_host_seed(
+        &self,
+    ) -> (Vec<crate::protocol::messaging::Thread>, AppSettings) {
+        if self.settings.persists_to_disk() {
+            self.load_startup_session().await;
+        }
+        let settings = self.settings();
+        let (logged_in, send2me_id) = {
+            let s = self.lock_session();
+            let logged_in = s.has_live_credentials() && !s.is_expired_marked();
+            let send2me_id = s
+                .login
+                .as_ref()
+                .map(|l| l.send2me_id.clone())
+                .unwrap_or_default();
+            (logged_in, send2me_id)
+        };
+        let mut threads = if logged_in {
+            self.list_threads(MessageStore::PRELOAD_MSGS).await
+        } else {
+            Vec::new()
+        };
+        if !send2me_id.is_empty() {
+            for t in &mut threads {
+                if !t.is_group && t.name.contains("Cloud của tôi") {
+                    t.id.clone_from(&send2me_id);
+                }
+            }
+        }
+        let now_ts = unix_now();
+        for t in &mut threads {
+            let aliases = super::threads::thread_id_aliases(&t.id, t.is_group);
+            if aliases
+                .iter()
+                .any(|id| settings.hidden_threads.contains(id))
+            {
+                t.presentation.hidden = true;
+            }
+            if let Some(&until) = aliases.iter().find_map(|id| settings.muted_threads.get(id)) {
+                if until == -1 || until > now_ts {
+                    t.presentation.muted = true;
+                    t.unread.muted = true;
+                    t.unread.muted_until = (until > 0).then_some(until);
+                }
+            } else if t.unread.is_muted() {
+                t.presentation.muted = true;
+            }
+        }
+        crate::protocol::messaging::threads::deduplicate_threads(&mut threads, None);
+        (threads, settings)
+    }
+
     pub fn save_settings(&self, settings: AppSettings) -> AppSettings {
         let privacy = std::sync::Arc::clone(&self.lock_session().privacy);
         settings.apply_privacy_blockers(&privacy);
         self.apply_call_audio_settings(&settings);
-        self.update_settings_with(|current| *current = settings)
+        let saved = self.update_settings_with(|current| *current = settings);
+        self.emit(CoreEvent::SettingsUpdated(saved.clone()));
+        saved
     }
 
     pub fn set_notifications_enabled(&self, enabled: bool) -> AppSettings {

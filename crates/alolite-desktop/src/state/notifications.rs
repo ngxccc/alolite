@@ -194,6 +194,24 @@ impl DesktopNotificationTracker {
                 self.active_incoming_call_peer = None;
                 Vec::new()
             }
+            CoreEvent::ThreadReadStateChanged {
+                thread_id,
+                last_seen_id,
+                marked_unread: false,
+            } => {
+                if let Some(id) = last_seen_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let _ = self.mark_seen(format!("msg:{thread_id}:{id}"));
+                }
+                Vec::new()
+            }
+            CoreEvent::ThreadReadStateChanged {
+                marked_unread: true,
+                ..
+            } => Vec::new(),
             _ => Vec::new(),
         }
     }
@@ -1717,5 +1735,82 @@ mod tests {
         assert!(!dir.path().join("ava_1.png").exists());
         assert!(dir.path().join("ava_2.png").exists());
         assert!(dir.path().join("ava_3.png").exists());
+    }
+
+    #[test]
+    fn thread_read_state_changed_marks_last_seen_message_deduped() {
+        let mut tracker = DesktopNotificationTracker::new();
+        let unfocused = WindowFocusState::default();
+
+        // Reading message 101 via canonical ThreadReadStateChanged prevents stale replay notifications.
+        assert!(tracker
+            .handle_event_at(
+                &CoreEvent::ThreadReadStateChanged {
+                    thread_id: "t1".into(),
+                    last_seen_id: Some("101".into()),
+                    marked_unread: false,
+                },
+                unfocused,
+                1_000
+            )
+            .is_empty());
+
+        let replay = sample_thread(
+            "t1",
+            "An",
+            false,
+            vec![sample_msg("101", "An", "Already seen", false)],
+        );
+        assert!(tracker
+            .handle_event_at(
+                &CoreEvent::WsMessagesReceived(vec![replay]),
+                unfocused,
+                1_001
+            )
+            .is_empty());
+
+        // Newer message 102 still notifies normally.
+        let newer = sample_thread(
+            "t1",
+            "An",
+            false,
+            vec![sample_msg("102", "An", "New message", false)],
+        );
+        let notes = tracker.handle_event_at(
+            &CoreEvent::WsMessagesReceived(vec![newer]),
+            unfocused,
+            1_002,
+        );
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].body, "New message");
+
+        // Marking unread does not suppress subsequent notifications.
+        assert!(tracker
+            .handle_event_at(
+                &CoreEvent::ThreadReadStateChanged {
+                    thread_id: "t1".into(),
+                    last_seen_id: Some("103".into()),
+                    marked_unread: true,
+                },
+                unfocused,
+                1_003
+            )
+            .is_empty());
+        let after_mark_unread = sample_thread(
+            "t1",
+            "An",
+            false,
+            vec![sample_msg("103", "An", "Still notifies", false)],
+        );
+        assert_eq!(
+            tracker
+                .handle_event_at(
+                    &CoreEvent::WsMessagesReceived(vec![after_mark_unread]),
+                    unfocused,
+                    1_004
+                )
+                .len(),
+            1
+        );
     }
 }

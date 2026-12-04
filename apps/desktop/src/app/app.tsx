@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { BootstrapEventBuffer, MAX_BOOTSTRAP_BUFFER_SIZE } from "./bootstrap-buffer";
 import { toast as sonnerToast } from "sonner";
 import { formatIpcError, getIpcClient, setIpcErrorHandler } from "@/shared/api/ipc";
 import { checkForUpdates, downloadFile } from "@/shared/commands";
@@ -73,12 +74,18 @@ export function App() {
     let unlistenDeepLink: (() => void) | undefined;
     let active = true;
     const isActive = () => active;
+    const eventBuffer = new BootstrapEventBuffer(MAX_BOOTSTRAP_BUFFER_SIZE, (dropped) => {
+      console.warn(
+        `[bootstrap] event buffer full (${MAX_BOOTSTRAP_BUFFER_SIZE}), dropping oldest event:`,
+        dropped.type,
+      );
+    });
 
     void (async () => {
       try {
         const [unlistenEv, unlistenDl, snapshot] = await Promise.all([
           client.onCoreEvent((event) => {
-            if (isActive()) dispatchCoreEvent(event);
+            if (isActive()) eventBuffer.push(event, dispatchCoreEvent);
           }),
           client.onDeepLink((action) => {
             if (isActive()) handleDeepLinkAction(action);
@@ -92,7 +99,7 @@ export function App() {
         }
         unlisten = unlistenEv;
         unlistenDeepLink = unlistenDl;
-        bootstrapStores(snapshot);
+        eventBuffer.hydrateAndDrain(() => bootstrapStores(snapshot), dispatchCoreEvent);
         try {
           const pending = await client.takePendingDeepLink();
           if (isActive() && pending) {

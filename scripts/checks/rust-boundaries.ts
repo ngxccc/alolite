@@ -511,3 +511,79 @@ export function checkNoDesktopInCore(repoRoot: string): ArchitectureViolation[] 
   }
   return violations;
 }
+
+const EVENT_SINK_DIRECT_WINDOW_RE =
+  /\.(?:is_focused|is_visible|is_minimized)\s*\(\)|\.(?:set_text|set_checked)\s*\(/;
+
+export function evaluateEventSinkNoDirectWindowQueries(
+  relPath: string,
+  source: string,
+): ArchitectureViolation[] {
+  const violations: ArchitectureViolation[] = [];
+  const lines = stripCfgTestItems(source).split("\n");
+  let braceDepth = 0;
+  let coreEventSinkImplDepth: number | null = null;
+  let pendingCoreEventSinkImpl = false;
+  let sinkFnDepth: number | null = null;
+  let pendingSinkFn = false;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = (lines[i] ?? "").trim();
+    if (trimmed.startsWith("//")) {
+      continue;
+    }
+
+    if (/\bimpl\b[^{]*\bCoreEventSink\b/.test(trimmed)) {
+      pendingCoreEventSinkImpl = true;
+    }
+    if (
+      /\bfn\s+handle_core_event\b/.test(trimmed) ||
+      (coreEventSinkImplDepth !== null && /\bfn\s+emit\b/.test(trimmed))
+    ) {
+      pendingSinkFn = true;
+    }
+
+    const openCount = (trimmed.match(/\{/g) ?? []).length;
+    const closeCount = (trimmed.match(/\}/g) ?? []).length;
+
+    if (pendingCoreEventSinkImpl && openCount > 0 && coreEventSinkImplDepth === null) {
+      coreEventSinkImplDepth = braceDepth + 1;
+      pendingCoreEventSinkImpl = false;
+    }
+    if (pendingSinkFn && openCount > 0 && sinkFnDepth === null) {
+      sinkFnDepth = braceDepth + 1;
+      pendingSinkFn = false;
+    }
+
+    if (sinkFnDepth !== null && EVENT_SINK_DIRECT_WINDOW_RE.test(trimmed)) {
+      violations.push({
+        rule: "event-sink-no-direct-window-queries",
+        location: `${relPath}:${i + 1}`,
+        message:
+          "direct window/menu call (`.is_focused()`, `.is_visible()`, `.is_minimized()`, `.set_text(`, `.set_checked(`) inside `handle_core_event` / `CoreEventSink::emit` blocks `CoreEngine` threads; offload onto a background worker",
+      });
+    }
+
+    braceDepth += openCount - closeCount;
+    if (sinkFnDepth !== null && braceDepth < sinkFnDepth) {
+      sinkFnDepth = null;
+    }
+    if (coreEventSinkImplDepth !== null && braceDepth < coreEventSinkImplDepth) {
+      coreEventSinkImplDepth = null;
+    }
+  }
+  return violations;
+}
+
+export function checkEventSinkNoDirectWindowQueries(repoRoot: string): ArchitectureViolation[] {
+  const desktopDir = path.join(repoRoot, "crates/alolite-desktop/src");
+  const violations: ArchitectureViolation[] = [];
+  for (const filePath of walkFiles(desktopDir, (p) => p.endsWith(".rs"))) {
+    if (path.basename(filePath) === "tests.rs") {
+      continue;
+    }
+    const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
+    violations.push(...evaluateEventSinkNoDirectWindowQueries(rel, readFileSync(filePath, "utf8")));
+  }
+  return violations;
+}
