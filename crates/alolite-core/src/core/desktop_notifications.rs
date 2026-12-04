@@ -558,6 +558,62 @@ fn truncate_chars(input: &str, max_chars: usize) -> String {
     }
 }
 
+/// Synthesizes a short, soft two-note PCM16 mono 44.1 kHz WAV chime for desktop
+/// notification playback on Linux compositors whose notification daemon ignores
+/// the `org.freedesktop.Notifications` `sound-name` D-Bus hint.
+#[must_use]
+pub fn synthesize_notification_chime_wav() -> Vec<u8> {
+    const SAMPLE_RATE: u32 = 44_100;
+    const DURATION_SECS: f32 = 0.28;
+    const NUM_SAMPLES: usize = (SAMPLE_RATE as f32 * DURATION_SECS) as usize;
+    const DATA_BYTES: u32 = (NUM_SAMPLES * 2) as u32;
+    const RIFF_SIZE: u32 = 36 + DATA_BYTES;
+
+    let mut wav = Vec::with_capacity(44 + DATA_BYTES as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&RIFF_SIZE.to_le_bytes());
+    wav.extend_from_slice(b"WAVE");
+    wav.extend_from_slice(b"fmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
+    wav.extend_from_slice(&(SAMPLE_RATE * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&DATA_BYTES.to_le_bytes());
+
+    let notes: [(f32, f32, f32); 2] = [(1046.50, 0.00, 0.14), (1318.51, 0.09, 0.19)];
+    let two_pi = std::f32::consts::TAU;
+    for i in 0..NUM_SAMPLES {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let mut sample = 0.0f32;
+        for &(freq, start, dur) in &notes {
+            if t >= start && t < start + dur {
+                let local = t - start;
+                let attack = (local / 0.008).min(1.0);
+                let decay = (-local * 14.0).exp();
+                sample += (two_pi * freq * local).sin() * attack * decay * 0.22;
+            }
+        }
+        let clamped = sample.clamp(-0.95, 0.95);
+        let pcm = (clamped * f32::from(i16::MAX)) as i16;
+        wav.extend_from_slice(&pcm.to_le_bytes());
+    }
+    wav
+}
+
+/// Ensures the synthesized notification chime WAV exists in `dir` and returns its path.
+pub fn ensure_notification_chime_wav_file(
+    dir: &std::path::Path,
+) -> std::io::Result<std::path::PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join("alolite-notification-chime.wav");
+    std::fs::write(&path, synthesize_notification_chime_wav())?;
+    Ok(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1138,5 +1194,25 @@ mod tests {
         };
         let _ = tracker.handle_event_at(&idle, unfocused, 1_002);
         assert_eq!(tracker.handle_event_at(&ringing, unfocused, 1_003).len(), 1);
+    }
+
+    #[test]
+    fn synthesize_notification_chime_wav_produces_valid_pcm16_wave() {
+        let wav = synthesize_notification_chime_wav();
+        assert!(wav.len() > 44);
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(&wav[12..16], b"fmt ");
+        assert_eq!(&wav[36..40], b"data");
+        let data_len = u32::from_le_bytes([wav[40], wav[41], wav[42], wav[43]]) as usize;
+        assert_eq!(wav.len(), 44 + data_len);
+        let peak = wav[44..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| i16::from_le_bytes(*c).unsigned_abs())
+            .max()
+            .unwrap_or(0);
+        assert!(peak > 1_000, "chime should have audible non-zero amplitude");
     }
 }

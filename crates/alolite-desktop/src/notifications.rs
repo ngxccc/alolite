@@ -16,6 +16,8 @@ use tauri_plugin_notification::NotificationExt;
 use crate::deep_link::{self, DeepLinkAction, PendingDeepLinkState};
 
 const MAX_TRACKED_TARGETS: usize = 256;
+#[cfg(target_os = "linux")]
+const SOUND_COOLDOWN_MS: u64 = 1_500;
 
 #[derive(Default)]
 struct ActiveTargets {
@@ -242,7 +244,7 @@ impl NotificationController {
         let app = self.app.clone();
         let targets = Arc::clone(&self.targets);
         tauri::async_runtime::spawn_blocking(move || {
-            let mut builder = app
+            let builder = app
                 .notification()
                 .builder()
                 .id(id)
@@ -251,16 +253,12 @@ impl NotificationController {
                 .extra("thread_id", &note.target.thread_id)
                 .extra("is_group", note.target.is_group);
 
-            if note.play_sound {
-                #[cfg(target_os = "linux")]
-                {
-                    builder = builder.sound("message-new-instant");
-                }
-                #[cfg(windows)]
-                {
-                    builder = builder.sound("Default");
-                }
-            }
+            #[cfg(windows)]
+            let builder = if note.play_sound {
+                builder.sound("Default")
+            } else {
+                builder
+            };
 
             if let Err(err) = builder.show() {
                 targets
@@ -272,8 +270,90 @@ impl NotificationController {
                     logger::LogLevel::Warn,
                     &format!("failed to show OS notification: {err}"),
                 );
+                return;
+            }
+
+            #[cfg(target_os = "linux")]
+            if note.play_sound {
+                let app_for_sound = app.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    play_linux_notification_sound(&app_for_sound);
+                });
             }
         });
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn play_linux_notification_sound(app: &AppHandle) {
+    use std::path::PathBuf;
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::AtomicU64;
+    use std::sync::OnceLock;
+
+    static LAST_PLAYED_MS: AtomicU64 = AtomicU64::new(0);
+    static CHIME_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+    let now_ms = u64::try_from(alolite_core::clock::now_ms()).unwrap_or(0);
+    let prev = LAST_PLAYED_MS.load(Ordering::Relaxed);
+    if now_ms.saturating_sub(prev) < SOUND_COOLDOWN_MS {
+        return;
+    }
+    if LAST_PLAYED_MS
+        .compare_exchange(prev, now_ms, Ordering::Relaxed, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
+
+    let wav_path = CHIME_PATH.get_or_init(|| {
+        let dir = app
+            .path()
+            .app_cache_dir()
+            .unwrap_or_else(|_| std::env::temp_dir());
+        match alolite_core::core::desktop_notifications::ensure_notification_chime_wav_file(&dir) {
+            Ok(path) => Some(path),
+            Err(err) => {
+                logger::log_tag(
+                    "notifications",
+                    logger::LogLevel::Debug,
+                    &format!("prepare notification chime wav failed: {err}"),
+                );
+                None
+            }
+        }
+    });
+
+    if let Some(path) = wav_path.as_deref() {
+        let players: [(&str, &[&str]); 3] = [("pw-play", &[]), ("paplay", &[]), ("aplay", &["-q"])];
+        for (bin, args) in players {
+            if let Ok(status) = Command::new(bin)
+                .args(args)
+                .arg(path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+            {
+                if status.success() {
+                    return;
+                }
+            }
+        }
+    }
+
+    if let Err(err) = Command::new("canberra-gtk-play")
+        .args(["-i", "message-new-instant"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+    {
+        logger::log_tag(
+            "notifications",
+            logger::LogLevel::Debug,
+            &format!("linux notification sound fallback failed: {err}"),
+        );
     }
 }
 

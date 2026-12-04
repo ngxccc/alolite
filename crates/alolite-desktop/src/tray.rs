@@ -30,7 +30,8 @@ const APP_ICON_PNG: &[u8] = include_bytes!("../../../assets/app_icon.png");
 
 const LABEL_SHOW: &str = "Mở AloLite";
 const LABEL_HIDE: &str = "Ẩn AloLite";
-const LABEL_NOTIFICATIONS: &str = "Thông báo tin nhắn";
+const LABEL_NOTIFICATIONS_ON: &str = "Thông báo tin nhắn: Bật";
+const LABEL_NOTIFICATIONS_OFF: &str = "Thông báo tin nhắn: Tắt";
 const LABEL_QUIT: &str = "Thoát AloLite";
 
 pub struct TrayController {
@@ -66,7 +67,7 @@ impl TrayController {
         let notifications_item = CheckMenuItem::with_id(
             app,
             MENU_NOTIFICATIONS_ID,
-            LABEL_NOTIFICATIONS,
+            LABEL_NOTIFICATIONS_ON,
             true,
             true,
             None::<&str>,
@@ -80,6 +81,7 @@ impl TrayController {
 
         let toggle_for_menu = toggle_item.clone();
         let toggle_for_click = toggle_item.clone();
+        let notifications_for_menu = notifications_item.clone();
 
         let builder = TrayIconBuilder::with_id(TRAY_ID)
             .icon(base_image)
@@ -87,7 +89,9 @@ impl TrayController {
             .show_menu_on_left_click(false)
             .on_menu_event(move |app_handle, event| match event.id().as_ref() {
                 MENU_TOGGLE_ID => toggle_window_visibility(app_handle, &toggle_for_menu),
-                MENU_NOTIFICATIONS_ID => toggle_notifications(app_handle),
+                MENU_NOTIFICATIONS_ID => {
+                    toggle_notifications(app_handle, &notifications_for_menu);
+                }
                 MENU_QUIT_ID => quit_application(app_handle),
                 _ => {}
             })
@@ -202,11 +206,7 @@ impl TrayController {
     }
 
     fn sync_notifications_checked(&self, enabled: bool) {
-        #[allow(
-            clippy::let_underscore_must_use,
-            reason = "best-effort tray notifications check state sync"
-        )]
-        let _ = self.notifications_item.set_checked(enabled);
+        sync_notifications_item(&self.notifications_item, enabled);
     }
 
     pub fn show_main_window(&self) {
@@ -383,9 +383,29 @@ fn quit_application(app: &AppHandle) {
     });
 }
 
-fn toggle_notifications(app: &AppHandle) {
+fn notifications_label(enabled: bool) -> &'static str {
+    if enabled {
+        LABEL_NOTIFICATIONS_ON
+    } else {
+        LABEL_NOTIFICATIONS_OFF
+    }
+}
+
+fn sync_notifications_item(item: &CheckMenuItem<Wry>, enabled: bool) {
+    #[allow(
+        clippy::let_underscore_must_use,
+        reason = "best-effort tray notifications check and label sync"
+    )]
+    {
+        let _ = item.set_checked(enabled);
+        let _ = item.set_text(notifications_label(enabled));
+    }
+}
+
+fn toggle_notifications(app: &AppHandle, item: &CheckMenuItem<Wry>) {
     if let Some(state) = app.try_state::<AppCoreState>() {
         let next = !state.engine.settings().enable_notifications;
-        let _saved = state.engine.set_notifications_enabled(next);
+        let saved = state.engine.set_notifications_enabled(next);
+        sync_notifications_item(item, saved.enable_notifications);
     }
 }
