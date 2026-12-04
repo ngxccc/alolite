@@ -50,6 +50,9 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from "@/shared/ui/context-menu";
 import {
@@ -542,14 +545,21 @@ export function ThreadsSidebar() {
                         <BellOff className="h-4 w-4" aria-hidden="true" /> Bật lại thông báo
                       </ContextMenuItem>
                     ) : (
-                      MUTE_DURATION_PRESETS.map((opt) => (
-                        <ContextMenuItem
-                          key={opt.id}
-                          onClick={() => toggleMute(t, resolveMuteDurationSec(opt.id), true)}
-                        >
-                          Tắt TB: {opt.label}
-                        </ContextMenuItem>
-                      ))
+                      <ContextMenuSub>
+                        <ContextMenuSubTrigger>
+                          <BellOff className="h-4 w-4" aria-hidden="true" /> Tắt thông báo
+                        </ContextMenuSubTrigger>
+                        <ContextMenuSubContent>
+                          {MUTE_DURATION_PRESETS.map((opt) => (
+                            <ContextMenuItem
+                              key={opt.id}
+                              onClick={() => toggleMute(t, resolveMuteDurationSec(opt.id), true)}
+                            >
+                              {opt.label}
+                            </ContextMenuItem>
+                          ))}
+                        </ContextMenuSubContent>
+                      </ContextMenuSub>
                     )}
                     <ContextMenuItem onClick={() => toggleHide(t)}>
                       {hiddenSet.has(t.id) || t.presentation.hidden ? (
