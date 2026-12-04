@@ -198,12 +198,17 @@ export const useChatStore = create<ChatStoreState>()(
     mergeThreadsUpdate: (updates) =>
       set((state) => {
         if (updates.length === 0) return;
+        const currentSettings = useSettingsStore.getState().settings;
+        const pinnedSet = currentSettings ? new Set(currentSettings.pinned_threads) : null;
         const byId = new Map(state.threads.map((t) => [t.id, t]));
         for (const incoming of updates) {
           if (!incoming.id || incoming.id === "0") continue;
           const existing = byId.get(incoming.id);
           if (existing) {
             const merged = mergeThreadInto(existing, incoming);
+            if (pinnedSet) {
+              merged.presentation.pinned = pinnedSet.has(merged.id);
+            }
             if (incoming.id === state.selectedThreadId) {
               merged.unread.unread_ids = [];
               merged.unread.mention_ids = [];
@@ -211,16 +216,24 @@ export const useChatStore = create<ChatStoreState>()(
             }
             byId.set(incoming.id, merged);
           } else {
-            if (incoming.id === state.selectedThreadId) {
-              incoming.unread.unread_ids = [];
-              incoming.unread.mention_ids = [];
-              incoming.unread.marked_unread = false;
+            const nextThread = pinnedSet
+              ? {
+                  ...incoming,
+                  presentation: {
+                    ...incoming.presentation,
+                    pinned: pinnedSet.has(incoming.id),
+                  },
+                }
+              : incoming;
+            if (nextThread.id === state.selectedThreadId) {
+              nextThread.unread.unread_ids = [];
+              nextThread.unread.mention_ids = [];
+              nextThread.unread.marked_unread = false;
             }
-            byId.set(incoming.id, incoming);
+            byId.set(nextThread.id, nextThread);
           }
         }
         const rawList = Array.from(byId.values());
-        const currentSettings = useSettingsStore.getState().settings;
         const sorted = currentSettings ? sortThreads(rawList, currentSettings) : rawList;
         state.threads = sorted;
         state.selectedThreadId =

@@ -57,24 +57,29 @@ pub struct PinnedThreadRef {
 pub struct PinnedControlEvent {
     pub items: Vec<PinnedThreadRef>,
     pub pin: bool,
+    pub ts: i64,
 }
 
 pub fn parse_pinned_thread_ref(raw: &str) -> Option<PinnedThreadRef> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed == "0" || trimmed == "m1" {
+    if trimmed.is_empty() || trimmed == "0" || trimmed.eq_ignore_ascii_case("m1") {
         return None;
     }
-    let (clean, is_group) =
-        if trimmed.starts_with("group_") || trimmed.starts_with('g') || trimmed.starts_with('G') {
-            (strip_group_prefix(trimmed).trim(), true)
-        } else if let Some(rest) = trimmed
-            .strip_prefix('u')
-            .or_else(|| trimmed.strip_prefix('U'))
-        {
-            (rest.trim(), false)
-        } else {
-            (trimmed, false)
-        };
+    let (clean, is_group) = if let Some(rest) = trimmed
+        .split_at_checked(6)
+        .and_then(|(prefix, rest)| prefix.eq_ignore_ascii_case("group_").then_some(rest))
+    {
+        (rest.trim(), true)
+    } else if trimmed.starts_with('g') || trimmed.starts_with('G') {
+        (strip_group_prefix(trimmed).trim(), true)
+    } else if let Some(rest) = trimmed
+        .strip_prefix('u')
+        .or_else(|| trimmed.strip_prefix('U'))
+    {
+        (rest.trim(), false)
+    } else {
+        (trimmed, false)
+    };
     if clean.is_empty() || clean == "0" {
         return None;
     }
@@ -95,9 +100,7 @@ pub fn parse_pinned_conversations_response(resp: &Value) -> Result<Vec<PinnedThr
     let wire = PinnedConversationsWireData::from_value(data);
     let mut out = Vec::new();
     for item in wire.entries(data) {
-        let raw = item
-            .as_str()
-            .map(str::to_string)
+        let raw = field_str(Some(&item))
             .or_else(|| PinnedConversationWireData::from_value(&item).thread_id());
         if let Some(parsed) = raw.as_deref().and_then(parse_pinned_thread_ref) {
             if !out.contains(&parsed) {
@@ -122,8 +125,7 @@ pub async fn get_pinned(s: &Session) -> Result<Vec<String>> {
         .entries(data)
         .into_iter()
         .filter_map(|item| {
-            item.as_str()
-                .map(str::to_string)
+            field_str(Some(&item))
                 .or_else(|| PinnedConversationWireData::from_value(&item).thread_id())
         })
         .collect())
@@ -152,7 +154,12 @@ pub fn extract_pinned_controls(data_node: &Value) -> Vec<PinnedControlEvent> {
             continue;
         }
         let d = parse_control_data(c.get("data"));
-        let pin = val_i64(d.get("action")).unwrap_or(0) == 1;
+        let pin = match val_i64(d.get("action")) {
+            Some(1) => true,
+            Some(2) => false,
+            _ => continue,
+        };
+        let ts = val_i64(d.get("ts")).unwrap_or(0);
         let items: Vec<PinnedThreadRef> = d
             .get("pinIds")
             .and_then(Value::as_array)
@@ -172,7 +179,7 @@ pub fn extract_pinned_controls(data_node: &Value) -> Vec<PinnedControlEvent> {
             })
             .unwrap_or_default();
         if !items.is_empty() {
-            out.push(PinnedControlEvent { items, pin });
+            out.push(PinnedControlEvent { items, pin, ts });
         }
     }
     out
@@ -828,7 +835,7 @@ mod tests {
             "error_code": 0,
             "data": {
                 "version": 4,
-                "conversations": ["m1", "u10001", "g20002", "group_30003", "u10001", "40004"]
+                "conversations": ["m1", "M1", "u10001", "g20002", "GROUP_30003", "u10001", 40004]
             }
         });
         let refs = parse_pinned_conversations_response(&payload).unwrap();
@@ -884,6 +891,26 @@ mod tests {
                             "ts": 1_731_215_401_000_i64
                         }
                     }
+                },
+                {
+                    "content": {
+                        "act_type": "pinned_convers",
+                        "act": "update",
+                        "data": {
+                            "pinIds": ["u9999"],
+                            "action": 3,
+                            "ts": 1_731_215_402_000_i64
+                        }
+                    }
+                },
+                {
+                    "content": {
+                        "act_type": "pinned_convers",
+                        "act": "update",
+                        "data": {
+                            "pinIds": ["u8888"]
+                        }
+                    }
                 }
             ]
         });
@@ -903,6 +930,7 @@ mod tests {
                         },
                     ],
                     pin: true,
+                    ts: 1_731_215_400_000,
                 },
                 PinnedControlEvent {
                     items: vec![PinnedThreadRef {
@@ -910,6 +938,7 @@ mod tests {
                         is_group: false,
                     }],
                     pin: false,
+                    ts: 1_731_215_401_000,
                 },
             ]
         );

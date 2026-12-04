@@ -547,11 +547,15 @@ impl CoreEngine {
                 self.apply_hidden_chat_controls(outcome.hidden_chat_events)
                     .await;
             }
-            if let Some(pinned) = outcome.pinned {
-                self.apply_pinned_snapshot(pinned).await;
+            if !self.store.matches_account_epoch(&uin, bootstrap_epoch) {
+                return;
             }
-            if !outcome.pinned_events.is_empty() {
-                self.apply_pinned_controls(outcome.pinned_events).await;
+            if let Some(pinned) = outcome.pinned {
+                self.apply_pinned_snapshot(&uin, bootstrap_epoch, pinned)
+                    .await;
+            } else if !outcome.pinned_events.is_empty() {
+                self.apply_pinned_controls(&uin, bootstrap_epoch, outcome.pinned_events)
+                    .await;
             }
             if let Some(mutes) = outcome.mutes {
                 let normalized = self.sync_mute_snapshot_into_settings(mutes);

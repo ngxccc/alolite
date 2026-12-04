@@ -333,7 +333,8 @@ impl CoreEngine {
                 .await;
         }
         if !outcome.pinned_events.is_empty() {
-            self.apply_pinned_controls(outcome.pinned_events).await;
+            self.apply_pinned_controls(&uin, expected_epoch, outcome.pinned_events)
+                .await;
         }
         for sync_ev in outcome.sync_controls {
             if !self.store.matches_account_epoch(&uin, expected_epoch) {

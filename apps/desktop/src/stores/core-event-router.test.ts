@@ -763,4 +763,63 @@ describe("coreEventRouter + feature domain invariants", () => {
     expect(useMediaCacheStore.getState().gifCategories).toEqual([]);
     expect(useMediaCacheStore.getState().gifSearchResults).toEqual([]);
   });
+
+  it("preserves presentation.pinned on partial WS ThreadsUpdated and clears it on server unpin SettingsUpdated", () => {
+    const settings = { ...makeSettings(), pinned_threads: ["u_old"] };
+    const pinnedThread = {
+      ...makeThread("u_old", "Older", 100),
+      presentation: {
+        ...makeThread("u_old", "Older", 100).presentation,
+        pinned: true,
+      },
+    };
+    const newerThread = makeThread("u_new", "Newer", 200);
+    bootstrapStores({
+      app_version: "0.0.1",
+      dev_mode: false,
+      logged_in: true,
+      uin: "999",
+      display_name: "Me",
+      avatar: null,
+      threads: [pinnedThread, newerThread],
+      settings,
+      saved_accounts: [],
+      popular_stickers: [],
+      onion_stickers: [],
+      pinned_packs: [],
+      app_logo_data_url: "",
+      active_db_path: "",
+      sync_running: false,
+      phone_sync_running: false,
+      inline_video_supported: true,
+      inline_video_reason: null,
+      voice_call_supported: true,
+      voice_call_reason: null,
+    });
+
+    dispatchCoreEvent({
+      type: "ThreadsUpdated",
+      payload: {
+        threads: [makeThread("u_old", "Older", 150)],
+      },
+    });
+    expect(useChatStore.getState().threads.find((t) => t.id === "u_old")?.presentation.pinned).toBe(
+      true,
+    );
+    expect(useChatStore.getState().threads.map((t) => t.id)).toEqual(["u_old", "u_new"]);
+
+    dispatchCoreEvent({
+      type: "SettingsUpdated",
+      payload: {
+        settings: {
+          ...settings,
+          pinned_threads: [],
+        },
+      },
+    });
+    expect(useChatStore.getState().threads.find((t) => t.id === "u_old")?.presentation.pinned).toBe(
+      false,
+    );
+    expect(useChatStore.getState().threads.map((t) => t.id)).toEqual(["u_new", "u_old"]);
+  });
 });

@@ -695,11 +695,15 @@ impl CoreEngine {
             self.apply_hidden_chat_controls(outcome.hidden_chat_events)
                 .await;
         }
-        if let Some(pinned) = outcome.pinned {
-            self.apply_pinned_snapshot(pinned).await;
+        if !self.store.matches_account_epoch(&start_uin, start_epoch) {
+            return;
         }
-        if !outcome.pinned_events.is_empty() {
-            self.apply_pinned_controls(outcome.pinned_events).await;
+        if let Some(pinned) = outcome.pinned {
+            self.apply_pinned_snapshot(&start_uin, start_epoch, pinned)
+                .await;
+        } else if !outcome.pinned_events.is_empty() {
+            self.apply_pinned_controls(&start_uin, start_epoch, outcome.pinned_events)
+                .await;
         }
         if let Some(mutes) = outcome.mutes {
             let normalized = self.sync_mute_snapshot_into_settings(mutes);
@@ -729,16 +733,53 @@ impl CoreEngine {
         });
     }
 
-    pub(super) async fn sync_pinned_conversations(&self, s: &Session) {
+    fn is_known_group_thread(&self, thread_id: &str) -> bool {
+        if thread_id.starts_with('g') || thread_id.starts_with("group_") {
+            return true;
+        }
+        let clean = strip_group_prefix(thread_id).trim();
+        self.known_threads.lock().ok().is_some_and(|known| {
+            known.iter().any(|(id, _, grp)| {
+                *grp && (id == thread_id || strip_group_prefix(id).trim() == clean)
+            })
+        })
+    }
+
+    pub(super) async fn sync_pinned_conversations(
+        &self,
+        s: &Session,
+        expected_uin: &str,
+        expected_epoch: u64,
+    ) {
+        if !self
+            .store
+            .matches_account_epoch(expected_uin, expected_epoch)
+        {
+            return;
+        }
         match get_pinned_refs(s).await {
-            Ok(pinned) => self.apply_pinned_snapshot(pinned).await,
+            Ok(pinned) => {
+                self.apply_pinned_snapshot(expected_uin, expected_epoch, pinned)
+                    .await;
+            }
             Err(e) => {
                 crate::logger::log_error("core::sync_pinned_conversations", &e.to_string());
             }
         }
     }
 
-    pub(super) async fn apply_pinned_snapshot(&self, pinned: Vec<PinnedThreadRef>) {
+    pub(super) async fn apply_pinned_snapshot(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        pinned: Vec<PinnedThreadRef>,
+    ) {
+        if !self
+            .store
+            .matches_account_epoch(expected_uin, expected_epoch)
+        {
+            return;
+        }
         let mut normalized = Vec::with_capacity(pinned.len());
         let mut group_flags = std::collections::HashMap::with_capacity(pinned.len());
         for item in pinned {
@@ -751,18 +792,40 @@ impl CoreEngine {
 
         let prev_pinned = self.settings().pinned_threads;
         for removed in &prev_pinned {
+            if !self
+                .store
+                .matches_account_epoch(expected_uin, expected_epoch)
+            {
+                return;
+            }
             if !normalized.contains(removed) {
-                let is_group = removed.starts_with('g') || removed.starts_with("group_");
-                self.store.set_thread_pinned(removed, is_group, false).await;
+                let is_group = self.is_known_group_thread(removed);
+                self.store
+                    .set_thread_pinned_for(expected_uin, expected_epoch, removed, is_group, false)
+                    .await;
             }
         }
         for added in &normalized {
+            if !self
+                .store
+                .matches_account_epoch(expected_uin, expected_epoch)
+            {
+                return;
+            }
             if !prev_pinned.contains(added) {
                 let is_group = group_flags.get(added).copied().unwrap_or(false);
-                self.store.set_thread_pinned(added, is_group, true).await;
+                self.store
+                    .set_thread_pinned_for(expected_uin, expected_epoch, added, is_group, true)
+                    .await;
             }
         }
 
+        if !self
+            .store
+            .matches_account_epoch(expected_uin, expected_epoch)
+        {
+            return;
+        }
         if let Some(updated) = self.settings.update_if_changed(|settings| {
             if settings.pinned_threads == normalized {
                 return false;
@@ -774,30 +837,59 @@ impl CoreEngine {
         }
     }
 
-    pub(super) async fn apply_pinned_controls(&self, events: Vec<PinnedControlEvent>) {
-        if events.is_empty() {
+    pub(super) async fn apply_pinned_controls(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        mut events: Vec<PinnedControlEvent>,
+    ) {
+        if events.is_empty()
+            || !self
+                .store
+                .matches_account_epoch(expected_uin, expected_epoch)
+        {
             return;
         }
-        let mut pinned_list = self.settings().pinned_threads;
+        events.sort_by_key(|e| e.ts);
+        let mut deltas: Vec<(String, Vec<String>, bool, bool)> = Vec::new();
         for ev in events {
             for item in ev.items {
                 let canonical_id = self.canonical_thread_id(&item.thread_id, item.is_group);
                 let aliases = thread_id_aliases(&item.thread_id, item.is_group);
-                pinned_list.retain(|id| id != &canonical_id && !aliases.contains(id));
-                if ev.pin {
-                    pinned_list.push(canonical_id.clone());
-                }
-                self.store
-                    .set_thread_pinned(&canonical_id, item.is_group, ev.pin)
-                    .await;
+                deltas.push((canonical_id, aliases, item.is_group, ev.pin));
             }
         }
 
+        for (canonical_id, _, is_group, pin) in &deltas {
+            if !self
+                .store
+                .matches_account_epoch(expected_uin, expected_epoch)
+            {
+                return;
+            }
+            self.store
+                .set_thread_pinned_for(expected_uin, expected_epoch, canonical_id, *is_group, *pin)
+                .await;
+        }
+
+        if !self
+            .store
+            .matches_account_epoch(expected_uin, expected_epoch)
+        {
+            return;
+        }
         if let Some(updated) = self.settings.update_if_changed(|settings| {
-            if settings.pinned_threads == pinned_list {
+            let mut next = settings.pinned_threads.clone();
+            for (canonical_id, aliases, _, pin) in &deltas {
+                next.retain(|id| id != canonical_id && !aliases.contains(id));
+                if *pin {
+                    next.push(canonical_id.clone());
+                }
+            }
+            if settings.pinned_threads == next {
                 return false;
             }
-            settings.pinned_threads = pinned_list.clone();
+            settings.pinned_threads = next;
             true
         }) {
             self.emit(CoreEvent::SettingsUpdated(updated));
@@ -1019,13 +1111,18 @@ impl CoreEngine {
                             }
                             if has_reset {
                                 self.sync_hidden_conversations(&s).await;
-                                self.sync_pinned_conversations(&s).await;
+                                self.sync_pinned_conversations(&s, &uin, start_epoch).await;
+                            }
+                            if !self.store.matches_account_epoch(&uin, start_epoch) {
+                                self.is_polling.store(false, Ordering::SeqCst);
+                                return;
                             }
                             if !hidden_chat_events.is_empty() {
                                 self.apply_hidden_chat_controls(hidden_chat_events).await;
                             }
-                            if !pinned_events.is_empty() {
-                                self.apply_pinned_controls(pinned_events).await;
+                            if !has_reset && !pinned_events.is_empty() {
+                                self.apply_pinned_controls(&uin, start_epoch, pinned_events)
+                                    .await;
                             }
                             if !threads.is_empty() {
                                 self.dispatch_autoreplies(&s, &threads).await;
@@ -2098,17 +2195,22 @@ mod tests {
             s.pinned_threads = vec!["old_pin".into()];
         });
 
+        let epoch = engine.store.current_epoch();
         engine
-            .apply_pinned_snapshot(vec![
-                PinnedThreadRef {
-                    thread_id: "555".into(),
-                    is_group: true,
-                },
-                PinnedThreadRef {
-                    thread_id: "900".into(),
-                    is_group: false,
-                },
-            ])
+            .apply_pinned_snapshot(
+                "100001",
+                epoch,
+                vec![
+                    PinnedThreadRef {
+                        thread_id: "555".into(),
+                        is_group: true,
+                    },
+                    PinnedThreadRef {
+                        thread_id: "900".into(),
+                        is_group: false,
+                    },
+                ],
+            )
             .await;
 
         assert_eq!(engine.settings().pinned_threads, vec!["g555", "900"]);
@@ -2117,8 +2219,16 @@ mod tests {
             CoreEvent::SettingsUpdated(s) if s.pinned_threads == vec!["g555", "900"]
         )));
 
-        // Unpin all on server
-        engine.apply_pinned_snapshot(Vec::new()).await;
+        engine.store.switch_account("200002");
+        engine
+            .apply_pinned_snapshot("100001", epoch, Vec::new())
+            .await;
+        assert_eq!(engine.settings().pinned_threads, vec!["g555", "900"]);
+
+        let new_epoch = engine.store.current_epoch();
+        engine
+            .apply_pinned_snapshot("200002", new_epoch, Vec::new())
+            .await;
         assert!(engine.settings().pinned_threads.is_empty());
     }
 
@@ -2130,7 +2240,10 @@ mod tests {
         session.login = Some(crate::protocol::session::LoginInfo {
             uin: "100001".into(),
             display_name: "Me".into(),
-            ..Default::default()
+            zpw_enk: String::new(),
+            zpw_sek: String::new(),
+            send2me_id: String::new(),
+            avatar: String::new(),
         });
         let events = Arc::new(std::sync::Mutex::new(Vec::<CoreEvent>::new()));
         let sink: Arc<dyn crate::core::events::CoreEventSink> =

@@ -154,12 +154,14 @@ pub(super) fn apply_pinned_refs_to_threads(pinned: &[PinnedThreadRef], threads: 
     let mut pinned_aliases = std::collections::HashSet::with_capacity(pinned.len() * 2);
     for p in pinned {
         for alias in super::threads::thread_id_aliases(&p.thread_id, p.is_group) {
-            pinned_aliases.insert(alias);
+            pinned_aliases.insert((p.is_group, alias));
         }
     }
     for t in threads.iter_mut() {
         let aliases = super::threads::thread_id_aliases(&t.id, t.is_group);
-        t.presentation.pinned = aliases.iter().any(|a| pinned_aliases.contains(a));
+        t.presentation.pinned = aliases
+            .into_iter()
+            .any(|a| pinned_aliases.contains(&(t.is_group, a)));
     }
 }
 
@@ -679,7 +681,10 @@ impl MessageSyncPipeline {
                 apply_pinned_refs_to_threads(&pinned_refs, &mut list);
                 Some(pinned_refs)
             }
-            Err(_) => None,
+            Err(e) => {
+                crate::logger::log_error("core::refresh_pinned", &e.to_string());
+                None
+            }
         };
 
         let deleted_in_flight = store.deleted_aliases_since(start_delete_seq);
@@ -1541,5 +1546,29 @@ mod tests {
         assert_eq!(by_id.get("u_new_pin"), Some(&true));
         assert_eq!(by_id.get("g555"), Some(&true));
         assert_eq!(outcome.pinned.as_ref().map(Vec::len), Some(2));
+
+        let mut collision_threads = vec![
+            Thread {
+                id: "555".into(),
+                name: "User 555".into(),
+                is_group: false,
+                ..Default::default()
+            },
+            Thread {
+                id: "555".into(),
+                name: "Group 555".into(),
+                is_group: true,
+                ..Default::default()
+            },
+        ];
+        apply_pinned_refs_to_threads(
+            &[PinnedThreadRef {
+                thread_id: "555".into(),
+                is_group: true,
+            }],
+            &mut collision_threads,
+        );
+        assert!(!collision_threads[0].presentation.pinned);
+        assert!(collision_threads[1].presentation.pinned);
     }
 }

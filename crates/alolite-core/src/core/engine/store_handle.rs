@@ -326,16 +326,30 @@ impl StoreHandle {
     }
 
     pub async fn set_thread_pinned(&self, thread_id: &str, is_group: bool, pinned: bool) {
-        if self.is_in_memory() {
+        let (_, uin, _, epoch) = self.snapshot_location();
+        self.set_thread_pinned_for(&uin, epoch, thread_id, is_group, pinned)
+            .await;
+    }
+
+    pub async fn set_thread_pinned_for(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        thread_id: &str,
+        is_group: bool,
+        pinned: bool,
+    ) {
+        if self.is_in_memory() || !self.matches_account_epoch(expected_uin, expected_epoch) {
             return;
         }
-        let (paths, uin, _, epoch) = self.snapshot_location();
+        let (paths, _) = self.paths_and_uin();
+        let uin = expected_uin.to_string();
         let tid = thread_id.to_string();
         let handle = self.clone();
         log_store_err(
             "set_thread_pinned join",
             tokio::task::spawn_blocking(move || {
-                if handle.current_epoch() != epoch {
+                if !handle.matches_account_epoch(&uin, expected_epoch) {
                     return;
                 }
                 update_cached_thread_presentation(
