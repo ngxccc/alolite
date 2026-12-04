@@ -6,6 +6,7 @@ import {
   checkAppPathsBoundary,
   checkCoreEngineAsyncBlockingFs,
   checkDropCallErrorSwallowing,
+  checkNoDesktopInCore,
   checkNoUnpooledStoreOpen,
   checkStoreHandleBoundary,
   checkTauriCommandBlockingReads,
@@ -441,6 +442,51 @@ describe("rust boundary guardrails", () => {
       {
         rule: "no-unpooled-store-open",
         location: "crates/alolite-desktop/src/commands.rs:1",
+      },
+    ]);
+  });
+
+  it("checkNoDesktopInCore bans desktop_*.rs files and pub mod desktop_* in alolite-core/src", () => {
+    const fakeRepo = mkdtempSync(path.join(tmpdir(), "alolite-no-desktop-core-"));
+    tempRepos.push(fakeRepo);
+    mkdirSync(path.join(fakeRepo, "crates/alolite-core/src/core"), { recursive: true });
+    mkdirSync(path.join(fakeRepo, "crates/alolite-desktop/src/state"), { recursive: true });
+
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-core/src/core/desktop_tray.rs"),
+      "pub struct UnreadBadgeTracker;\n",
+    );
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-core/src/core/mod.rs"),
+      [
+        "// pub mod desktop_tray; in comment is ignored",
+        "pub mod desktop_tray;",
+        "pub(crate) mod desktop_notifications;",
+        "pub mod engine;",
+        "#[cfg(test)]",
+        "mod tests {",
+        "  pub mod desktop_helper {}",
+        "}",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-desktop/src/state/desktop_tray.rs"),
+      "pub mod desktop_ok {}\n",
+    );
+
+    const hits = checkNoDesktopInCore(fakeRepo);
+    expect(hits.map((h) => ({ rule: h.rule, location: h.location }))).toEqual([
+      {
+        rule: "no-desktop-in-core",
+        location: "crates/alolite-core/src/core/desktop_tray.rs",
+      },
+      {
+        rule: "no-desktop-in-core",
+        location: "crates/alolite-core/src/core/mod.rs:2",
+      },
+      {
+        rule: "no-desktop-in-core",
+        location: "crates/alolite-core/src/core/mod.rs:3",
       },
     ]);
   });

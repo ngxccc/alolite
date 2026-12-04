@@ -39,9 +39,8 @@ fn update_windows_overlay(app: &AppHandle, count: u32) {
     let Some(win) = app.get_webview_window("main") else {
         return;
     };
-    let overlay =
-        alolite_core::core::desktop_tray::BadgeIconCompositor::overlay_badge_for_count(count)
-            .map(|icon| tauri::image::Image::new_owned(icon.rgba, icon.width, icon.height));
+    let overlay = crate::state::tray::BadgeIconCompositor::overlay_badge_for_count(count)
+        .map(|icon| tauri::image::Image::new_owned(icon.rgba, icon.width, icon.height));
     #[allow(
         clippy::let_underscore_must_use,
         reason = "best-effort Windows taskbar overlay badge update"

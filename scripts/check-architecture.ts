@@ -17,6 +17,7 @@ import {
   checkAppPathsBoundary,
   checkCoreEngineAsyncBlockingFs,
   checkDropCallErrorSwallowing,
+  checkNoDesktopInCore,
   checkNoUnpooledStoreOpen,
   checkProtocolStoragePurity,
   checkStoreHandleBoundary,
@@ -30,6 +31,7 @@ export function runAllArchitectureChecks(repoRoot: string): ArchitectureViolatio
   return [
     ...checkStoreHandleBoundary(repoRoot),
     ...checkNoUnpooledStoreOpen(repoRoot),
+    ...checkNoDesktopInCore(repoRoot),
     ...checkProtocolStoragePurity(repoRoot),
     ...checkTauriCommandBlockingReads(repoRoot),
     ...checkAppPathsBoundary(repoRoot),
@@ -56,5 +58,5 @@ if (import.meta.main) {
     }
     process.exit(1);
   }
-  console.log("✓ Architecture guardrails passed (16 rules verified).");
+  console.log("✓ Architecture guardrails passed (17 rules verified).");
 }

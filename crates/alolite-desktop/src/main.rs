@@ -5,18 +5,19 @@ mod deep_link;
 mod events;
 mod launcher_badge;
 mod notifications;
+mod state;
 mod tray;
 mod tray_host;
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use alolite_core::core::desktop_tray::{parse_profile_arg, parse_start_hidden_flag};
 use alolite_core::session::Session;
 use alolite_core::{data_dir, logger, CoreEngine};
 use commands::AppCoreState;
 use deep_link::PendingDeepLinkState;
 use events::TauriEventSink;
+use state::tray::{parse_profile_arg, parse_start_hidden_flag};
 use tauri::{Manager, RunEvent, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};

@@ -1,19 +1,18 @@
 //! Platform-independent desktop tray helpers: CLI flags, unread badge aggregation,
 //! and pure-Rust RGBA badge icon compositing.
-//! Kept in `alolite-core` so all badge counting and icon rendering logic is
-//! exercised by `cargo test -p alolite-core` across headless Linux and Windows CI.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
+use alolite_core::clock;
+use alolite_core::core::events::CoreEvent;
+use alolite_core::core::settings::AppSettings;
+use alolite_core::protocol::messaging::unread::state::compare_ids;
+use alolite_core::protocol::messaging::unread::UnreadState;
+use alolite_core::protocol::messaging::Thread;
 use image::imageops::FilterType;
 use image::ImageFormat;
 
-use crate::clock;
-use crate::core::events::CoreEvent;
-use crate::core::settings::AppSettings;
-use crate::protocol::messaging::unread::state::compare_ids;
-use crate::protocol::messaging::unread::UnreadState;
-use crate::protocol::messaging::Thread;
+use crate::state::thread_policy::ThreadPolicyState;
 
 /// Returns `true` when CLI arguments request starting the desktop window hidden in the tray.
 /// Accepts both `--start-hidden` and `--hidden` (standard autostart convention).
@@ -72,6 +71,10 @@ pub fn format_tray_unread_summary(unread_count: u32) -> Option<String> {
 }
 
 /// Formats the tray tooltip text in Vietnamese, including optional profile name and unread count.
+#[cfg_attr(
+    target_os = "linux",
+    allow(dead_code, reason = "used on non-Linux targets and in unit tests")
+)]
 pub fn format_tray_tooltip(profile: Option<&str>, unread_count: u32) -> String {
     let base = format_tray_title(profile);
     match format_tray_unread_summary(unread_count) {
@@ -80,91 +83,48 @@ pub fn format_tray_tooltip(profile: Option<&str>, unread_count: u32) -> String {
     }
 }
 
-#[derive(Debug, Clone, Default)]
-struct ThreadBadgeEntry {
-    unread: UnreadState,
-    presentation_muted: bool,
-    presentation_hidden: bool,
+fn merge_unread_state(current: &mut UnreadState, incoming: &UnreadState) {
+    let mut merged = current.clone();
+    if incoming.fresh && (merged.last_seen_id.is_some() || incoming.last_seen_id.is_some()) {
+        merged.merge_metadata(incoming);
+    } else {
+        if let Some(seen) = &incoming.last_seen_id {
+            merged.advance_seen(seen);
+        }
+        for id in &incoming.unread_ids {
+            let after_seen = merged.last_seen_id.as_deref().is_none_or(|seen| {
+                compare_ids(id, seen) != Some(std::cmp::Ordering::Less)
+                    && compare_ids(id, seen) != Some(std::cmp::Ordering::Equal)
+            });
+            if after_seen {
+                merged.unread_ids.insert(id.clone());
+            }
+        }
+        for id in &incoming.mention_ids {
+            if merged.unread_ids.contains(id) {
+                merged.mention_ids.insert(id.clone());
+            }
+        }
+        if incoming.settings_fresh {
+            merged.muted = incoming.muted;
+            merged.muted_until = incoming.muted_until;
+            merged.marked_unread = incoming.marked_unread;
+            merged.settings_fresh = true;
+        } else if incoming.marked_unread {
+            merged.marked_unread = true;
+        }
+    }
+    *current = merged;
 }
 
-impl ThreadBadgeEntry {
-    fn from_thread(thread: &Thread) -> Self {
-        Self {
-            unread: thread.unread.clone(),
-            presentation_muted: thread.presentation.muted,
-            presentation_hidden: thread.presentation.hidden,
-        }
-    }
-
-    fn merge_thread(&mut self, incoming: &Thread) {
-        let mut merged_unread = self.unread.clone();
-        if incoming.unread.fresh
-            && (merged_unread.last_seen_id.is_some() || incoming.unread.last_seen_id.is_some())
-        {
-            merged_unread.merge_metadata(&incoming.unread);
-        } else {
-            if let Some(seen) = &incoming.unread.last_seen_id {
-                merged_unread.advance_seen(seen);
-            }
-            for id in &incoming.unread.unread_ids {
-                let after_seen = merged_unread.last_seen_id.as_deref().is_none_or(|seen| {
-                    compare_ids(id, seen) != Some(std::cmp::Ordering::Less)
-                        && compare_ids(id, seen) != Some(std::cmp::Ordering::Equal)
-                });
-                if after_seen {
-                    merged_unread.unread_ids.insert(id.clone());
-                }
-            }
-            for id in &incoming.unread.mention_ids {
-                if merged_unread.unread_ids.contains(id) {
-                    merged_unread.mention_ids.insert(id.clone());
-                }
-            }
-            if incoming.unread.settings_fresh {
-                merged_unread.muted = incoming.unread.muted;
-                merged_unread.muted_until = incoming.unread.muted_until;
-                merged_unread.marked_unread = incoming.unread.marked_unread;
-                merged_unread.settings_fresh = true;
-            } else if incoming.unread.marked_unread {
-                merged_unread.marked_unread = true;
-            }
-        }
-        self.unread = merged_unread;
-        if incoming.unread.settings_fresh {
-            self.presentation_muted = incoming.presentation.muted;
-            self.presentation_hidden = incoming.presentation.hidden;
-        } else {
-            if incoming.presentation.muted {
-                self.presentation_muted = true;
-            }
-            if incoming.presentation.hidden {
-                self.presentation_hidden = true;
-            }
-        }
-    }
-
-    fn is_muted_at(&self, settings_muted_until: Option<i64>, now_unix: i64) -> bool {
-        if let Some(until) = settings_muted_until {
-            return until == -1 || until > now_unix;
-        }
-        if self.unread.muted {
-            return self.unread.muted_until.is_none_or(|until| until > now_unix);
-        }
-        if self.unread.settings_fresh {
-            return false;
-        }
-        self.presentation_muted
-    }
-
-    fn unread_contribution(&self) -> u32 {
-        let count = self.unread.unread_ids.len();
-        if count > 0 {
-            u32::try_from(count).unwrap_or(u32::MAX)
-        } else if self.unread.marked_unread {
-            1
-        } else {
-            0
-        }
+fn unread_contribution(unread: &UnreadState) -> u32 {
+    let count = unread.unread_ids.len();
+    if count > 0 {
+        u32::try_from(count).unwrap_or(u32::MAX)
+    } else if unread.marked_unread {
+        1
+    } else {
+        0
     }
 }
 
@@ -173,9 +133,8 @@ impl ThreadBadgeEntry {
 /// Excludes muted and hidden threads; counts `unread_ids.len()` or `1` for `marked_unread`.
 #[derive(Debug, Clone, Default)]
 pub struct UnreadBadgeTracker {
-    threads: HashMap<String, ThreadBadgeEntry>,
-    muted_threads: HashMap<String, i64>,
-    hidden_threads: HashSet<String>,
+    policy: ThreadPolicyState,
+    unread_by_thread: HashMap<String, UnreadState>,
 }
 
 impl UnreadBadgeTracker {
@@ -186,110 +145,56 @@ impl UnreadBadgeTracker {
     /// Merges an initial bootstrap snapshot into tracked state without dropping earlier live events.
     pub fn seed_from_snapshot(&mut self, threads: &[Thread], settings: &AppSettings) -> u32 {
         for t in threads {
-            self.threads
+            self.unread_by_thread
                 .entry(t.id.clone())
-                .and_modify(|e| e.merge_thread(t))
-                .or_insert_with(|| ThreadBadgeEntry::from_thread(t));
+                .and_modify(|u| merge_unread_state(u, &t.unread))
+                .or_insert_with(|| t.unread.clone());
         }
-        self.apply_settings(settings)
+        let now = clock::unix_now();
+        self.policy.seed_from_snapshot_at(threads, settings, now);
+        self.total_unread_at(now)
     }
 
     /// Applies updated `AppSettings` (muted & hidden thread sets) and reconciles cached flags.
     pub fn apply_settings(&mut self, settings: &AppSettings) -> u32 {
-        self.muted_threads.clone_from(&settings.muted_threads);
-        let prev_hidden =
-            std::mem::replace(&mut self.hidden_threads, settings.hidden_threads.clone());
         let now = clock::unix_now();
-        for (id, entry) in &mut self.threads {
-            if self.hidden_threads.contains(id) {
-                entry.presentation_hidden = true;
-            } else if prev_hidden.contains(id) {
-                entry.presentation_hidden = false;
-            }
-            if let Some(&until) = self.muted_threads.get(id) {
-                let active = until == -1 || until > now;
-                entry.unread.muted = active;
-                entry.unread.muted_until = if until > 0 { Some(until) } else { None };
-                entry.presentation_muted = active;
-            } else {
-                entry.unread.muted = false;
-                entry.unread.muted_until = None;
-                entry.presentation_muted = false;
-            }
-        }
+        self.policy.apply_settings_at(settings, now);
         self.total_unread_at(now)
     }
 
     /// Processes a `CoreEvent`, returning `Some(total_unread)` when badge state may have changed.
     pub fn apply_event(&mut self, event: &CoreEvent) -> Option<u32> {
+        let now = clock::unix_now();
+        self.policy.apply_event_at(event, now);
         match event {
             CoreEvent::ThreadsUpdated(threads) | CoreEvent::PhoneSyncFinished { threads, .. } => {
                 for t in threads {
-                    self.threads
+                    self.unread_by_thread
                         .entry(t.id.clone())
-                        .and_modify(|e| e.merge_thread(t))
-                        .or_insert_with(|| ThreadBadgeEntry::from_thread(t));
+                        .and_modify(|u| merge_unread_state(u, &t.unread))
+                        .or_insert_with(|| t.unread.clone());
                 }
-                Some(self.total_unread())
+                Some(self.total_unread_at(now))
             }
             CoreEvent::AccountSwitched { threads, .. } => {
-                self.threads.clear();
-                self.muted_threads.clear();
-                self.hidden_threads.clear();
+                self.unread_by_thread.clear();
                 for t in threads {
-                    self.threads
-                        .insert(t.id.clone(), ThreadBadgeEntry::from_thread(t));
+                    self.unread_by_thread.insert(t.id.clone(), t.unread.clone());
                 }
-                Some(self.total_unread())
+                Some(self.total_unread_at(now))
             }
             CoreEvent::ThreadDeleted { thread_id, aliases } => {
-                self.threads.remove(thread_id);
+                self.unread_by_thread.remove(thread_id);
                 for alias in aliases {
-                    self.threads.remove(alias);
-                }
-                Some(self.total_unread())
-            }
-            CoreEvent::SettingsUpdated(settings) => Some(self.apply_settings(settings)),
-            CoreEvent::MuteSnapshotSynced(map) => {
-                self.muted_threads.clone_from(map);
-                let now = clock::unix_now();
-                for (id, entry) in &mut self.threads {
-                    if let Some(&until) = self.muted_threads.get(id) {
-                        let active = until == -1 || until > now;
-                        entry.unread.muted = active;
-                        entry.unread.muted_until = if until > 0 { Some(until) } else { None };
-                        entry.presentation_muted = active;
-                    } else {
-                        entry.unread.muted = false;
-                        entry.unread.muted_until = None;
-                        entry.presentation_muted = false;
-                    }
+                    self.unread_by_thread.remove(alias);
                 }
                 Some(self.total_unread_at(now))
             }
-            CoreEvent::MuteEventsReceived(events) => {
-                let now = clock::unix_now();
-                for ev in events {
-                    let active = ev.muted && ev.muted_until.is_none_or(|until| until > now);
-                    if active {
-                        let until = ev.muted_until.unwrap_or(-1);
-                        self.muted_threads.insert(ev.thread_id.clone(), until);
-                    } else {
-                        self.muted_threads.remove(&ev.thread_id);
-                    }
-                    if let Some(entry) = self.threads.get_mut(&ev.thread_id) {
-                        entry.unread.muted = active;
-                        entry.unread.muted_until = if active { ev.muted_until } else { None };
-                        entry.unread.settings_fresh = true;
-                        entry.presentation_muted = active;
-                    }
-                }
-                Some(self.total_unread_at(now))
-            }
+            CoreEvent::SettingsUpdated(_)
+            | CoreEvent::MuteSnapshotSynced(_)
+            | CoreEvent::MuteEventsReceived(_) => Some(self.total_unread_at(now)),
             CoreEvent::LoggedOut | CoreEvent::LocalDataWiped | CoreEvent::SessionExpired(_) => {
-                self.threads.clear();
-                self.muted_threads.clear();
-                self.hidden_threads.clear();
+                self.unread_by_thread.clear();
                 Some(0)
             }
             _ => None,
@@ -298,43 +203,44 @@ impl UnreadBadgeTracker {
 
     /// Marks a thread read locally and advances `last_seen_id` so stale polls cannot resurrect it.
     pub fn mark_thread_read(&mut self, thread_id: &str, seen_id: Option<&str>) -> u32 {
-        if let Some(entry) = self.threads.get_mut(thread_id) {
+        if let Some(unread) = self.unread_by_thread.get_mut(thread_id) {
             if let Some(id) = seen_id.map(str::trim).filter(|s| !s.is_empty()) {
-                entry.unread.advance_seen(id);
-            } else if let Some(max_id) = entry
-                .unread
+                unread.advance_seen(id);
+            } else if let Some(max_id) = unread
                 .unread_ids
                 .iter()
                 .max_by(|a, b| compare_ids(a, b).unwrap_or_else(|| a.cmp(b)))
                 .cloned()
             {
-                entry.unread.advance_seen(&max_id);
+                unread.advance_seen(&max_id);
             }
-            entry.unread.unread_ids.clear();
-            entry.unread.mention_ids.clear();
-            entry.unread.marked_unread = false;
+            unread.unread_ids.clear();
+            unread.mention_ids.clear();
+            unread.marked_unread = false;
         }
         self.total_unread()
     }
 
     /// Applies an explicit `MarkThreadUnread` command.
-    pub fn mark_thread_unread(&mut self, thread_id: &str, unread: bool) -> u32 {
-        let entry = self.threads.entry(thread_id.to_string()).or_default();
-        if unread {
-            entry.unread.marked_unread = true;
+    pub fn mark_thread_unread(&mut self, thread_id: &str, unread_flag: bool) -> u32 {
+        let unread = self
+            .unread_by_thread
+            .entry(thread_id.to_string())
+            .or_default();
+        if unread_flag {
+            unread.marked_unread = true;
         } else {
-            if let Some(max_id) = entry
-                .unread
+            if let Some(max_id) = unread
                 .unread_ids
                 .iter()
                 .max_by(|a, b| compare_ids(a, b).unwrap_or_else(|| a.cmp(b)))
                 .cloned()
             {
-                entry.unread.advance_seen(&max_id);
+                unread.advance_seen(&max_id);
             }
-            entry.unread.unread_ids.clear();
-            entry.unread.mention_ids.clear();
-            entry.unread.marked_unread = false;
+            unread.unread_ids.clear();
+            unread.mention_ids.clear();
+            unread.marked_unread = false;
         }
         self.total_unread()
     }
@@ -343,21 +249,12 @@ impl UnreadBadgeTracker {
     /// that currently have unread items, so the desktop tray worker can recompute on expiry.
     pub fn next_mute_expiry(&self, now_unix: i64) -> Option<i64> {
         let mut earliest: Option<i64> = None;
-        for (id, entry) in &self.threads {
-            if entry.presentation_hidden
-                || self.hidden_threads.contains(id)
-                || entry.unread_contribution() == 0
-            {
+        for (id, unread) in &self.unread_by_thread {
+            if self.policy.is_hidden(id) || unread_contribution(unread) == 0 {
                 continue;
             }
-            let candidates = [
-                self.muted_threads.get(id).copied(),
-                entry.unread.muted_until,
-            ];
-            for until in candidates.into_iter().flatten() {
-                if until > now_unix {
-                    earliest = Some(earliest.map_or(until, |cur| cur.min(until)));
-                }
+            if let Some(until) = self.policy.next_mute_expiry_for(id, now_unix) {
+                earliest = Some(earliest.map_or(until, |cur| cur.min(until)));
             }
         }
         earliest
@@ -371,14 +268,11 @@ impl UnreadBadgeTracker {
     /// Deterministic unread badge count at a specific unix timestamp (seconds).
     pub fn total_unread_at(&self, now_unix: i64) -> u32 {
         let mut total: u32 = 0;
-        for (id, entry) in &self.threads {
-            if entry.presentation_hidden || self.hidden_threads.contains(id) {
+        for (id, unread) in &self.unread_by_thread {
+            if self.policy.is_hidden(id) || self.policy.is_muted_at(id, now_unix) {
                 continue;
             }
-            if entry.is_muted_at(self.muted_threads.get(id).copied(), now_unix) {
-                continue;
-            }
-            total = total.saturating_add(entry.unread_contribution());
+            total = total.saturating_add(unread_contribution(unread));
         }
         total
     }
@@ -472,6 +366,13 @@ impl BadgeIconCompositor {
 
     /// Renders a standalone 32x32 transparent RGBA badge icon for Windows taskbar `set_overlay_icon`.
     /// Returns `None` when `count == 0` so the caller clears the overlay icon.
+    #[cfg_attr(
+        not(target_os = "windows"),
+        allow(
+            dead_code,
+            reason = "used on Windows taskbar overlay and in unit tests"
+        )
+    )]
     pub fn overlay_badge_for_count(count: u32) -> Option<RgbaIcon> {
         let label = format_badge_label(count)?;
         let size: i32 = 32;
@@ -679,7 +580,7 @@ fn draw_bitmap_text(icon: &mut RgbaIcon, text: &str, x0: i32, y0: i32, scale: u3
 #[allow(clippy::expect_used, reason = "unit test assertions")]
 mod tests {
     use super::*;
-    use crate::protocol::messaging::unread::MuteControlEvent;
+    use alolite_core::protocol::messaging::unread::MuteControlEvent;
 
     fn make_thread(id: &str, unread_ids: &[&str], marked_unread: bool) -> Thread {
         let mut t = Thread {

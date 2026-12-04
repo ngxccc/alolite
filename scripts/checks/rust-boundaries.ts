@@ -474,3 +474,40 @@ export function checkDropCallErrorSwallowing(repoRoot: string): ArchitectureViol
   }
   return violations;
 }
+const NO_DESKTOP_IN_CORE_RULES: readonly RustLineRule[] = [
+  {
+    pattern: "pub mod desktop_",
+    regex: /\bpub(?:\([^)]*\))?\s+mod\s+desktop_\w*/,
+    message:
+      "`alolite-core` must not declare `pub mod desktop_*` (`ADR-0004`); keep desktop UI state in `crates/alolite-desktop/src/state/`",
+  },
+];
+
+export function checkNoDesktopInCore(repoRoot: string): ArchitectureViolation[] {
+  const violations: ArchitectureViolation[] = [];
+  const coreSrc = path.join(repoRoot, "crates/alolite-core/src");
+  for (const filePath of walkFiles(coreSrc, (p) => p.endsWith(".rs"))) {
+    const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
+    const base = path.basename(filePath);
+    if (/^desktop_.*\.rs$/.test(base)) {
+      violations.push({
+        rule: "no-desktop-in-core",
+        location: rel,
+        message:
+          "`desktop_*.rs` files are banned in `crates/alolite-core/src/` (`ADR-0004`); keep desktop UI state in `crates/alolite-desktop/src/state/`",
+      });
+    }
+    if (base === "tests.rs") {
+      continue;
+    }
+    violations.push(
+      ...evaluateRustLineRules(
+        "no-desktop-in-core",
+        rel,
+        readFileSync(filePath, "utf8"),
+        NO_DESKTOP_IN_CORE_RULES,
+      ),
+    );
+  }
+  return violations;
+}

@@ -3,12 +3,12 @@
 
 use std::sync::{Arc, Mutex};
 
-use alolite_core::clock;
 #[cfg(not(target_os = "linux"))]
-use alolite_core::core::desktop_tray::format_tray_tooltip;
+use crate::state::tray::format_tray_tooltip;
 #[cfg(target_os = "linux")]
-use alolite_core::core::desktop_tray::{format_tray_title, format_tray_unread_summary};
-use alolite_core::core::desktop_tray::{BadgeIconCompositor, UnreadBadgeTracker};
+use crate::state::tray::{format_tray_title, format_tray_unread_summary};
+use crate::state::tray::{BadgeIconCompositor, UnreadBadgeTracker};
+use alolite_core::clock;
 use alolite_core::protocol::messaging::Thread;
 use alolite_core::{logger, AppSettings, CoreEvent};
 use tauri::image::Image;

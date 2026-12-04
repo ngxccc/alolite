@@ -66,7 +66,7 @@ fn bounded_reader(bytes: &[u8]) -> Result<ImageReader<Cursor<&[u8]>>, MediaError
 }
 
 /// Decodes an image with strict dimension/allocation limits and applies EXIF orientation.
-pub(crate) fn decode_bounded_image(bytes: &[u8]) -> Result<DynamicImage, MediaError> {
+pub fn decode_bounded_image(bytes: &[u8]) -> Result<DynamicImage, MediaError> {
     let reader = bounded_reader(bytes)?;
     let mut decoder = reader.into_decoder().map_err(map_image_err)?;
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);

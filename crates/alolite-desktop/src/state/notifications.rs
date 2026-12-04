@@ -1,13 +1,14 @@
 //! Platform-independent desktop notification policy, deduplication, and formatting.
-//! Kept in `alolite-core` so suppression and formatting logic runs in headless CI tests.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 
-use crate::clock;
-use crate::core::events::{CallPhase, CoreEvent};
-use crate::core::settings::AppSettings;
-use crate::protocol::messaging::model::MessageKind;
-use crate::protocol::messaging::{ChatMessage, Thread};
+use alolite_core::clock;
+use alolite_core::core::events::{CallPhase, CoreEvent};
+use alolite_core::core::settings::AppSettings;
+use alolite_core::protocol::messaging::model::MessageKind;
+use alolite_core::protocol::messaging::{ChatMessage, Thread};
+
+use crate::state::thread_policy::ThreadPolicyState;
 
 const MAX_SEEN_KEYS: usize = 512;
 const MAX_PREVIEW_CHARS: usize = 140;
@@ -28,6 +29,10 @@ impl WindowFocusState {
 }
 
 /// Classification of a desktop OS notification.
+#[allow(
+    dead_code,
+    reason = "inspected in unit tests and reserved for notification styling"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotificationKind {
     Message,
@@ -44,7 +49,12 @@ pub struct NotificationActionTarget {
 /// Ready-to-dispatch native OS notification payload produced by [`DesktopNotificationTracker`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DesktopNotification {
+    #[allow(dead_code, reason = "inspected in unit tests and diagnostics")]
     pub dedup_key: String,
+    #[allow(
+        dead_code,
+        reason = "inspected in unit tests and reserved for notification styling"
+    )]
     pub kind: NotificationKind,
     pub title: String,
     pub body: String,
@@ -54,78 +64,6 @@ pub struct DesktopNotification {
     pub target: NotificationActionTarget,
 }
 
-#[derive(Debug, Clone, Default)]
-struct ThreadNotificationMeta {
-    name: String,
-    avatar: Option<String>,
-    is_group: bool,
-    unread_muted: bool,
-    unread_muted_until: Option<i64>,
-    settings_fresh: bool,
-    presentation_muted: bool,
-    presentation_hidden: bool,
-}
-
-impl ThreadNotificationMeta {
-    fn from_thread(thread: &Thread) -> Self {
-        Self {
-            name: thread.name.clone(),
-            avatar: thread.avatar.clone(),
-            is_group: thread.is_group,
-            unread_muted: thread.unread.muted,
-            unread_muted_until: thread.unread.muted_until,
-            settings_fresh: thread.unread.settings_fresh,
-            presentation_muted: thread.presentation.muted,
-            presentation_hidden: thread.presentation.hidden,
-        }
-    }
-
-    fn merge_thread(&mut self, incoming: &Thread) {
-        if !incoming.name.trim().is_empty() {
-            self.name = incoming.name.clone();
-        }
-        if incoming
-            .avatar
-            .as_deref()
-            .is_some_and(|a| !a.trim().is_empty())
-        {
-            self.avatar = incoming.avatar.clone();
-        }
-        self.is_group = incoming.is_group;
-        if incoming.unread.settings_fresh {
-            self.unread_muted = incoming.unread.muted;
-            self.unread_muted_until = incoming.unread.muted_until;
-            self.settings_fresh = true;
-            self.presentation_muted = incoming.presentation.muted;
-            self.presentation_hidden = incoming.presentation.hidden;
-        } else {
-            if incoming.unread.muted {
-                self.unread_muted = true;
-                self.unread_muted_until = incoming.unread.muted_until;
-            }
-            if incoming.presentation.muted {
-                self.presentation_muted = true;
-            }
-            if incoming.presentation.hidden {
-                self.presentation_hidden = true;
-            }
-        }
-    }
-
-    fn is_muted_at(&self, settings_muted_until: Option<i64>, now_unix: i64) -> bool {
-        if let Some(until) = settings_muted_until {
-            return until == -1 || until > now_unix;
-        }
-        if self.unread_muted {
-            return self.unread_muted_until.is_none_or(|until| until > now_unix);
-        }
-        if self.settings_fresh {
-            return false;
-        }
-        self.presentation_muted
-    }
-}
-
 /// Stateful policy engine that converts live WebSocket message events and incoming call
 /// events into OS notifications while enforcing suppression and deduplication rules.
 #[derive(Debug, Clone)]
@@ -133,9 +71,7 @@ pub struct DesktopNotificationTracker {
     enable_notifications: bool,
     play_notification_sound: bool,
     notification_show_avatar: bool,
-    muted_threads: HashMap<String, i64>,
-    hidden_threads: HashSet<String>,
-    thread_meta: HashMap<String, ThreadNotificationMeta>,
+    policy: ThreadPolicyState,
     active_thread_id: Option<String>,
     seen_keys: HashSet<String>,
     seen_order: VecDeque<String>,
@@ -154,9 +90,7 @@ impl DesktopNotificationTracker {
             enable_notifications: true,
             play_notification_sound: false,
             notification_show_avatar: true,
-            muted_threads: HashMap::new(),
-            hidden_threads: HashSet::new(),
-            thread_meta: HashMap::new(),
+            policy: ThreadPolicyState::new(),
             active_thread_id: None,
             seen_keys: HashSet::new(),
             seen_order: VecDeque::new(),
@@ -172,34 +106,14 @@ impl DesktopNotificationTracker {
         self.enable_notifications = settings.enable_notifications;
         self.play_notification_sound = settings.play_notification_sound;
         self.notification_show_avatar = settings.notification_show_avatar;
-        self.muted_threads = settings.muted_threads.clone();
-        self.hidden_threads = settings.hidden_threads.clone();
-        for (id, meta) in &mut self.thread_meta {
-            meta.presentation_hidden = self.hidden_threads.contains(id);
-            if let Some(&until) = self.muted_threads.get(id) {
-                let active = until == -1 || until > now_unix;
-                meta.unread_muted = active;
-                meta.unread_muted_until = if until > 0 { Some(until) } else { None };
-                meta.settings_fresh = true;
-                meta.presentation_muted = active;
-            } else {
-                meta.unread_muted = false;
-                meta.unread_muted_until = None;
-                meta.settings_fresh = true;
-                meta.presentation_muted = false;
-            }
-        }
+        self.policy.apply_settings_at(settings, now_unix);
     }
 
     pub fn seed_from_snapshot(&mut self, threads: &[Thread], settings: &AppSettings) {
-        self.apply_settings(settings);
-        self.thread_meta.clear();
-        for thread in threads {
-            self.thread_meta.insert(
-                thread.id.clone(),
-                ThreadNotificationMeta::from_thread(thread),
-            );
-        }
+        self.enable_notifications = settings.enable_notifications;
+        self.play_notification_sound = settings.play_notification_sound;
+        self.notification_show_avatar = settings.notification_show_avatar;
+        self.policy.seed_from_snapshot(threads, settings);
     }
 
     pub fn set_active_thread(&mut self, thread_id: Option<String>) {
@@ -208,18 +122,22 @@ impl DesktopNotificationTracker {
             .filter(|id| !id.is_empty());
     }
 
+    #[allow(dead_code, reason = "used by unit tests")]
     pub fn active_thread_id(&self) -> Option<&str> {
         self.active_thread_id.as_deref()
     }
 
+    #[allow(dead_code, reason = "used by unit tests")]
     pub fn notifications_enabled(&self) -> bool {
         self.enable_notifications
     }
 
+    #[allow(dead_code, reason = "used by unit tests")]
     pub fn play_sound_enabled(&self) -> bool {
         self.play_notification_sound
     }
 
+    #[allow(dead_code, reason = "used by unit tests")]
     pub fn show_avatar_enabled(&self) -> bool {
         self.notification_show_avatar
     }
@@ -238,65 +156,18 @@ impl DesktopNotificationTracker {
         focus: WindowFocusState,
         now_unix: i64,
     ) -> Vec<DesktopNotification> {
+        self.policy.apply_event_at(event, now_unix);
         match event {
             CoreEvent::SettingsUpdated(settings) => {
-                self.apply_settings_at(settings, now_unix);
+                self.enable_notifications = settings.enable_notifications;
+                self.play_notification_sound = settings.play_notification_sound;
                 Vec::new()
             }
-            CoreEvent::MuteSnapshotSynced(muted_threads) => {
-                self.muted_threads = muted_threads.clone();
-                for (id, meta) in &mut self.thread_meta {
-                    if let Some(&until) = self.muted_threads.get(id) {
-                        let active = until == -1 || until > now_unix;
-                        meta.unread_muted = active;
-                        meta.unread_muted_until = if until > 0 { Some(until) } else { None };
-                        meta.settings_fresh = true;
-                        meta.presentation_muted = active;
-                    } else {
-                        meta.unread_muted = false;
-                        meta.unread_muted_until = None;
-                        meta.settings_fresh = true;
-                        meta.presentation_muted = false;
-                    }
-                }
-                Vec::new()
-            }
-            CoreEvent::MuteEventsReceived(events) => {
-                for ev in events {
-                    let active = ev.muted && ev.muted_until.is_none_or(|until| until > now_unix);
-                    if active {
-                        let until = ev.muted_until.unwrap_or(-1);
-                        self.muted_threads.insert(ev.thread_id.clone(), until);
-                    } else {
-                        self.muted_threads.remove(&ev.thread_id);
-                    }
-                    if let Some(meta) = self.thread_meta.get_mut(&ev.thread_id) {
-                        meta.unread_muted = active;
-                        meta.unread_muted_until = if active { ev.muted_until } else { None };
-                        meta.settings_fresh = true;
-                        meta.presentation_muted = active;
-                    }
-                }
-                Vec::new()
-            }
-            CoreEvent::ThreadsUpdated(threads) => {
-                for thread in threads {
-                    self.upsert_thread_meta(thread);
-                }
-                Vec::new()
-            }
-            CoreEvent::LoggedOut | CoreEvent::LocalDataWiped | CoreEvent::SessionExpired(_) => {
+            CoreEvent::LoggedOut
+            | CoreEvent::LocalDataWiped
+            | CoreEvent::SessionExpired(_)
+            | CoreEvent::AccountSwitched { .. } => {
                 self.clear_session_state();
-                Vec::new()
-            }
-            CoreEvent::AccountSwitched { threads, .. } => {
-                self.clear_session_state();
-                for thread in threads {
-                    self.thread_meta.insert(
-                        thread.id.clone(),
-                        ThreadNotificationMeta::from_thread(thread),
-                    );
-                }
                 Vec::new()
             }
             CoreEvent::WsMessagesReceived(threads) => {
@@ -328,20 +199,10 @@ impl DesktopNotificationTracker {
     }
 
     fn clear_session_state(&mut self) {
-        self.thread_meta.clear();
-        self.muted_threads.clear();
-        self.hidden_threads.clear();
         self.active_thread_id = None;
         self.seen_keys.clear();
         self.seen_order.clear();
         self.active_incoming_call_peer = None;
-    }
-
-    fn upsert_thread_meta(&mut self, thread: &Thread) {
-        self.thread_meta
-            .entry(thread.id.clone())
-            .and_modify(|meta| meta.merge_thread(thread))
-            .or_insert_with(|| ThreadNotificationMeta::from_thread(thread));
     }
 
     fn is_thread_suppressed(
@@ -353,15 +214,7 @@ impl DesktopNotificationTracker {
         if !self.enable_notifications {
             return true;
         }
-        if !thread_id.is_empty() && self.hidden_threads.contains(thread_id) {
-            return true;
-        }
-        let settings_muted_until = self.muted_threads.get(thread_id).copied();
-        if let Some(meta) = self.thread_meta.get(thread_id) {
-            if meta.presentation_hidden || meta.is_muted_at(settings_muted_until, now_unix) {
-                return true;
-            }
-        } else if settings_muted_until.is_some_and(|until| until == -1 || until > now_unix) {
+        if self.policy.is_hidden(thread_id) || self.policy.is_muted_at(thread_id, now_unix) {
             return true;
         }
         focus.is_actively_focused()
@@ -390,7 +243,6 @@ impl DesktopNotificationTracker {
     ) -> Vec<DesktopNotification> {
         let mut out = Vec::new();
         for thread in threads {
-            self.upsert_thread_meta(thread);
             if thread.messages.is_empty() {
                 continue;
             }
@@ -416,10 +268,7 @@ impl DesktopNotificationTracker {
             let Some((latest_msg, dedup_key)) = eligible.last() else {
                 continue;
             };
-            let cached_name = self
-                .thread_meta
-                .get(&thread.id)
-                .map(|meta| meta.name.as_str());
+            let cached_name = self.policy.thread_name(&thread.id);
             let title = format_message_title(thread, cached_name, latest_msg);
             let base_body = format_message_body(thread.is_group, latest_msg);
             let body = if eligible.len() > 1 {
@@ -431,11 +280,7 @@ impl DesktopNotificationTracker {
                 thread
                     .avatar
                     .as_deref()
-                    .or_else(|| {
-                        self.thread_meta
-                            .get(&thread.id)
-                            .and_then(|meta| meta.avatar.as_deref())
-                    })
+                    .or_else(|| self.policy.thread_avatar(&thread.id))
                     .map(str::trim)
                     .filter(|url| !url.is_empty())
                     .map(str::to_string)
@@ -487,9 +332,9 @@ impl DesktopNotificationTracker {
             }
         };
         let cached_name = self
-            .thread_meta
-            .get(peer_id)
-            .map(|meta| meta.name.trim())
+            .policy
+            .thread_name(peer_id)
+            .map(str::trim)
             .filter(|name| !name.is_empty());
         let title = if !peer_name.trim().is_empty() {
             peer_name.trim().to_string()
@@ -499,9 +344,8 @@ impl DesktopNotificationTracker {
             "Cuộc gọi đến".to_string()
         };
         let avatar_url = if self.notification_show_avatar {
-            self.thread_meta
-                .get(peer_id)
-                .and_then(|meta| meta.avatar.as_deref())
+            self.policy
+                .thread_avatar(peer_id)
                 .map(str::trim)
                 .filter(|url| !url.is_empty())
                 .map(str::to_string)
@@ -608,6 +452,13 @@ fn truncate_chars(input: &str, max_chars: usize) -> String {
 /// Synthesizes a short, soft two-note PCM16 mono 44.1 kHz WAV chime for desktop
 /// notification playback on Linux compositors whose notification daemon ignores
 /// the `org.freedesktop.Notifications` `sound-name` D-Bus hint.
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(
+        dead_code,
+        reason = "used on Linux notification chime playback and in unit tests"
+    )
+)]
 #[must_use]
 pub fn synthesize_notification_chime_wav() -> Vec<u8> {
     const SAMPLE_RATE: u32 = 44_100;
@@ -652,12 +503,13 @@ pub fn synthesize_notification_chime_wav() -> Vec<u8> {
 }
 
 /// Ensures the synthesized notification chime WAV exists in `dir` and returns its path.
-pub fn ensure_notification_chime_wav_file(
+#[cfg(target_os = "linux")]
+pub async fn ensure_notification_chime_wav_file(
     dir: &std::path::Path,
 ) -> std::io::Result<std::path::PathBuf> {
-    std::fs::create_dir_all(dir)?;
+    tokio::fs::create_dir_all(dir).await?;
     let path = dir.join("alolite-notification-chime.wav");
-    std::fs::write(&path, synthesize_notification_chime_wav())?;
+    tokio::fs::write(&path, synthesize_notification_chime_wav()).await?;
     Ok(path)
 }
 
@@ -695,7 +547,8 @@ fn notification_http_client() -> &'static reqwest::Client {
             if attempt.previous().len() >= NOTIFICATION_AVATAR_MAX_REDIRECTS {
                 return attempt.stop();
             }
-            if crate::services::media_pipeline::validate_media_url(attempt.url().as_str()).is_err()
+            if alolite_core::services::media_pipeline::validate_media_url(attempt.url().as_str())
+                .is_err()
             {
                 return attempt.error("blocked redirect target");
             }
@@ -711,17 +564,26 @@ fn notification_http_client() -> &'static reqwest::Client {
 
 /// Ensures the AloLite notification app icon PNG exists in `dir` with private permissions and
 /// atomic writes, and returns its path.
-pub fn ensure_notification_app_icon_file(
+pub async fn ensure_notification_app_icon_file(
     dir: &std::path::Path,
 ) -> std::io::Result<std::path::PathBuf> {
     let path = dir.join("alolite-notification-icon.png");
-    crate::common::data_dir::ensure_parent_dir(&path)
-        .map_err(|err| std::io::Error::other(err.to_string()))?;
-    let up_to_date = std::fs::metadata(&path)
+    let up_to_date = tokio::fs::metadata(&path)
+        .await
         .is_ok_and(|meta| meta.is_file() && meta.len() == NOTIFICATION_APP_ICON_BYTES.len() as u64);
     if !up_to_date {
-        crate::common::data_dir::write_private_atomic(&path, NOTIFICATION_APP_ICON_BYTES)
-            .map_err(|err| std::io::Error::other(err.to_string()))?;
+        let write_path = path.clone();
+        tokio::task::spawn_blocking(move || {
+            alolite_core::common::data_dir::ensure_parent_dir(&write_path)
+                .map_err(|err| std::io::Error::other(err.to_string()))?;
+            alolite_core::common::data_dir::write_private_atomic(
+                &write_path,
+                NOTIFICATION_APP_ICON_BYTES,
+            )
+            .map_err(|err| std::io::Error::other(err.to_string()))
+        })
+        .await
+        .map_err(|err| std::io::Error::other(err.to_string()))??;
     }
     Ok(path)
 }
@@ -732,7 +594,7 @@ pub fn cached_notification_avatar_path(
     avatar_url: &str,
 ) -> std::path::PathBuf {
     use sha2::{Digest, Sha256};
-    let hash = crate::common::hex_lower(&Sha256::digest(avatar_url.as_bytes()));
+    let hash = alolite_core::common::hex_lower(&Sha256::digest(avatar_url.as_bytes()));
     let short = hash.get(..16).unwrap_or("0000000000000000");
     dir.join("notification-avatars")
         .join(format!("ava_{short}.png"))
@@ -742,26 +604,26 @@ fn safe_rendered_avatar_cache_path(
     rendered_media_dir: &std::path::Path,
     thread_id: &str,
 ) -> std::path::PathBuf {
-    let stem = crate::common::data_dir::safe_media_cache_stem(&format!("ava_{thread_id}"));
+    let stem = alolite_core::common::data_dir::safe_media_cache_stem(&format!("ava_{thread_id}"));
     rendered_media_dir.join(format!("{stem}.png"))
 }
 
-fn prune_notification_avatars_with_limits(
+async fn prune_notification_avatars_with_limits(
     cache_dir: &std::path::Path,
     max_bytes: u64,
     max_files: usize,
     stale_tmp_age: std::time::Duration,
 ) {
-    let Ok(entries) = std::fs::read_dir(cache_dir) else {
+    let Ok(mut entries) = tokio::fs::read_dir(cache_dir).await else {
         return;
     };
     let now = std::time::SystemTime::now();
     let mut png_files: Vec<(std::path::PathBuf, u64, std::time::SystemTime)> = Vec::new();
     let mut total_bytes: u64 = 0;
 
-    for entry in entries.flatten() {
+    while let Ok(Some(entry)) = entries.next_entry().await {
         let path = entry.path();
-        let Ok(meta) = entry.metadata() else {
+        let Ok(meta) = entry.metadata().await else {
             continue;
         };
         if !meta.is_file() {
@@ -779,7 +641,7 @@ fn prune_notification_avatars_with_limits(
                     clippy::let_underscore_must_use,
                     reason = "best-effort stale notification avatar temp cleanup"
                 )]
-                let _ = std::fs::remove_file(&path);
+                let _ = tokio::fs::remove_file(&path).await;
             }
             continue;
         }
@@ -800,14 +662,14 @@ fn prune_notification_avatars_with_limits(
         if total_bytes <= max_bytes && remaining_files <= max_files {
             break;
         }
-        if std::fs::remove_file(&path).is_ok() {
+        if tokio::fs::remove_file(&path).await.is_ok() {
             total_bytes = total_bytes.saturating_sub(size);
             remaining_files = remaining_files.saturating_sub(1);
         }
     }
 }
 
-fn maybe_prune_notification_avatars(cache_dir: &std::path::Path) {
+async fn maybe_prune_notification_avatars(cache_dir: &std::path::Path) {
     let count = NOTIFICATION_AVATAR_WRITE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     if count.is_multiple_of(NOTIFICATION_AVATARS_PRUNE_INTERVAL) {
         prune_notification_avatars_with_limits(
@@ -815,17 +677,18 @@ fn maybe_prune_notification_avatars(cache_dir: &std::path::Path) {
             NOTIFICATION_AVATARS_MAX_BYTES,
             NOTIFICATION_AVATARS_MAX_FILES,
             NOTIFICATION_STALE_TMP_AGE,
-        );
+        )
+        .await;
     }
 }
 
 fn encode_notification_avatar_png(bytes: &[u8], dest: &std::path::Path) -> bool {
-    let dyn_img = match crate::services::thumbnail::decode_bounded_image(bytes) {
+    let dyn_img = match alolite_core::services::thumbnail::decode_bounded_image(bytes) {
         Ok(img) => img,
         Err(err) => {
-            crate::logger::log_tag(
+            alolite_core::logger::log_tag(
                 "notifications",
-                crate::logger::LogLevel::Debug,
+                alolite_core::logger::LogLevel::Debug,
                 &format!("rejected notification avatar image: {err:?}"),
             );
             return false;
@@ -847,35 +710,32 @@ fn encode_notification_avatar_png(bytes: &[u8], dest: &std::path::Path) -> bool 
         &mut std::io::Cursor::new(&mut png_bytes),
         image::ImageFormat::Png,
     ) {
-        crate::logger::log_tag(
+        alolite_core::logger::log_tag(
             "notifications",
-            crate::logger::LogLevel::Warn,
+            alolite_core::logger::LogLevel::Warn,
             &format!("failed to encode notification avatar png: {err}"),
         );
         return false;
     }
 
-    if let Err(err) = crate::common::data_dir::ensure_parent_dir(dest) {
-        crate::logger::log_tag(
+    if let Err(err) = alolite_core::common::data_dir::ensure_parent_dir(dest) {
+        alolite_core::logger::log_tag(
             "notifications",
-            crate::logger::LogLevel::Warn,
+            alolite_core::logger::LogLevel::Warn,
             &format!("failed to prepare notification avatar dir: {err}"),
         );
         return false;
     }
-    if let Err(err) = crate::common::data_dir::write_private_atomic(dest, &png_bytes) {
-        crate::logger::log_tag(
+    if let Err(err) = alolite_core::common::data_dir::write_private_atomic(dest, &png_bytes) {
+        alolite_core::logger::log_tag(
             "notifications",
-            crate::logger::LogLevel::Warn,
+            alolite_core::logger::LogLevel::Warn,
             &format!(
                 "failed to write notification avatar {}: {err}",
                 dest.display()
             ),
         );
         return false;
-    }
-    if let Some(parent) = dest.parent() {
-        maybe_prune_notification_avatars(parent);
     }
     true
 }
@@ -927,11 +787,12 @@ pub async fn prepare_notification_avatar_file(
     //    limits. Local filesystem paths in `avatar_url` are intentionally rejected.
     if let Some(raw_url) = trimmed_url {
         if raw_url.starts_with("http://") || raw_url.starts_with("https://") {
-            let fetch_url = crate::storage::jxl_to_jpg_url(raw_url);
-            if let Err(err) = crate::services::media_pipeline::validate_media_url(&fetch_url) {
-                crate::logger::log_tag(
+            let fetch_url = alolite_core::protocol::messaging::attachments::jxl_to_jpg_url(raw_url);
+            if let Err(err) = alolite_core::services::media_pipeline::validate_media_url(&fetch_url)
+            {
+                alolite_core::logger::log_tag(
                     "notifications",
-                    crate::logger::LogLevel::Warn,
+                    alolite_core::logger::LogLevel::Warn,
                     &format!("blocked unsafe notification avatar url: {err:?}"),
                 );
                 return None;
@@ -940,15 +801,15 @@ pub async fn prepare_notification_avatar_file(
             let resp = match notification_http_client().get(&fetch_url).send().await {
                 Ok(resp) => resp,
                 Err(err) => {
-                    crate::logger::log_tag(
+                    alolite_core::logger::log_tag(
                         "notifications",
-                        crate::logger::LogLevel::Debug,
+                        alolite_core::logger::LogLevel::Debug,
                         &format!("notification avatar fetch failed: {err}"),
                     );
                     return None;
                 }
             };
-            let raw_vec = match crate::services::media_resources::read_bounded_response(
+            let raw_vec = match alolite_core::services::media_resources::read_bounded_response(
                 resp,
                 NOTIFICATION_AVATAR_MAX_DOWNLOAD_BYTES,
             )
@@ -956,9 +817,9 @@ pub async fn prepare_notification_avatar_file(
             {
                 Ok(bytes) => bytes,
                 Err(err) => {
-                    crate::logger::log_tag(
+                    alolite_core::logger::log_tag(
                         "notifications",
-                        crate::logger::LogLevel::Debug,
+                        alolite_core::logger::LogLevel::Debug,
                         &format!("notification avatar download rejected: {err:?}"),
                     );
                     return None;
@@ -970,12 +831,17 @@ pub async fn prepare_notification_avatar_file(
             })
             .await
             {
-                Ok(true) => return Some(cached),
+                Ok(true) => {
+                    if let Some(parent) = cached.parent() {
+                        maybe_prune_notification_avatars(parent).await;
+                    }
+                    return Some(cached);
+                }
                 Ok(false) => {}
                 Err(err) => {
-                    crate::logger::log_tag(
+                    alolite_core::logger::log_tag(
                         "notifications",
-                        crate::logger::LogLevel::Warn,
+                        alolite_core::logger::LogLevel::Warn,
                         &format!("notification avatar encode task failed: {err}"),
                     );
                 }
@@ -1007,22 +873,13 @@ pub async fn prepare_notification_icon_file(
         return Some(avatar);
     }
 
-    let dir = icon_cache_dir.to_path_buf();
-    match tokio::task::spawn_blocking(move || ensure_notification_app_icon_file(&dir)).await {
-        Ok(Ok(path)) => Some(path),
-        Ok(Err(err)) => {
-            crate::logger::log_tag(
-                "notifications",
-                crate::logger::LogLevel::Debug,
-                &format!("prepare notification app icon failed: {err}"),
-            );
-            None
-        }
+    match ensure_notification_app_icon_file(icon_cache_dir).await {
+        Ok(path) => Some(path),
         Err(err) => {
-            crate::logger::log_tag(
+            alolite_core::logger::log_tag(
                 "notifications",
-                crate::logger::LogLevel::Warn,
-                &format!("prepare notification app icon task failed: {err}"),
+                alolite_core::logger::LogLevel::Debug,
+                &format!("prepare notification app icon failed: {err}"),
             );
             None
         }
@@ -1031,8 +888,10 @@ pub async fn prepare_notification_icon_file(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
-    use crate::protocol::messaging::unread::MuteControlEvent;
+    use alolite_core::protocol::messaging::unread::MuteControlEvent;
 
     fn sample_msg(id: &str, sender: &str, text: &str, is_outgoing: bool) -> ChatMessage {
         ChatMessage {
@@ -1631,15 +1490,15 @@ mod tests {
         assert!(peak > 1_000, "chime should have audible non-zero amplitude");
     }
 
-    #[test]
-    fn ensure_notification_app_icon_file_writes_valid_png_and_is_idempotent() {
+    #[tokio::test]
+    async fn ensure_notification_app_icon_file_writes_valid_png_and_is_idempotent() {
         let dir = tempfile::tempdir().unwrap();
-        let first = ensure_notification_app_icon_file(dir.path()).unwrap();
+        let first = ensure_notification_app_icon_file(dir.path()).await.unwrap();
         assert!(first.is_file());
         let bytes = std::fs::read(&first).unwrap();
         assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
 
-        let second = ensure_notification_app_icon_file(dir.path()).unwrap();
+        let second = ensure_notification_app_icon_file(dir.path()).await.unwrap();
         assert_eq!(first, second);
     }
 
@@ -1747,7 +1606,7 @@ mod tests {
         );
 
         let call_event = CoreEvent::CallStateChanged {
-            phase: crate::core::events::CallPhase::IncomingRinging,
+            phase: alolite_core::core::events::CallPhase::IncomingRinging,
             call_id: Some(77),
             peer_id: Some("peer_1".into()),
             peer_name: Some("Bob".into()),
@@ -1834,8 +1693,8 @@ mod tests {
         assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
     }
 
-    #[test]
-    fn prune_notification_avatars_evicts_oldest_and_stale_temps() {
+    #[tokio::test]
+    async fn prune_notification_avatars_evicts_oldest_and_stale_temps() {
         let dir = tempfile::tempdir().unwrap();
         for i in 0..4 {
             let p = dir.path().join(format!("ava_{i}.png"));
@@ -1850,7 +1709,8 @@ mod tests {
             u64::MAX,
             2,
             std::time::Duration::from_secs(0),
-        );
+        )
+        .await;
 
         assert!(!stale_tmp.exists());
         assert!(!dir.path().join("ava_0.png").exists());

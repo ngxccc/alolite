@@ -263,7 +263,7 @@ fn is_windows_reserved_stem(stem: &str) -> bool {
     )
 }
 
-pub(crate) fn safe_media_cache_stem(key: &str) -> String {
+pub fn safe_media_cache_stem(key: &str) -> String {
     let valid_allowlist = !key.is_empty()
         && key.len() <= 96
         && key

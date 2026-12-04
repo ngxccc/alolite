@@ -6,9 +6,6 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use alolite_core::core::desktop_notifications::{
-    DesktopNotification, DesktopNotificationTracker, NotificationActionTarget, WindowFocusState,
-};
 use alolite_core::protocol::messaging::Thread;
 use alolite_core::{logger, AppSettings, CoreEvent};
 use tauri::{AppHandle, Emitter, Manager};
@@ -16,6 +13,9 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 
 use crate::deep_link::{self, DeepLinkAction, PendingDeepLinkState};
+use crate::state::notifications::{
+    DesktopNotification, DesktopNotificationTracker, NotificationActionTarget, WindowFocusState,
+};
 
 const MAX_TRACKED_TARGETS: usize = 256;
 #[cfg(target_os = "linux")]
@@ -339,23 +339,16 @@ impl NotificationController {
 
             #[cfg(target_os = "linux")]
             {
-                let app_icon_dir = icon_cache_dir.clone();
-                let app_icon = tauri::async_runtime::spawn_blocking(move || {
-                    cached_linux_app_icon_path(&app_icon_dir)
-                })
-                .await
-                .ok()
-                .flatten();
+                let app_icon = cached_linux_app_icon_path(&icon_cache_dir).await;
 
-                let avatar_path =
-                    alolite_core::core::desktop_notifications::prepare_notification_avatar_file(
-                        &icon_cache_dir,
-                        rendered_media_cache_dir.as_deref(),
-                        &note.target.thread_id,
-                        note.avatar_url.as_deref(),
-                        show_avatar,
-                    )
-                    .await;
+                let avatar_path = crate::state::notifications::prepare_notification_avatar_file(
+                    &icon_cache_dir,
+                    rendered_media_cache_dir.as_deref(),
+                    &note.target.thread_id,
+                    note.avatar_url.as_deref(),
+                    show_avatar,
+                )
+                .await;
 
                 // Abort if the thread was opened or session reset while avatar download was in flight.
                 let still_active = targets
@@ -367,9 +360,7 @@ impl NotificationController {
                 }
 
                 let escaped_body =
-                    alolite_core::core::desktop_notifications::escape_freedesktop_notification_markup(
-                        &note.body,
-                    );
+                    crate::state::notifications::escape_freedesktop_notification_markup(&note.body);
                 let mut notif = notify_rust::Notification::new();
                 notif
                     .appname("AloLite")
@@ -450,8 +441,8 @@ impl NotificationController {
 
                         if note.play_sound {
                             let app_for_sound = app.clone();
-                            tauri::async_runtime::spawn_blocking(move || {
-                                play_linux_notification_sound(&app_for_sound);
+                            tauri::async_runtime::spawn(async move {
+                                play_linux_notification_sound(&app_for_sound).await;
                             });
                         }
                     }
@@ -482,15 +473,14 @@ impl NotificationController {
 
             #[cfg(not(target_os = "linux"))]
             {
-                let icon_path =
-                    alolite_core::core::desktop_notifications::prepare_notification_icon_file(
-                        &icon_cache_dir,
-                        rendered_media_cache_dir.as_deref(),
-                        &note.target.thread_id,
-                        note.avatar_url.as_deref(),
-                        show_avatar,
-                    )
-                    .await;
+                let icon_path = crate::state::notifications::prepare_notification_icon_file(
+                    &icon_cache_dir,
+                    rendered_media_cache_dir.as_deref(),
+                    &note.target.thread_id,
+                    note.avatar_url.as_deref(),
+                    show_avatar,
+                )
+                .await;
 
                 // Abort if the thread was opened or session reset while avatar download was in flight.
                 let still_active = targets
@@ -578,15 +568,14 @@ fn path_to_file_uri(path: &std::path::Path) -> String {
 }
 
 #[cfg(target_os = "linux")]
-fn cached_linux_app_icon_path(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+async fn cached_linux_app_icon_path(dir: &std::path::Path) -> Option<std::path::PathBuf> {
     use std::path::PathBuf;
-    use std::sync::OnceLock;
+    use tokio::sync::OnceCell;
 
-    static APP_ICON_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
+    static APP_ICON_PATH: OnceCell<Option<PathBuf>> = OnceCell::const_new();
     APP_ICON_PATH
-        .get_or_init(|| {
-            match alolite_core::core::desktop_notifications::ensure_notification_app_icon_file(dir)
-            {
+        .get_or_init(|| async {
+            match crate::state::notifications::ensure_notification_app_icon_file(dir).await {
                 Ok(path) => Some(path),
                 Err(err) => {
                     logger::log_tag(
@@ -598,18 +587,20 @@ fn cached_linux_app_icon_path(dir: &std::path::Path) -> Option<std::path::PathBu
                 }
             }
         })
+        .await
         .clone()
 }
 
 #[cfg(target_os = "linux")]
-fn play_linux_notification_sound(app: &AppHandle) {
+async fn play_linux_notification_sound(app: &AppHandle) {
     use std::path::PathBuf;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     use std::sync::atomic::AtomicU64;
-    use std::sync::OnceLock;
+    use tokio::process::Command;
+    use tokio::sync::OnceCell;
 
     static LAST_PLAYED_MS: AtomicU64 = AtomicU64::new(0);
-    static CHIME_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
+    static CHIME_PATH: OnceCell<Option<PathBuf>> = OnceCell::const_new();
 
     let now_ms = alolite_core::clock::now_ms();
     let prev = LAST_PLAYED_MS.load(Ordering::Relaxed);
@@ -623,23 +614,25 @@ fn play_linux_notification_sound(app: &AppHandle) {
         return;
     }
 
-    let wav_path = CHIME_PATH.get_or_init(|| {
-        let dir = app
-            .path()
-            .app_cache_dir()
-            .unwrap_or_else(|_| std::env::temp_dir());
-        match alolite_core::core::desktop_notifications::ensure_notification_chime_wav_file(&dir) {
-            Ok(path) => Some(path),
-            Err(err) => {
-                logger::log_tag(
-                    "notifications",
-                    logger::LogLevel::Debug,
-                    &format!("prepare notification chime wav failed: {err}"),
-                );
-                None
+    let wav_path = CHIME_PATH
+        .get_or_init(|| async {
+            let dir = app
+                .path()
+                .app_cache_dir()
+                .unwrap_or_else(|_| std::env::temp_dir());
+            match crate::state::notifications::ensure_notification_chime_wav_file(&dir).await {
+                Ok(path) => Some(path),
+                Err(err) => {
+                    logger::log_tag(
+                        "notifications",
+                        logger::LogLevel::Debug,
+                        &format!("prepare notification chime wav failed: {err}"),
+                    );
+                    None
+                }
             }
-        }
-    });
+        })
+        .await;
 
     if let Some(path) = wav_path.as_deref() {
         let players: [(&str, &[&str]); 3] = [("pw-play", &[]), ("paplay", &[]), ("aplay", &["-q"])];
@@ -651,6 +644,7 @@ fn play_linux_notification_sound(app: &AppHandle) {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status()
+                .await
             {
                 if status.success() {
                     return;
@@ -665,6 +659,7 @@ fn play_linux_notification_sound(app: &AppHandle) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
+        .await
     {
         logger::log_tag(
             "notifications",
