@@ -1,6 +1,6 @@
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
+use alolite_core::logger;
 use tauri::{AppHandle, Emitter, Manager};
 use url::Url;
 
@@ -14,29 +14,57 @@ pub enum DeepLinkAction {
 }
 
 #[derive(Default)]
+struct PendingInner {
+    frontend_ready: bool,
+    pending: Option<DeepLinkAction>,
+}
+
+#[derive(Default)]
 pub struct PendingDeepLinkState {
-    frontend_ready: AtomicBool,
-    pending: Mutex<Option<DeepLinkAction>>,
+    inner: Mutex<PendingInner>,
 }
 
 impl PendingDeepLinkState {
-    pub fn record_or_emit(&self, app: &AppHandle, action: DeepLinkAction) {
-        if self.frontend_ready.load(Ordering::Acquire) {
-            drop(app.emit("deep-link", action));
-            return;
+    /// Buffers `action` while the frontend is booting; once `take_pending` has run,
+    /// returns `Some(action)` so the caller emits it immediately outside the lock.
+    fn queue_or_ready(&self, action: DeepLinkAction) -> Option<DeepLinkAction> {
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.frontend_ready {
+            Some(action)
+        } else {
+            guard.pending = Some(action);
+            None
         }
-        if let Ok(mut guard) = self.pending.lock() {
-            *guard = Some(action);
+    }
+
+    pub fn record_or_emit(&self, app: &AppHandle, action: DeepLinkAction) {
+        if let Some(ready_action) = self.queue_or_ready(action) {
+            if let Err(err) = app.emit("deep-link", ready_action) {
+                logger::log_error("deep-link", &format!("emit deep-link event: {err}"));
+            }
         }
     }
 
     pub fn take_pending(&self) -> Option<DeepLinkAction> {
-        self.frontend_ready.store(true, Ordering::Release);
-        self.pending.lock().ok().and_then(|mut g| g.take())
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.frontend_ready = true;
+        guard.pending.take()
     }
 }
 
 pub fn focus_main_window(app: &AppHandle) {
+    if let Some(state) = app.try_state::<crate::commands::AppCoreState>() {
+        if let Some(tray) = &state.tray {
+            tray.show_main_window();
+            return;
+        }
+    }
     if let Some(win) = app.get_webview_window("main") {
         drop(win.unminimize());
         drop(win.show());
@@ -51,8 +79,8 @@ pub fn dispatch_deep_link_url(app: &AppHandle, raw_url: &str) -> bool {
     focus_main_window(app);
     if let Some(state) = app.try_state::<PendingDeepLinkState>() {
         state.record_or_emit(app, action);
-    } else {
-        drop(app.emit("deep-link", action));
+    } else if let Err(err) = app.emit("deep-link", action) {
+        logger::log_error("deep-link", &format!("emit deep-link event: {err}"));
     }
     true
 }
@@ -71,16 +99,53 @@ fn is_zalo_uri(raw: &str) -> bool {
             .is_some_and(|prefix| prefix.eq_ignore_ascii_case("zalo://"))
 }
 
-fn query_param(url: &Url, keys: &[&str]) -> Option<String> {
-    url.query_pairs().find_map(|(k, v)| {
-        let matched = keys.iter().any(|target| k.eq_ignore_ascii_case(target));
-        if matched {
-            let trimmed = v.trim();
-            (!trimmed.is_empty()).then(|| trimmed.to_string())
-        } else {
-            None
+/// Decodes `%XX` sequences without converting `+` into spaces, preserving `+84...` phone prefixes.
+fn percent_decode_preserve_plus(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if let (Some(&h1), Some(&h2)) = (bytes.get(i + 1), bytes.get(i + 2)) {
+                if let (Some(d1), Some(d2)) = (hex_val(h1), hex_val(h2)) {
+                    out.push((d1 << 4) | d2);
+                    i += 3;
+                    continue;
+                }
+            }
         }
-    })
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn raw_query_param(url: &Url, keys: &[&str]) -> Option<String> {
+    let query = url.query()?;
+    for pair in query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (raw_k, raw_v) = pair.split_once('=').unwrap_or((pair, ""));
+        let key = percent_decode_preserve_plus(raw_k);
+        if keys.iter().any(|target| key.eq_ignore_ascii_case(&target)) {
+            let val = percent_decode_preserve_plus(raw_v);
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
 }
 
 fn normalize_phone(raw: &str) -> Option<String> {
@@ -101,9 +166,13 @@ fn normalize_phone(raw: &str) -> Option<String> {
 }
 
 fn first_path_segment(url: &Url) -> Option<String> {
-    url.path_segments()
-        .and_then(|mut segs| segs.find(|s| !s.trim().is_empty()))
-        .map(|s| s.trim().to_string())
+    url.path_segments().and_then(|mut segs| {
+        segs.find_map(|s| {
+            let decoded = percent_decode_preserve_plus(s);
+            let trimmed = decoded.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        })
+    })
 }
 
 fn is_numeric_or_group_id(id: &str) -> bool {
@@ -112,6 +181,57 @@ fn is_numeric_or_group_id(id: &str) -> bool {
         .or_else(|| id.strip_prefix('g'))
         .unwrap_or(id);
     !clean.is_empty() && clean.chars().all(|c| c.is_ascii_digit())
+}
+
+fn parse_conversation_like(url: &Url, raw_url: &str, path_seg: Option<String>) -> DeepLinkAction {
+    if let Some(phone_raw) = raw_query_param(url, &["phone", "sdt"]) {
+        return match normalize_phone(&phone_raw) {
+            Some(phone) => DeepLinkAction::LookupPhone { phone },
+            None => DeepLinkAction::Unsupported {
+                raw_url: raw_url.to_string(),
+                reason: "Số điện thoại trong liên kết zalo:// không hợp lệ.".to_string(),
+            },
+        };
+    }
+    if let Some(gid) = raw_query_param(url, &["gid", "group_id", "groupId"]) {
+        if is_numeric_or_group_id(&gid) {
+            return DeepLinkAction::OpenThread {
+                thread_id: gid,
+                is_group: true,
+            };
+        }
+        return DeepLinkAction::Unsupported {
+            raw_url: raw_url.to_string(),
+            reason: "ID nhóm trong liên kết zalo:// không hợp lệ.".to_string(),
+        };
+    }
+    if let Some(uid) = raw_query_param(url, &["uid", "id", "user_id", "userId"]) {
+        let is_group = uid.starts_with('g') || uid.starts_with("group_");
+        if is_numeric_or_group_id(&uid) {
+            return DeepLinkAction::OpenThread {
+                thread_id: uid,
+                is_group,
+            };
+        }
+        return DeepLinkAction::Unsupported {
+            raw_url: raw_url.to_string(),
+            reason: "ID hội thoại trong liên kết zalo:// không hợp lệ.".to_string(),
+        };
+    }
+    if let Some(seg) = path_seg {
+        let is_group = seg.starts_with('g') || seg.starts_with("group_");
+        if is_numeric_or_group_id(&seg) {
+            return DeepLinkAction::OpenThread {
+                thread_id: seg,
+                is_group,
+            };
+        }
+        return DeepLinkAction::Unsupported {
+            raw_url: raw_url.to_string(),
+            reason: "Định danh hội thoại trong liên kết zalo:// không hợp lệ.".to_string(),
+        };
+    }
+    DeepLinkAction::FocusOnly
 }
 
 pub fn parse_zalo_deep_link(raw: &str) -> Option<DeepLinkAction> {
@@ -132,7 +252,29 @@ pub fn parse_zalo_deep_link(raw: &str) -> Option<DeepLinkAction> {
     let host = url.host_str().unwrap_or("").to_ascii_lowercase();
     let path_seg = first_path_segment(&url);
 
-    if (host.is_empty() || host == "open") && path_seg.is_none() && url.query().is_none() {
+    if host.is_empty() || host == "open" {
+        if raw_query_param(
+            &url,
+            &[
+                "phone", "sdt", "gid", "group_id", "groupId", "uid", "id", "user_id", "userId",
+            ],
+        )
+        .is_some()
+        {
+            return Some(parse_conversation_like(&url, trimmed, None));
+        }
+        if let Some(seg) = path_seg {
+            if matches!(
+                seg.to_ascii_lowercase().as_str(),
+                "conversation" | "chat" | "profile" | "user" | "p"
+            ) {
+                return Some(DeepLinkAction::FocusOnly);
+            }
+            return Some(DeepLinkAction::Unsupported {
+                raw_url: trimmed.to_string(),
+                reason: "Định dạng liên kết zalo:// này chưa được hỗ trợ.".to_string(),
+            });
+        }
         return Some(DeepLinkAction::FocusOnly);
     }
 
@@ -140,40 +282,11 @@ pub fn parse_zalo_deep_link(raw: &str) -> Option<DeepLinkAction> {
         host.as_str(),
         "conversation" | "chat" | "profile" | "user" | "p"
     ) {
-        if let Some(phone_raw) = query_param(&url, &["phone", "sdt"]) {
-            return Some(match normalize_phone(&phone_raw) {
-                Some(phone) => DeepLinkAction::LookupPhone { phone },
-                None => DeepLinkAction::Unsupported {
-                    raw_url: trimmed.to_string(),
-                    reason: "Số điện thoại trong liên kết zalo:// không hợp lệ.".to_string(),
-                },
-            });
-        }
-        if let Some(gid) = query_param(&url, &["gid", "group_id", "groupId"]) {
-            return Some(DeepLinkAction::OpenThread {
-                thread_id: gid,
-                is_group: true,
-            });
-        }
-        if let Some(uid) = query_param(&url, &["uid", "id", "user_id", "userId"]) {
-            let is_group = uid.starts_with('g') || uid.starts_with("group_");
-            return Some(DeepLinkAction::OpenThread {
-                thread_id: uid,
-                is_group,
-            });
-        }
-        if let Some(seg) = path_seg {
-            let is_group = seg.starts_with('g') || seg.starts_with("group_");
-            return Some(DeepLinkAction::OpenThread {
-                thread_id: seg,
-                is_group,
-            });
-        }
-        return Some(DeepLinkAction::FocusOnly);
+        return Some(parse_conversation_like(&url, trimmed, path_seg));
     }
 
     if matches!(host.as_str(), "group" | "g") {
-        if let Some(gid) = query_param(&url, &["gid", "group_id", "groupId", "id"]) {
+        if let Some(gid) = raw_query_param(&url, &["gid", "group_id", "groupId", "id"]) {
             if is_numeric_or_group_id(&gid) {
                 return Some(DeepLinkAction::OpenThread {
                     thread_id: gid,
@@ -196,7 +309,7 @@ pub fn parse_zalo_deep_link(raw: &str) -> Option<DeepLinkAction> {
     }
 
     if matches!(host.as_str(), "qr" | "zaloapp.com" | "zalo.me") {
-        if let Some(phone_raw) = query_param(&url, &["phone", "sdt"]) {
+        if let Some(phone_raw) = raw_query_param(&url, &["phone", "sdt"]) {
             if let Some(phone) = normalize_phone(&phone_raw) {
                 return Some(DeepLinkAction::LookupPhone { phone });
             }
@@ -226,6 +339,10 @@ mod tests {
             extract_first_zalo_url_from_args(["alolite-desktop", "--foo", "zalo://open"]),
             Some("zalo://open")
         );
+        assert_eq!(
+            extract_first_zalo_url_from_args(["alolite-desktop", "--profile", "work"]),
+            None
+        );
     }
 
     #[test]
@@ -235,8 +352,25 @@ mod tests {
             Some(DeepLinkAction::FocusOnly)
         );
         assert_eq!(
-            parse_zalo_deep_link("ZALO://open"),
+            parse_zalo_deep_link("zalo://?"),
             Some(DeepLinkAction::FocusOnly)
+        );
+        assert_eq!(
+            parse_zalo_deep_link("ZALO://open/"),
+            Some(DeepLinkAction::FocusOnly)
+        );
+        assert_eq!(
+            parse_zalo_deep_link("zalo://?uid=100200300"),
+            Some(DeepLinkAction::OpenThread {
+                thread_id: "100200300".to_string(),
+                is_group: false
+            })
+        );
+        assert_eq!(
+            parse_zalo_deep_link("zalo://open?phone=0912345678"),
+            Some(DeepLinkAction::LookupPhone {
+                phone: "0912345678".to_string()
+            })
         );
         assert_eq!(
             parse_zalo_deep_link("zalo://conversation?phone=0912%20345%20678"),
@@ -251,10 +385,23 @@ mod tests {
             })
         );
         assert_eq!(
+            parse_zalo_deep_link("zalo://chat?sdt=%2B84912345678"),
+            Some(DeepLinkAction::LookupPhone {
+                phone: "+84912345678".to_string()
+            })
+        );
+        assert_eq!(
             parse_zalo_deep_link("zalo://conversation?uid=100200300"),
             Some(DeepLinkAction::OpenThread {
                 thread_id: "100200300".to_string(),
                 is_group: false
+            })
+        );
+        assert_eq!(
+            parse_zalo_deep_link("zalo://chat?groupId=123456"),
+            Some(DeepLinkAction::OpenThread {
+                thread_id: "123456".to_string(),
+                is_group: true
             })
         );
         assert_eq!(
@@ -265,16 +412,20 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_zalo_deep_link("zalo://group/123456789"),
+            parse_zalo_deep_link("zalo://group/g%31%32%33"),
             Some(DeepLinkAction::OpenThread {
-                thread_id: "123456789".to_string(),
+                thread_id: "g123".to_string(),
                 is_group: true
             })
         );
     }
 
     #[test]
-    fn marks_short_invite_and_qr_links_as_unsupported_with_clear_reason() {
+    fn rejects_invalid_phone_or_short_invite_and_qr_links() {
+        assert!(matches!(
+            parse_zalo_deep_link("zalo://conversation?phone=123"),
+            Some(DeepLinkAction::Unsupported { .. })
+        ));
         assert!(matches!(
             parse_zalo_deep_link("zalo://g/zkfgeb641"),
             Some(DeepLinkAction::Unsupported { .. })
@@ -283,5 +434,46 @@ mod tests {
             parse_zalo_deep_link("zalo://qr/p/abc123"),
             Some(DeepLinkAction::Unsupported { .. })
         ));
+        assert_eq!(
+            parse_zalo_deep_link("zalo://zalo.me/?phone=0912345678"),
+            Some(DeepLinkAction::LookupPhone {
+                phone: "0912345678".to_string()
+            })
+        );
+        assert!(matches!(
+            parse_zalo_deep_link("zalo://[::1"),
+            Some(DeepLinkAction::Unsupported { .. })
+        ));
+    }
+
+    #[test]
+    fn pending_deep_link_state_buffers_until_taken_then_transitions_to_ready() {
+        let state = PendingDeepLinkState::default();
+        assert_eq!(
+            state.queue_or_ready(DeepLinkAction::OpenThread {
+                thread_id: "1".into(),
+                is_group: false
+            }),
+            None
+        );
+        assert_eq!(
+            state.queue_or_ready(DeepLinkAction::OpenThread {
+                thread_id: "2".into(),
+                is_group: false
+            }),
+            None
+        );
+        assert_eq!(
+            state.take_pending(),
+            Some(DeepLinkAction::OpenThread {
+                thread_id: "2".into(),
+                is_group: false
+            })
+        );
+        assert_eq!(state.take_pending(), None);
+        assert_eq!(
+            state.queue_or_ready(DeepLinkAction::FocusOnly),
+            Some(DeepLinkAction::FocusOnly)
+        );
     }
 }

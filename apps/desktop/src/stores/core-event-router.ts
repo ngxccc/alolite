@@ -7,7 +7,13 @@ import type {
   CoreEventDto,
 } from "@/shared/types/ipc.generated";
 import { formatClockNow } from "@/shared/utils/text";
-import { consumePendingDeepLinkPhoneLookup } from "./deep-link";
+import {
+  clearPendingOpenThreadIfUnresolved,
+  consumePendingDeepLinkPhoneLookup,
+  navigateToThreadIfAllowed,
+  resetPendingDeepLinkState,
+  tryResolvePendingOpenThread,
+} from "./deep-link";
 import { useAuthStore } from "./use-auth-store";
 import { useCallStore } from "./use-call-store";
 import { useChatStore } from "./use-chat-store";
@@ -97,6 +103,8 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
     case "LoginSuccess": {
       const switchingAccount = Boolean(auth.uin && auth.uin !== event.payload.uin);
       if (switchingAccount) {
+        resetPendingDeepLinkState();
+        ui.setPhoneLookupOpen(false);
         chat.resetChatSession();
         contacts.resetContacts();
         media.resetMediaCache();
@@ -138,6 +146,8 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       contacts.resetContacts();
       media.resetMediaCache();
       useCallStore.getState().resetCall();
+      resetPendingDeepLinkState();
+      ui.setPhoneLookupOpen(false);
       ui.setSettingsOpen(false);
       ui.setStatusMessage(
         event.type === "SessionExpired"
@@ -170,6 +180,8 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       useCallStore.getState().resetCall();
       chat.setThreads(sorted);
       chat.selectThread(null);
+      resetPendingDeepLinkState();
+      ui.setPhoneLookupOpen(false);
       ui.setSettingsOpen(false);
       ui.setStatusMessage(`Đã chuyển sang tài khoản ${event.payload.name}`);
       ui.showToast(`Đã chuyển sang ${event.payload.name}`, "success");
@@ -191,6 +203,7 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
           (t) => t.id === activeId && (t.unread.unread_ids.length > 0 || t.unread.marked_unread),
         );
       chat.mergeThreadsUpdate(event.payload.threads);
+      tryResolvePendingOpenThread();
       if (activeId && activeHasUnread && (typeof document === "undefined" || !document.hidden)) {
         void getIpcClient().markThreadReadLocal(activeId);
       }
@@ -425,6 +438,7 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
           : `Làm mới ${event.payload.threads} hội thoại · ${event.payload.errors.length} lỗi`;
       ui.setStatusMessage(msg);
       if (event.payload.manual) ui.showToast(msg, "info");
+      clearPendingOpenThreadIfUnresolved();
       return;
     }
 
@@ -522,15 +536,13 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       if (profile.friendship) {
         contacts.setFriendStatus(profile.user_id, profile.friendship);
       }
-      if (consumePendingDeepLinkPhoneLookup()) {
+      if (consumePendingDeepLinkPhoneLookup(profile.phone)) {
         const existingThread = chat.threads.find((t) => !t.is_group && t.id === profile.user_id);
         if (
           existingThread &&
           (profile.friendship === "Friend" || existingThread.messages.length > 0)
         ) {
-          ui.setActiveSection("chat");
-          ui.setInChatSearchOpen(false);
-          chat.selectThread(existingThread.id);
+          navigateToThreadIfAllowed(existingThread);
         } else {
           ui.setPhoneLookupOpen(true);
         }

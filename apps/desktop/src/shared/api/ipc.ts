@@ -34,6 +34,7 @@ export function formatIpcError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+// Mirrors `DeepLinkAction` in `crates/alolite-desktop/src/deep_link.rs`.
 export type DeepLinkAction =
   | { kind: "focus_only" }
   | { kind: "open_thread"; thread_id: string; is_group: boolean }

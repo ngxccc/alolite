@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { toast as sonnerToast } from "sonner";
-import { getIpcClient, setIpcErrorHandler } from "@/shared/api/ipc";
+import { formatIpcError, getIpcClient, setIpcErrorHandler } from "@/shared/api/ipc";
 import { checkForUpdates, downloadFile } from "@/shared/commands";
 import { attachContextMenuGuard } from "@/shared/lib/context-menu-guard";
 import { Card } from "@/shared/ui/card";
@@ -72,49 +72,42 @@ export function App() {
     let unlisten: (() => void) | undefined;
     let unlistenDeepLink: (() => void) | undefined;
     let active = true;
+    const isActive = () => active;
 
-    void client
-      .onCoreEvent((event) => {
-        if (active) dispatchCoreEvent(event);
-      })
-      .then((fn) => {
-        if (active) {
-          unlisten = fn;
-        } else {
-          fn();
+    void (async () => {
+      try {
+        const [unlistenEv, unlistenDl, snapshot] = await Promise.all([
+          client.onCoreEvent((event) => {
+            if (isActive()) dispatchCoreEvent(event);
+          }),
+          client.onDeepLink((action) => {
+            if (isActive()) handleDeepLinkAction(action);
+          }),
+          client.bootstrapState(),
+        ]);
+        if (!isActive()) {
+          unlistenEv();
+          unlistenDl();
+          return;
         }
-      })
-      .catch((err) => setBootError(String(err)));
-
-    void client
-      .onDeepLink((action) => {
-        if (active) handleDeepLinkAction(action);
-      })
-      .then((fn) => {
-        if (active) {
-          unlistenDeepLink = fn;
-        } else {
-          fn();
-        }
-      })
-      .catch((err) => setBootError(String(err)));
-
-    void client
-      .bootstrapState()
-      .then((snapshot) => {
-        if (active) {
-          bootstrapStores(snapshot);
-          void client.takePendingDeepLink().then((pending) => {
-            if (active && pending) {
-              handleDeepLinkAction(pending);
-            }
-          });
-          if (snapshot.logged_in && snapshot.settings.auto_check_updates) {
-            void checkForUpdates(true);
+        unlisten = unlistenEv;
+        unlistenDeepLink = unlistenDl;
+        bootstrapStores(snapshot);
+        try {
+          const pending = await client.takePendingDeepLink();
+          if (isActive() && pending) {
+            handleDeepLinkAction(pending);
           }
+        } catch (err) {
+          useUIStore.getState().showToast(formatIpcError(err), "error");
         }
-      })
-      .catch((err) => setBootError(String(err)));
+        if (snapshot.logged_in && snapshot.settings.auto_check_updates) {
+          void checkForUpdates(true);
+        }
+      } catch (err) {
+        if (isActive()) setBootError(String(err));
+      }
+    })();
 
     return () => {
       active = false;

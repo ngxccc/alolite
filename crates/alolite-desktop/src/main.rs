@@ -53,19 +53,17 @@ async fn main() -> anyhow::Result<()> {
 
     let session = Session::new(paths, dump, dump_raw)?;
 
-    let has_custom_profile = args
-        .iter()
-        .any(|a| a == "--profile" || a.starts_with("--profile=") || a == "--data-dir");
+    let has_custom_profile = args.iter().any(|a| {
+        a == "--profile"
+            || a.starts_with("--profile=")
+            || a == "--data-dir"
+            || a.starts_with("--data-dir=")
+    });
 
     let mut builder = tauri::Builder::default();
     if !has_custom_profile {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             deep_link::focus_main_window(app);
-            if let Some(raw_url) =
-                deep_link::extract_first_zalo_url_from_args(argv.iter().map(String::as_str))
-            {
-                drop(deep_link::dispatch_deep_link_url(app, raw_url));
-            }
         }));
     }
 
@@ -90,7 +88,43 @@ async fn main() -> anyhow::Result<()> {
             let should_stay_hidden =
                 start_hidden && tray.as_ref().is_some_and(|t| t.is_tray_available());
 
-            if should_stay_hidden {
+            let sink = Arc::new(TauriEventSink {
+                app: app.handle().clone(),
+                tray: tray.clone(),
+            });
+            let engine = CoreEngine::builder(session).sink(sink).build();
+            if let Some(ctrl) = &tray {
+                ctrl.apply_initial_settings(&engine.settings());
+            }
+            engine.start_background_loops(api_port);
+            app.manage(AppCoreState {
+                engine,
+                tray: tray.clone(),
+            });
+
+            #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
+            if !has_custom_profile {
+                if let Err(err) = app.deep_link().register_all() {
+                    logger::log_error("deep-link", &format!("register_all: {err}"));
+                }
+            }
+
+            let initial_deep_link = if !has_custom_profile {
+                app.deep_link()
+                    .get_current()
+                    .ok()
+                    .flatten()
+                    .and_then(|urls| urls.into_iter().next())
+                    .map(|u| u.to_string())
+                    .or_else(|| {
+                        deep_link::extract_first_zalo_url_from_args(args.iter().map(String::as_str))
+                            .map(str::to_string)
+                    })
+            } else {
+                None
+            };
+
+            if should_stay_hidden && initial_deep_link.is_none() {
                 if let Some(ctrl) = &tray {
                     ctrl.hide_main_window();
                 }
@@ -101,24 +135,8 @@ async fn main() -> anyhow::Result<()> {
                 drop(win.set_focus());
             }
 
-            #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
             if !has_custom_profile {
-                if let Err(err) = app.deep_link().register_all() {
-                    logger::log_error("deep-link", &format!("register_all: {err}"));
-                }
-            }
-
-            if !has_custom_profile {
-                if let Ok(Some(urls)) = app.deep_link().get_current() {
-                    if let Some(first) = urls.first() {
-                        drop(deep_link::dispatch_deep_link_url(
-                            app.handle(),
-                            first.as_str(),
-                        ));
-                    }
-                } else if let Some(raw_url) =
-                    deep_link::extract_first_zalo_url_from_args(args.iter().map(String::as_str))
-                {
+                if let Some(raw_url) = initial_deep_link.as_deref() {
                     drop(deep_link::dispatch_deep_link_url(app.handle(), raw_url));
                 }
 
@@ -132,17 +150,6 @@ async fn main() -> anyhow::Result<()> {
                     }
                 });
             }
-
-            let sink = Arc::new(TauriEventSink {
-                app: app.handle().clone(),
-                tray: tray.clone(),
-            });
-            let engine = CoreEngine::builder(session).sink(sink).build();
-            if let Some(ctrl) = &tray {
-                ctrl.apply_initial_settings(&engine.settings());
-            }
-            engine.start_background_loops(api_port);
-            app.manage(AppCoreState { engine, tray });
             Ok(())
         })
         .on_window_event(|window, event| {
