@@ -572,7 +572,8 @@ fn login_info_redacts_secrets_in_debug_when_populated() {
         zpw_enk: "super_secret_enk".into(),
         zpw_sek: "super_secret_sek".into(),
         display_name: "Test User".into(),
-        ..Default::default()
+        send2me_id: String::new(),
+        avatar: String::new(),
     };
     let dbg = format!("{login:?}");
     assert!(!dbg.contains("super_secret_enk"));
@@ -619,7 +620,9 @@ fn login_info_clears_secrets_when_zeroized() {
         uin: "10001".into(),
         zpw_enk: "super_secret_enk".into(),
         zpw_sek: "super_secret_sek".into(),
-        ..Default::default()
+        display_name: String::new(),
+        send2me_id: String::new(),
+        avatar: String::new(),
     };
     login.zeroize();
     assert!(login.zpw_enk.is_empty());

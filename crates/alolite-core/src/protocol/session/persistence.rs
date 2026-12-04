@@ -510,7 +510,11 @@ mod tests {
         let stable_imei = s1.imei.clone();
         s1.login = Some(LoginInfo {
             uin: "46784157848677799".into(),
-            ..Default::default()
+            zpw_enk: String::new(),
+            zpw_sek: String::new(),
+            display_name: String::new(),
+            send2me_id: String::new(),
+            avatar: String::new(),
         });
         s1.logout();
         assert_eq!(s1.imei, stable_imei);
@@ -543,7 +547,9 @@ mod tests {
             uin: "111".into(),
             display_name: "Acc A".into(),
             zpw_sek: "sek_a".into(),
-            ..Default::default()
+            zpw_enk: String::new(),
+            send2me_id: String::new(),
+            avatar: String::new(),
         });
         s.secret_key = Some(vec![1u8; 32]);
         s.set_zpw_sek("sek_a".into());
@@ -556,7 +562,9 @@ mod tests {
             uin: "222".into(),
             display_name: "Acc B".into(),
             zpw_sek: "sek_b_nokey".into(),
-            ..Default::default()
+            zpw_enk: String::new(),
+            send2me_id: String::new(),
+            avatar: String::new(),
         });
         acc_b_no_key.zpw_sek = Some("sek_b_nokey".into());
         let path_b_nokey = dir.path().join("acc_b_nokey.json");
@@ -581,7 +589,9 @@ mod tests {
             uin: "222".into(),
             display_name: "Acc B".into(),
             zpw_sek: "sek_b".into(),
-            ..Default::default()
+            zpw_enk: String::new(),
+            send2me_id: String::new(),
+            avatar: String::new(),
         });
         acc_b.secret_key = Some(vec![2u8; 32]);
         acc_b.zpw_sek = Some("sek_b".into());

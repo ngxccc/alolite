@@ -1284,7 +1284,9 @@ mod tests {
             uin: "100".into(),
             display_name: "Old Name".into(),
             avatar: String::new(),
-            ..Default::default()
+            zpw_enk: String::new(),
+            zpw_sek: String::new(),
+            send2me_id: String::new(),
         });
 
         let updated = apply_synced_profile(
@@ -1414,7 +1416,10 @@ mod tests {
         session.login = Some(LoginInfo {
             uin: "100".into(),
             display_name: "Tester".into(),
-            ..Default::default()
+            zpw_enk: String::new(),
+            zpw_sek: String::new(),
+            send2me_id: String::new(),
+            avatar: String::new(),
         });
         let engine = CoreEngine::builder(session)
             .db_path(&db_path)

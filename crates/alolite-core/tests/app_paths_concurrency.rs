@@ -101,7 +101,10 @@ async fn concurrent_engines_isolate_sessions_settings_caches_and_stores_without_
         session.login = Some(LoginInfo {
             uin: uin.into(),
             display_name: name.into(),
-            ..Default::default()
+            zpw_enk: String::new(),
+            zpw_sek: String::new(),
+            send2me_id: String::new(),
+            avatar: String::new(),
         });
         session.save_to_file(paths.session_file()).unwrap();
 

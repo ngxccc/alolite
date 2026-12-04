@@ -36,7 +36,7 @@ impl CoreEngine {
         } else if !url.starts_with("http://") && !url.starts_with("https://") {
             (None, false)
         } else {
-            let client = { self.session.lock().await.clone().http };
+            let client = { self.session.lock().await.http.clone() };
             let fetch_url = jxl_to_jpg_url(&url);
             let body = match client.get(&fetch_url).send().await {
                 Ok(resp) if resp.status().is_success() => resp.bytes().await.ok(),
@@ -185,7 +185,7 @@ impl CoreEngine {
     }
 
     pub async fn download_file(&self, url: String, file_name: String, download_dir: String) {
-        let client = { self.session.lock().await.clone().http };
+        let client = { self.session.lock().await.http.clone() };
         let res =
             download_attachment_with_original_name(&client, &url, &file_name, &download_dir).await;
         self.emit(CoreEvent::FileDownloaded(res));

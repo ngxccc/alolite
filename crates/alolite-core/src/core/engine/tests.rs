@@ -143,7 +143,10 @@ async fn handle_ws_event_routes_through_pipeline_for_inv6_unreads_and_known_thre
     session.login = Some(LoginInfo {
         uin: "uin_ws_engine".into(),
         display_name: "Tester".into(),
-        ..Default::default()
+        zpw_enk: String::new(),
+        zpw_sek: String::new(),
+        send2me_id: String::new(),
+        avatar: String::new(),
     });
     let engine = CoreEngine::builder(session)
         .db_path(&db_path)
@@ -220,7 +223,9 @@ async fn bootstrap_snapshot_syncs_pin_mute_hide_from_engine_settings() {
         uin: "100".into(),
         display_name: "Tester".into(),
         avatar: "https://example.com/me.jpg".into(),
-        ..Default::default()
+        zpw_enk: String::new(),
+        zpw_sek: String::new(),
+        send2me_id: String::new(),
     });
     let engine = CoreEngine::builder(session)
         .call_audio_mode(crate::core::CallAudioMode::Null)
@@ -792,7 +797,9 @@ async fn switch_account_isolates_threads_db_cookies_and_drops_stale_ws_events() 
         uin: "1001".into(),
         display_name: "Account A".into(),
         zpw_sek: "sek_a".into(),
-        ..Default::default()
+        zpw_enk: String::new(),
+        send2me_id: String::new(),
+        avatar: String::new(),
     });
     sess_a.set_zpw_sek("sek_a".into());
     let chat_url = reqwest::Url::parse("https://tt-chat-wpa.zaloapp.com").unwrap();
@@ -811,7 +818,9 @@ async fn switch_account_isolates_threads_db_cookies_and_drops_stale_ws_events() 
         uin: "2002".into(),
         display_name: "Account B".into(),
         zpw_sek: "sek_b".into(),
-        ..Default::default()
+        zpw_enk: String::new(),
+        send2me_id: String::new(),
+        avatar: String::new(),
     });
     sess_b
         .save_to_file(paths.account_session_file("2002"))
