@@ -94,6 +94,17 @@ jobs:
             }
 
             if (!isPrivileged) {
+              const labelNames = (issue.labels || []).map((l) => l.name);
+              if (labelNames.includes("type:epic") || labelNames.includes("status:needs-split")) {
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: issue.number,
+                  body: `@${actor} This issue is marked as \`type:epic\` or \`status:needs-split\` and cannot be claimed directly. Please pick one of its sub-issues instead.`,
+                });
+                return;
+              }
+
               const { data: openAssigned } = await github.rest.issues.listForRepo({
                 owner,
                 repo,
@@ -143,6 +154,7 @@ jobs:
 
             for (const issue of issues) {
               if (issue.pull_request) continue;
+              if ((issue.labels || []).some((l) => l.name === "type:epic")) continue;
               const staleTargets = (issue.assignees || [])
                 .map((a) => a.login)
                 .filter((login) => login.toLowerCase() !== owner.toLowerCase());

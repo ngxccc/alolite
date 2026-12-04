@@ -13,7 +13,7 @@ Each workflow under `.github/workflows/` owns one responsibility. A check runs i
 | `release.yml`         | Tag detection (`v*`), binary and package verification, and GitHub Release publishing.                                                                   |
 | `labels.yml`          | PR `area:*` labels from `.github/labeler.yml`, `type:*` labels from Conventional Commit titles, and `breaking-change` on `!:`.                          |
 | `assign.yml`          | Self-service `/assign` and `/unassign` issue comments (plus maintainer `@user` targeting) and 14-day stale-claim unassign.                              |
-| `triage-commands.yml` | Maintainer-only issue slash commands (`/needs-split`, `/priority`, `/wontfix`, `/duplicate`).                                                           |
+| `triage-commands.yml` | Maintainer-only issue slash commands (`/epic`, `/needs-split`, `/priority`, `/wontfix`, `/duplicate`).                                                  |
 
 - Do not duplicate quality commands across workflows. `release.yml` and `build.yml` reuse `ci.yml` or focus on packaging and publishing.
 - Keep `name:` short and stable. Renaming a workflow or job renames its status check and breaks branch protection.
