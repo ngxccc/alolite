@@ -222,6 +222,12 @@ export const ipc = {
     dispatch({ type: "FetchTrendingGifs", payload: { offset, limit } }),
   searchGifs: (keyword: string, offset = 0, limit = 24) =>
     dispatch({ type: "SearchGifs", payload: { keyword, offset, limit } }),
+  fetchGifCategories: () => dispatch({ type: "FetchGifCategories" }),
+  fetchGifsByCategory: (cateId: number, offset = 0, limit = 24) =>
+    dispatch({
+      type: "FetchGifsByCategory",
+      payload: { cate_id: cateId, offset, limit },
+    }),
   parseLinkPreview: (url: string) => dispatch({ type: "ParseLinkPreview", payload: { url } }),
   sendTyping: (threadId: string, isGroup: boolean) =>
     dispatch({

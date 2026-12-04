@@ -3,7 +3,10 @@ use std::sync::Arc;
 
 use super::CoreEngine;
 use crate::core::events::{CoreEvent, CoreImageData};
-use crate::protocol::messaging::gifs::{fetch_trending_gifs, search_gifs};
+use crate::protocol::messaging::gifs::{
+    fetch_external_trending_gifs, fetch_gif_categories, fetch_gifs_by_category,
+    fetch_trending_gifs, search_external_gifs, search_gifs, DEFAULT_GIF_LIMIT,
+};
 use crate::protocol::messaging::links::parse_link_metadata;
 use crate::protocol::messaging::stickers::{
     fetch_owned_sticker_packs, fetch_sticker_pack_items, fetch_sticker_store_packs,
@@ -180,26 +183,57 @@ impl CoreEngine {
     }
 
     pub async fn fetch_trending_gifs(self: &Arc<Self>, offset: u32, limit: u32) {
-        if !self.settings().enable_gif_search {
+        let settings = self.settings();
+        if !settings.enable_gif_search {
             self.emit(CoreEvent::TrendingGifsLoaded {
                 items: Vec::new(),
+                offset,
+                has_more: false,
                 error: None,
             });
             return;
         }
+        let effective_limit = if limit == 0 { DEFAULT_GIF_LIMIT } else { limit };
         let s = self.session.lock().await.clone();
         let start_epoch = self.store.current_epoch();
-        let res = fetch_trending_gifs(&s, offset, limit).await;
+        let res = fetch_trending_gifs(&s, offset, effective_limit).await;
+        let ext_items = if offset == 0 && !settings.gif_external_api_key.trim().is_empty() {
+            fetch_external_trending_gifs(&s.http, &settings.gif_external_api_key, effective_limit)
+                .await
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         if self.store.current_epoch() != start_epoch {
             return;
         }
         match res {
-            Ok(items) => self.emit(CoreEvent::TrendingGifsLoaded { items, error: None }),
+            Ok(mut items) => {
+                let has_more = items.len() >= effective_limit as usize;
+                items.extend(ext_items);
+                self.emit(CoreEvent::TrendingGifsLoaded {
+                    items,
+                    offset,
+                    has_more,
+                    error: None,
+                });
+            }
             Err(e) => {
                 crate::logger::log_error("core::fetch_trending_gifs", &e.to_string());
+                if !ext_items.is_empty() {
+                    self.emit(CoreEvent::TrendingGifsLoaded {
+                        items: ext_items,
+                        offset,
+                        has_more: false,
+                        error: None,
+                    });
+                    return;
+                }
                 let expired = SessionStatus::from_error(&e) == SessionStatus::Expired;
                 self.emit(CoreEvent::TrendingGifsLoaded {
                     items: Vec::new(),
+                    offset,
+                    has_more: false,
                     error: Some(if expired {
                         "Phiên đăng nhập đã hết hạn, không thể tải GIF thịnh hành.".into()
                     } else {
@@ -215,32 +249,66 @@ impl CoreEngine {
     }
 
     pub async fn search_gifs(self: &Arc<Self>, keyword: String, offset: u32, limit: u32) {
-        if !self.settings().enable_gif_search || keyword.trim().is_empty() {
+        let settings = self.settings();
+        if !settings.enable_gif_search || keyword.trim().is_empty() {
             self.emit(CoreEvent::GifSearchResults {
                 keyword,
                 items: Vec::new(),
+                offset,
+                has_more: false,
                 error: None,
             });
             return;
         }
+        let effective_limit = if limit == 0 { DEFAULT_GIF_LIMIT } else { limit };
         let s = self.session.lock().await.clone();
         let start_epoch = self.store.current_epoch();
-        let res = search_gifs(&s, &keyword, offset, limit).await;
+        let res = search_gifs(&s, &keyword, offset, effective_limit).await;
+        let ext_items = if offset == 0 && !settings.gif_external_api_key.trim().is_empty() {
+            search_external_gifs(
+                &s.http,
+                &settings.gif_external_api_key,
+                &keyword,
+                effective_limit,
+            )
+            .await
+            .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         if self.store.current_epoch() != start_epoch {
             return;
         }
         match res {
-            Ok(items) => self.emit(CoreEvent::GifSearchResults {
-                keyword,
-                items,
-                error: None,
-            }),
+            Ok(mut items) => {
+                let has_more = items.len() >= effective_limit as usize;
+                items.extend(ext_items);
+                self.emit(CoreEvent::GifSearchResults {
+                    keyword,
+                    items,
+                    offset,
+                    has_more,
+                    error: None,
+                });
+            }
             Err(e) => {
                 crate::logger::log_error("core::search_gifs", &e.to_string());
+                if !ext_items.is_empty() {
+                    self.emit(CoreEvent::GifSearchResults {
+                        keyword,
+                        items: ext_items,
+                        offset,
+                        has_more: false,
+                        error: None,
+                    });
+                    return;
+                }
                 let expired = SessionStatus::from_error(&e) == SessionStatus::Expired;
                 self.emit(CoreEvent::GifSearchResults {
                     keyword,
                     items: Vec::new(),
+                    offset,
+                    has_more: false,
                     error: Some(if expired {
                         "Phiên đăng nhập đã hết hạn, không thể tìm kiếm GIF.".into()
                     } else {
@@ -249,6 +317,91 @@ impl CoreEngine {
                 });
                 if expired {
                     self.handle_expired_session("Không thể tìm GIF vì phiên zpw_sek đã hết hạn")
+                        .await;
+                }
+            }
+        }
+    }
+
+    pub async fn fetch_gif_categories(self: &Arc<Self>) {
+        if !self.settings().enable_gif_search {
+            self.emit(CoreEvent::GifCategoriesLoaded {
+                categories: Vec::new(),
+                error: None,
+            });
+            return;
+        }
+        let s = self.session.lock().await.clone();
+        let start_epoch = self.store.current_epoch();
+        let res = fetch_gif_categories(&s, 0, 30).await;
+        if self.store.current_epoch() != start_epoch {
+            return;
+        }
+        match res {
+            Ok(categories) => self.emit(CoreEvent::GifCategoriesLoaded {
+                categories,
+                error: None,
+            }),
+            Err(e) => {
+                crate::logger::log_error("core::fetch_gif_categories", &e.to_string());
+                let expired = SessionStatus::from_error(&e) == SessionStatus::Expired;
+                self.emit(CoreEvent::GifCategoriesLoaded {
+                    categories: Vec::new(),
+                    error: Some("Không thể tải danh mục GIF.".into()),
+                });
+                if expired {
+                    self.handle_expired_session("Không thể tải danh mục GIF vì phiên đã hết hạn")
+                        .await;
+                }
+            }
+        }
+    }
+
+    pub async fn fetch_gifs_by_category(self: &Arc<Self>, cate_id: u64, offset: u32, limit: u32) {
+        if !self.settings().enable_gif_search {
+            self.emit(CoreEvent::GifCategoryItemsLoaded {
+                cate_id,
+                items: Vec::new(),
+                offset,
+                has_more: false,
+                error: None,
+            });
+            return;
+        }
+        let effective_limit = if limit == 0 { DEFAULT_GIF_LIMIT } else { limit };
+        let s = self.session.lock().await.clone();
+        let start_epoch = self.store.current_epoch();
+        let res = fetch_gifs_by_category(&s, cate_id, offset, effective_limit).await;
+        if self.store.current_epoch() != start_epoch {
+            return;
+        }
+        match res {
+            Ok(items) => {
+                let has_more = items.len() >= effective_limit as usize;
+                self.emit(CoreEvent::GifCategoryItemsLoaded {
+                    cate_id,
+                    items,
+                    offset,
+                    has_more,
+                    error: None,
+                });
+            }
+            Err(e) => {
+                crate::logger::log_error("core::fetch_gifs_by_category", &e.to_string());
+                let expired = SessionStatus::from_error(&e) == SessionStatus::Expired;
+                self.emit(CoreEvent::GifCategoryItemsLoaded {
+                    cate_id,
+                    items: Vec::new(),
+                    offset,
+                    has_more: false,
+                    error: Some(if expired {
+                        "Phiên đăng nhập đã hết hạn, không thể tải GIF.".into()
+                    } else {
+                        "Không thể tải GIF theo danh mục. Vui lòng thử lại.".into()
+                    }),
+                });
+                if expired {
+                    self.handle_expired_session("Không thể tải GIF vì phiên zpw_sek đã hết hạn")
                         .await;
                 }
             }

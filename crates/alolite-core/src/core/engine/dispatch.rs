@@ -185,6 +185,16 @@ impl CoreEngine {
             } => {
                 self.search_gifs(keyword, offset, limit).await;
             }
+            CoreCommand::FetchGifCategories => {
+                self.fetch_gif_categories().await;
+            }
+            CoreCommand::FetchGifsByCategory {
+                cate_id,
+                offset,
+                limit,
+            } => {
+                self.fetch_gifs_by_category(cate_id, offset, limit).await;
+            }
             CoreCommand::ParseLinkPreview { url } => self.parse_link_preview(&url).await,
             CoreCommand::SendTyping {
                 thread_id,

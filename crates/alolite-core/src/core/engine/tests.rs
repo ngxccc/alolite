@@ -1025,11 +1025,12 @@ async fn gif_commands_respect_settings_and_auth_without_network() {
     let captured = events.lock().unwrap();
     assert!(captured.iter().any(|ev| matches!(
         ev,
-        CoreEvent::TrendingGifsLoaded { items, error } if items.is_empty() && error.is_none()
+        CoreEvent::TrendingGifsLoaded { items, offset: 0, has_more: false, error }
+            if items.is_empty() && error.is_none()
     )));
     assert!(captured.iter().any(|ev| matches!(
         ev,
-        CoreEvent::GifSearchResults { keyword, items, error }
+        CoreEvent::GifSearchResults { keyword, items, offset: 0, has_more: false, error }
             if keyword == "cat" && items.is_empty() && error.is_none()
     )));
 

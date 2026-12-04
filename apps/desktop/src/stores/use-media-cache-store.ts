@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import type {
+  GifCategory,
   GifItem,
   LinkMetadata,
   StickerItem,
@@ -10,10 +11,24 @@ import type {
 export const DEFAULT_MEDIA_CACHE_LIMIT = 250;
 export const MAX_RECENT_STICKERS = 24;
 export const MAX_RECENT_EMOJIS = 24;
+export const MAX_RECENT_GIFS = 24;
 
 const RECENT_STICKERS_STORAGE_KEY = "alolite.recentStickers";
 const RECENT_EMOJIS_STORAGE_KEY = "alolite.recentEmojis";
+const RECENT_GIFS_STORAGE_KEY = "alolite.recentGifs";
 const LOCAL_PACKS_STORAGE_KEY = "alolite.localStickerPacks";
+
+function mergeUniqueGifs(existing: GifItem[], incoming: GifItem[]): GifItem[] {
+  const seen = new Set(existing.map((g) => g.id));
+  const merged = [...existing];
+  for (const item of incoming) {
+    if (!seen.has(item.id)) {
+      seen.add(item.id);
+      merged.push(item);
+    }
+  }
+  return merged;
+}
 
 function readStoredJson<T>(key: string, fallback: T): T {
   if (typeof window === "undefined") return fallback;
@@ -53,15 +68,24 @@ export interface MediaCacheState {
   stickerSuggestKeywords: string[];
   stickerSuggestMaxWords: number;
   composerStickerSuggestions: StickerItem[];
+  recentGifs: GifItem[];
   trendingGifs: GifItem[];
   trendingGifsLoading: boolean;
   trendingGifsLoaded: boolean;
+  trendingGifsHasMore: boolean;
   trendingGifsError: string | null;
   activeGifSearchQuery: string;
   gifSearchQuery: string;
   gifSearchResults: GifItem[];
   gifSearchLoading: boolean;
+  gifSearchHasMore: boolean;
   gifSearchError: string | null;
+  gifCategories: GifCategory[];
+  gifCategoriesLoaded: boolean;
+  gifCategoryItems: Record<number, GifItem[] | undefined>;
+  gifCategoryLoading: Record<number, boolean | undefined>;
+  gifCategoryHasMore: Record<number, boolean | undefined>;
+  gifCategoryError: Record<number, string | null | undefined>;
   linkMetadataCache: Record<string, LinkMetadata | undefined>;
 
   putMedia: (key: string, dataUrl: string) => void;
@@ -81,12 +105,33 @@ export interface MediaCacheState {
   setStickerSearchLoading: (loading: boolean) => void;
   setStickerSuggestKeywords: (keywords: string[], maxWords?: number) => void;
   setComposerStickerSuggestions: (items: StickerItem[]) => void;
-  setTrendingGifs: (items: GifItem[], error?: string | null) => void;
+  recordRecentGif: (gif: GifItem) => void;
+  setTrendingGifs: (
+    items: GifItem[],
+    offset?: number,
+    hasMore?: boolean,
+    error?: string | null,
+  ) => void;
   setTrendingGifsLoading: (loading: boolean) => void;
-  beginGifSearch: (keyword: string) => void;
+  beginGifSearch: (keyword: string, append?: boolean) => void;
   clearGifSearch: () => void;
-  setGifSearchResults: (keyword: string, items: GifItem[], error?: string | null) => void;
+  setGifSearchResults: (
+    keyword: string,
+    items: GifItem[],
+    offset?: number,
+    hasMore?: boolean,
+    error?: string | null,
+  ) => void;
   setGifSearchLoading: (loading: boolean) => void;
+  setGifCategories: (categories: GifCategory[]) => void;
+  setGifCategoryLoading: (cateId: number, loading: boolean) => void;
+  setGifCategoryItems: (
+    cateId: number,
+    items: GifItem[],
+    offset?: number,
+    hasMore?: boolean,
+    error?: string | null,
+  ) => void;
   setLinkMetadata: (url: string, meta: LinkMetadata) => void;
   resetMediaCache: () => void;
 }
@@ -110,15 +155,24 @@ export const useMediaCacheStore = create<MediaCacheState>()(
     stickerSuggestKeywords: [],
     stickerSuggestMaxWords: 4,
     composerStickerSuggestions: [],
+    recentGifs: readStoredJson<GifItem[]>(RECENT_GIFS_STORAGE_KEY, []),
     trendingGifs: [],
     trendingGifsLoading: false,
     trendingGifsLoaded: false,
+    trendingGifsHasMore: false,
     trendingGifsError: null,
     activeGifSearchQuery: "",
     gifSearchQuery: "",
     gifSearchResults: [],
     gifSearchLoading: false,
+    gifSearchHasMore: false,
     gifSearchError: null,
+    gifCategories: [],
+    gifCategoriesLoaded: false,
+    gifCategoryItems: {},
+    gifCategoryLoading: {},
+    gifCategoryHasMore: {},
+    gifCategoryError: {},
     linkMetadataCache: {},
 
     putMedia: (key, dataUrl) =>
@@ -253,11 +307,22 @@ export const useMediaCacheStore = create<MediaCacheState>()(
         state.composerStickerSuggestions = items;
       }),
 
-    setTrendingGifs: (items, error = null) =>
+    recordRecentGif: (gif) =>
       set((state) => {
-        state.trendingGifs = items;
+        const next = [gif, ...state.recentGifs.filter((x) => x.id !== gif.id)].slice(
+          0,
+          MAX_RECENT_GIFS,
+        );
+        state.recentGifs = next;
+        writeStoredJson(RECENT_GIFS_STORAGE_KEY, next);
+      }),
+
+    setTrendingGifs: (items, offset = 0, hasMore = false, error = null) =>
+      set((state) => {
+        state.trendingGifs = offset > 0 ? mergeUniqueGifs(state.trendingGifs, items) : items;
         state.trendingGifsLoading = false;
         state.trendingGifsLoaded = true;
+        state.trendingGifsHasMore = hasMore;
         state.trendingGifsError = error;
       }),
 
@@ -269,14 +334,15 @@ export const useMediaCacheStore = create<MediaCacheState>()(
         }
       }),
 
-    beginGifSearch: (keyword) =>
+    beginGifSearch: (keyword, append = false) =>
       set((state) => {
         const normalized = keyword.trim();
         state.activeGifSearchQuery = normalized;
         state.gifSearchLoading = Boolean(normalized);
         state.gifSearchError = null;
-        if (state.gifSearchQuery !== normalized) {
+        if (!append && state.gifSearchQuery !== normalized) {
           state.gifSearchResults = [];
+          state.gifSearchHasMore = false;
         }
       }),
 
@@ -286,24 +352,50 @@ export const useMediaCacheStore = create<MediaCacheState>()(
         state.gifSearchQuery = "";
         state.gifSearchResults = [];
         state.gifSearchLoading = false;
+        state.gifSearchHasMore = false;
         state.gifSearchError = null;
       }),
 
-    setGifSearchResults: (keyword, items, error = null) =>
+    setGifSearchResults: (keyword, items, offset = 0, hasMore = false, error = null) =>
       set((state) => {
         const normalized = keyword.trim();
         if (state.activeGifSearchQuery && normalized !== state.activeGifSearchQuery) {
           return;
         }
         state.gifSearchQuery = normalized;
-        state.gifSearchResults = items;
+        state.gifSearchResults =
+          offset > 0 ? mergeUniqueGifs(state.gifSearchResults, items) : items;
         state.gifSearchLoading = false;
+        state.gifSearchHasMore = hasMore;
         state.gifSearchError = error;
       }),
 
     setGifSearchLoading: (loading) =>
       set((state) => {
         state.gifSearchLoading = loading;
+      }),
+
+    setGifCategories: (categories) =>
+      set((state) => {
+        state.gifCategories = categories;
+        state.gifCategoriesLoaded = true;
+      }),
+
+    setGifCategoryLoading: (cateId, loading) =>
+      set((state) => {
+        state.gifCategoryLoading[cateId] = loading;
+        if (loading) {
+          state.gifCategoryError[cateId] = null;
+        }
+      }),
+
+    setGifCategoryItems: (cateId, items, offset = 0, hasMore = false, error = null) =>
+      set((state) => {
+        const prev = state.gifCategoryItems[cateId] ?? [];
+        state.gifCategoryItems[cateId] = offset > 0 ? mergeUniqueGifs(prev, items) : items;
+        state.gifCategoryLoading[cateId] = false;
+        state.gifCategoryHasMore[cateId] = hasMore;
+        state.gifCategoryError[cateId] = error;
       }),
 
     setLinkMetadata: (url, meta) =>
@@ -330,15 +422,25 @@ export const useMediaCacheStore = create<MediaCacheState>()(
         state.stickerSearchResults = [];
         state.stickerSearchLoading = false;
         state.composerStickerSuggestions = [];
+        state.recentGifs = [];
+        writeStoredJson(RECENT_GIFS_STORAGE_KEY, []);
         state.trendingGifs = [];
         state.trendingGifsLoading = false;
         state.trendingGifsLoaded = false;
+        state.trendingGifsHasMore = false;
         state.trendingGifsError = null;
         state.activeGifSearchQuery = "";
         state.gifSearchQuery = "";
         state.gifSearchResults = [];
         state.gifSearchLoading = false;
+        state.gifSearchHasMore = false;
         state.gifSearchError = null;
+        state.gifCategories = [];
+        state.gifCategoriesLoaded = false;
+        state.gifCategoryItems = {};
+        state.gifCategoryLoading = {};
+        state.gifCategoryHasMore = {};
+        state.gifCategoryError = {};
         state.linkMetadataCache = {};
       }),
   })),

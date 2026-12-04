@@ -28,6 +28,14 @@ export function searchGifs(keyword: string, offset = 0, limit = 24): Promise<voi
   return getIpcClient().searchGifs(keyword, offset, limit);
 }
 
+export function fetchGifCategories(): Promise<void> {
+  return getIpcClient().fetchGifCategories();
+}
+
+export function fetchGifsByCategory(cateId: number, offset = 0, limit = 24): Promise<void> {
+  return getIpcClient().fetchGifsByCategory(cateId, offset, limit);
+}
+
 export function parseLinkPreview(url: string): Promise<void> {
   return getIpcClient().parseLinkPreview(url);
 }

@@ -270,6 +270,8 @@ pub mod message {
         CommandSpec::new(11285, ApiDomain::File, "/api/message/parselink");
     pub const LINK: CommandSpec = CommandSpec::new(11286, ApiDomain::Chat, "/api/message/link");
     pub const GIF: CommandSpec = CommandSpec::new(11292, ApiDomain::File, "/api/message/gif");
+    pub const UP_THUMB: CommandSpec =
+        CommandSpec::new(11293, ApiDomain::File, "/api/message/upthumb");
     pub const QUOTE: CommandSpec = CommandSpec::new(11771, ApiDomain::Chat, "/api/message/quote");
     pub const CONTACT: CommandSpec =
         CommandSpec::new(11774, ApiDomain::Chat, "/api/message/contact");
@@ -566,6 +568,10 @@ pub mod sticker {
         ApiDomain::Sticker,
         "/api/message/sticker/category/sticker_detail",
     );
+    pub const GIPHY_CATES: CommandSpec =
+        CommandSpec::new(11294, ApiDomain::Sticker, "/api/message/giphy/cates");
+    pub const GIPHY_GIFS: CommandSpec =
+        CommandSpec::new(11295, ApiDomain::Sticker, "/api/message/giphy/gifs");
     pub const GIPHY_TRENDING: CommandSpec =
         CommandSpec::new(11296, ApiDomain::Sticker, "/api/message/giphy/trending");
     pub const GIPHY_SEARCH: CommandSpec =

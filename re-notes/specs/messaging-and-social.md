@@ -295,6 +295,18 @@ Each entry in `data.data_list` carries:
   - Group adds `grid: "<clean_gid>"` (with any `g` prefix stripped) and `visibility: 0`.
 - **E2EE Boundary**: E2EE GIF delivery uses dedicated endpoints (`16011` `/api/e2ee/pc/message/gif`, `16113` `/api/e2ee/pc/group/gif`) and is outside standard non-E2EE online GIF send.
 
+### 10.3 Chunked GIF Upload (`type: 1`, `11293` + `11292` / `11194`) [O, V]
+
+Local or external GIFs outside Giphy/Zalo CDN are uploaded in two stages on `ApiDomain::File`:
+
+1. **Thumbnail Upload (`11293` `POST /api/message/upthumb`)**:
+   - Query: `?` + standard common params + `&params=<URL-encoded AES({"clientId":<u64>,"imei":"<client_id>"[, "isGroup":true]})>`.
+   - Multipart form field `fileContent` carries a JPEG/PNG preview frame; decrypted response `data` returns `{"clientFileId":<u64>,"url":"<https_thumb_url>"}`.
+2. **Chunked GIF Send (`11292` `/api/message/gif` or `11194` `/api/group/gif`)**:
+   - Splits raw GIF bytes into `512_000`-byte chunks (`chunkId` `1..=totalChunk`) with MD5 hex `checksum` of the full file.
+   - Each chunk is sent as `POST` with multipart field `chunkContent` and encrypted query `params` containing `{ clientId, fileName, totalSize, width, height, msg, type: 1, ttl: 0, thumb, checksum, totalChunk, chunkId, toid | (grid + visibility: 0) }`.
+   - Intermediate chunks return `error_code: 220` or `1`; the final chunk returns `error_code: 0` (or `data.isFinish: true`) with `msgId`.
+
 ---
 
 ## 11. Open Questions [U]

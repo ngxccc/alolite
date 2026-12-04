@@ -7,7 +7,7 @@ use crate::protocol::auth::login::CaptchaChallenge;
 use crate::protocol::auth::QrLogin;
 use crate::protocol::messaging::unread::MuteControlEvent;
 use crate::protocol::messaging::{
-    ChatMessage, GifItem, LinkMetadata, StickerItem, StickerPackInfo, Thread,
+    ChatMessage, GifCategory, GifItem, LinkMetadata, StickerItem, StickerPackInfo, Thread,
 };
 use crate::protocol::social::{FriendshipStatus, IncomingFriendRequest, PhoneLookupResult};
 use crate::services::native_notifications::{AuthorizationStatus, NotificationError};
@@ -186,11 +186,26 @@ pub enum CoreEvent {
     },
     TrendingGifsLoaded {
         items: Vec<GifItem>,
+        offset: u32,
+        has_more: bool,
         error: Option<String>,
     },
     GifSearchResults {
         keyword: String,
         items: Vec<GifItem>,
+        offset: u32,
+        has_more: bool,
+        error: Option<String>,
+    },
+    GifCategoriesLoaded {
+        categories: Vec<GifCategory>,
+        error: Option<String>,
+    },
+    GifCategoryItemsLoaded {
+        cate_id: u64,
+        items: Vec<GifItem>,
+        offset: u32,
+        has_more: bool,
         error: Option<String>,
     },
     LinkPreviewReady(LinkMetadata),

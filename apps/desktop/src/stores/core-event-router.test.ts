@@ -51,6 +51,7 @@ function makeSettings(): AppSettings {
     suggest_stickers_while_typing: true,
     suggest_mentions: true,
     enable_gif_search: true,
+    gif_external_api_key: "",
     enable_sticker_keyword_search: true,
     selected_mic_device: "",
     selected_speaker_device: "",
@@ -655,31 +656,68 @@ describe("coreEventRouter + feature domain invariants", () => {
       height: 270,
     };
 
+    const gif2 = {
+      id: "giphy_02",
+      url: "https://media.giphy.com/media/02/giphy.gif",
+      thumb_url: "https://media.giphy.com/media/02/200w.gif",
+      width: 320,
+      height: 240,
+    };
+
+    useMediaCacheStore.getState().recordRecentGif(gif);
+    useMediaCacheStore.getState().recordRecentGif(gif2);
+    useMediaCacheStore.getState().recordRecentGif(gif);
+    expect(useMediaCacheStore.getState().recentGifs.map((g) => g.id)).toEqual([
+      "giphy_01",
+      "giphy_02",
+    ]);
+
     useMediaCacheStore.getState().setTrendingGifsLoading(true);
     dispatchCoreEvent({
       type: "TrendingGifsLoaded",
-      payload: { items: [gif], error: null },
+      payload: { items: [gif], offset: 0, has_more: true, error: null },
     });
-    expect(useMediaCacheStore.getState().trendingGifs).toEqual([gif]);
+    dispatchCoreEvent({
+      type: "TrendingGifsLoaded",
+      payload: { items: [gif, gif2], offset: 1, has_more: false, error: null },
+    });
+    expect(useMediaCacheStore.getState().trendingGifs).toEqual([gif, gif2]);
     expect(useMediaCacheStore.getState().trendingGifsLoading).toBe(false);
     expect(useMediaCacheStore.getState().trendingGifsLoaded).toBe(true);
+    expect(useMediaCacheStore.getState().trendingGifsHasMore).toBe(false);
+
+    dispatchCoreEvent({
+      type: "GifCategoriesLoaded",
+      payload: {
+        categories: [{ id: 10, name: "Hài hước", thumb_url: "https://cdn.zdn.vn/c10.png" }],
+        error: null,
+      },
+    });
+    dispatchCoreEvent({
+      type: "GifCategoryItemsLoaded",
+      payload: { cate_id: 10, items: [gif2], offset: 0, has_more: true, error: null },
+    });
+    expect(useMediaCacheStore.getState().gifCategories.length).toBe(1);
+    expect(useMediaCacheStore.getState().gifCategoryItems[10]).toEqual([gif2]);
+    expect(useMediaCacheStore.getState().gifCategoryHasMore[10]).toBe(true);
 
     // Out-of-order search results for an older query must be ignored.
     useMediaCacheStore.getState().beginGifSearch("dog");
     dispatchCoreEvent({
       type: "GifSearchResults",
-      payload: { keyword: "cat", items: [gif], error: null },
+      payload: { keyword: "cat", items: [gif], offset: 0, has_more: false, error: null },
     });
     expect(useMediaCacheStore.getState().gifSearchResults).toEqual([]);
     expect(useMediaCacheStore.getState().gifSearchLoading).toBe(true);
 
     dispatchCoreEvent({
       type: "GifSearchResults",
-      payload: { keyword: "dog", items: [gif], error: null },
+      payload: { keyword: "dog", items: [gif], offset: 0, has_more: true, error: null },
     });
     expect(useMediaCacheStore.getState().gifSearchQuery).toBe("dog");
     expect(useMediaCacheStore.getState().gifSearchResults).toEqual([gif]);
     expect(useMediaCacheStore.getState().gifSearchLoading).toBe(false);
+    expect(useMediaCacheStore.getState().gifSearchHasMore).toBe(true);
 
     dispatchCoreEvent({
       type: "GifSent",
@@ -720,8 +758,10 @@ describe("coreEventRouter + feature domain invariants", () => {
     expect(sent?.link_thumb).toBe(gif.thumb_url);
 
     useMediaCacheStore.getState().resetMediaCache();
+    expect(useMediaCacheStore.getState().recentGifs).toEqual([]);
     expect(useMediaCacheStore.getState().trendingGifs).toEqual([]);
     expect(useMediaCacheStore.getState().trendingGifsLoaded).toBe(false);
+    expect(useMediaCacheStore.getState().gifCategories).toEqual([]);
     expect(useMediaCacheStore.getState().gifSearchResults).toEqual([]);
   });
 });

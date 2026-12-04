@@ -37,6 +37,8 @@ pub struct AppSettings {
     pub suggest_stickers_while_typing: bool,
     pub suggest_mentions: bool,
     pub enable_gif_search: bool,
+    #[serde(default)]
+    pub gif_external_api_key: String,
     pub enable_sticker_keyword_search: bool,
     pub selected_mic_device: String,
     pub selected_speaker_device: String,
@@ -101,6 +103,7 @@ impl Default for AppSettings {
             suggest_stickers_while_typing: true,
             suggest_mentions: true,
             enable_gif_search: true,
+            gif_external_api_key: String::new(),
             enable_sticker_keyword_search: true,
             selected_mic_device: String::new(),
             selected_speaker_device: String::new(),

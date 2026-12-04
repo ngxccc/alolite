@@ -339,11 +339,36 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
 
     case "TrendingGifsLoaded":
-      media.setTrendingGifs(event.payload.items, event.payload.error);
+      media.setTrendingGifs(
+        event.payload.items,
+        event.payload.offset,
+        event.payload.has_more,
+        event.payload.error,
+      );
       return;
 
     case "GifSearchResults":
-      media.setGifSearchResults(event.payload.keyword, event.payload.items, event.payload.error);
+      media.setGifSearchResults(
+        event.payload.keyword,
+        event.payload.items,
+        event.payload.offset,
+        event.payload.has_more,
+        event.payload.error,
+      );
+      return;
+
+    case "GifCategoriesLoaded":
+      media.setGifCategories(event.payload.categories);
+      return;
+
+    case "GifCategoryItemsLoaded":
+      media.setGifCategoryItems(
+        event.payload.cate_id,
+        event.payload.items,
+        event.payload.offset,
+        event.payload.has_more,
+        event.payload.error,
+      );
       return;
 
     case "StickerSuggestKeywordsLoaded":

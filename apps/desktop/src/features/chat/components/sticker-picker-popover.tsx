@@ -30,6 +30,8 @@ import { cn } from "cn";
 import { EMOJI_CATEGORIES } from "@/features/chat/constants/emojis";
 import { stickerThumbnailUrl } from "@/features/chat/utils/messages";
 import {
+  fetchGifCategories,
+  fetchGifsByCategory,
   fetchOwnedStickerPacks,
   fetchStickerPack,
   fetchStickerStore,
@@ -38,6 +40,7 @@ import {
   searchStickers,
 } from "@/shared/commands";
 import type {
+  GifCategory,
   GifItem,
   PinnedPackMeta,
   StickerItem,
@@ -187,22 +190,33 @@ export function StickerPickerPopover({
   const stickerStoreLoading = useMediaCacheStore((s) => s.stickerStoreLoading);
   const stickerSearchResults = useMediaCacheStore((s) => s.stickerSearchResults);
   const stickerSearchLoading = useMediaCacheStore((s) => s.stickerSearchLoading);
+  const recentGifs = useMediaCacheStore((s) => s.recentGifs);
   const trendingGifs = useMediaCacheStore((s) => s.trendingGifs);
   const trendingGifsLoading = useMediaCacheStore((s) => s.trendingGifsLoading);
   const trendingGifsLoaded = useMediaCacheStore((s) => s.trendingGifsLoaded);
+  const trendingGifsHasMore = useMediaCacheStore((s) => s.trendingGifsHasMore);
   const trendingGifsError = useMediaCacheStore((s) => s.trendingGifsError);
   const gifSearchQuery = useMediaCacheStore((s) => s.gifSearchQuery);
   const gifSearchResults = useMediaCacheStore((s) => s.gifSearchResults);
   const gifSearchLoading = useMediaCacheStore((s) => s.gifSearchLoading);
+  const gifSearchHasMore = useMediaCacheStore((s) => s.gifSearchHasMore);
   const gifSearchError = useMediaCacheStore((s) => s.gifSearchError);
+  const gifCategories = useMediaCacheStore((s) => s.gifCategories);
+  const gifCategoriesLoaded = useMediaCacheStore((s) => s.gifCategoriesLoaded);
+  const gifCategoryItems = useMediaCacheStore((s) => s.gifCategoryItems);
+  const gifCategoryLoading = useMediaCacheStore((s) => s.gifCategoryLoading);
+  const gifCategoryHasMore = useMediaCacheStore((s) => s.gifCategoryHasMore);
+  const gifCategoryError = useMediaCacheStore((s) => s.gifCategoryError);
 
   const recordRecentSticker = useMediaCacheStore((s) => s.recordRecentSticker);
   const recordRecentEmoji = useMediaCacheStore((s) => s.recordRecentEmoji);
+  const recordRecentGif = useMediaCacheStore((s) => s.recordRecentGif);
   const setStickerStoreLoading = useMediaCacheStore((s) => s.setStickerStoreLoading);
   const setStickerSearchLoading = useMediaCacheStore((s) => s.setStickerSearchLoading);
   const setTrendingGifsLoading = useMediaCacheStore((s) => s.setTrendingGifsLoading);
   const beginGifSearch = useMediaCacheStore((s) => s.beginGifSearch);
   const clearGifSearch = useMediaCacheStore((s) => s.clearGifSearch);
+  const setGifCategoryLoading = useMediaCacheStore((s) => s.setGifCategoryLoading);
   const enableGifSearch = useSettingsStore((s) => s.settings?.enable_gif_search ?? true);
   const addLocalStickerPack = useMediaCacheStore((s) => s.addLocalStickerPack);
   const removeLocalStickerPack = useMediaCacheStore((s) => s.removeLocalStickerPack);
@@ -212,6 +226,9 @@ export function StickerPickerPopover({
 
   const [stickerQuery, setStickerQuery] = useState("");
   const [gifQuery, setGifQuery] = useState("");
+  const [selectedGifCate, setSelectedGifCate] = useState<"trending" | "recent" | number>(
+    "trending",
+  );
   const gifSearchTimerRef = useRef<number | null>(null);
   const [activeSectionKey, setActiveSectionKey] = useState<string>("recent");
 
@@ -242,7 +259,10 @@ export function StickerPickerPopover({
     if (!open || mode !== "gif" || !enableGifSearch) return;
     if (!trendingGifsLoaded && !trendingGifsLoading) {
       setTrendingGifsLoading(true);
-      void fetchTrendingGifs();
+      void fetchTrendingGifs(0);
+    }
+    if (!gifCategoriesLoaded) {
+      void fetchGifCategories();
     }
   }, [
     open,
@@ -250,6 +270,7 @@ export function StickerPickerPopover({
     enableGifSearch,
     trendingGifsLoaded,
     trendingGifsLoading,
+    gifCategoriesLoaded,
     setTrendingGifsLoading,
   ]);
 
@@ -260,14 +281,14 @@ export function StickerPickerPopover({
     }
     if (!open || mode !== "gif" || !enableGifSearch) return;
     const trimmed = gifQuery.trim();
-    if (!trimmed) {
+    if (!trimmed || /^https:\/\//i.test(trimmed)) {
       clearGifSearch();
       return;
     }
     gifSearchTimerRef.current = window.setTimeout(() => {
       gifSearchTimerRef.current = null;
       beginGifSearch(trimmed);
-      void searchGifs(trimmed);
+      void searchGifs(trimmed, 0);
     }, 260);
     return () => {
       if (gifSearchTimerRef.current !== null) {
@@ -394,6 +415,7 @@ export function StickerPickerPopover({
   };
 
   const handleSelectGif = (gif: GifItem) => {
+    recordRecentGif(gif);
     onPickGif(gif);
     onOpenChange(false);
   };
@@ -600,31 +622,69 @@ export function StickerPickerPopover({
             }}
             onSearchSubmit={(q) => {
               const trimmed = q.trim();
-              if (!trimmed || !enableGifSearch) return;
+              if (!trimmed || !enableGifSearch || /^https:\/\//i.test(trimmed)) return;
               if (gifSearchTimerRef.current !== null) {
                 window.clearTimeout(gifSearchTimerRef.current);
                 gifSearchTimerRef.current = null;
               }
               beginGifSearch(trimmed);
-              void searchGifs(trimmed);
+              void searchGifs(trimmed, 0);
             }}
             onRetry={() => {
               if (!enableGifSearch) return;
               const trimmed = gifQuery.trim();
-              if (trimmed) {
+              if (trimmed && !/^https:\/\//i.test(trimmed)) {
                 beginGifSearch(trimmed);
-                void searchGifs(trimmed);
+                void searchGifs(trimmed, 0);
+              } else if (typeof selectedGifCate === "number") {
+                setGifCategoryLoading(selectedGifCate, true);
+                void fetchGifsByCategory(selectedGifCate, 0);
               } else {
                 setTrendingGifsLoading(true);
-                void fetchTrendingGifs();
+                void fetchTrendingGifs(0);
               }
             }}
+            onLoadMore={() => {
+              if (!enableGifSearch) return;
+              const trimmed = gifQuery.trim();
+              if (trimmed && !/^https:\/\//i.test(trimmed)) {
+                beginGifSearch(trimmed, true);
+                void searchGifs(trimmed, gifSearchResults.length);
+              } else if (typeof selectedGifCate === "number") {
+                const cur = gifCategoryItems[selectedGifCate] ?? [];
+                setGifCategoryLoading(selectedGifCate, true);
+                void fetchGifsByCategory(selectedGifCate, cur.length);
+              } else {
+                setTrendingGifsLoading(true);
+                void fetchTrendingGifs(trendingGifs.length);
+              }
+            }}
+            selectedCate={selectedGifCate}
+            onSelectCate={(cate) => {
+              setSelectedGifCate(cate);
+              if (
+                typeof cate === "number" &&
+                !gifCategoryItems[cate]?.length &&
+                !gifCategoryLoading[cate]
+              ) {
+                setGifCategoryLoading(cate, true);
+                void fetchGifsByCategory(cate, 0);
+              }
+            }}
+            recentGifs={recentGifs}
+            categories={gifCategories}
+            categoryItems={gifCategoryItems}
+            categoryLoading={gifCategoryLoading}
+            categoryHasMore={gifCategoryHasMore}
+            categoryError={gifCategoryError}
             trendingGifs={trendingGifs}
             trendingLoading={trendingGifsLoading}
+            trendingHasMore={trendingGifsHasMore}
             trendingError={trendingGifsError}
             searchQuery={gifSearchQuery}
             searchResults={gifSearchResults}
             searchLoading={gifSearchLoading}
+            searchHasMore={gifSearchHasMore}
             searchError={gifSearchError}
             onPickGif={handleSelectGif}
           />
@@ -1000,18 +1060,80 @@ function EmojiModeView({
   );
 }
 
+function parseDirectGifUrl(raw: string): GifItem | null {
+  const trimmed = raw.trim();
+  if (!/^https:\/\//i.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return null;
+    return {
+      id: `url_${trimmed}`,
+      url: trimmed,
+      thumb_url: trimmed,
+      width: 0,
+      height: 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function GifGrid({
+  items,
+  onPickGif,
+  labelPrefix = "Gửi GIF",
+}: {
+  items: GifItem[];
+  onPickGif: (gif: GifItem) => void;
+  labelPrefix?: string;
+}) {
+  return (
+    <div className="grid grid-cols-2 gap-1.5">
+      {items.map((gif, index) => (
+        <Button
+          key={`${gif.id}-${index}`}
+          type="button"
+          variant="ghost"
+          onClick={() => onPickGif(gif)}
+          aria-label={`${labelPrefix} ${index + 1}`}
+          className="group relative h-28 w-full overflow-hidden rounded-lg bg-muted/50 p-0 hover:bg-muted/70"
+        >
+          <img
+            src={gif.thumb_url || gif.url}
+            alt="GIF"
+            loading="lazy"
+            decoding="async"
+            className="h-28 w-full object-cover transition-transform duration-150 group-hover:scale-105"
+          />
+        </Button>
+      ))}
+    </div>
+  );
+}
+
 function GifModeView({
   enabled,
   query,
   onQueryChange,
   onSearchSubmit,
   onRetry,
+  onLoadMore,
+  selectedCate,
+  onSelectCate,
+  recentGifs,
+  categories,
+  categoryItems,
+  categoryLoading,
+  categoryHasMore,
+  categoryError,
   trendingGifs,
   trendingLoading,
+  trendingHasMore,
   trendingError,
   searchQuery,
   searchResults,
   searchLoading,
+  searchHasMore,
   searchError,
   onPickGif,
 }: {
@@ -1020,21 +1142,67 @@ function GifModeView({
   onQueryChange: (val: string) => void;
   onSearchSubmit: (val: string) => void;
   onRetry: () => void;
+  onLoadMore: () => void;
+  selectedCate: "trending" | "recent" | number;
+  onSelectCate: (cate: "trending" | "recent" | number) => void;
+  recentGifs: GifItem[];
+  categories: GifCategory[];
+  categoryItems: Record<number, GifItem[] | undefined>;
+  categoryLoading: Record<number, boolean | undefined>;
+  categoryHasMore: Record<number, boolean | undefined>;
+  categoryError: Record<number, string | null | undefined>;
   trendingGifs: GifItem[];
   trendingLoading: boolean;
+  trendingHasMore: boolean;
   trendingError: string | null;
   searchQuery: string;
   searchResults: GifItem[];
   searchLoading: boolean;
+  searchHasMore: boolean;
   searchError: string | null;
   onPickGif: (gif: GifItem) => void;
 }) {
   const trimmedQuery = query.trim();
-  const isSearching = trimmedQuery.length > 0;
+  const directUrlGif = parseDirectGifUrl(trimmedQuery);
+  const isSearching = trimmedQuery.length > 0 && !directUrlGif;
   const searchMatchesQuery = searchQuery === trimmedQuery;
-  const items = isSearching ? (searchMatchesQuery ? searchResults : []) : trendingGifs;
-  const isLoading = isSearching ? searchLoading || !searchMatchesQuery : trendingLoading;
-  const activeError = isSearching ? searchError : trendingError;
+
+  const isRecentTab = !isSearching && selectedCate === "recent";
+  const isCategoryTab = !isSearching && typeof selectedCate === "number";
+
+  const items = isSearching
+    ? searchMatchesQuery
+      ? searchResults
+      : []
+    : isRecentTab
+      ? recentGifs
+      : isCategoryTab
+        ? (categoryItems[selectedCate] ?? [])
+        : trendingGifs;
+
+  const isLoading = isSearching
+    ? searchLoading || !searchMatchesQuery
+    : isRecentTab
+      ? false
+      : isCategoryTab
+        ? Boolean(categoryLoading[selectedCate])
+        : trendingLoading;
+
+  const hasMore = isSearching
+    ? searchMatchesQuery && searchHasMore
+    : isRecentTab
+      ? false
+      : isCategoryTab
+        ? Boolean(categoryHasMore[selectedCate])
+        : trendingHasMore;
+
+  const activeError = isSearching
+    ? searchError
+    : isRecentTab
+      ? null
+      : isCategoryTab
+        ? (categoryError[selectedCate] ?? null)
+        : trendingError;
 
   if (!enabled) {
     return (
@@ -1064,10 +1232,14 @@ function GifModeView({
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
-                onSearchSubmit(query);
+                if (directUrlGif) {
+                  onPickGif(directUrlGif);
+                } else {
+                  onSearchSubmit(query);
+                }
               }
             }}
-            placeholder="Tìm GIF…"
+            placeholder="Tìm GIF hoặc dán link HTTPS…"
             aria-label="Tìm GIF"
             className="h-8 rounded-full bg-muted/60 pr-7 pl-8 text-xs"
           />
@@ -1086,61 +1258,153 @@ function GifModeView({
         </div>
       </div>
 
+      {!isSearching && !directUrlGif ? (
+        <div className="flex shrink-0 items-center gap-1 overflow-x-auto px-2.5 pb-1.5">
+          {recentGifs.length > 0 ? (
+            <Button
+              type="button"
+              variant={selectedCate === "recent" ? "secondary" : "ghost"}
+              size="xs"
+              onClick={() => onSelectCate("recent")}
+              className="shrink-0 rounded-full text-xs"
+            >
+              <Clock className="mr-1 size-3" aria-hidden="true" />
+              Gần đây
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            variant={selectedCate === "trending" ? "secondary" : "ghost"}
+            size="xs"
+            onClick={() => onSelectCate("trending")}
+            className="shrink-0 rounded-full text-xs"
+          >
+            <Flame className="mr-1 size-3" aria-hidden="true" />
+            Thịnh hành
+          </Button>
+          {categories.map((cate) => (
+            <Button
+              key={cate.id}
+              type="button"
+              variant={selectedCate === cate.id ? "secondary" : "ghost"}
+              size="xs"
+              onClick={() => onSelectCate(cate.id)}
+              className="shrink-0 rounded-full text-xs"
+            >
+              {cate.name}
+            </Button>
+          ))}
+        </div>
+      ) : null}
+
       <ScrollArea className="min-h-0 flex-1">
-        <div className="px-2.5 pb-2.5">
-          {isLoading && items.length === 0 ? (
-            <div className="flex h-48 flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
-              <Loader2 className="size-5 animate-spin" aria-hidden="true" />
-              <span>{isSearching ? "Đang tìm GIF…" : "Đang tải GIF thịnh hành…"}</span>
-            </div>
-          ) : activeError ? (
-            <div className="flex h-48 flex-col items-center justify-center gap-2 px-4 text-center">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                <Film className="size-4.5" aria-hidden="true" />
-              </div>
-              <p className="text-xs text-muted-foreground">{activeError}</p>
-              <Button type="button" variant="outline" size="xs" onClick={onRetry}>
-                Thử lại
+        <div className="flex flex-col gap-2.5 px-2.5 pb-2.5">
+          {directUrlGif ? (
+            <div className="flex flex-col gap-2 rounded-lg border border-border bg-muted/30 p-2.5">
+              <div className="text-xs font-medium text-foreground">Gửi GIF từ liên kết ngoài</div>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => onPickGif(directUrlGif)}
+                aria-label="Gửi GIF từ liên kết"
+                className="group relative h-36 w-full overflow-hidden rounded-lg bg-muted/50 p-0 hover:bg-muted/70"
+              >
+                <img
+                  src={directUrlGif.url}
+                  alt="Xem trước GIF từ liên kết"
+                  className="h-36 w-full object-contain transition-transform duration-150 group-hover:scale-105"
+                />
+              </Button>
+              <Button
+                type="button"
+                variant="default"
+                size="xs"
+                onClick={() => onPickGif(directUrlGif)}
+              >
+                Gửi GIF này
               </Button>
             </div>
-          ) : items.length === 0 ? (
-            <div className="flex h-48 flex-col items-center justify-center gap-2 px-4 text-center">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                <Film className="size-4.5" aria-hidden="true" />
-              </div>
-              <div className="text-xs font-medium text-foreground">
-                {isSearching ? "Không tìm thấy GIF phù hợp" : "Chưa có GIF thịnh hành"}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {isSearching ? "Thử một từ khóa khác ngắn gọn hơn." : "Vui lòng thử lại sau."}
-              </p>
-              {!isSearching ? (
-                <Button type="button" variant="outline" size="xs" onClick={onRetry}>
-                  Thử lại
-                </Button>
-              ) : null}
-            </div>
           ) : (
-            <div className="grid grid-cols-2 gap-1.5">
-              {items.map((gif, index) => (
-                <Button
-                  key={`${gif.id}-${index}`}
-                  type="button"
-                  variant="ghost"
-                  onClick={() => onPickGif(gif)}
-                  aria-label={`Gửi GIF ${index + 1}`}
-                  className="group relative h-28 w-full overflow-hidden rounded-lg bg-muted/50 p-0 hover:bg-muted/70"
-                >
-                  <img
-                    src={gif.thumb_url || gif.url}
-                    alt="GIF"
-                    loading="lazy"
-                    decoding="async"
-                    className="h-28 w-full object-cover transition-transform duration-150 group-hover:scale-105"
+            <>
+              {!isSearching && selectedCate === "trending" && recentGifs.length > 0 ? (
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
+                    <Clock className="size-3" aria-hidden="true" />
+                    <span>Gần đây</span>
+                  </div>
+                  <GifGrid
+                    items={recentGifs.slice(0, 6)}
+                    onPickGif={onPickGif}
+                    labelPrefix="Gửi GIF gần đây"
                   />
-                </Button>
-              ))}
-            </div>
+                  <div className="pt-1 text-xs font-medium text-muted-foreground">Thịnh hành</div>
+                </div>
+              ) : null}
+
+              {isLoading && items.length === 0 ? (
+                <div className="flex h-44 flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
+                  <Loader2 className="size-5 animate-spin" aria-hidden="true" />
+                  <span>{isSearching ? "Đang tìm GIF…" : "Đang tải GIF…"}</span>
+                </div>
+              ) : activeError && items.length === 0 ? (
+                <div className="flex h-44 flex-col items-center justify-center gap-2 px-4 text-center">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                    <Film className="size-4.5" aria-hidden="true" />
+                  </div>
+                  <p className="text-xs text-muted-foreground">{activeError}</p>
+                  <Button type="button" variant="outline" size="xs" onClick={onRetry}>
+                    Thử lại
+                  </Button>
+                </div>
+              ) : items.length === 0 ? (
+                <div className="flex h-44 flex-col items-center justify-center gap-2 px-4 text-center">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                    <Film className="size-4.5" aria-hidden="true" />
+                  </div>
+                  <div className="text-xs font-medium text-foreground">
+                    {isSearching
+                      ? "Không tìm thấy GIF phù hợp"
+                      : isRecentTab
+                        ? "Chưa có GIF gửi gần đây"
+                        : "Chưa có GIF nào"}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {isSearching
+                      ? "Thử từ khóa khác hoặc dán trực tiếp liên kết HTTPS của ảnh GIF."
+                      : "Vui lòng thử lại sau."}
+                  </p>
+                  {!isSearching && !isRecentTab ? (
+                    <Button type="button" variant="outline" size="xs" onClick={onRetry}>
+                      Thử lại
+                    </Button>
+                  ) : null}
+                </div>
+              ) : (
+                <>
+                  <GifGrid items={items} onPickGif={onPickGif} />
+                  {hasMore ? (
+                    <div className="flex justify-center pt-1">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        disabled={isLoading}
+                        onClick={onLoadMore}
+                      >
+                        {isLoading ? (
+                          <>
+                            <Loader2 className="mr-1 size-3 animate-spin" aria-hidden="true" />
+                            Đang tải thêm…
+                          </>
+                        ) : (
+                          "Tải thêm GIF"
+                        )}
+                      </Button>
+                    </div>
+                  ) : null}
+                </>
+              )}
+            </>
           )}
         </div>
       </ScrollArea>

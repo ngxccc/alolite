@@ -46,6 +46,7 @@ export type AppSettings = {
 	suggest_stickers_while_typing: boolean,
 	suggest_mentions: boolean,
 	enable_gif_search: boolean,
+	gif_external_api_key: string,
 	enable_sticker_keyword_search: boolean,
 	selected_mic_device: string,
 	selected_speaker_device: string,
@@ -248,6 +249,10 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	keyword: string,
 	offset?: number,
 	limit?: number,
+} } | { type: "FetchGifCategories" } | { type: "FetchGifsByCategory"; payload: {
+	cate_id: number,
+	offset?: number,
+	limit?: number,
 } } | { type: "ParseLinkPreview"; payload: {
 	url: string,
 } } | { type: "SendTyping"; payload: {
@@ -416,10 +421,23 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	items: StickerItem[],
 } } | { type: "TrendingGifsLoaded"; payload: {
 	items: GifItem[],
+	offset: number,
+	has_more: boolean,
 	error: string | null,
 } } | { type: "GifSearchResults"; payload: {
 	keyword: string,
 	items: GifItem[],
+	offset: number,
+	has_more: boolean,
+	error: string | null,
+} } | { type: "GifCategoriesLoaded"; payload: {
+	categories: GifCategory[],
+	error: string | null,
+} } | { type: "GifCategoryItemsLoaded"; payload: {
+	cate_id: number,
+	items: GifItem[],
+	offset: number,
+	has_more: boolean,
 	error: string | null,
 } } | { type: "LinkPreviewReady"; payload: {
 	meta: LinkMetadata,
@@ -563,6 +581,12 @@ export type DevDiagnosticsSnapshot = {
 export type FindingLevel = "Info" | "Warning" | "Critical";
 
 export type FriendshipStatus = "Unknown" | "Friend" | "OutgoingPending" | "IncomingPending" | "Stranger";
+
+export type GifCategory = {
+	id: number,
+	name: string,
+	thumb_url: string,
+};
 
 export type GifItem = {
 	id: string,

@@ -9,7 +9,8 @@ use crate::common::logger::{LogEntry, ScanFinding};
 use crate::protocol::auth::login::CaptchaChallenge;
 use crate::protocol::messaging::unread::MuteControlEvent;
 use crate::protocol::messaging::{
-    ChatMessage, GifItem, LinkMetadata, OutgoingMention, StickerItem, StickerPackInfo, Thread,
+    ChatMessage, GifCategory, GifItem, LinkMetadata, OutgoingMention, StickerItem, StickerPackInfo,
+    Thread,
 };
 use crate::protocol::social::{FriendshipStatus, IncomingFriendRequest, PhoneLookupResult};
 use crate::services::account_manager::AccountProfile;
@@ -207,11 +208,26 @@ pub enum CoreEventDto {
     },
     TrendingGifsLoaded {
         items: Vec<GifItem>,
+        offset: u32,
+        has_more: bool,
         error: Option<String>,
     },
     GifSearchResults {
         keyword: String,
         items: Vec<GifItem>,
+        offset: u32,
+        has_more: bool,
+        error: Option<String>,
+    },
+    GifCategoriesLoaded {
+        categories: Vec<GifCategory>,
+        error: Option<String>,
+    },
+    GifCategoryItemsLoaded {
+        cate_id: u64,
+        items: Vec<GifItem>,
+        offset: u32,
+        has_more: bool,
         error: Option<String>,
     },
     LinkPreviewReady {
@@ -474,16 +490,44 @@ impl From<CoreEvent> for CoreEventDto {
             CoreEvent::ComposerStickerSuggestions { keyword, items } => {
                 Self::ComposerStickerSuggestions { keyword, items }
             }
-            CoreEvent::TrendingGifsLoaded { items, error } => {
-                Self::TrendingGifsLoaded { items, error }
-            }
+            CoreEvent::TrendingGifsLoaded {
+                items,
+                offset,
+                has_more,
+                error,
+            } => Self::TrendingGifsLoaded {
+                items,
+                offset,
+                has_more,
+                error,
+            },
             CoreEvent::GifSearchResults {
                 keyword,
                 items,
+                offset,
+                has_more,
                 error,
             } => Self::GifSearchResults {
                 keyword,
                 items,
+                offset,
+                has_more,
+                error,
+            },
+            CoreEvent::GifCategoriesLoaded { categories, error } => {
+                Self::GifCategoriesLoaded { categories, error }
+            }
+            CoreEvent::GifCategoryItemsLoaded {
+                cate_id,
+                items,
+                offset,
+                has_more,
+                error,
+            } => Self::GifCategoryItemsLoaded {
+                cate_id,
+                items,
+                offset,
+                has_more,
                 error,
             },
             CoreEvent::LinkPreviewReady(meta) => Self::LinkPreviewReady { meta },
@@ -1031,6 +1075,14 @@ pub enum CoreCommand {
     },
     SearchGifs {
         keyword: String,
+        #[serde(default)]
+        offset: u32,
+        #[serde(default)]
+        limit: u32,
+    },
+    FetchGifCategories,
+    FetchGifsByCategory {
+        cate_id: u64,
         #[serde(default)]
         offset: u32,
         #[serde(default)]
