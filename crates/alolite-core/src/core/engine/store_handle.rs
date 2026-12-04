@@ -559,9 +559,10 @@ impl StoreHandle {
         let uin_owned = uin.to_string();
         let in_memory = self.is_in_memory();
         self.run_epoch_guarded(uin, expected_epoch, move |paths, _db_path| {
-            if let Err(err) = pool.write(|store| storage_persist_threads(store, &threads_persist)) {
-                log_store_err("persist_alias_updates", Err(err));
-            }
+            log_store_err(
+                "persist_alias_updates",
+                pool.write(|store| storage_persist_threads(store, &threads_persist)),
+            );
             if !in_memory {
                 merge_threads_into_cache(&paths, &uin_owned, &threads_persist);
             }
