@@ -136,18 +136,22 @@ runs:
           fi
         done
 
-    - name: Keep pre-installed Rust stable up to date
-      if: steps.check-env.outputs.has_rust == 'true'
+    - name: Ensure requested Rust components are installed
+      if: steps.check-env.outputs.has_rust == 'true' && inputs.components != ''
       shell: bash
       run: |
         if command -v rustup >/dev/null 2>&1; then
-          rustup update stable --no-self-update
-          rustup default stable
+          installed="$(rustup component list --installed 2>/dev/null || true)"
           components="${{ inputs.components }}"
           components="${components//,/ }"
-          if [ -n "${components// /}" ]; then
-            # shellcheck disable=SC2086
-            rustup component add $components
+          missing=()
+          for comp in $components; do
+            if ! printf '%s\n' "$installed" | grep -Eq "^${comp}(-|$)"; then
+              missing+=("$comp")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            rustup component add "${missing[@]}"
           fi
         fi
 

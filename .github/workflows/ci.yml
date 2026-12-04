@@ -116,7 +116,7 @@ jobs:
         uses: ./.github/actions/setup-rust
         with:
           components: "rustfmt, clippy"
-          cache-targets: "true"
+          cache-targets: "false"
           cache-key: "ci-core-mcp"
           sccache: "true"
           gui-dependencies: "false"
@@ -167,20 +167,10 @@ jobs:
 
   desktop-check:
     name: Desktop Tauri Check
-    needs: [changes, frontend]
-    if: >-
-      always() &&
-      needs.changes.result == 'success' &&
-      needs.changes.outputs.desktop_check == 'true' &&
-      needs.frontend.result != 'failure' &&
-      needs.frontend.result != 'cancelled'
+    needs: changes
+    if: needs.changes.outputs.desktop_check == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 25
-    container:
-      image: ghcr.io/${{ github.repository }}-ci:latest
-      credentials:
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -188,12 +178,12 @@ jobs:
       - name: Prepare Frontend Dist
         uses: ./.github/actions/prepare-frontend-dist
         with:
-          from-artifact: ${{ needs.frontend.result == 'success' }}
+          from-artifact: "false"
 
       - name: Setup Rust & GUI Dependencies
         uses: ./.github/actions/setup-rust
         with:
-          cache-targets: "true"
+          cache-targets: "false"
           cache-key: "ci-desktop-check"
           sccache: "true"
           gui-dependencies: "true"
@@ -208,13 +198,8 @@ jobs:
 
   windows-check:
     name: Windows Desktop Check
-    needs: [changes, frontend]
-    if: >-
-      always() &&
-      needs.changes.result == 'success' &&
-      needs.changes.outputs.windows_check == 'true' &&
-      needs.frontend.result != 'failure' &&
-      needs.frontend.result != 'cancelled'
+    needs: changes
+    if: needs.changes.outputs.windows_check == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -224,12 +209,12 @@ jobs:
       - name: Prepare Frontend Dist
         uses: ./.github/actions/prepare-frontend-dist
         with:
-          from-artifact: ${{ needs.frontend.result == 'success' }}
+          from-artifact: "false"
 
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
         with:
-          cache-targets: "true"
+          cache-targets: "false"
           cache-key: "ci-windows-check"
           sccache: "true"
           gui-dependencies: "false"
