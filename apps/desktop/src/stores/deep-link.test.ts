@@ -99,6 +99,7 @@ function makeSettings(overrides: Partial<AppSettings> = {}): AppSettings {
     skipped_update_version: "",
     multi_profile_name: "",
     info_drawer_open: true,
+    archived_chat_status: false,
     minimize_to_tray: false,
     ...overrides,
   };

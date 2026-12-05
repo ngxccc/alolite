@@ -152,3 +152,27 @@ pub async fn scan_url_safety(
 ) -> Result<alolite_core::protocol::messaging::UrlSafetyCheckResult, String> {
     Ok(state.engine.check_url_safety(&url).await)
 }
+
+#[tauri::command]
+pub async fn fetch_account_settings(
+    state: State<'_, AppCoreState>,
+) -> Result<alolite_core::protocol::session::AccountPrivacySettings, String> {
+    state.engine.fetch_account_settings().await
+}
+
+#[tauri::command]
+pub async fn update_account_privacy_setting(
+    state: State<'_, AppCoreState>,
+    patch: alolite_core::protocol::session::AccountPrivacyPatch,
+) -> Result<AppSettings, String> {
+    state.engine.update_account_privacy_setting(patch).await
+}
+
+#[tauri::command]
+pub async fn update_two_factor_setting(
+    state: State<'_, AppCoreState>,
+    enabled: bool,
+    otp: Option<String>,
+) -> Result<alolite_core::protocol::session::TwoFactorUpdateOutcome, String> {
+    state.engine.update_two_factor_setting(enabled, otp).await
+}

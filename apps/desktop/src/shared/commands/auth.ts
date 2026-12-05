@@ -1,3 +1,9 @@
+import type {
+  AccountPrivacyPatch,
+  AccountPrivacySettings,
+  AppSettings,
+  TwoFactorUpdateOutcome,
+} from "@/shared/types/ipc.generated";
 import { getIpcClient } from "@/shared/api/ipc";
 
 export function requestQr(): Promise<void> {
@@ -31,4 +37,19 @@ export function addNewAccount(): Promise<void> {
 
 export function wipeLocalData(): Promise<void> {
   return getIpcClient().wipeLocalData();
+}
+
+export function fetchAccountSettings(): Promise<AccountPrivacySettings> {
+  return getIpcClient().fetchAccountSettings();
+}
+
+export function updateAccountPrivacySetting(patch: AccountPrivacyPatch): Promise<AppSettings> {
+  return getIpcClient().updateAccountPrivacySetting(patch);
+}
+
+export function updateTwoFactorSetting(
+  enabled: boolean,
+  otp?: string | null,
+): Promise<TwoFactorUpdateOutcome> {
+  return getIpcClient().updateTwoFactorSetting(enabled, otp);
 }

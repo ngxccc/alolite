@@ -327,6 +327,9 @@ async fn main() -> anyhow::Result<()> {
             commands::take_pending_deep_link,
             commands::set_active_thread,
             commands::scan_url_safety,
+            commands::fetch_account_settings,
+            commands::update_account_privacy_setting,
+            commands::update_two_factor_setting,
         ])
         .build(tauri::generate_context!())
         .map_err(|e| anyhow::anyhow!("Không thể khởi chạy AloLite Tauri: {e}"))?;

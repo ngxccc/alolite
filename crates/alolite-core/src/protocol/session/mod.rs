@@ -10,6 +10,7 @@ use reqwest::cookie::Jar;
 use reqwest::Client;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
+pub mod account_settings;
 pub mod cookies;
 pub mod domains;
 pub mod failover;
@@ -23,6 +24,7 @@ pub mod transport;
 #[cfg(test)]
 mod tests;
 
+pub use account_settings::{AccountPrivacyPatch, AccountPrivacySettings, TwoFactorUpdateOutcome};
 pub use domains::Domains;
 pub use persistence::{detect_device_name, official_imei, DeviceIdentity, LoginInfo, SavedSession};
 pub(crate) use privacy::push_urlencoded;

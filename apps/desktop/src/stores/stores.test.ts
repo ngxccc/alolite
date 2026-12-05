@@ -308,6 +308,7 @@ function sampleSettings(overrides: Partial<AppSettings> = {}): AppSettings {
     skipped_update_version: "",
     multi_profile_name: "",
     info_drawer_open: false,
+    archived_chat_status: false,
     ...overrides,
   };
 }

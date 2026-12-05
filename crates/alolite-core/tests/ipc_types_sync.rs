@@ -34,6 +34,9 @@ use alolite_core::protocol::messaging::threads::entity::{
 use alolite_core::protocol::messaging::threads::message::ChatMessage;
 use alolite_core::protocol::messaging::unread::mute::MuteControlEvent;
 use alolite_core::protocol::messaging::unread::state::UnreadState;
+use alolite_core::protocol::session::account_settings::{
+    AccountPrivacyPatch, AccountPrivacySettings, TwoFactorUpdateOutcome,
+};
 use alolite_core::protocol::social::friends::{FriendshipStatus, PhoneLookupResult};
 use alolite_core::services::account_manager::AccountProfile;
 use alolite_core::services::call_media::{AudioDeviceInfo, AudioDeviceKind, AudioDeviceList};
@@ -185,7 +188,10 @@ pub fn generate_ipc_typescript() -> String {
         .register::<AudioDeviceList>()
         .register::<alolite_core::core::AutoReplyRule>()
         .register::<UrlSafetyVerdict>()
-        .register::<UrlSafetyCheckResult>();
+        .register::<UrlSafetyCheckResult>()
+        .register::<AccountPrivacySettings>()
+        .register::<AccountPrivacyPatch>()
+        .register::<TwoFactorUpdateOutcome>();
 
     let types = specta_serde::Format
         .map_types(&types)

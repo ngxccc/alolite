@@ -58,6 +58,8 @@ pub struct AppSettings {
     pub skipped_update_version: String,
     pub multi_profile_name: String,
     pub info_drawer_open: bool,
+    #[serde(default)]
+    pub archived_chat_status: bool,
 }
 
 impl Default for AppSettings {
@@ -124,6 +126,7 @@ impl Default for AppSettings {
             skipped_update_version: String::new(),
             multi_profile_name: "acc2".into(),
             info_drawer_open: false,
+            archived_chat_status: false,
         }
     }
 }
@@ -146,6 +149,181 @@ impl AppSettings {
 
     pub fn apply_privacy_blockers(&self, policy: &crate::protocol::session::PrivacyPolicy) {
         policy.set(self.block_typing, self.block_delivered, self.block_seen);
+    }
+
+    pub fn apply_account_privacy_settings(
+        &mut self,
+        remote: &crate::protocol::session::AccountPrivacySettings,
+    ) -> bool {
+        let mut changed = false;
+        if let Some(v) = remote.show_online_status {
+            if self.show_online_status != v {
+                self.show_online_status = v;
+                changed = true;
+            }
+        }
+        if let Some(v) = remote.show_seen_status {
+            if self.show_seen_status != v {
+                self.show_seen_status = v;
+                changed = true;
+            }
+        }
+        if let Some(v) = remote.show_birthday {
+            let mapped = birthday_code_to_label(v);
+            if self.show_birthday != mapped {
+                self.show_birthday = mapped.into();
+                changed = true;
+            }
+        }
+        if let Some(v) = remote.allow_stranger_message {
+            let mapped = stranger_message_to_label(v);
+            if self.allow_message_from != mapped {
+                self.allow_message_from = mapped.into();
+                changed = true;
+            }
+        }
+        if let Some(v) = remote.allow_stranger_call {
+            let mapped = stranger_call_code_to_label(v);
+            if self.allow_call_from != mapped {
+                self.allow_call_from = mapped.into();
+                changed = true;
+            }
+        }
+        if let Some(v) = remote.allow_search_by_phone {
+            if self.allow_search_by_phone != v {
+                self.allow_search_by_phone = v;
+                changed = true;
+            }
+        }
+        if let Some(v) = remote.friend_src_qr {
+            if self.friend_src_qr != v {
+                self.friend_src_qr = v;
+                changed = true;
+            }
+        }
+        if let Some(v) = remote.friend_src_group {
+            if self.friend_src_group != v {
+                self.friend_src_group = v;
+                changed = true;
+            }
+        }
+        if let Some(v) = remote.friend_src_card {
+            if self.friend_src_card != v {
+                self.friend_src_card = v;
+                changed = true;
+            }
+        }
+        if let Some(v) = remote.archived_chat_status {
+            if self.archived_chat_status != v {
+                self.archived_chat_status = v;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    pub fn apply_account_privacy_patch(
+        &mut self,
+        patch: &crate::protocol::session::AccountPrivacyPatch,
+    ) -> bool {
+        let remote = crate::protocol::session::AccountPrivacySettings {
+            show_online_status: patch.show_online_status,
+            show_seen_status: patch.show_seen_status,
+            show_birthday: patch.show_birthday,
+            allow_stranger_message: patch.allow_stranger_message,
+            allow_stranger_call: patch.allow_stranger_call,
+            allow_search_by_phone: patch.allow_search_by_phone,
+            friend_src_qr: patch.friend_src_qr,
+            friend_src_group: patch.friend_src_group,
+            friend_src_card: patch.friend_src_card,
+            archived_chat_status: patch.archived_chat_status,
+            two_factor_enabled: None,
+        };
+        let mut changed = self.apply_account_privacy_settings(&remote);
+        if let Some(v) = patch.show_seen_status {
+            let block_seen = !v;
+            if self.block_seen != block_seen {
+                self.block_seen = block_seen;
+                changed = true;
+            }
+        }
+        changed
+    }
+}
+
+fn birthday_code_to_label(code: u8) -> &'static str {
+    match code {
+        1 => "Hiện đầy đủ ngày, tháng, năm",
+        2 => "Chỉ hiện ngày, tháng",
+        _ => "Không hiện",
+    }
+}
+
+fn stranger_message_to_label(allow: bool) -> &'static str {
+    if allow {
+        "Tất cả mọi người"
+    } else {
+        "Chỉ bạn bè"
+    }
+}
+
+fn stranger_call_code_to_label(code: u8) -> &'static str {
+    match code {
+        0 => "Chỉ bạn bè",
+        2 => "Tất cả mọi người",
+        _ => "Bạn bè và người lạ từng liên hệ",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::session::{AccountPrivacyPatch, AccountPrivacySettings};
+
+    #[test]
+    fn apply_account_privacy_settings_syncs_archived_chat_and_labels() {
+        let mut settings = AppSettings::default();
+        assert!(!settings.archived_chat_status);
+
+        let remote = AccountPrivacySettings {
+            show_online_status: Some(false),
+            show_seen_status: Some(false),
+            show_birthday: Some(2),
+            allow_stranger_message: Some(false),
+            allow_stranger_call: Some(0),
+            allow_search_by_phone: Some(false),
+            friend_src_qr: Some(false),
+            friend_src_group: Some(false),
+            friend_src_card: Some(false),
+            archived_chat_status: Some(true),
+            two_factor_enabled: Some(true),
+        };
+        assert!(settings.apply_account_privacy_settings(&remote));
+        assert!(!settings.show_online_status);
+        assert!(!settings.show_seen_status);
+        assert_eq!(settings.show_birthday, "Chỉ hiện ngày, tháng");
+        assert_eq!(settings.allow_message_from, "Chỉ bạn bè");
+        assert_eq!(settings.allow_call_from, "Chỉ bạn bè");
+        assert!(!settings.allow_search_by_phone);
+        assert!(!settings.friend_src_qr);
+        assert!(!settings.friend_src_group);
+        assert!(!settings.friend_src_card);
+        assert!(settings.archived_chat_status);
+        assert!(!settings.apply_account_privacy_settings(&remote));
+    }
+
+    #[test]
+    fn apply_account_privacy_patch_keeps_block_seen_in_sync() {
+        let mut settings = AppSettings::default();
+        let patch = AccountPrivacyPatch {
+            show_seen_status: Some(false),
+            archived_chat_status: Some(true),
+            ..Default::default()
+        };
+        assert!(settings.apply_account_privacy_patch(&patch));
+        assert!(!settings.show_seen_status);
+        assert!(settings.block_seen);
+        assert!(settings.archived_chat_status);
     }
 }
 

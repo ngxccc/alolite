@@ -150,6 +150,7 @@ function makeSettings(): AppSettings {
     multi_profile_name: "bench",
     font_size: "medium",
     info_drawer_open: false,
+    archived_chat_status: false,
   };
 }
 

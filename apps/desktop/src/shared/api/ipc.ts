@@ -3,6 +3,8 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type {
+  AccountPrivacyPatch,
+  AccountPrivacySettings,
   AccountProfile,
   AppSettings,
   AudioDeviceList,
@@ -15,6 +17,7 @@ import type {
   GifItem,
   ImportSummaryDto,
   OutgoingMention,
+  TwoFactorUpdateOutcome,
   UrlSafetyCheckResult,
 } from "@/shared/types/ipc.generated";
 
@@ -433,6 +436,11 @@ export const ipc = {
       payload: { mic_id: micId, auto_mic: autoMic, mic_pct: micPct },
     }),
   stopCallMicTest: () => dispatchStrict({ type: "StopCallMicTest" }),
+  fetchAccountSettings: () => call<AccountPrivacySettings>("fetch_account_settings"),
+  updateAccountPrivacySetting: (patch: AccountPrivacyPatch) =>
+    call<AppSettings>("update_account_privacy_setting", { patch }),
+  updateTwoFactorSetting: (enabled: boolean, otp?: string | null) =>
+    call<TwoFactorUpdateOutcome>("update_two_factor_setting", { enabled, otp: otp ?? null }),
 
   async openExternalUrl(url: string): Promise<void> {
     if (isTauriRuntime()) {

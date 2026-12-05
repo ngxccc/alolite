@@ -1,47 +1,199 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { AlertCircle, RefreshCw, ShieldCheck } from "lucide-react";
+import {
+  fetchAccountSettings,
+  formatIpcError,
+  updateAccountPrivacySetting,
+  updateTwoFactorSetting,
+} from "@/shared/commands";
 import type { HiddenChatPinMode } from "@/shared/domain/hidden-chat-pin";
+import type { AccountPrivacyPatch } from "@/shared/types/ipc.generated";
+import { Alert, AlertDescription } from "@/shared/ui/alert";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { HiddenChatPinDialog } from "@/shared/ui/hidden-chat-pin-dialog";
+import { Switch } from "@/shared/ui/switch";
 import { useUIStore } from "@/stores";
-import { RowDivider, SectionHeading, SettingCard, SwitchRow } from "../primitives";
+import { cn } from "cn";
+import {
+  ALLOW_CALL_OPTIONS,
+  ALLOW_MESSAGE_OPTIONS,
+  BIRTHDAY_OPTIONS,
+  labelToAllowStrangerCallCode,
+  labelToAllowStrangerMessage,
+  labelToBirthdayCode,
+  normalizeSelectValue,
+} from "../../account-privacy";
+import { RowDivider, SectionHeading, SelectRow, SettingCard, SwitchRow } from "../primitives";
+import { type TwoFactorOtpChallenge, TwoFactorOtpDialog } from "../two-factor-otp-dialog";
 import type { SettingsTabProps } from "../types";
 
 export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
   const showToast = useUIStore((s) => s.showToast);
   const [pinDialogMode, setPinDialogMode] = useState<HiddenChatPinMode | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [updatingServer, setUpdatingServer] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [twoFactorEnabled, setTwoFactorEnabled] = useState<boolean | null>(null);
+  const [twoFactorPending, setTwoFactorPending] = useState(false);
+  const [otpChallenge, setOtpChallenge] = useState<TwoFactorOtpChallenge | null>(null);
+
+  const syncFromServer = useCallback(
+    async (manual: boolean) => {
+      setSyncing(true);
+      setSyncError(null);
+      try {
+        const remote = await fetchAccountSettings();
+        if (remote.two_factor_enabled !== undefined && remote.two_factor_enabled !== null) {
+          setTwoFactorEnabled(remote.two_factor_enabled);
+        }
+        if (manual) {
+          showToast("Đã đồng bộ cài đặt quyền riêng tư từ máy chủ", "success");
+        }
+      } catch (err) {
+        setSyncError(formatIpcError(err));
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [showToast],
+  );
+
+  useEffect(() => {
+    void syncFromServer(false);
+  }, [syncFromServer]);
+
+  const applyServerPatch = async (patch: AccountPrivacyPatch) => {
+    setUpdatingServer(true);
+    setSyncError(null);
+    try {
+      await updateAccountPrivacySetting(patch);
+    } catch (err) {
+      const msg = formatIpcError(err);
+      setSyncError(msg);
+      showToast(msg, "error");
+    } finally {
+      setUpdatingServer(false);
+    }
+  };
+
+  const handleToggleTwoFactor = async (nextEnabled: boolean) => {
+    if (twoFactorPending) return;
+    setTwoFactorPending(true);
+    setSyncError(null);
+    try {
+      const outcome = await updateTwoFactorSetting(nextEnabled, null);
+      if (outcome.status === "completed") {
+        setTwoFactorEnabled(outcome.enabled);
+        showToast(
+          outcome.enabled ? "Đã bật bảo mật hai lớp (2FA)" : "Đã tắt bảo mật hai lớp (2FA)",
+          "success",
+        );
+      } else {
+        setOtpChallenge({
+          targetEnabled: outcome.target_enabled,
+          message: outcome.message,
+          maskedTarget: outcome.masked_target,
+          expiresInSec: outcome.expires_in_sec,
+        });
+      }
+    } catch (err) {
+      const msg = formatIpcError(err);
+      setSyncError(msg);
+      showToast(msg, "error");
+    } finally {
+      setTwoFactorPending(false);
+    }
+  };
+
+  const twoFactorBadgeVariant =
+    twoFactorEnabled === true ? "online" : twoFactorEnabled === false ? "secondary" : "outline";
+  const twoFactorBadgeLabel =
+    twoFactorEnabled === true ? "Đang bật" : twoFactorEnabled === false ? "Đang tắt" : "Chưa rõ";
 
   return (
     <>
-      <SectionHeading>Trạng thái hoạt động</SectionHeading>
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <div className="text-base font-medium text-foreground">Trạng thái hoạt động</div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={syncing || updatingServer}
+          onClick={() => void syncFromServer(true)}
+        >
+          <RefreshCw className={cn("h-3.5 w-3.5", syncing && "animate-spin")} aria-hidden="true" />
+          <span>{syncing ? "Đang đồng bộ…" : "Đồng bộ máy chủ"}</span>
+        </Button>
+      </div>
+
+      {syncError ? (
+        <Alert variant="destructive" className="mb-3">
+          <AlertCircle className="h-4 w-4" aria-hidden="true" />
+          <AlertDescription>{syncError}</AlertDescription>
+        </Alert>
+      ) : null}
+
       <SettingCard>
         <SwitchRow
           label="Hiển thị trạng thái truy cập"
           checked={settings.show_online_status}
-          onChange={(v) => updateSettings({ show_online_status: v })}
+          disabled={updatingServer}
+          onChange={(v) => void applyServerPatch({ show_online_status: v })}
         />
       </SettingCard>
 
-      <SectionHeading>Tin nhắn</SectionHeading>
+      <SectionHeading>Tin nhắn & Cuộc gọi</SectionHeading>
       <SettingCard>
         <SwitchRow
           label='Hiển thị trạng thái "Đã xem"'
           checked={settings.show_seen_status}
-          onChange={(v) => updateSettings({ show_seen_status: v, block_seen: !v })}
+          disabled={updatingServer}
+          onChange={(v) => void applyServerPatch({ show_seen_status: v })}
         />
         <RowDivider />
         <SwitchRow
           label='Ẩn trạng thái "Đang soạn tin"'
-          desc="Chặn gửi gói typing đến người khác."
+          desc="Chặn gửi gói typing đến người khác (cục bộ)."
           checked={settings.block_typing}
           onChange={(v) => updateSettings({ block_typing: v })}
         />
         <RowDivider />
         <SwitchRow
           label='Ẩn trạng thái "Đã nhận"'
-          desc="Chặn gửi xác nhận đã nhận tin."
+          desc="Chặn gửi xác nhận đã nhận tin (cục bộ)."
           checked={settings.block_delivered}
           onChange={(v) => updateSettings({ block_delivered: v })}
+        />
+        <RowDivider />
+        <SelectRow
+          label="Cho phép nhắn tin từ"
+          value={normalizeSelectValue(settings.allow_message_from, ALLOW_MESSAGE_OPTIONS)}
+          onChange={(v) =>
+            void applyServerPatch({
+              allow_stranger_message: labelToAllowStrangerMessage(v),
+            })
+          }
+          options={ALLOW_MESSAGE_OPTIONS}
+        />
+        <RowDivider />
+        <SelectRow
+          label="Cho phép gọi điện từ"
+          value={normalizeSelectValue(settings.allow_call_from, ALLOW_CALL_OPTIONS)}
+          onChange={(v) =>
+            void applyServerPatch({
+              allow_stranger_call: labelToAllowStrangerCallCode(v),
+            })
+          }
+          options={ALLOW_CALL_OPTIONS}
+        />
+        <RowDivider />
+        <SwitchRow
+          label="Hiển thị mục Trò chuyện lưu trữ"
+          desc="Đồng bộ trạng thái lưu trữ hội thoại (archivedChatStatus) với tài khoản Zalo."
+          checked={settings.archived_chat_status}
+          disabled={updatingServer}
+          onChange={(v) => void applyServerPatch({ archived_chat_status: v })}
         />
         <RowDivider />
         <div className="flex min-h-11 items-center justify-between gap-4 px-4 py-3">
@@ -77,6 +229,70 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
         </div>
       </SettingCard>
 
+      <SectionHeading>Cá nhân & Nguồn kết bạn</SectionHeading>
+      <SettingCard>
+        <SelectRow
+          label="Hiển thị ngày sinh"
+          value={normalizeSelectValue(settings.show_birthday, BIRTHDAY_OPTIONS)}
+          onChange={(v) =>
+            void applyServerPatch({
+              show_birthday: labelToBirthdayCode(v),
+            })
+          }
+          options={BIRTHDAY_OPTIONS}
+        />
+        <RowDivider />
+        <SwitchRow
+          label="Cho phép tìm kiếm qua số điện thoại"
+          checked={settings.allow_search_by_phone}
+          disabled={updatingServer}
+          onChange={(v) => void applyServerPatch({ allow_search_by_phone: v })}
+        />
+        <RowDivider />
+        <SwitchRow
+          label="Cho phép kết bạn qua mã QR"
+          checked={settings.friend_src_qr}
+          disabled={updatingServer}
+          onChange={(v) => void applyServerPatch({ friend_src_qr: v })}
+        />
+        <RowDivider />
+        <SwitchRow
+          label="Cho phép kết bạn qua nhóm chung"
+          checked={settings.friend_src_group}
+          disabled={updatingServer}
+          onChange={(v) => void applyServerPatch({ friend_src_group: v })}
+        />
+        <RowDivider />
+        <SwitchRow
+          label="Cho phép kết bạn qua danh thiếp"
+          checked={settings.friend_src_card}
+          disabled={updatingServer}
+          onChange={(v) => void applyServerPatch({ friend_src_card: v })}
+        />
+      </SettingCard>
+
+      <SectionHeading>Bảo mật tài khoản</SectionHeading>
+      <SettingCard>
+        <div className="flex min-h-11 items-center justify-between gap-4 px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+              <span className="text-sm text-foreground">Bảo mật hai lớp (2FA)</span>
+              <Badge variant={twoFactorBadgeVariant}>{twoFactorBadgeLabel}</Badge>
+            </div>
+            <div className="mt-0.5 text-xs text-muted-foreground">
+              Yêu cầu mã OTP xác thực khi đăng nhập trên thiết bị mới.
+            </div>
+          </div>
+          <Switch
+            size="lg"
+            checked={twoFactorEnabled === true}
+            disabled={twoFactorPending || syncing}
+            onCheckedChange={(v) => void handleToggleTwoFactor(v)}
+          />
+        </div>
+      </SettingCard>
+
       <HiddenChatPinDialog
         mode={pinDialogMode}
         onOpenChange={(open) => {
@@ -88,6 +304,20 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
           } else {
             showToast("Đã cập nhật mã PIN ẩn trò chuyện", "success");
           }
+        }}
+      />
+
+      <TwoFactorOtpDialog
+        challenge={otpChallenge}
+        onOpenChange={(open) => {
+          if (!open) setOtpChallenge(null);
+        }}
+        onCompleted={(enabled) => {
+          setTwoFactorEnabled(enabled);
+          showToast(
+            enabled ? "Đã bật bảo mật hai lớp (2FA)" : "Đã tắt bảo mật hai lớp (2FA)",
+            "success",
+          );
         }}
       />
     </>

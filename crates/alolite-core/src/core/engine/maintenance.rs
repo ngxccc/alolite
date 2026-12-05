@@ -308,6 +308,64 @@ impl CoreEngine {
         updated
     }
 
+    pub async fn fetch_account_settings(
+        &self,
+    ) -> std::result::Result<crate::protocol::session::AccountPrivacySettings, String> {
+        let session = self.session_snapshot();
+        if !session.has_live_credentials() {
+            return Err("Chưa đăng nhập tài khoản Zalo.".into());
+        }
+        let remote = session
+            .fetch_account_settings()
+            .await
+            .map_err(|e| format!("Không thể tải cài đặt quyền riêng tư: {e}"))?;
+        if let Some(updated) = self
+            .settings
+            .update_if_changed(|current| current.apply_account_privacy_settings(&remote))
+        {
+            let privacy = std::sync::Arc::clone(&self.lock_session().privacy);
+            updated.apply_privacy_blockers(&privacy);
+            self.emit(CoreEvent::SettingsUpdated(updated));
+        }
+        Ok(remote)
+    }
+
+    pub async fn update_account_privacy_setting(
+        &self,
+        patch: crate::protocol::session::AccountPrivacyPatch,
+    ) -> std::result::Result<AppSettings, String> {
+        let session = self.session_snapshot();
+        if !session.has_live_credentials() {
+            return Err("Chưa đăng nhập tài khoản Zalo.".into());
+        }
+        session
+            .update_account_settings(&patch)
+            .await
+            .map_err(|e| format!("Không thể cập nhật cài đặt quyền riêng tư: {e}"))?;
+        let saved = self.update_settings_with(|current| {
+            current.apply_account_privacy_patch(&patch);
+        });
+        let privacy = std::sync::Arc::clone(&self.lock_session().privacy);
+        saved.apply_privacy_blockers(&privacy);
+        self.emit(CoreEvent::SettingsUpdated(saved.clone()));
+        Ok(saved)
+    }
+
+    pub async fn update_two_factor_setting(
+        &self,
+        enabled: bool,
+        otp: Option<String>,
+    ) -> std::result::Result<crate::protocol::session::TwoFactorUpdateOutcome, String> {
+        let session = self.session_snapshot();
+        if !session.has_live_credentials() {
+            return Err("Chưa đăng nhập tài khoản Zalo.".into());
+        }
+        session
+            .update_two_factor_setting(enabled, otp.as_deref())
+            .await
+            .map_err(|e| format!("Không thể cập nhật bảo mật hai lớp (2FA): {e}"))
+    }
+
     pub async fn export_custom_stickers_template(&self) -> std::result::Result<String, String> {
         let dest = self.paths.custom_stickers_file();
         tokio::task::spawn_blocking(move || {

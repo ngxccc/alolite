@@ -67,6 +67,7 @@ const baseSettings: AppSettings = {
   multi_profile_name: "acc2",
   font_size: "medium",
   info_drawer_open: false,
+  archived_chat_status: false,
 };
 
 function thread(id: string, ts: number): Thread {

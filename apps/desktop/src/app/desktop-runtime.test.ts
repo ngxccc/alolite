@@ -74,6 +74,7 @@ function sampleSnapshot(overrides: Partial<CoreBootstrapSnapshot> = {}): CoreBoo
     multi_profile_name: "",
     font_size: "medium",
     info_drawer_open: false,
+    archived_chat_status: false,
   };
   return {
     app_version: "0.4.1",
