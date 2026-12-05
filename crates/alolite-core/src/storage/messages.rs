@@ -1230,7 +1230,9 @@ mod tests {
             ..initial[0].clone()
         }];
         assert_eq!(
-            store.batch_upsert_threads_and_messages(&[], &updated).unwrap(),
+            store
+                .batch_upsert_threads_and_messages(&[], &updated)
+                .unwrap(),
             0
         );
         assert_eq!(store.message_count().unwrap(), 2);

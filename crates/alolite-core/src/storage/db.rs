@@ -582,7 +582,9 @@ impl MessageStore {
     }
 
     pub fn schema_version(&self) -> Result<i64> {
-        let version: i64 = self.conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        let version: i64 = self
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))?;
         Ok(version)
     }
 

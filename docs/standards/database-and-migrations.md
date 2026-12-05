@@ -43,13 +43,13 @@ Rules:
 
 ## 3. Indexing strategy
 
-| Index                           | Purpose                                                                  |
-| :------------------------------ | :----------------------------------------------------------------------- |
-| `PRIMARY KEY (msg_id)`          | Idempotent upsert.                                                       |
-| `idx_thread_ts (thread_id, ts)` | Legacy thread timestamp lookup (high-selectivity `thread_id` first).     |
-| `idx_messages_thread_ts_id (thread_id, ts DESC, msg_id DESC)` | Cursor-based thread history pagination without temp B-trees. |
-| `messages_fts` (FTS5 `unicode61`) | Diacritic-folded full-text search over `text_folded` and `sender_name_folded`. |
-| Partial index                   | For sparse states, e.g. `WHERE is_outgoing = 1`, when a query proves it. |
+| Index                                                         | Purpose                                                                        |
+| :------------------------------------------------------------ | :----------------------------------------------------------------------------- |
+| `PRIMARY KEY (msg_id)`                                        | Idempotent upsert.                                                             |
+| `idx_thread_ts (thread_id, ts)`                               | Legacy thread timestamp lookup (high-selectivity `thread_id` first).           |
+| `idx_messages_thread_ts_id (thread_id, ts DESC, msg_id DESC)` | Cursor-based thread history pagination without temp B-trees.                   |
+| `messages_fts` (FTS5 `unicode61`)                             | Diacritic-folded full-text search over `text_folded` and `sender_name_folded`. |
+| Partial index                                                 | For sparse states, e.g. `WHERE is_outgoing = 1`, when a query proves it.       |
 
 - Add an index only with a query that needs it (YAGNI); record the query in the migration comment.
 - `EXPLAIN QUERY PLAN` before merging any index or query that touches history pagination.
@@ -86,14 +86,14 @@ migrate path: N -> N+1 -> ... -> target
 
 Rules:
 
-| Rule                 | Detail                                                                                                                       |
-| :------------------- | :--------------------------------------------------------------------------------------------------------------------------- |
+| Rule                 | Detail                                                                                                           |
+| :------------------- | :--------------------------------------------------------------------------------------------------------------- |
 | Single source        | Migration list lives in `crates/alolite-core/src/storage/migrations.rs`; no ad-hoc `CREATE TABLE` at call sites. |
-| Idempotent bootstrap | Fresh DB runs every migration from 0; existing DB runs only missing steps.                                                   |
-| Forward-only         | No down-migrations; ship a compensating migration instead.                                                                   |
-| Atomic step          | Each step runs in a transaction and bumps `user_version` in the same transaction.                                            |
-| Startup safety       | Migration failure aborts startup with a clear error; never run on a corrupted/unknown newer version.                         |
-| Backup               | Before a destructive migration, copy the DB file to `<name>.bak-<user_version>` when feasible.                               |
+| Idempotent bootstrap | Fresh DB runs every migration from 0; existing DB runs only missing steps.                                       |
+| Forward-only         | No down-migrations; ship a compensating migration instead.                                                       |
+| Atomic step          | Each step runs in a transaction and bumps `user_version` in the same transaction.                                |
+| Startup safety       | Migration failure aborts startup with a clear error; never run on a corrupted/unknown newer version.             |
+| Backup               | Before a destructive migration, copy the DB file to `<name>.bak-<user_version>` when feasible.                   |
 
 ### Plaintext-to-SQLCipher migration
 
