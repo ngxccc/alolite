@@ -872,6 +872,7 @@ pub async fn prepare_notification_avatar_file(
 /// Resolves the best local icon PNG path for an OS notification:
 /// 1. Cached or fetched sender/thread avatar when `show_avatar` is enabled.
 /// 2. Embedded AloLite app icon (`alolite-notification-icon.png`) as fallback.
+#[cfg(any(not(target_os = "linux"), test))]
 pub async fn prepare_notification_icon_file(
     icon_cache_dir: &std::path::Path,
     rendered_media_cache_dir: Option<&std::path::Path>,

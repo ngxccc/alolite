@@ -195,6 +195,8 @@ jobs:
           gui-dependencies: "true"
 
       - name: Release Check
+        env:
+          RUSTFLAGS: -D warnings
         run: cargo check --release --all-targets
 
 
@@ -231,6 +233,8 @@ jobs:
         run: cargo nextest run -p alolite-core --locked
 
       - name: Desktop Check
+        env:
+          RUSTFLAGS: -D warnings
         run: cargo check -p alolite-desktop --all-targets
 
 

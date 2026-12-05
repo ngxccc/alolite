@@ -24,7 +24,11 @@ debug = 0
 debug = 0
 
 [workspace.lints.rust]
+dead_code = "deny"
+unused_imports = "deny"
+unused_mut = "deny"
 unused_must_use = "deny"
+unused_variables = "deny"
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "warn"
