@@ -281,12 +281,17 @@ impl CoreEngine {
                     OutboxMutationPayload::Pin { pin },
                     client_ts_ms,
                 );
-                if let Err(StoreError::Storage(store_err)) = self
+                match self
                     .store
                     .enqueue_outbox_mutation_for(&expected_uin, expected_epoch, pending)
                     .await
                 {
-                    return Err(store_err);
+                    Ok(()) => {
+                        self.outbox_dirty
+                            .store(true, std::sync::atomic::Ordering::Release);
+                    }
+                    Err(StoreError::StaleEpoch) => return Ok(()),
+                    Err(StoreError::Storage(store_err)) => return Err(store_err),
                 }
             }
             Err(err) => return Err(err),
@@ -345,7 +350,23 @@ impl CoreEngine {
     ) {
         let (_, expected_uin, _, expected_epoch) = self.store.snapshot_location();
         let client_ts_ms = now_ms() as i64;
-        self.store.mark_thread_unread(thread_id, unread).await;
+        match self
+            .store
+            .mark_thread_unread_for(&expected_uin, expected_epoch, thread_id, unread)
+            .await
+        {
+            Ok(()) => {}
+            Err(StoreError::StaleEpoch) => return,
+            Err(StoreError::Storage(err)) => {
+                crate::logger::log_error("core::store", &format!("mark_thread_unread_for: {err}"));
+            }
+        }
+        if !self
+            .store
+            .matches_account_epoch(&expected_uin, expected_epoch)
+        {
+            return;
+        }
         self.emit(CoreEvent::ThreadReadStateChanged {
             thread_id: thread_id.to_string(),
             last_seen_id: None,
@@ -382,15 +403,22 @@ impl CoreEngine {
                     OutboxMutationPayload::MarkUnread { unread },
                     client_ts_ms,
                 );
-                if let Err(StoreError::Storage(store_err)) = self
+                match self
                     .store
                     .enqueue_outbox_mutation_for(&expected_uin, expected_epoch, pending)
                     .await
                 {
-                    crate::logger::log_error(
-                        "core::outbox",
-                        &format!("enqueue mark_unread failed: {store_err}"),
-                    );
+                    Ok(()) => {
+                        self.outbox_dirty
+                            .store(true, std::sync::atomic::Ordering::Release);
+                    }
+                    Err(StoreError::StaleEpoch) => {}
+                    Err(StoreError::Storage(store_err)) => {
+                        crate::logger::log_error(
+                            "core::outbox",
+                            &format!("enqueue mark_unread failed: {store_err}"),
+                        );
+                    }
                 }
             }
             Err(err) => {
@@ -484,12 +512,17 @@ impl CoreEngine {
                     OutboxMutationPayload::SetMute { mute, duration_sec },
                     client_ts_ms,
                 );
-                if let Err(StoreError::Storage(store_err)) = self
+                match self
                     .store
                     .enqueue_outbox_mutation_for(&expected_uin, expected_epoch, pending)
                     .await
                 {
-                    return Err(store_err);
+                    Ok(()) => {
+                        self.outbox_dirty
+                            .store(true, std::sync::atomic::Ordering::Release);
+                    }
+                    Err(StoreError::StaleEpoch) => return Ok(()),
+                    Err(StoreError::Storage(store_err)) => return Err(store_err),
                 }
                 true
             }

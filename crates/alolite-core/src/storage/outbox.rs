@@ -190,10 +190,21 @@ impl MessageStore {
                 last_error,
             ) = row?;
             let Some(op) = OutboxOp::parse(&op_raw) else {
+                crate::logger::log_error(
+                    "storage::outbox",
+                    &format!("ignoring unrecognized outbox op_kind '{op_raw}' for {entity_id}"),
+                );
                 continue;
             };
-            let Ok(payload) = serde_json::from_str::<OutboxMutationPayload>(&payload_json) else {
-                continue;
+            let payload = match serde_json::from_str::<OutboxMutationPayload>(&payload_json) {
+                Ok(p) => p,
+                Err(err) => {
+                    crate::logger::log_error(
+                        "storage::outbox",
+                        &format!("ignoring corrupt outbox payload for {entity_id}/{op_raw}: {err}"),
+                    );
+                    continue;
+                }
             };
             out.push(PendingMutation {
                 entity_id,

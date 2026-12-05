@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use super::mutations::{SessionThreadMutationTransport, ThreadMutationTransport};
@@ -11,13 +12,39 @@ use crate::core::engine::CoreEngine;
 use crate::core::events::CoreEvent;
 use crate::protocol::messaging::threads::{PinnedControlEvent, PinnedThreadRef};
 use crate::protocol::messaging::unread::{ManualUnreadMark, MuteSnapshot};
+use crate::protocol::messaging::Thread;
 use crate::protocol::session::{Session, SessionError, SessionStatus};
 use crate::storage::{
     canonical_outbox_entity_id, OutboxMutationPayload, OutboxOp, PendingMutation,
 };
 
+const MAX_OUTBOX_ATTEMPTS: u32 = 10;
+
+/// True only for transport/network/5xx/429 failures; never classifies auth, pre-login, or 4xx errors as offline.
 pub(in crate::core::engine) fn is_transient_offline_error(err: &anyhow::Error) -> bool {
-    err.downcast_ref::<SessionError>().is_none()
+    if err.downcast_ref::<SessionError>().is_some() {
+        return false;
+    }
+    if err.chain().any(|cause| {
+        cause.downcast_ref::<reqwest::Error>().is_some()
+            || cause.downcast_ref::<std::io::Error>().is_some()
+    }) {
+        return true;
+    }
+    let lower = err.to_string().to_ascii_lowercase();
+    lower.contains("timeout")
+        || lower.contains("timed out")
+        || lower.contains("connection refused")
+        || lower.contains("connection reset")
+        || lower.contains("broken pipe")
+        || lower.contains("dns error")
+        || lower.contains("network")
+        || lower.contains("offline")
+        || lower.contains("unreachable")
+        || lower.contains("http 429")
+        || lower.contains("http 502")
+        || lower.contains("http 503")
+        || lower.contains("http 504")
 }
 
 #[derive(Debug, Default, Clone)]
@@ -68,13 +95,64 @@ pub(in crate::core::engine) enum OutboxDecision {
     Replay,
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(in crate::core::engine) struct OutboxReconcileReport {
     pub replayed: usize,
     pub dropped_stale: usize,
     pub dropped_converged: usize,
     pub failed_transient: usize,
     pub dropped_permanent: usize,
+    pub thread_patches: Vec<OutboxThreadPatch>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::core::engine) enum OutboxThreadPatch {
+    Pin {
+        entity_id: String,
+        pin: bool,
+    },
+    Mute {
+        entity_id: String,
+        muted: bool,
+        muted_until: Option<i64>,
+    },
+    MarkUnread {
+        entity_id: String,
+        unread: bool,
+    },
+}
+
+impl OutboxReconcileReport {
+    pub fn apply_to_threads(&self, threads: &mut [Thread]) {
+        if self.thread_patches.is_empty() {
+            return;
+        }
+        for thread in threads.iter_mut() {
+            let tid_entity = canonical_outbox_entity_id(&thread.id, thread.is_group);
+            for patch in &self.thread_patches {
+                match patch {
+                    OutboxThreadPatch::Pin { entity_id, pin } if entity_id == &tid_entity => {
+                        thread.presentation.pinned = *pin;
+                    }
+                    OutboxThreadPatch::Mute {
+                        entity_id,
+                        muted,
+                        muted_until,
+                    } if entity_id == &tid_entity => {
+                        thread.presentation.muted = *muted;
+                        thread.unread.muted = *muted;
+                        thread.unread.muted_until = *muted_until;
+                    }
+                    OutboxThreadPatch::MarkUnread { entity_id, unread }
+                        if entity_id == &tid_entity =>
+                    {
+                        thread.unread.marked_unread = *unread;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
 }
 
 /// Resolves a pending outbox mutation against authoritative server state (`INV-10`).
@@ -121,9 +199,8 @@ pub(in crate::core::engine) fn decide_outbox_action(
         }
         OutboxMutationPayload::MarkUnread { unread } => {
             if let Some(marks) = &server.manual_unreads {
-                let server_unread = marks.iter().any(|m| {
-                    canonical_outbox_entity_id(&m.thread_id, entry.is_group) == entry.entity_id
-                });
+                // `parse_manual_unread_marks` already normalizes groups to `g<id>` and DMs to `<id>`.
+                let server_unread = marks.iter().any(|m| m.thread_id == entry.entity_id);
                 if server_unread == *unread {
                     return OutboxDecision::DropConverged;
                 }
@@ -181,114 +258,22 @@ impl CoreEngine {
             }
         };
         if pending.is_empty() {
+            self.outbox_dirty.store(false, Ordering::Release);
             return report;
         }
 
-        let need_mute = pending.iter().any(|p| p.op == OutboxOp::SetMute);
-        let need_pin = pending.iter().any(|p| p.op == OutboxOp::Pin);
-        let need_unread = pending.iter().any(|p| p.op == OutboxOp::MarkUnread);
-
-        let mut server = preloaded.unwrap_or_default();
-        let now = unix_now();
-
-        if need_mute && server.mutes.is_none() {
-            match transport.get_mute_snapshot(now).await {
-                Ok(snap) => {
-                    if !self
-                        .store
-                        .matches_account_epoch(expected_uin, expected_epoch)
-                    {
-                        return report;
-                    }
-                    if snap.authoritative {
-                        let normalized = self.sync_mute_snapshot_into_settings(snap.mutes.clone());
-                        self.emit(CoreEvent::MuteSnapshotSynced(normalized));
-                    }
-                    server.ingest_mute_snapshot(snap);
-                }
-                Err(err) => {
-                    if SessionStatus::from_error(&err) == SessionStatus::Expired {
-                        let _ = self
-                            .handle_expired_session_for_epoch(
-                                expected_uin,
-                                expected_epoch,
-                                "Phiên đăng nhập (zpw_sek) đã hết hạn trên máy chủ Zalo",
-                            )
-                            .await;
-                    } else {
-                        crate::logger::log_error(
-                            "core::outbox",
-                            &format!("abort reconcile; get_mute_snapshot failed: {err}"),
-                        );
-                    }
-                    return report;
-                }
-            }
-        }
-
-        if need_pin && server.pinned.is_none() {
-            match transport.get_pinned_refs().await {
-                Ok(pinned) => {
-                    if !self
-                        .store
-                        .matches_account_epoch(expected_uin, expected_epoch)
-                    {
-                        return report;
-                    }
-                    self.apply_pinned_snapshot(expected_uin, expected_epoch, pinned.clone())
-                        .await;
-                    server.pinned = Some(pinned);
-                }
-                Err(err) => {
-                    if SessionStatus::from_error(&err) == SessionStatus::Expired {
-                        let _ = self
-                            .handle_expired_session_for_epoch(
-                                expected_uin,
-                                expected_epoch,
-                                "Phiên đăng nhập (zpw_sek) đã hết hạn trên máy chủ Zalo",
-                            )
-                            .await;
-                    } else {
-                        crate::logger::log_error(
-                            "core::outbox",
-                            &format!("abort reconcile; get_pinned_refs failed: {err}"),
-                        );
-                    }
-                    return report;
-                }
-            }
-        }
-
-        if need_unread && server.manual_unreads.is_none() {
-            match transport.fetch_manual_unread_marks().await {
-                Ok(marks) => {
-                    if !self
-                        .store
-                        .matches_account_epoch(expected_uin, expected_epoch)
-                    {
-                        return report;
-                    }
-                    server.manual_unreads = Some(marks);
-                }
-                Err(err) => {
-                    if SessionStatus::from_error(&err) == SessionStatus::Expired {
-                        let _ = self
-                            .handle_expired_session_for_epoch(
-                                expected_uin,
-                                expected_epoch,
-                                "Phiên đăng nhập (zpw_sek) đã hết hạn trên máy chủ Zalo",
-                            )
-                            .await;
-                    } else {
-                        crate::logger::log_error(
-                            "core::outbox",
-                            &format!("abort reconcile; fetch_manual_unread_marks failed: {err}"),
-                        );
-                    }
-                    return report;
-                }
-            }
-        }
+        let Some(server) = self
+            .pull_authoritative_server_state(
+                transport,
+                expected_uin,
+                expected_epoch,
+                &pending,
+                preloaded.unwrap_or_default(),
+            )
+            .await
+        else {
+            return report;
+        };
 
         for entry in pending {
             if !self
@@ -317,18 +302,37 @@ impl CoreEngine {
                     .await;
                     if entry.op == OutboxOp::MarkUnread {
                         if let Some(marks) = &server.manual_unreads {
-                            let server_unread = marks.iter().any(|m| {
-                                canonical_outbox_entity_id(&m.thread_id, entry.is_group)
-                                    == entry.entity_id
-                            });
-                            self.store
-                                .mark_thread_unread(&entry.thread_id, server_unread)
-                                .await;
-                            self.emit(CoreEvent::ThreadReadStateChanged {
-                                thread_id: entry.thread_id.clone(),
-                                last_seen_id: None,
-                                marked_unread: server_unread,
-                            });
+                            let server_unread =
+                                marks.iter().any(|m| m.thread_id == entry.entity_id);
+                            if let Err(StoreError::Storage(err)) = self
+                                .store
+                                .mark_thread_unread_for(
+                                    expected_uin,
+                                    expected_epoch,
+                                    &entry.thread_id,
+                                    server_unread,
+                                )
+                                .await
+                            {
+                                crate::logger::log_error(
+                                    "core::outbox",
+                                    &format!("revert stale mark_unread: {err}"),
+                                );
+                            }
+                            if self
+                                .store
+                                .matches_account_epoch(expected_uin, expected_epoch)
+                            {
+                                self.emit(CoreEvent::ThreadReadStateChanged {
+                                    thread_id: entry.thread_id.clone(),
+                                    last_seen_id: None,
+                                    marked_unread: server_unread,
+                                });
+                                report.thread_patches.push(OutboxThreadPatch::MarkUnread {
+                                    entity_id: entry.entity_id.clone(),
+                                    unread: server_unread,
+                                });
+                            }
                         }
                     }
                     report.dropped_stale += 1;
@@ -345,126 +349,277 @@ impl CoreEngine {
                     report.dropped_converged += 1;
                 }
                 OutboxDecision::Replay => {
-                    let rpc_res = match &entry.payload {
-                        OutboxMutationPayload::SetMute { mute, duration_sec } => {
-                            transport
-                                .set_muted(&entry.thread_id, entry.is_group, *duration_sec, *mute)
-                                .await
-                        }
-                        OutboxMutationPayload::Pin { pin } => {
-                            transport
-                                .update_pinned(&entry.thread_id, entry.is_group, *pin)
-                                .await
-                        }
-                        OutboxMutationPayload::MarkUnread { unread } => {
-                            transport
-                                .set_unread_mark(&entry.thread_id, entry.is_group, *unread)
-                                .await
-                        }
-                    };
-                    match rpc_res {
-                        Ok(ack) if ack.is_ok() => {
-                            self.delete_outbox_entry_logged(
-                                expected_uin,
-                                expected_epoch,
-                                &entry.entity_id,
-                                entry.op,
-                                entry.client_updated_at_ms,
-                            )
-                            .await;
-                            self.apply_replayed_outbox_mutation(
-                                expected_uin,
-                                expected_epoch,
-                                &entry,
-                            )
-                            .await;
-                            report.replayed += 1;
-                        }
-                        Ok(ack) => {
-                            if ack.err_code().is_some_and(|c| {
-                                SessionStatus::from_error_code(c) == SessionStatus::Expired
-                            }) {
-                                let _ = self
-                                    .handle_expired_session_for_epoch(
-                                        expected_uin,
-                                        expected_epoch,
-                                        "Phiên đăng nhập (zpw_sek) đã hết hạn trên máy chủ Zalo",
-                                    )
-                                    .await;
-                                break;
-                            }
-                            let code = ack.err_code().unwrap_or(-1);
-                            crate::logger::log_error(
-                                "core::outbox",
-                                &format!(
-                                    "dropping rejected outbox {:?} for {} (code={code})",
-                                    entry.op, entry.entity_id
-                                ),
-                            );
-                            self.delete_outbox_entry_logged(
-                                expected_uin,
-                                expected_epoch,
-                                &entry.entity_id,
-                                entry.op,
-                                entry.client_updated_at_ms,
-                            )
-                            .await;
-                            report.dropped_permanent += 1;
-                        }
-                        Err(err) => {
-                            if SessionStatus::from_error(&err) == SessionStatus::Expired {
-                                let _ = self
-                                    .handle_expired_session_for_epoch(
-                                        expected_uin,
-                                        expected_epoch,
-                                        "Phiên đăng nhập (zpw_sek) đã hết hạn trên máy chủ Zalo",
-                                    )
-                                    .await;
-                                break;
-                            }
-                            if is_transient_offline_error(&err) {
-                                if let Err(StoreError::Storage(store_err)) = self
-                                    .store
-                                    .record_outbox_attempt_error_for(
-                                        expected_uin,
-                                        expected_epoch,
-                                        entry.entity_id.clone(),
-                                        entry.op,
-                                        err.to_string(),
-                                    )
-                                    .await
-                                {
-                                    crate::logger::log_error(
-                                        "core::outbox",
-                                        &format!("record attempt error: {store_err}"),
-                                    );
-                                }
-                                report.failed_transient += 1;
-                                break;
-                            }
-                            crate::logger::log_error(
-                                "core::outbox",
-                                &format!(
-                                    "dropping non-retryable outbox {:?} for {}: {err}",
-                                    entry.op, entry.entity_id
-                                ),
-                            );
-                            self.delete_outbox_entry_logged(
-                                expected_uin,
-                                expected_epoch,
-                                &entry.entity_id,
-                                entry.op,
-                                entry.client_updated_at_ms,
-                            )
-                            .await;
-                            report.dropped_permanent += 1;
-                        }
+                    if !self
+                        .replay_single_outbox_entry(
+                            transport,
+                            expected_uin,
+                            expected_epoch,
+                            &entry,
+                            &mut report,
+                        )
+                        .await
+                    {
+                        break;
                     }
                 }
             }
         }
 
+        if report.failed_transient == 0
+            && self
+                .store
+                .matches_account_epoch(expected_uin, expected_epoch)
+        {
+            self.outbox_dirty.store(false, Ordering::Release);
+        }
         report
+    }
+
+    async fn pull_authoritative_server_state<T: ThreadMutationTransport>(
+        self: &Arc<Self>,
+        transport: &T,
+        expected_uin: &str,
+        expected_epoch: u64,
+        pending: &[PendingMutation],
+        mut server: ReconcileServerState,
+    ) -> Option<ReconcileServerState> {
+        let need_mute = pending.iter().any(|p| p.op == OutboxOp::SetMute);
+        let need_pin = pending.iter().any(|p| p.op == OutboxOp::Pin);
+        let need_unread = pending.iter().any(|p| p.op == OutboxOp::MarkUnread);
+        let now = unix_now();
+
+        if need_mute && server.mutes.is_none() {
+            match transport.get_mute_snapshot(now).await {
+                Ok(snap) => {
+                    if !self
+                        .store
+                        .matches_account_epoch(expected_uin, expected_epoch)
+                    {
+                        return None;
+                    }
+                    if snap.authoritative {
+                        let normalized = self.sync_mute_snapshot_into_settings(snap.mutes.clone());
+                        self.emit(CoreEvent::MuteSnapshotSynced(normalized));
+                    }
+                    server.ingest_mute_snapshot(snap);
+                }
+                Err(err) => {
+                    self.handle_reconcile_error(
+                        expected_uin,
+                        expected_epoch,
+                        "get_mute_snapshot",
+                        &err,
+                    )
+                    .await;
+                    return None;
+                }
+            }
+        }
+
+        if need_pin && server.pinned.is_none() {
+            match transport.get_pinned_refs().await {
+                Ok(pinned) => {
+                    if !self
+                        .store
+                        .matches_account_epoch(expected_uin, expected_epoch)
+                    {
+                        return None;
+                    }
+                    self.apply_pinned_snapshot(expected_uin, expected_epoch, pinned.clone())
+                        .await;
+                    server.pinned = Some(pinned);
+                }
+                Err(err) => {
+                    self.handle_reconcile_error(
+                        expected_uin,
+                        expected_epoch,
+                        "get_pinned_refs",
+                        &err,
+                    )
+                    .await;
+                    return None;
+                }
+            }
+        }
+
+        if need_unread && server.manual_unreads.is_none() {
+            match transport.fetch_manual_unread_marks().await {
+                Ok(marks) => {
+                    if !self
+                        .store
+                        .matches_account_epoch(expected_uin, expected_epoch)
+                    {
+                        return None;
+                    }
+                    server.manual_unreads = Some(marks);
+                }
+                Err(err) => {
+                    self.handle_reconcile_error(
+                        expected_uin,
+                        expected_epoch,
+                        "fetch_manual_unread_marks",
+                        &err,
+                    )
+                    .await;
+                    return None;
+                }
+            }
+        }
+
+        Some(server)
+    }
+
+    async fn replay_single_outbox_entry<T: ThreadMutationTransport>(
+        self: &Arc<Self>,
+        transport: &T,
+        expected_uin: &str,
+        expected_epoch: u64,
+        entry: &PendingMutation,
+        report: &mut OutboxReconcileReport,
+    ) -> bool {
+        let rpc_res = match &entry.payload {
+            OutboxMutationPayload::SetMute { mute, duration_sec } => {
+                transport
+                    .set_muted(&entry.thread_id, entry.is_group, *duration_sec, *mute)
+                    .await
+            }
+            OutboxMutationPayload::Pin { pin } => {
+                transport
+                    .update_pinned(&entry.thread_id, entry.is_group, *pin)
+                    .await
+            }
+            OutboxMutationPayload::MarkUnread { unread } => {
+                transport
+                    .set_unread_mark(&entry.thread_id, entry.is_group, *unread)
+                    .await
+            }
+        };
+
+        match rpc_res {
+            Ok(ack) if ack.is_ok() => {
+                self.delete_outbox_entry_logged(
+                    expected_uin,
+                    expected_epoch,
+                    &entry.entity_id,
+                    entry.op,
+                    entry.client_updated_at_ms,
+                )
+                .await;
+                if let Some(patch) = self
+                    .apply_replayed_outbox_mutation(expected_uin, expected_epoch, entry)
+                    .await
+                {
+                    report.thread_patches.push(patch);
+                }
+                report.replayed += 1;
+                true
+            }
+            Ok(ack) => {
+                if ack
+                    .err_code()
+                    .is_some_and(|c| SessionStatus::from_error_code(c) == SessionStatus::Expired)
+                {
+                    self.expire_session_during_reconcile(expected_uin, expected_epoch)
+                        .await;
+                    return false;
+                }
+                let code = ack.err_code().unwrap_or(-1);
+                crate::logger::log_error(
+                    "core::outbox",
+                    &format!(
+                        "dropping rejected outbox {:?} for {} (code={code})",
+                        entry.op, entry.entity_id
+                    ),
+                );
+                self.delete_outbox_entry_logged(
+                    expected_uin,
+                    expected_epoch,
+                    &entry.entity_id,
+                    entry.op,
+                    entry.client_updated_at_ms,
+                )
+                .await;
+                report.dropped_permanent += 1;
+                true
+            }
+            Err(err) => {
+                if SessionStatus::from_error(&err) == SessionStatus::Expired {
+                    self.expire_session_during_reconcile(expected_uin, expected_epoch)
+                        .await;
+                    return false;
+                }
+                if is_transient_offline_error(&err) && entry.attempt_count + 1 < MAX_OUTBOX_ATTEMPTS
+                {
+                    if let Err(StoreError::Storage(store_err)) = self
+                        .store
+                        .record_outbox_attempt_error_for(
+                            expected_uin,
+                            expected_epoch,
+                            entry.entity_id.clone(),
+                            entry.op,
+                            err.to_string(),
+                        )
+                        .await
+                    {
+                        crate::logger::log_error(
+                            "core::outbox",
+                            &format!("record attempt error: {store_err}"),
+                        );
+                    }
+                    report.failed_transient += 1;
+                    return false;
+                }
+                crate::logger::log_error(
+                    "core::outbox",
+                    &format!(
+                        "dropping non-retryable outbox {:?} for {}: {err}",
+                        entry.op, entry.entity_id
+                    ),
+                );
+                self.delete_outbox_entry_logged(
+                    expected_uin,
+                    expected_epoch,
+                    &entry.entity_id,
+                    entry.op,
+                    entry.client_updated_at_ms,
+                )
+                .await;
+                report.dropped_permanent += 1;
+                true
+            }
+        }
+    }
+
+    async fn handle_reconcile_error(
+        self: &Arc<Self>,
+        expected_uin: &str,
+        expected_epoch: u64,
+        op_name: &str,
+        err: &anyhow::Error,
+    ) {
+        if SessionStatus::from_error(err) == SessionStatus::Expired {
+            self.expire_session_during_reconcile(expected_uin, expected_epoch)
+                .await;
+        } else {
+            crate::logger::log_error(
+                "core::outbox",
+                &format!("abort reconcile; {op_name}: {err}"),
+            );
+        }
+    }
+
+    async fn expire_session_during_reconcile(
+        self: &Arc<Self>,
+        expected_uin: &str,
+        expected_epoch: u64,
+    ) {
+        let _expired = self
+            .handle_expired_session_for_epoch(
+                expected_uin,
+                expected_epoch,
+                "Phiên đăng nhập (zpw_sek) đã hết hạn trên máy chủ Zalo",
+            )
+            .await;
     }
 
     async fn delete_outbox_entry_logged(
@@ -495,12 +650,12 @@ impl CoreEngine {
         expected_uin: &str,
         expected_epoch: u64,
         entry: &PendingMutation,
-    ) {
+    ) -> Option<OutboxThreadPatch> {
         if !self
             .store
             .matches_account_epoch(expected_uin, expected_epoch)
         {
-            return;
+            return None;
         }
         let canonical_id = self.canonical_thread_id(&entry.thread_id, entry.is_group);
         let aliases = thread_id_aliases(&entry.thread_id, entry.is_group);
@@ -521,18 +676,23 @@ impl CoreEngine {
                 {
                     crate::logger::log_error("core::outbox", &format!("apply replayed pin: {err}"));
                 }
-                if self
+                if !self
                     .store
                     .matches_account_epoch(expected_uin, expected_epoch)
                 {
-                    let updated = self.update_settings_with(|settings| {
-                        settings.pinned_threads.retain(|id| !aliases.contains(id));
-                        if *pin {
-                            settings.pinned_threads.push(canonical_id);
-                        }
-                    });
-                    self.emit(CoreEvent::SettingsUpdated(updated));
+                    return None;
                 }
+                let updated = self.update_settings_with(|settings| {
+                    settings.pinned_threads.retain(|id| !aliases.contains(id));
+                    if *pin {
+                        settings.pinned_threads.push(canonical_id);
+                    }
+                });
+                self.emit(CoreEvent::SettingsUpdated(updated));
+                Some(OutboxThreadPatch::Pin {
+                    entity_id: entry.entity_id.clone(),
+                    pin: *pin,
+                })
             }
             OutboxMutationPayload::SetMute { mute, duration_sec } => {
                 let (muted, muted_until, settings_until) =
@@ -556,35 +716,53 @@ impl CoreEngine {
                         &format!("apply replayed mute: {err}"),
                     );
                 }
-                if self
+                if !self
                     .store
                     .matches_account_epoch(expected_uin, expected_epoch)
                 {
-                    let updated = self.update_settings_with(|settings| {
-                        for alias in &aliases {
-                            settings.muted_threads.remove(alias);
-                        }
-                        if let Some(until) = settings_until {
-                            settings.muted_threads.insert(canonical_id, until);
-                        }
-                    });
-                    self.emit(CoreEvent::SettingsUpdated(updated));
+                    return None;
                 }
+                let updated = self.update_settings_with(|settings| {
+                    for alias in &aliases {
+                        settings.muted_threads.remove(alias);
+                    }
+                    if let Some(until) = settings_until {
+                        settings.muted_threads.insert(canonical_id, until);
+                    }
+                });
+                self.emit(CoreEvent::SettingsUpdated(updated));
+                Some(OutboxThreadPatch::Mute {
+                    entity_id: entry.entity_id.clone(),
+                    muted,
+                    muted_until,
+                })
             }
             OutboxMutationPayload::MarkUnread { unread } => {
-                self.store
-                    .mark_thread_unread(&entry.thread_id, *unread)
-                    .await;
-                if self
+                if let Err(StoreError::Storage(err)) = self
+                    .store
+                    .mark_thread_unread_for(expected_uin, expected_epoch, &entry.thread_id, *unread)
+                    .await
+                {
+                    crate::logger::log_error(
+                        "core::outbox",
+                        &format!("apply replayed mark_unread: {err}"),
+                    );
+                }
+                if !self
                     .store
                     .matches_account_epoch(expected_uin, expected_epoch)
                 {
-                    self.emit(CoreEvent::ThreadReadStateChanged {
-                        thread_id: entry.thread_id.clone(),
-                        last_seen_id: None,
-                        marked_unread: *unread,
-                    });
+                    return None;
                 }
+                self.emit(CoreEvent::ThreadReadStateChanged {
+                    thread_id: entry.thread_id.clone(),
+                    last_seen_id: None,
+                    marked_unread: *unread,
+                });
+                Some(OutboxThreadPatch::MarkUnread {
+                    entity_id: entry.entity_id.clone(),
+                    unread: *unread,
+                })
             }
         }
     }

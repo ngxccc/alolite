@@ -200,12 +200,14 @@ impl CoreEngine {
         {
             return;
         }
-        let _ = self
+        let mut threads_out = outcome.threads;
+        let reconcile_report = self
             .reconcile_outbox(&s, &start_uin, start_epoch, Some(reconcile_state))
             .await;
-        let total_msgs: usize = outcome.threads.iter().map(|t| t.messages.len()).sum();
-        let n_threads = outcome.threads.len();
-        self.emit(CoreEvent::ThreadsUpdated(outcome.threads));
+        reconcile_report.apply_to_threads(&mut threads_out);
+        let total_msgs: usize = threads_out.iter().map(|t| t.messages.len()).sum();
+        let n_threads = threads_out.len();
+        self.emit(CoreEvent::ThreadsUpdated(threads_out));
         self.emit(CoreEvent::RefreshFinished {
             threads: n_threads,
             messages: total_msgs,
@@ -290,8 +292,13 @@ impl CoreEngine {
                             {
                                 return;
                             }
-                            if had_poll_failures || has_reset {
-                                let _ = self.reconcile_outbox(&s, &uin, start_epoch, None).await;
+                            if had_poll_failures
+                                || has_reset
+                                || self.outbox_dirty.load(Ordering::Acquire)
+                            {
+                                let reconcile_report =
+                                    self.reconcile_outbox(&s, &uin, start_epoch, None).await;
+                                reconcile_report.apply_to_threads(&mut threads);
                             }
                             if !threads.is_empty() {
                                 let send2me_id = s

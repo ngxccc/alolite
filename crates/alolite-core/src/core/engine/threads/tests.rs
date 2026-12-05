@@ -1202,10 +1202,9 @@ async fn resolve_delete_conversation_anchor_falls_back_past_invalid_latest_group
     assert_eq!(anchor.global_msg_id, "8558233949970");
 }
 
-#[tokio::test]
-async fn offline_mutations_coalesce_per_entity_for_mute_pin_and_mark_unread() {
+fn build_outbox_test_engine(db_name: &str) -> (tempfile::TempDir, Arc<CoreEngine>) {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("outbox_coalesce.db");
+    let db_path = dir.path().join(db_name);
     let key_store = crate::common::keyring_store::MasterKeyStore::with_backend(Arc::new(
         crate::common::keyring_store::InMemoryKeyringBackend::default(),
     ));
@@ -1229,6 +1228,73 @@ async fn offline_mutations_coalesce_per_entity_for_mute_pin_and_mark_unread() {
         .call_audio_mode(crate::core::CallAudioMode::Null)
         .persist_settings(false)
         .build();
+    (dir, engine)
+}
+
+#[test]
+fn is_transient_offline_error_rejects_logged_out_auth_and_http_4xx() {
+    use super::outbox::is_transient_offline_error;
+    use crate::protocol::session::SessionError;
+
+    assert!(!is_transient_offline_error(&anyhow::anyhow!(
+        "chưa đăng nhập"
+    )));
+    assert!(!is_transient_offline_error(&anyhow::anyhow!(
+        "no session key yet (pre-login)"
+    )));
+    assert!(!is_transient_offline_error(&anyhow::anyhow!(
+        "HTTP 400 Bad Request"
+    )));
+    assert!(!is_transient_offline_error(&anyhow::anyhow!(
+        "HTTP 403 Forbidden"
+    )));
+    assert!(!is_transient_offline_error(
+        &SessionError::new(600, "expired").into()
+    ));
+    assert!(!is_transient_offline_error(
+        &SessionError::new(-102, "expired").into()
+    ));
+    assert!(is_transient_offline_error(&anyhow::anyhow!(
+        "connect timeout"
+    )));
+    assert!(is_transient_offline_error(&anyhow::anyhow!(
+        "dns error: failed to lookup address"
+    )));
+    assert!(is_transient_offline_error(&anyhow::anyhow!(
+        "HTTP 503 Service Unavailable"
+    )));
+    assert!(is_transient_offline_error(&anyhow::Error::new(
+        std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "refused")
+    )));
+}
+
+#[test]
+fn manual_unread_mark_does_not_collide_between_dm_and_group_same_numeric_id() {
+    use super::outbox::{decide_outbox_action, OutboxDecision, ReconcileServerState};
+
+    let group_entry = crate::storage::PendingMutation::new(
+        "g12345",
+        true,
+        crate::storage::OutboxMutationPayload::MarkUnread { unread: true },
+        1_000,
+    );
+    let server = ReconcileServerState {
+        manual_unreads: Some(vec![crate::protocol::messaging::unread::ManualUnreadMark {
+            thread_id: "12345".into(),
+            client_message_id: String::new(),
+            from_uid: String::new(),
+        }]),
+        ..Default::default()
+    };
+    assert_eq!(
+        decide_outbox_action(&group_entry, &server),
+        OutboxDecision::Replay
+    ); // (INV-10)
+}
+
+#[tokio::test]
+async fn offline_mutations_coalesce_per_entity_for_mute_pin_and_mark_unread() {
+    let (_dir, engine) = build_outbox_test_engine("outbox_coalesce.db");
     engine.set_known_threads(vec![("12345".into(), "Group A".into(), true)]);
 
     let offline = StubThreadTransport {
@@ -1301,37 +1367,39 @@ async fn offline_mutations_coalesce_per_entity_for_mute_pin_and_mark_unread() {
 }
 
 #[tokio::test]
-async fn reconnect_reconcile_drops_stale_local_mutations_when_server_ts_is_newer() {
-    let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("outbox_collision.db");
-    let key_store = crate::common::keyring_store::MasterKeyStore::with_backend(Arc::new(
-        crate::common::keyring_store::InMemoryKeyringBackend::default(),
-    ));
-    let mut session = Session::new(
-        crate::common::data_dir::AppPaths::new(dir.path()),
-        false,
-        false,
-    )
-    .unwrap();
-    session.login = Some(LoginInfo {
-        uin: "100".into(),
-        display_name: "Tester".into(),
-        avatar: String::new(),
-        zpw_enk: String::new(),
-        zpw_sek: String::new(),
-        send2me_id: String::new(),
-    });
-    let engine = CoreEngine::builder(session)
-        .db_path(db_path.to_string_lossy().into_owned())
-        .key_store(key_store)
-        .call_audio_mode(crate::core::CallAudioMode::Null)
-        .persist_settings(false)
-        .build();
+async fn logged_out_pin_or_mute_fails_closed_without_enqueuing_outbox() {
+    let (_dir, engine) = build_outbox_test_engine("outbox_fail_closed.db");
     let epoch = engine.store.current_epoch();
 
-    // Device A offline mutations at t1 = 1_700_000_100_000 ms.
+    let logged_out = StubThreadTransport {
+        pin_err: Some("chưa đăng nhập"),
+        mute_err: Some("no session key yet (pre-login)"),
+        ..Default::default()
+    };
+
+    assert!(engine
+        .pin_thread_with(&logged_out, "peer_1", false, true)
+        .await
+        .is_err());
+    assert!(engine
+        .mute_thread_with(&logged_out, "peer_1", false, -1, true)
+        .await
+        .is_err());
+    assert!(engine
+        .store
+        .list_outbox_mutations_for("100", epoch)
+        .await
+        .unwrap()
+        .is_empty()); // (INV-10)
+}
+
+#[tokio::test]
+async fn reconnect_reconcile_drops_stale_local_mutations_when_server_ts_is_newer() {
+    let (_dir, engine) = build_outbox_test_engine("outbox_collision.db");
+    let epoch = engine.store.current_epoch();
+
     let t1_ms = 1_700_000_100_000_i64;
-    let t2_sec = 1_700_000_200_i64; // 100s newer than Device A
+    let t2_sec = 1_700_000_200_i64;
     engine
         .store
         .enqueue_outbox_mutation_for(
@@ -1364,7 +1432,6 @@ async fn reconnect_reconcile_drops_stale_local_mutations_when_server_ts_is_newer
         .await
         .unwrap();
 
-    // Device B (online) muted peer_1 at t2 > t1 and unpinned peer_2 at t2 > t1.
     let reconnect_transport = StubThreadTransport {
         mute_snapshot_raw: Some(serde_json::json!({
             "error_code": 0,
@@ -1409,32 +1476,8 @@ async fn reconnect_reconcile_drops_stale_local_mutations_when_server_ts_is_newer
 }
 
 #[tokio::test]
-async fn reconnect_reconcile_replays_newer_local_mutations_and_drops_converged() {
-    let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("outbox_replay.db");
-    let key_store = crate::common::keyring_store::MasterKeyStore::with_backend(Arc::new(
-        crate::common::keyring_store::InMemoryKeyringBackend::default(),
-    ));
-    let mut session = Session::new(
-        crate::common::data_dir::AppPaths::new(dir.path()),
-        false,
-        false,
-    )
-    .unwrap();
-    session.login = Some(LoginInfo {
-        uin: "100".into(),
-        display_name: "Tester".into(),
-        avatar: String::new(),
-        zpw_enk: String::new(),
-        zpw_sek: String::new(),
-        send2me_id: String::new(),
-    });
-    let engine = CoreEngine::builder(session)
-        .db_path(db_path.to_string_lossy().into_owned())
-        .key_store(key_store)
-        .call_audio_mode(crate::core::CallAudioMode::Null)
-        .persist_settings(false)
-        .build();
+async fn reconnect_reconcile_replays_newer_local_mutations_and_patches_threads() {
+    let (_dir, engine) = build_outbox_test_engine("outbox_replay.db");
     let epoch = engine.store.current_epoch();
 
     let server_old_sec = 1_700_000_050_i64;
@@ -1493,12 +1536,10 @@ async fn reconnect_reconcile_replays_newer_local_mutations_and_drops_converged()
                 "groupChatEntries": []
             }
         })),
-        // peer_2 is already pinned on server -> converged no-op.
         pinned_refs: vec![PinnedThreadRef {
             thread_id: "peer_2".into(),
             is_group: false,
         }],
-        // peer_3 is not marked unread on server -> must replay.
         manual_unreads: Vec::new(),
         ..Default::default()
     };
@@ -1513,6 +1554,16 @@ async fn reconnect_reconcile_replays_newer_local_mutations_and_drops_converged()
     assert!(ops.iter().any(|op| op == "mute:peer_1:false:0"));
     assert!(ops.iter().any(|op| op == "unread:peer_3:true"));
     assert!(!ops.iter().any(|op| op.starts_with("pin:peer_2")));
+
+    let mut threads = vec![Thread {
+        id: "peer_3".into(),
+        name: "Peer 3".into(),
+        is_group: false,
+        ..Default::default()
+    }];
+    report.apply_to_threads(&mut threads);
+    assert!(threads[0].unread.marked_unread); // (INV-10)
+
     assert!(engine
         .store
         .list_outbox_mutations_for("100", epoch)
@@ -1520,4 +1571,20 @@ async fn reconnect_reconcile_replays_newer_local_mutations_and_drops_converged()
         .unwrap()
         .is_empty());
     assert!(!engine.settings().muted_threads.contains_key("peer_1"));
+}
+
+#[tokio::test]
+async fn mark_thread_unread_for_rejects_stale_epoch_on_account_switch() {
+    let (_dir, engine) = build_outbox_test_engine("outbox_epoch_unread.db");
+    let epoch_a = engine.store.current_epoch();
+    engine.store.switch_account("200");
+
+    let res = engine
+        .store
+        .mark_thread_unread_for("100", epoch_a, "peer_1", true)
+        .await;
+    assert!(matches!(
+        res,
+        Err(crate::core::engine::store_handle::StoreError::StaleEpoch)
+    ));
 }

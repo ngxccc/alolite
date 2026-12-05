@@ -647,11 +647,28 @@ impl StoreHandle {
 
     pub async fn mark_thread_unread(&self, thread_id: &str, unread: bool) {
         let (_, uin, _, epoch) = self.snapshot_location();
-        let uin_owned = uin.clone();
+        if let Err(StoreError::Storage(err)) = self
+            .mark_thread_unread_for(&uin, epoch, thread_id, unread)
+            .await
+        {
+            crate::logger::log_error("core::store", &format!("mark_thread_unread join: {err}"));
+        }
+    }
+
+    pub(in crate::core::engine) async fn mark_thread_unread_for(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        thread_id: &str,
+        unread: bool,
+    ) -> Result<(), StoreError> {
+        let uin_owned = expected_uin.to_string();
         let in_memory = self.is_in_memory();
         let tid = thread_id.to_string();
-        let res = self
-            .run_epoch_guarded(&uin, epoch, move |paths, _db_path, pool, tracker| {
+        self.run_epoch_guarded(
+            expected_uin,
+            expected_epoch,
+            move |paths, _db_path, pool, tracker| {
                 log_store_err(
                     "mark_thread_unread",
                     pool.write(|store| store.set_thread_marked_unread(&tid, unread)),
@@ -661,11 +678,9 @@ impl StoreHandle {
                     tracker.invalidate_thread(&tid);
                 }
                 Ok(())
-            })
-            .await;
-        if let Err(StoreError::Storage(err)) = res {
-            crate::logger::log_error("core::store", &format!("mark_thread_unread join: {err}"));
-        }
+            },
+        )
+        .await
     }
 
     pub(in crate::core::engine) async fn apply_thread_presentation_patches_for(
@@ -1114,6 +1129,35 @@ impl StoreHandle {
         .await
     }
 
+    /// Merges resolved metadata for a partial thread subset without truncating cached threads.
+    pub(in crate::core::engine) async fn persist_resolved_names_subset_for(
+        &self,
+        uin: &str,
+        expected_epoch: u64,
+        threads: Vec<Thread>,
+    ) -> Result<(), StoreError> {
+        if threads.is_empty() {
+            return Ok(());
+        }
+        let in_memory = self.is_in_memory();
+        let uin_owned = uin.to_string();
+        self.run_epoch_guarded(
+            uin,
+            expected_epoch,
+            move |paths, _db_path, pool, tracker| {
+                log_store_err(
+                    "persist_resolved_thread_names_in_store",
+                    pool.write(|store| persist_resolved_thread_names_in_store(store, &threads)),
+                );
+                if !in_memory {
+                    tracker.merge_if_changed(&paths, &uin_owned, expected_epoch, &threads);
+                }
+                Ok(())
+            },
+        )
+        .await
+    }
+
     pub async fn preload_account_history_for(
         &self,
         uin: &str,
@@ -1336,14 +1380,8 @@ impl StoreHandle {
                 uin,
                 expected_epoch,
                 move |paths, _db_path, pool, tracker| {
-                    pool.write(|store| {
-                        store.delete_thread_aliases(&aliases)?;
-                        for alias in &aliases {
-                            store.delete_outbox_mutations_for_entity(alias)?;
-                        }
-                        Ok(())
-                    })
-                    .map_err(StoreError::Storage)?;
+                    pool.write(|store| store.delete_thread_aliases(&aliases))
+                        .map_err(StoreError::Storage)?;
                     if !in_memory {
                         remove_cached_thread(&paths, &uin_owned, &aliases);
                         tracker.invalidate();

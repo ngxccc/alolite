@@ -288,6 +288,7 @@ impl CoreEngine {
                                     let ws_state = Arc::new(std::sync::Mutex::new(initial_ws));
                                     let (conn_tx, conn_rx) = tokio::sync::watch::channel(false);
                                     ws_cancel_tx = Some(conn_tx);
+                                    engine.outbox_dirty.store(true, Ordering::Release);
                                     ws_rx = Some(crate::socket::spawn_cancellable(
                                         s_snap,
                                         ws_state,

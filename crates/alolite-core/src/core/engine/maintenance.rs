@@ -137,9 +137,6 @@ impl CoreEngine {
         if logged_in && !threads.is_empty() {
             self.apply_cached_aliases_to_threads(&mut threads, &send2me_id);
         }
-        if logged_in {
-            self.spawn_bootstrap_enrichment(&uin, start_epoch, avatar.is_none(), &threads);
-        }
         super::threads::prefs::project_thread_presentation(
             &mut threads,
             &settings,
@@ -147,6 +144,15 @@ impl CoreEngine {
             unix_now(),
         );
         crate::protocol::messaging::threads::deduplicate_threads(&mut threads, None);
+        if logged_in {
+            self.spawn_bootstrap_enrichment(
+                &uin,
+                start_epoch,
+                avatar.is_none(),
+                &send2me_id,
+                &threads,
+            );
+        }
         self.set_known_threads(
             threads
                 .iter()
@@ -216,6 +222,7 @@ impl CoreEngine {
         uin: &str,
         start_epoch: u64,
         needs_profile_sync: bool,
+        send2me_id: &str,
         threads: &[crate::protocol::messaging::Thread],
     ) {
         if self.lifecycle.is_shutdown() {
@@ -242,6 +249,8 @@ impl CoreEngine {
         let store = self.store.clone();
         let sink = Arc::clone(&self.sink);
         let paths = self.paths.clone();
+        let aliases_snap = self.contact_aliases_snapshot();
+        let send2me_owned = send2me_id.to_string();
         let mut account_rx = self.lifecycle.account_rx();
 
         self.lifecycle.spawn_account(async move {
@@ -322,13 +331,20 @@ impl CoreEngine {
                 if !store.matches_account_epoch(&uin_owned, start_epoch) {
                     return;
                 }
+                if !aliases_snap.is_empty() {
+                    crate::protocol::social::aliases::apply_contact_aliases_to_threads(
+                        &mut unresolved,
+                        &aliases_snap,
+                        &send2me_owned,
+                    );
+                }
                 if let Err(super::store_handle::StoreError::Storage(err)) = store
-                    .persist_resolved_names_for(&uin_owned, start_epoch, unresolved.clone())
+                    .persist_resolved_names_subset_for(&uin_owned, start_epoch, unresolved.clone())
                     .await
                 {
                     crate::logger::log_error(
                         "core::bootstrap_enrichment",
-                        &format!("persist_resolved_names_for: {err}"),
+                        &format!("persist_resolved_names_subset_for: {err}"),
                     );
                 }
                 if store.matches_account_epoch(&uin_owned, start_epoch) {

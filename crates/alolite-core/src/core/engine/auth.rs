@@ -822,6 +822,8 @@ impl CoreEngine {
             *ps = persisted_ps.unwrap_or_default();
         }
         self.set_session_verified(true);
+        self.outbox_dirty
+            .store(true, std::sync::atomic::Ordering::Release);
         self.sync_state.arm_auto_phone_sync();
         self.save_account_snapshot_async(uin.clone(), "auth").await;
         let name = s

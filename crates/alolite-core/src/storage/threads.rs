@@ -145,6 +145,10 @@ impl MessageStore {
         for id in non_empty {
             tx.execute("DELETE FROM messages WHERE thread_id = ?1", params![id])?;
             tx.execute("DELETE FROM threads WHERE thread_id = ?1", params![id])?;
+            tx.execute(
+                "DELETE FROM pending_mutations WHERE entity_id = ?1",
+                params![id],
+            )?;
         }
         tx.commit()?;
         Ok(())

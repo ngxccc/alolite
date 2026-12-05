@@ -197,10 +197,7 @@ pub fn extract_mute_timestamps_ms(data: &Value) -> std::collections::HashMap<Str
                 continue;
             };
             let ts_ms = crate::common::clock::normalize_ts_ms(ts);
-            let clean = raw_id
-                .trim_start_matches("group_")
-                .trim_start_matches('g')
-                .trim_start_matches('G');
+            let clean = crate::protocol::wire::strip_group_prefix(&raw_id);
             let key = if is_group {
                 format!("g{clean}")
             } else {
@@ -423,58 +420,93 @@ pub fn extract_mute_controls(data_node: &Value, now_unix: i64) -> Vec<MuteContro
     out
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct MuteControlEnvelopeWireData {
+    #[serde(rename = "act_type")]
+    act_type: Option<String>,
+    #[serde(rename = "ts")]
+    ts: Option<Value>,
+    #[serde(rename = "data")]
+    data: Option<Value>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct MuteControlItemWireData {
+    #[serde(rename = "toId")]
+    to_id_camel: Option<Value>,
+    #[serde(rename = "toid")]
+    to_id_lower: Option<Value>,
+    #[serde(rename = "id")]
+    id: Option<Value>,
+    #[serde(rename = "muteType")]
+    mute_type: Option<Value>,
+    #[serde(rename = "startTime")]
+    start_time: Option<Value>,
+    #[serde(rename = "systemTime")]
+    system_time: Option<Value>,
+    #[serde(rename = "ts")]
+    ts: Option<Value>,
+}
+
+impl MuteControlItemWireData {
+    fn raw_id(&self) -> Option<String> {
+        crate::protocol::wire::field_str(self.to_id_camel.as_ref())
+            .or_else(|| crate::protocol::wire::field_str(self.to_id_lower.as_ref()))
+            .or_else(|| crate::protocol::wire::field_str(self.id.as_ref()))
+    }
+
+    fn timestamp_ms(&self, envelope_ts: Option<&Value>) -> Option<i64> {
+        let raw_ts = crate::protocol::wire::val_i64(
+            self.start_time
+                .as_ref()
+                .or(self.system_time.as_ref())
+                .or(self.ts.as_ref())
+                .or(envelope_ts),
+        )?;
+        (raw_ts > 0).then(|| crate::common::clock::normalize_ts_ms(raw_ts))
+    }
+
+    fn entity_key(&self) -> Option<String> {
+        let raw = self.raw_id()?;
+        let trimmed = raw.trim();
+        let clean = crate::protocol::wire::strip_group_prefix(trimmed);
+        if clean.is_empty() || clean == "0" {
+            return None;
+        }
+        let mute_type = crate::protocol::wire::val_i64(self.mute_type.as_ref()).unwrap_or(1);
+        let is_group = mute_type == 2
+            || trimmed.starts_with('g')
+            || trimmed.starts_with('G')
+            || trimmed.starts_with("group_");
+        Some(if is_group {
+            format!("g{clean}")
+        } else {
+            clean.to_string()
+        })
+    }
+}
+
 /// Extracts per-entity server timestamps in Unix milliseconds from WS/polling `mute` controls.
 pub fn extract_mute_control_timestamps_ms(
     data_node: &Value,
 ) -> std::collections::HashMap<String, i64> {
     let mut out = std::collections::HashMap::new();
     for c in crate::protocol::wire::iter_control_items(data_node) {
-        if c.get("act_type")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            != "mute"
-        {
+        let env = MuteControlEnvelopeWireData::from_value(c);
+        if env.act_type.as_deref() != Some("mute") {
             continue;
         }
-        let d = match c.get("data") {
-            Some(Value::String(s)) => match serde_json::from_str::<Value>(s.as_str()) {
-                Ok(v) => v,
-                Err(_) => continue,
-            },
-            Some(v) => v.clone(),
-            None => c.clone(),
-        };
-        let raw_id = d
-            .get("toId")
-            .or_else(|| d.get("toid"))
-            .or_else(|| d.get("id"))
-            .and_then(|v| {
-                v.as_str()
-                    .map(str::to_owned)
-                    .or_else(|| v.as_u64().map(|n| n.to_string()))
-                    .or_else(|| v.as_i64().map(|n| n.to_string()))
-            })
-            .unwrap_or_default();
-        let clean = crate::protocol::wire::strip_group_prefix(raw_id.trim());
-        if clean.is_empty() || clean == "0" {
-            continue;
-        }
-        let Some(raw_ts) = crate::protocol::wire::val_i64(
-            d.get("startTime")
-                .or_else(|| d.get("systemTime"))
-                .or_else(|| d.get("ts"))
-                .or_else(|| c.get("ts")),
-        )
-        .filter(|&v| v > 0) else {
-            continue;
-        };
-        let ts_ms = crate::common::clock::normalize_ts_ms(raw_ts);
-        let mute_type = crate::protocol::wire::val_i64(d.get("muteType")).unwrap_or(1);
-        let is_group = mute_type == 2 || raw_id.starts_with('g') || raw_id.starts_with("group_");
-        let key = if is_group {
-            format!("g{clean}")
+        let payload = crate::protocol::wire::parse_control_data(env.data.as_ref());
+        let item = if payload.is_object() {
+            MuteControlItemWireData::from_value(&payload)
         } else {
-            clean.to_string()
+            MuteControlItemWireData::from_value(c)
+        };
+        let (Some(key), Some(ts_ms)) = (item.entity_key(), item.timestamp_ms(env.ts.as_ref()))
+        else {
+            continue;
         };
         out.entry(key)
             .and_modify(|prev: &mut i64| *prev = (*prev).max(ts_ms))

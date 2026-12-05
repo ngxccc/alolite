@@ -1905,3 +1905,69 @@ async fn bootstrap_snapshot_returns_under_one_second_when_profile_and_group_host
     engine.shutdown(Duration::from_millis(200)).await;
     drop(listener);
 }
+
+#[tokio::test]
+async fn persist_resolved_names_subset_preserves_already_resolved_cached_threads() {
+    use crate::common::data_dir::AppPaths;
+    use crate::common::keyring_store::{InMemoryKeyringBackend, MasterKeyStore};
+    use crate::protocol::messaging::Thread;
+    use crate::protocol::session::LoginInfo;
+    use crate::storage::{load_threads_cache, save_threads_cache};
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(dir.path());
+    let key_store = MasterKeyStore::with_backend(Arc::new(InMemoryKeyringBackend::default()));
+
+    let mut session = Session::new(paths.clone(), false, false).unwrap();
+    session.login = Some(LoginInfo {
+        uin: "888001".into(),
+        display_name: "Cache User".into(),
+        avatar: String::new(),
+        zpw_enk: String::new(),
+        zpw_sek: String::new(),
+        send2me_id: String::new(),
+    });
+    let engine = CoreEngine::builder(session)
+        .key_store(key_store)
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
+
+    let resolved = Thread {
+        id: "peer_ok".into(),
+        name: "Alice".into(),
+        avatar: Some("https://example.com/alice.jpg".into()),
+        is_group: false,
+        ..Default::default()
+    };
+    let unresolved = Thread {
+        id: "g555".into(),
+        name: "Nhóm 555".into(),
+        is_group: true,
+        ..Default::default()
+    };
+    save_threads_cache(&paths, "888001", &[resolved, unresolved]);
+
+    let updated_subset = vec![Thread {
+        id: "g555".into(),
+        name: "Engineering Group".into(),
+        avatar: Some("https://example.com/grp.jpg".into()),
+        is_group: true,
+        ..Default::default()
+    }];
+    let epoch = engine.store.current_epoch();
+    engine
+        .store
+        .persist_resolved_names_subset_for("888001", epoch, updated_subset)
+        .await
+        .unwrap();
+
+    let cached = load_threads_cache(&paths, "888001");
+    assert_eq!(cached.len(), 2); // (INV-10)
+    assert!(cached
+        .iter()
+        .any(|t| t.id == "peer_ok" && t.name == "Alice"));
+    assert!(cached
+        .iter()
+        .any(|t| t.id == "g555" && t.name == "Engineering Group"));
+}
