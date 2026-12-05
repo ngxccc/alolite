@@ -15,6 +15,8 @@ import {
 } from "@/shared/domain/threads";
 import type {
   ChatMessage,
+  ConversationLabel,
+  ConversationLabelsSnapshot,
   CoreEventDto,
   PinnedPackMeta,
   Thread,
@@ -54,6 +56,9 @@ export interface ChatStoreState {
   infoDrawerOpen: boolean;
 
   pinnedPacks: PinnedPackMeta[];
+  conversationLabels: ConversationLabel[];
+  conversationLabelsVersion: number;
+  selectedLabelId: number | null;
 
   isSyncing: boolean;
   phoneSyncRunning: boolean;
@@ -97,6 +102,8 @@ export interface ChatStoreState {
   clearAllMessagesLocal: () => void;
   applyMuteEvents: (events: MuteEventItem[]) => void;
   applyThreadSettings: (settings: ThreadPresentationSettings | null) => void;
+  setConversationLabels: (snapshot: ConversationLabelsSnapshot) => void;
+  setSelectedLabelId: (labelId: number | null) => void;
   resetChatSession: () => void;
 
   setPinnedPacks: (packs: PinnedPackMeta[]) => void;
@@ -147,6 +154,9 @@ export const useChatStore = create<ChatStoreState>()(
     infoDrawerOpen: false,
 
     pinnedPacks: [],
+    conversationLabels: [],
+    conversationLabelsVersion: 0,
+    selectedLabelId: null,
 
     isSyncing: false,
     phoneSyncRunning: false,
@@ -499,6 +509,9 @@ export const useChatStore = create<ChatStoreState>()(
         quoteHighlightId: null,
         infoDrawerOpen: false,
         pinnedPacks: [],
+        conversationLabels: [],
+        conversationLabelsVersion: 0,
+        selectedLabelId: null,
         isSyncing: false,
         phoneSyncRunning: false,
         phoneSyncProgress: null,
@@ -507,6 +520,23 @@ export const useChatStore = create<ChatStoreState>()(
     setPinnedPacks: (packs) =>
       set((state) => {
         state.pinnedPacks = packs;
+      }),
+
+    setConversationLabels: (snapshot) =>
+      set((state) => {
+        state.conversationLabels = snapshot.labels;
+        state.conversationLabelsVersion = snapshot.version;
+        if (
+          state.selectedLabelId !== null &&
+          !snapshot.labels.some((l) => l.id === state.selectedLabelId)
+        ) {
+          state.selectedLabelId = null;
+        }
+      }),
+
+    setSelectedLabelId: (labelId) =>
+      set((state) => {
+        state.selectedLabelId = labelId;
       }),
 
     setIsSyncing: (isSyncing) =>

@@ -17,7 +17,7 @@ use crate::common::data_dir::AppPaths;
 use crate::common::keyring_store::MasterKeyStore;
 use crate::core::settings::AppSettings;
 use crate::protocol::messaging::polling::PollState;
-use crate::protocol::messaging::Thread;
+use crate::protocol::messaging::{ConversationLabelsSnapshot, Thread};
 use crate::protocol::session::Session;
 use crate::protocol::sync::SyncState;
 use crate::services::call_media::engine::CallAudioMode;
@@ -270,6 +270,8 @@ pub struct CoreEngine {
     pub(super) gif_category_names: StdMutex<HashMap<u64, String>>,
     pub(super) contact_aliases: StdMutex<HashMap<String, String>>,
     pub(super) alias_sync_lock: Mutex<()>,
+    pub(super) conversation_labels: StdMutex<ConversationLabelsSnapshot>,
+    pub(super) label_sync_lock: Mutex<()>,
     pub(super) settings: SettingsOwner,
     pub(super) media_pipeline: Arc<crate::services::media_pipeline::MediaDownloadPipeline>,
     rendered_media: Arc<media::RenderedMediaCoordinator>,
@@ -404,6 +406,8 @@ impl CoreEngineBuilder {
             gif_category_names: StdMutex::new(HashMap::new()),
             contact_aliases: StdMutex::new(HashMap::new()),
             alias_sync_lock: Mutex::new(()),
+            conversation_labels: StdMutex::new(ConversationLabelsSnapshot::default()),
+            label_sync_lock: Mutex::new(()),
             settings: SettingsOwner::new(settings, settings_path, self.persist_settings),
             media_pipeline,
             rendered_media: Arc::new(media::RenderedMediaCoordinator::new()),
@@ -622,6 +626,25 @@ impl CoreEngine {
     pub(super) fn clear_contact_aliases(&self) {
         if let Ok(mut g) = self.contact_aliases.lock() {
             g.clear();
+        }
+    }
+
+    pub(super) fn conversation_labels_snapshot(&self) -> ConversationLabelsSnapshot {
+        self.conversation_labels
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn replace_conversation_labels(&self, snapshot: ConversationLabelsSnapshot) {
+        if let Ok(mut g) = self.conversation_labels.lock() {
+            *g = snapshot;
+        }
+    }
+
+    pub(super) fn clear_conversation_labels(&self) {
+        if let Ok(mut g) = self.conversation_labels.lock() {
+            *g = ConversationLabelsSnapshot::default();
         }
     }
 

@@ -1135,3 +1135,166 @@ impl CoreEngine {
             .matches_account_epoch(expected_uin, expected_epoch)
     }
 }
+
+impl CoreEngine {
+    fn reconcile_labels_into_settings(
+        &self,
+        snapshot: &crate::protocol::messaging::threads::labels::ConversationLabelsSnapshot,
+    ) {
+        let mapped =
+            crate::protocol::messaging::threads::labels::build_thread_labels_map(&snapshot.labels);
+        let mut changed = false;
+        let next_settings = self.settings.update_with(|settings| {
+            if settings.thread_labels != mapped {
+                settings.thread_labels = mapped;
+                changed = true;
+            }
+        });
+        if changed {
+            self.emit(CoreEvent::SettingsUpdated(next_settings));
+        }
+    }
+
+    pub(in crate::core::engine) async fn sync_conversation_labels_for_session(
+        &self,
+        s: &Session,
+        expected_uin: &str,
+        expected_epoch: u64,
+    ) {
+        if !self
+            .store
+            .matches_account_epoch(expected_uin, expected_epoch)
+        {
+            return;
+        }
+        let _guard = self.label_sync_lock.lock().await;
+        match crate::protocol::messaging::threads::labels::fetch_conversation_labels(s).await {
+            Ok(snapshot) => {
+                if !self
+                    .store
+                    .matches_account_epoch(expected_uin, expected_epoch)
+                {
+                    return;
+                }
+                self.replace_conversation_labels(snapshot.clone());
+                self.reconcile_labels_into_settings(&snapshot);
+                self.emit(CoreEvent::ConversationLabelsSynced(snapshot));
+            }
+            Err(e) => {
+                crate::logger::log_error("core::sync_conversation_labels", &e.to_string());
+            }
+        }
+    }
+
+    pub async fn sync_conversation_labels(&self) -> anyhow::Result<()> {
+        let _guard = self.label_sync_lock.lock().await;
+        let s = self.session_snapshot();
+        let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
+        let epoch = self.store.current_epoch();
+        let snapshot =
+            crate::protocol::messaging::threads::labels::fetch_conversation_labels(&s).await?;
+        if !self.store.matches_account_epoch(&uin, epoch) {
+            return Ok(());
+        }
+        self.replace_conversation_labels(snapshot.clone());
+        self.reconcile_labels_into_settings(&snapshot);
+        self.emit(CoreEvent::ConversationLabelsSynced(snapshot));
+        Ok(())
+    }
+
+    pub async fn set_thread_label(
+        &self,
+        thread_id: String,
+        label_id: Option<u32>,
+    ) -> anyhow::Result<()> {
+        let _guard = self.label_sync_lock.lock().await;
+        let s = self.session_snapshot();
+        let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
+        let epoch = self.store.current_epoch();
+        let current = Some(self.conversation_labels_snapshot());
+        let updated =
+            crate::protocol::messaging::threads::labels::update_conversation_labels_with_retry(
+                &s,
+                current,
+                |labels| {
+                    crate::protocol::messaging::threads::labels::apply_thread_label_assignment(
+                        labels, &thread_id, label_id,
+                    );
+                },
+            )
+            .await?;
+        if !self.store.matches_account_epoch(&uin, epoch) {
+            return Ok(());
+        }
+        self.replace_conversation_labels(updated.clone());
+        self.reconcile_labels_into_settings(&updated);
+        self.emit(CoreEvent::ConversationLabelsSynced(updated));
+        Ok(())
+    }
+
+    pub async fn save_label_definition(
+        &self,
+        id: Option<u32>,
+        text: String,
+        emoji: String,
+        color: String,
+    ) -> anyhow::Result<()> {
+        let trimmed = text.trim().to_string();
+        if trimmed.is_empty() {
+            anyhow::bail!("Tên thẻ không được để trống");
+        }
+        let _guard = self.label_sync_lock.lock().await;
+        let s = self.session_snapshot();
+        let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
+        let epoch = self.store.current_epoch();
+        let current = Some(self.conversation_labels_snapshot());
+        let updated =
+            crate::protocol::messaging::threads::labels::update_conversation_labels_with_retry(
+                &s,
+                current,
+                |labels| {
+                    crate::protocol::messaging::threads::labels::upsert_label_definition(
+                        labels,
+                        id,
+                        trimmed.clone(),
+                        emoji.clone(),
+                        color.clone(),
+                    );
+                },
+            )
+            .await?;
+        if !self.store.matches_account_epoch(&uin, epoch) {
+            return Ok(());
+        }
+        self.replace_conversation_labels(updated.clone());
+        self.reconcile_labels_into_settings(&updated);
+        self.emit(CoreEvent::ConversationLabelsSynced(updated));
+        Ok(())
+    }
+
+    pub async fn delete_label_definition(&self, id: u32) -> anyhow::Result<()> {
+        let _guard = self.label_sync_lock.lock().await;
+        let s = self.session_snapshot();
+        let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
+        let epoch = self.store.current_epoch();
+        let current = Some(self.conversation_labels_snapshot());
+        let updated =
+            crate::protocol::messaging::threads::labels::update_conversation_labels_with_retry(
+                &s,
+                current,
+                |labels| {
+                    crate::protocol::messaging::threads::labels::delete_label_definition(
+                        labels, id,
+                    );
+                },
+            )
+            .await?;
+        if !self.store.matches_account_epoch(&uin, epoch) {
+            return Ok(());
+        }
+        self.replace_conversation_labels(updated.clone());
+        self.reconcile_labels_into_settings(&updated);
+        self.emit(CoreEvent::ConversationLabelsSynced(updated));
+        Ok(())
+    }
+}

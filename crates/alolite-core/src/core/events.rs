@@ -7,7 +7,8 @@ use crate::protocol::auth::login::CaptchaChallenge;
 use crate::protocol::auth::QrLogin;
 use crate::protocol::messaging::unread::MuteControlEvent;
 use crate::protocol::messaging::{
-    ChatMessage, GifCategory, GifItem, LinkMetadata, StickerItem, StickerPackInfo, Thread,
+    ChatMessage, ConversationLabelsSnapshot, GifCategory, GifItem, LinkMetadata, StickerItem,
+    StickerPackInfo, Thread,
 };
 use crate::protocol::social::{FriendshipStatus, IncomingFriendRequest, PhoneLookupResult};
 use crate::services::native_notifications::{AuthorizationStatus, NotificationError};
@@ -227,6 +228,7 @@ pub enum CoreEvent {
     },
     FriendRequestsLoaded(Vec<IncomingFriendRequest>),
     ContactAliasesSynced(HashMap<String, String>),
+    ConversationLabelsSynced(ConversationLabelsSnapshot),
     QuoteSent {
         client_message_id: String,
         thread_id: String,

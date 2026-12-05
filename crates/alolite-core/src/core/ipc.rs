@@ -9,8 +9,8 @@ use crate::common::logger::{LogEntry, ScanFinding};
 use crate::protocol::auth::login::CaptchaChallenge;
 use crate::protocol::messaging::unread::MuteControlEvent;
 use crate::protocol::messaging::{
-    ChatMessage, GifCategory, GifItem, LinkMetadata, OutgoingMention, StickerItem, StickerPackInfo,
-    Thread,
+    ChatMessage, ConversationLabelsSnapshot, GifCategory, GifItem, LinkMetadata, OutgoingMention,
+    StickerItem, StickerPackInfo, Thread,
 };
 use crate::protocol::social::{FriendshipStatus, IncomingFriendRequest, PhoneLookupResult};
 use crate::services::account_manager::AccountProfile;
@@ -57,6 +57,7 @@ pub struct CoreBootstrapSnapshot {
     pub avatar: Option<String>,
     pub threads: Vec<Thread>,
     pub contact_aliases: HashMap<String, String>,
+    pub conversation_labels: ConversationLabelsSnapshot,
     pub settings: AppSettings,
     pub saved_accounts: Vec<AccountProfile>,
     pub popular_stickers: Vec<StickerItem>,
@@ -248,6 +249,9 @@ pub enum CoreEventDto {
     FriendRequestsLoaded(Vec<IncomingFriendRequest>),
     ContactAliasesSynced {
         aliases: HashMap<String, String>,
+    },
+    ConversationLabelsSynced {
+        snapshot: ConversationLabelsSnapshot,
     },
     QuoteSent {
         client_message_id: String,
@@ -557,6 +561,9 @@ impl From<CoreEvent> for CoreEventDto {
             },
             CoreEvent::FriendRequestsLoaded(requests) => Self::FriendRequestsLoaded(requests),
             CoreEvent::ContactAliasesSynced(aliases) => Self::ContactAliasesSynced { aliases },
+            CoreEvent::ConversationLabelsSynced(snapshot) => {
+                Self::ConversationLabelsSynced { snapshot }
+            }
             CoreEvent::QuoteSent {
                 client_message_id,
                 thread_id,
@@ -1241,6 +1248,20 @@ pub enum CoreCommand {
     SetContactAlias {
         friend_id: String,
         alias: String,
+    },
+    SyncConversationLabels,
+    SetThreadLabel {
+        thread_id: String,
+        label_id: Option<u32>,
+    },
+    SaveLabelDefinition {
+        id: Option<u32>,
+        text: String,
+        emoji: String,
+        color: String,
+    },
+    DeleteLabelDefinition {
+        id: u32,
     },
     DismissRecommendation {
         user_id: String,

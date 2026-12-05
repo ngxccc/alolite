@@ -148,6 +148,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       display_name: "Test",
       avatar: null,
       contact_aliases: {},
+      conversation_labels: { labels: [], version: 0 },
       threads: [t1, t2],
       settings,
       saved_accounts: [],
@@ -216,6 +217,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       display_name: "Me",
       avatar: null,
       contact_aliases: {},
+      conversation_labels: { labels: [], version: 0 },
       threads: [t1, t2],
       settings,
       saved_accounts: [],
@@ -273,6 +275,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       display_name: "Me",
       avatar: null,
       contact_aliases: {},
+      conversation_labels: { labels: [], version: 0 },
       threads: [newer, older],
       settings,
       saved_accounts: [],
@@ -315,6 +318,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       display_name: "Me",
       avatar: null,
       contact_aliases: {},
+      conversation_labels: { labels: [], version: 0 },
       threads: [baseThread],
       settings,
       saved_accounts: [],
@@ -488,6 +492,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       display_name: "",
       avatar: null,
       contact_aliases: {},
+      conversation_labels: { labels: [], version: 0 },
       threads: [],
       settings,
       saved_accounts: [],
@@ -641,6 +646,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       display_name: "Me",
       avatar: null,
       contact_aliases: {},
+      conversation_labels: { labels: [], version: 0 },
       threads: [t1],
       settings,
       saved_accounts: [],
@@ -792,6 +798,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       display_name: "Me",
       avatar: null,
       contact_aliases: {},
+      conversation_labels: { labels: [], version: 0 },
       threads: [pinnedThread, newerThread],
       settings,
       saved_accounts: [],
@@ -844,6 +851,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       avatar: null,
       threads: [],
       contact_aliases: { "1001": "Anh Minh" },
+      conversation_labels: { labels: [], version: 0 },
       settings: makeSettings(),
       saved_accounts: [],
       popular_stickers: [],
@@ -1053,6 +1061,55 @@ describe("coreEventRouter + feature domain invariants", () => {
     expect(useUIStore.getState().wipeConfirmOpen).toBe(false);
   });
 
+  it("hydrates and updates conversationLabels on bootstrapStores and ConversationLabelsSynced (#296)", () => {
+    bootstrapStores({
+      app_version: "0.1.0",
+      dev_mode: false,
+      logged_in: true,
+      uin: "u_1",
+      display_name: "Minh",
+      avatar: null,
+      threads: [],
+      contact_aliases: {},
+      conversation_labels: {
+        version: 5,
+        labels: [
+          { id: 1, text: "Công việc", emoji: "", color: "#2563eb", conversations: ["1001"] },
+        ],
+      },
+      settings: makeSettings(),
+      saved_accounts: [],
+      popular_stickers: [],
+      onion_stickers: [],
+      pinned_packs: [],
+      app_logo_data_url: "",
+      active_db_path: "/tmp/test.db",
+      sync_running: false,
+      phone_sync_running: false,
+      inline_video_supported: true,
+      inline_video_reason: null,
+      voice_call_supported: true,
+      voice_call_reason: null,
+    });
+
+    expect(useChatStore.getState().conversationLabels).toHaveLength(1);
+    expect(useChatStore.getState().conversationLabelsVersion).toBe(5);
+    useChatStore.getState().setSelectedLabelId(1);
+
+    dispatchCoreEvent({
+      type: "ConversationLabelsSynced",
+      payload: {
+        snapshot: {
+          version: 6,
+          labels: [],
+        },
+      },
+    });
+    expect(useChatStore.getState().conversationLabels).toHaveLength(0);
+    expect(useChatStore.getState().conversationLabelsVersion).toBe(6);
+    expect(useChatStore.getState().selectedLabelId).toBeNull();
+  });
+
   it("preserves server-only MuteEventsReceived with null settings_until across unrelated SettingsUpdated", () => {
     const settings = makeSettings();
     bootstrapStores({
@@ -1063,6 +1120,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       display_name: "Me",
       avatar: null,
       contact_aliases: {},
+      conversation_labels: { labels: [], version: 0 },
       threads: [makeThread("t_mute", "Muted Peer", 1000)],
       settings,
       saved_accounts: [],

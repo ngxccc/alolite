@@ -1,5 +1,6 @@
 pub mod contact;
 pub mod entity;
+pub mod labels;
 pub mod merge;
 pub mod message;
 pub mod mutations;
@@ -9,6 +10,7 @@ pub use contact::{
     should_replace_avatar, threads_represent_same_contact,
 };
 pub use entity::{sidebar_sender_id, SidebarFontStyle, SidebarMember, SidebarPresentation, Thread};
+pub use labels::{ConversationLabel, ConversationLabelsSnapshot};
 pub(super) use merge::MessageIdentityIndex;
 pub use merge::{deduplicate_threads, merge_sent_message, merge_thread_into};
 pub use message::ChatMessage;

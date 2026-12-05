@@ -307,6 +307,38 @@ impl CoreEngine {
                     .await
                     .map_err(CoreErrorDto::from_error)?;
             }
+            CoreCommand::SyncConversationLabels => {
+                self.require_authenticated().await?;
+                self.sync_conversation_labels()
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
+            CoreCommand::SetThreadLabel {
+                thread_id,
+                label_id,
+            } => {
+                self.require_authenticated().await?;
+                self.set_thread_label(thread_id, label_id)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
+            CoreCommand::SaveLabelDefinition {
+                id,
+                text,
+                emoji,
+                color,
+            } => {
+                self.require_authenticated().await?;
+                self.save_label_definition(id, text, emoji, color)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
+            CoreCommand::DeleteLabelDefinition { id } => {
+                self.require_authenticated().await?;
+                self.delete_label_definition(id)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
             CoreCommand::DismissRecommendation { user_id } => {
                 self.require_authenticated().await?;
                 self.dismiss_recommendation(user_id).await;

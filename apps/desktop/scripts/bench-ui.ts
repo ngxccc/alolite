@@ -292,6 +292,7 @@ function runSuite(quick: boolean): UiBenchReport {
     avatar: null,
     threads: baseThreads,
     contact_aliases: contactAliases,
+    conversation_labels: { labels: [], version: 0 },
     settings,
     saved_accounts: [],
     popular_stickers: stickers,

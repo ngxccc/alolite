@@ -144,6 +144,19 @@ export type ChatMessage = {
 	resolved_mention_uids?: { [key in string]: string },
 };
 
+export type ConversationLabel = {
+	id: number,
+	text: string,
+	emoji: string,
+	color: string,
+	conversations: string[],
+};
+
+export type ConversationLabelsSnapshot = {
+	labels: ConversationLabel[],
+	version: number,
+};
+
 export type CoreBootstrapSnapshot = {
 	app_version: string,
 	dev_mode: boolean,
@@ -153,6 +166,7 @@ export type CoreBootstrapSnapshot = {
 	avatar: string | null,
 	threads: Thread[],
 	contact_aliases: { [key in string]: string },
+	conversation_labels: ConversationLabelsSnapshot,
 	settings: AppSettings,
 	saved_accounts: AccountProfile[],
 	popular_stickers: StickerItem[],
@@ -311,6 +325,16 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 } } | { type: "GetFriendRequests" } | { type: "SetContactAlias"; payload: {
 	friend_id: string,
 	alias: string,
+} } | { type: "SyncConversationLabels" } | { type: "SetThreadLabel"; payload: {
+	thread_id: string,
+	label_id: number | null,
+} } | { type: "SaveLabelDefinition"; payload: {
+	id: number | null,
+	text: string,
+	emoji: string,
+	color: string,
+} } | { type: "DeleteLabelDefinition"; payload: {
+	id: number,
 } } | { type: "DismissRecommendation"; payload: {
 	user_id: string,
 } } | { type: "DownloadFile"; payload: {
@@ -459,6 +483,8 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	online: [boolean, string] | null,
 } } | { type: "FriendRequestsLoaded"; payload: IncomingFriendRequest[] } | { type: "ContactAliasesSynced"; payload: {
 	aliases: { [key in string]: string },
+} } | { type: "ConversationLabelsSynced"; payload: {
+	snapshot: ConversationLabelsSnapshot,
 } } | { type: "QuoteSent"; payload: {
 	client_message_id: string,
 	thread_id: string,

@@ -241,6 +241,7 @@ impl CoreEngine {
             avatar,
             threads,
             contact_aliases: self.contact_aliases_snapshot(),
+            conversation_labels: self.conversation_labels_snapshot(),
             settings,
             saved_accounts,
             popular_stickers,

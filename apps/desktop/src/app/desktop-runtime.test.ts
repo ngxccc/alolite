@@ -83,6 +83,7 @@ function sampleSnapshot(overrides: Partial<CoreBootstrapSnapshot> = {}): CoreBoo
     display_name: "Me",
     avatar: null,
     contact_aliases: {},
+    conversation_labels: { labels: [], version: 0 },
     threads: [],
     settings,
     saved_accounts: [],
