@@ -121,17 +121,28 @@ pub fn wire_identity(value: Option<&Value>) -> Option<String> {
     }
 }
 
+pub fn val_bool(value: Option<&Value>) -> Option<bool> {
+    let v = value?;
+    if let Some(b) = v.as_bool() {
+        return Some(b);
+    }
+    if let Some(n) = v.as_i64() {
+        return Some(n != 0);
+    }
+    if let Some(s) = v.as_str() {
+        let trimmed = s.trim();
+        if trimmed == "1" || trimmed.eq_ignore_ascii_case("true") {
+            return Some(true);
+        }
+        if trimmed == "0" || trimmed.eq_ignore_ascii_case("false") {
+            return Some(false);
+        }
+    }
+    None
+}
+
 pub fn is_group_flag(v: &Value) -> bool {
-    v.get("isGroup")
-        .and_then(|g| {
-            g.as_bool()
-                .or_else(|| g.as_i64().map(|n| n != 0))
-                .or_else(|| {
-                    g.as_str()
-                        .map(|s| s == "1" || s.eq_ignore_ascii_case("true"))
-                })
-        })
-        .unwrap_or(false)
+    val_bool(v.get("isGroup")).unwrap_or(false)
 }
 
 pub fn strip_group_prefix(thread_id: &str) -> &str {

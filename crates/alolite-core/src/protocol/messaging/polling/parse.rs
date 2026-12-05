@@ -635,7 +635,9 @@ pub(super) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
             "chat.contact" | "contact" => "[Danh thiếp]".to_string(),
             "chat.undo" | "undo" | "31" => "[Tin nhắn đã thu hồi]".to_string(),
             "chat.recommended" | "share.file" => "[Chia sẻ]".to_string(),
-            "group.poll" | "chat.poll" | "poll" => "[Bình chọn]".to_string(),
+            t if crate::protocol::messaging::polls::is_poll_msg_type(t) => {
+                "[Bình chọn]".to_string()
+            }
             _ => match it.get("content").or_else(|| it.get("message")) {
                 Some(o) => {
                     let sticker = StickerContentWireData::from_value(o);
@@ -706,8 +708,14 @@ pub(super) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
     }
 
     let kind = crate::protocol::messaging::MessageKind::from_wire_name(&msg_type);
+    let poll_id = if kind == crate::protocol::messaging::MessageKind::Poll {
+        crate::protocol::messaging::polls::extract_poll_id_from_message(it)
+    } else {
+        None
+    };
     Some(ChatMessage {
         kind,
+        poll_id,
         id: msg_id,
         client_message_id: wire.client_message_id(),
         wire_ref: WireMessageRef::from_raw(it),

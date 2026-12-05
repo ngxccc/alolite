@@ -178,6 +178,7 @@ export type ChatMessage = {
 	link_src?: string | null,
 	call_outcome?: CallOutcome | null,
 	call_duration_secs?: number | null,
+	poll_id?: number | null,
 	history_source?: Value | null,
 	resolved_mention_uids?: { [key in string]: string },
 };

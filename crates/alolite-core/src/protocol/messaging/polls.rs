@@ -7,14 +7,21 @@ use serde_json::{json, Value};
 use crate::protocol::registry;
 use crate::protocol::session::Session;
 use crate::protocol::wire::{
-    field_str, iter_control_items, obj, parse_control_data, pick_str, require_login,
-    strip_group_prefix, unwrap_data, val_i64, val_u64, ActionAck, ErrorEnvelopeWireData, WireData,
+    field_str, iter_control_items, obj, parse_control_data, require_login, strip_group_prefix,
+    unwrap_data, val_bool, val_i64, val_u64, ActionAck, ErrorEnvelopeWireData, WireData,
 };
 
 pub const MIN_POLL_OPTIONS: usize = 2;
 pub const MAX_POLL_OPTIONS: usize = 30;
 pub const POLL_TYPE_STANDARD: i32 = 0;
 pub const ERROR_CODE_INVALID_GROUP: i64 = 161;
+
+pub fn is_poll_msg_type(msg_type: &str) -> bool {
+    matches!(
+        msg_type.to_ascii_lowercase().as_str(),
+        "group.poll" | "chat.poll" | "poll" | "26"
+    )
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub struct PollOption {
@@ -73,10 +80,10 @@ impl CreatePollRequest {
     pub fn validate(&self) -> Result<()> {
         let group_id = strip_group_prefix(self.group_id.trim());
         if group_id.is_empty() {
-            bail!("Invalid group_id: must not be empty");
+            bail!("Mã nhóm không hợp lệ");
         }
         if self.question.trim().is_empty() {
-            bail!("Invalid question: must not be empty");
+            bail!("Câu hỏi bình chọn không hợp lệ");
         }
         let valid_options = self
             .options
@@ -84,13 +91,13 @@ impl CreatePollRequest {
             .filter(|opt| !opt.trim().is_empty())
             .count();
         if valid_options < MIN_POLL_OPTIONS {
-            bail!("Invalid options: at least {MIN_POLL_OPTIONS} non-empty options are required");
+            bail!("Phương án bình chọn không hợp lệ: cần ít nhất {MIN_POLL_OPTIONS} lựa chọn");
         }
         if valid_options > MAX_POLL_OPTIONS {
-            bail!("Invalid options: at most {MAX_POLL_OPTIONS} options are allowed");
+            bail!("Phương án bình chọn không hợp lệ: tối đa {MAX_POLL_OPTIONS} lựa chọn");
         }
         if self.expired_time < 0 {
-            bail!("Invalid expired_time: must be >= 0");
+            bail!("Thời hạn bình chọn không hợp lệ");
         }
         Ok(())
     }
@@ -130,7 +137,7 @@ pub struct PollOptionWireData {
     #[serde(rename = "voted", alias = "is_voted", alias = "isVoted")]
     pub voted: Option<Value>,
     #[serde(rename = "voters", alias = "voter_ids", alias = "voterIds")]
-    pub voters: Vec<Value>,
+    pub voters: Option<Vec<Value>>,
 }
 
 impl PollOptionWireData {
@@ -139,6 +146,7 @@ impl PollOptionWireData {
         let content = field_str(self.content.as_ref()).unwrap_or_default();
         let voters: Vec<String> = self
             .voters
+            .unwrap_or_default()
             .iter()
             .filter_map(|v| field_str(Some(v)))
             .collect();
@@ -168,7 +176,7 @@ pub struct PollDetailWireData {
     #[serde(rename = "question", alias = "title")]
     pub question: Option<Value>,
     #[serde(rename = "options")]
-    pub options: Vec<Value>,
+    pub options: Option<Vec<Value>>,
     #[serde(rename = "allow_multi_choices", alias = "allowMultiChoices")]
     pub allow_multi_choices: Option<Value>,
     #[serde(rename = "allow_add_new_option", alias = "allowAddNewOption")]
@@ -205,6 +213,7 @@ impl PollDetailWireData {
         let question = field_str(self.question.as_ref()).unwrap_or_default();
         let options: Vec<PollOption> = self
             .options
+            .unwrap_or_default()
             .iter()
             .filter_map(|v| {
                 if v.is_object() {
@@ -244,21 +253,86 @@ impl PollDetailWireData {
     }
 }
 
-fn val_bool(value: Option<&Value>) -> Option<bool> {
-    let v = value?;
-    if let Some(b) = v.as_bool() {
-        return Some(b);
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct PollRealtimeEnvelopeWireData {
+    #[serde(rename = "msgType", alias = "messageType", alias = "type")]
+    msg_type: Option<Value>,
+    #[serde(rename = "act", alias = "action", alias = "subType")]
+    action: Option<Value>,
+    #[serde(rename = "pollId", alias = "poll_id")]
+    poll_id: Option<Value>,
+    #[serde(rename = "group_id", alias = "groupId", alias = "grid")]
+    group_id: Option<Value>,
+    #[serde(rename = "idTo", alias = "toId")]
+    id_to: Option<Value>,
+    #[serde(rename = "question", alias = "title")]
+    question: Option<Value>,
+    #[serde(rename = "is_closed", alias = "isClosed", alias = "closed")]
+    is_closed: Option<Value>,
+    #[serde(rename = "params")]
+    params: Option<Value>,
+    #[serde(rename = "data")]
+    data: Option<Value>,
+    #[serde(rename = "content")]
+    content: Option<Value>,
+    #[serde(rename = "options")]
+    options: Option<Vec<Value>>,
+}
+
+impl PollRealtimeEnvelopeWireData {
+    fn poll_id_value(&self) -> Option<i64> {
+        val_i64(self.poll_id.as_ref()).filter(|&id| id > 0)
     }
-    if let Some(n) = v.as_i64() {
-        return Some(n != 0);
+
+    fn group_id_value(&self) -> Option<String> {
+        field_str(self.group_id.as_ref())
+            .or_else(|| field_str(self.id_to.as_ref()))
+            .map(|g| strip_group_prefix(&g).to_string())
+            .filter(|g| !g.is_empty())
     }
-    if let Some(s) = v.as_str() {
-        let trimmed = s.trim();
-        if trimmed == "1" || trimmed.eq_ignore_ascii_case("true") {
-            return Some(true);
+
+    fn question_value(&self) -> Option<String> {
+        field_str(self.question.as_ref())
+    }
+
+    fn action_value(&self) -> Option<String> {
+        field_str(self.action.as_ref())
+    }
+
+    fn msg_type_value(&self) -> String {
+        field_str(self.msg_type.as_ref())
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+    }
+
+    fn has_options(&self) -> bool {
+        self.options.as_ref().is_some_and(|arr| !arr.is_empty())
+    }
+}
+
+pub fn extract_poll_id_from_message(raw_msg: &Value) -> Option<i64> {
+    let outer = PollRealtimeEnvelopeWireData::from_value(raw_msg);
+    if let Some(id) = outer.poll_id_value() {
+        return Some(id);
+    }
+    for raw_nested in [&outer.params, &outer.content, &outer.data] {
+        let parsed = parse_control_data(raw_nested.as_ref());
+        if !parsed.is_object() {
+            continue;
         }
-        if trimmed == "0" || trimmed.eq_ignore_ascii_case("false") {
-            return Some(false);
+        let inner = PollRealtimeEnvelopeWireData::from_value(&parsed);
+        if let Some(id) = inner.poll_id_value() {
+            return Some(id);
+        }
+        if inner.params.is_some() {
+            let deeper_val = parse_control_data(inner.params.as_ref());
+            if deeper_val.is_object() {
+                let deeper = PollRealtimeEnvelopeWireData::from_value(&deeper_val);
+                if let Some(id) = deeper.poll_id_value() {
+                    return Some(id);
+                }
+            }
         }
     }
     None
@@ -275,10 +349,10 @@ fn dedup_i64_preserve_order(ids: &[i64]) -> Vec<i64> {
     out
 }
 
-fn ensure_poll_ok_code(resp: &Value, context: &str) -> Result<()> {
+fn ensure_poll_ok_code(resp: &Value, context: &str, check_invalid_group: bool) -> Result<()> {
     let env = ErrorEnvelopeWireData::parse(resp);
-    let code = env.code();
-    if code == ERROR_CODE_INVALID_GROUP {
+    let code = val_i64(env.error_code.as_ref()).unwrap_or(0);
+    if check_invalid_group && code == ERROR_CODE_INVALID_GROUP {
         bail!("Nhóm không hợp lệ hoặc không thể truy cập (error_code={code})");
     }
     if code != 0 {
@@ -300,25 +374,28 @@ pub fn build_create_poll_params(req: &CreatePollRequest, imei: &str) -> Result<V
         .map(str::to_string)
         .collect();
     let pin_act = i32::from(req.pin_to_board);
-    Ok(obj(&[
+    let mut pairs = vec![
         ("group_id", json!(group_id)),
         ("question", json!(req.question.trim())),
         ("options", json!(options)),
         ("allow_multi_choices", json!(req.allow_multi_choices)),
         ("allow_add_new_option", json!(req.allow_add_new_option)),
         ("is_anonymous", json!(req.is_anonymous)),
-        ("is_hide_vote_preview", json!(req.is_hide_vote_preview)),
         ("poll_type", json!(POLL_TYPE_STANDARD)),
         ("expired_time", json!(req.expired_time)),
         ("pinAct", json!(pin_act)),
         ("src", json!(1)),
         ("imei", json!(imei)),
-    ]))
+    ];
+    if req.is_hide_vote_preview {
+        pairs.push(("is_hide_vote_preview", json!(true)));
+    }
+    Ok(obj(&pairs))
 }
 
 pub fn build_poll_detail_params(poll_id: i64, imei: &str) -> Result<Value> {
     if poll_id <= 0 {
-        bail!("Invalid poll_id: must be > 0");
+        bail!("Mã bình chọn không hợp lệ");
     }
     Ok(obj(&[("poll_id", json!(poll_id)), ("imei", json!(imei))]))
 }
@@ -326,7 +403,7 @@ pub fn build_poll_detail_params(poll_id: i64, imei: &str) -> Result<Value> {
 /// Empty `option_ids` clears all votes for the current user (unvote).
 pub fn build_vote_poll_params(poll_id: i64, option_ids: &[i64], imei: &str) -> Result<Value> {
     if poll_id <= 0 {
-        bail!("Invalid poll_id: must be > 0");
+        bail!("Mã bình chọn không hợp lệ");
     }
     let unique_ids = dedup_i64_preserve_order(option_ids);
     Ok(obj(&[
@@ -342,7 +419,7 @@ pub fn build_add_poll_option_params(
     voted_option_ids: &[i64],
 ) -> Result<Value> {
     if poll_id <= 0 {
-        bail!("Invalid poll_id: must be > 0");
+        bail!("Mã bình chọn không hợp lệ");
     }
     let cleaned: Vec<String> = new_options
         .iter()
@@ -351,7 +428,7 @@ pub fn build_add_poll_option_params(
         .map(str::to_string)
         .collect();
     if cleaned.is_empty() {
-        bail!("Invalid new_options: at least one non-empty option is required");
+        bail!("Phương án mới không hợp lệ");
     }
     let unique_voted = dedup_i64_preserve_order(voted_option_ids);
     Ok(obj(&[
@@ -369,8 +446,12 @@ pub fn build_end_poll_params(poll_id: i64, imei: &str) -> Result<Value> {
     build_poll_detail_params(poll_id, imei)
 }
 
-pub fn parse_poll_detail_response(resp: &Value, context: &str) -> Result<PollDetail> {
-    ensure_poll_ok_code(resp, context)?;
+fn parse_poll_detail_response_inner(
+    resp: &Value,
+    context: &str,
+    check_invalid_group: bool,
+) -> Result<PollDetail> {
+    ensure_poll_ok_code(resp, context, check_invalid_group)?;
     let data = unwrap_data(resp);
     let detail = PollDetailWireData::from_value(data).into_detail();
     if detail.poll_id <= 0 {
@@ -379,14 +460,22 @@ pub fn parse_poll_detail_response(resp: &Value, context: &str) -> Result<PollDet
     Ok(detail)
 }
 
+pub fn parse_poll_detail_response(resp: &Value, context: &str) -> Result<PollDetail> {
+    parse_poll_detail_response_inner(resp, context, false)
+}
+
+pub fn parse_create_poll_response(resp: &Value, context: &str) -> Result<PollDetail> {
+    parse_poll_detail_response_inner(resp, context, true)
+}
+
 pub fn parse_poll_action_response(resp: &Value, context: &str) -> Result<Option<PollDetail>> {
-    ensure_poll_ok_code(resp, context)?;
+    ensure_poll_ok_code(resp, context, false)?;
     let data = unwrap_data(resp);
     if !data.is_object() {
         return Ok(None);
     }
     let detail = PollDetailWireData::from_value(data).into_detail();
-    if detail.poll_id > 0 || !detail.options.is_empty() {
+    if detail.poll_id > 0 && !detail.options.is_empty() {
         Ok(Some(detail))
     } else {
         Ok(None)
@@ -409,83 +498,79 @@ fn classify_poll_action(raw: &str) -> PollUpdateAction {
 }
 
 fn parse_realtime_poll_candidate(item: &Value) -> Option<PollRealtimeUpdate> {
-    let msg_type = pick_str(item, &["msgType", "messageType", "type"])
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let act = pick_str(item, &["act", "action", "subType"]).unwrap_or_default();
+    let outer = PollRealtimeEnvelopeWireData::from_value(item);
+    let msg_type = outer.msg_type_value();
+    let outer_act = outer.action_value().unwrap_or_default();
+
     let params_val = parse_control_data(
-        item.get("params")
-            .or_else(|| item.get("data"))
-            .or_else(|| item.get("content")),
+        outer
+            .params
+            .as_ref()
+            .or(outer.data.as_ref())
+            .or(outer.content.as_ref()),
     );
-    let nested_params = params_val
-        .get("params")
-        .map(|v| parse_control_data(Some(v)))
-        .unwrap_or(Value::Null);
+    let inner = if params_val.is_object() {
+        PollRealtimeEnvelopeWireData::from_value(&params_val)
+    } else {
+        PollRealtimeEnvelopeWireData::default()
+    };
+    let nested_val = if inner.params.is_some() {
+        parse_control_data(inner.params.as_ref())
+    } else {
+        Value::Null
+    };
+    let nested = if nested_val.is_object() {
+        PollRealtimeEnvelopeWireData::from_value(&nested_val)
+    } else {
+        PollRealtimeEnvelopeWireData::default()
+    };
 
-    let is_poll_type = matches!(
-        msg_type.as_str(),
-        "group.poll" | "chat.poll" | "poll" | "26"
-    ) || act.to_ascii_lowercase().contains("poll");
+    let is_poll_type =
+        is_poll_msg_type(&msg_type) || outer_act.to_ascii_lowercase().contains("poll");
 
-    let source = if nested_params.is_object()
-        && (nested_params.get("pollId").is_some() || nested_params.get("poll_id").is_some())
-    {
-        &nested_params
-    } else if params_val.is_object()
-        && (params_val.get("pollId").is_some() || params_val.get("poll_id").is_some())
-    {
-        &params_val
+    let (source_val, source_wire) = if nested.poll_id_value().is_some() {
+        (&nested_val, &nested)
+    } else if inner.poll_id_value().is_some() {
+        (&params_val, &inner)
     } else if is_poll_type {
         if params_val.is_object() {
-            &params_val
+            (&params_val, &inner)
         } else {
-            item
+            (item, &outer)
         }
     } else {
         return None;
     };
 
-    let poll_id = val_i64(source.get("pollId").or_else(|| source.get("poll_id")))
-        .or_else(|| val_i64(item.get("pollId").or_else(|| item.get("poll_id"))))
-        .filter(|&id| id > 0)?;
+    let poll_id = source_wire
+        .poll_id_value()
+        .or_else(|| outer.poll_id_value())?;
 
-    let group_id = pick_str(source, &["group_id", "groupId", "grid"])
-        .or_else(|| pick_str(item, &["group_id", "groupId", "grid", "idTo", "toId"]))
-        .map(|g| strip_group_prefix(&g).to_string())
+    let group_id = source_wire
+        .group_id_value()
+        .or_else(|| outer.group_id_value())
         .unwrap_or_default();
 
-    let question = pick_str(source, &["question", "title"])
-        .or_else(|| pick_str(&params_val, &["question", "title"]));
+    let question = source_wire
+        .question_value()
+        .or_else(|| inner.question_value());
 
-    let action_hint = pick_str(source, &["act", "action", "subType"])
+    let action_hint = source_wire
+        .action_value()
         .filter(|s| !s.is_empty())
-        .unwrap_or(act);
+        .unwrap_or(outer_act);
     let action = if !action_hint.is_empty() {
         classify_poll_action(&action_hint)
-    } else if val_bool(
-        source
-            .get("is_closed")
-            .or_else(|| source.get("isClosed"))
-            .or_else(|| source.get("closed")),
-    ) == Some(true)
-    {
+    } else if val_bool(source_wire.is_closed.as_ref()) == Some(true) {
         PollUpdateAction::Ended
-    } else if matches!(
-        msg_type.as_str(),
-        "group.poll" | "chat.poll" | "poll" | "26"
-    ) {
+    } else if is_poll_msg_type(&msg_type) {
         PollUpdateAction::Created
     } else {
         PollUpdateAction::Updated
     };
 
-    let has_detail_fields = source
-        .get("options")
-        .and_then(Value::as_array)
-        .is_some_and(|arr| !arr.is_empty());
-    let detail = has_detail_fields.then(|| {
-        let mut parsed = PollDetailWireData::from_value(source).into_detail();
+    let detail = source_wire.has_options().then(|| {
+        let mut parsed = PollDetailWireData::from_value(source_val).into_detail();
         if parsed.poll_id <= 0 {
             parsed.poll_id = poll_id;
         }
@@ -510,12 +595,11 @@ fn parse_realtime_poll_candidate(item: &Value) -> Option<PollRealtimeUpdate> {
 }
 
 pub fn extract_poll_realtime_updates(data_node: &Value) -> Vec<PollRealtimeUpdate> {
-    let mut updates = Vec::new();
-    let mut seen = HashSet::new();
+    let mut updates: Vec<PollRealtimeUpdate> = Vec::new();
 
     let mut push_if_new = |candidate: &Value| {
         if let Some(update) = parse_realtime_poll_candidate(candidate) {
-            if seen.insert((update.poll_id, update.action)) {
+            if !updates.contains(&update) {
                 updates.push(update);
             }
         }
@@ -541,7 +625,7 @@ pub async fn create_poll(s: &Session, req: &CreatePollRequest) -> Result<PollDet
     let resp = s
         .api_post(registry::group_poll::CREATE, Some(&params))
         .await?;
-    parse_poll_detail_response(&resp, "polls::create_poll")
+    parse_create_poll_response(&resp, "polls::create_poll")
 }
 
 /// Fetch poll state and voter lists via `GET /api/poll/detail` (`12081`, `INV-1`).
@@ -588,7 +672,7 @@ pub async fn share_poll(s: &Session, poll_id: i64) -> Result<ActionAck> {
     let resp = s
         .api_post(registry::group_poll::SHARE, Some(&params))
         .await?;
-    ensure_poll_ok_code(&resp, "polls::share_poll")?;
+    ensure_poll_ok_code(&resp, "polls::share_poll", false)?;
     Ok(ActionAck::from_wire(&resp))
 }
 
@@ -597,7 +681,7 @@ pub async fn lock_poll(s: &Session, poll_id: i64) -> Result<ActionAck> {
     require_login(s)?;
     let params = build_end_poll_params(poll_id, &s.imei)?;
     let resp = s.api_post(registry::group_poll::END, Some(&params)).await?;
-    ensure_poll_ok_code(&resp, "polls::lock_poll")?;
+    ensure_poll_ok_code(&resp, "polls::lock_poll", false)?;
     Ok(ActionAck::from_wire(&resp))
 }
 
@@ -621,7 +705,7 @@ mod tests {
     }
 
     #[test]
-    fn build_create_poll_params_strips_group_prefix_and_sets_spec_fields() {
+    fn build_create_poll_params_strips_group_prefix_and_matches_spec_schema() {
         let req = sample_create_request();
         let params = build_create_poll_params(&req, "test-imei-1").unwrap();
         assert_eq!(params["group_id"], "987654");
@@ -630,12 +714,17 @@ mod tests {
         assert_eq!(params["allow_multi_choices"], true);
         assert_eq!(params["allow_add_new_option"], true);
         assert_eq!(params["is_anonymous"], false);
-        assert_eq!(params["is_hide_vote_preview"], false);
+        assert!(params.get("is_hide_vote_preview").is_none());
         assert_eq!(params["poll_type"], 0);
         assert_eq!(params["expired_time"], 1_760_000_000_000_i64);
         assert_eq!(params["pinAct"], 1);
         assert_eq!(params["src"], 1);
         assert_eq!(params["imei"], "test-imei-1");
+
+        let mut hidden = sample_create_request();
+        hidden.is_hide_vote_preview = true;
+        let hidden_params = build_create_poll_params(&hidden, "test-imei-1").unwrap();
+        assert_eq!(hidden_params["is_hide_vote_preview"], true);
     }
 
     #[test]
@@ -686,7 +775,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_poll_detail_response_handles_mixed_wire_types_and_voters() {
+    fn parse_poll_detail_response_handles_mixed_wire_types_null_arrays_and_voters() {
         let resp = json!({
             "error_code": 0,
             "error_message": "Successful.",
@@ -714,7 +803,8 @@ mod tests {
                     {
                         "optionId": "102",
                         "title": "Mountain",
-                        "voters": ["user-3"]
+                        "votes": 0,
+                        "voters": null
                     }
                 ]
             }
@@ -731,7 +821,7 @@ mod tests {
         assert!(!detail.is_hide_vote_preview);
         assert!(!detail.is_closed);
         assert_eq!(detail.created_time, 1_760_000_000_000);
-        assert_eq!(detail.total_votes, 3);
+        assert_eq!(detail.total_votes, 2);
         assert!(detail.can_view_voters());
 
         assert_eq!(detail.options.len(), 2);
@@ -743,9 +833,47 @@ mod tests {
 
         assert_eq!(detail.options[1].option_id, 102);
         assert_eq!(detail.options[1].content, "Mountain");
-        assert_eq!(detail.options[1].votes, 1);
-        assert!(!detail.options[1].voted);
-        assert_eq!(detail.options[1].voters, vec!["user-3"]);
+        assert_eq!(detail.options[1].votes, 0);
+        assert!(detail.options[1].voters.is_empty());
+
+        let null_options = json!({
+            "error_code": 0,
+            "data": {
+                "poll_id": 5502,
+                "question": "Null options test",
+                "options": null
+            }
+        });
+        let detail_null = parse_poll_detail_response(&null_options, "test").unwrap();
+        assert_eq!(detail_null.poll_id, 5502);
+        assert_eq!(detail_null.question, "Null options test");
+        assert!(detail_null.options.is_empty());
+    }
+
+    #[test]
+    fn parse_poll_action_response_returns_none_for_minimal_ack_without_options() {
+        let minimal_ack = json!({
+            "error_code": 0,
+            "data": { "poll_id": 42 }
+        });
+        assert_eq!(
+            parse_poll_action_response(&minimal_ack, "polls::vote_poll").unwrap(),
+            None
+        );
+
+        let full_detail = json!({
+            "error_code": 0,
+            "data": {
+                "poll_id": 42,
+                "question": "Snacks?",
+                "options": [{ "option_id": 1, "content": "Chips", "votes": 1, "voted": true }]
+            }
+        });
+        let parsed = parse_poll_action_response(&full_detail, "polls::vote_poll")
+            .unwrap()
+            .expect("full detail");
+        assert_eq!(parsed.poll_id, 42);
+        assert_eq!(parsed.total_votes, 1);
     }
 
     #[test]
@@ -769,15 +897,27 @@ mod tests {
     }
 
     #[test]
-    fn parse_poll_detail_response_classifies_error_code_161_invalid_group() {
-        let resp = json!({
-            "error_code": 161,
-            "error_message": "Invalid group"
+    fn parse_create_poll_response_handles_numeric_and_stringified_error_code_161() {
+        for raw_code in [json!(161), json!("161")] {
+            let resp = json!({
+                "error_code": raw_code,
+                "error_message": "Invalid group"
+            });
+            let err = parse_create_poll_response(&resp, "polls::create_poll").unwrap_err();
+            let msg = err.to_string();
+            assert!(msg.contains("161"));
+            assert!(msg.contains("không hợp lệ"));
+        }
+    }
+
+    #[test]
+    fn extract_poll_id_from_message_reads_nested_params() {
+        let msg = json!({
+            "msgType": "group.poll",
+            "idTo": "group_4455",
+            "params": "{\"pollId\": 8801, \"title\": \"Friday dinner?\"}"
         });
-        let err = parse_poll_detail_response(&resp, "polls::create_poll").unwrap_err();
-        let msg = err.to_string();
-        assert!(msg.contains("161"));
-        assert!(msg.contains("không hợp lệ"));
+        assert_eq!(extract_poll_id_from_message(&msg), Some(8801));
     }
 
     #[test]

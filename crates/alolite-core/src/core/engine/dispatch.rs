@@ -621,22 +621,50 @@ mod tests {
         assert_eq!(err_verify.code, CoreErrorCode::InvalidInput);
     }
 
+    struct RecordingSink(std::sync::Mutex<Vec<crate::core::events::CoreEvent>>);
+    impl crate::core::events::CoreEventSink for RecordingSink {
+        fn emit(&self, event: crate::core::events::CoreEvent) {
+            self.0.lock().unwrap().push(event);
+        }
+        fn is_headless(&self) -> bool {
+            true
+        }
+    }
+
+    fn authenticated_test_engine() -> (Arc<CoreEngine>, Arc<RecordingSink>) {
+        use crate::core::events::CoreEventSink;
+        use crate::protocol::session::LoginInfo;
+
+        let mut session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+        )
+        .unwrap();
+        session.login = Some(LoginInfo {
+            uin: "100".into(),
+            display_name: "Tester".into(),
+            avatar: String::new(),
+            send2me_id: String::new(),
+            zpw_enk: String::new(),
+            zpw_sek: String::new(),
+        });
+        session.zpw_sek = Some("sek_test".into());
+        session.secret_key = Some(vec![0u8; 32]);
+        let sink = Arc::new(RecordingSink(std::sync::Mutex::new(Vec::new())));
+        let engine = CoreEngine::builder(session)
+            .db_path(":memory:")
+            .sink(Arc::clone(&sink) as Arc<dyn CoreEventSink>)
+            .call_audio_mode(crate::core::CallAudioMode::Null)
+            .persist_settings(false)
+            .build();
+        (engine, sink)
+    }
+
     #[tokio::test]
     async fn dispatch_command_rejects_unauthenticated_and_invalid_poll_requests() {
-        use crate::core::events::{CoreEvent, CoreEventSink};
+        use crate::core::events::CoreEvent;
         use crate::protocol::messaging::CreatePollRequest;
-        use crate::protocol::session::LoginInfo;
-        use std::sync::Mutex;
-
-        struct RecordingSink(Mutex<Vec<CoreEvent>>);
-        impl CoreEventSink for RecordingSink {
-            fn emit(&self, event: CoreEvent) {
-                self.0.lock().unwrap().push(event);
-            }
-            fn is_headless(&self) -> bool {
-                true
-            }
-        }
 
         let unauth_session = Session::new(
             crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
@@ -656,29 +684,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(unauth_err.code, CoreErrorCode::NotLoggedIn);
 
-        let mut session = Session::new(
-            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-            false,
-            false,
-        )
-        .unwrap();
-        session.login = Some(LoginInfo {
-            uin: "100".into(),
-            display_name: "Tester".into(),
-            avatar: String::new(),
-            send2me_id: String::new(),
-            zpw_enk: String::new(),
-            zpw_sek: String::new(),
-        });
-        session.zpw_sek = Some("sek_test".into());
-        session.secret_key = Some(vec![0u8; 32]);
-        let sink = Arc::new(RecordingSink(Mutex::new(Vec::new())));
-        let engine = CoreEngine::builder(session)
-            .db_path(":memory:")
-            .sink(Arc::clone(&sink) as Arc<dyn CoreEventSink>)
-            .call_audio_mode(crate::core::CallAudioMode::Null)
-            .persist_settings(false)
-            .build();
+        let (engine, sink) = authenticated_test_engine();
 
         let err_create = engine
             .dispatch_command(CoreCommand::CreatePoll {
@@ -718,6 +724,12 @@ mod tests {
             .unwrap_err();
         assert_eq!(err_add.code, CoreErrorCode::InvalidInput);
 
+        let err_share = engine
+            .dispatch_command(CoreCommand::SharePoll { poll_id: 0 })
+            .await
+            .unwrap_err();
+        assert_eq!(err_share.code, CoreErrorCode::InvalidInput);
+
         let err_lock = engine
             .dispatch_command(CoreCommand::LockPoll { poll_id: 0 })
             .await
@@ -731,50 +743,16 @@ mod tests {
             .iter()
             .filter(|ev| matches!(ev, CoreEvent::PollActionFailed { .. }))
             .count();
-        assert_eq!(failed_events, 5);
+        assert_eq!(failed_events, 6);
     }
 
     #[tokio::test]
     async fn handle_ws_event_emits_realtime_poll_updates() {
-        use crate::core::events::{CoreEvent, CoreEventSink};
+        use crate::core::events::CoreEvent;
         use crate::protocol::messaging::PollUpdateAction;
-        use crate::protocol::session::LoginInfo;
         use crate::protocol::socket::WsEvent;
-        use std::sync::Mutex;
 
-        struct RecordingSink(Mutex<Vec<CoreEvent>>);
-        impl CoreEventSink for RecordingSink {
-            fn emit(&self, event: CoreEvent) {
-                self.0.lock().unwrap().push(event);
-            }
-            fn is_headless(&self) -> bool {
-                true
-            }
-        }
-
-        let mut session = Session::new(
-            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
-            false,
-            false,
-        )
-        .unwrap();
-        session.login = Some(LoginInfo {
-            uin: "100".into(),
-            display_name: "Tester".into(),
-            avatar: String::new(),
-            send2me_id: String::new(),
-            zpw_enk: String::new(),
-            zpw_sek: String::new(),
-        });
-        session.zpw_sek = Some("sek_test".into());
-        session.secret_key = Some(vec![0u8; 32]);
-        let sink = Arc::new(RecordingSink(Mutex::new(Vec::new())));
-        let engine = CoreEngine::builder(session)
-            .db_path(":memory:")
-            .sink(Arc::clone(&sink) as Arc<dyn CoreEventSink>)
-            .call_audio_mode(crate::core::CallAudioMode::Null)
-            .persist_settings(false)
-            .build();
+        let (engine, sink) = authenticated_test_engine();
         let s_snap = engine.session_snapshot();
 
         let ev = WsEvent {

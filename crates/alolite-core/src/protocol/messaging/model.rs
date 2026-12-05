@@ -139,7 +139,7 @@ impl MessageKind {
             "chat.webcontent" | "chat.webcontent.v2" => Self::WebContent,
             "chat.delete" => Self::Delete,
             "chat.call" | "call" => Self::Call,
-            "group.poll" | "chat.poll" | "poll" => Self::Poll,
+            _ if crate::protocol::messaging::polls::is_poll_msg_type(name) => Self::Poll,
             _ => Self::Unknown,
         }
     }

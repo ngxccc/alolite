@@ -79,6 +79,8 @@ pub struct ChatMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call_duration_secs: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history_source: Option<Value>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub resolved_mention_uids: BTreeMap<String, String>,
@@ -117,6 +119,7 @@ impl ChatMessage {
             self.wire_ref.clone(),
             self.unread_policy.clone(),
             self.delivery,
+            self.poll_id,
             self.history_source.clone(),
         );
         if incoming.kind != MessageKind::Unknown {
@@ -130,6 +133,9 @@ impl ChatMessage {
                 self.unread_policy = incoming.unread_policy.clone();
             }
         }
+        if self.poll_id.is_none() && incoming.poll_id.is_some() {
+            self.poll_id = incoming.poll_id;
+        }
         if incoming.history_source.is_some() {
             self.history_source = incoming.history_source.clone();
         }
@@ -141,6 +147,7 @@ impl ChatMessage {
                     self.wire_ref.clone(),
                     self.unread_policy.clone(),
                     self.delivery,
+                    self.poll_id,
                     self.history_source.clone(),
                 )
     }

@@ -453,6 +453,7 @@ pub fn format_message_preview(msg: &ChatMessage) -> String {
         MessageKind::Location => "[Vị trí]".to_string(),
         MessageKind::Contact => "[Danh thiếp]".to_string(),
         MessageKind::Call => "[Cuộc gọi]".to_string(),
+        MessageKind::Poll => "[Bình chọn]".to_string(),
         _ => "Tin nhắn mới".to_string(),
     }
 }

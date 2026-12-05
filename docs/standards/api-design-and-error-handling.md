@@ -33,6 +33,7 @@ Zalo responses use `{ error_code, error_message, data }`. Parse once, then branc
 | `18060`        | Invalid encryption protocol   | Bug: request bypassed `ParamCipher v2`. Do not retry.          |
 | `600` / `-102` | `zpw_sek` missing or expired  | Fail closed: clear session, restart QR login.                  |
 | `114`          | Invalid parameter type        | Bug: malformed nested JSON. Do not retry.                      |
+| `161`          | Invalid or inaccessible group | Group poll create (`12080`): surface invalid group error; do not retry. |
 | `429`          | Rate limited                  | Back off exponentially; show a retry hint.                     |
 
 The canonical `error_code` table lives in `re-notes/specs/command-registry.md`. Keep both tables in sync when a new code is observed.

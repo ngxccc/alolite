@@ -6,8 +6,9 @@ use crate::protocol::messaging::polls::{
     add_poll_option as proto_add_poll_option, create_poll as proto_create_poll,
     get_poll_detail as proto_get_poll_detail, lock_poll as proto_lock_poll,
     share_poll as proto_share_poll, vote_poll as proto_vote_poll, CreatePollRequest, PollDetail,
-    PollRealtimeUpdate,
+    PollRealtimeUpdate, PollUpdateAction,
 };
+use crate::protocol::session::Session;
 
 use super::CoreEngine;
 
@@ -62,6 +63,45 @@ impl CoreEngine {
         CoreErrorDto::from_error(&err_s)
     }
 
+    async fn refresh_and_emit_poll_updated(
+        &self,
+        rpc_ctx: (&Session, &str, u64),
+        action: &str,
+        fallback_action: PollUpdateAction,
+        poll_id: i64,
+        maybe_poll: Option<PollDetail>,
+    ) {
+        let (s, start_uin, start_epoch) = rpc_ctx;
+        if !self.store.matches_account_epoch(start_uin, start_epoch) {
+            return;
+        }
+        if let Some(poll) = maybe_poll {
+            self.emit(CoreEvent::PollUpdated { poll });
+            return;
+        }
+        match proto_get_poll_detail(s, poll_id).await {
+            Ok(poll) => {
+                if self.store.matches_account_epoch(start_uin, start_epoch) {
+                    self.emit(CoreEvent::PollUpdated { poll });
+                }
+            }
+            Err(err) => {
+                crate::logger::log_error(&format!("core::{action}::refresh"), &err.to_string());
+                if self.store.matches_account_epoch(start_uin, start_epoch) {
+                    self.emit(CoreEvent::PollRealtimeUpdated {
+                        update: PollRealtimeUpdate {
+                            poll_id,
+                            group_id: String::new(),
+                            question: None,
+                            action: fallback_action,
+                            detail: None,
+                        },
+                    });
+                }
+            }
+        }
+    }
+
     pub async fn create_poll(
         self: &Arc<Self>,
         request: CreatePollRequest,
@@ -99,7 +139,7 @@ impl CoreEngine {
             return Err(self.emit_poll_invalid_input(
                 "get_poll_detail",
                 Some(poll_id),
-                "Invalid poll_id: must be > 0",
+                "Mã bình chọn không hợp lệ",
             ));
         }
 
@@ -133,26 +173,21 @@ impl CoreEngine {
             return Err(self.emit_poll_invalid_input(
                 "vote_poll",
                 Some(poll_id),
-                "Invalid poll_id: must be > 0",
+                "Mã bình chọn không hợp lệ",
             ));
         }
 
         let (s, start_uin, start_epoch) = self.session_rpc_context();
         match proto_vote_poll(&s, poll_id, &option_ids).await {
             Ok(maybe_poll) => {
-                if !self.store.matches_account_epoch(&start_uin, start_epoch) {
-                    return Ok(());
-                }
-                // Best-effort refresh when `/api/poll/vote` returns an ack without full options.
-                let poll = match maybe_poll {
-                    Some(p) => Some(p),
-                    None => proto_get_poll_detail(&s, poll_id).await.ok(),
-                };
-                if let Some(poll) = poll {
-                    if self.store.matches_account_epoch(&start_uin, start_epoch) {
-                        self.emit(CoreEvent::PollUpdated { poll });
-                    }
-                }
+                self.refresh_and_emit_poll_updated(
+                    (&s, &start_uin, start_epoch),
+                    "vote_poll",
+                    PollUpdateAction::Voted,
+                    poll_id,
+                    maybe_poll,
+                )
+                .await;
                 Ok(())
             }
             Err(err) => Err(self
@@ -178,26 +213,21 @@ impl CoreEngine {
             return Err(self.emit_poll_invalid_input(
                 "add_poll_option",
                 Some(poll_id),
-                "Invalid poll option request",
+                "Phương án bình chọn không hợp lệ",
             ));
         }
 
         let (s, start_uin, start_epoch) = self.session_rpc_context();
         match proto_add_poll_option(&s, poll_id, &new_options, &voted_option_ids).await {
             Ok(maybe_poll) => {
-                if !self.store.matches_account_epoch(&start_uin, start_epoch) {
-                    return Ok(());
-                }
-                // Best-effort refresh when `/api/poll/option/add` returns an ack without full options.
-                let poll = match maybe_poll {
-                    Some(p) => Some(p),
-                    None => proto_get_poll_detail(&s, poll_id).await.ok(),
-                };
-                if let Some(poll) = poll {
-                    if self.store.matches_account_epoch(&start_uin, start_epoch) {
-                        self.emit(CoreEvent::PollUpdated { poll });
-                    }
-                }
+                self.refresh_and_emit_poll_updated(
+                    (&s, &start_uin, start_epoch),
+                    "add_poll_option",
+                    PollUpdateAction::OptionAdded,
+                    poll_id,
+                    maybe_poll,
+                )
+                .await;
                 Ok(())
             }
             Err(err) => Err(self
@@ -218,7 +248,7 @@ impl CoreEngine {
             return Err(self.emit_poll_invalid_input(
                 "share_poll",
                 Some(poll_id),
-                "Invalid poll_id: must be > 0",
+                "Mã bình chọn không hợp lệ",
             ));
         }
 
@@ -248,7 +278,7 @@ impl CoreEngine {
             return Err(self.emit_poll_invalid_input(
                 "lock_poll",
                 Some(poll_id),
-                "Invalid poll_id: must be > 0",
+                "Mã bình chọn không hợp lệ",
             ));
         }
 
@@ -259,10 +289,14 @@ impl CoreEngine {
                     return Ok(());
                 }
                 self.emit(CoreEvent::PollLocked { poll_id });
-                // Best-effort refresh so subscribers receive the locked poll snapshot.
-                if let Ok(poll) = proto_get_poll_detail(&s, poll_id).await {
-                    if self.store.matches_account_epoch(&start_uin, start_epoch) {
-                        self.emit(CoreEvent::PollUpdated { poll });
+                match proto_get_poll_detail(&s, poll_id).await {
+                    Ok(poll) => {
+                        if self.store.matches_account_epoch(&start_uin, start_epoch) {
+                            self.emit(CoreEvent::PollUpdated { poll });
+                        }
+                    }
+                    Err(err) => {
+                        crate::logger::log_error("core::lock_poll::refresh", &err.to_string());
                     }
                 }
                 Ok(())
