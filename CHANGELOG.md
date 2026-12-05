@@ -3,6 +3,72 @@
 Generated at release time from merged pull requests, by `bun run release`.
 Do not edit by hand; the sections come from the same generator as the GitHub release.
 
+## 0.5.0 - 2026-12-05
+
+<!-- Release notes generated using configuration in .github/release.yml at b0719a3f0e74adc50946a544c492e7b21304d3ee -->
+
+## What's Changed
+
+### Features
+
+- feat(core,mcp): implement OS-local IPC server/bridge and single-owner lock per data_dir by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/240
+- feat(desktop): canonical host events, non-blocking projections, and bootstrap buffer by @ngxccc in https://github.com/ngxccc/alolite/pull/251
+- feat(core): integrate OpenH264 encode/decode, camera capture, and ZRTC video pipeline by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/250
+- feat(mcp,core): attach alolite-mcp to GUI CoreEngine or host headless sync loops by @ngxccc in https://github.com/ngxccc/alolite/pull/277
+
+### Bug Fixes
+
+- fix(harness): strip only #[cfg(test)] items in rust-boundaries scanner by @ngxccc in https://github.com/ngxccc/alolite/pull/241
+- fix(store): unify StoreHandle pool, write_lock, and Sync V2 transaction by @ngxccc in https://github.com/ngxccc/alolite/pull/242
+- fix(core): add narrow cursor gate, monotonic poll/thread merges, and EngineLifecycle by @ngxccc in https://github.com/ngxccc/alolite/pull/243
+- fix(notifications): fix Linux notification icon, appname, empty action, and add avatar option by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/245
+- fix(ipc): classify CoreErrorDto codes, fix dead .catch() wrappers, and guard DeepLinkAction contract by @ngxccc in https://github.com/ngxccc/alolite/pull/249
+- fix(ci): deny dead_code and unused rustc lints across workspace by @ngxccc in https://github.com/ngxccc/alolite/pull/298
+- fix(store): assert cache_path exists in thread_cache test on Windows by @ngxccc in https://github.com/ngxccc/alolite/pull/305
+
+### Performance
+
+- Perf(core): spawn blocking thumbnails by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/235
+- perf(core): add Semaphore-bounded media download pipeline with CAS disk cache by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/238
+- perf(ui,core): serve media and stickers via Tauri asset protocol by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/239
+- perf(desktop): add atomic media URL selector, threadsById index, and coarse-selector guardrail by @ngxccc in https://github.com/ngxccc/alolite/pull/265
+- perf(core,store): add FTS5 virtual table with Vietnamese diacritic-folding search by @ngxccc in https://github.com/ngxccc/alolite/pull/264
+- perf(core,store): switch history pagination to cursor-based queries (#204) by @ngxccc in https://github.com/ngxccc/alolite/pull/270
+- perf(store): cache SQLite hot paths, batch upserts, and stream thread cache by @ngxccc in https://github.com/ngxccc/alolite/pull/301
+- perf(ui): optimize mention parsing, thread updates, and modal chunking by @ngxccc in https://github.com/ngxccc/alolite/pull/299
+- perf(net): eliminate O(N^2) merges and hot-path allocations in protocol by @ngxccc in https://github.com/ngxccc/alolite/pull/302
+- perf(core): elide redundant cache writes, thread clones, and media renders by @ngxccc in https://github.com/ngxccc/alolite/pull/303
+
+### Refactors
+
+- refactor(core): use sync Mutex for Session, offload disk I/O, isolate PrivacyPolicy, share links client by @ngxccc in https://github.com/ngxccc/alolite/pull/244
+- refactor(desktop): evict tray/notification state from core and extract ThreadPolicyState by @ngxccc in https://github.com/ngxccc/alolite/pull/248
+- refactor(desktop): enforce acyclic store DAG, extract host-sync, and promote shared domain utils by @ngxccc in https://github.com/ngxccc/alolite/pull/266
+- refactor(desktop): split picker catalog store and modularize sticker picker tabs by @ngxccc in https://github.com/ngxccc/alolite/pull/274
+- refactor(core): split engine call and threads modules into submodules by @ngxccc in https://github.com/ngxccc/alolite/pull/275
+- refactor(core): deepen thread preferences, batched store patches, and sync effects by @ngxccc in https://github.com/ngxccc/alolite/pull/279
+- refactor(store): deepen storage seams, transactions, and private temp files by @ngxccc in https://github.com/ngxccc/alolite/pull/280
+- refactor(mcp): deepen backend, framing, HTTP, and local IPC seams by @ngxccc in https://github.com/ngxccc/alolite/pull/282
+- refactor(net): extract Sans-I/O WsProtocolEngine from protocol/socket by @ngxccc in https://github.com/ngxccc/alolite/pull/281
+- refactor(store): encapsulate conn, batch cache patches, and scope cache lock by @ngxccc in https://github.com/ngxccc/alolite/pull/283
+- refactor(core): unify account teardown, idempotent expiry, and media seams by @ngxccc in https://github.com/ngxccc/alolite/pull/284
+- refactor(ui): deepen desktop runtime, thread projection, and session lifecycle by @ngxccc in https://github.com/ngxccc/alolite/pull/285
+- refactor(ui): unify hidden-chat PIN flow and thread visibility domain by @ngxccc in https://github.com/ngxccc/alolite/pull/286
+- refactor(ui): unify message bubble classification and shared media extraction by @ngxccc in https://github.com/ngxccc/alolite/pull/287
+- refactor(ui): extract sticker and GIF picker catalog projection and feed state machine by @ngxccc in https://github.com/ngxccc/alolite/pull/288
+
+### Maintenance
+
+- ci: optimize Docker image, Rust setup, caching, and job parallelism by @ngxccc in https://github.com/ngxccc/alolite/pull/246
+- chore(benchmarks): add perf harness and v0.5.0 before/after report by @ngxccc in https://github.com/ngxccc/alolite/pull/306
+
+### Documentation
+
+- docs(re-notes): add clean-room ZaloCall architecture, local IPC, and media pipeline spec by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/247
+- docs(adr): document single-owner CoreEngine local IPC and lock/election protocol by @ngxccc in https://github.com/ngxccc/alolite/pull/278
+
+**Full Changelog**: https://github.com/ngxccc/alolite/compare/v0.4.1...v0.5.0
+
 ## 0.4.1 - 2026-12-04
 
 <!-- Release notes generated using configuration in .github/release.yml at 68a9d57d258da8d17e7d42b45f8d1c7c518282f9 -->
