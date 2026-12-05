@@ -421,6 +421,21 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	is_group: boolean,
 	msg: ChatMessage,
 	target: MessageDeleteTarget,
+} } | { type: "CreatePoll"; payload: {
+	request: CreatePollRequest,
+} } | { type: "GetPollDetail"; payload: {
+	poll_id: number,
+} } | { type: "VotePoll"; payload: {
+	poll_id: number,
+	option_ids: number[],
+} } | { type: "AddPollOption"; payload: {
+	poll_id: number,
+	new_options: string[],
+	voted_option_ids?: number[],
+} } | { type: "SharePoll"; payload: {
+	poll_id: number,
+} } | { type: "LockPoll"; payload: {
+	poll_id: number,
 } };
 
 export type CoreErrorCode = "NotLoggedIn" | "CallAlreadyActive" | "InvalidInput" | "NotFound" | "RateLimited" | "Network" | "Protocol" | "Storage" | "Internal";
@@ -651,7 +666,35 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	speaker_level: number,
 	mic_gain_pct: number,
 	speaker_gain_pct: number,
+} } | { type: "PollCreated"; payload: {
+	poll: PollDetail,
+} } | { type: "PollDetailLoaded"; payload: {
+	poll: PollDetail,
+} } | { type: "PollUpdated"; payload: {
+	poll: PollDetail,
+} } | { type: "PollRealtimeUpdated"; payload: {
+	update: PollRealtimeUpdate,
+} } | { type: "PollLocked"; payload: {
+	poll_id: number,
+} } | { type: "PollShared"; payload: {
+	poll_id: number,
+} } | { type: "PollActionFailed"; payload: {
+	action: string,
+	poll_id: number | null,
+	error: string,
 } };
+
+export type CreatePollRequest = {
+	group_id: string,
+	question: string,
+	options: string[],
+	allow_multi_choices?: boolean,
+	allow_add_new_option?: boolean,
+	is_anonymous?: boolean,
+	is_hide_vote_preview?: boolean,
+	expired_time?: number,
+	pin_to_board?: boolean,
+};
 
 export type DeliveryState = "Unknown" | "Pending" | "ServerAccepted" | "Delivered" | "Read" | "Failed" | "DeliveryUnknown";
 
@@ -728,7 +771,7 @@ export type LogEntry = {
 
 export type MessageDeleteTarget = "ForMe" | "GroupAdmin";
 
-export type MessageKind = "text" | "photo" | "video" | "voice" | "sticker" | "file" | "link" | "location" | "contact" | "gif" | "recall" | "system" | "action" | "web_content" | "delete" | "call" | "unknown";
+export type MessageKind = "text" | "photo" | "video" | "voice" | "sticker" | "file" | "link" | "location" | "contact" | "gif" | "recall" | "system" | "action" | "web_content" | "delete" | "call" | "poll" | "unknown";
 
 export type MuteControlEvent = {
 	thread_id: string,
@@ -762,6 +805,41 @@ export type PinnedPackMeta = {
 	name: string,
 	items: StickerItem[],
 };
+
+export type PollDetail = {
+	poll_id: number,
+	group_id: string,
+	creator: string,
+	question: string,
+	options: PollOption[],
+	allow_multi_choices: boolean,
+	allow_add_new_option: boolean,
+	is_anonymous: boolean,
+	is_hide_vote_preview: boolean,
+	is_closed: boolean,
+	poll_type: number,
+	created_time: number,
+	expired_time: number,
+	total_votes: number,
+};
+
+export type PollOption = {
+	option_id: number,
+	content: string,
+	votes: number,
+	voted: boolean,
+	voters: string[],
+};
+
+export type PollRealtimeUpdate = {
+	poll_id: number,
+	group_id: string,
+	question: string | null,
+	action: PollUpdateAction,
+	detail: PollDetail | null,
+};
+
+export type PollUpdateAction = "created" | "voted" | "option_added" | "ended" | "updated";
 
 export type ReactionEvent = {
 	message_id?: string,

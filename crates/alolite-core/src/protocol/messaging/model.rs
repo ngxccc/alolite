@@ -21,6 +21,7 @@ pub enum MessageKind {
     WebContent,
     Delete,
     Call,
+    Poll,
     #[default]
     Unknown,
 }
@@ -138,6 +139,7 @@ impl MessageKind {
             "chat.webcontent" | "chat.webcontent.v2" => Self::WebContent,
             "chat.delete" => Self::Delete,
             "chat.call" | "call" => Self::Call,
+            "group.poll" | "chat.poll" | "poll" => Self::Poll,
             _ => Self::Unknown,
         }
     }

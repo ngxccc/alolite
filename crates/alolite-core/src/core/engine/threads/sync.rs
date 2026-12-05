@@ -281,6 +281,7 @@ impl CoreEngine {
                             mute_events,
                             hidden_chat_events,
                             pinned_events,
+                            poll_updates,
                             sync_controls,
                             has_reset,
                             has_alias_sync,
@@ -327,6 +328,11 @@ impl CoreEngine {
                                         _ = engine.refresh_threads(true) => {}
                                     }
                                 });
+                            }
+                            if !poll_updates.is_empty()
+                                && self.store.matches_account_epoch(&uin, start_epoch)
+                            {
+                                self.emit_poll_realtime_updates(poll_updates);
                             }
                             if !threads.is_empty() {
                                 let send2me_id = s

@@ -33,6 +33,7 @@ mod lifecycle;
 mod maintenance;
 mod media;
 mod messaging;
+mod polls;
 mod social;
 mod store_handle;
 mod sync_pipeline;

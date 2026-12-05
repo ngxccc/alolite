@@ -7,7 +7,8 @@ use crate::protocol::auth::login::CaptchaChallenge;
 use crate::protocol::auth::QrLogin;
 use crate::protocol::messaging::unread::MuteControlEvent;
 use crate::protocol::messaging::{
-    ChatMessage, ConversationLabelsSnapshot, GifCategory, GifItem, LinkMetadata, StickerItem,
+    ChatMessage, ConversationLabelsSnapshot, GifCategory, GifItem, LinkMetadata, PollDetail,
+    PollRealtimeUpdate, StickerItem,
     StickerPackInfo, Thread,
 };
 use crate::protocol::social::{FriendshipStatus, IncomingFriendRequest, PhoneLookupResult};
@@ -349,6 +350,29 @@ pub enum CoreEvent {
         speaker_level: u8,
         mic_gain_pct: u8,
         speaker_gain_pct: u8,
+    },
+    PollCreated {
+        poll: PollDetail,
+    },
+    PollDetailLoaded {
+        poll: PollDetail,
+    },
+    PollUpdated {
+        poll: PollDetail,
+    },
+    PollRealtimeUpdated {
+        update: PollRealtimeUpdate,
+    },
+    PollLocked {
+        poll_id: i64,
+    },
+    PollShared {
+        poll_id: i64,
+    },
+    PollActionFailed {
+        action: String,
+        poll_id: Option<i64>,
+        error: String,
     },
 }
 

@@ -19,7 +19,7 @@ use crate::protocol::messaging::threads::{
 use crate::protocol::messaging::unread::{
     get_mute_snapshot, MuteControlEvent, MuteSnapshot, UnreadState,
 };
-use crate::protocol::messaging::Thread;
+use crate::protocol::messaging::{PollRealtimeUpdate, Thread};
 use crate::protocol::session::{Session, SessionStatus};
 use crate::protocol::social::friends::get_friends;
 use crate::protocol::social::groups::{get_groups, resolve_thread_names};
@@ -134,6 +134,7 @@ pub(super) enum PollTickOutcome {
         mute_events: Vec<MuteControlEvent>,
         hidden_chat_events: Vec<HiddenChatControlEvent>,
         pinned_events: Vec<PinnedControlEvent>,
+        poll_updates: Vec<PollRealtimeUpdate>,
         sync_controls: Vec<MobileSyncControlEvent>,
         has_reset: bool,
         has_alias_sync: bool,
@@ -147,6 +148,7 @@ pub(super) struct WsIngestOutcome {
     pub(super) mute_control_timestamps_ms: HashMap<String, i64>,
     pub(super) hidden_chat_events: Vec<HiddenChatControlEvent>,
     pub(super) pinned_events: Vec<PinnedControlEvent>,
+    pub(super) poll_updates: Vec<PollRealtimeUpdate>,
     pub(super) sync_controls: Vec<MobileSyncControlEvent>,
     pub(super) has_alias_sync: bool,
     pub(super) has_label_sync: bool,
@@ -331,6 +333,7 @@ impl MessageSyncPipeline {
         let mut mute_events = Vec::new();
         let mut hidden_chat_events = Vec::new();
         let mut pinned_events = Vec::new();
+        let mut poll_updates = Vec::new();
 
         // Narrow cursor gate: serialize only `get_chat_from_polling` + monotonic `PollState` commit
         // so slow preview/name-resolution catch-up never starves concurrent polls (INV-6).
@@ -363,6 +366,7 @@ impl MessageSyncPipeline {
                         mute_events.extend(batch.mute_events);
                         hidden_chat_events.extend(batch.hidden_chat_events);
                         pinned_events.extend(batch.pinned_events);
+                        poll_updates.extend(batch.poll_updates);
                         if !batch.more && !batch.has_reset {
                             break;
                         }
@@ -425,6 +429,7 @@ impl MessageSyncPipeline {
                     mute_events,
                     hidden_chat_events,
                     pinned_events,
+                    poll_updates,
                     sync_controls,
                     has_reset: saw_reset,
                     has_alias_sync,
@@ -455,6 +460,7 @@ impl MessageSyncPipeline {
                 mute_control_timestamps_ms: HashMap::new(),
                 hidden_chat_events: Vec::new(),
                 pinned_events: Vec::new(),
+                poll_updates: Vec::new(),
                 sync_controls: Vec::new(),
                 has_alias_sync: false,
                 has_label_sync: false,
@@ -492,6 +498,7 @@ impl MessageSyncPipeline {
                             mute_control_timestamps_ms: HashMap::new(),
                             hidden_chat_events: Vec::new(),
                             pinned_events: Vec::new(),
+                            poll_updates: Vec::new(),
                             sync_controls: Vec::new(),
                             has_alias_sync: false,
                             has_label_sync: false,
@@ -521,6 +528,7 @@ impl MessageSyncPipeline {
                     mute_control_timestamps_ms: HashMap::new(),
                     hidden_chat_events: Vec::new(),
                     pinned_events: Vec::new(),
+                    poll_updates: Vec::new(),
                     sync_controls: Vec::new(),
                     has_alias_sync: false,
                     has_label_sync: false,
@@ -542,6 +550,7 @@ impl MessageSyncPipeline {
                 mute_control_timestamps_ms: HashMap::new(),
                 hidden_chat_events: Vec::new(),
                 pinned_events: Vec::new(),
+                poll_updates: Vec::new(),
                 sync_controls: Vec::new(),
                 has_alias_sync: false,
                 has_label_sync: false,
@@ -557,6 +566,7 @@ impl MessageSyncPipeline {
             mute_control_timestamps_ms,
             hidden_chat_events: batch.hidden_chat_events,
             pinned_events: batch.pinned_events,
+            poll_updates: batch.poll_updates,
             sync_controls: batch.sync_controls,
             has_alias_sync: batch.has_alias_sync,
             has_label_sync: batch.has_label_sync,

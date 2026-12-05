@@ -14,7 +14,8 @@ pub mod wire;
 pub use auth::{QrConfirmResult, QrLogin, QrScannedProfile};
 pub use messaging::{
     CallOutcome, ChatMessage, CloudMessagesPage, ConversationLabel, ConversationLabelsSnapshot,
-    DeliveryState, LastMsgsBatch, LinkMetadata, MessageKind, MuteSnapshot, PollBatch, PollState,
+    CreatePollRequest, DeliveryState, LastMsgsBatch, LinkMetadata, MessageKind, MuteSnapshot,
+    PollBatch, PollDetail, PollOption, PollRealtimeUpdate, PollState, PollUpdateAction,
     StickerItem, StickerPackInfo, Thread, UnreadPolicy, WireMessageRef,
 };
 pub use registry::{ApiDomain, CommandSpec};

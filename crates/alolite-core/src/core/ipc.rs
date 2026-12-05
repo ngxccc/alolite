@@ -9,8 +9,8 @@ use crate::common::logger::{LogEntry, ScanFinding};
 use crate::protocol::auth::login::CaptchaChallenge;
 use crate::protocol::messaging::unread::MuteControlEvent;
 use crate::protocol::messaging::{
-    ChatMessage, ConversationLabelsSnapshot, GifCategory, GifItem, LinkMetadata, OutgoingMention,
-    StickerItem, StickerPackInfo, Thread,
+    ChatMessage, ConversationLabelsSnapshot, CreatePollRequest, GifCategory, GifItem, LinkMetadata,
+    OutgoingMention, PollDetail, PollRealtimeUpdate, StickerItem, StickerPackInfo, Thread,
 };
 use crate::protocol::social::{FriendshipStatus, IncomingFriendRequest, PhoneLookupResult};
 use crate::services::account_manager::AccountProfile;
@@ -403,6 +403,29 @@ pub enum CoreEventDto {
         speaker_level: u8,
         mic_gain_pct: u8,
         speaker_gain_pct: u8,
+    },
+    PollCreated {
+        poll: PollDetail,
+    },
+    PollDetailLoaded {
+        poll: PollDetail,
+    },
+    PollUpdated {
+        poll: PollDetail,
+    },
+    PollRealtimeUpdated {
+        update: PollRealtimeUpdate,
+    },
+    PollLocked {
+        poll_id: i64,
+    },
+    PollShared {
+        poll_id: i64,
+    },
+    PollActionFailed {
+        action: String,
+        poll_id: Option<i64>,
+        error: String,
     },
 }
 
@@ -812,6 +835,21 @@ impl From<CoreEvent> for CoreEventDto {
                 speaker_level,
                 mic_gain_pct,
                 speaker_gain_pct,
+            },
+            CoreEvent::PollCreated { poll } => Self::PollCreated { poll },
+            CoreEvent::PollDetailLoaded { poll } => Self::PollDetailLoaded { poll },
+            CoreEvent::PollUpdated { poll } => Self::PollUpdated { poll },
+            CoreEvent::PollRealtimeUpdated { update } => Self::PollRealtimeUpdated { update },
+            CoreEvent::PollLocked { poll_id } => Self::PollLocked { poll_id },
+            CoreEvent::PollShared { poll_id } => Self::PollShared { poll_id },
+            CoreEvent::PollActionFailed {
+                action,
+                poll_id,
+                error,
+            } => Self::PollActionFailed {
+                action,
+                poll_id,
+                error,
             },
         }
     }
@@ -1371,5 +1409,27 @@ pub enum CoreCommand {
         is_group: bool,
         msg: ChatMessage,
         target: crate::protocol::messaging::MessageDeleteTarget,
+    },
+    CreatePoll {
+        request: CreatePollRequest,
+    },
+    GetPollDetail {
+        poll_id: i64,
+    },
+    VotePoll {
+        poll_id: i64,
+        option_ids: Vec<i64>,
+    },
+    AddPollOption {
+        poll_id: i64,
+        new_options: Vec<String>,
+        #[serde(default)]
+        voted_option_ids: Vec<i64>,
+    },
+    SharePoll {
+        poll_id: i64,
+    },
+    LockPoll {
+        poll_id: i64,
     },
 }

@@ -611,6 +611,20 @@ pub mod sticker {
     );
 }
 
+pub mod group_poll {
+    use super::{ApiDomain, CommandSpec};
+
+    pub const CREATE: CommandSpec =
+        CommandSpec::new(12080, ApiDomain::GroupPoll, "/api/poll/create");
+    pub const DETAIL: CommandSpec =
+        CommandSpec::new(12081, ApiDomain::GroupPoll, "/api/poll/detail");
+    pub const OPTION_ADD: CommandSpec =
+        CommandSpec::new(12083, ApiDomain::GroupPoll, "/api/poll/option/add");
+    pub const VOTE: CommandSpec = CommandSpec::new(12084, ApiDomain::GroupPoll, "/api/poll/vote");
+    pub const SHARE: CommandSpec = CommandSpec::new(12085, ApiDomain::GroupPoll, "/api/poll/share");
+    pub const END: CommandSpec = CommandSpec::new(12089, ApiDomain::GroupPoll, "/api/poll/end");
+}
+
 pub mod voice_call {
     use super::{ApiDomain, CommandSpec};
 
@@ -703,6 +717,12 @@ mod tests {
             sticker::SUGGEST_STICKERS,
             sticker::SEARCH,
             sticker::CATEGORY_LIST_V2,
+            group_poll::CREATE,
+            group_poll::DETAIL,
+            group_poll::OPTION_ADD,
+            group_poll::VOTE,
+            group_poll::SHARE,
+            group_poll::END,
         ] {
             assert_eq!(lookup_command(spec.id), Some(spec));
         }

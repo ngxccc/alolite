@@ -635,6 +635,7 @@ pub(super) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
             "chat.contact" | "contact" => "[Danh thiếp]".to_string(),
             "chat.undo" | "undo" | "31" => "[Tin nhắn đã thu hồi]".to_string(),
             "chat.recommended" | "share.file" => "[Chia sẻ]".to_string(),
+            "group.poll" | "chat.poll" | "poll" => "[Bình chọn]".to_string(),
             _ => match it.get("content").or_else(|| it.get("message")) {
                 Some(o) => {
                     let sticker = StickerContentWireData::from_value(o);

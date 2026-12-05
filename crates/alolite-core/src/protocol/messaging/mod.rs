@@ -3,6 +3,7 @@ pub mod gifs;
 pub mod links;
 pub mod model;
 pub mod polling;
+pub mod polls;
 pub mod reactions;
 pub mod send;
 pub mod stickers;
@@ -15,6 +16,7 @@ pub use model::{
     CallOutcome, DeliveryState, MessageKind, OutgoingMention, UnreadPolicy, WireMessageRef,
 };
 pub use polling::{CloudMessagesPage, LastMsgsBatch, PollBatch, PollState};
+pub use polls::{CreatePollRequest, PollDetail, PollOption, PollRealtimeUpdate, PollUpdateAction};
 pub use send::MessageDeleteTarget;
 pub use stickers::{StickerItem, StickerPackInfo};
 pub use threads::{ChatMessage, ConversationLabel, ConversationLabelsSnapshot, Thread};

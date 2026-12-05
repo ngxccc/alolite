@@ -505,6 +505,10 @@ impl CoreEngine {
         {
             return;
         }
+        if !outcome.poll_updates.is_empty() && self.store.matches_account_epoch(uin, expected_epoch)
+        {
+            self.emit_poll_realtime_updates(outcome.poll_updates);
+        }
         if !outcome.threads.is_empty() && self.store.matches_account_epoch(uin, expected_epoch) {
             self.apply_cached_aliases_to_threads(&mut outcome.threads, send2me_id);
             self.dispatch_autoreplies(s_snap, &outcome.threads).await;

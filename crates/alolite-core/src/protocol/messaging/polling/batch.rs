@@ -12,6 +12,7 @@ pub struct PollBatch {
     pub mute_events: Vec<crate::protocol::messaging::unread::MuteControlEvent>,
     pub hidden_chat_events: Vec<crate::protocol::messaging::threads::HiddenChatControlEvent>,
     pub pinned_events: Vec<crate::protocol::messaging::threads::PinnedControlEvent>,
+    pub poll_updates: Vec<crate::protocol::messaging::PollRealtimeUpdate>,
     pub has_alias_sync: bool,
     pub has_label_sync: bool,
     raw: Value,
@@ -29,6 +30,8 @@ impl PollBatch {
         let hidden_chat_events =
             crate::protocol::messaging::threads::extract_hidden_chat_controls(data_node);
         let pinned_events = crate::protocol::messaging::threads::extract_pinned_controls(data_node);
+        let poll_updates =
+            crate::protocol::messaging::polls::extract_poll_realtime_updates(data_node);
         let has_alias_sync = crate::protocol::social::aliases::extract_alias_sync_signal(data_node);
         let has_label_sync =
             crate::protocol::messaging::threads::labels::extract_label_sync_signal(data_node);
@@ -39,6 +42,7 @@ impl PollBatch {
             mute_events,
             hidden_chat_events,
             pinned_events,
+            poll_updates,
             has_alias_sync,
             has_label_sync,
             raw,
