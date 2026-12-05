@@ -1251,3 +1251,257 @@ async fn auth_post_rpc_guards_reject_stale_apply_after_logout_or_switch_account(
     assert_eq!(login_b.display_name, "Account B Updated");
     assert_eq!(login_b.avatar, "https://cdn.example/b.jpg");
 }
+
+struct TestEventSink(Arc<std::sync::Mutex<Vec<CoreEvent>>>);
+
+impl CoreEventSink for TestEventSink {
+    fn emit(&self, event: CoreEvent) {
+        self.0.lock().unwrap().push(event);
+    }
+}
+
+#[tokio::test]
+async fn handle_expired_session_for_epoch_deduplicates_concurrent_600_at_same_epoch() {
+    use crate::common::data_dir::AppPaths;
+    use crate::protocol::session::LoginInfo;
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(dir.path());
+    let mut session = Session::new(paths.clone(), false, false).unwrap();
+    session.zpw_sek = Some("sek_a".into());
+    session.secret_key = Some(vec![1u8; 32]);
+    session.login = Some(LoginInfo {
+        uin: "1001".into(),
+        display_name: "Account A".into(),
+        avatar: String::new(),
+        zpw_enk: "enk_a".into(),
+        zpw_sek: "sek_a".into(),
+        send2me_id: String::new(),
+    });
+
+    let events = Arc::new(std::sync::Mutex::new(Vec::<CoreEvent>::new()));
+    let sink: Arc<dyn CoreEventSink> = Arc::new(TestEventSink(Arc::clone(&events)));
+    let engine = CoreEngine::builder(session)
+        .sink(sink)
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
+    engine.store.switch_account("1001");
+    engine.set_session_verified(true);
+    {
+        let mut ps = engine.poll_state.lock().await;
+        ps.last_action_id = "9999".into();
+    }
+
+    let (_, uin, epoch) = engine.session_rpc_context();
+    assert_eq!(uin, "1001");
+
+    let (r1, r2) = tokio::join!(
+        engine.handle_expired_session_for_epoch(&uin, epoch, "expired-1"),
+        engine.handle_expired_session_for_epoch(&uin, epoch, "expired-2"),
+    );
+    assert_ne!(r1, r2, "exactly one concurrent expiry must win the CAS");
+
+    assert!(
+        !engine
+            .handle_expired_session_for_epoch(&uin, epoch, "expired-3")
+            .await
+    );
+    assert_eq!(engine.store.active_uin(), "");
+    assert!(!engine.is_session_verified());
+    assert_eq!(engine.poll_state.lock().await.last_action_id, "1");
+    assert!(!engine.lock_session().has_live_credentials());
+
+    let expired_events = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| matches!(e, CoreEvent::SessionExpired(_)))
+        .count();
+    assert_eq!(expired_events, 1);
+}
+
+#[tokio::test]
+async fn handle_rpc_expiry_if_needed_ignores_stale_epoch_and_non_expired_errors() {
+    use crate::common::data_dir::AppPaths;
+    use crate::protocol::session::{LoginInfo, SessionError};
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(dir.path());
+    let mut session = Session::new(paths, false, false).unwrap();
+    session.zpw_sek = Some("sek_a".into());
+    session.secret_key = Some(vec![1u8; 32]);
+    session.login = Some(LoginInfo {
+        uin: "1001".into(),
+        display_name: "Account A".into(),
+        avatar: String::new(),
+        zpw_enk: "enk_a".into(),
+        zpw_sek: "sek_a".into(),
+        send2me_id: String::new(),
+    });
+
+    let events = Arc::new(std::sync::Mutex::new(Vec::<CoreEvent>::new()));
+    let sink: Arc<dyn CoreEventSink> = Arc::new(TestEventSink(Arc::clone(&events)));
+    let engine = CoreEngine::builder(session)
+        .sink(sink)
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
+    let epoch_a = engine.store.switch_account("1001");
+
+    let net_err = anyhow::anyhow!("transient network timeout");
+    assert!(
+        !engine
+            .handle_rpc_expiry_if_needed("1001", epoch_a, &net_err, "should-not-fire")
+            .await
+    );
+    assert_eq!(engine.store.active_uin(), "1001");
+    assert_eq!(engine.store.current_epoch(), epoch_a);
+
+    let _epoch_b = engine.store.switch_account("2002");
+    let expired_err: anyhow::Error = SessionError {
+        code: 600,
+        message: "session expired".into(),
+        url: String::new(),
+    }
+    .into();
+    assert!(
+        !engine
+            .handle_rpc_expiry_if_needed("1001", epoch_a, &expired_err, "stale-a")
+            .await
+    );
+    assert_eq!(engine.store.active_uin(), "2002");
+    assert!(events
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|e| !matches!(e, CoreEvent::SessionExpired(_))));
+}
+
+#[tokio::test]
+async fn logout_is_idempotent_and_preserves_saved_account_snapshot() {
+    use crate::common::data_dir::AppPaths;
+    use crate::protocol::session::LoginInfo;
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(dir.path());
+    let mut session = Session::new(paths.clone(), false, false).unwrap();
+    session.zpw_sek = Some("sek_a".into());
+    session.secret_key = Some(vec![1u8; 32]);
+    session.login = Some(LoginInfo {
+        uin: "1001".into(),
+        display_name: "Account A".into(),
+        avatar: String::new(),
+        zpw_enk: "enk_a".into(),
+        zpw_sek: "sek_a".into(),
+        send2me_id: String::new(),
+    });
+    std::fs::write(
+        paths.session_file(),
+        r#"{"login":{"uin":"1001","display_name":"Account A"}}"#,
+    )
+    .unwrap();
+    let legacy_db = paths.legacy_history_db();
+    let mut legacy_wal = legacy_db.as_os_str().to_os_string();
+    legacy_wal.push("-wal");
+    std::fs::write(&legacy_db, b"legacy").unwrap();
+    std::fs::write(&legacy_wal, b"wal").unwrap();
+
+    let engine = CoreEngine::builder(session)
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
+    engine.store.switch_account("1001");
+
+    let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cancelled_bg = Arc::clone(&cancelled);
+    let mut account_rx = engine.lifecycle.account_rx();
+    engine.lifecycle.spawn_account(async move {
+        super::lifecycle::wait_cancelled(&mut account_rx).await;
+        cancelled_bg.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+
+    engine.logout().await;
+    assert!(cancelled.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(paths.account_session_file("1001").exists());
+    assert!(!paths.session_file().exists());
+    assert!(!legacy_db.exists());
+    assert!(!std::path::Path::new(&legacy_wal).exists());
+
+    engine.logout().await;
+    assert!(paths.account_session_file("1001").exists());
+    assert_eq!(engine.store.active_uin(), "");
+    assert_eq!(engine.poll_state.lock().await.last_action_id, "1");
+}
+
+#[tokio::test]
+async fn wipe_local_data_preserves_login_while_draining_tasks_and_resetting_poll_state_inv6() {
+    use crate::common::data_dir::AppPaths;
+    use crate::protocol::session::LoginInfo;
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(dir.path());
+    let mut session = Session::new(paths.clone(), false, false).unwrap();
+    session.zpw_sek = Some("sek_a".into());
+    session.secret_key = Some(vec![1u8; 32]);
+    session.login = Some(LoginInfo {
+        uin: "1001".into(),
+        display_name: "Account A".into(),
+        avatar: String::new(),
+        zpw_enk: "enk_a".into(),
+        zpw_sek: "sek_a".into(),
+        send2me_id: String::new(),
+    });
+    std::fs::write(paths.session_file(), b"keep-session").unwrap();
+    let legacy_db = paths.legacy_history_db();
+    std::fs::write(&legacy_db, b"legacy").unwrap();
+
+    let events = Arc::new(std::sync::Mutex::new(Vec::<CoreEvent>::new()));
+    let sink: Arc<dyn CoreEventSink> = Arc::new(TestEventSink(Arc::clone(&events)));
+    let engine = CoreEngine::builder(session)
+        .sink(sink)
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
+    let before_epoch = engine.store.switch_account("1001");
+    engine.set_session_verified(true);
+    engine.set_known_threads(vec![("t1".into(), "Alice".into(), false)]);
+    engine
+        .poll_failures
+        .store(3, std::sync::atomic::Ordering::Relaxed);
+    {
+        let mut ps = engine.poll_state.lock().await;
+        ps.last_action_id = "8888".into();
+    }
+
+    let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cancelled_bg = Arc::clone(&cancelled);
+    let mut account_rx = engine.lifecycle.account_rx();
+    engine.lifecycle.spawn_account(async move {
+        super::lifecycle::wait_cancelled(&mut account_rx).await;
+        cancelled_bg.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+
+    engine.wipe_local_data().await;
+
+    assert!(cancelled.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(engine.store.current_epoch() > before_epoch);
+    assert_eq!(engine.store.active_uin(), "1001");
+    assert!(engine.is_session_verified());
+    assert!(engine.lock_session().has_live_credentials());
+    assert!(paths.session_file().exists());
+    assert!(!legacy_db.exists());
+    assert!(engine.known_threads_snapshot().is_empty());
+    assert_eq!(
+        engine
+            .poll_failures
+            .load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
+    assert_eq!(engine.poll_state.lock().await.last_action_id, "1"); // (INV-6)
+    assert!(events
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|e| matches!(e, CoreEvent::LocalDataWiped)));
+}

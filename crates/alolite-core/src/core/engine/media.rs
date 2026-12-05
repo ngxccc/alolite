@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use super::CoreEngine;
 use crate::core::events::CoreEvent;
+use crate::protocol::messaging::attachments::jxl_to_jpg_url;
 use crate::protocol::messaging::gifs::{
     fetch_gif_categories, fetch_gifs_by_category, fetch_trending_gifs, search_gifs,
     DEFAULT_GIF_LIMIT,
@@ -10,10 +11,9 @@ use crate::protocol::messaging::gifs::{
 use crate::protocol::messaging::links::parse_link_metadata;
 use crate::protocol::messaging::stickers::{
     fetch_owned_sticker_packs, fetch_sticker_pack_items, fetch_sticker_store_packs,
-    search_stickers_by_keyword,
+    fetch_sticker_suggest_keyword_set, search_stickers_by_keyword,
 };
-use crate::protocol::session::{SessionError, SessionStatus};
-use crate::storage::jxl_to_jpg_url;
+use crate::protocol::session::{Session, SessionError, SessionStatus};
 
 const RENDERED_MEDIA_MAX_BYTES: u64 = 128 * 1024 * 1024;
 const RENDERED_MEDIA_MAX_FILES: usize = 2_000;
@@ -384,6 +384,44 @@ impl CoreEngine {
         self.emit(CoreEvent::ComposerStickerSuggestions { keyword, items });
     }
 
+    pub(super) async fn prefetch_stickers_for_session(
+        &self,
+        s: &Session,
+        expected_uin: &str,
+        expected_epoch: u64,
+    ) {
+        if self.sink.is_headless()
+            || !self
+                .store
+                .matches_account_epoch(expected_uin, expected_epoch)
+        {
+            return;
+        }
+        let (kw_res, owned_res) = tokio::join!(
+            fetch_sticker_suggest_keyword_set(s),
+            fetch_owned_sticker_packs(s),
+        );
+        if !self
+            .store
+            .matches_account_epoch(expected_uin, expected_epoch)
+        {
+            return;
+        }
+        if let Ok(kw_set) = kw_res {
+            if !kw_set.keywords.is_empty() {
+                self.emit(CoreEvent::StickerSuggestKeywordsLoaded {
+                    keywords: kw_set.keywords,
+                    max_words: kw_set.max_words,
+                });
+            }
+        }
+        if let Ok(packs) = owned_res {
+            if !packs.is_empty() {
+                self.emit(CoreEvent::OwnedStickerPacksLoaded(packs));
+            }
+        }
+    }
+
     pub async fn fetch_trending_gifs(self: &Arc<Self>, offset: u32, limit: u32) {
         let settings = self.settings();
         if !settings.enable_gif_search {
@@ -396,10 +434,9 @@ impl CoreEngine {
             return;
         }
         let effective_limit = if limit == 0 { DEFAULT_GIF_LIMIT } else { limit };
-        let s = self.session_snapshot();
-        let start_epoch = self.store.current_epoch();
+        let (s, start_uin, start_epoch) = self.session_rpc_context();
         let res = fetch_trending_gifs(&s, offset, effective_limit).await;
-        if self.store.current_epoch() != start_epoch {
+        if !self.store.matches_account_epoch(&start_uin, start_epoch) {
             return;
         }
         match res {
@@ -425,10 +462,14 @@ impl CoreEngine {
                         "Không thể tải danh sách GIF thịnh hành. Vui lòng thử lại.".into()
                     }),
                 });
-                if expired {
-                    self.handle_expired_session("Không thể tải GIF vì phiên zpw_sek đã hết hạn")
-                        .await;
-                }
+                let _ = self
+                    .handle_rpc_expiry_if_needed(
+                        &start_uin,
+                        start_epoch,
+                        &e,
+                        "Không thể tải GIF vì phiên zpw_sek đã hết hạn",
+                    )
+                    .await;
             }
         }
     }
@@ -446,10 +487,9 @@ impl CoreEngine {
             return;
         }
         let effective_limit = if limit == 0 { DEFAULT_GIF_LIMIT } else { limit };
-        let s = self.session_snapshot();
-        let start_epoch = self.store.current_epoch();
+        let (s, start_uin, start_epoch) = self.session_rpc_context();
         let res = search_gifs(&s, &keyword, offset, effective_limit).await;
-        if self.store.current_epoch() != start_epoch {
+        if !self.store.matches_account_epoch(&start_uin, start_epoch) {
             return;
         }
         match res {
@@ -477,10 +517,14 @@ impl CoreEngine {
                         "Không thể tìm kiếm GIF lúc này. Vui lòng thử lại.".into()
                     }),
                 });
-                if expired {
-                    self.handle_expired_session("Không thể tìm GIF vì phiên zpw_sek đã hết hạn")
-                        .await;
-                }
+                let _ = self
+                    .handle_rpc_expiry_if_needed(
+                        &start_uin,
+                        start_epoch,
+                        &e,
+                        "Không thể tìm GIF vì phiên zpw_sek đã hết hạn",
+                    )
+                    .await;
             }
         }
     }
@@ -493,10 +537,9 @@ impl CoreEngine {
             });
             return;
         }
-        let s = self.session_snapshot();
-        let start_epoch = self.store.current_epoch();
+        let (s, start_uin, start_epoch) = self.session_rpc_context();
         let res = fetch_gif_categories(&s, 0, 30).await;
-        if self.store.current_epoch() != start_epoch {
+        if !self.store.matches_account_epoch(&start_uin, start_epoch) {
             return;
         }
         match res {
@@ -514,15 +557,18 @@ impl CoreEngine {
             }
             Err(e) => {
                 crate::logger::log_error("core::fetch_gif_categories", &e.to_string());
-                let expired = SessionStatus::from_error(&e) == SessionStatus::Expired;
                 self.emit(CoreEvent::GifCategoriesLoaded {
                     categories: Vec::new(),
                     error: Some("Không thể tải danh mục GIF.".into()),
                 });
-                if expired {
-                    self.handle_expired_session("Không thể tải danh mục GIF vì phiên đã hết hạn")
-                        .await;
-                }
+                let _ = self
+                    .handle_rpc_expiry_if_needed(
+                        &start_uin,
+                        start_epoch,
+                        &e,
+                        "Không thể tải danh mục GIF vì phiên đã hết hạn",
+                    )
+                    .await;
             }
         }
     }
@@ -539,10 +585,9 @@ impl CoreEngine {
             return;
         }
         let effective_limit = if limit == 0 { DEFAULT_GIF_LIMIT } else { limit };
-        let s = self.session_snapshot();
-        let start_epoch = self.store.current_epoch();
+        let (s, start_uin, start_epoch) = self.session_rpc_context();
         let res = fetch_gifs_by_category(&s, cate_id, offset, effective_limit).await;
-        if self.store.current_epoch() != start_epoch {
+        if !self.store.matches_account_epoch(&start_uin, start_epoch) {
             return;
         }
         let res = match res {
@@ -559,7 +604,7 @@ impl CoreEngine {
                     .and_then(|map| map.get(&cate_id).cloned());
                 if let Some(name) = cate_name.filter(|n| !n.trim().is_empty()) {
                     let fallback = search_gifs(&s, &name, offset, effective_limit).await;
-                    if self.store.current_epoch() != start_epoch {
+                    if !self.store.matches_account_epoch(&start_uin, start_epoch) {
                         return;
                     }
                     fallback
@@ -594,10 +639,14 @@ impl CoreEngine {
                         "Không thể tải GIF theo danh mục. Vui lòng thử lại.".into()
                     }),
                 });
-                if expired {
-                    self.handle_expired_session("Không thể tải GIF vì phiên zpw_sek đã hết hạn")
-                        .await;
-                }
+                let _ = self
+                    .handle_rpc_expiry_if_needed(
+                        &start_uin,
+                        start_epoch,
+                        &e,
+                        "Không thể tải GIF vì phiên zpw_sek đã hết hạn",
+                    )
+                    .await;
             }
         }
     }

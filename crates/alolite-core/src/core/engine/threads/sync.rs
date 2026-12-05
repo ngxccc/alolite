@@ -83,12 +83,13 @@ impl CoreEngine {
                 self.set_session_verified(true);
             }
             SessionStatus::Expired => {
-                if self.store.matches_account_epoch(&start_uin, start_epoch) {
-                    self.handle_expired_session(
+                let _ = self
+                    .handle_expired_session_for_epoch(
+                        &start_uin,
+                        start_epoch,
                         "Phiên đăng nhập (zpw_sek) đã hết hạn trên máy chủ Zalo",
                     )
                     .await;
-                }
                 return;
             }
             SessionStatus::Unreachable => {
@@ -231,7 +232,12 @@ impl CoreEngine {
                     match outcome {
                         PollTickOutcome::Paused | PollTickOutcome::StaleEpoch => {}
                         PollTickOutcome::SessionExpired => {
-                            self.handle_expired_session("Phiên đăng nhập (zpw_sek) đã hết hạn")
+                            let _ = self
+                                .handle_expired_session_for_epoch(
+                                    &uin,
+                                    start_epoch,
+                                    "Phiên đăng nhập (zpw_sek) đã hết hạn",
+                                )
                                 .await;
                         }
                         PollTickOutcome::TransientError {

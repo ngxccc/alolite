@@ -70,8 +70,7 @@ impl CoreEngine {
         is_group: bool,
         mentions: Vec<OutgoingMention>,
     ) {
-        let s = self.session_snapshot();
-        let start_epoch = self.store.current_epoch();
+        let (s, start_uin, start_epoch) = self.session_rpc_context();
         let client_id = next_client_message_id();
         if let Some(found_url) = extract_first_url(&text) {
             let meta = parse_link_metadata(&s, &found_url)
@@ -83,7 +82,7 @@ impl CoreEngine {
                     thumb: String::new(),
                     src: "Liên kết".into(),
                 });
-            if self.store.current_epoch() != start_epoch {
+            if !self.store.matches_account_epoch(&start_uin, start_epoch) {
                 return;
             }
             self.emit(CoreEvent::LinkPreviewReady(meta.clone()));
@@ -91,7 +90,7 @@ impl CoreEngine {
                 &s, &to_id, &text, &meta, is_group, &mentions, client_id,
             )
             .await;
-            if self.store.current_epoch() != start_epoch {
+            if !self.store.matches_account_epoch(&start_uin, start_epoch) {
                 return;
             }
             match res {
@@ -137,6 +136,14 @@ impl CoreEngine {
                         text,
                         error: err_s,
                     });
+                    let _ = self
+                        .handle_rpc_expiry_if_needed(
+                            &start_uin,
+                            start_epoch,
+                            &e,
+                            "Không thể gửi vì phiên zpw_sek đã hết hạn",
+                        )
+                        .await;
                     return;
                 }
             }
@@ -147,7 +154,7 @@ impl CoreEngine {
         } else {
             send_message_with_client_id(&s, &to_id, &text, client_id).await
         };
-        if self.store.current_epoch() != start_epoch {
+        if !self.store.matches_account_epoch(&start_uin, start_epoch) {
             return;
         }
         match res {
@@ -167,10 +174,14 @@ impl CoreEngine {
                     text,
                     error: err_s,
                 });
-                if SessionStatus::from_error(&e) == SessionStatus::Expired {
-                    self.handle_expired_session("Không thể gửi vì phiên zpw_sek đã hết hạn")
-                        .await;
-                }
+                let _ = self
+                    .handle_rpc_expiry_if_needed(
+                        &start_uin,
+                        start_epoch,
+                        &e,
+                        "Không thể gửi vì phiên zpw_sek đã hết hạn",
+                    )
+                    .await;
             }
         }
     }
@@ -420,8 +431,7 @@ impl CoreEngine {
         sticker_type: u32,
         is_group: bool,
     ) {
-        let s = self.session_snapshot();
-        let start_epoch = self.store.current_epoch();
+        let (s, start_uin, start_epoch) = self.session_rpc_context();
         let client_id = next_client_message_id();
         let res = send_sticker_with_client_id(
             &s,
@@ -433,7 +443,7 @@ impl CoreEngine {
             client_id,
         )
         .await;
-        if self.store.current_epoch() != start_epoch {
+        if !self.store.matches_account_epoch(&start_uin, start_epoch) {
             return;
         }
         match res {
@@ -455,22 +465,23 @@ impl CoreEngine {
                     text: String::new(),
                     error: err_s,
                 });
-                if SessionStatus::from_error(&e) == SessionStatus::Expired {
-                    self.handle_expired_session(
+                let _ = self
+                    .handle_rpc_expiry_if_needed(
+                        &start_uin,
+                        start_epoch,
+                        &e,
                         "Không thể gửi nhãn dán vì phiên zpw_sek đã hết hạn",
                     )
                     .await;
-                }
             }
         }
     }
 
     pub async fn send_gif(self: &Arc<Self>, to_id: String, gif: GifItem, is_group: bool) {
-        let s = self.session_snapshot();
-        let start_epoch = self.store.current_epoch();
+        let (s, start_uin, start_epoch) = self.session_rpc_context();
         let client_id = next_client_message_id();
         let res = send_gif_with_client_id(&s, &to_id, &gif, is_group, client_id).await;
-        if self.store.current_epoch() != start_epoch {
+        if !self.store.matches_account_epoch(&start_uin, start_epoch) {
             return;
         }
         match res {
@@ -495,10 +506,14 @@ impl CoreEngine {
                     text: String::new(),
                     error: user_err,
                 });
-                if SessionStatus::from_error(&e) == SessionStatus::Expired {
-                    self.handle_expired_session("Không thể gửi GIF vì phiên zpw_sek đã hết hạn")
-                        .await;
-                }
+                let _ = self
+                    .handle_rpc_expiry_if_needed(
+                        &start_uin,
+                        start_epoch,
+                        &e,
+                        "Không thể gửi GIF vì phiên zpw_sek đã hết hạn",
+                    )
+                    .await;
             }
         }
     }

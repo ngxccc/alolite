@@ -98,7 +98,7 @@ fn hydrate_with_repairs(
     Ok(loaded)
 }
 
-fn remove_db_and_sidecars(db_path: &Path) {
+pub(super) fn remove_db_and_sidecars(db_path: &Path) {
     let mut wal = db_path.as_os_str().to_os_string();
     wal.push("-wal");
     let mut shm = db_path.as_os_str().to_os_string();
@@ -342,6 +342,28 @@ impl StoreHandle {
         };
         self.invalidate_pools_detached();
         epoch
+    }
+
+    /// Atomically transitions `(active_uin, epoch)` when it matches `(expected_uin, expected_epoch)`.
+    pub fn try_switch_account_if_epoch(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        new_uin: impl Into<String>,
+    ) -> Option<u64> {
+        let new_epoch = {
+            let mut g = self.lock_inner();
+            if g.epoch != expected_epoch || g.active_uin != expected_uin {
+                return None;
+            }
+            g.active_uin = new_uin.into();
+            g.epoch = g.epoch.wrapping_add(1);
+            g.deleted_aliases.clear();
+            g.deleted_messages.clear();
+            g.epoch
+        };
+        self.invalidate_pools_detached();
+        Some(new_epoch)
     }
 
     pub fn bump_epoch(&self) -> u64 {

@@ -5,12 +5,10 @@ use super::lifecycle::{wait_cancelled, AtomicFlagGuard};
 use super::sync_pipeline::{MessageSyncPipeline, SessionSyncTransport, SyncRefreshContext};
 use super::CoreEngine;
 use crate::clock::unix_now;
+use crate::common::data_dir::AppPaths;
 use crate::core::events::{CoreEvent, CoreImageData};
 use crate::protocol::auth::{login, qr};
 use crate::protocol::messaging::polling::PollState;
-use crate::protocol::messaging::stickers::{
-    fetch_owned_sticker_packs, fetch_sticker_suggest_keyword_set,
-};
 use crate::protocol::session::{Session, SessionStatus};
 use crate::protocol::wire::WireData;
 use crate::services::account_manager::{
@@ -19,12 +17,39 @@ use crate::services::account_manager::{
     switch_to_account, AccountProfile,
 };
 
-async fn remove_file_best_effort(path: std::path::PathBuf) {
+const ACCOUNT_TEARDOWN_DRAIN_TIMEOUT: Duration = Duration::from_millis(300);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TeardownKind {
+    Logout,
+    SwitchAccount,
+    WipeLocalData,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LegacyCleanupMode {
+    ThreadsCacheOnly,
+    LegacyDbAndCache,
+    AllWithSession,
+}
+
+fn cleanup_legacy_artifacts_blocking(paths: &AppPaths, mode: LegacyCleanupMode) {
     #[allow(
         clippy::let_underscore_must_use,
-        reason = "best-effort async temp file cleanup"
+        reason = "best-effort cleanup of legacy account artifacts"
     )]
-    let _ = tokio::task::spawn_blocking(move || std::fs::remove_file(path)).await;
+    {
+        if mode == LegacyCleanupMode::AllWithSession {
+            let _ = std::fs::remove_file(paths.session_file());
+        }
+        let _ = std::fs::remove_file(paths.threads_cache_file());
+    }
+    if matches!(
+        mode,
+        LegacyCleanupMode::LegacyDbAndCache | LegacyCleanupMode::AllWithSession
+    ) {
+        super::store_handle::remove_db_and_sidecars(&paths.legacy_history_db());
+    }
 }
 
 async fn fetch_avatar_data_url(s: &Session, url: &str) -> Option<String> {
@@ -355,18 +380,69 @@ impl CoreEngine {
         }
     }
 
-    pub(super) async fn handle_expired_session(self: &Arc<Self>, message: &str) {
-        self.set_session_verified(false);
+    pub(super) fn session_rpc_context(&self) -> (Session, String, u64) {
+        let s = self.lock_session();
+        let epoch = self.store.current_epoch();
+        let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
+        (s.clone(), uin, epoch)
+    }
+
+    async fn abort_qr_task(&self) {
+        let mut guard = self.current_qr_task.lock().await;
+        if let Some(task) = guard.take() {
+            task.abort();
+        }
+    }
+
+    async fn cleanup_legacy_artifacts(&self, mode: LegacyCleanupMode) {
+        let paths = self.paths.clone();
+        if let Err(err) = tokio::task::spawn_blocking(move || {
+            cleanup_legacy_artifacts_blocking(&paths, mode);
+        })
+        .await
+        {
+            crate::logger::log_error("auth", &format!("cleanup_legacy_artifacts join: {err}"));
+        }
+    }
+
+    async fn teardown_account_state(&self, kind: TeardownKind) -> u64 {
+        if kind != TeardownKind::WipeLocalData {
+            self.abort_qr_task().await;
+            self.set_session_verified(false);
+        }
         self.reset_runtime_sync_state();
+        let next_epoch = match kind {
+            TeardownKind::Logout | TeardownKind::SwitchAccount => self.store.switch_account(""),
+            TeardownKind::WipeLocalData => self.store.bump_epoch(),
+        };
         self.lifecycle
-            .cancel_and_drain_account_tasks(std::time::Duration::from_millis(300))
+            .cancel_and_drain_account_tasks(ACCOUNT_TEARDOWN_DRAIN_TIMEOUT)
             .await;
-        self.store.switch_account("");
         {
             let mut ps = self.poll_state.lock().await;
             *ps = PollState::default();
         }
-        remove_file_best_effort(self.paths.threads_cache_file()).await;
+        next_epoch
+    }
+
+    pub(super) async fn handle_expired_session_for_epoch(
+        self: &Arc<Self>,
+        expected_uin: &str,
+        expected_epoch: u64,
+        message: &str,
+    ) -> bool {
+        if expected_uin.is_empty() {
+            return false;
+        }
+        let Some(expired_epoch) =
+            self.store
+                .try_switch_account_if_epoch(expected_uin, expected_epoch, "")
+        else {
+            return false;
+        };
+
+        // Clear in-memory credentials synchronously right after claiming the epoch so
+        // concurrent snapshots see a logged-out session and a new login cannot be clobbered.
         let expired_snapshot = {
             let mut sl = self.lock_session();
             sl.mark_expired();
@@ -374,21 +450,79 @@ impl CoreEngine {
             sl.logout();
             snap
         };
+        self.set_session_verified(false);
+        self.reset_runtime_sync_state();
+
+        self.abort_qr_task().await;
+        self.lifecycle
+            .cancel_and_drain_account_tasks(ACCOUNT_TEARDOWN_DRAIN_TIMEOUT)
+            .await;
+        if !self.store.matches_account_epoch("", expired_epoch) {
+            return false;
+        }
+        {
+            let mut ps = self.poll_state.lock().await;
+            *ps = PollState::default();
+        }
+        self.cleanup_legacy_artifacts(LegacyCleanupMode::ThreadsCacheOnly)
+            .await;
+        if !self.store.matches_account_epoch("", expired_epoch) {
+            return false;
+        }
         let _ = self
             .persist_session_snapshot(expired_snapshot, "save expired session", false)
             .await;
+        if !self.store.matches_account_epoch("", expired_epoch) {
+            return false;
+        }
         // Do not mint a new QR automatically: login is a user action, and the desktop
         // `LoginView` starts the flow on demand.
         self.emit(CoreEvent::SessionExpired(message.to_string()));
+        true
+    }
+
+    pub(super) async fn handle_rpc_expiry_if_needed(
+        self: &Arc<Self>,
+        expected_uin: &str,
+        expected_epoch: u64,
+        err: &anyhow::Error,
+        message: &str,
+    ) -> bool {
+        if SessionStatus::from_error(err) != SessionStatus::Expired {
+            return false;
+        }
+        self.handle_expired_session_for_epoch(expected_uin, expected_epoch, message)
+            .await
+    }
+
+    async fn finalize_authenticated_login(
+        self: &Arc<Self>,
+        info_ctx: &'static str,
+        profile_ctx: &'static str,
+        device_ctx: &'static str,
+        session_ctx: &'static str,
+        fallback_avatar_url: Option<&str>,
+    ) -> bool {
+        if !self.fetch_and_apply_login_info_unlocked(info_ctx).await {
+            return false;
+        }
+        let Some(s_clone) = self
+            .sync_profile_me_unlocked(profile_ctx, fallback_avatar_url)
+            .await
+        else {
+            return false;
+        };
+        self.persist_device_identity_snapshot(s_clone.clone(), device_ctx)
+            .await;
+        let _ = self
+            .persist_session_snapshot(s_clone.clone(), session_ctx, true)
+            .await;
+        self.finish_authenticated_bootstrap(s_clone).await;
+        true
     }
 
     pub async fn request_qr(self: &Arc<Self>) {
-        {
-            let mut guard = self.current_qr_task.lock().await;
-            if let Some(task) = guard.take() {
-                task.abort();
-            }
-        }
+        self.abort_qr_task().await;
         let engine = Arc::clone(self);
         let handle = tokio::spawn(async move {
             engine.set_session_verified(false);
@@ -496,38 +630,15 @@ impl CoreEngine {
                                     )
                                     .await;
 
-                                if !engine
-                                    .fetch_and_apply_login_info_unlocked(
+                                let _ = engine
+                                    .finalize_authenticated_login(
                                         "fetch login info after QR",
-                                    )
-                                    .await
-                                {
-                                    break;
-                                }
-                                let Some(s_clone) = engine
-                                    .sync_profile_me_unlocked(
                                         "sync profile after QR",
+                                        "save device identity after QR",
+                                        "save session after QR sync",
                                         scanned_avatar_url.as_deref(),
                                     )
-                                    .await
-                                else {
-                                    break;
-                                };
-                                engine
-                                    .persist_device_identity_snapshot(
-                                        s_clone.clone(),
-                                        "save device identity after QR",
-                                    )
                                     .await;
-                                let _ = engine
-                                    .persist_session_snapshot(
-                                        s_clone.clone(),
-                                        "save session after QR sync",
-                                        true,
-                                    )
-                                    .await;
-
-                                engine.finish_authenticated_bootstrap(s_clone).await;
                                 break;
                             }
                             Err(e) => {
@@ -609,27 +720,15 @@ impl CoreEngine {
                 if !self.apply_login_password_guarded(&guard, config.as_deref()) {
                     return;
                 }
-                if !self
-                    .fetch_and_apply_login_info_unlocked("fetch login info after password")
-                    .await
-                {
-                    return;
-                }
-                let Some(s_clone) = self
-                    .sync_profile_me_unlocked("sync profile after password", None)
-                    .await
-                else {
-                    return;
-                };
-                self.persist_device_identity_snapshot(
-                    s_clone.clone(),
-                    "save device identity after password",
-                )
-                .await;
                 let _ = self
-                    .persist_session_snapshot(s_clone.clone(), "save session after password", true)
+                    .finalize_authenticated_login(
+                        "fetch login info after password",
+                        "sync profile after password",
+                        "save device identity after password",
+                        "save session after password",
+                        None,
+                    )
                     .await;
-                self.finish_authenticated_bootstrap(s_clone).await;
             }
             Ok(login::LoginPasswordRpcOutcome::CaptchaRequired(challenge)) => {
                 self.emit(CoreEvent::CaptchaRequired(challenge));
@@ -754,64 +853,35 @@ impl CoreEngine {
             self.emit(CoreEvent::ThreadsUpdated(outcome.threads));
         }
 
-        let engine_kw = Arc::clone(self);
-        let mut account_rx = self.lifecycle.account_rx();
-        self.lifecycle.spawn_account(async move {
-            tokio::select! {
-                _ = wait_cancelled(&mut account_rx) => {}
-                _ = async move {
-                    let (kw_res, owned_res) = tokio::join!(
-                        fetch_sticker_suggest_keyword_set(&s),
-                        fetch_owned_sticker_packs(&s),
-                    );
-                    if let Ok(kw_set) = kw_res {
-                        if !kw_set.keywords.is_empty() {
-                            engine_kw.emit(CoreEvent::StickerSuggestKeywordsLoaded {
-                                keywords: kw_set.keywords,
-                                max_words: kw_set.max_words,
-                            });
-                        }
-                    }
-                    if let Ok(packs) = owned_res {
-                        if !packs.is_empty() {
-                            engine_kw.emit(CoreEvent::OwnedStickerPacksLoaded(packs));
-                        }
-                    }
-                } => {}
-            }
-        });
+        if !self.sink.is_headless() {
+            let engine_kw = Arc::clone(self);
+            let mut account_rx = self.lifecycle.account_rx();
+            self.lifecycle.spawn_account(async move {
+                tokio::select! {
+                    _ = wait_cancelled(&mut account_rx) => {}
+                    _ = engine_kw.prefetch_stickers_for_session(&s, &uin, bootstrap_epoch) => {}
+                }
+            });
+        }
     }
 
     pub async fn logout(&self) {
-        self.set_session_verified(false);
-        self.reset_runtime_sync_state();
-        self.lifecycle
-            .cancel_and_drain_account_tasks(std::time::Duration::from_millis(300))
-            .await;
-        self.store.switch_account("");
         let cur_uin = {
             let s = self.lock_session();
             s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default()
         };
+        let logout_epoch = self.teardown_account_state(TeardownKind::Logout).await;
         if !cur_uin.is_empty() {
             self.save_account_snapshot_async(cur_uin, "auth").await;
         }
-        {
-            let mut guard = self.current_qr_task.lock().await;
-            if let Some(task) = guard.take() {
-                task.abort();
-            }
+        if !self.store.matches_account_epoch("", logout_epoch) {
+            return;
         }
-        remove_file_best_effort(self.paths.session_file()).await;
-        remove_file_best_effort(self.paths.threads_cache_file()).await;
-        let legacy_db = self.paths.legacy_history_db();
-        let mut legacy_wal = legacy_db.as_os_str().to_os_string();
-        legacy_wal.push("-wal");
-        let mut legacy_shm = legacy_db.as_os_str().to_os_string();
-        legacy_shm.push("-shm");
-        remove_file_best_effort(legacy_db).await;
-        remove_file_best_effort(std::path::PathBuf::from(legacy_wal)).await;
-        remove_file_best_effort(std::path::PathBuf::from(legacy_shm)).await;
+        self.cleanup_legacy_artifacts(LegacyCleanupMode::AllWithSession)
+            .await;
+        if !self.store.matches_account_epoch("", logout_epoch) {
+            return;
+        }
         let logout_snap = {
             let mut s = self.lock_session();
             s.logout();
@@ -819,9 +889,8 @@ impl CoreEngine {
         };
         self.persist_device_identity_snapshot(logout_snap, "save device identity on logout")
             .await;
-        {
-            let mut ps = self.poll_state.lock().await;
-            *ps = PollState::default();
+        if !self.store.matches_account_epoch("", logout_epoch) {
+            return;
         }
         self.emit(CoreEvent::LoggedOut);
     }
@@ -836,28 +905,18 @@ impl CoreEngine {
                 return;
             }
         };
-        if !self.paths.account_session_file(valid_target).exists() {
+        let target_session_path = self.paths.account_session_file(valid_target);
+        let exists = tokio::task::spawn_blocking(move || target_session_path.exists())
+            .await
+            .unwrap_or(false);
+        if !exists {
             self.emit(CoreEvent::StatusUpdate(format!(
                 "Lỗi chuyển tài khoản: Không tìm thấy dữ liệu phiên của tài khoản {valid_target}"
             )));
             return;
         }
-        {
-            let mut guard = self.current_qr_task.lock().await;
-            if let Some(task) = guard.take() {
-                task.abort();
-            }
-        }
-        self.set_session_verified(false);
-        self.reset_runtime_sync_state();
-        self.lifecycle
-            .cancel_and_drain_account_tasks(std::time::Duration::from_millis(300))
+        self.teardown_account_state(TeardownKind::SwitchAccount)
             .await;
-        {
-            let mut ps = self.poll_state.lock().await;
-            *ps = PollState::default();
-        }
-        self.store.switch_account("");
 
         let cur_uin = {
             let s = self.lock_session();
@@ -968,35 +1027,23 @@ impl CoreEngine {
     }
 
     pub async fn wipe_local_data(&self) {
+        self.teardown_account_state(TeardownKind::WipeLocalData)
+            .await;
         self.store.wipe_local_data().await;
-        self.set_known_threads(Vec::new());
-        self.clear_contact_aliases();
-        let legacy_db = self.paths.legacy_history_db();
-        let mut legacy_wal = legacy_db.as_os_str().to_os_string();
-        legacy_wal.push("-wal");
-        let mut legacy_shm = legacy_db.as_os_str().to_os_string();
-        legacy_shm.push("-shm");
-        remove_file_best_effort(legacy_db).await;
-        remove_file_best_effort(std::path::PathBuf::from(legacy_wal)).await;
-        remove_file_best_effort(std::path::PathBuf::from(legacy_shm)).await;
-        remove_file_best_effort(self.paths.threads_cache_file()).await;
+        let paths = self.paths.clone();
         let cas_cache = Arc::clone(self.media_pipeline.cache());
-        #[allow(
-            clippy::let_underscore_must_use,
-            reason = "best-effort CAS cache wipe on local data reset"
-        )]
-        let _ = tokio::task::spawn_blocking(move || cas_cache.clear()).await;
+        if let Err(err) = tokio::task::spawn_blocking(move || {
+            cleanup_legacy_artifacts_blocking(&paths, LegacyCleanupMode::LegacyDbAndCache);
+            cas_cache.clear();
+        })
+        .await
+        {
+            crate::logger::log_error("auth", &format!("wipe_local_data cleanup join: {err}"));
+        }
         self.emit(CoreEvent::LocalDataWiped);
     }
 
     pub async fn add_new_account(self: &Arc<Self>) {
-        let cur_uin = {
-            let s = self.lock_session();
-            s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default()
-        };
-        if !cur_uin.is_empty() {
-            self.save_account_snapshot_async(cur_uin, "auth").await;
-        }
         self.logout().await;
         self.request_qr().await;
     }
