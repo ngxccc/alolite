@@ -6,8 +6,13 @@ use super::hydration::{
     merge_unread_monotonic, sort_messages_by_ts, sync_thread_summary, SummarySyncMode,
 };
 use super::models::MessageStore;
+use serde::{Serialize, Serializer};
+
 use crate::common::data_dir::AppPaths;
-use crate::protocol::messaging::threads::{deduplicate_threads, Thread};
+use crate::protocol::messaging::threads::{
+    deduplicate_threads, ChatMessage, SidebarPresentation, Thread,
+};
+use crate::protocol::messaging::unread::UnreadState;
 
 // Per-path lock registry serializing read-modify-write cycles on each thread cache file
 // across concurrent `spawn_blocking` tasks without cross-account contention or holding locks across `.await`.
@@ -133,8 +138,8 @@ pub fn load_threads_cache(paths: &AppPaths, active_uin: &str) -> Vec<Thread> {
 fn load_threads_cache_unlocked(paths: &AppPaths, active_uin: &str) -> Vec<Thread> {
     if !active_uin.is_empty() {
         let acc_path = paths.account_threads_cache_file(active_uin);
-        if let Ok(text) = std::fs::read_to_string(&acc_path) {
-            if let Ok(mut threads) = serde_json::from_str::<Vec<Thread>>(&text) {
+        if let Ok(bytes) = std::fs::read(&acc_path) {
+            if let Ok(mut threads) = serde_json::from_slice::<Vec<Thread>>(&bytes) {
                 deduplicate_threads(&mut threads, None);
                 return threads;
             }
@@ -144,8 +149,8 @@ fn load_threads_cache_unlocked(paths: &AppPaths, active_uin: &str) -> Vec<Thread
         return Vec::new();
     }
     if paths.session_file().exists() {
-        if let Ok(text) = std::fs::read_to_string(paths.threads_cache_file()) {
-            if let Ok(mut threads) = serde_json::from_str::<Vec<Thread>>(&text) {
+        if let Ok(bytes) = std::fs::read(paths.threads_cache_file()) {
+            if let Ok(mut threads) = serde_json::from_slice::<Vec<Thread>>(&bytes) {
                 deduplicate_threads(&mut threads, None);
                 return threads;
             }
@@ -167,23 +172,39 @@ pub fn update_cached_thread_unread(
     with_cache_lock(paths, active_uin, || {
         let mut threads = load_threads_cache_unlocked(paths, active_uin);
         if let Some(t) = threads.iter_mut().find(|t| t.id == thread_id) {
+            let mut changed = false;
             if let Some(msg_id) = last_msg_id {
                 if !msg_id.is_empty() {
+                    let prev_seen = t.unread.last_seen_id.as_deref().map(str::to_owned);
                     t.unread.advance_seen(msg_id);
+                    if t.unread.last_seen_id != prev_seen {
+                        changed = true;
+                    }
                 }
-                t.unread.unread_ids.clear();
-                t.unread.mention_ids.clear();
+                if !t.unread.unread_ids.is_empty() {
+                    t.unread.unread_ids.clear();
+                    changed = true;
+                }
+                if !t.unread.mention_ids.is_empty() {
+                    t.unread.mention_ids.clear();
+                    changed = true;
+                }
             }
             if let Some(mu) = marked_unread {
-                t.unread.marked_unread = mu;
+                if t.unread.marked_unread != mu {
+                    t.unread.marked_unread = mu;
+                    changed = true;
+                }
             }
-            save_threads_cache_unlocked(paths, active_uin, &threads);
+            if changed {
+                save_threads_cache_unlocked(paths, active_uin, &threads);
+            }
         }
     });
 }
 
 /// Applies a batch of thread presentation patches under a single per-path cache lock RMW cycle.
-/// Returns `true` when at least one cached thread matched and a save was attempted.
+/// Returns `true` when at least one cached thread changed and a save was attempted.
 pub fn apply_cached_thread_presentation_patches(
     paths: &AppPaths,
     active_uin: &str,
@@ -209,17 +230,28 @@ pub fn apply_cached_thread_presentation_patches(
                     continue;
                 }
                 if let Some(p) = patch.pinned {
-                    t.presentation.pinned = p;
+                    if t.presentation.pinned != p {
+                        t.presentation.pinned = p;
+                        changed = true;
+                    }
                 }
                 if let Some((m, until)) = patch.muted {
-                    t.presentation.muted = m;
-                    t.unread.muted = m;
-                    t.unread.muted_until = until;
+                    if t.presentation.muted != m
+                        || t.unread.muted != m
+                        || t.unread.muted_until != until
+                    {
+                        t.presentation.muted = m;
+                        t.unread.muted = m;
+                        t.unread.muted_until = until;
+                        changed = true;
+                    }
                 }
                 if let Some(h) = patch.hidden {
-                    t.presentation.hidden = h;
+                    if t.presentation.hidden != h {
+                        t.presentation.hidden = h;
+                        changed = true;
+                    }
                 }
-                changed = true;
             }
         }
         if changed {
@@ -251,29 +283,48 @@ pub fn update_cached_thread_presentation(
     apply_cached_thread_presentation_patches(paths, active_uin, &[patch]);
 }
 
-pub(crate) fn merge_thread_updates_in_memory(threads: &mut Vec<Thread>, updates: &[Thread]) {
+pub(crate) fn merge_thread_updates_in_memory(
+    threads: &mut Vec<Thread>,
+    updates: &[Thread],
+) -> bool {
+    let mut changed = false;
     for inc in updates {
         if inc.id.is_empty() || inc.id == "0" {
             continue;
         }
         if let Some(existing) = threads.iter_mut().find(|t| t.id == inc.id) {
             if !inc.name.is_empty()
+                && existing.name != inc.name
                 && (!crate::protocol::messaging::threads::is_generic_thread_name(&inc.name)
                     || crate::protocol::messaging::threads::is_generic_thread_name(&existing.name))
             {
                 existing.name = inc.name.clone();
+                changed = true;
             }
-            if inc.avatar.is_some() {
+            if inc.avatar.is_some() && existing.avatar != inc.avatar {
                 existing.avatar = inc.avatar.clone();
+                changed = true;
             }
-            if inc.presentation.member_count.is_some() {
+            if inc.presentation.member_count.is_some()
+                && existing.presentation.member_count != inc.presentation.member_count
+            {
                 existing.presentation.member_count = inc.presentation.member_count;
+                changed = true;
             }
-            if !inc.presentation.members.is_empty() {
+            if !inc.presentation.members.is_empty()
+                && existing.presentation.members != inc.presentation.members
+            {
                 existing.presentation.members = inc.presentation.members.clone();
+                changed = true;
             }
-            existing.is_group = existing.is_group || inc.is_group;
-            merge_unread_monotonic(&mut existing.unread, &inc.unread);
+            if inc.is_group && !existing.is_group {
+                existing.is_group = true;
+                changed = true;
+            }
+            if merge_unread_monotonic(&mut existing.unread, &inc.unread) {
+                changed = true;
+            }
+            let mut added_msg = false;
             for m in &inc.messages {
                 if !existing
                     .messages
@@ -281,16 +332,22 @@ pub(crate) fn merge_thread_updates_in_memory(threads: &mut Vec<Thread>, updates:
                     .any(|em| !m.id.is_empty() && em.id == m.id)
                 {
                     existing.messages.push(m.clone());
+                    added_msg = true;
                 }
             }
+            if added_msg {
+                changed = true;
+            }
             if existing.messages.is_empty() {
-                if !inc.preview.is_empty() {
+                if !inc.preview.is_empty() && existing.preview != inc.preview {
                     existing.preview = inc.preview.clone();
+                    changed = true;
                 }
-                if !inc.time.is_empty() {
+                if !inc.time.is_empty() && existing.time != inc.time {
                     existing.time = inc.time.clone();
+                    changed = true;
                 }
-            } else {
+            } else if added_msg {
                 sort_messages_by_ts(&mut existing.messages);
                 sync_thread_summary(existing, SummarySyncMode::Monotonic);
             }
@@ -301,8 +358,10 @@ pub(crate) fn merge_thread_updates_in_memory(threads: &mut Vec<Thread>, updates:
                 sync_thread_summary(&mut cloned, SummarySyncMode::Monotonic);
             }
             threads.push(cloned);
+            changed = true;
         }
     }
+    changed
 }
 
 pub fn merge_threads_into_cache(paths: &AppPaths, active_uin: &str, updates: &[Thread]) {
@@ -311,8 +370,9 @@ pub fn merge_threads_into_cache(paths: &AppPaths, active_uin: &str, updates: &[T
     }
     with_cache_lock(paths, active_uin, || {
         let mut threads = load_threads_cache_unlocked(paths, active_uin);
-        merge_thread_updates_in_memory(&mut threads, updates);
-        save_threads_cache_unlocked(paths, active_uin, &threads);
+        if merge_thread_updates_in_memory(&mut threads, updates) {
+            save_threads_cache_unlocked(paths, active_uin, &threads);
+        }
     });
 }
 
@@ -405,28 +465,77 @@ pub fn save_threads_cache(paths: &AppPaths, active_uin: &str, threads: &[Thread]
     });
 }
 
+#[derive(Serialize)]
+struct SlimThread<'a> {
+    presentation: &'a SidebarPresentation,
+    id: &'a str,
+    name: &'a str,
+    preview: &'a str,
+    time: &'a str,
+    avatar: &'a Option<String>,
+    is_group: bool,
+    messages: &'a [ChatMessage],
+    pinned_messages: &'a [ChatMessage],
+    unread: &'a UnreadState,
+}
+
+impl<'a> SlimThread<'a> {
+    fn from_thread(thread: &'a Thread, keep: usize) -> Self {
+        let Thread {
+            presentation,
+            id,
+            name,
+            preview,
+            time,
+            avatar,
+            is_group,
+            messages,
+            pinned_messages,
+            unread,
+        } = thread;
+        let tail_start = messages.len().saturating_sub(keep);
+        Self {
+            presentation,
+            id,
+            name,
+            preview,
+            time,
+            avatar,
+            is_group: *is_group,
+            messages: &messages[tail_start..],
+            pinned_messages,
+            unread,
+        }
+    }
+}
+
+struct SlimThreads<'a>(&'a [Thread], usize);
+
+impl Serialize for SlimThreads<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.collect_seq(self.0.iter().map(|t| SlimThread::from_thread(t, self.1)))
+    }
+}
+
+fn estimate_cache_bytes(threads: &[Thread], keep: usize) -> usize {
+    let msg_count: usize = threads.iter().map(|t| t.messages.len().min(keep)).sum();
+    threads
+        .len()
+        .saturating_mul(384)
+        .saturating_add(msg_count.saturating_mul(320))
+        .saturating_add(64)
+}
+
 fn save_threads_cache_unlocked(paths: &AppPaths, active_uin: &str, threads: &[Thread]) {
     let keep = MessageStore::PRELOAD_MSGS;
-    let slim: Vec<Thread> = threads
-        .iter()
-        .map(|t| Thread {
-            presentation: t.presentation.clone(),
-            unread: t.unread.clone(),
-            id: t.id.clone(),
-            name: t.name.clone(),
-            preview: t.preview.clone(),
-            time: t.time.clone(),
-            avatar: t.avatar.clone(),
-            is_group: t.is_group,
-            messages: t.messages[t.messages.len().saturating_sub(keep)..].to_vec(),
-            pinned_messages: t.pinned_messages.clone(),
-        })
-        .collect();
-    if let Ok(text) = serde_json::to_string(&slim) {
+    let mut buf = Vec::with_capacity(estimate_cache_bytes(threads, keep));
+    if serde_json::to_writer(&mut buf, &SlimThreads(threads, keep)).is_ok() {
         let dest = cache_file_path(paths, active_uin);
         if crate::common::data_dir::ensure_parent_dir(&dest).is_ok() {
-            if let Err(err) = crate::common::data_dir::write_private_atomic(&dest, text.as_bytes())
-            {
+            if let Err(err) = crate::common::data_dir::write_private_atomic(&dest, &buf) {
                 crate::logger::log_error(
                     "storage::thread_cache",
                     &format!("write_private_atomic: {err}"),
@@ -818,5 +927,127 @@ mod tests {
         save_threads_cache(&paths_a, "111", &[]);
         let lock_a1_after = cache_lock_for(&paths_a, "111");
         assert!(Arc::ptr_eq(&lock_a1_before, &lock_a1_after));
+    }
+
+    #[test]
+    fn save_threads_cache_streaming_roundtrips_and_trims_to_preload_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path());
+        let total_msgs = MessageStore::PRELOAD_MSGS + 7;
+        let messages: Vec<ChatMessage> = (0..total_msgs)
+            .map(|i| ChatMessage {
+                id: format!("m_{i:03}"),
+                sender: "Alice".into(),
+                text: format!("Message {i}"),
+                time: "10:00".into(),
+                ts: 1_700_000_000_000 + i as i64,
+                is_outgoing: i % 2 == 0,
+                ..Default::default()
+            })
+            .collect();
+        let thread = Thread {
+            id: "u_stream".into(),
+            name: "Alice".into(),
+            preview: "Message last".into(),
+            time: "10:00".into(),
+            avatar: Some("https://example.invalid/a.jpg".into()),
+            is_group: false,
+            messages,
+            ..Default::default()
+        };
+
+        save_threads_cache(&paths, "stream_uin", &[thread]);
+        let loaded = load_threads_cache(&paths, "stream_uin");
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].id, "u_stream");
+        assert_eq!(loaded[0].messages.len(), MessageStore::PRELOAD_MSGS);
+        assert_eq!(loaded[0].messages[0].id, "m_007");
+        assert_eq!(
+            loaded[0].messages.last().map(|m| m.id.as_str()),
+            Some("m_026")
+        );
+    }
+
+    #[test]
+    fn noop_cache_updates_skip_file_rewrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path());
+        let uin = "dirty_check_uin";
+        let mut initial = Thread {
+            id: "u1".into(),
+            name: "Alice".into(),
+            preview: "Hello".into(),
+            time: "10:00".into(),
+            is_group: false,
+            messages: vec![ChatMessage {
+                id: "500".into(),
+                sender: "Alice".into(),
+                text: "Hello".into(),
+                time: "10:00".into(),
+                ts: 1_700_000_000_000,
+                is_outgoing: false,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        initial.presentation.pinned = true;
+        initial.presentation.muted = true;
+        initial.presentation.hidden = false;
+        initial.presentation.last_message_id = "500".into();
+        initial.presentation.last_message_ts = 1_700_000_000_000;
+        initial.presentation.last_sender = "Alice".into();
+        initial.unread.last_seen_id = Some("500".into());
+        initial.unread.muted = true;
+        initial.unread.muted_until = Some(1_900_000_000);
+        initial.unread.marked_unread = false;
+
+        save_threads_cache(&paths, uin, &[initial.clone()]);
+        let cache_path = paths.account_threads_cache_file(uin);
+
+        #[cfg(unix)]
+        let ino_before =
+            std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&cache_path).unwrap());
+
+        // Identical presentation patch returns false and skips rewrite.
+        assert!(!apply_cached_thread_presentation_patches(
+            &paths,
+            uin,
+            &[
+                ThreadPresentationPatch::pinned("u1", false, true),
+                ThreadPresentationPatch::muted("u1", false, true, Some(1_900_000_000)),
+                ThreadPresentationPatch::hidden("u1", false, false),
+            ],
+        ));
+        update_cached_thread_presentation(
+            &paths,
+            uin,
+            "u1",
+            false,
+            Some(true),
+            Some((true, Some(1_900_000_000))),
+            Some(false),
+        );
+
+        // Identical unread update (same or older seen ID, already empty unread/mention sets) skips rewrite.
+        update_cached_thread_unread(&paths, uin, "u1", Some("500"), Some(false));
+        update_cached_thread_unread(&paths, uin, "u1", Some("400"), Some(false));
+
+        // Identical merge update skips rewrite.
+        let mut mem = vec![initial.clone()];
+        assert!(!merge_thread_updates_in_memory(
+            &mut mem,
+            &[initial.clone()]
+        ));
+        merge_threads_into_cache(&paths, uin, &[initial]);
+
+        #[cfg(unix)]
+        {
+            let ino_after =
+                std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&cache_path).unwrap());
+            assert_eq!(
+                ino_after, ino_before,
+                "no-op cache updates must not rewrite the cache file"
+            );
+        }
     }
 }

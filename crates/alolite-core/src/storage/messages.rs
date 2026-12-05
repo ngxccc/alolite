@@ -1,48 +1,170 @@
+use std::sync::LazyLock;
+
 use anyhow::Result;
-use rusqlite::params;
+use rusqlite::{params, CachedStatement, Connection};
 
 use super::models::{MessageCursor, MessagePage, MessageStore, StoredMessage, StoredThread};
 use super::threads::upsert_thread_on_conn;
 use crate::common::strip_vn_diacritics;
 
+const INSERT_MESSAGE_SQL: &str = "INSERT OR IGNORE INTO messages (msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json, text_folded, sender_name_folded)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)";
+
+// Guard with `IS NOT` so idempotent re-upserts with identical content skip disk writes and FTS5 update triggers.
+const UPDATE_MESSAGE_SQL: &str = "UPDATE messages
+     SET raw_json = ?1, msg_type = ?2, text = ?4, text_folded = ?5, sender_name = ?6, sender_name_folded = ?7
+     WHERE msg_id = ?3
+       AND (raw_json IS NOT ?1 OR msg_type IS NOT ?2 OR text IS NOT ?4 OR text_folded IS NOT ?5 OR sender_name IS NOT ?6 OR sender_name_folded IS NOT ?7)";
+
+const MESSAGE_COUNT_SQL: &str = "SELECT count(*) FROM messages";
+
+const OLDEST_MSG_ID_SQL: &str = "SELECT msg_id FROM messages
+     WHERE thread_id = ?1 AND msg_id <> '' AND msg_id NOT GLOB '*[^0-9]*'
+     ORDER BY ts ASC LIMIT 1";
+
+static SEARCH_MESSAGES_SQL: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "SELECT {}
+         FROM messages_fts
+         JOIN messages m ON m.rowid = messages_fts.rowid
+         WHERE messages_fts MATCH ?1
+         ORDER BY m.ts DESC
+         LIMIT ?2",
+        StoredMessage::SELECT_COLS_QUALIFIED
+    )
+});
+
+static MESSAGES_PAGE_LATEST_SQL: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "SELECT {}
+         FROM messages
+         WHERE thread_id = ?1
+         ORDER BY ts DESC, msg_id DESC
+         LIMIT ?2",
+        StoredMessage::SELECT_COLS
+    )
+});
+
+static MESSAGES_PAGE_BEFORE_TUPLE_SQL: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "SELECT {}
+         FROM messages
+         WHERE thread_id = ?1 AND (ts, msg_id) < (?2, ?3)
+         ORDER BY ts DESC, msg_id DESC
+         LIMIT ?4",
+        StoredMessage::SELECT_COLS
+    )
+});
+
+static MESSAGES_PAGE_BEFORE_TS_SQL: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "SELECT {}
+         FROM messages
+         WHERE thread_id = ?1 AND ts < ?2
+         ORDER BY ts DESC, msg_id DESC
+         LIMIT ?3",
+        StoredMessage::SELECT_COLS
+    )
+});
+
+pub(super) struct MessageUpsertStmts<'conn> {
+    insert: CachedStatement<'conn>,
+    update: CachedStatement<'conn>,
+}
+
+impl<'conn> MessageUpsertStmts<'conn> {
+    pub(super) fn prepare(conn: &'conn Connection) -> Result<Self> {
+        Ok(Self {
+            insert: conn.prepare_cached(INSERT_MESSAGE_SQL)?,
+            update: conn.prepare_cached(UPDATE_MESSAGE_SQL)?,
+        })
+    }
+
+    pub(super) fn upsert(&mut self, msg: &StoredMessage) -> Result<bool> {
+        let text_folded = strip_vn_diacritics(&msg.text);
+        let sender_name_folded = strip_vn_diacritics(&msg.sender_name);
+        let rows = self.insert.execute(params![
+            msg.msg_id,
+            msg.thread_id,
+            msg.sender_id,
+            msg.sender_name,
+            msg.text,
+            msg.msg_type,
+            msg.ts,
+            i64::from(msg.is_outgoing),
+            msg.raw_json,
+            text_folded,
+            sender_name_folded,
+        ])?;
+        if rows == 0 && !msg.raw_json.is_empty() {
+            self.update.execute(params![
+                msg.raw_json,
+                msg.msg_type,
+                msg.msg_id,
+                msg.text,
+                text_folded,
+                msg.sender_name,
+                sender_name_folded,
+            ])?;
+        }
+        Ok(rows > 0)
+    }
+}
+
+fn upsert_messages_on_conn(conn: &Connection, msgs: &[StoredMessage]) -> Result<usize> {
+    if msgs.is_empty() {
+        return Ok(0);
+    }
+    let mut stmts = MessageUpsertStmts::prepare(conn)?;
+    let mut inserted = 0usize;
+    for msg in msgs {
+        if stmts.upsert(msg)? {
+            inserted += 1;
+        }
+    }
+    Ok(inserted)
+}
+
 impl MessageStore {
     pub fn upsert_message(&mut self, msg: &StoredMessage) -> Result<bool> {
         let text_folded = strip_vn_diacritics(&msg.text);
         let sender_name_folded = strip_vn_diacritics(&msg.sender_name);
-        let rows = self.conn.execute(
-            "INSERT OR IGNORE INTO messages (msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json, text_folded, sender_name_folded)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            params![
-                msg.msg_id,
-                msg.thread_id,
-                msg.sender_id,
-                msg.sender_name,
-                msg.text,
-                msg.msg_type,
-                msg.ts,
-                if msg.is_outgoing { 1 } else { 0 },
-                msg.raw_json,
-                text_folded,
-                sender_name_folded,
-            ],
-        )?;
+        let mut insert_stmt = self.conn.prepare_cached(INSERT_MESSAGE_SQL)?;
+        let rows = insert_stmt.execute(params![
+            msg.msg_id,
+            msg.thread_id,
+            msg.sender_id,
+            msg.sender_name,
+            msg.text,
+            msg.msg_type,
+            msg.ts,
+            i64::from(msg.is_outgoing),
+            msg.raw_json,
+            text_folded,
+            sender_name_folded,
+        ])?;
         if rows == 0 && !msg.raw_json.is_empty() {
-            self.conn.execute(
-                "UPDATE messages
-                 SET raw_json = ?1, msg_type = ?2, text = ?4, text_folded = ?5, sender_name = ?6, sender_name_folded = ?7
-                 WHERE msg_id = ?3",
-                params![
-                    msg.raw_json,
-                    msg.msg_type,
-                    msg.msg_id,
-                    msg.text,
-                    text_folded,
-                    msg.sender_name,
-                    sender_name_folded,
-                ],
-            )?;
+            let mut update_stmt = self.conn.prepare_cached(UPDATE_MESSAGE_SQL)?;
+            update_stmt.execute(params![
+                msg.raw_json,
+                msg.msg_type,
+                msg.msg_id,
+                msg.text,
+                text_folded,
+                msg.sender_name,
+                sender_name_folded,
+            ])?;
         }
         Ok(rows > 0)
+    }
+
+    /// Upserts a batch of messages in one `BEGIN IMMEDIATE` transaction (`INV-4`).
+    /// Returns the number of newly inserted rows.
+    pub fn upsert_messages_batch(&mut self, msgs: &[StoredMessage]) -> Result<usize> {
+        if msgs.is_empty() {
+            return Ok(0);
+        }
+        self.with_immediate_tx(|store| upsert_messages_on_conn(&store.conn, msgs))
     }
 
     /// Upserts threads and messages in a single `BEGIN IMMEDIATE` transaction (`INV-4`).
@@ -59,57 +181,13 @@ impl MessageStore {
             for t in threads {
                 upsert_thread_on_conn(&store.conn, t)?;
             }
-            if messages.is_empty() {
-                return Ok(0);
-            }
-            let mut insert_stmt = store.conn.prepare(
-                "INSERT OR IGNORE INTO messages (msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json, text_folded, sender_name_folded)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            )?;
-            let mut update_stmt = store.conn.prepare(
-                "UPDATE messages
-                 SET raw_json = ?1, msg_type = ?2, text = ?4, text_folded = ?5, sender_name = ?6, sender_name_folded = ?7
-                 WHERE msg_id = ?3",
-            )?;
-            let mut inserted = 0usize;
-            for msg in messages {
-                let text_folded = strip_vn_diacritics(&msg.text);
-                let sender_name_folded = strip_vn_diacritics(&msg.sender_name);
-                let rows = insert_stmt.execute(params![
-                    msg.msg_id,
-                    msg.thread_id,
-                    msg.sender_id,
-                    msg.sender_name,
-                    msg.text,
-                    msg.msg_type,
-                    msg.ts,
-                    i64::from(msg.is_outgoing),
-                    msg.raw_json,
-                    text_folded,
-                    sender_name_folded,
-                ])?;
-                if rows > 0 {
-                    inserted += 1;
-                } else if !msg.raw_json.is_empty() {
-                    update_stmt.execute(params![
-                        msg.raw_json,
-                        msg.msg_type,
-                        msg.msg_id,
-                        msg.text,
-                        text_folded,
-                        msg.sender_name,
-                        sender_name_folded,
-                    ])?;
-                }
-            }
-            Ok(inserted)
+            upsert_messages_on_conn(&store.conn, messages)
         })
     }
 
     pub fn message_count(&self) -> Result<usize> {
-        let count: i64 = self
-            .conn
-            .query_row("SELECT count(*) FROM messages", [], |r| r.get(0))?;
+        let mut stmt = self.conn.prepare_cached(MESSAGE_COUNT_SQL)?;
+        let count: i64 = stmt.query_row([], |r| r.get(0))?;
         Ok(usize::try_from(count).unwrap_or(0))
     }
 
@@ -218,16 +296,7 @@ impl MessageStore {
             return Ok(Vec::new());
         };
         let sql_limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let sql = format!(
-            "SELECT {}
-             FROM messages_fts
-             JOIN messages m ON m.rowid = messages_fts.rowid
-             WHERE messages_fts MATCH ?1
-             ORDER BY m.ts DESC
-             LIMIT ?2",
-            StoredMessage::SELECT_COLS_QUALIFIED
-        );
-        let mut stmt = self.conn.prepare(&sql)?;
+        let mut stmt = self.conn.prepare_cached(SEARCH_MESSAGES_SQL.as_str())?;
         let rows = stmt.query_map(params![match_expr, sql_limit], StoredMessage::from_row)?;
         let mut out = Vec::new();
         for r in rows {
@@ -239,13 +308,9 @@ impl MessageStore {
     /// Skips local IDs (`out_*`, `{thread}_{ts}`) because the server rejects them as cursors.
     pub fn oldest_msg_id(&self, thread_id: &str) -> Option<String> {
         self.conn
-            .query_row(
-                "SELECT msg_id FROM messages
-                 WHERE thread_id = ?1 AND msg_id <> '' AND msg_id NOT GLOB '*[^0-9]*'
-                 ORDER BY ts ASC LIMIT 1",
-                params![thread_id],
-                |row| row.get(0),
-            )
+            .prepare_cached(OLDEST_MSG_ID_SQL)
+            .ok()?
+            .query_row(params![thread_id], |row| row.get(0))
             .ok()
     }
 
@@ -365,46 +430,23 @@ impl<'a> MessagesPageQuery<'a> {
         }
     }
 
-    fn sql(&self) -> String {
+    fn sql(&self) -> &'static str {
         match self {
-            Self::Latest { .. } => format!(
-                "SELECT {}
-                 FROM messages
-                 WHERE thread_id = ?1
-                 ORDER BY ts DESC, msg_id DESC
-                 LIMIT ?2",
-                StoredMessage::SELECT_COLS
-            ),
-            Self::BeforeTuple { .. } => format!(
-                "SELECT {}
-                 FROM messages
-                 WHERE thread_id = ?1 AND (ts, msg_id) < (?2, ?3)
-                 ORDER BY ts DESC, msg_id DESC
-                 LIMIT ?4",
-                StoredMessage::SELECT_COLS
-            ),
-            Self::BeforeTs { .. } => format!(
-                "SELECT {}
-                 FROM messages
-                 WHERE thread_id = ?1 AND ts < ?2
-                 ORDER BY ts DESC, msg_id DESC
-                 LIMIT ?3",
-                StoredMessage::SELECT_COLS
-            ),
+            Self::Latest { .. } => MESSAGES_PAGE_LATEST_SQL.as_str(),
+            Self::BeforeTuple { .. } => MESSAGES_PAGE_BEFORE_TUPLE_SQL.as_str(),
+            Self::BeforeTs { .. } => MESSAGES_PAGE_BEFORE_TS_SQL.as_str(),
         }
     }
 
-    fn query_with_sql<T, F>(
+    fn exec_stmt<T, F>(
         &self,
-        conn: &rusqlite::Connection,
-        sql: &str,
+        stmt: &mut rusqlite::Statement<'_>,
         f: F,
         out: &mut Vec<T>,
     ) -> Result<()>
     where
         F: FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
     {
-        let mut stmt = conn.prepare(sql)?;
         let rows = match *self {
             Self::Latest {
                 thread_id,
@@ -432,14 +474,15 @@ impl<'a> MessagesPageQuery<'a> {
     where
         F: FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
     {
-        let sql = self.sql();
-        self.query_with_sql(conn, &sql, f, out)
+        let mut stmt = conn.prepare_cached(self.sql())?;
+        self.exec_stmt(&mut stmt, f, out)
     }
 
     fn explain_plan(&self, conn: &rusqlite::Connection) -> Result<Vec<String>> {
         let sql = format!("EXPLAIN QUERY PLAN {}", self.sql());
+        let mut stmt = conn.prepare(&sql)?;
         let mut plan = Vec::new();
-        self.query_with_sql(conn, &sql, |r| r.get::<_, String>(3), &mut plan)?;
+        self.exec_stmt(&mut stmt, |r| r.get::<_, String>(3), &mut plan)?;
         Ok(plan)
     }
 }
@@ -1238,5 +1281,94 @@ mod tests {
         assert_eq!(store.message_count().unwrap(), 2);
         let loaded = store.messages_for("t_batch", 10).unwrap();
         assert_eq!(loaded[0].client_message_id().as_deref(), Some("cli_bm1"));
+    }
+
+    #[test]
+    fn upsert_messages_batch_is_idempotent_and_skips_identical_updates_inv4() {
+        let mut store = MessageStore::open_in_memory().unwrap();
+        assert_eq!(store.upsert_messages_batch(&[]).unwrap(), 0);
+
+        let batch = vec![
+            StoredMessage {
+                msg_id: "ub_1".into(),
+                thread_id: "t_ub".into(),
+                sender_id: "u1".into(),
+                sender_name: "Alice".into(),
+                text: "Xin chào".into(),
+                msg_type: "chat.text".into(),
+                ts: 1000,
+                is_outgoing: false,
+                raw_json: r#"{"v":1}"#.into(),
+            },
+            StoredMessage {
+                msg_id: "ub_2".into(),
+                thread_id: "t_ub".into(),
+                sender_id: "u2".into(),
+                sender_name: "Bob".into(),
+                text: "Thứ hai".into(),
+                msg_type: "chat.text".into(),
+                ts: 2000,
+                is_outgoing: true,
+                raw_json: r#"{"v":1}"#.into(),
+            },
+        ];
+
+        assert_eq!(store.upsert_messages_batch(&batch).unwrap(), 2);
+        assert_eq!(store.message_count().unwrap(), 2);
+
+        // Re-delivering identical rows with non-empty raw_json must not duplicate or trigger UPDATE writes (INV-4).
+        let changes_before = store.conn.total_changes();
+        assert_eq!(store.upsert_messages_batch(&batch).unwrap(), 0);
+        assert_eq!(store.conn.total_changes(), changes_before);
+        assert_eq!(store.message_count().unwrap(), 2);
+
+        // Changing text or raw_json updates the existing row and FTS5 index without duplicating.
+        let mut modified = batch[0].clone();
+        modified.text = "Nội dung cập nhật".into();
+        modified.raw_json = r#"{"v":2}"#.into();
+        assert_eq!(store.upsert_messages_batch(&[modified]).unwrap(), 0);
+        assert!(store.conn.total_changes() > changes_before);
+        assert_eq!(store.message_count().unwrap(), 2);
+        assert_eq!(store.search_messages("cap nhat", 10).unwrap().len(), 1);
+        assert!(store.search_messages("xin chao", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn upsert_messages_batch_rolls_back_atomically_on_error() {
+        let mut store = MessageStore::open_in_memory().unwrap();
+        store
+            .conn
+            .execute_batch(
+                "CREATE TRIGGER fail_on_poison_msg
+                 BEFORE INSERT ON messages
+                 WHEN NEW.msg_id = 'poison_3'
+                 BEGIN
+                     SELECT RAISE(ABORT, 'simulated mid-batch failure');
+                 END;",
+            )
+            .unwrap();
+
+        let batch: Vec<StoredMessage> = (1..=5)
+            .map(|i| StoredMessage {
+                msg_id: if i == 3 {
+                    "poison_3".into()
+                } else {
+                    format!("atomic_{i}")
+                },
+                thread_id: "t_atomic".into(),
+                sender_id: "u1".into(),
+                sender_name: "Alice".into(),
+                text: format!("msg {i}"),
+                msg_type: "chat.text".into(),
+                ts: i * 1000,
+                is_outgoing: false,
+                raw_json: String::new(),
+            })
+            .collect();
+
+        let err = store.upsert_messages_batch(&batch).unwrap_err();
+        assert!(err.to_string().contains("simulated mid-batch failure"));
+        assert!(store.is_autocommit());
+        assert_eq!(store.message_count().unwrap(), 0);
     }
 }

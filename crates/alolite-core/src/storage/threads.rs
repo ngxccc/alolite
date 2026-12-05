@@ -1,4 +1,5 @@
 use std::collections::{BTreeSet, HashMap};
+use std::sync::LazyLock;
 
 use anyhow::Result;
 use rusqlite::{params, OptionalExtension};
@@ -12,12 +13,76 @@ use crate::protocol::wire::strip_group_prefix;
 
 pub(crate) use super::hydration::merge_unread_monotonic;
 pub use super::hydration::HydrateRepairs;
+use super::messages::MessageUpsertStmts;
 pub use super::models::CachedMessageWireData;
 
 use super::models::{MessageStore, StoredMessage, StoredThread};
 
 const UNREAD_STATE_COLS: &str =
     "last_seen_id, unread_ids_json, mention_ids_json, is_marked_unread, is_muted, muted_until";
+
+const UPSERT_THREAD_GENERIC_SQL: &str = "INSERT INTO threads (thread_id, name, is_group, last_ts)
+     VALUES (?1, ?2, ?3, ?4)
+     ON CONFLICT(thread_id) DO UPDATE SET
+         name = CASE WHEN trim(threads.name) = '' THEN excluded.name ELSE threads.name END,
+         is_group = excluded.is_group,
+         last_ts = MAX(COALESCE(last_ts, 0), excluded.last_ts)";
+
+const UPSERT_THREAD_NAMED_SQL: &str = "INSERT INTO threads (thread_id, name, is_group, last_ts)
+     VALUES (?1, ?2, ?3, ?4)
+     ON CONFLICT(thread_id) DO UPDATE SET
+         name = excluded.name,
+         is_group = excluded.is_group,
+         last_ts = MAX(COALESCE(last_ts, 0), excluded.last_ts)";
+
+const WRITE_THREAD_UNREAD_SQL: &str = "UPDATE threads
+     SET last_seen_id = ?2,
+         unread_ids_json = ?3,
+         mention_ids_json = ?4,
+         is_marked_unread = ?5,
+         is_muted = ?6,
+         muted_until = ?7
+     WHERE thread_id = ?1";
+
+const LOAD_SYNC_STATE_SQL: &str = "SELECT value FROM sync_state WHERE key = ?1";
+
+const SAVE_SYNC_STATE_SQL: &str = "INSERT INTO sync_state (key, value) VALUES (?1, ?2)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value";
+
+static ALL_THREADS_SQL: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "SELECT {} FROM threads ORDER BY last_ts DESC",
+        StoredThread::SELECT_COLS
+    )
+});
+
+static LOAD_THREAD_UNREADS_SQL: LazyLock<String> =
+    LazyLock::new(|| format!("SELECT thread_id, {UNREAD_STATE_COLS} FROM threads"));
+
+static LOAD_THREAD_UNREAD_SINGLE_SQL: LazyLock<String> =
+    LazyLock::new(|| format!("SELECT {UNREAD_STATE_COLS} FROM threads WHERE thread_id = ?1"));
+
+static FIND_THREAD_META_EXACT_SQL: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "SELECT {} FROM threads WHERE thread_id = ?1",
+        StoredThread::SELECT_COLS
+    )
+});
+
+static FIND_THREAD_META_ALIAS_SQL: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "SELECT {} FROM threads
+         WHERE is_group != 0 AND thread_id IN (?1, ?2, ?3, ?4)
+         ORDER BY CASE thread_id
+             WHEN ?1 THEN 0
+             WHEN ?2 THEN 1
+             WHEN ?3 THEN 2
+             ELSE 3
+         END
+         LIMIT 1",
+        StoredThread::SELECT_COLS
+    )
+});
 
 fn map_unread_state_row(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<UnreadState> {
     let last_seen_id: Option<String> = row.get(offset)?;
@@ -42,28 +107,18 @@ fn map_unread_state_row(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Res
 
 pub(super) fn upsert_thread_on_conn(conn: &rusqlite::Connection, t: &StoredThread) -> Result<()> {
     // Guard against clobbering a real name already persisted in SQLite with `"Nhóm <gid>"` / `"Người dùng <uid>"`.
-    let name_sql = if is_generic_thread_name(&t.name) {
-        "CASE WHEN trim(threads.name) = '' THEN excluded.name ELSE threads.name END"
+    let sql = if is_generic_thread_name(&t.name) {
+        UPSERT_THREAD_GENERIC_SQL
     } else {
-        "excluded.name"
+        UPSERT_THREAD_NAMED_SQL
     };
-    let sql = format!(
-        "INSERT INTO threads (thread_id, name, is_group, last_ts)
-         VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT(thread_id) DO UPDATE SET
-             name = {name_sql},
-             is_group = excluded.is_group,
-             last_ts = MAX(COALESCE(last_ts, 0), excluded.last_ts)"
-    );
-    conn.execute(
-        &sql,
-        params![
-            t.thread_id,
-            t.name,
-            if t.is_group { 1 } else { 0 },
-            t.last_ts,
-        ],
-    )?;
+    let mut stmt = conn.prepare_cached(sql)?;
+    stmt.execute(params![
+        t.thread_id,
+        t.name,
+        i64::from(t.is_group),
+        t.last_ts,
+    ])?;
     Ok(())
 }
 
@@ -100,11 +155,7 @@ impl MessageStore {
     }
 
     pub fn all_threads(&self) -> Result<Vec<StoredThread>> {
-        let sql = format!(
-            "SELECT {} FROM threads ORDER BY last_ts DESC",
-            StoredThread::SELECT_COLS
-        );
-        let mut stmt = self.conn.prepare(&sql)?;
+        let mut stmt = self.conn.prepare_cached(ALL_THREADS_SQL.as_str())?;
         let rows = stmt.query_map([], StoredThread::from_row)?;
         let mut out = Vec::new();
         for r in rows {
@@ -114,8 +165,7 @@ impl MessageStore {
     }
 
     pub fn load_thread_unreads(&self) -> Result<HashMap<String, UnreadState>> {
-        let sql = format!("SELECT thread_id, {UNREAD_STATE_COLS} FROM threads");
-        let mut stmt = self.conn.prepare(&sql)?;
+        let mut stmt = self.conn.prepare_cached(LOAD_THREAD_UNREADS_SQL.as_str())?;
         let rows = stmt.query_map([], |row| {
             let thread_id: String = row.get(0)?;
             let state = map_unread_state_row(row, 1)?;
@@ -182,8 +232,9 @@ impl MessageStore {
     }
 
     pub(crate) fn load_thread_unread_single(&self, thread_id: &str) -> Result<Option<UnreadState>> {
-        let sql = format!("SELECT {UNREAD_STATE_COLS} FROM threads WHERE thread_id = ?1");
-        let mut stmt = self.conn.prepare(&sql)?;
+        let mut stmt = self
+            .conn
+            .prepare_cached(LOAD_THREAD_UNREAD_SINGLE_SQL.as_str())?;
         stmt.query_row(params![thread_id], |row| map_unread_state_row(row, 0))
             .optional()
             .map_err(Into::into)
@@ -198,14 +249,8 @@ impl MessageStore {
         key: &str,
         log_tag: &str,
     ) -> Result<Option<T>> {
-        let raw: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT value FROM sync_state WHERE key = ?1",
-                [key],
-                |row| row.get(0),
-            )
-            .optional()?;
+        let mut stmt = self.conn.prepare_cached(LOAD_SYNC_STATE_SQL)?;
+        let raw: Option<String> = stmt.query_row([key], |row| row.get(0)).optional()?;
         Ok(raw.and_then(|s| match serde_json::from_str::<T>(&s) {
             Ok(val) => Some(val),
             Err(e) => {
@@ -236,13 +281,11 @@ impl MessageStore {
         thread_id: &str,
         is_group: bool,
     ) -> Result<Option<StoredThread>> {
-        let exact_sql = format!(
-            "SELECT {} FROM threads WHERE thread_id = ?1",
-            StoredThread::SELECT_COLS
-        );
-        let exact = self
+        let mut exact_stmt = self
             .conn
-            .query_row(&exact_sql, params![thread_id], StoredThread::from_row)
+            .prepare_cached(FIND_THREAD_META_EXACT_SQL.as_str())?;
+        let exact = exact_stmt
+            .query_row(params![thread_id], StoredThread::from_row)
             .optional()?;
         if exact.is_some() || !is_group {
             return Ok(exact);
@@ -252,21 +295,11 @@ impl MessageStore {
         let g_lower = format!("g{clean}");
         let g_upper = format!("G{clean}");
         let group_prefixed = format!("group_{clean}");
-        let alias_sql = format!(
-            "SELECT {} FROM threads
-             WHERE is_group != 0 AND thread_id IN (?1, ?2, ?3, ?4)
-             ORDER BY CASE thread_id
-                 WHEN ?1 THEN 0
-                 WHEN ?2 THEN 1
-                 WHEN ?3 THEN 2
-                 ELSE 3
-             END
-             LIMIT 1",
-            StoredThread::SELECT_COLS
-        );
-        self.conn
+        let mut alias_stmt = self
+            .conn
+            .prepare_cached(FIND_THREAD_META_ALIAS_SQL.as_str())?;
+        alias_stmt
             .query_row(
-                &alias_sql,
                 params![clean, g_lower, g_upper, group_prefixed],
                 StoredThread::from_row,
             )
@@ -282,25 +315,16 @@ fn write_thread_unread_on_conn(
 ) -> Result<()> {
     let unread_json = serde_json::to_string(&state.unread_ids)?;
     let mention_json = serde_json::to_string(&state.mention_ids)?;
-    conn.execute(
-        "UPDATE threads
-         SET last_seen_id = ?2,
-             unread_ids_json = ?3,
-             mention_ids_json = ?4,
-             is_marked_unread = ?5,
-             is_muted = ?6,
-             muted_until = ?7
-         WHERE thread_id = ?1",
-        params![
-            thread_id,
-            state.last_seen_id,
-            unread_json,
-            mention_json,
-            if state.marked_unread { 1 } else { 0 },
-            if state.muted { 1 } else { 0 },
-            state.muted_until,
-        ],
-    )?;
+    let mut stmt = conn.prepare_cached(WRITE_THREAD_UNREAD_SQL)?;
+    stmt.execute(params![
+        thread_id,
+        state.last_seen_id,
+        unread_json,
+        mention_json,
+        i64::from(state.marked_unread),
+        i64::from(state.muted),
+        state.muted_until,
+    ])?;
     Ok(())
 }
 
@@ -310,11 +334,8 @@ fn save_sync_state_json_on_conn<T: Serialize>(
     value: &T,
 ) -> Result<()> {
     let json = serde_json::to_string(value)?;
-    conn.execute(
-        "INSERT INTO sync_state (key, value) VALUES (?1, ?2)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        params![key, json],
-    )?;
+    let mut stmt = conn.prepare_cached(SAVE_SYNC_STATE_SQL)?;
+    stmt.execute(params![key, json])?;
     Ok(())
 }
 
@@ -359,9 +380,25 @@ fn persist_threads_with_sync_state<T: Serialize>(
     })
 }
 
+fn is_bare_default_unread(u: &UnreadState) -> bool {
+    u.last_seen_id.is_none()
+        && u.unread_ids.is_empty()
+        && u.mention_ids.is_empty()
+        && !u.marked_unread
+        && !u.muted
+        && !u.fresh
+        && !u.settings_fresh
+}
+
 fn persist_threads_inner(store: &mut MessageStore, threads: &[Thread]) -> Result<usize> {
     let mut new_count = 0;
-    let existing_unreads = store.load_thread_unreads().unwrap_or_default();
+    let needs_unreads = threads.iter().any(|t| !is_bare_default_unread(&t.unread));
+    let existing_unreads = if needs_unreads {
+        store.load_thread_unreads().unwrap_or_default()
+    } else {
+        HashMap::new()
+    };
+    let mut msg_stmts = MessageUpsertStmts::prepare(&store.conn)?;
     for t in threads {
         let last_ts = t
             .messages
@@ -376,20 +413,23 @@ fn persist_threads_inner(store: &mut MessageStore, threads: &[Thread]) -> Result
             is_group: t.is_group,
             last_ts,
         };
-        store.upsert_thread(&st)?;
+        upsert_thread_on_conn(&store.conn, &st)?;
 
         // Preserve existing SQLite UnreadState when a caller (e.g. archive ingest) passes Default::default().
-        let is_bare_default = t.unread.last_seen_id.is_none()
-            && t.unread.unread_ids.is_empty()
-            && t.unread.mention_ids.is_empty()
-            && !t.unread.marked_unread
-            && !t.unread.muted
-            && !t.unread.fresh
-            && !t.unread.settings_fresh;
-        if !is_bare_default {
-            let mut merged = existing_unreads.get(&t.id).cloned().unwrap_or_default();
-            merge_unread_monotonic(&mut merged, &t.unread);
-            write_thread_unread_on_conn(&store.conn, &t.id, &merged)?;
+        if !is_bare_default_unread(&t.unread) {
+            match existing_unreads.get(&t.id) {
+                Some(existing) => {
+                    let mut merged = existing.clone();
+                    if merge_unread_monotonic(&mut merged, &t.unread) {
+                        write_thread_unread_on_conn(&store.conn, &t.id, &merged)?;
+                    }
+                }
+                None => {
+                    let mut merged = UnreadState::default();
+                    merge_unread_monotonic(&mut merged, &t.unread);
+                    write_thread_unread_on_conn(&store.conn, &t.id, &merged)?;
+                }
+            }
         }
 
         for m in t.messages.iter().filter(|m| m.text != "sendBubbleMessage") {
@@ -398,7 +438,7 @@ fn persist_threads_inner(store: &mut MessageStore, threads: &[Thread]) -> Result
             if sm.msg_id.is_empty() {
                 sm.msg_id = format!("{}_{}", t.id, sm.ts);
             }
-            if store.upsert_message(&sm)? {
+            if msg_stmts.upsert(&sm)? {
                 new_count += 1;
             }
         }

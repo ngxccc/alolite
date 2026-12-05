@@ -97,32 +97,50 @@ pub(crate) fn sync_thread_summary(thread: &mut Thread, mode: SummarySyncMode) {
     }
 }
 
-pub(crate) fn merge_unread_monotonic(target: &mut UnreadState, incoming: &UnreadState) {
+pub(crate) fn merge_unread_monotonic(target: &mut UnreadState, incoming: &UnreadState) -> bool {
+    let mut changed = false;
     if let Some(point) = &incoming.last_seen_id {
+        let prev_seen = target.last_seen_id.as_deref().map(str::to_owned);
+        let prev_unread_len = target.unread_ids.len();
+        let prev_mention_len = target.mention_ids.len();
         target.advance_seen(point);
+        if target.last_seen_id != prev_seen
+            || target.unread_ids.len() != prev_unread_len
+            || target.mention_ids.len() != prev_mention_len
+        {
+            changed = true;
+        }
     }
     for id in &incoming.unread_ids {
         let newer = target
             .last_seen_id
             .as_deref()
             .is_none_or(|point| compare_ids(id, point).is_some_and(|o| o.is_gt()));
-        if newer {
-            target.unread_ids.insert(id.clone());
+        if newer && target.unread_ids.insert(id.clone()) {
+            changed = true;
         }
     }
     for id in &incoming.mention_ids {
-        if target.unread_ids.contains(id) {
-            target.mention_ids.insert(id.clone());
+        if target.unread_ids.contains(id) && target.mention_ids.insert(id.clone()) {
+            changed = true;
         }
     }
     if incoming.settings_fresh || (target.last_seen_id.is_none() && incoming.last_seen_id.is_some())
     {
-        target.muted = incoming.muted;
-        target.muted_until = incoming.muted_until;
-        target.marked_unread = incoming.marked_unread;
-    } else if incoming.marked_unread {
+        if target.muted != incoming.muted
+            || target.muted_until != incoming.muted_until
+            || target.marked_unread != incoming.marked_unread
+        {
+            target.muted = incoming.muted;
+            target.muted_until = incoming.muted_until;
+            target.marked_unread = incoming.marked_unread;
+            changed = true;
+        }
+    } else if incoming.marked_unread && !target.marked_unread {
         target.marked_unread = true;
+        changed = true;
     }
+    changed
 }
 
 fn merge_hydrated_message(existing: &mut ChatMessage, cm: ChatMessage) {
@@ -196,10 +214,11 @@ impl MessageStore {
 
     pub fn apply_hydrate_repairs(&self, repairs: &HydrateRepairs) {
         for (old_id, live_id) in &repairs.cloud_migrations {
-            if let Err(err) = self.conn.execute(
-                "UPDATE messages SET thread_id = ?1 WHERE thread_id = ?2",
-                params![live_id, old_id],
-            ) {
+            if let Err(err) = self
+                .conn
+                .prepare_cached("UPDATE messages SET thread_id = ?1 WHERE thread_id = ?2")
+                .and_then(|mut stmt| stmt.execute(params![live_id, old_id]))
+            {
                 crate::logger::log_tag(
                     "store",
                     crate::logger::LogLevel::Warn,
@@ -208,7 +227,8 @@ impl MessageStore {
             }
             if let Err(err) = self
                 .conn
-                .execute("DELETE FROM threads WHERE thread_id = ?1", params![old_id])
+                .prepare_cached("DELETE FROM threads WHERE thread_id = ?1")
+                .and_then(|mut stmt| stmt.execute(params![old_id]))
             {
                 crate::logger::log_tag(
                     "store",
@@ -218,10 +238,11 @@ impl MessageStore {
             }
         }
         for tid in &repairs.reset_last_ts_ids {
-            if let Err(err) = self.conn.execute(
-                "UPDATE threads SET last_ts = 0 WHERE thread_id = ?1",
-                params![tid],
-            ) {
+            if let Err(err) = self
+                .conn
+                .prepare_cached("UPDATE threads SET last_ts = 0 WHERE thread_id = ?1")
+                .and_then(|mut stmt| stmt.execute(params![tid]))
+            {
                 crate::logger::log_tag(
                     "store",
                     crate::logger::LogLevel::Warn,
@@ -305,7 +326,7 @@ impl MessageStore {
         let tx = self.conn.unchecked_transaction()?;
         let mut owner_of = self
             .conn
-            .prepare("SELECT thread_id FROM messages WHERE msg_id = ?1")?;
+            .prepare_cached("SELECT thread_id FROM messages WHERE msg_id = ?1")?;
 
         let mut loaded_count = 0;
         for t in threads.iter_mut() {

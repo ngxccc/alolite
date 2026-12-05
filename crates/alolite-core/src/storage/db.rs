@@ -471,6 +471,8 @@ pub(crate) fn is_in_memory_path(path: &Path) -> bool {
 }
 
 fn configure_connection_pragmas(conn: &Connection, read_only: bool) -> Result<()> {
+    // Default capacity (16) evicts hot statements once reads, writes, and hydration share a connection.
+    conn.set_prepared_statement_cache_capacity(64);
     if read_only {
         // SQLCipher disables mmap I/O; keep per-reader cache bounded (~4 MiB).
         conn.execute_batch(
