@@ -275,6 +275,10 @@ fn stranger_call_code_to_label(code: u8) -> &'static str {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -325,8 +329,4 @@ mod tests {
         assert!(settings.block_seen);
         assert!(settings.archived_chat_status);
     }
-}
-
-fn default_true() -> bool {
-    true
 }

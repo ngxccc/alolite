@@ -461,6 +461,7 @@ impl Session {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, reason = "unit test assertions")]
 mod tests {
     use serde_json::json;
 
