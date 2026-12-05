@@ -79,7 +79,7 @@ fn migrate_v2_database_adds_composite_index_and_bumps_user_version() {
     let store = MessageStore::open_with_keyring(&db_path, &key_store).unwrap();
     let version = store.schema_version().unwrap();
     assert_eq!(version, CURRENT_SCHEMA_VERSION);
-    assert_eq!(version, 4);
+    assert!(version >= 4);
     assert!(store.has_index("idx_messages_thread_ts_id").unwrap());
 
     let page = store.messages_page("t1", None, 1).unwrap();

@@ -40,12 +40,12 @@ This glossary keeps protocol vocabulary, UI vocabulary, and storage vocabulary a
 
 ## Runtime
 
-| Term           | Definition                                                                                                                                                                                           | Avoid                                |
-| :------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------- |
-| **CoreEngine** | UI-independent Tokio runtime (`crates/alolite-core/src/core/`) owning `Session`, WebSocket and polling loops, SQLite, and MCP/REST. `crates/alolite-desktop` and `alolite-mcp` act as thin adapters. | "backend", "service"                 |
-| **UI thread**  | The Tauri WebView event loop (`apps/desktop/src/`), which must never block on I/O.                                                                                                                   | "frontend"                           |
-| **Store**      | Local SQLite database managed by `MessageStore` (`crates/alolite-core/src/storage/`), paired with a fast-startup JSON snapshot in `storage::thread_cache`.                                           | "cache" (cache is non-authoritative) |
-| **Mutation outbox** | Per-account SQLCipher table (`pending_mutations`, schema v5) coalescing offline `setmute`, `pin`, and `mark_unread` toggles by `(entity_id, op_kind)` for pull-first reconnect reconciliation. | "retry queue", "offline log" |
+| Term                | Definition                                                                                                                                                                                           | Avoid                                |
+| :------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------- |
+| **CoreEngine**      | UI-independent Tokio runtime (`crates/alolite-core/src/core/`) owning `Session`, WebSocket and polling loops, SQLite, and MCP/REST. `crates/alolite-desktop` and `alolite-mcp` act as thin adapters. | "backend", "service"                 |
+| **UI thread**       | The Tauri WebView event loop (`apps/desktop/src/`), which must never block on I/O.                                                                                                                   | "frontend"                           |
+| **Store**           | Local SQLite database managed by `MessageStore` (`crates/alolite-core/src/storage/`), paired with a fast-startup JSON snapshot in `storage::thread_cache`.                                           | "cache" (cache is non-authoritative) |
+| **Mutation outbox** | Per-account SQLCipher table (`pending_mutations`, schema v5) coalescing offline `setmute`, `pin`, and `mark_unread` toggles by `(entity_id, op_kind)` for pull-first reconnect reconciliation.       | "retry queue", "offline log"         |
 
 ## Product and workspace naming
 
