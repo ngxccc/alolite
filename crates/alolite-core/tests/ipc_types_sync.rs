@@ -17,6 +17,9 @@ use alolite_core::core::ipc::{
     DevDiagnosticsSnapshot, ImportSummaryDto, PinnedPackMeta,
 };
 use alolite_core::core::settings::AppSettings;
+use alolite_core::protocol::business::{
+    ServerAutoReplyDraft, ServerAutoReplyRule, ServerAutoReplyScope, ServerAutoReplySnapshot,
+};
 use alolite_core::protocol::messaging::gifs::{GifCategory, GifItem};
 use alolite_core::protocol::messaging::links::{
     LinkMetadata, UrlSafetyCheckResult, UrlSafetyVerdict,
@@ -188,6 +191,10 @@ pub fn generate_ipc_typescript() -> String {
         .register::<AudioDeviceInfo>()
         .register::<AudioDeviceList>()
         .register::<alolite_core::core::AutoReplyRule>()
+        .register::<ServerAutoReplyScope>()
+        .register::<ServerAutoReplyRule>()
+        .register::<ServerAutoReplyDraft>()
+        .register::<ServerAutoReplySnapshot>()
         .register::<UrlSafetyVerdict>()
         .register::<UrlSafetyCheckResult>()
         .register::<AccountPrivacySettings>()

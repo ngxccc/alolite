@@ -235,6 +235,7 @@ pub enum CoreEvent {
     FriendRequestsLoaded(Vec<IncomingFriendRequest>),
     ContactAliasesSynced(HashMap<String, String>),
     ConversationLabelsSynced(ConversationLabelsSnapshot),
+    ServerAutoReplyRulesSynced(crate::protocol::business::ServerAutoReplySnapshot),
     QuoteSent {
         client_message_id: String,
         thread_id: String,

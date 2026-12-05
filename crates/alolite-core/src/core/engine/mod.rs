@@ -16,6 +16,7 @@ use super::events::{CoreEvent, CoreEventSink, NoopEventSink};
 use crate::common::data_dir::AppPaths;
 use crate::common::keyring_store::MasterKeyStore;
 use crate::core::settings::AppSettings;
+use crate::protocol::business::ServerAutoReplySnapshot;
 use crate::protocol::messaging::links::{UrlSafetyCache, SCAN_URL_CACHE_CAPACITY};
 use crate::protocol::messaging::polling::PollState;
 use crate::protocol::messaging::{ConversationLabelsSnapshot, Thread};
@@ -27,6 +28,7 @@ use store_handle::StoreHandle;
 
 mod auth;
 mod background;
+mod business;
 pub mod call;
 mod dispatch;
 mod lifecycle;
@@ -279,6 +281,10 @@ pub struct CoreEngine {
     pub(super) alias_sync_lock: Mutex<()>,
     pub(super) conversation_labels: StdMutex<ConversationLabelsSnapshot>,
     pub(super) label_sync_lock: Mutex<()>,
+    // Short-critical-section cache of synced zBusiness server auto-reply rules; never held across `.await`.
+    pub(super) server_autoreply_rules: StdMutex<ServerAutoReplySnapshot>,
+    // Serializes server auto-reply CRUD mutations to prevent out-of-order snapshot updates.
+    pub(super) server_autoreply_lock: Mutex<()>,
     pub(super) settings: SettingsOwner,
     pub(super) media_pipeline: Arc<crate::services::media_pipeline::MediaDownloadPipeline>,
     rendered_media: Arc<media::RenderedMediaCoordinator>,
@@ -420,6 +426,8 @@ impl CoreEngineBuilder {
             alias_sync_lock: Mutex::new(()),
             conversation_labels: StdMutex::new(ConversationLabelsSnapshot::default()),
             label_sync_lock: Mutex::new(()),
+            server_autoreply_rules: StdMutex::new(ServerAutoReplySnapshot::default()),
+            server_autoreply_lock: Mutex::new(()),
             settings: SettingsOwner::new(settings, settings_path, self.persist_settings),
             media_pipeline,
             rendered_media: Arc::new(media::RenderedMediaCoordinator::new()),

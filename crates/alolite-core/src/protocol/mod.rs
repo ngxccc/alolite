@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod business;
 pub mod call;
 pub mod crypto;
 pub mod endpoints;
@@ -12,6 +13,9 @@ pub mod sync;
 pub mod wire;
 
 pub use auth::{QrConfirmResult, QrLogin, QrScannedProfile};
+pub use business::{
+    ServerAutoReplyDraft, ServerAutoReplyRule, ServerAutoReplyScope, ServerAutoReplySnapshot,
+};
 pub use messaging::{
     CallOutcome, ChatMessage, CloudMessagesPage, ConversationLabel, ConversationLabelsSnapshot,
     DeliveryState, LastMsgsBatch, LinkMetadata, MessageKind, MuteSnapshot, PollBatch, PollState,

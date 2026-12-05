@@ -391,6 +391,13 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	expected_sha256: string | null,
 } } | { type: "SaveAutoreplyRules"; payload: {
 	rules: AutoReplyRule[],
+} } | { type: "SyncServerAutoReplyRules" } | { type: "CreateServerAutoReplyRule"; payload: {
+	draft: ServerAutoReplyDraft,
+} } | { type: "UpdateServerAutoReplyRule"; payload: {
+	id: number,
+	draft: ServerAutoReplyDraft,
+} } | { type: "DeleteServerAutoReplyRule"; payload: {
+	id: number,
 } } | { type: "StartCall"; payload: {
 	peer_id: string,
 	peer_name: string | null,
@@ -535,6 +542,8 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	aliases: { [key in string]: string },
 } } | { type: "ConversationLabelsSynced"; payload: {
 	snapshot: ConversationLabelsSnapshot,
+} } | { type: "ServerAutoReplyRulesSynced"; payload: {
+	snapshot: ServerAutoReplySnapshot,
 } } | { type: "QuoteSent"; payload: {
 	client_message_id: string,
 	thread_id: string,
@@ -808,6 +817,37 @@ export type ScanFinding = {
 	title: string,
 	detail: string,
 	suggestion: string,
+};
+
+export type ServerAutoReplyDraft = {
+	enable: boolean,
+	content: string,
+	start_time: number,
+	end_time: number,
+	recurrence?: string[],
+	scope?: ServerAutoReplyScope,
+	uids?: string[],
+};
+
+export type ServerAutoReplyRule = {
+	id: number,
+	enable: boolean,
+	content: string,
+	start_time: number,
+	end_time: number,
+	recurrence: string[],
+	scope: ServerAutoReplyScope,
+	uids: string[],
+	weight: number,
+	created_time: number,
+	modified_time: number,
+};
+
+export type ServerAutoReplyScope = "everyone" | "strangers" | "specific_friends" | "except_friends" | { other: number };
+
+export type ServerAutoReplySnapshot = {
+	rules: ServerAutoReplyRule[],
+	version: number,
 };
 
 export type SidebarMember = {

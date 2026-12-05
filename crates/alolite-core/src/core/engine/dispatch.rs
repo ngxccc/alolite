@@ -374,6 +374,30 @@ impl CoreEngine {
                     .await
                     .map_err(CoreErrorDto::from_error)?;
             }
+            CoreCommand::SyncServerAutoReplyRules => {
+                self.require_authenticated().await?;
+                self.sync_server_auto_reply_rules()
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
+            CoreCommand::CreateServerAutoReplyRule { draft } => {
+                self.require_authenticated().await?;
+                self.create_server_auto_reply_rule(draft)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
+            CoreCommand::UpdateServerAutoReplyRule { id, draft } => {
+                self.require_authenticated().await?;
+                self.update_server_auto_reply_rule(id, draft)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
+            CoreCommand::DeleteServerAutoReplyRule { id } => {
+                self.require_authenticated().await?;
+                self.delete_server_auto_reply_rule(id)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
             CoreCommand::StartCall {
                 peer_id,
                 peer_name,

@@ -259,6 +259,9 @@ pub enum CoreEventDto {
     ConversationLabelsSynced {
         snapshot: ConversationLabelsSnapshot,
     },
+    ServerAutoReplyRulesSynced {
+        snapshot: crate::protocol::business::ServerAutoReplySnapshot,
+    },
     QuoteSent {
         client_message_id: String,
         thread_id: String,
@@ -573,6 +576,9 @@ impl From<CoreEvent> for CoreEventDto {
             CoreEvent::ContactAliasesSynced(aliases) => Self::ContactAliasesSynced { aliases },
             CoreEvent::ConversationLabelsSynced(snapshot) => {
                 Self::ConversationLabelsSynced { snapshot }
+            }
+            CoreEvent::ServerAutoReplyRulesSynced(snapshot) => {
+                Self::ServerAutoReplyRulesSynced { snapshot }
             }
             CoreEvent::QuoteSent {
                 client_message_id,
@@ -1330,6 +1336,17 @@ pub enum CoreCommand {
     },
     SaveAutoreplyRules {
         rules: Vec<crate::core::AutoReplyRule>,
+    },
+    SyncServerAutoReplyRules,
+    CreateServerAutoReplyRule {
+        draft: crate::protocol::business::ServerAutoReplyDraft,
+    },
+    UpdateServerAutoReplyRule {
+        id: i64,
+        draft: crate::protocol::business::ServerAutoReplyDraft,
+    },
+    DeleteServerAutoReplyRule {
+        id: i64,
     },
     StartCall {
         peer_id: String,

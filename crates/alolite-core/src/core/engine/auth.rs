@@ -191,6 +191,7 @@ impl CoreEngine {
         self.set_known_threads(Vec::new());
         self.clear_contact_aliases();
         self.clear_conversation_labels();
+        self.clear_server_auto_reply_rules();
     }
 
     pub(super) fn capture_auth_rpc_probe(&self) -> (Session, AuthRpcGuard) {

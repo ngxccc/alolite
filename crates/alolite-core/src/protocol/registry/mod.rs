@@ -642,6 +642,19 @@ pub mod voice_call {
         CommandSpec::new(12006, ApiDomain::VoiceCall, "/api/voicecall/conf");
 }
 
+pub mod auto_reply {
+    use super::{ApiDomain, CommandSpec};
+
+    pub const LIST: CommandSpec =
+        CommandSpec::new(12048, ApiDomain::AutoReply, "/api/autoreply/list");
+    pub const CREATE: CommandSpec =
+        CommandSpec::new(12049, ApiDomain::AutoReply, "/api/autoreply/create");
+    pub const UPDATE: CommandSpec =
+        CommandSpec::new(12050, ApiDomain::AutoReply, "/api/autoreply/update");
+    pub const DELETE: CommandSpec =
+        CommandSpec::new(12051, ApiDomain::AutoReply, "/api/autoreply/delete");
+}
+
 pub mod ws;
 
 #[cfg(test)]
