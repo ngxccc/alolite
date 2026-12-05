@@ -306,7 +306,7 @@ impl Session {
         };
 
         let safe_url = self.logged_url(url);
-        let preview = if crate::logger::is_dev_mode() {
+        let preview = if crate::logger::should_log_http_requests() {
             Some(self.format_dev_response_preview(&text))
         } else {
             None

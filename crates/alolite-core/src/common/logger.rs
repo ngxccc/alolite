@@ -764,6 +764,10 @@ pub fn is_dev_mode() -> bool {
     LOGGER.lock().map(|s| s.dev_mode).unwrap_or(false)
 }
 
+pub fn should_log_http_requests() -> bool {
+    is_dev_mode() || log_enabled("http", LogLevel::Debug)
+}
+
 pub fn log_request(
     method: &str,
     url: &RedactedUrl,
@@ -773,7 +777,7 @@ pub fn log_request(
     decrypted_preview: Option<&str>,
     error_msg: Option<&str>,
 ) {
-    if !is_dev_mode() && !log_enabled("http", LogLevel::Debug) {
+    if !should_log_http_requests() {
         return;
     }
     log_tag(
