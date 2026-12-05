@@ -239,13 +239,12 @@ export type BusinessEvent = { type: "BizAccountLoaded"; payload: {
 export type CallOutcome = "completed" | "missed" | "rejected" | "cancelled";
 
 /**  Single active 1-1 ZRTC audio call lifecycle phase (`INV-7`). */
+export type CallPhase = "idle" | "outgoing_ringing" | "incoming_ringing" | "connecting" | "active" | "ending";
+
 export type CameraDeviceInfo = {
 	id: string,
 	name: string,
-	is_default: boolean,
 };
-
-export type CallPhase = "idle" | "outgoing_ringing" | "incoming_ringing" | "connecting" | "active" | "ending";
 
 export type CaptchaChallenge = {
 	token: string,
