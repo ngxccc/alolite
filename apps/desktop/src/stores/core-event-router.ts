@@ -562,6 +562,10 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
     case "CallStateChanged":
       useCallStore.getState().applyCallState(event.payload);
       return;
+
+    case "CallVideoFrame":
+      useCallStore.getState().applyVideoFrame(event.payload);
+      return;
     case "CallAudioLevels":
       useCallStore.getState().applyAudioLevels(event.payload);
       return;

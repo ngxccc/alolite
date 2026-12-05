@@ -369,6 +369,16 @@ impl CoreEngine {
                     .await
                     .map_err(CoreErrorDto::from_error)?;
             }
+            CoreCommand::SetCallCameraEnabled { enabled } => {
+                self.set_call_camera_enabled(enabled)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
+            CoreCommand::SetCallScreenShareEnabled { enabled } => {
+                self.set_call_screen_share_enabled(enabled)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
             CoreCommand::SetCallDevices { mic_id, speaker_id } => {
                 self.set_call_devices(mic_id, speaker_id)
                     .await

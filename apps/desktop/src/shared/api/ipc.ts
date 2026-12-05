@@ -6,6 +6,7 @@ import type {
   AccountProfile,
   AppSettings,
   AudioDeviceList,
+  CameraDeviceInfo,
   AutoReplyRule,
   ChatMessage,
   CoreBootstrapSnapshot,
@@ -396,11 +397,25 @@ export const ipc = {
         peer_avatar: peerAvatar ?? null,
       },
     }),
+  startVideoCall: (peerId: string, peerName?: string | null, peerAvatar?: string | null) =>
+    dispatchStrict({
+      type: "StartVideoCall",
+      payload: {
+        peer_id: peerId,
+        peer_name: peerName ?? null,
+        peer_avatar: peerAvatar ?? null,
+      },
+    }),
   answerCall: (accept: boolean) => dispatch({ type: "AnswerCall", payload: { accept } }),
   endCall: () => dispatch({ type: "EndCall" }),
   setCallMuted: (muted: boolean) => dispatch({ type: "SetCallMuted", payload: { muted } }),
   setCallHeld: (held: boolean) => dispatch({ type: "SetCallHeld", payload: { held } }),
+  setCallCameraEnabled: (enabled: boolean) =>
+    dispatch({ type: "SetCallCameraEnabled", payload: { enabled } }),
+  setCallScreenShareEnabled: (enabled: boolean) =>
+    dispatch({ type: "SetCallScreenShareEnabled", payload: { enabled } }),
   listAudioDevices: () => call<AudioDeviceList>("list_audio_devices"),
+  listCameraDevices: () => call<CameraDeviceInfo[]>("list_camera_devices"),
   setCallDevices: (micId: string | null, speakerId: string | null) =>
     dispatch({
       type: "SetCallDevices",

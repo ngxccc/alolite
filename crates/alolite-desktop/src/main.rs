@@ -322,6 +322,7 @@ async fn main() -> anyhow::Result<()> {
             commands::get_autoreply_rules,
             commands::get_dev_diagnostics,
             commands::list_audio_devices,
+            commands::list_camera_devices,
             commands::open_path_in_os,
             commands::spawn_multi_profile,
             commands::take_pending_deep_link,

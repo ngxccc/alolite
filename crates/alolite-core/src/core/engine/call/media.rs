@@ -298,9 +298,25 @@ impl CallManager {
                         width,
                         height,
                         i420,
-                        is_keyframe,
+                        is_keyframe: _,
                     } => {
-                        let _ = (width, height, i420, is_keyframe);
+                        use base64::Engine as _;
+                        let frame = crate::services::call_media::I420Frame {
+                            width,
+                            height,
+                            data: i420,
+                            timestamp_ms: 0,
+                        };
+                        if let Some(rgba) = crate::services::call_media::video::i420_to_rgba(&frame)
+                        {
+                            let rgba_b64 = base64::engine::general_purpose::STANDARD.encode(rgba);
+                            mgr.sink.emit(CoreEvent::CallVideoFrame {
+                                is_local: false,
+                                width,
+                                height,
+                                rgba_b64,
+                            });
+                        }
                     }
                 }
             }

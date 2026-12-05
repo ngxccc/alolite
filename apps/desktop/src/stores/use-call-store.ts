@@ -16,6 +16,12 @@ interface CallStoreState {
   isIncoming: boolean;
   isMuted: boolean;
   isHeld: boolean;
+  isVideo: boolean;
+  isCameraEnabled: boolean;
+  isScreenSharing: boolean;
+  isPip: boolean;
+  remoteVideoFrame: { width: number; height: number; rgba_b64: string } | null;
+  selectedCameraId: string | null;
   peerMuted: boolean;
   startedAtMs: number | null;
   endReason: string | null;
@@ -32,6 +38,12 @@ interface CallStoreState {
   voiceCallSupported: boolean;
   voiceCallReason: string | null;
   applyCallState: (snap: CallStateSnapshot) => void;
+  applyVideoFrame: (frame: {
+    is_local: boolean;
+    width: number;
+    height: number;
+    rgba_b64: string;
+  }) => void;
   applyAudioLevels: (levels: {
     mic_level: number;
     speaker_level: number;
@@ -40,6 +52,8 @@ interface CallStoreState {
   }) => void;
   setVoiceCallSupport: (supported: boolean, reason: string | null) => void;
   setSelectedDevices: (micId: string | null, speakerId: string | null) => void;
+  setSelectedCamera: (cameraId: string | null) => void;
+  setPip: (pip: boolean) => void;
   setAudioConfig: (
     autoMic: boolean,
     autoSpeaker: boolean,
@@ -49,6 +63,11 @@ interface CallStoreState {
   resetCall: () => void;
 
   startCall: (peerId: string, peerName: string | null, peerAvatar: string | null) => Promise<void>;
+  startVideoCall: (
+    peerId: string,
+    peerName: string | null,
+    peerAvatar: string | null,
+  ) => Promise<void>;
   setCallDevices: (micId: string | null, speakerId: string | null) => Promise<void>;
   setCallAudioConfig: (
     autoMic: boolean,
@@ -68,6 +87,12 @@ export const useCallStore = create<CallStoreState>()(
     isIncoming: false,
     isMuted: false,
     isHeld: false,
+    isVideo: false,
+    isCameraEnabled: false,
+    isScreenSharing: false,
+    isPip: false,
+    remoteVideoFrame: null,
+    selectedCameraId: null,
     peerMuted: false,
     startedAtMs: null,
     endReason: null,
@@ -94,9 +119,27 @@ export const useCallStore = create<CallStoreState>()(
         state.isIncoming = snap.is_incoming;
         state.isMuted = snap.is_muted;
         state.isHeld = snap.is_held;
+        state.isVideo = snap.is_video;
+        state.isCameraEnabled = snap.is_camera_enabled;
+        state.isScreenSharing = snap.is_screen_sharing;
+        if (snap.phase === "idle") {
+          state.isPip = false;
+          state.remoteVideoFrame = null;
+        }
         state.peerMuted = snap.peer_muted;
         state.startedAtMs = snap.started_at_ms;
         state.endReason = snap.end_reason;
+      }),
+
+    applyVideoFrame: (frame) =>
+      set((state) => {
+        if (!frame.is_local) {
+          state.remoteVideoFrame = {
+            width: frame.width,
+            height: frame.height,
+            rgba_b64: frame.rgba_b64,
+          };
+        }
       }),
 
     applyAudioLevels: (levels) =>
@@ -117,6 +160,14 @@ export const useCallStore = create<CallStoreState>()(
       set((state) => {
         state.selectedMicId = micId;
         state.selectedSpeakerId = speakerId;
+      }),
+    setSelectedCamera: (cameraId) =>
+      set((state) => {
+        state.selectedCameraId = cameraId;
+      }),
+    setPip: (pip) =>
+      set((state) => {
+        state.isPip = pip;
       }),
 
     setAudioConfig: (autoMic, autoSpeaker, micVolume, speakerVolume) =>
@@ -147,6 +198,13 @@ export const useCallStore = create<CallStoreState>()(
     startCall: async (peerId, peerName, peerAvatar) => {
       try {
         await getIpcClient().startCall(peerId, peerName, peerAvatar);
+      } catch (err) {
+        useUIStore.getState().showToast(formatIpcError(err), "error");
+      }
+    },
+    startVideoCall: async (peerId, peerName, peerAvatar) => {
+      try {
+        await getIpcClient().startVideoCall(peerId, peerName, peerAvatar);
       } catch (err) {
         useUIStore.getState().showToast(formatIpcError(err), "error");
       }
