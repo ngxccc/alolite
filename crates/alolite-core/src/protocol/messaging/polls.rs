@@ -417,6 +417,7 @@ pub fn build_add_poll_option_params(
     poll_id: i64,
     new_options: &[String],
     voted_option_ids: &[i64],
+    imei: &str,
 ) -> Result<Value> {
     if poll_id <= 0 {
         bail!("Mã bình chọn không hợp lệ");
@@ -435,6 +436,7 @@ pub fn build_add_poll_option_params(
         ("poll_id", json!(poll_id)),
         ("new_options", json!(cleaned)),
         ("voted_option_ids", json!(unique_voted)),
+        ("imei", json!(imei)),
     ]))
 }
 
@@ -658,7 +660,7 @@ pub async fn add_poll_option(
     voted_option_ids: &[i64],
 ) -> Result<Option<PollDetail>> {
     require_login(s)?;
-    let params = build_add_poll_option_params(poll_id, new_options, voted_option_ids)?;
+    let params = build_add_poll_option_params(poll_id, new_options, voted_option_ids, &s.imei)?;
     let resp = s
         .api_get(registry::group_poll::OPTION_ADD, Some(&params))
         .await?;
@@ -765,13 +767,15 @@ mod tests {
             77,
             &["  Bun cha  ".into(), "".into(), "Com tam".into()],
             &[1, 2, 1],
+            "imei-1",
         )
         .unwrap();
         assert_eq!(params["poll_id"], 77);
         assert_eq!(params["new_options"], json!(["Bun cha", "Com tam"]));
         assert_eq!(params["voted_option_ids"], json!([1, 2]));
+        assert_eq!(params["imei"], "imei-1");
 
-        assert!(build_add_poll_option_params(77, &["  ".into()], &[]).is_err());
+        assert!(build_add_poll_option_params(77, &["  ".into()], &[], "imei-1").is_err());
     }
 
     #[test]

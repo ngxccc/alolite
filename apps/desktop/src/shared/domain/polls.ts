@@ -200,16 +200,26 @@ export function getVotedOptionIds(poll: PollDetail): number[] {
  * Single-choice toggles off when clicking the already-selected option (unvote);
  * multi-choice toggles `optionId` within the active selection.
  */
+export function toggleOptionInSelection(current: readonly number[], optionId: number): number[] {
+  return current.includes(optionId)
+    ? current.filter((id) => id !== optionId)
+    : [...current, optionId];
+}
+
+export function haveSamePollSelection(a: readonly number[], b: readonly number[]): boolean {
+  if (a.length !== b.length) return false;
+  const setA = new Set(a);
+  if (setA.size !== b.length) return false;
+  return b.every((id) => setA.has(id));
+}
+
 export function computeNextVoteSelection(poll: PollDetail, optionId: number): number[] {
   const current = getVotedOptionIds(poll);
   const alreadyVoted = current.includes(optionId);
   if (!poll.allow_multi_choices) {
     return alreadyVoted ? [] : [optionId];
   }
-  if (alreadyVoted) {
-    return current.filter((id) => id !== optionId);
-  }
-  return [...current, optionId];
+  return toggleOptionInSelection(current, optionId);
 }
 
 export function isPollExpired(poll: Pick<PollDetail, "expired_time">, nowMs = Date.now()): boolean {
@@ -289,8 +299,14 @@ export function formatPollActivityPillText(
 }
 
 export function formatPollErrorMessage(raw: string): string {
-  const cleaned = raw.replace(/^polls::[a-z_]+:\s*/i, "").trim();
+  const cleaned = raw
+    .replace(/^polls::[a-z_]+:\s*/i, "")
+    .replace(/\s*\(from\s+https?:\/\/[^)]+\)/gi, "")
+    .trim();
   if (!cleaned) return "Thao tác bình chọn thất bại.";
+  if (/error sending request for url|dns error|failed to lookup|timed out/i.test(cleaned)) {
+    return "Không thể kết nối máy chủ bình chọn. Vui lòng thử lại.";
+  }
   if (cleaned.includes("error_code=112")) {
     return "Không thể thay đổi lựa chọn trong bình chọn này.";
   }

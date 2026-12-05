@@ -56,7 +56,7 @@ pub const EXTENDED_FALLBACK_MAP: &[(&str, &str)] = &[
     ("chat_e2e", "https://tt-e2ee-wpa.chat.zalo.me"),
     ("group_e2e", "https://tt-group-e2ee-wpa.chat.zalo.me"),
     ("group_board", "https://groupboard-wpa.chat.zalo.me"),
-    ("group_poll", "https://tt-group-poll-wpa.chat.zalo.me"),
+    ("group_poll", "https://tt-group-wpa.chat.zalo.me"),
     ("boards", "https://boards-wpa.chat.zalo.me"),
     ("up_file", "https://tt-files-wpa.chat.zalo.me"),
     ("zcloud_up_file", "https://zcld.chat.zalo.me"),

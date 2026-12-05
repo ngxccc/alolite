@@ -13,7 +13,9 @@ import {
   isPollExpired,
   isPollVoteLocked,
   resolvePrimaryPollMessageKeys,
+  haveSamePollSelection,
   shouldHidePollResults,
+  toggleOptionInSelection,
   validateCreatePollDraft,
 } from "./polls";
 
@@ -128,6 +130,11 @@ describe("poll domain rules (QC-1, QC-2)", () => {
     const multi = makePoll({ allow_multi_choices: true });
     expect(computeNextVoteSelection(multi, 2)).toEqual([1, 2]);
     expect(computeNextVoteSelection(multi, 1)).toEqual([]);
+
+    const batch = toggleOptionInSelection([1], 2);
+    expect(batch).toEqual([1, 2]);
+    expect(haveSamePollSelection(batch, [2, 1])).toBe(true);
+    expect(haveSamePollSelection(batch, [1])).toBe(false);
   });
 
   test("canViewPollVoters enforces non-zero votes, non-anonymous, and visible preview", () => {
@@ -255,5 +262,10 @@ describe("poll domain rules (QC-1, QC-2)", () => {
     expect(formatPollErrorMessage("polls::create_poll: error_code=166 (Không đủ quyền.)")).toBe(
       "Bạn không đủ quyền thực hiện thao tác này trong nhóm.",
     );
+    expect(
+      formatPollErrorMessage(
+        "error sending request for url (https://tt-group-wpa.chat.zalo.me/api/poll/detail?params=secret)",
+      ),
+    ).toBe("Không thể kết nối máy chủ bình chọn. Vui lòng thử lại.");
   });
 });

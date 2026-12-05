@@ -30,9 +30,11 @@ import {
   formatPollErrorMessage,
   formatPollExpiry,
   getVotedOptionIds,
+  haveSamePollSelection,
   isPollExpired,
   isPollVoteLocked,
   shouldHidePollResults,
+  toggleOptionInSelection,
 } from "@/shared/domain/polls";
 import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
 import {
@@ -116,6 +118,7 @@ export function PollCard({ msg, thread, pollId, pollRevisionCount = 1 }: PollCar
   const [showAddOption, setShowAddOption] = useState(false);
   const [votersOpen, setVotersOpen] = useState(false);
   const [lockDialogOpen, setLockDialogOpen] = useState(false);
+  const [draftSelection, setDraftSelection] = useState<number[] | null>(null);
 
   const lastRevisionRef = useRef(pollRevisionCount);
 
@@ -145,7 +148,10 @@ export function PollCard({ msg, thread, pollId, pollRevisionCount = 1 }: PollCar
     if (isClosedOrExpired && lockDialogOpen) {
       setLockDialogOpen(false);
     }
-  }, [isClosedOrExpired, lockDialogOpen]);
+    if (isClosedOrExpired && draftSelection !== null) {
+      setDraftSelection(null);
+    }
+  }, [isClosedOrExpired, lockDialogOpen, draftSelection]);
 
   if (!pollId) {
     return (
@@ -205,7 +211,15 @@ export function PollCard({ msg, thread, pollId, pollRevisionCount = 1 }: PollCar
   const expiryLabel = formatPollExpiry(poll.expired_time);
   const hideResults = shouldHidePollResults(poll);
   const voteLocked = isPollVoteLocked(poll);
-  const hasVoted = getVotedOptionIds(poll).length > 0;
+  const serverVotedIds = getVotedOptionIds(poll);
+  const hasVoted = serverVotedIds.length > 0;
+  const activeSelection = poll.allow_multi_choices
+    ? (draftSelection ?? serverVotedIds)
+    : serverVotedIds;
+  const hasBatchChanges =
+    poll.allow_multi_choices &&
+    draftSelection !== null &&
+    !haveSamePollSelection(draftSelection, serverVotedIds);
   const anonymousLocked = poll.is_anonymous && hasVoted && !isClosedOrExpired;
   const canLock = canLockPoll(poll, currentUserUin, thread);
   const canAddOption =
@@ -214,10 +228,29 @@ export function PollCard({ msg, thread, pollId, pollRevisionCount = 1 }: PollCar
 
   const handleToggleOption = async (optionId: number) => {
     if (voteLocked || isPending) return;
+    if (poll.allow_multi_choices) {
+      const base = draftSelection ?? serverVotedIds;
+      const next = toggleOptionInSelection(base, optionId);
+      setDraftSelection(haveSamePollSelection(next, serverVotedIds) ? null : next);
+      return;
+    }
     const nextSelection = computeNextVoteSelection(poll, optionId);
     setPending(poll.poll_id, true);
     try {
       await votePoll(poll.poll_id, nextSelection);
+    } catch (err) {
+      recordActionFailure(poll.poll_id, formatPollErrorMessage(formatIpcError(err)));
+    } finally {
+      setPending(poll.poll_id, false);
+    }
+  };
+
+  const handleConfirmBatchVote = async () => {
+    if (!draftSelection || !hasBatchChanges || voteLocked || isPending) return;
+    setPending(poll.poll_id, true);
+    try {
+      await votePoll(poll.poll_id, draftSelection);
+      setDraftSelection(null);
     } catch (err) {
       recordActionFailure(poll.poll_id, formatPollErrorMessage(formatIpcError(err)));
     } finally {
@@ -232,9 +265,10 @@ export function PollCard({ msg, thread, pollId, pollRevisionCount = 1 }: PollCar
     if (!clean) return;
     setPending(poll.poll_id, true);
     try {
-      await addPollOption(poll.poll_id, [clean], getVotedOptionIds(poll));
+      await addPollOption(poll.poll_id, [clean], activeSelection);
       setNewOptionText("");
       setShowAddOption(false);
+      setDraftSelection(null);
     } catch (err) {
       recordActionFailure(poll.poll_id, formatPollErrorMessage(formatIpcError(err)));
     } finally {
@@ -303,6 +337,7 @@ export function PollCard({ msg, thread, pollId, pollRevisionCount = 1 }: PollCar
 
       <div className="flex flex-col gap-1.5">
         {poll.options.map((opt) => {
+          const isSelected = activeSelection.includes(opt.option_id);
           const percent = hideResults ? 0 : calculateOptionPercent(opt.votes, poll.total_votes);
           return (
             <Button
@@ -311,10 +346,10 @@ export function PollCard({ msg, thread, pollId, pollRevisionCount = 1 }: PollCar
               variant="ghost"
               disabled={voteLocked || isPending}
               onClick={() => void handleToggleOption(opt.option_id)}
-              aria-pressed={opt.voted}
+              aria-pressed={isSelected}
               className={cn(
                 "relative flex h-auto w-full items-center justify-between gap-2 overflow-hidden rounded-md border px-2.5 py-2 text-left font-normal transition",
-                opt.voted
+                isSelected
                   ? "border-primary/60 bg-primary/10 text-foreground hover:bg-primary/20 dark:bg-primary/15 dark:hover:bg-primary/25"
                   : "border-border/80 bg-background/70 text-foreground hover:border-foreground/30 hover:bg-background/95 dark:border-border dark:bg-background/60 dark:hover:border-foreground/30 dark:hover:bg-background/90",
                 (voteLocked || isPending) && "cursor-not-allowed opacity-75",
@@ -325,7 +360,7 @@ export function PollCard({ msg, thread, pollId, pollRevisionCount = 1 }: PollCar
                 style={{ width: `${percent}%` }}
                 className={cn(
                   "pointer-events-none absolute inset-y-0 left-0 transition-all",
-                  opt.voted ? "bg-primary/20" : "bg-muted/70",
+                  isSelected ? "bg-primary/20" : "bg-muted/70",
                 )}
               />
               <span className="relative z-10 flex min-w-0 items-center gap-2">
@@ -333,12 +368,12 @@ export function PollCard({ msg, thread, pollId, pollRevisionCount = 1 }: PollCar
                   className={cn(
                     "flex size-4 shrink-0 items-center justify-center border",
                     poll.allow_multi_choices ? "rounded-sm" : "rounded-full",
-                    opt.voted
+                    isSelected
                       ? "border-primary bg-primary text-primary-foreground"
                       : "border-muted-foreground/40 bg-background",
                   )}
                 >
-                  {opt.voted ? <Check className="size-2.5" aria-hidden="true" /> : null}
+                  {isSelected ? <Check className="size-2.5" aria-hidden="true" /> : null}
                 </span>
                 <span title={opt.content} className="truncate text-xs font-medium">
                   {opt.content}
@@ -351,6 +386,30 @@ export function PollCard({ msg, thread, pollId, pollRevisionCount = 1 }: PollCar
           );
         })}
       </div>
+
+      {hasBatchChanges ? (
+        <div className="flex items-center justify-end gap-1.5 pt-0.5">
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            disabled={isPending}
+            onClick={() => setDraftSelection(null)}
+          >
+            Hủy
+          </Button>
+          <Button
+            type="button"
+            variant="default"
+            size="xs"
+            disabled={isPending}
+            onClick={() => void handleConfirmBatchVote()}
+          >
+            {isPending ? <Loader2 className="size-3 animate-spin" aria-hidden="true" /> : null}
+            Xác nhận ({activeSelection.length})
+          </Button>
+        </div>
+      ) : null}
 
       {anonymousLocked ? (
         <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
