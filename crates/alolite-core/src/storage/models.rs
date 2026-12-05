@@ -42,6 +42,24 @@ impl StoredMessage {
             raw_json: row.get(8).unwrap_or_default(),
         })
     }
+
+    pub fn client_message_id(&self) -> Option<String> {
+        if self.raw_json.is_empty() {
+            return None;
+        }
+        serde_json::from_str::<CachedMessageWireData>(&self.raw_json)
+            .ok()
+            .and_then(|meta| meta.client_message_id())
+    }
+
+    pub fn set_reaction(&mut self, reaction: &str) {
+        let mut map = match serde_json::from_str::<serde_json::Value>(&self.raw_json) {
+            Ok(serde_json::Value::Object(map)) => map,
+            _ => serde_json::Map::new(),
+        };
+        map.insert("reactions".into(), serde_json::json!([reaction]));
+        self.raw_json = serde_json::Value::Object(map).to_string();
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -82,7 +100,7 @@ pub struct MessagePage {
 }
 
 pub struct MessageStore {
-    pub conn: Connection,
+    pub(crate) conn: Connection,
 }
 
 impl MessageStore {
@@ -644,5 +662,57 @@ mod tests {
         assert_eq!(hydrated.kind, MessageKind::Call);
         assert_eq!(hydrated.call_outcome, Some(CallOutcome::Completed));
         assert_eq!(hydrated.call_duration_secs, Some(83));
+    }
+
+    #[test]
+    fn stored_message_client_message_id_reads_both_wire_keys_and_handles_empty() {
+        let mut msg = StoredMessage {
+            msg_id: "m1".into(),
+            thread_id: "t1".into(),
+            sender_id: "u1".into(),
+            sender_name: "Alice".into(),
+            text: "hi".into(),
+            msg_type: "chat.text".into(),
+            ts: 1000,
+            is_outgoing: false,
+            raw_json: String::new(),
+        };
+        assert_eq!(msg.client_message_id(), None);
+
+        msg.raw_json = r#"{"client_message_id":"cli_123"}"#.into();
+        assert_eq!(msg.client_message_id().as_deref(), Some("cli_123"));
+
+        msg.raw_json = r#"{"cliMsgId":"987654321"}"#.into();
+        assert_eq!(msg.client_message_id().as_deref(), Some("987654321"));
+
+        msg.raw_json = "not-json".into();
+        assert_eq!(msg.client_message_id(), None);
+    }
+
+    #[test]
+    fn stored_message_set_reaction_preserves_metadata_and_handles_non_object_json() {
+        let mut msg = StoredMessage {
+            msg_id: "m1".into(),
+            thread_id: "t1".into(),
+            sender_id: "u1".into(),
+            sender_name: "Alice".into(),
+            text: "hi".into(),
+            msg_type: "chat.text".into(),
+            ts: 1000,
+            is_outgoing: false,
+            raw_json: r#"{"client_message_id":"cli_42","is_pinned":true}"#.into(),
+        };
+
+        msg.set_reaction("/-heart");
+        assert_eq!(msg.client_message_id().as_deref(), Some("cli_42"));
+        let hydrated = stored_message_to_chat_message(msg.clone());
+        assert!(hydrated.is_pinned);
+        assert_eq!(hydrated.reactions, vec!["❤️".to_string()]);
+
+        // Non-object raw_json must coerce to a JSON object instead of failing or dropping the reaction.
+        msg.raw_json = "[]".into();
+        msg.set_reaction("/-strong");
+        let hydrated2 = stored_message_to_chat_message(msg);
+        assert_eq!(hydrated2.reactions, vec!["👍".to_string()]);
     }
 }

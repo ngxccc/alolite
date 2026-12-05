@@ -1,4 +1,6 @@
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 use super::hydration::{
     merge_unread_monotonic, sort_messages_by_ts, sync_thread_summary, SummarySyncMode,
@@ -7,13 +9,125 @@ use super::models::MessageStore;
 use crate::common::data_dir::AppPaths;
 use crate::protocol::messaging::threads::{deduplicate_threads, Thread};
 
-// Serializes read-modify-write cycles on `threads_cache.json` / `accounts/{uin}_threads.json`
-// across concurrent `spawn_blocking` tasks without holding locks across `.await`.
-static CACHE_LOCK: Mutex<()> = Mutex::new(());
+// Per-path lock registry serializing read-modify-write cycles on each thread cache file
+// across concurrent `spawn_blocking` tasks without cross-account contention or holding locks across `.await`.
+static CACHE_LOCKS: LazyLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn cache_file_path(paths: &AppPaths, active_uin: &str) -> PathBuf {
+    if !active_uin.is_empty() {
+        paths.account_threads_cache_file(active_uin)
+    } else {
+        paths.threads_cache_file()
+    }
+}
+
+fn canonical_lock_key(path: &Path) -> PathBuf {
+    let mut existing = path;
+    let mut tail = Vec::new();
+    while !existing.exists() {
+        let Some(parent) = existing.parent() else {
+            break;
+        };
+        if let Some(name) = existing.file_name() {
+            tail.push(name.to_os_string());
+        }
+        if parent.as_os_str().is_empty() {
+            existing = Path::new(".");
+            break;
+        }
+        existing = parent;
+    }
+    let mut base = std::fs::canonicalize(existing).unwrap_or_else(|_| existing.to_path_buf());
+    for seg in tail.into_iter().rev() {
+        base.push(seg);
+    }
+    let mut normalized = PathBuf::new();
+    for comp in base.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
+}
+
+fn cache_lock_for(paths: &AppPaths, active_uin: &str) -> Arc<Mutex<()>> {
+    let key = canonical_lock_key(&cache_file_path(paths, active_uin));
+    let mut map = CACHE_LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(existing) = map.get(&key).and_then(Weak::upgrade) {
+        return existing;
+    }
+    if map.len() > 64 {
+        map.retain(|_, weak| weak.strong_count() > 0);
+    }
+    let lock = Arc::new(Mutex::new(()));
+    map.insert(key, Arc::downgrade(&lock));
+    lock
+}
+
+fn with_cache_lock<T, F>(paths: &AppPaths, active_uin: &str, f: F) -> T
+where
+    F: FnOnce() -> T,
+{
+    let lock = cache_lock_for(paths, active_uin);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    f()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadPresentationPatch {
+    pub thread_id: String,
+    pub is_group: bool,
+    pub pinned: Option<bool>,
+    pub muted: Option<(bool, Option<i64>)>,
+    pub hidden: Option<bool>,
+}
+
+impl ThreadPresentationPatch {
+    pub fn pinned(thread_id: impl Into<String>, is_group: bool, pinned: bool) -> Self {
+        Self {
+            thread_id: thread_id.into(),
+            is_group,
+            pinned: Some(pinned),
+            muted: None,
+            hidden: None,
+        }
+    }
+
+    pub fn muted(
+        thread_id: impl Into<String>,
+        is_group: bool,
+        muted: bool,
+        muted_until: Option<i64>,
+    ) -> Self {
+        Self {
+            thread_id: thread_id.into(),
+            is_group,
+            pinned: None,
+            muted: Some((muted, muted_until)),
+            hidden: None,
+        }
+    }
+
+    pub fn hidden(thread_id: impl Into<String>, is_group: bool, hidden: bool) -> Self {
+        Self {
+            thread_id: thread_id.into(),
+            is_group,
+            pinned: None,
+            muted: None,
+            hidden: Some(hidden),
+        }
+    }
+}
 
 pub fn load_threads_cache(paths: &AppPaths, active_uin: &str) -> Vec<Thread> {
-    let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    load_threads_cache_unlocked(paths, active_uin)
+    with_cache_lock(paths, active_uin, || {
+        load_threads_cache_unlocked(paths, active_uin)
+    })
 }
 
 fn load_threads_cache_unlocked(paths: &AppPaths, active_uin: &str) -> Vec<Thread> {
@@ -50,21 +164,69 @@ pub fn update_cached_thread_unread(
     if thread_id.is_empty() {
         return;
     }
-    let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut threads = load_threads_cache_unlocked(paths, active_uin);
-    if let Some(t) = threads.iter_mut().find(|t| t.id == thread_id) {
-        if let Some(msg_id) = last_msg_id {
-            if !msg_id.is_empty() {
-                t.unread.advance_seen(msg_id);
+    with_cache_lock(paths, active_uin, || {
+        let mut threads = load_threads_cache_unlocked(paths, active_uin);
+        if let Some(t) = threads.iter_mut().find(|t| t.id == thread_id) {
+            if let Some(msg_id) = last_msg_id {
+                if !msg_id.is_empty() {
+                    t.unread.advance_seen(msg_id);
+                }
+                t.unread.unread_ids.clear();
+                t.unread.mention_ids.clear();
             }
-            t.unread.unread_ids.clear();
-            t.unread.mention_ids.clear();
+            if let Some(mu) = marked_unread {
+                t.unread.marked_unread = mu;
+            }
+            save_threads_cache_unlocked(paths, active_uin, &threads);
         }
-        if let Some(mu) = marked_unread {
-            t.unread.marked_unread = mu;
-        }
-        save_threads_cache_unlocked(paths, active_uin, &threads);
+    });
+}
+
+/// Applies a batch of thread presentation patches under a single per-path cache lock RMW cycle.
+/// Returns `true` when at least one cached thread matched and a save was attempted.
+pub fn apply_cached_thread_presentation_patches(
+    paths: &AppPaths,
+    active_uin: &str,
+    patches: &[ThreadPresentationPatch],
+) -> bool {
+    if patches.is_empty() || patches.iter().all(|p| p.thread_id.is_empty()) {
+        return false;
     }
+    with_cache_lock(paths, active_uin, || {
+        let mut threads = load_threads_cache_unlocked(paths, active_uin);
+        let mut changed = false;
+        for patch in patches {
+            if patch.thread_id.is_empty() {
+                continue;
+            }
+            let clean = crate::protocol::wire::strip_group_prefix(&patch.thread_id).trim();
+            for t in threads.iter_mut() {
+                let matches = t.id == patch.thread_id
+                    || (patch.is_group
+                        && t.is_group
+                        && crate::protocol::wire::strip_group_prefix(&t.id).trim() == clean);
+                if !matches {
+                    continue;
+                }
+                if let Some(p) = patch.pinned {
+                    t.presentation.pinned = p;
+                }
+                if let Some((m, until)) = patch.muted {
+                    t.presentation.muted = m;
+                    t.unread.muted = m;
+                    t.unread.muted_until = until;
+                }
+                if let Some(h) = patch.hidden {
+                    t.presentation.hidden = h;
+                }
+                changed = true;
+            }
+        }
+        if changed {
+            save_threads_cache_unlocked(paths, active_uin, &threads);
+        }
+        changed
+    })
 }
 
 pub fn update_cached_thread_presentation(
@@ -79,34 +241,14 @@ pub fn update_cached_thread_presentation(
     if thread_id.is_empty() {
         return;
     }
-    let clean = crate::protocol::wire::strip_group_prefix(thread_id).trim();
-    let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut threads = load_threads_cache_unlocked(paths, active_uin);
-    let mut changed = false;
-    for t in threads.iter_mut() {
-        let matches = t.id == thread_id
-            || (is_group
-                && t.is_group
-                && crate::protocol::wire::strip_group_prefix(&t.id).trim() == clean);
-        if !matches {
-            continue;
-        }
-        if let Some(p) = pinned {
-            t.presentation.pinned = p;
-        }
-        if let Some((m, until)) = muted {
-            t.presentation.muted = m;
-            t.unread.muted = m;
-            t.unread.muted_until = until;
-        }
-        if let Some(h) = hidden {
-            t.presentation.hidden = h;
-        }
-        changed = true;
-    }
-    if changed {
-        save_threads_cache_unlocked(paths, active_uin, &threads);
-    }
+    let patch = ThreadPresentationPatch {
+        thread_id: thread_id.to_string(),
+        is_group,
+        pinned,
+        muted,
+        hidden,
+    };
+    apply_cached_thread_presentation_patches(paths, active_uin, &[patch]);
 }
 
 pub(crate) fn merge_thread_updates_in_memory(threads: &mut Vec<Thread>, updates: &[Thread]) {
@@ -167,23 +309,25 @@ pub fn merge_threads_into_cache(paths: &AppPaths, active_uin: &str, updates: &[T
     if updates.is_empty() {
         return;
     }
-    let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut threads = load_threads_cache_unlocked(paths, active_uin);
-    merge_thread_updates_in_memory(&mut threads, updates);
-    save_threads_cache_unlocked(paths, active_uin, &threads);
+    with_cache_lock(paths, active_uin, || {
+        let mut threads = load_threads_cache_unlocked(paths, active_uin);
+        merge_thread_updates_in_memory(&mut threads, updates);
+        save_threads_cache_unlocked(paths, active_uin, &threads);
+    });
 }
 
 pub fn remove_cached_thread(paths: &AppPaths, active_uin: &str, aliases: &[String]) {
     if aliases.is_empty() {
         return;
     }
-    let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut threads = load_threads_cache_unlocked(paths, active_uin);
-    let before = threads.len();
-    threads.retain(|t| !aliases.iter().any(|alias| alias == &t.id));
-    if threads.len() != before {
-        save_threads_cache_unlocked(paths, active_uin, &threads);
-    }
+    with_cache_lock(paths, active_uin, || {
+        let mut threads = load_threads_cache_unlocked(paths, active_uin);
+        let before = threads.len();
+        threads.retain(|t| !aliases.iter().any(|alias| alias == &t.id));
+        if threads.len() != before {
+            save_threads_cache_unlocked(paths, active_uin, &threads);
+        }
+    });
 }
 
 pub(crate) fn rebuild_thread_summary_after_removal(thread: &mut Thread) {
@@ -238,25 +382,27 @@ pub fn remove_cached_message(
     if aliases.is_empty() || (msg_id.is_empty() && ts <= 0) {
         return;
     }
-    let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut threads = load_threads_cache_unlocked(paths, active_uin);
-    let mut changed = false;
-    for t in threads.iter_mut() {
-        if !aliases.iter().any(|alias| alias == &t.id) {
-            continue;
+    with_cache_lock(paths, active_uin, || {
+        let mut threads = load_threads_cache_unlocked(paths, active_uin);
+        let mut changed = false;
+        for t in threads.iter_mut() {
+            if !aliases.iter().any(|alias| alias == &t.id) {
+                continue;
+            }
+            if strip_message_from_thread(t, msg_id, ts) {
+                changed = true;
+            }
         }
-        if strip_message_from_thread(t, msg_id, ts) {
-            changed = true;
+        if changed {
+            save_threads_cache_unlocked(paths, active_uin, &threads);
         }
-    }
-    if changed {
-        save_threads_cache_unlocked(paths, active_uin, &threads);
-    }
+    });
 }
 
 pub fn save_threads_cache(paths: &AppPaths, active_uin: &str, threads: &[Thread]) {
-    let _guard = CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    save_threads_cache_unlocked(paths, active_uin, threads);
+    with_cache_lock(paths, active_uin, || {
+        save_threads_cache_unlocked(paths, active_uin, threads);
+    });
 }
 
 fn save_threads_cache_unlocked(paths: &AppPaths, active_uin: &str, threads: &[Thread]) {
@@ -277,11 +423,7 @@ fn save_threads_cache_unlocked(paths: &AppPaths, active_uin: &str, threads: &[Th
         })
         .collect();
     if let Ok(text) = serde_json::to_string(&slim) {
-        let dest = if !active_uin.is_empty() {
-            paths.account_threads_cache_file(active_uin)
-        } else {
-            paths.threads_cache_file()
-        };
+        let dest = cache_file_path(paths, active_uin);
         if crate::common::data_dir::ensure_parent_dir(&dest).is_ok() {
             if let Err(err) = crate::common::data_dir::write_private_atomic(&dest, text.as_bytes())
             {
@@ -614,5 +756,67 @@ mod tests {
         // Verify SQLite threads.last_ts was rolled back to m1's timestamp
         let stored_threads = store.all_threads().unwrap();
         assert_eq!(stored_threads[0].last_ts, 1_700_000_000_000);
+    }
+
+    #[test]
+    fn apply_cached_thread_presentation_patches_batches_and_composes_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path());
+        let uin = "9001";
+        let initial = vec![
+            Thread {
+                id: "u1".into(),
+                name: "Alice".into(),
+                is_group: false,
+                ..Default::default()
+            },
+            Thread {
+                id: "g555".into(),
+                name: "Core".into(),
+                is_group: true,
+                ..Default::default()
+            },
+        ];
+        save_threads_cache(&paths, uin, &initial);
+
+        assert!(!apply_cached_thread_presentation_patches(&paths, uin, &[]));
+
+        let patches = vec![
+            ThreadPresentationPatch::pinned("u1", false, true),
+            ThreadPresentationPatch::hidden("u1", false, true),
+            ThreadPresentationPatch::muted("group_555", true, true, Some(1_900_000_000)),
+        ];
+        assert!(apply_cached_thread_presentation_patches(
+            &paths, uin, &patches
+        ));
+
+        let loaded = load_threads_cache(&paths, uin);
+        let u1 = loaded.iter().find(|t| t.id == "u1").unwrap();
+        assert!(u1.presentation.pinned);
+        assert!(u1.presentation.hidden);
+
+        let grp = loaded.iter().find(|t| t.id == "g555").unwrap();
+        assert!(grp.presentation.muted);
+        assert!(grp.unread.muted);
+        assert_eq!(grp.unread.muted_until, Some(1_900_000_000));
+    }
+
+    #[test]
+    fn per_path_cache_lock_isolates_accounts_and_stays_stable_across_creation() {
+        let dir_a = tempfile::tempdir().unwrap();
+        let dir_b = tempfile::tempdir().unwrap();
+        let paths_a = AppPaths::new(dir_a.path());
+        let paths_b = AppPaths::new(dir_b.path());
+
+        let lock_a1_before = cache_lock_for(&paths_a, "111");
+        let lock_a2 = cache_lock_for(&paths_a, "222");
+        let lock_b1 = cache_lock_for(&paths_b, "111");
+
+        assert!(!Arc::ptr_eq(&lock_a1_before, &lock_a2));
+        assert!(!Arc::ptr_eq(&lock_a1_before, &lock_b1));
+
+        save_threads_cache(&paths_a, "111", &[]);
+        let lock_a1_after = cache_lock_for(&paths_a, "111");
+        assert!(Arc::ptr_eq(&lock_a1_before, &lock_a1_after));
     }
 }

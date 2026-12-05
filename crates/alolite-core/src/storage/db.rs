@@ -581,6 +581,21 @@ impl MessageStore {
         res
     }
 
+    pub fn schema_version(&self) -> Result<i64> {
+        let version: i64 = self.conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        Ok(version)
+    }
+
+    #[doc(hidden)]
+    pub fn has_index(&self, name: &str) -> Result<bool> {
+        let exists: i64 = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1)",
+            rusqlite::params![name],
+            |r| r.get(0),
+        )?;
+        Ok(exists != 0)
+    }
+
     pub(crate) fn is_autocommit(&self) -> bool {
         self.conn.is_autocommit()
     }

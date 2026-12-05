@@ -77,22 +77,10 @@ fn migrate_v2_database_adds_composite_index_and_bumps_user_version() {
 
     let key_store = test_key_store();
     let store = MessageStore::open_with_keyring(&db_path, &key_store).unwrap();
-    let version: i64 = store
-        .conn
-        .query_row("PRAGMA user_version", [], |r| r.get(0))
-        .unwrap();
+    let version = store.schema_version().unwrap();
     assert_eq!(version, CURRENT_SCHEMA_VERSION);
     assert_eq!(version, 4);
-
-    let index_exists: i64 = store
-        .conn
-        .query_row(
-            "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_messages_thread_ts_id'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(index_exists, 1);
+    assert!(store.has_index("idx_messages_thread_ts_id").unwrap());
 
     let page = store.messages_page("t1", None, 1).unwrap();
     assert_eq!(page.messages.len(), 1);
@@ -177,82 +165,84 @@ fn cursor_pagination_p95_under_10ms_on_100k_row_sqlcipher_pool_fixture() {
     const PAGE_SIZE: usize = 50;
     const ITERATIONS: usize = 100;
 
-    // Seed 100,000 rows in a single transaction on the write connection.
-    pool.write(|store| {
-        let tx = store.conn.unchecked_transaction()?;
-        tx.execute(
-            "INSERT INTO threads (thread_id, name, is_group, last_ts) VALUES (?1, ?2, 0, ?3)",
-            rusqlite::params!["thread-hot", "Hot Thread", 1_700_050_000_000_i64],
-        )?;
-        for t in 0..BG_THREADS {
-            tx.execute(
-                "INSERT INTO threads (thread_id, name, is_group, last_ts) VALUES (?1, ?2, 0, ?3)",
-                rusqlite::params![
-                    format!("thread-bg-{t:02}"),
-                    format!("Bg User {t}"),
-                    1_700_001_000_000_i64
-                ],
-            )?;
-        }
+    // Seed 100,000 rows in bounded chunks via the public batch upsert API.
+    let mut seed_threads = Vec::with_capacity(BG_THREADS + 1);
+    seed_threads.push(StoredThread {
+        thread_id: "thread-hot".into(),
+        name: "Hot Thread".into(),
+        is_group: false,
+        last_ts: 1_700_050_000_000,
+    });
+    for t in 0..BG_THREADS {
+        seed_threads.push(StoredThread {
+            thread_id: format!("thread-bg-{t:02}"),
+            name: format!("Bg User {t}"),
+            is_group: false,
+            last_ts: 1_700_001_000_000,
+        });
+    }
+    pool.write(|store| store.batch_upsert_threads_and_messages(&seed_threads, &[]))
+        .unwrap();
 
-        {
-            let mut stmt = tx.prepare(
-                "INSERT INTO messages (msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'chat.text', ?6, ?7, '')",
-            )?;
-            for i in 0..HOT_THREAD_ROWS {
-                // Include 4-way same-ts sibling clusters every 100 rows to exercise tie-breaking.
-                let ts_bucket = if i % 100 < 4 { i - (i % 100) } else { i };
-                let ts = 1_700_000_000_000_i64 + (ts_bucket as i64) * 1000;
-                stmt.execute(rusqlite::params![
-                    format!("hot-{i:06}"),
-                    "thread-hot",
-                    if i % 2 == 0 { "0" } else { "u-hot" },
-                    if i % 2 == 0 { "Me" } else { "Hot Thread" },
-                    format!("Benchmark message payload number {i} for cursor pagination"),
-                    ts,
-                    i64::from(i % 2 == 0),
-                ])?;
-            }
-            for t in 0..BG_THREADS {
-                let tid = format!("thread-bg-{t:02}");
-                for i in 0..BG_ROWS_PER_THREAD {
-                    let ts = 1_700_000_000_000_i64 + (i as i64) * 1000;
-                    stmt.execute(rusqlite::params![
-                        format!("bg-{t:02}-{i:05}"),
-                        tid,
-                        "u-bg",
-                        "Bg User",
-                        format!("Background message {i}"),
-                        ts,
-                        0_i64,
-                    ])?;
-                }
+    const CHUNK_SIZE: usize = 10_000;
+    let mut batch = Vec::with_capacity(CHUNK_SIZE);
+    for i in 0..HOT_THREAD_ROWS {
+        // Include 4-way same-ts sibling clusters every 100 rows to exercise tie-breaking.
+        let ts_bucket = if i % 100 < 4 { i - (i % 100) } else { i };
+        let ts = 1_700_000_000_000_i64 + (ts_bucket as i64) * 1000;
+        batch.push(StoredMessage {
+            msg_id: format!("hot-{i:06}"),
+            thread_id: "thread-hot".into(),
+            sender_id: if i % 2 == 0 { "0" } else { "u-hot" }.into(),
+            sender_name: if i % 2 == 0 { "Me" } else { "Hot" }.into(),
+            text: format!("h{i}"),
+            msg_type: "chat.text".into(),
+            ts,
+            is_outgoing: i % 2 == 0,
+            raw_json: String::new(),
+        });
+        if batch.len() == CHUNK_SIZE {
+            pool.write(|store| store.batch_upsert_threads_and_messages(&[], &batch))
+                .unwrap();
+            batch.clear();
+        }
+    }
+    for t in 0..BG_THREADS {
+        let tid = format!("thread-bg-{t:02}");
+        for i in 0..BG_ROWS_PER_THREAD {
+            let ts = 1_700_000_000_000_i64 + (i as i64) * 1000;
+            batch.push(StoredMessage {
+                msg_id: format!("bg-{t:02}-{i:05}"),
+                thread_id: tid.clone(),
+                sender_id: "u-bg".into(),
+                sender_name: "Bg".into(),
+                text: format!("b{i}"),
+                msg_type: "chat.text".into(),
+                ts,
+                is_outgoing: false,
+                raw_json: String::new(),
+            });
+            if batch.len() == CHUNK_SIZE {
+                pool.write(|store| store.batch_upsert_threads_and_messages(&[], &batch))
+                    .unwrap();
+                batch.clear();
             }
         }
-        tx.commit()?;
-        Ok(())
-    })
-    .unwrap();
+    }
+    if !batch.is_empty() {
+        pool.write(|store| store.batch_upsert_threads_and_messages(&[], &batch))
+            .unwrap();
+    }
 
     // Verify fixture size and query plan on the populated 100k-row table.
     pool.read(|store| {
-        let count: i64 = store
-            .conn
-            .query_row("SELECT count(*) FROM messages", [], |r| r.get(0))?;
-        assert_eq!(count as usize, TOTAL_ROWS);
+        assert_eq!(store.message_count()?, TOTAL_ROWS);
 
-        let mut stmt = store.conn.prepare(
-            "EXPLAIN QUERY PLAN
-             SELECT msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json
-             FROM messages
-             WHERE thread_id = 'thread-hot' AND (ts, msg_id) < (1700025000000, 'hot-025000')
-             ORDER BY ts DESC, msg_id DESC
-             LIMIT 51",
-        )?;
-        let plan: Vec<String> = stmt
-            .query_map([], |row| row.get::<_, String>(3))?
-            .collect::<Result<_, _>>()?;
+        let plan_cursor = MessageCursor {
+            before_ts: 1_700_025_000_000,
+            before_msg_id: Some("hot-025000".into()),
+        };
+        let plan = store.explain_messages_page_plan("thread-hot", Some(&plan_cursor), PAGE_SIZE)?;
         let joined = plan.join(" | ");
         assert!(
             joined.contains("idx_messages_thread_ts_id"),

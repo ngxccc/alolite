@@ -1,6 +1,6 @@
 # Database and migration standards (SQLite / SQLCipher)
 
-Persistence is local SQLite encrypted at rest with bundled SQLCipher (`rusqlite` with `bundled-sqlcipher`), owned by `crates/alolite-core/src/storage/` (`MessageStore`, `threads`, `messages`, `importer`, `sync_ingest`, `thread_cache`). There is no server database and `crates/alolite-core/src/protocol/` never imports `rusqlite`.
+Persistence is local SQLite encrypted at rest with bundled SQLCipher (`rusqlite` with `bundled-sqlcipher`), owned by `crates/alolite-core/src/storage/` (`db`, `migrations`, `models`, `messages`, `threads`, `hydration`, `pool`, `importer`, `sync_ingest`, `thread_cache`). There is no server database and `crates/alolite-core/src/protocol/` never imports `rusqlite`.
 
 ---
 
@@ -17,7 +17,7 @@ Persistence is local SQLite encrypted at rest with bundled SQLCipher (`rusqlite`
 | Raw payloads | Keep `raw_json TEXT` for forward-compatible replay; never parse it on the hot path.                                       |
 | Foreign keys | `PRAGMA foreign_keys = ON` per connection when relations are added.                                                       |
 
-The current tables are `messages (msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json)` and `threads (thread_id, name, is_group, last_ts)`. Extend the schema with new tables instead of overloading existing columns.
+The current tables are `messages (msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json, text_folded, sender_name_folded)` with FTS5 virtual table `messages_fts`, `threads (thread_id, name, is_group, last_ts, last_seen_id, unread_ids_json, mention_ids_json, is_marked_unread, is_muted, muted_until)`, and `sync_state (key, value)`. Extend the schema with new tables instead of overloading existing columns.
 
 ---
 
@@ -46,7 +46,9 @@ Rules:
 | Index                           | Purpose                                                                  |
 | :------------------------------ | :----------------------------------------------------------------------- |
 | `PRIMARY KEY (msg_id)`          | Idempotent upsert.                                                       |
-| `idx_thread_ts (thread_id, ts)` | Thread history pagination (high-selectivity `thread_id` first).          |
+| `idx_thread_ts (thread_id, ts)` | Legacy thread timestamp lookup (high-selectivity `thread_id` first).     |
+| `idx_messages_thread_ts_id (thread_id, ts DESC, msg_id DESC)` | Cursor-based thread history pagination without temp B-trees. |
+| `messages_fts` (FTS5 `unicode61`) | Diacritic-folded full-text search over `text_folded` and `sender_name_folded`. |
 | Partial index                   | For sparse states, e.g. `WHERE is_outgoing = 1`, when a query proves it. |
 
 - Add an index only with a query that needs it (YAGNI); record the query in the migration comment.
@@ -58,7 +60,7 @@ Rules:
 
 - **No `SELECT *` on hot paths.** Project only required columns.
 - **Always parameterize** (`params![...]`); never interpolate values into SQL.
-- **Batch writes** inside one transaction (`conn.transaction()`), especially history sync.
+- **Batch writes** inside one `BEGIN IMMEDIATE` transaction (`MessageStore::with_immediate_tx`), especially history sync.
 - **Upserts are idempotent.** Run `INSERT OR IGNORE`, then a targeted `UPDATE` keyed by `msg_id`.
 - **Bounded reads.** Always set `LIMIT`; never load an unbounded thread into memory.
 - Escape and quote identifiers defensively when building dynamic SQL; SQLCipher key pragmas must only accept validated `SqlCipherKey` values.
@@ -86,7 +88,7 @@ Rules:
 
 | Rule                 | Detail                                                                                                                       |
 | :------------------- | :--------------------------------------------------------------------------------------------------------------------------- |
-| Single source        | Migration list lives in `crates/alolite-core/src/storage/` (`mod.rs` / `models.rs`); no ad-hoc `CREATE TABLE` at call sites. |
+| Single source        | Migration list lives in `crates/alolite-core/src/storage/migrations.rs`; no ad-hoc `CREATE TABLE` at call sites. |
 | Idempotent bootstrap | Fresh DB runs every migration from 0; existing DB runs only missing steps.                                                   |
 | Forward-only         | No down-migrations; ship a compensating migration instead.                                                                   |
 | Atomic step          | Each step runs in a transaction and bumps `user_version` in the same transaction.                                            |

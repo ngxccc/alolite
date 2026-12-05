@@ -21,7 +21,10 @@ pub use sync_ingest::{
     commit_sync_v2_messages_in_store, extract_conv_archives_from_entries,
     persist_resolved_thread_names_in_store, ConvArchive, RawArchiveRow,
 };
-pub use thread_cache::{load_threads_cache, save_threads_cache};
+pub use thread_cache::{
+    apply_cached_thread_presentation_patches, load_threads_cache, save_threads_cache,
+    ThreadPresentationPatch,
+};
 pub use threads::{
     persist_threads, persist_threads_with_poll_state, persist_threads_with_ws_state,
 };

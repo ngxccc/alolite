@@ -1,7 +1,8 @@
 use anyhow::Result;
 use rusqlite::params;
 
-use super::models::{MessageCursor, MessagePage, MessageStore, StoredMessage};
+use super::models::{MessageCursor, MessagePage, MessageStore, StoredMessage, StoredThread};
+use super::threads::upsert_thread_on_conn;
 use crate::common::strip_vn_diacritics;
 
 impl MessageStore {
@@ -42,6 +43,74 @@ impl MessageStore {
             )?;
         }
         Ok(rows > 0)
+    }
+
+    /// Upserts threads and messages in a single `BEGIN IMMEDIATE` transaction (`INV-4`).
+    /// Returns the number of newly inserted message rows.
+    pub fn batch_upsert_threads_and_messages(
+        &mut self,
+        threads: &[StoredThread],
+        messages: &[StoredMessage],
+    ) -> Result<usize> {
+        if threads.is_empty() && messages.is_empty() {
+            return Ok(0);
+        }
+        self.with_immediate_tx(|store| {
+            for t in threads {
+                upsert_thread_on_conn(&store.conn, t)?;
+            }
+            if messages.is_empty() {
+                return Ok(0);
+            }
+            let mut insert_stmt = store.conn.prepare(
+                "INSERT OR IGNORE INTO messages (msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json, text_folded, sender_name_folded)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            )?;
+            let mut update_stmt = store.conn.prepare(
+                "UPDATE messages
+                 SET raw_json = ?1, msg_type = ?2, text = ?4, text_folded = ?5, sender_name = ?6, sender_name_folded = ?7
+                 WHERE msg_id = ?3",
+            )?;
+            let mut inserted = 0usize;
+            for msg in messages {
+                let text_folded = strip_vn_diacritics(&msg.text);
+                let sender_name_folded = strip_vn_diacritics(&msg.sender_name);
+                let rows = insert_stmt.execute(params![
+                    msg.msg_id,
+                    msg.thread_id,
+                    msg.sender_id,
+                    msg.sender_name,
+                    msg.text,
+                    msg.msg_type,
+                    msg.ts,
+                    i64::from(msg.is_outgoing),
+                    msg.raw_json,
+                    text_folded,
+                    sender_name_folded,
+                ])?;
+                if rows > 0 {
+                    inserted += 1;
+                } else if !msg.raw_json.is_empty() {
+                    update_stmt.execute(params![
+                        msg.raw_json,
+                        msg.msg_type,
+                        msg.msg_id,
+                        msg.text,
+                        text_folded,
+                        msg.sender_name,
+                        sender_name_folded,
+                    ])?;
+                }
+            }
+            Ok(inserted)
+        })
+    }
+
+    pub fn message_count(&self) -> Result<usize> {
+        let count: i64 = self
+            .conn
+            .query_row("SELECT count(*) FROM messages", [], |r| r.get(0))?;
+        Ok(usize::try_from(count).unwrap_or(0))
     }
 
     pub fn delete_message(&mut self, thread_id: &str, msg_id: &str, ts: i64) -> Result<()> {
@@ -197,63 +266,8 @@ impl MessageStore {
         }
         let fetch_limit = limit.saturating_add(1).min(i64::MAX as usize) as i64;
         let mut list = Vec::with_capacity(limit.min(512).saturating_add(1));
-
-        match cursor {
-            None => {
-                let sql = format!(
-                    "SELECT {}
-                     FROM messages
-                     WHERE thread_id = ?1
-                     ORDER BY ts DESC, msg_id DESC
-                     LIMIT ?2",
-                    StoredMessage::SELECT_COLS
-                );
-                let mut stmt = self.conn.prepare(&sql)?;
-                let rows =
-                    stmt.query_map(params![thread_id, fetch_limit], StoredMessage::from_row)?;
-                for r in rows {
-                    list.push(r?);
-                }
-            }
-            Some(c) => {
-                let before_id = c.before_msg_id.as_deref().filter(|id| !id.is_empty());
-                if let Some(mid) = before_id {
-                    let sql = format!(
-                        "SELECT {}
-                         FROM messages
-                         WHERE thread_id = ?1 AND (ts, msg_id) < (?2, ?3)
-                         ORDER BY ts DESC, msg_id DESC
-                         LIMIT ?4",
-                        StoredMessage::SELECT_COLS
-                    );
-                    let mut stmt = self.conn.prepare(&sql)?;
-                    let rows = stmt.query_map(
-                        params![thread_id, c.before_ts, mid, fetch_limit],
-                        StoredMessage::from_row,
-                    )?;
-                    for r in rows {
-                        list.push(r?);
-                    }
-                } else {
-                    let sql = format!(
-                        "SELECT {}
-                         FROM messages
-                         WHERE thread_id = ?1 AND ts < ?2
-                         ORDER BY ts DESC, msg_id DESC
-                         LIMIT ?3",
-                        StoredMessage::SELECT_COLS
-                    );
-                    let mut stmt = self.conn.prepare(&sql)?;
-                    let rows = stmt.query_map(
-                        params![thread_id, c.before_ts, fetch_limit],
-                        StoredMessage::from_row,
-                    )?;
-                    for r in rows {
-                        list.push(r?);
-                    }
-                }
-            }
-        }
+        let query = MessagesPageQuery::build(thread_id, cursor, fetch_limit);
+        query.query_rows(&self.conn, StoredMessage::from_row, &mut list)?;
 
         let has_more = list.len() > limit;
         if has_more {
@@ -292,6 +306,141 @@ impl MessageStore {
 
     pub fn messages_for(&self, thread_id: &str, limit: usize) -> Result<Vec<StoredMessage>> {
         Ok(self.messages_page(thread_id, None, limit)?.messages)
+    }
+
+    #[doc(hidden)]
+    pub fn explain_messages_page_plan(
+        &self,
+        thread_id: &str,
+        cursor: Option<&MessageCursor>,
+        limit: usize,
+    ) -> Result<Vec<String>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let fetch_limit = limit.saturating_add(1).min(i64::MAX as usize) as i64;
+        let query = MessagesPageQuery::build(thread_id, cursor, fetch_limit);
+        query.explain_plan(&self.conn)
+    }
+}
+
+enum MessagesPageQuery<'a> {
+    Latest {
+        thread_id: &'a str,
+        fetch_limit: i64,
+    },
+    BeforeTuple {
+        thread_id: &'a str,
+        before_ts: i64,
+        before_msg_id: &'a str,
+        fetch_limit: i64,
+    },
+    BeforeTs {
+        thread_id: &'a str,
+        before_ts: i64,
+        fetch_limit: i64,
+    },
+}
+
+impl<'a> MessagesPageQuery<'a> {
+    fn build(thread_id: &'a str, cursor: Option<&'a MessageCursor>, fetch_limit: i64) -> Self {
+        match cursor {
+            None => Self::Latest {
+                thread_id,
+                fetch_limit,
+            },
+            Some(c) => match c.before_msg_id.as_deref().filter(|id| !id.is_empty()) {
+                Some(before_msg_id) => Self::BeforeTuple {
+                    thread_id,
+                    before_ts: c.before_ts,
+                    before_msg_id,
+                    fetch_limit,
+                },
+                None => Self::BeforeTs {
+                    thread_id,
+                    before_ts: c.before_ts,
+                    fetch_limit,
+                },
+            },
+        }
+    }
+
+    fn sql(&self) -> String {
+        match self {
+            Self::Latest { .. } => format!(
+                "SELECT {}
+                 FROM messages
+                 WHERE thread_id = ?1
+                 ORDER BY ts DESC, msg_id DESC
+                 LIMIT ?2",
+                StoredMessage::SELECT_COLS
+            ),
+            Self::BeforeTuple { .. } => format!(
+                "SELECT {}
+                 FROM messages
+                 WHERE thread_id = ?1 AND (ts, msg_id) < (?2, ?3)
+                 ORDER BY ts DESC, msg_id DESC
+                 LIMIT ?4",
+                StoredMessage::SELECT_COLS
+            ),
+            Self::BeforeTs { .. } => format!(
+                "SELECT {}
+                 FROM messages
+                 WHERE thread_id = ?1 AND ts < ?2
+                 ORDER BY ts DESC, msg_id DESC
+                 LIMIT ?3",
+                StoredMessage::SELECT_COLS
+            ),
+        }
+    }
+
+    fn query_with_sql<T, F>(
+        &self,
+        conn: &rusqlite::Connection,
+        sql: &str,
+        f: F,
+        out: &mut Vec<T>,
+    ) -> Result<()>
+    where
+        F: FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+    {
+        let mut stmt = conn.prepare(sql)?;
+        let rows = match *self {
+            Self::Latest {
+                thread_id,
+                fetch_limit,
+            } => stmt.query_map(params![thread_id, fetch_limit], f)?,
+            Self::BeforeTuple {
+                thread_id,
+                before_ts,
+                before_msg_id,
+                fetch_limit,
+            } => stmt.query_map(params![thread_id, before_ts, before_msg_id, fetch_limit], f)?,
+            Self::BeforeTs {
+                thread_id,
+                before_ts,
+                fetch_limit,
+            } => stmt.query_map(params![thread_id, before_ts, fetch_limit], f)?,
+        };
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(())
+    }
+
+    fn query_rows<T, F>(&self, conn: &rusqlite::Connection, f: F, out: &mut Vec<T>) -> Result<()>
+    where
+        F: FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+    {
+        let sql = self.sql();
+        self.query_with_sql(conn, &sql, f, out)
+    }
+
+    fn explain_plan(&self, conn: &rusqlite::Connection) -> Result<Vec<String>> {
+        let sql = format!("EXPLAIN QUERY PLAN {}", self.sql());
+        let mut plan = Vec::new();
+        self.query_with_sql(conn, &sql, |r| r.get::<_, String>(3), &mut plan)?;
+        Ok(plan)
     }
 }
 
@@ -1031,5 +1180,61 @@ mod tests {
             .search_messages("keyword đặc biệt", 10)
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn batch_upsert_is_idempotent_and_refreshes_raw_json_inv4() {
+        let mut store = MessageStore::open_in_memory().unwrap();
+        let threads = vec![StoredThread {
+            thread_id: "t_batch".into(),
+            name: "Batch".into(),
+            is_group: false,
+            last_ts: 2000,
+        }];
+        let initial = vec![
+            StoredMessage {
+                msg_id: "bm_1".into(),
+                thread_id: "t_batch".into(),
+                sender_id: "u1".into(),
+                sender_name: "Alice".into(),
+                text: "first".into(),
+                msg_type: "chat.text".into(),
+                ts: 1000,
+                is_outgoing: false,
+                raw_json: String::new(),
+            },
+            StoredMessage {
+                msg_id: "bm_2".into(),
+                thread_id: "t_batch".into(),
+                sender_id: "u1".into(),
+                sender_name: "Alice".into(),
+                text: "second".into(),
+                msg_type: "chat.text".into(),
+                ts: 2000,
+                is_outgoing: false,
+                raw_json: String::new(),
+            },
+        ];
+
+        assert_eq!(
+            store
+                .batch_upsert_threads_and_messages(&threads, &initial)
+                .unwrap(),
+            2
+        );
+        assert_eq!(store.message_count().unwrap(), 2);
+
+        // Re-delivery with non-empty raw_json updates metadata without inserting duplicates (INV-4).
+        let updated = vec![StoredMessage {
+            raw_json: r#"{"client_message_id":"cli_bm1"}"#.into(),
+            ..initial[0].clone()
+        }];
+        assert_eq!(
+            store.batch_upsert_threads_and_messages(&[], &updated).unwrap(),
+            0
+        );
+        assert_eq!(store.message_count().unwrap(), 2);
+        let loaded = store.messages_for("t_batch", 10).unwrap();
+        assert_eq!(loaded[0].client_message_id().as_deref(), Some("cli_bm1"));
     }
 }
