@@ -627,6 +627,22 @@ function stripGroupLabelPrefix(id: string): string {
   return id.trim().replace(/^(?:group_|g_|g)/i, "");
 }
 
+export function resolveGroupThread(
+  threadsById: Readonly<Record<string, Thread | undefined>>,
+  rawGroupId: string,
+): Thread | undefined {
+  const trimmed = rawGroupId.trim();
+  if (!trimmed) return undefined;
+  const bare = stripGroupLabelPrefix(trimmed);
+  return (
+    threadsById[trimmed] ??
+    threadsById[`g${bare}`] ??
+    threadsById[`g_${bare}`] ??
+    threadsById[`group_${bare}`] ??
+    threadsById[bare]
+  );
+}
+
 function isGroupLabelEntry(id: string): boolean {
   return /^(?:group_|g_|g)/i.test(id.trim());
 }

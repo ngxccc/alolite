@@ -751,3 +751,213 @@ export function checkStoreImportCycles(repoRoot: string): ArchitectureViolation[
   }
   return evaluateStoreImportCycles(storeFiles);
 }
+
+const AD_HOC_GROUP_THREAD_LOOKUP_RE = /\.replace\(\s*\/\^group_\/|threadsById\[\s*`group_\$\{/;
+
+export function evaluateGroupThreadIdLookup(
+  relPath: string,
+  source: string,
+): ArchitectureViolation[] {
+  const normalized = relPath.replaceAll("\\", "/");
+  if (normalized.endsWith("shared/domain/threads.ts") || /\.(test|spec)\.tsx?$/i.test(normalized)) {
+    return [];
+  }
+  const violations: ArchitectureViolation[] = [];
+  const lines = source.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    const trimmed = line.trim();
+    if (trimmed.startsWith("//") || trimmed.startsWith("*")) continue;
+    if (AD_HOC_GROUP_THREAD_LOOKUP_RE.test(line)) {
+      violations.push({
+        rule: "group-thread-id-ssot",
+        location: `${normalized}:${i + 1}`,
+        message:
+          "Ad-hoc group thread prefix stripping or `group_${...}` lookup bypasses canonical `g<id>` keys. Use `resolveGroupThread()` from `@/shared/domain/threads`.",
+      });
+    }
+  }
+  return violations;
+}
+
+export function checkGroupThreadIdLookup(repoRoot: string): ArchitectureViolation[] {
+  const srcDir = path.join(repoRoot, "apps/desktop/src");
+  if (!existsSync(srcDir)) return [];
+  const violations: ArchitectureViolation[] = [];
+  for (const filePath of walkFiles(
+    srcDir,
+    (p) => /\.tsx?$/.test(p) && !/\.(test|spec)\.tsx?$/i.test(p),
+  )) {
+    const rel = path.relative(repoRoot, filePath);
+    violations.push(...evaluateGroupThreadIdLookup(rel, readFileSync(filePath, "utf8")));
+  }
+  return violations;
+}
+
+const SESSION_RESET_EXEMPT_STORES = new Set(["use-auth-store.ts"]);
+
+export function evaluateSessionResetStoreCoverage(
+  storeFileNames: readonly string[],
+  sessionResetSource: string,
+): ArchitectureViolation[] {
+  const violations: ArchitectureViolation[] = [];
+  for (const fileName of storeFileNames) {
+    if (SESSION_RESET_EXEMPT_STORES.has(fileName)) continue;
+    const stem = fileName.replace(/\.ts$/, "");
+    const importRe = new RegExp(`["']\\./${stem}["']`);
+    if (!importRe.test(sessionResetSource)) {
+      violations.push({
+        rule: "session-reset-store-coverage",
+        location: `apps/desktop/src/stores/${fileName}`,
+        message: `Store \`${fileName}\` is not wired into \`apps/desktop/src/stores/session-reset.ts\`. Reset all account-scoped state in \`resetAccountSession()\` to prevent cross-account leaks.`,
+      });
+    }
+  }
+  return violations;
+}
+
+export function checkSessionResetStoreCoverage(repoRoot: string): ArchitectureViolation[] {
+  const storesDir = path.join(repoRoot, "apps/desktop/src/stores");
+  const resetPath = path.join(storesDir, "session-reset.ts");
+  if (!existsSync(storesDir) || !existsSync(resetPath)) return [];
+  const storeFiles = walkFiles(
+    storesDir,
+    (p) => /^use-[a-z0-9-]+\.ts$/.test(path.basename(p)) && !/\.(test|spec)\.ts$/i.test(p),
+  ).map((p) => path.basename(p));
+  return evaluateSessionResetStoreCoverage(storeFiles, readFileSync(resetPath, "utf8"));
+}
+
+const DIRECT_IPC_IMPORT_RE = /\bfrom\s+["']@\/shared\/api\/ipc["']/;
+
+export function evaluateNoDirectIpcInFeatures(
+  relPath: string,
+  source: string,
+): ArchitectureViolation[] {
+  const normalized = relPath.replaceAll("\\", "/");
+  if (
+    !normalized.startsWith("apps/desktop/src/features/") ||
+    /\.(test|spec)\.tsx?$/i.test(normalized)
+  ) {
+    return [];
+  }
+  const violations: ArchitectureViolation[] = [];
+  const lines = source.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    const trimmed = line.trim();
+    if (trimmed.startsWith("//") || trimmed.startsWith("*")) continue;
+    if (DIRECT_IPC_IMPORT_RE.test(line)) {
+      violations.push({
+        rule: "no-direct-ipc-in-features",
+        location: `${normalized}:${i + 1}`,
+        message:
+          "Feature components must not import `@/shared/api/ipc` directly. Import command dispatchers and `formatIpcError` from `@/shared/commands`.",
+      });
+    }
+  }
+  return violations;
+}
+
+export function checkNoDirectIpcInFeatures(repoRoot: string): ArchitectureViolation[] {
+  const featuresDir = path.join(repoRoot, "apps/desktop/src/features");
+  if (!existsSync(featuresDir)) return [];
+  const violations: ArchitectureViolation[] = [];
+  for (const filePath of walkFiles(
+    featuresDir,
+    (p) => /\.tsx?$/.test(p) && !/\.(test|spec)\.tsx?$/i.test(p),
+  )) {
+    const rel = path.relative(repoRoot, filePath);
+    violations.push(...evaluateNoDirectIpcInFeatures(rel, readFileSync(filePath, "utf8")));
+  }
+  return violations;
+}
+
+const RADIX_IMPORT_RE = /\bfrom\s+["']@radix-ui\//;
+const AS_CHILD_PROP_RE = /\basChild(?:=|\s|\/>|>)/;
+
+export function evaluateNoRadixAsChild(relPath: string, source: string): ArchitectureViolation[] {
+  const normalized = relPath.replaceAll("\\", "/");
+  if (/\.(test|spec)\.tsx?$/i.test(normalized)) return [];
+  const violations: ArchitectureViolation[] = [];
+  const lines = source.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    const trimmed = line.trim();
+    if (trimmed.startsWith("//") || trimmed.startsWith("*")) continue;
+    if (RADIX_IMPORT_RE.test(line)) {
+      violations.push({
+        rule: "no-radix-as-child",
+        location: `${normalized}:${i + 1}`,
+        message:
+          "Do not import `@radix-ui/*`. Use `@base-ui/react` primitives wrapped in `apps/desktop/src/shared/ui/`.",
+      });
+    }
+    if (AS_CHILD_PROP_RE.test(line)) {
+      violations.push({
+        rule: "no-radix-as-child",
+        location: `${normalized}:${i + 1}`,
+        message:
+          "Do not use Radix `asChild`. Use Base UI `render={...}` prop on triggers and primitives.",
+      });
+    }
+  }
+  return violations;
+}
+
+export function checkNoRadixAsChild(repoRoot: string): ArchitectureViolation[] {
+  const srcDir = path.join(repoRoot, "apps/desktop/src");
+  if (!existsSync(srcDir)) return [];
+  const violations: ArchitectureViolation[] = [];
+  for (const filePath of walkFiles(
+    srcDir,
+    (p) => /\.tsx?$/.test(p) && !/\.(test|spec)\.tsx?$/i.test(p),
+  )) {
+    const rel = path.relative(repoRoot, filePath);
+    violations.push(...evaluateNoRadixAsChild(rel, readFileSync(filePath, "utf8")));
+  }
+  return violations;
+}
+
+const JSX_TEXT_SEGMENT_RE = />([^<>{}]+)</g;
+const RAW_EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+
+export function evaluateNoRawUiEmojis(relPath: string, source: string): ArchitectureViolation[] {
+  const normalized = relPath.replaceAll("\\", "/");
+  if (!normalized.endsWith(".tsx") || /\.(test|spec)\.tsx$/i.test(normalized)) {
+    return [];
+  }
+  const violations: ArchitectureViolation[] = [];
+  const lines = source.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    const trimmed = line.trim();
+    if (trimmed.startsWith("//") || trimmed.startsWith("*")) continue;
+    for (const match of line.matchAll(JSX_TEXT_SEGMENT_RE)) {
+      const text = match[1] ?? "";
+      if (RAW_EMOJI_RE.test(text)) {
+        violations.push({
+          rule: "no-raw-ui-emojis",
+          location: `${normalized}:${i + 1}`,
+          message:
+            "Avoid raw keyboard emojis in UI JSX text. Use `lucide-react` icons or local SVG assets instead.",
+        });
+        break;
+      }
+    }
+  }
+  return violations;
+}
+
+export function checkNoRawUiEmojis(repoRoot: string): ArchitectureViolation[] {
+  const featuresDir = path.join(repoRoot, "apps/desktop/src/features");
+  if (!existsSync(featuresDir)) return [];
+  const violations: ArchitectureViolation[] = [];
+  for (const filePath of walkFiles(
+    featuresDir,
+    (p) => p.endsWith(".tsx") && !/\.(test|spec)\.tsx$/i.test(p),
+  )) {
+    const rel = path.relative(repoRoot, filePath);
+    violations.push(...evaluateNoRawUiEmojis(rel, readFileSync(filePath, "utf8")));
+  }
+  return violations;
+}

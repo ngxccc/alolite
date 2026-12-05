@@ -9,6 +9,11 @@ import {
   evaluateStoreImportCycles,
   evaluateWorkspaceManifests,
   extractNonStrictIpcMethods,
+  evaluateGroupThreadIdLookup,
+  evaluateNoDirectIpcInFeatures,
+  evaluateNoRadixAsChild,
+  evaluateNoRawUiEmojis,
+  evaluateSessionResetStoreCoverage,
 } from "./frontend-hygiene.ts";
 
 describe("frontend hygiene guardrails", () => {
@@ -286,5 +291,100 @@ describe("evaluateStoreImportCycles", () => {
       ["apps/desktop/src/stores/use-b-store.ts", 'import { useAStore } from "./use-a-store";'],
     ]);
     expect(evaluateStoreImportCycles(commentedOnly)).toEqual([]);
+  });
+});
+
+describe("poll-retro frontend guardrails", () => {
+  it("evaluateGroupThreadIdLookup flags ad-hoc group_ prefix stripping outside shared/domain/threads.ts", () => {
+    const bad = [
+      'const bare = poll.group_id.replace(/^group_/, "");',
+      "const target = chat.threadsById[`group_${bare}`];",
+    ].join("\n");
+    const hits = evaluateGroupThreadIdLookup("apps/desktop/src/stores/core-event-router.ts", bad);
+    expect(hits).toHaveLength(2);
+    expect(hits[0]?.rule).toBe("group-thread-id-ssot");
+
+    expect(
+      evaluateGroupThreadIdLookup(
+        "apps/desktop/src/stores/core-event-router.ts",
+        "const target = resolveGroupThread(chat.threadsById, poll.group_id);",
+      ),
+    ).toEqual([]);
+    expect(evaluateGroupThreadIdLookup("apps/desktop/src/shared/domain/threads.ts", bad)).toEqual(
+      [],
+    );
+  });
+
+  it("evaluateSessionResetStoreCoverage flags stores omitted from session-reset.ts", () => {
+    const resetSrc = 'import { useChatStore } from "./use-chat-store";\n';
+    const hits = evaluateSessionResetStoreCoverage(
+      ["use-auth-store.ts", "use-chat-store.ts", "use-poll-store.ts"],
+      resetSrc,
+    );
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.rule).toBe("session-reset-store-coverage");
+    expect(hits[0]?.location).toBe("apps/desktop/src/stores/use-poll-store.ts");
+
+    expect(
+      evaluateSessionResetStoreCoverage(
+        ["use-auth-store.ts", "use-chat-store.ts", "use-poll-store.ts"],
+        `${resetSrc}import { usePollStore } from "./use-poll-store";\n`,
+      ),
+    ).toEqual([]);
+  });
+
+  it("evaluateNoDirectIpcInFeatures flags @/shared/api/ipc imports in features/ but allows @/shared/commands", () => {
+    const bad = 'import { getIpcClient } from "@/shared/api/ipc";\n';
+    const hits = evaluateNoDirectIpcInFeatures(
+      "apps/desktop/src/features/chat/components/poll-card.tsx",
+      bad,
+    );
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.rule).toBe("no-direct-ipc-in-features");
+
+    expect(
+      evaluateNoDirectIpcInFeatures(
+        "apps/desktop/src/features/chat/components/poll-card.tsx",
+        'import { votePoll } from "@/shared/commands";\n',
+      ),
+    ).toEqual([]);
+  });
+
+  it("evaluateNoRadixAsChild flags Radix imports and asChild props while allowing Base UI render", () => {
+    const bad = [
+      'import * as Dialog from "@radix-ui/react-dialog";',
+      "<DialogTrigger asChild><Button /></DialogTrigger>",
+    ].join("\n");
+    const hits = evaluateNoRadixAsChild(
+      "apps/desktop/src/features/chat/components/poll-card.tsx",
+      bad,
+    );
+    expect(hits).toHaveLength(2);
+    expect(hits.every((h) => h.rule === "no-radix-as-child")).toBe(true);
+
+    expect(
+      evaluateNoRadixAsChild(
+        "apps/desktop/src/features/chat/components/poll-card.tsx",
+        "<TooltipTrigger render={<Button />} />",
+      ),
+    ).toEqual([]);
+  });
+
+  it("evaluateNoRawUiEmojis flags raw emojis in JSX text while ignoring sendMessage payload strings", () => {
+    const bad = "<span>📊 Bình chọn</span>\n";
+    const hits = evaluateNoRawUiEmojis(
+      "apps/desktop/src/features/chat/components/poll-card.tsx",
+      bad,
+    );
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.rule).toBe("no-raw-ui-emojis");
+
+    const ok = [
+      'onClick={() => void sendMessage(thread.id, "👍", thread.is_group)}',
+      '<span><BarChart3 aria-hidden="true" /> Bình chọn</span>',
+    ].join("\n");
+    expect(
+      evaluateNoRawUiEmojis("apps/desktop/src/features/chat/components/composer.tsx", ok),
+    ).toEqual([]);
   });
 });

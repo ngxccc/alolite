@@ -6,9 +6,14 @@ import {
   checkCrossFeatureComponentImports,
   checkDeepLinkActionContract,
   checkFrontendLayerInversions,
+  checkGroupThreadIdLookup,
   checkIpcStrictDispatchContract,
   checkNoCoarseStoreSelector,
   checkNoDeadIpcCatch,
+  checkNoDirectIpcInFeatures,
+  checkNoRadixAsChild,
+  checkNoRawUiEmojis,
+  checkSessionResetStoreCoverage,
   checkStoreImportCycles,
 } from "./checks/frontend-hygiene.ts";
 import { checkLoggingHygiene } from "./checks/logging-hygiene.ts";
@@ -28,37 +33,46 @@ import {
   checkProtocolStoragePurity,
   checkStoreHandleBoundary,
   checkTauriCommandBlockingReads,
+  checkZaloHostsInEndpointsOnly,
 } from "./checks/rust-boundaries.ts";
 import type { ArchitectureViolation } from "./checks/shared.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..");
 
+const ARCHITECTURE_CHECKS: readonly ((repoRoot: string) => ArchitectureViolation[])[] = [
+  checkStoreHandleBoundary,
+  checkNoUnpooledStoreOpen,
+  checkNoDesktopInCore,
+  checkProtocolStoragePurity,
+  checkTauriCommandBlockingReads,
+  checkAppPathsBoundary,
+  checkCoreEngineAsyncBlockingFs,
+  checkDropCallErrorSwallowing,
+  checkEventSinkNoDirectWindowQueries,
+  checkZaloHostsInEndpointsOnly,
+  checkCrossFeatureComponentImports,
+  checkFrontendLayerInversions,
+  checkStoreImportCycles,
+  checkBunWorkspaceHygiene,
+  checkIpcStrictDispatchContract,
+  checkNoCoarseStoreSelector,
+  checkNoDeadIpcCatch,
+  checkDeepLinkActionContract,
+  checkGroupThreadIdLookup,
+  checkSessionResetStoreCoverage,
+  checkNoDirectIpcInFeatures,
+  checkNoRadixAsChild,
+  checkNoRawUiEmojis,
+  checkGithubYamlHygiene,
+  checkCrossPlatformPackageScripts,
+  checkAgentsDocPointers,
+  checkReNotesCleanRoom,
+  checkCommentHygiene,
+  checkLoggingHygiene,
+];
+
 export function runAllArchitectureChecks(repoRoot: string): ArchitectureViolation[] {
-  return [
-    ...checkStoreHandleBoundary(repoRoot),
-    ...checkNoUnpooledStoreOpen(repoRoot),
-    ...checkNoDesktopInCore(repoRoot),
-    ...checkProtocolStoragePurity(repoRoot),
-    ...checkTauriCommandBlockingReads(repoRoot),
-    ...checkAppPathsBoundary(repoRoot),
-    ...checkCoreEngineAsyncBlockingFs(repoRoot),
-    ...checkDropCallErrorSwallowing(repoRoot),
-    ...checkEventSinkNoDirectWindowQueries(repoRoot),
-    ...checkCrossFeatureComponentImports(repoRoot),
-    ...checkFrontendLayerInversions(repoRoot),
-    ...checkStoreImportCycles(repoRoot),
-    ...checkBunWorkspaceHygiene(repoRoot),
-    ...checkIpcStrictDispatchContract(repoRoot),
-    ...checkNoCoarseStoreSelector(repoRoot),
-    ...checkNoDeadIpcCatch(repoRoot),
-    ...checkDeepLinkActionContract(repoRoot),
-    ...checkGithubYamlHygiene(repoRoot),
-    ...checkCrossPlatformPackageScripts(repoRoot),
-    ...checkAgentsDocPointers(repoRoot),
-    ...checkReNotesCleanRoom(repoRoot),
-    ...checkCommentHygiene(repoRoot),
-    ...checkLoggingHygiene(repoRoot),
-  ];
+  return ARCHITECTURE_CHECKS.flatMap((check) => check(repoRoot));
 }
 
 if (import.meta.main) {
@@ -70,5 +84,5 @@ if (import.meta.main) {
     }
     process.exit(1);
   }
-  console.log("✓ Architecture guardrails passed (20 rules verified).");
+  console.log(`✓ Architecture guardrails passed (${ARCHITECTURE_CHECKS.length} rules verified).`);
 }

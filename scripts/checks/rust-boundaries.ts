@@ -587,3 +587,47 @@ export function checkEventSinkNoDirectWindowQueries(repoRoot: string): Architect
   }
   return violations;
 }
+
+const HARDCODED_ZALO_URL_RE = /https?:\/\/[^"\s']*\b(?:zalo\.me|zaloapp\.com)\b/i;
+
+export function evaluateZaloHostsInEndpointsOnly(
+  relPath: string,
+  source: string,
+): ArchitectureViolation[] {
+  const normalized = relPath.replaceAll("\\", "/");
+  if (
+    normalized.endsWith("protocol/endpoints.rs") ||
+    normalized.endsWith("/tests.rs") ||
+    normalized.endsWith("_tests.rs")
+  ) {
+    return [];
+  }
+  const prodOnly = stripCfgTestItems(source);
+  const violations: ArchitectureViolation[] = [];
+  const lines = prodOnly.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    const trimmed = line.trim();
+    if (trimmed.startsWith("//")) continue;
+    const codePart = line.replace(/\s\/\/.*$/, "");
+    if (HARDCODED_ZALO_URL_RE.test(codePart)) {
+      violations.push({
+        rule: "zalo-hosts-in-endpoints-only",
+        location: `${normalized}:${i + 1}`,
+        message:
+          "Hardcoded Zalo URL outside `crates/alolite-core/src/protocol/endpoints.rs`. Centralize all Zalo hosts in `protocol/endpoints.rs`.",
+      });
+    }
+  }
+  return violations;
+}
+
+export function checkZaloHostsInEndpointsOnly(repoRoot: string): ArchitectureViolation[] {
+  const coreDir = path.join(repoRoot, "crates/alolite-core/src");
+  const violations: ArchitectureViolation[] = [];
+  for (const filePath of walkFiles(coreDir, (p) => p.endsWith(".rs"))) {
+    const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
+    violations.push(...evaluateZaloHostsInEndpointsOnly(rel, readFileSync(filePath, "utf8")));
+  }
+  return violations;
+}

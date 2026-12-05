@@ -15,6 +15,7 @@ import {
   evaluateCoreAsyncBlockingFs,
   evaluateDropCallSwallowing,
   evaluateRustLineRules,
+  evaluateZaloHostsInEndpointsOnly,
 } from "./rust-boundaries.ts";
 import { stripCfgTestItems } from "./shared.ts";
 
@@ -569,5 +570,28 @@ describe("rust boundary guardrails", () => {
         location: "crates/alolite-desktop/src/tray.rs:4",
       },
     ]);
+  });
+
+  it("evaluateZaloHostsInEndpointsOnly flags hardcoded Zalo URLs outside protocol/endpoints.rs and ignores tests/comments", () => {
+    const bad = [
+      "// https://tt-group-wpa.chat.zalo.me/api/poll/create in comment is ignored",
+      'let url = "https://tt-group-wpa.chat.zalo.me/api/poll/create";',
+      "#[cfg(test)]",
+      "mod tests {",
+      '  const TEST_URL: &str = "https://tt-group-wpa.chat.zalo.me/api/poll/create";',
+      "}",
+    ].join("\n");
+
+    const hits = evaluateZaloHostsInEndpointsOnly(
+      "crates/alolite-core/src/protocol/messaging/polls.rs",
+      bad,
+    );
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.rule).toBe("zalo-hosts-in-endpoints-only");
+    expect(hits[0]?.location).toBe("crates/alolite-core/src/protocol/messaging/polls.rs:2");
+
+    expect(
+      evaluateZaloHostsInEndpointsOnly("crates/alolite-core/src/protocol/endpoints.rs", bad),
+    ).toEqual([]);
   });
 });

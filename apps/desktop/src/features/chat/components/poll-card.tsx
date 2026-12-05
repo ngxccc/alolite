@@ -254,8 +254,8 @@ export function PollCard({ msg, thread, pollId }: PollCardProps) {
               className={cn(
                 "relative flex h-auto w-full items-center justify-between gap-2 overflow-hidden rounded-md border px-2.5 py-2 text-left font-normal transition",
                 opt.voted
-                  ? "border-primary/60 bg-primary/10 text-foreground hover:bg-primary/15"
-                  : "border-border/80 bg-background/60 text-foreground hover:bg-accent/50",
+                  ? "border-primary/60 bg-primary/10 text-foreground hover:bg-primary/20 dark:bg-primary/15 dark:hover:bg-primary/25"
+                  : "border-border/80 bg-background/70 text-foreground hover:border-foreground/30 hover:bg-background/95 dark:border-border dark:bg-background/60 dark:hover:border-foreground/30 dark:hover:bg-background/90",
                 (isClosedOrExpired || isPending) && "cursor-not-allowed opacity-75",
               )}
             >

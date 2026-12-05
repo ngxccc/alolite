@@ -1,3 +1,4 @@
+import { resolveGroupThread } from "@/shared/domain/threads";
 import { getIpcClient } from "@/shared/api/ipc";
 import { VI_AUTH_ERRORS, VI_CORE_ERRORS, VI_PHONE_SYNC_STAGES } from "@/shared/i18n/vi";
 import { nextMediaAssetVersion, resolveMediaAssetSrc } from "@/shared/lib/media-src";
@@ -586,13 +587,7 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
     case "PollCreated": {
       const { poll } = event.payload;
       usePollStore.getState().upsertPoll(poll);
-      const bareGroupId = poll.group_id.replace(/^(group_|g_|g)/, "");
-      const targetThread =
-        chat.threadsById[poll.group_id] ??
-        chat.threadsById[`g${bareGroupId}`] ??
-        chat.threadsById[`g_${bareGroupId}`] ??
-        chat.threadsById[`group_${bareGroupId}`] ??
-        chat.threadsById[bareGroupId];
+      const targetThread = resolveGroupThread(chat.threadsById, poll.group_id);
       if (targetThread) {
         const now = formatClockNow();
         chat.reconcileSentMessageInThread(targetThread.id, {
