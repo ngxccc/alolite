@@ -1,3 +1,4 @@
+import { shouldRefreshPeerPresence } from "@/shared/domain/presence";
 import { isCloudThread } from "@/shared/domain/threads";
 import { useEffect, useMemo, useRef } from "react";
 import type { Thread } from "@/shared/types/ipc.generated";
@@ -32,6 +33,7 @@ export function ChatArea() {
   const inChatSearchQuery = useUIStore((s) => s.inChatSearchQuery);
   const friendStatusByUid = useContactsStore((s) => s.friendStatusByUid);
   const hydratedThreadIdsRef = useRef<Set<string>>(new Set());
+  const lastPresenceCheckAtRef = useRef<Map<string, number>>(new Map());
 
   const pinnedMessages = useMemo(
     () =>
@@ -69,8 +71,13 @@ export function ChatArea() {
       hydratedThreadIdsRef.current.add(thread.id);
       void loadGroupHistory(thread.id, thread.is_group, thread.messages.length, false);
     }
-    if (!thread.is_group && !isCloudThread(thread) && !friendStatusByUid[thread.id]) {
-      void checkFriendStatus(thread.id);
+    if (!thread.is_group && !isCloudThread(thread)) {
+      const nowMs = Date.now();
+      const lastCheckedAt = lastPresenceCheckAtRef.current.get(thread.id);
+      if (!friendStatusByUid[thread.id] || shouldRefreshPeerPresence(lastCheckedAt, nowMs)) {
+        lastPresenceCheckAtRef.current.set(thread.id, nowMs);
+        void checkFriendStatus(thread.id);
+      }
     }
   }, [thread, friendStatusByUid]);
 

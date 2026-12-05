@@ -9,8 +9,13 @@ use crate::protocol::social::friends::{
 impl CoreEngine {
     pub async fn check_friend_status(&self, user_id: String) {
         let s = self.session_snapshot();
+        let show_online_status = self.settings().show_online_status;
         let status_res = check_friendship_status(&s, &user_id).await;
-        let online_opt = get_user_online_status(&s, &user_id).await.ok();
+        let online_opt = if show_online_status {
+            get_user_online_status(&s, &user_id).await.ok()
+        } else {
+            Some((false, String::new()))
+        };
         if let Ok(status) = status_res {
             self.emit(CoreEvent::FriendStatusChecked {
                 user_id,

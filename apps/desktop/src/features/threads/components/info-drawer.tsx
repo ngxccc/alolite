@@ -158,6 +158,8 @@ export function InfoDrawer() {
   const friendStatus = friendStatusMap[thread.id] ?? "Unknown";
   const canEditAlias = !thread.is_group && !isCloud && friendStatus !== "Stranger";
   const online = userOnlineMap[thread.id];
+  const showOnlineStatus = settings?.show_online_status ?? true;
+  const onlineLabel = showOnlineStatus && online?.[1]?.trim() ? online[1].trim() : "";
   const muted = settings ? isThreadMuted(thread, settings) : false;
   const pinned = isThreadPinned(thread, settings);
   const memberCount = threadMemberCount(thread);
@@ -316,7 +318,7 @@ export function InfoDrawer() {
             : isCloud
               ? "Lưu trữ đám mây cá nhân"
               : friendStatus === "Friend"
-                ? `Đã kết bạn${online?.[1] ? ` · ${online[1]}` : ""}`
+                ? `Đã kết bạn${onlineLabel ? ` · ${onlineLabel}` : ""}`
                 : friendStatus === "Stranger"
                   ? "Người lạ · Chưa kết bạn"
                   : "Đang kiểm tra…"}

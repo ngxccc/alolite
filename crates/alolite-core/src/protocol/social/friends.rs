@@ -322,7 +322,28 @@ pub async fn get_friend_request_status(s: &Session, fid: &str) -> Result<Value> 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct UserProfilePrivacySettings {
-    pub show_online_status: bool,
+    /// Kept as `Option<Value>` because Zalo returns both boolean (`true`/`false`) and numeric (`1`/`0`).
+    #[serde(rename = "show_online_status", alias = "showOnlineStatus")]
+    pub show_online_status: Option<Value>,
+}
+
+impl UserProfilePrivacySettings {
+    /// Fails closed (`false`) when the key is missing or unparseable inside a present `settings` object.
+    pub fn show_online_status_enabled(&self) -> bool {
+        let Some(raw) = self.show_online_status.as_ref() else {
+            return false;
+        };
+        match raw {
+            Value::Bool(b) => *b,
+            Value::Number(n) => n.as_i64().is_some_and(|v| v != 0),
+            Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+                "true" | "1" => true,
+                "false" | "0" => false,
+                _ => false,
+            },
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -338,13 +359,44 @@ impl LastOnlineWireData {
         val_i64(self.last_online.as_ref()).unwrap_or(0)
     }
 
-    /// Defaults to `true` when `settings` is omitted.
+    /// Defaults to `true` when `settings` is omitted; fails closed when `settings` is present and disables visibility.
     pub fn is_visible(&self) -> bool {
         self.settings
             .as_ref()
-            .map(|s| s.show_online_status)
+            .map(UserProfilePrivacySettings::show_online_status_enabled)
             .unwrap_or(true)
     }
+}
+
+/// Formats `(is_online, relative_label)` from a `LastOnlineWireData` snapshot; returns `(false, "")` when hidden or absent.
+#[must_use]
+pub fn format_last_online_status(wire_data: &LastOnlineWireData, now_sec: i64) -> (bool, String) {
+    if !wire_data.is_visible() {
+        return (false, String::new());
+    }
+    let last_onl_raw = wire_data.last_online_ms();
+    if last_onl_raw <= 0 {
+        return (false, String::new());
+    }
+    let last_sec = if last_onl_raw > 10_000_000_000 {
+        last_onl_raw / 1000
+    } else {
+        last_onl_raw
+    };
+    let diff_sec = (now_sec - last_sec).max(0);
+    if diff_sec <= 300 {
+        return (true, "Vừa mới truy cập".into());
+    }
+    let mins = diff_sec / 60;
+    if mins < 60 {
+        return (false, format!("Truy cập {mins} phút trước"));
+    }
+    let hours = diff_sec / 3600;
+    if hours < 24 {
+        return (false, format!("Truy cập {hours} giờ trước"));
+    }
+    let days = (diff_sec / 86400).min(7);
+    (false, format!("Truy cập {days} ngày trước"))
 }
 
 /// Returns `(is_online, relative_label)`; `is_online` is `true` only within 5 minutes when `show_online_status` allows it.
@@ -360,6 +412,9 @@ pub async fn get_user_online_status(s: &Session, uid: &str) -> Result<(bool, Str
     let mut dec = s
         .api_get(registry::social::PROFILE_LAST_ONLINE, Some(&body))
         .await?;
+    if crate::protocol::wire::ErrorEnvelopeWireData::parse(&dec).code() != 0 {
+        return Ok((false, String::new()));
+    }
     if let Some(d_str) = dec.get("data").and_then(Value::as_str) {
         if let Ok(parsed) = serde_json::from_str::<Value>(d_str.trim()) {
             dec["data"] = parsed;
@@ -367,33 +422,7 @@ pub async fn get_user_online_status(s: &Session, uid: &str) -> Result<(bool, Str
     }
     let d = unwrap_data(&dec);
     let wire_data: LastOnlineWireData = serde_json::from_value(d.clone()).unwrap_or_default();
-    if !wire_data.is_visible() {
-        return Ok((false, String::new()));
-    }
-    let last_onl_raw = wire_data.last_online_ms();
-    if last_onl_raw <= 0 {
-        return Ok((false, String::new()));
-    }
-    let last_sec = if last_onl_raw > 10_000_000_000 {
-        last_onl_raw / 1000
-    } else {
-        last_onl_raw
-    };
-    let now_sec = unix_now();
-    let diff_sec = (now_sec - last_sec).max(0);
-    if diff_sec <= 300 {
-        return Ok((true, "Vừa mới truy cập".into()));
-    }
-    let mins = diff_sec / 60;
-    if mins < 60 {
-        return Ok((false, format!("Truy cập {mins} phút trước")));
-    }
-    let hours = diff_sec / 3600;
-    if hours < 24 {
-        return Ok((false, format!("Truy cập {hours} giờ trước")));
-    }
-    let days = (diff_sec / 86400).min(7);
-    Ok((false, format!("Truy cập {days} ngày trước")))
+    Ok(format_last_online_status(&wire_data, unix_now()))
 }
 
 async fn post_friend_api(s: &Session, spec: CommandSpec, body: &Value) -> Result<Value> {
@@ -797,5 +826,68 @@ mod tests {
         assert_eq!(paths.len(), 2);
         assert!(paths[0].starts_with("/api/friend/reqstatus?"));
         assert!(paths[1].starts_with("/api/friend/sendreq?"));
+    }
+
+    #[test]
+    fn format_last_online_hides_status_when_peer_disables_show_online_status() {
+        let now = 1_731_215_500i64;
+        for disabled_val in [json!(false), json!(0), json!("0"), json!("false")] {
+            let wire: LastOnlineWireData = serde_json::from_value(json!({
+                "lastOnline": (now - 10) * 1000,
+                "settings": { "show_online_status": disabled_val }
+            }))
+            .unwrap();
+            assert_eq!(
+                format_last_online_status(&wire, now),
+                (false, String::new())
+            );
+        }
+
+        // Empty settings object must fail closed.
+        let empty_settings: LastOnlineWireData = serde_json::from_value(json!({
+            "lastOnline": (now - 10) * 1000,
+            "settings": {}
+        }))
+        .unwrap();
+        assert_eq!(
+            format_last_online_status(&empty_settings, now),
+            (false, String::new())
+        );
+    }
+
+    #[test]
+    fn format_last_online_returns_online_and_relative_labels_when_visible() {
+        let now = 1_731_215_500i64;
+        for enabled_val in [json!(true), json!(1), json!("1"), json!("true")] {
+            let wire: LastOnlineWireData = serde_json::from_value(json!({
+                "lastOnline": (now - 60) * 1000,
+                "settings": { "show_online_status": enabled_val }
+            }))
+            .unwrap();
+            assert_eq!(
+                format_last_online_status(&wire, now),
+                (true, "Vừa mới truy cập".to_string())
+            );
+        }
+
+        let mins_ago: LastOnlineWireData = serde_json::from_value(json!({
+            "lastOnline": (now - 15 * 60) * 1000,
+            "settings": { "show_online_status": true }
+        }))
+        .unwrap();
+        assert_eq!(
+            format_last_online_status(&mins_ago, now),
+            (false, "Truy cập 15 phút trước".to_string())
+        );
+
+        let missing_ts: LastOnlineWireData = serde_json::from_value(json!({
+            "lastOnline": 0,
+            "settings": { "show_online_status": true }
+        }))
+        .unwrap();
+        assert_eq!(
+            format_last_online_status(&missing_ts, now),
+            (false, String::new())
+        );
     }
 }

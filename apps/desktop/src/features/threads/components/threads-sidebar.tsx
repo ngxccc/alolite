@@ -57,6 +57,7 @@ import { useChatStore, useContactsStore, useSettingsStore, useUIStore } from "@/
 import {
   filterVisibleThreads,
   isThreadHidden,
+  isCloudThread,
   resolveLastValidClientMessageId,
   isThreadMuted,
   isThreadPinned,
@@ -397,7 +398,12 @@ export function ThreadsSidebar() {
               const pinned = isThreadPinned(t, settings);
               const unread = threadUnreadCount(t);
               const hasDot = unread > 0 || t.unread.marked_unread;
-              const isOnline = !t.is_group && Boolean(userOnlineMap[t.id]?.[0]);
+              const showOnlineStatus = settings?.show_online_status ?? true;
+              const isOnline =
+                !t.is_group &&
+                !isCloudThread(t) &&
+                showOnlineStatus &&
+                Boolean(userOnlineMap[t.id]?.[0]);
 
               return (
                 <ContextMenu key={t.id}>

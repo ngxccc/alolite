@@ -1,3 +1,4 @@
+import { resolvePeerPresence } from "@/shared/domain/presence";
 import { isCloudThread } from "@/shared/domain/threads";
 import { PanelLeft, PanelRight, Phone, Star, Users } from "lucide-react";
 import type { Thread } from "@/shared/types/ipc.generated";
@@ -6,7 +7,13 @@ import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { cn } from "cn";
-import { useCallStore, useChatStore, useContactsStore, useUIStore } from "@/stores";
+import {
+  useCallStore,
+  useChatStore,
+  useContactsStore,
+  useSettingsStore,
+  useUIStore,
+} from "@/stores";
 import { InChatSearch } from "./in-chat-search";
 
 interface ChatHeaderProps {
@@ -16,6 +23,12 @@ interface ChatHeaderProps {
 export function ChatHeader({ thread }: ChatHeaderProps) {
   const friendStatus = useContactsStore((s) => s.friendStatusByUid[thread.id]);
   const onlineInfo = useContactsStore((s) => s.userOnlineMap[thread.id]);
+  const showOnlineStatus = useSettingsStore((s) => s.settings?.show_online_status ?? true);
+  const peerPresence = resolvePeerPresence({
+    onlineInfo,
+    friendStatus,
+    showOnlineStatus,
+  });
   const inChatSearchOpen = useUIStore((s) => s.inChatSearchOpen);
   const inChatSearchQuery = useUIStore((s) => s.inChatSearchQuery);
   const setInChatSearchOpen = useUIStore((s) => s.setInChatSearchOpen);
@@ -86,23 +99,25 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
                 </Badge>
               ) : null}
             </div>
-            <div
-              className={cn(
-                "flex items-center gap-1 text-xs",
-                onlineInfo?.[0] ? "font-medium text-online" : "text-muted-foreground",
-              )}
-            >
-              {thread.is_group ? (
-                <>
-                  <Users className="h-3 w-3 shrink-0" />
-                  <span className="truncate">Nhóm trò chuyện</span>
-                </>
-              ) : isCloudThread(thread) ? (
-                "Lưu trữ đám mây cá nhân"
-              ) : (
-                onlineInfo?.[1] || (friendStatus === "Stranger" ? "Người lạ" : "Trực tuyến")
-              )}
-            </div>
+            {thread.is_group ? (
+              <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                <Users className="h-3 w-3 shrink-0" />
+                <span className="truncate">Nhóm trò chuyện</span>
+              </div>
+            ) : isCloudThread(thread) ? (
+              <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                Lưu trữ đám mây cá nhân
+              </div>
+            ) : peerPresence.label ? (
+              <div
+                className={cn(
+                  "flex items-center gap-1 text-xs",
+                  peerPresence.isOnline ? "font-medium text-online" : "text-muted-foreground",
+                )}
+              >
+                {peerPresence.label}
+              </div>
+            ) : null}
           </div>
         </Button>
       </div>
