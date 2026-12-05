@@ -94,6 +94,14 @@ describe("Domain Stores Architecture", () => {
     auth.setLoginProgress(false, "");
     expect(useAuthStore.getState().qrLoading).toBe(false);
     expect(useAuthStore.getState().loginError).toBe("");
+
+    auth.setQrReady("data:image/png;base64,qr3");
+    auth.setQrScanned("Bob", "https://avatar.test/bob.jpg");
+    auth.setLoginProgress(false, "Lỗi xác thực phiên");
+    expect(useAuthStore.getState().loginError).toBe("Lỗi xác thực phiên");
+    expect(useAuthStore.getState().qrDataUrl).toBeNull();
+    expect(useAuthStore.getState().qrScannedName).toBeNull();
+    expect(useAuthStore.getState().qrScannedAvatar).toBeNull();
   });
 
   it("useUIStore toggles modals and toast", () => {

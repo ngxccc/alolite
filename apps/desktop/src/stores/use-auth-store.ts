@@ -152,6 +152,11 @@ export const useAuthStore = create<AuthState>()(
         state.loginInProgress = inProgress;
         state.loginError = error;
         state.qrLoading = false;
+        if (error) {
+          state.qrDataUrl = null;
+          state.qrScannedName = null;
+          state.qrScannedAvatar = null;
+        }
       }),
 
     setSavedAccounts: (accounts) =>
