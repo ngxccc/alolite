@@ -174,6 +174,76 @@ export function resolvePrimaryPollMessageKeys(
   return primaryByPollId;
 }
 
+export interface CollapsedPollActivityInfo {
+  count: number;
+  multipleActors: boolean;
+}
+
+/**
+ * Collapses consecutive non-primary poll activity messages for the same `poll_id` within the
+ * same calendar day so the latest item in each run renders one summary pill and earlier items
+ * in the run are skipped.
+ */
+export function computePollActivityCollapseMap(
+  messages: readonly ChatMessage[],
+  primaryByPollId: ReadonlyMap<number, string>,
+  getDayKey: (ts: number) => string,
+): { hiddenKeys: Set<string>; summaryByKey: Map<string, CollapsedPollActivityInfo> } {
+  const hiddenKeys = new Set<string>();
+  const summaryByKey = new Map<string, CollapsedPollActivityInfo>();
+
+  let runPollId: number | null = null;
+  let runDay = "";
+  let runKeys: string[] = [];
+  let runActors = new Set<string>();
+
+  const flushRun = () => {
+    if (runKeys.length > 1) {
+      const lastKey = runKeys[runKeys.length - 1]!;
+      for (let i = 0; i < runKeys.length - 1; i++) {
+        hiddenKeys.add(runKeys[i]!);
+      }
+      summaryByKey.set(lastKey, {
+        count: runKeys.length,
+        multipleActors: runActors.size > 1,
+      });
+    }
+    runPollId = null;
+    runDay = "";
+    runKeys = [];
+    runActors = new Set<string>();
+  };
+
+  for (let idx = 0; idx < messages.length; idx++) {
+    const msg = messages[idx]!;
+    const msgKey = msg.id || `${msg.ts}_${idx}`;
+    const pollId = extractPollIdFromMessage(msg);
+    const primaryKey = pollId !== null ? primaryByPollId.get(pollId) : undefined;
+    const isActivityOnly = Boolean(pollId !== null && primaryKey && primaryKey !== msgKey);
+    const day = getDayKey(msg.ts);
+
+    if (!isActivityOnly || pollId === null) {
+      flushRun();
+      continue;
+    }
+
+    const actorKey = msg.is_outgoing ? "__self__" : msg.sender_id || msg.sender || "__other__";
+    if (runPollId === pollId && runDay === day) {
+      runKeys.push(msgKey);
+      runActors.add(actorKey);
+    } else {
+      flushRun();
+      runPollId = pollId;
+      runDay = day;
+      runKeys = [msgKey];
+      runActors = new Set([actorKey]);
+    }
+  }
+  flushRun();
+
+  return { hiddenKeys, summaryByKey };
+}
+
 export function validateCreatePollDraft(
   question: string,
   options: readonly string[],
@@ -281,9 +351,18 @@ export function formatPollActivityPillText(
   senderName: string,
   action: PollUpdateAction | null,
   question: string,
+  collapsedCount = 1,
+  multipleActors = false,
 ): string {
-  const actor = senderName.trim() || "Thành viên";
   const subject = question.trim() ? `: ${question.trim()}` : "";
+  if (collapsedCount > 1) {
+    if (multipleActors) {
+      return `Có ${collapsedCount} hoạt động trong bình chọn${subject}`;
+    }
+    const actor = senderName.trim() || "Thành viên";
+    return `${actor} đã cập nhật bình chọn${subject} (${collapsedCount} lượt)`;
+  }
+  const actor = senderName.trim() || "Thành viên";
   switch (action) {
     case "voted":
       return `${actor} đã bình chọn${subject}`;

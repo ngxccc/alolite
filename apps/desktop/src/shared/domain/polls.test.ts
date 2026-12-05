@@ -6,6 +6,8 @@ import {
   canLockPoll,
   canViewPollVoters,
   computeNextVoteSelection,
+  computePollActivityCollapseMap,
+  formatPollActivityPillText,
   extractPollIdFromMessage,
   formatPollActivityLabel,
   formatPollErrorMessage,
@@ -267,5 +269,46 @@ describe("poll domain rules (QC-1, QC-2)", () => {
         "error sending request for url (https://tt-group-wpa.chat.zalo.me/api/poll/detail?params=secret)",
       ),
     ).toBe("Không thể kết nối máy chủ bình chọn. Vui lòng thử lại.");
+  });
+
+  test("computePollActivityCollapseMap collapses consecutive same-day poll updates into one summary pill", () => {
+    const msgs = [
+      makeMessage({ id: "p1", kind: "poll", poll_id: 5001, ts: 1_760_000_000_000 }),
+      makeMessage({
+        id: "a1",
+        kind: "poll",
+        poll_id: 5001,
+        is_outgoing: true,
+        ts: 1_760_000_010_000,
+      }),
+      makeMessage({
+        id: "a2",
+        kind: "poll",
+        poll_id: 5001,
+        is_outgoing: true,
+        ts: 1_760_000_020_000,
+      }),
+      makeMessage({
+        id: "a3",
+        kind: "poll",
+        poll_id: 5001,
+        is_outgoing: true,
+        ts: 1_760_000_030_000,
+      }),
+    ];
+    const primary = resolvePrimaryPollMessageKeys(msgs);
+    const { hiddenKeys, summaryByKey } = computePollActivityCollapseMap(
+      msgs,
+      primary,
+      () => "2026-12-06",
+    );
+    expect(Array.from(hiddenKeys)).toEqual(["a1", "a2"]);
+    expect(summaryByKey.get("a3")).toEqual({ count: 3, multipleActors: false });
+    expect(formatPollActivityPillText("Bạn", "updated", "f", 3, false)).toBe(
+      "Bạn đã cập nhật bình chọn: f (3 lượt)",
+    );
+    expect(formatPollActivityPillText("Bạn", "updated", "f", 3, true)).toBe(
+      "Có 3 hoạt động trong bình chọn: f",
+    );
   });
 });

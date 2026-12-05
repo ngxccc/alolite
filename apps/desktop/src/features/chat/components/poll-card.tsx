@@ -51,13 +51,15 @@ import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { cn } from "cn";
-import { useAuthStore, usePollStore } from "@/stores";
+import { useAuthStore, useContactsStore, usePollStore } from "@/stores";
 import { PollVotersDialog } from "./poll-voters-dialog";
 
 interface PollActivityPillProps {
   msg: ChatMessage;
   pollId: number | null;
   senderName: string;
+  collapsedCount?: number;
+  multipleActors?: boolean;
   onJumpToPrimary?: () => void;
 }
 
@@ -65,6 +67,8 @@ export function PollActivityPill({
   msg,
   pollId,
   senderName,
+  collapsedCount = 1,
+  multipleActors = false,
   onJumpToPrimary,
 }: PollActivityPillProps) {
   const poll = usePollStore((s) => (pollId ? s.pollsById[pollId] : undefined));
@@ -74,6 +78,8 @@ export function PollActivityPill({
     msg.is_outgoing ? "Bạn" : senderName || msg.sender,
     action,
     question,
+    collapsedCount,
+    multipleActors,
   );
 
   return (
@@ -101,11 +107,19 @@ interface PollCardProps {
   msg: ChatMessage;
   thread: Thread;
   pollId: number | null;
+  senderName?: string;
   pollRevisionCount?: number;
 }
 
-export function PollCard({ msg, thread, pollId, pollRevisionCount = 1 }: PollCardProps) {
+export function PollCard({
+  msg,
+  thread,
+  pollId,
+  senderName,
+  pollRevisionCount = 1,
+}: PollCardProps) {
   const currentUserUin = useAuthStore((s) => s.uin);
+  const contactAliases = useContactsStore((s) => s.contactAliases);
   const poll = usePollStore((s) => (pollId ? s.pollsById[pollId] : undefined));
   const isLoading = usePollStore((s) => (pollId ? Boolean(s.loadingById[pollId]) : false));
   const isPending = usePollStore((s) => (pollId ? Boolean(s.pendingById[pollId]) : false));
@@ -155,7 +169,7 @@ export function PollCard({ msg, thread, pollId, pollRevisionCount = 1 }: PollCar
 
   if (!pollId) {
     return (
-      <div className="flex w-72 max-w-full flex-col gap-1.5 text-sm">
+      <div className="flex w-full flex-col gap-1.5 text-sm">
         <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
           <BarChart3 className="size-3.5 shrink-0" aria-hidden="true" />
           <span>Bình chọn</span>
@@ -167,7 +181,7 @@ export function PollCard({ msg, thread, pollId, pollRevisionCount = 1 }: PollCar
 
   if (!poll) {
     return (
-      <div className="flex w-72 max-w-full flex-col gap-2 py-0.5 text-sm">
+      <div className="flex w-full flex-col gap-2 py-0.5 text-sm">
         <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
           <BarChart3 className="size-3.5 shrink-0" aria-hidden="true" />
           <span>Bình chọn</span>
@@ -301,8 +315,18 @@ export function PollCard({ msg, thread, pollId, pollRevisionCount = 1 }: PollCar
     }
   };
 
+  const creatorMember = poll.creator
+    ? thread.presentation.members.find((m) => m.id === poll.creator)
+    : undefined;
+  const creatorLabel =
+    poll.creator && currentUserUin && poll.creator === currentUserUin
+      ? "Bạn"
+      : (poll.creator && contactAliases[poll.creator]) ||
+        creatorMember?.name ||
+        (msg.is_outgoing ? "Bạn" : senderName || msg.sender || poll.creator || "Thành viên");
+
   return (
-    <div className="flex w-76 max-w-full flex-col gap-2.5 text-sm">
+    <div className="flex w-full flex-col gap-2.5 text-sm">
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 flex-col gap-0.5">
           <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
@@ -312,6 +336,10 @@ export function PollCard({ msg, thread, pollId, pollRevisionCount = 1 }: PollCar
             {poll.allow_multi_choices ? <span>· Chọn nhiều</span> : null}
           </div>
           <h4 className="font-semibold text-foreground">{poll.question}</h4>
+          <p className="text-[11px] text-muted-foreground">
+            Tạo bởi {creatorLabel}
+            {msg.time ? ` · ${msg.time}` : ""}
+          </p>
         </div>
 
         {poll.is_closed ? (

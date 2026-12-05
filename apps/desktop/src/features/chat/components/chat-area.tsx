@@ -1,4 +1,8 @@
-import { extractPollIdFromMessage, resolvePrimaryPollMessageKeys } from "@/shared/domain/polls";
+import {
+  computePollActivityCollapseMap,
+  extractPollIdFromMessage,
+  resolvePrimaryPollMessageKeys,
+} from "@/shared/domain/polls";
 import { shouldRefreshPeerPresence } from "@/shared/domain/presence";
 import { isCloudThread } from "@/shared/domain/threads";
 import { useEffect, useMemo, useRef } from "react";
@@ -117,6 +121,8 @@ export function ChatArea() {
   let prevDay = "";
 
   const primaryPollKeys = resolvePrimaryPollMessageKeys(visibleMessages);
+  const { hiddenKeys: hiddenPollActivityKeys, summaryByKey: pollActivitySummaryByKey } =
+    computePollActivityCollapseMap(visibleMessages, primaryPollKeys, dayKey);
   const pollCountByPollId = new Map<number, number>();
   for (const m of visibleMessages) {
     const pid = extractPollIdFromMessage(m);
@@ -150,6 +156,9 @@ export function ChatArea() {
         />
 
         {visibleMessages.map((msg, idx) => {
+          const msgKey = msg.id || `${msg.ts}_${idx}`;
+          if (hiddenPollActivityKeys.has(msgKey)) return null;
+
           const dk = dayKey(msg.ts);
           const showDivider = Boolean(dk && dk !== prevDay);
           if (dk) prevDay = dk;
@@ -157,8 +166,7 @@ export function ChatArea() {
           const prevMsg = !showDivider && idx > 0 ? visibleMessages.at(idx - 1) : undefined;
           const isGroupedWithPrev =
             prevMsg?.is_outgoing === msg.is_outgoing && prevMsg.sender === msg.sender;
-
-          const msgKey = msg.id || `${msg.ts}_${idx}`;
+          const pollSummary = pollActivitySummaryByKey.get(msgKey);
           const highlighted = quoteHighlightId === msgKey;
           const senderInfo = !msg.is_outgoing ? resolveSender(msg, thread) : null;
 
@@ -184,6 +192,8 @@ export function ChatArea() {
                     jumpToQuoted={jumpToQuoted}
                     resolveReplySenderName={resolveReplySenderName}
                     isPollActivityOnly={isPollActivityOnly}
+                    pollCollapsedCount={pollSummary?.count ?? 1}
+                    pollCollapsedMultipleActors={pollSummary?.multipleActors ?? false}
                     pollRevisionCount={
                       msgPollId !== null ? (pollCountByPollId.get(msgPollId) ?? 1) : 1
                     }

@@ -37,6 +37,8 @@ interface MessageBubbleProps {
   resolveReplySenderName: (raw?: string | null) => string;
   setRef: (el: HTMLDivElement | null) => void;
   isPollActivityOnly?: boolean;
+  pollCollapsedCount?: number;
+  pollCollapsedMultipleActors?: boolean;
   pollRevisionCount?: number;
   onJumpToPrimaryPoll?: () => void;
 }
@@ -52,6 +54,8 @@ export function MessageBubble({
   resolveReplySenderName,
   setRef,
   isPollActivityOnly = false,
+  pollCollapsedCount = 1,
+  pollCollapsedMultipleActors = false,
   pollRevisionCount = 1,
   onJumpToPrimaryPoll,
 }: MessageBubbleProps) {
@@ -63,6 +67,12 @@ export function MessageBubble({
   const setImageViewerState = useUIStore((s) => s.setImageViewerState);
   const setStatusMessage = useUIStore((s) => s.setStatusMessage);
 
+  const handleReaction = (reaction: string) => {
+    reactToMessage(thread.id, msg.id, msg.ts, reaction, false);
+    setStatusMessage("Đã thả cảm xúc");
+    void reactMessage(thread.id, thread.is_group, msg, reaction);
+  };
+
   const bubble = classifyMessageBubble(msg);
   if (bubble.kind === "poll" && isPollActivityOnly) {
     return (
@@ -71,9 +81,39 @@ export function MessageBubble({
           msg={msg}
           pollId={bubble.pollId}
           senderName={senderInfo?.name ?? msg.sender}
+          collapsedCount={pollCollapsedCount}
+          multipleActors={pollCollapsedMultipleActors}
           onJumpToPrimary={onJumpToPrimaryPoll}
         />
       </div>
+    );
+  }
+  if (bubble.kind === "poll") {
+    const centeredPoll = (
+      <div ref={setRef} className="my-1.5 flex w-full flex-col items-center px-3">
+        <div
+          className={cn(
+            "w-full max-w-sm rounded-xl border border-border bg-card px-4 py-3 text-card-foreground shadow-xs",
+            highlighted && "ring-2 ring-primary/60",
+          )}
+        >
+          <PollCard
+            key={bubble.pollId ?? "none"}
+            msg={msg}
+            thread={thread}
+            pollId={bubble.pollId}
+            senderName={senderInfo?.name ?? msg.sender}
+            pollRevisionCount={pollRevisionCount}
+          />
+        </div>
+        <MessageReactionsChip reactions={msg.reactions} isOutgoing={false} />
+      </div>
+    );
+    return (
+      <ContextMenu>
+        <ContextMenuTrigger render={centeredPoll} />
+        <MessageContextMenu msg={msg} thread={thread} onSelectReaction={handleReaction} />
+      </ContextMenu>
     );
   }
   const isRecalled = bubble.kind === "recalled";
@@ -84,12 +124,6 @@ export function MessageBubble({
     !msg.reply_to_text;
   const deliveryBadge = resolveDeliveryLabel(msg);
   const bubbleVariant = msg.is_outgoing ? "sent" : "received";
-
-  const handleReaction = (reaction: string) => {
-    reactToMessage(thread.id, msg.id, msg.ts, reaction, false);
-    setStatusMessage("Đã thả cảm xúc");
-    void reactMessage(thread.id, thread.is_group, msg, reaction);
-  };
 
   const bubbleContent = (
     <ChatBubble
@@ -190,14 +224,6 @@ export function MessageBubble({
             />
           ) : bubble.kind === "file" ? (
             <FileMessageMedia msg={msg} downloadDir={downloadDir} flush={isFlushMedia} />
-          ) : bubble.kind === "poll" ? (
-            <PollCard
-              key={bubble.pollId ?? "none"}
-              msg={msg}
-              thread={thread}
-              pollId={bubble.pollId}
-              pollRevisionCount={pollRevisionCount}
-            />
           ) : (
             <div className="min-w-0">
               <MessageText
