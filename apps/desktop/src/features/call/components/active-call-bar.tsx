@@ -1,7 +1,25 @@
 import { useEffect, useState } from "react";
-import { Mic, MicOff, PhoneCall, PhoneOff, SlidersHorizontal } from "lucide-react";
-import { endCall, listAudioDevices, setCallMuted } from "@/shared/commands";
-import type { AudioDeviceList, CallPhase } from "@/shared/types/ipc.generated";
+import {
+  Mic,
+  MicOff,
+  MonitorOff,
+  MonitorUp,
+  PhoneCall,
+  PhoneOff,
+  PictureInPicture2,
+  SlidersHorizontal,
+  Video,
+  VideoOff,
+} from "lucide-react";
+import {
+  endCall,
+  listAudioDevices,
+  listCameraDevices,
+  setCallCameraEnabled,
+  setCallMuted,
+  setCallScreenShareEnabled,
+} from "@/shared/commands";
+import type { AudioDeviceList, CallPhase, CameraDeviceInfo } from "@/shared/types/ipc.generated";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { CallAudioControls } from "@/shared/ui/call-audio-controls";
@@ -12,10 +30,12 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@/shared/ui/popover";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { formatCallDuration } from "@/shared/utils/text";
-import { useCallStore, useUIStore } from "@/stores";
+import { useCallStore, useMediaCacheStore, useUIStore } from "@/stores";
+import { VideoCallPip } from "./video-call-pip";
 
 export function getCallStatusText(phase: CallPhase, elapsedSecs: number, isMuted = false): string {
   if (phase === "outgoing_ringing") {
@@ -74,30 +94,30 @@ function CallAudioMeters({ devices }: { devices: AudioDeviceList }) {
   const handleAudioConfigChange = async (
     nextAutoMic: boolean,
     nextAutoSpeaker: boolean,
-    nextMic: number,
-    nextSpeaker: number,
+    nextMicVol: number,
+    nextSpeakerVol: number,
   ) => {
-    setAudioConfig(nextAutoMic, nextAutoSpeaker, nextMic, nextSpeaker);
+    setAudioConfig(nextAutoMic, nextAutoSpeaker, nextMicVol, nextSpeakerVol);
     try {
       await useCallStore
         .getState()
-        .setCallAudioConfig(nextAutoMic, nextAutoSpeaker, nextMic, nextSpeaker);
+        .setCallAudioConfig(nextAutoMic, nextAutoSpeaker, nextMicVol, nextSpeakerVol);
     } catch (err) {
       console.error("Failed to update call audio config:", err);
+      showToast("Không thể cập nhật cấu hình âm thanh", "error");
     }
   };
 
-  const selectedMicDev =
-    devices.inputs.find((d) => d.id === selectedMicId) ??
-    devices.inputs.find((d) => d.is_default) ??
-    devices.inputs[0];
-  const selectedSpeakerDev =
-    devices.outputs.find((d) => d.id === selectedSpeakerId) ??
-    devices.outputs.find((d) => d.is_default) ??
-    devices.outputs[0];
-
-  const activeMicValue = selectedMicDev?.id ?? "default";
-  const activeSpeakerValue = selectedSpeakerDev?.id ?? "default";
+  const defaultMic = devices.inputs.find((d) => d.is_default)?.id ?? devices.inputs[0]?.id ?? "";
+  const defaultSpk = devices.outputs.find((d) => d.is_default)?.id ?? devices.outputs[0]?.id ?? "";
+  const activeMicValue =
+    selectedMicId && devices.inputs.some((d) => d.id === selectedMicId)
+      ? selectedMicId
+      : defaultMic;
+  const activeSpeakerValue =
+    selectedSpeakerId && devices.outputs.some((d) => d.id === selectedSpeakerId)
+      ? selectedSpeakerId
+      : defaultSpk;
 
   return (
     <CallAudioControls
@@ -134,9 +154,12 @@ function CallAudioMeters({ devices }: { devices: AudioDeviceList }) {
 
 function CallAudioSettingsPopover() {
   const showToast = useUIStore((s) => s.showToast);
+  const selectedCameraId = useCallStore((s) => s.selectedCameraId);
+  const setSelectedCamera = useCallStore((s) => s.setSelectedCamera);
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [loadingDevices, setLoadingDevices] = useState(false);
   const [devices, setDevices] = useState<AudioDeviceList>({ inputs: [], outputs: [] });
+  const [cameras, setCameras] = useState<CameraDeviceInfo[]>([]);
 
   const handleDevicesPopoverChange = async (open: boolean) => {
     setDevicesOpen(open);
@@ -145,11 +168,12 @@ function CallAudioSettingsPopover() {
     }
     setLoadingDevices(true);
     try {
-      const list = await listAudioDevices();
+      const [list, camList] = await Promise.all([listAudioDevices(), listCameraDevices()]);
       setDevices(list);
+      setCameras(camList);
     } catch (err) {
-      console.error("Failed to list audio devices:", err);
-      showToast("Không thể tải danh sách thiết bị âm thanh", "error");
+      console.error("Failed to list call devices:", err);
+      showToast("Không thể tải danh sách thiết bị cuộc gọi", "error");
     } finally {
       setLoadingDevices(false);
     }
@@ -176,12 +200,43 @@ function CallAudioSettingsPopover() {
         className="w-auto max-w-[min(36rem,calc(100vw-2rem))] min-w-80 gap-3 p-3.5"
       >
         <PopoverHeader>
-          <PopoverTitle className="text-xs font-semibold">Thiết bị âm thanh</PopoverTitle>
+          <PopoverTitle className="text-xs font-semibold">Thiết bị cuộc gọi</PopoverTitle>
         </PopoverHeader>
         {loadingDevices ? (
           <p className="text-xs text-muted-foreground">Đang tải thiết bị…</p>
         ) : devicesOpen ? (
-          <CallAudioMeters devices={devices} />
+          <>
+            <CallAudioMeters devices={devices} />
+            {cameras.length > 0 ? (
+              <div className="flex flex-col gap-1 border-t border-border pt-2">
+                <span className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                  <Video className="h-3 w-3" aria-hidden="true" />
+                  Camera
+                </span>
+                <Select
+                  value={selectedCameraId ?? cameras[0]?.id ?? ""}
+                  onValueChange={(val) => setSelectedCamera(val ? String(val) : null)}
+                >
+                  <SelectTrigger size="sm" className="w-full min-w-0" aria-label="Chọn camera">
+                    <SelectValue placeholder="Camera mặc định">
+                      {cameras.find((c) => c.id === (selectedCameraId ?? cameras[0]?.id))?.name ??
+                        "Camera mặc định"}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent
+                    align="start"
+                    className="w-max max-w-[min(36rem,calc(100vw-2rem))] min-w-(--anchor-width)"
+                  >
+                    {cameras.map((cam) => (
+                      <SelectItem key={cam.id} value={cam.id} title={cam.name}>
+                        {cam.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
+          </>
         ) : null}
       </PopoverContent>
     </Popover>
@@ -193,8 +248,11 @@ export function ActiveCallBar() {
   const peerId = useCallStore((s) => s.peerId);
   const peerName = useCallStore((s) => s.peerName);
   const peerAvatar = useCallStore((s) => s.peerAvatar);
-  const isIncoming = useCallStore((s) => s.isIncoming);
   const isMuted = useCallStore((s) => s.isMuted);
+  const isCameraEnabled = useCallStore((s) => s.isCameraEnabled);
+  const isScreenSharing = useCallStore((s) => s.isScreenSharing);
+  const isPip = useCallStore((s) => s.isPip);
+  const setPip = useCallStore((s) => s.setPip);
   const peerMuted = useCallStore((s) => s.peerMuted);
   const startedAtMs = useCallStore((s) => s.startedAtMs);
   const showToast = useUIStore((s) => s.showToast);
@@ -214,11 +272,14 @@ export function ActiveCallBar() {
     return () => window.clearInterval(timer);
   }, [phase, startedAtMs]);
 
+  const avatarSrc = useMediaCacheStore((s) =>
+    peerAvatar ? (s.mediaCache[peerAvatar] ?? peerAvatar) : null,
+  );
+
   if (phase === "idle" || phase === "incoming_ringing") {
     return null;
   }
 
-  const _directionHint = isIncoming ? "Cuộc gọi đến" : "Cuộc gọi đi";
   const displayName = peerName || peerId || "Người dùng Zalo";
   const statusText = getCallStatusText(phase, elapsedSecs, isMuted);
 
@@ -228,6 +289,24 @@ export function ActiveCallBar() {
     } catch (err) {
       console.error("Failed to toggle call mute:", err);
       showToast("Không thể đổi trạng thái mic", "error");
+    }
+  };
+
+  const handleToggleCamera = async () => {
+    try {
+      await setCallCameraEnabled(!isCameraEnabled);
+    } catch (err) {
+      console.error("Failed to toggle camera:", err);
+      showToast("Không thể bật/tắt camera", "error");
+    }
+  };
+
+  const handleToggleScreenShare = async () => {
+    try {
+      await setCallScreenShareEnabled(!isScreenSharing);
+    } catch (err) {
+      console.error("Failed to toggle screen share:", err);
+      showToast("Không thể bật/tắt chia sẻ màn hình", "error");
     }
   };
 
@@ -241,17 +320,12 @@ export function ActiveCallBar() {
   };
 
   return (
-    <div
-      role="region"
-      aria-label="Thanh cuộc gọi đang hoạt động"
-      title={_directionHint}
-      className="fixed top-3 left-1/2 z-40 flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-xl border border-border bg-card px-4 py-2.5 shadow-xl"
-    >
+    <div className="flex shrink-0 items-center justify-between border-b border-border bg-secondary/40 px-4 py-2">
       <div className="flex min-w-0 items-center gap-2.5">
         <UserAvatar
           id={peerId ?? "active-peer"}
           name={displayName}
-          avatarUrl={peerAvatar}
+          avatarUrl={avatarSrc}
           isGroup={false}
           size={36}
         />
@@ -305,6 +379,75 @@ export function ActiveCallBar() {
           <TooltipContent>{isMuted ? "Bật mic" : "Tắt mic"}</TooltipContent>
         </Tooltip>
 
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant={isCameraEnabled ? "secondary" : "ghost"}
+                size="icon"
+                aria-label={isCameraEnabled ? "Tắt camera" : "Bật camera"}
+                aria-pressed={isCameraEnabled}
+                className="h-8 w-8"
+                disabled={phase !== "active" && phase !== "connecting"}
+                onClick={() => void handleToggleCamera()}
+              >
+                {isCameraEnabled ? (
+                  <Video className="h-4 w-4 text-primary" aria-hidden="true" />
+                ) : (
+                  <VideoOff className="h-4 w-4" aria-hidden="true" />
+                )}
+              </Button>
+            }
+          />
+          <TooltipContent>{isCameraEnabled ? "Tắt camera" : "Bật camera"}</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant={isScreenSharing ? "secondary" : "ghost"}
+                size="icon"
+                aria-label={isScreenSharing ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình"}
+                aria-pressed={isScreenSharing}
+                className="h-8 w-8"
+                disabled={phase !== "active" && phase !== "connecting"}
+                onClick={() => void handleToggleScreenShare()}
+              >
+                {isScreenSharing ? (
+                  <MonitorUp className="h-4 w-4 text-primary" aria-hidden="true" />
+                ) : (
+                  <MonitorOff className="h-4 w-4" aria-hidden="true" />
+                )}
+              </Button>
+            }
+          />
+          <TooltipContent>
+            {isScreenSharing ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình"}
+          </TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant={isPip ? "secondary" : "ghost"}
+                size="icon"
+                aria-label={isPip ? "Đóng cửa sổ nổi PiP" : "Mở cửa sổ nổi PiP"}
+                aria-pressed={isPip}
+                className="h-8 w-8"
+                onClick={() => setPip(!isPip)}
+              >
+                <PictureInPicture2 className="h-4 w-4" aria-hidden="true" />
+              </Button>
+            }
+          />
+          <TooltipContent>{isPip ? "Đóng PiP" : "Cửa sổ nổi PiP"}</TooltipContent>
+        </Tooltip>
+
         <CallAudioSettingsPopover />
 
         <Button
@@ -319,6 +462,7 @@ export function ActiveCallBar() {
           <span>Kết thúc</span>
         </Button>
       </div>
+      <VideoCallPip elapsedSecs={elapsedSecs} />
     </div>
   );
 }
