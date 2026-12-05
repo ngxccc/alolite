@@ -696,7 +696,7 @@ mod tests {
                 "dName": "Alice Nguyen",
                 "msgType": "MSG_PHOTO",
                 "sendDttm": 1_700_000_002_000i64,
-                "localPath": format!("C:\\Users\\demo\\ZaloDownloads\\resource\\200002\\picture\\sunset.jpg"),
+                "localPath": "C:\\Users\\demo\\ZaloDownloads\\resource\\200002\\picture\\sunset.jpg",
                 "message": serde_json::json!({
                     "oriUrl": "https://cdn.example.test/sunset.jpg",
                     "thumbUrl": "https://cdn.example.test/sunset_thumb.jpg",
