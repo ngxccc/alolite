@@ -393,6 +393,15 @@ impl CoreEngine {
                     .map_err(CoreErrorDto::from_error)?;
             }
             CoreCommand::StopCallMicTest => self.stop_call_mic_test(),
+            CoreCommand::DeleteMessage {
+                to_id,
+                is_group,
+                msg,
+                target,
+            } => {
+                self.require_authenticated().await?;
+                self.delete_message(to_id, is_group, msg, target).await;
+            }
         }
         Ok(())
     }

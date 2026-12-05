@@ -558,6 +558,11 @@ export function mergeThreadInto(existing: Thread, incoming: Thread): Thread {
       member_count: incoming.presentation.member_count ?? existing.presentation.member_count,
       pinned: incoming.presentation.pinned,
       muted: existing.presentation.muted || incoming.presentation.muted,
+      creator_id: incoming.presentation.creator_id ?? existing.presentation.creator_id,
+      admin_ids:
+        incoming.presentation.admin_ids && incoming.presentation.admin_ids.length > 0
+          ? incoming.presentation.admin_ids
+          : existing.presentation.admin_ids,
       hidden: existing.presentation.hidden || incoming.presentation.hidden,
     },
   };
@@ -616,4 +621,56 @@ export function filterVisibleThreads(
       t.messages.some((m) => matchesVnQuery(m.text, searchQuery))
     );
   });
+}
+
+function isSyntheticMessageId(id: string | null | undefined): boolean {
+  const trimmed = (id ?? "").trim();
+  return !trimmed || trimmed === "0" || trimmed.startsWith("out_") || trimmed.startsWith("local_");
+}
+
+export function canAdminDeleteMessage(
+  thread: Thread,
+  currentUserId: string,
+  msg: ChatMessage,
+): boolean {
+  const actor = currentUserId.trim();
+  if (
+    !thread.is_group ||
+    !actor ||
+    actor === "0" ||
+    msg.kind === "recall" ||
+    isSyntheticMessageId(msg.id)
+  ) {
+    return false;
+  }
+
+  const creator = (thread.presentation.creator_id ?? "").trim();
+  const adminIds = (thread.presentation.admin_ids ?? []).map((id) => id.trim()).filter(Boolean);
+  if (creator && creator !== "0" && creator === actor) {
+    return true;
+  }
+  if (!adminIds.includes(actor)) {
+    return false;
+  }
+
+  const sender = msg.is_outgoing ? actor : (msg.sender_id ?? "").trim();
+  if (sender && creator && sender === creator) {
+    return false;
+  }
+  if (sender && sender !== actor && adminIds.includes(sender)) {
+    return false;
+  }
+  return true;
+}
+
+export function resolveLastValidClientMessageId(thread: Thread): string {
+  for (let i = thread.messages.length - 1; i >= 0; i -= 1) {
+    const msg = thread.messages[i];
+    if (!msg || isSyntheticMessageId(msg.id)) continue;
+    const cli = (msg.client_message_id ?? "").trim();
+    if (cli && !cli.startsWith("out_") && !cli.startsWith("local_")) {
+      return cli;
+    }
+  }
+  return "";
 }

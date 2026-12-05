@@ -16,6 +16,7 @@ import type {
   DevDiagnosticsSnapshot,
   GifItem,
   ImportSummaryDto,
+  MessageDeleteTarget,
   OutgoingMention,
   TwoFactorUpdateOutcome,
   UrlSafetyCheckResult,
@@ -190,6 +191,11 @@ export const ipc = {
     dispatch({
       type: "DeleteForMe",
       payload: { to_id: toId, is_group: isGroup, msg },
+    }),
+  deleteMessage: (toId: string, isGroup: boolean, msg: ChatMessage, target: MessageDeleteTarget) =>
+    dispatch({
+      type: "DeleteMessage",
+      payload: { to_id: toId, is_group: isGroup, msg, target },
     }),
   recallMessage: (toId: string, isGroup: boolean, msg: ChatMessage) =>
     dispatch({

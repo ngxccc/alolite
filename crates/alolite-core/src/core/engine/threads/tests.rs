@@ -1087,3 +1087,58 @@ async fn initial_host_seed_projects_pinned_hidden_and_muted_threads() {
     assert!(group.presentation.hidden);
     assert!(group.presentation.muted);
 }
+
+#[tokio::test]
+async fn resolve_delete_conversation_anchor_falls_back_past_invalid_latest_group_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = crate::common::data_dir::AppPaths::new(dir.path());
+    let session = Session::new(paths, false, false).unwrap();
+    let engine = CoreEngine::builder(session)
+        .sink(Arc::new(crate::NoopEventSink))
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
+    engine.store.switch_account("100001");
+
+    let seed = vec![Thread {
+        id: "g555001".into(),
+        name: "Dev Group".into(),
+        is_group: true,
+        messages: vec![
+            crate::protocol::ChatMessage {
+                id: "8558233949970".into(),
+                client_message_id: "1796304718670".into(),
+                sender: "Alice".into(),
+                sender_id: Some("800004".into()),
+                text: "Valid earlier message".into(),
+                ts: 1_796_304_718_670,
+                is_outgoing: false,
+                ..Default::default()
+            },
+            crate::protocol::ChatMessage {
+                id: "8558233949971".into(),
+                client_message_id: String::new(),
+                sender: "System".into(),
+                sender_id: None,
+                text: "System event without numeric owner".into(),
+                ts: 1_796_304_718_999,
+                is_outgoing: false,
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    }];
+    engine
+        .store
+        .persist_refresh_for("100001", engine.store.current_epoch(), seed, None)
+        .await
+        .unwrap();
+
+    let anchor = engine
+        .resolve_delete_conversation_anchor("g555001", true, "100001", "")
+        .await
+        .expect("should fall back to earlier valid group message");
+    assert_eq!(anchor.owner_id, "800004");
+    assert_eq!(anchor.cli_msg_id, "1796304718670");
+    assert_eq!(anchor.global_msg_id, "8558233949970");
+}

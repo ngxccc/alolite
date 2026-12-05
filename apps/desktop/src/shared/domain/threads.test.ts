@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import type { AppSettings, Thread } from "@/shared/types/ipc.generated";
 import {
+  canAdminDeleteMessage,
   deleteMessageFromThread,
+  resolveLastValidClientMessageId,
   filterVisibleThreads,
   isCloudThread,
   isThreadHidden,
@@ -598,5 +600,71 @@ describe("threads hot-path equivalence", () => {
 
     expect(sortThreads([c, a, b], settings).map((t) => t.id)).toEqual(["c", "a", "b"]);
     expect(sortThreads([b, a, c], settings).map((t) => t.id)).toEqual(["c", "a", "b"]);
+  });
+
+  it("evaluates group admin delete eligibility by creator/admin hierarchy and message state", () => {
+    const groupThread: Thread = {
+      ...thread("g555001", 2000),
+      is_group: true,
+      presentation: {
+        ...thread("g555001", 2000).presentation,
+        creator_id: "100",
+        admin_ids: ["200", "201"],
+      },
+    };
+    const memberMsg = {
+      id: "9001",
+      sender: "Member",
+      sender_id: "300",
+      text: "Hello",
+      time: "09:00",
+      is_outgoing: false,
+      ts: 2000,
+    };
+    const adminMsg = { ...memberMsg, id: "9002", sender_id: "201" };
+    const creatorMsg = { ...memberMsg, id: "9003", sender_id: "100" };
+    const recalledMsg = { ...memberMsg, id: "9004", kind: "recall" as const };
+    const localMsg = { ...memberMsg, id: "out_999" };
+
+    expect(canAdminDeleteMessage(groupThread, "100", memberMsg)).toBe(true);
+    expect(canAdminDeleteMessage(groupThread, "100", adminMsg)).toBe(true);
+    expect(canAdminDeleteMessage(groupThread, "200", memberMsg)).toBe(true);
+    expect(canAdminDeleteMessage(groupThread, "200", adminMsg)).toBe(false);
+    expect(canAdminDeleteMessage(groupThread, "200", creatorMsg)).toBe(false);
+    expect(canAdminDeleteMessage(groupThread, "300", memberMsg)).toBe(false);
+    expect(canAdminDeleteMessage(groupThread, "100", recalledMsg)).toBe(false);
+    expect(canAdminDeleteMessage(groupThread, "100", localMsg)).toBe(false);
+    expect(canAdminDeleteMessage({ ...groupThread, is_group: false }, "100", memberMsg)).toBe(
+      false,
+    );
+  });
+
+  it("resolves the latest valid server client_message_id for conversation delete anchors", () => {
+    const t: Thread = {
+      ...thread("g555001", 3000),
+      is_group: true,
+      messages: [
+        {
+          id: "8001",
+          client_message_id: "1796304718670",
+          sender: "Alice",
+          text: "Valid server message",
+          time: "09:00",
+          is_outgoing: false,
+          ts: 1000,
+        },
+        {
+          id: "out_1796304718999",
+          client_message_id: "out_1796304718999",
+          sender: "Me",
+          text: "Pending local message",
+          time: "09:01",
+          is_outgoing: true,
+          ts: 2000,
+        },
+      ],
+    };
+
+    expect(resolveLastValidClientMessageId(t)).toBe("1796304718670");
   });
 });

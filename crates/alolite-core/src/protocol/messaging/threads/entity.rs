@@ -38,6 +38,8 @@ pub struct SidebarPresentation {
     pub pinned: bool,
     pub muted: bool,
     pub hidden: bool,
+    pub creator_id: Option<String>,
+    pub admin_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -94,13 +96,56 @@ impl GroupSidebarWireData {
         }
     }
 
+    pub fn creator_uid(&self) -> Option<String> {
+        field_str(self.creator_id.as_ref())
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty() && s != "0")
+    }
+
+    pub fn admin_uids(&self) -> Vec<String> {
+        let mut admins = Vec::new();
+        if let Some(list) = self.admin_ids.as_ref().and_then(Value::as_array) {
+            for item in list {
+                if let Some(uid) = field_str(Some(item))
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty() && s != "0")
+                {
+                    if !admins.contains(&uid) {
+                        admins.push(uid);
+                    }
+                }
+            }
+        }
+        for profile in self.top_members() {
+            let is_admin = profile.get("isAdmin").is_some_and(|v| {
+                v.as_bool()
+                    .or_else(|| v.as_i64().map(|n| n != 0))
+                    .unwrap_or(false)
+            });
+            if is_admin {
+                if let Some(uid) = SidebarProfileWireData::from_value(profile)
+                    .id()
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty() && s != "0")
+                {
+                    if !admins.contains(&uid) {
+                        admins.push(uid);
+                    }
+                }
+            }
+        }
+        admins
+    }
+
     pub fn leader_ids(&self) -> Vec<String> {
         let mut leaders = Vec::new();
-        if let Some(creator) = self.creator_id.as_ref().and_then(Value::as_str) {
-            leaders.push(creator.to_owned());
+        if let Some(creator) = self.creator_uid() {
+            leaders.push(creator);
         }
-        if let Some(admins) = self.admin_ids.as_ref().and_then(Value::as_array) {
-            leaders.extend(admins.iter().filter_map(Value::as_str).map(str::to_owned));
+        for admin in self.admin_uids() {
+            if !leaders.contains(&admin) {
+                leaders.push(admin);
+            }
         }
         leaders
     }
@@ -267,6 +312,13 @@ impl Thread {
         if let Some(count) = wire.total_member() {
             self.presentation.member_count = Some(count);
         }
+        if let Some(creator) = wire.creator_uid() {
+            self.presentation.creator_id = Some(creator);
+        }
+        let admins = wire.admin_uids();
+        if !admins.is_empty() {
+            self.presentation.admin_ids = admins;
+        }
         let mut ids = wire.roster_ids();
         let mut ordered = Vec::new();
         for id in wire.leader_ids().into_iter().chain(ids.iter().cloned()) {
@@ -311,6 +363,59 @@ impl Thread {
                     .collect();
         }
     }
+
+    pub fn can_admin_delete_message(&self, actor_uid: &str, msg: &ChatMessage) -> bool {
+        let actor = actor_uid.trim();
+        if !self.is_group
+            || actor.is_empty()
+            || actor == "0"
+            || msg.kind == crate::protocol::messaging::model::MessageKind::Recall
+            || msg.id.is_empty()
+            || msg.id.starts_with("out_")
+            || msg.id.starts_with("local_")
+        {
+            return false;
+        }
+        let creator = self
+            .presentation
+            .creator_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "0");
+        if creator == Some(actor) {
+            return true;
+        }
+        let is_admin = self
+            .presentation
+            .admin_ids
+            .iter()
+            .any(|id| id.trim() == actor);
+        if !is_admin {
+            return false;
+        }
+        let sender = if msg.is_outgoing {
+            Some(actor)
+        } else {
+            msg.sender_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && *s != "0")
+        };
+        match sender {
+            Some(uid) if creator == Some(uid) => false,
+            Some(uid)
+                if uid != actor
+                    && self
+                        .presentation
+                        .admin_ids
+                        .iter()
+                        .any(|id| id.trim() == uid) =>
+            {
+                false
+            }
+            _ => true,
+        }
+    }
 }
 
 pub fn sidebar_sender_id(message: &ChatMessage) -> Option<String> {
@@ -350,5 +455,51 @@ mod tests {
         .unwrap();
         assert_eq!(thread.presentation, SidebarPresentation::default());
         assert_eq!(thread.unread, UnreadState::default());
+    }
+
+    #[test]
+    fn can_admin_delete_message_enforces_creator_and_admin_hierarchy() {
+        let mut thread = Thread {
+            id: "g555001".into(),
+            is_group: true,
+            presentation: SidebarPresentation {
+                creator_id: Some("100".into()),
+                admin_ids: vec!["200".into(), "201".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let member_msg = ChatMessage {
+            id: "9001".into(),
+            sender_id: Some("300".into()),
+            ..Default::default()
+        };
+        let other_admin_msg = ChatMessage {
+            id: "9002".into(),
+            sender_id: Some("201".into()),
+            ..Default::default()
+        };
+        let creator_msg = ChatMessage {
+            id: "9003".into(),
+            sender_id: Some("100".into()),
+            ..Default::default()
+        };
+        let recalled_msg = ChatMessage {
+            id: "9004".into(),
+            sender_id: Some("300".into()),
+            kind: MessageKind::Recall,
+            ..Default::default()
+        };
+
+        assert!(thread.can_admin_delete_message("100", &member_msg));
+        assert!(thread.can_admin_delete_message("100", &other_admin_msg));
+        assert!(thread.can_admin_delete_message("200", &member_msg));
+        assert!(!thread.can_admin_delete_message("200", &other_admin_msg));
+        assert!(!thread.can_admin_delete_message("200", &creator_msg));
+        assert!(!thread.can_admin_delete_message("300", &member_msg));
+        assert!(!thread.can_admin_delete_message("100", &recalled_msg));
+
+        thread.is_group = false;
+        assert!(!thread.can_admin_delete_message("100", &member_msg));
     }
 }

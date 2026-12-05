@@ -389,7 +389,12 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	mic_id: string | null,
 	auto_mic: boolean,
 	mic_pct: number,
-} } | { type: "StopCallMicTest" };
+} } | { type: "StopCallMicTest" } | { type: "DeleteMessage"; payload: {
+	to_id: string,
+	is_group: boolean,
+	msg: ChatMessage,
+	target: MessageDeleteTarget,
+} };
 
 export type CoreErrorCode = "NotLoggedIn" | "CallAlreadyActive" | "InvalidInput" | "NotFound" | "RateLimited" | "Network" | "Protocol" | "Storage" | "Internal";
 
@@ -688,6 +693,8 @@ export type LogEntry = {
 	error_msg: string | null,
 };
 
+export type MessageDeleteTarget = "ForMe" | "GroupAdmin";
+
 export type MessageKind = "text" | "photo" | "video" | "voice" | "sticker" | "file" | "link" | "location" | "contact" | "gif" | "recall" | "system" | "action" | "web_content" | "delete" | "call" | "unknown";
 
 export type MuteControlEvent = {
@@ -789,6 +796,8 @@ export type SidebarPresentation = {
 	pinned: boolean,
 	muted: boolean,
 	hidden: boolean,
+	creator_id?: string | null,
+	admin_ids?: string[],
 };
 
 export type StickerItem = {

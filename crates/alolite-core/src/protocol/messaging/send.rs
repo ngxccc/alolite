@@ -456,14 +456,42 @@ pub async fn forward_message_with_client_id(
     }
 }
 
-pub async fn delete_message_for_me(
-    s: &Session,
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
+)]
+pub enum MessageDeleteTarget {
+    #[default]
+    ForMe,
+    GroupAdmin,
+}
+
+impl MessageDeleteTarget {
+    pub fn only_me_flag(self) -> u8 {
+        match self {
+            Self::ForMe => 1,
+            Self::GroupAdmin => 0,
+        }
+    }
+}
+
+pub fn build_delete_message_payload(
+    login_uin: &str,
+    imei: &str,
     to_id: &str,
     is_group: bool,
     msg: &ChatMessage,
-) -> Result<ActionAck> {
-    let login = require_login(s)?;
-    let now = now_ms();
+    target: MessageDeleteTarget,
+    req_cli_msg_id: u64,
+) -> Result<(registry::CommandSpec, Value)> {
+    if target == MessageDeleteTarget::GroupAdmin {
+        if !is_group {
+            anyhow::bail!("Xóa tin nhắn với quyền quản trị chỉ áp dụng cho nhóm");
+        }
+        if msg.kind == crate::protocol::messaging::model::MessageKind::Recall {
+            anyhow::bail!("Không thể xóa tin nhắn đã thu hồi bằng quyền quản trị");
+        }
+    }
+
     let dest_id = if is_group {
         strip_group_prefix(to_id).trim()
     } else {
@@ -488,7 +516,7 @@ pub async fn delete_message_for_me(
         });
     let owner_id_owned: String;
     let owner_id = if msg.is_outgoing {
-        login.uin.as_str()
+        login_uin.trim()
     } else if !is_group {
         dest_id
     } else if let Some(uid) = msg
@@ -529,7 +557,7 @@ pub async fn delete_message_for_me(
     } else if msg.ts > 0 {
         msg.ts.to_string()
     } else {
-        now.to_string()
+        req_cli_msg_id.to_string()
     };
 
     let msgs_arr = json!([{
@@ -539,24 +567,39 @@ pub async fn delete_message_for_me(
         "destId": dest_id
     }]);
 
-    let dec = if is_group {
+    let only_me = target.only_me_flag();
+    if is_group {
         let body = obj(&[
             ("grid", json!(dest_id)),
-            ("cliMsgId", json!(now)),
+            ("cliMsgId", json!(req_cli_msg_id)),
             ("msgs", msgs_arr),
-            ("onlyMe", json!(1)),
+            ("onlyMe", json!(only_me)),
         ]);
-        s.api_post(registry::group::DELETE_MSG, Some(&body)).await?
+        Ok((registry::group::DELETE_MSG, body))
     } else {
         let body = obj(&[
             ("toid", json!(dest_id)),
-            ("cliMsgId", json!(now)),
+            ("cliMsgId", json!(req_cli_msg_id)),
             ("msgs", msgs_arr),
-            ("onlyMe", json!(1)),
-            ("imei", json!(s.imei)),
+            ("onlyMe", json!(only_me)),
+            ("imei", json!(imei)),
         ]);
-        s.api_post(registry::message::DELETE, Some(&body)).await?
-    };
+        Ok((registry::message::DELETE, body))
+    }
+}
+
+pub async fn delete_message(
+    s: &Session,
+    to_id: &str,
+    is_group: bool,
+    msg: &ChatMessage,
+    target: MessageDeleteTarget,
+) -> Result<ActionAck> {
+    let login = require_login(s)?;
+    let now = now_ms();
+    let (cmd, body) =
+        build_delete_message_payload(&login.uin, &s.imei, to_id, is_group, msg, target, now)?;
+    let dec = s.api_post(cmd, Some(&body)).await?;
     let mut ack = ActionAck::from_wire(&dec);
     if ack.is_ok() {
         if let Some(status) = crate::protocol::wire::unwrap_data(&dec)
@@ -571,6 +614,15 @@ pub async fn delete_message_for_me(
         }
     }
     Ok(ack)
+}
+
+pub async fn delete_message_for_me(
+    s: &Session,
+    to_id: &str,
+    is_group: bool,
+    msg: &ChatMessage,
+) -> Result<ActionAck> {
+    delete_message(s, to_id, is_group, msg, MessageDeleteTarget::ForMe).await
 }
 
 pub async fn recall_message(
@@ -1358,5 +1410,89 @@ mod tests {
         assert_eq!(p["msgs"][0]["ownerId"], "800004");
         assert_eq!(p["msgs"][0]["destId"], "555001");
         assert_eq!(p["msgs"][0]["cliMsgId"], "1710000000555");
+    }
+
+    #[test]
+    fn build_delete_message_payload_serializes_for_me_and_group_admin_targets() {
+        let msg = ChatMessage {
+            id: "8558233949971".into(),
+            client_message_id: "1796304718676".into(),
+            sender: "Member".into(),
+            sender_id: Some("800004".into()),
+            ts: 1_796_304_718_676,
+            is_outgoing: false,
+            ..Default::default()
+        };
+
+        let (cmd_for_me, body_for_me) = build_delete_message_payload(
+            "100001",
+            "imei-1",
+            "g555001",
+            true,
+            &msg,
+            MessageDeleteTarget::ForMe,
+            1_796_304_799_000,
+        )
+        .unwrap();
+        assert_eq!(cmd_for_me, registry::group::DELETE_MSG);
+        assert_eq!(body_for_me["grid"], "555001");
+        assert_eq!(body_for_me["onlyMe"], 1);
+        assert_eq!(body_for_me["msgs"][0]["ownerId"], "800004");
+        assert_eq!(body_for_me["msgs"][0]["destId"], "555001");
+        assert_eq!(body_for_me["msgs"][0]["cliMsgId"], "1796304718676");
+        assert_eq!(body_for_me["msgs"][0]["globalMsgId"], "8558233949971");
+
+        let (cmd_admin, body_admin) = build_delete_message_payload(
+            "100001",
+            "imei-1",
+            "group_555001",
+            true,
+            &msg,
+            MessageDeleteTarget::GroupAdmin,
+            1_796_304_799_001,
+        )
+        .unwrap();
+        assert_eq!(cmd_admin, registry::group::DELETE_MSG);
+        assert_eq!(body_admin["grid"], "555001");
+        assert_eq!(body_admin["onlyMe"], 0);
+        assert_eq!(body_admin["msgs"][0]["ownerId"], "800004");
+    }
+
+    #[test]
+    fn build_delete_message_payload_rejects_group_admin_on_direct_or_recalled_messages() {
+        let dm_msg = ChatMessage {
+            id: "9001".into(),
+            client_message_id: "1796304718676".into(),
+            sender: "Peer".into(),
+            ts: 1_796_304_718_676,
+            ..Default::default()
+        };
+        assert!(build_delete_message_payload(
+            "100001",
+            "imei-1",
+            "800002",
+            false,
+            &dm_msg,
+            MessageDeleteTarget::GroupAdmin,
+            1_796_304_799_000,
+        )
+        .is_err());
+
+        let recalled = ChatMessage {
+            id: "9002".into(),
+            client_message_id: "1796304718677".into(),
+            kind: crate::protocol::messaging::model::MessageKind::Recall,
+            ..Default::default()
+        };
+        assert!(build_delete_message_payload(
+            "100001",
+            "imei-1",
+            "g555001",
+            true,
+            &recalled,
+            MessageDeleteTarget::GroupAdmin,
+            1_796_304_799_000,
+        )
+        .is_err());
     }
 }

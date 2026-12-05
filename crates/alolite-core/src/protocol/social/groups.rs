@@ -377,6 +377,23 @@ pub async fn get_groups(s: &Session) -> Result<Vec<Thread>> {
                                 }
                             }
                         }
+                        if let Some(creator) = info
+                            .creator_id
+                            .as_ref()
+                            .and_then(value_str)
+                            .filter(|id| id != "0")
+                        {
+                            g.presentation.creator_id = Some(creator);
+                        }
+                        let admins: Vec<String> = info
+                            .admin_ids
+                            .iter()
+                            .filter_map(value_str)
+                            .filter(|id| id != "0")
+                            .collect();
+                        if !admins.is_empty() {
+                            g.presentation.admin_ids = admins;
+                        }
                         if g.preview.is_empty() {
                             let n_mem = info.total_member();
                             if n_mem > 0 {
@@ -620,6 +637,23 @@ pub async fn resolve_thread_names(s: &Session, threads: &mut [Thread]) {
                             }
                         }
                     }
+                }
+                if let Some(creator) = info
+                    .creator_id
+                    .as_ref()
+                    .and_then(value_str)
+                    .filter(|id| id != "0")
+                {
+                    t.presentation.creator_id = Some(creator);
+                }
+                let admins: Vec<String> = info
+                    .admin_ids
+                    .iter()
+                    .filter_map(value_str)
+                    .filter(|id| id != "0")
+                    .collect();
+                if !admins.is_empty() {
+                    t.presentation.admin_ids = admins;
                 }
                 let (all_mids, tot) = extract_all_group_member_ids(info);
                 if tot > 0 {

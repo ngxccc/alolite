@@ -27,6 +27,7 @@ use alolite_core::protocol::messaging::model::{
 use alolite_core::protocol::messaging::reactions::{
     ReactionEvent, ReactionSnapshotProvenance, ReactionSummary, ReactionVersion,
 };
+use alolite_core::protocol::messaging::send::MessageDeleteTarget;
 use alolite_core::protocol::messaging::stickers::{StickerItem, StickerPackInfo};
 use alolite_core::protocol::messaging::threads::entity::{
     SidebarMember, SidebarPresentation, Thread,
@@ -191,7 +192,8 @@ pub fn generate_ipc_typescript() -> String {
         .register::<UrlSafetyCheckResult>()
         .register::<AccountPrivacySettings>()
         .register::<AccountPrivacyPatch>()
-        .register::<TwoFactorUpdateOutcome>();
+        .register::<TwoFactorUpdateOutcome>()
+        .register::<MessageDeleteTarget>();
 
     let types = specta_serde::Format
         .map_types(&types)
@@ -209,10 +211,11 @@ pub fn generate_ipc_typescript() -> String {
                                 "id" | "sender" | "text" | "time" | "is_outgoing" | "ts"
                             );
                             f.optional = !is_core;
+                        } else if type_name == "SidebarPresentation" {
+                            f.optional = matches!(field_name.as_ref(), "creator_id" | "admin_ids");
                         } else if type_name == "Thread"
                             || type_name == "AppSettings"
                             || type_name == "UnreadState"
-                            || type_name == "SidebarPresentation"
                             || type_name == "SidebarMember"
                         {
                             f.optional = false;

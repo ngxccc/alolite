@@ -689,4 +689,63 @@ mod tests {
             "expected PK index search in query plan, got: {joined}"
         );
     }
+
+    #[test]
+    fn delete_thread_aliases_is_idempotent_and_clears_messages_across_aliases() {
+        let mut store = MessageStore::open(":memory:").unwrap();
+        let now = 1_700_000_100_000;
+        store
+            .upsert_thread(&StoredThread {
+                thread_id: "g555001".into(),
+                name: "Dev Group".into(),
+                is_group: true,
+                last_ts: now,
+            })
+            .unwrap();
+        store
+            .upsert_thread(&StoredThread {
+                thread_id: "800002".into(),
+                name: "Keep Peer".into(),
+                is_group: false,
+                last_ts: now,
+            })
+            .unwrap();
+        store
+            .upsert_message(&StoredMessage {
+                msg_id: "m-1".into(),
+                thread_id: "g555001".into(),
+                sender_id: "800004".into(),
+                sender_name: "Alice".into(),
+                text: "hello".into(),
+                msg_type: "webchat".into(),
+                ts: now,
+                is_outgoing: false,
+                raw_json: "{}".into(),
+            })
+            .unwrap();
+        store
+            .upsert_message(&StoredMessage {
+                msg_id: "m-keep".into(),
+                thread_id: "800002".into(),
+                sender_id: "800002".into(),
+                sender_name: "Peer".into(),
+                text: "stay".into(),
+                msg_type: "webchat".into(),
+                ts: now,
+                is_outgoing: false,
+                raw_json: "{}".into(),
+            })
+            .unwrap();
+
+        let aliases = vec!["555001".into(), "g555001".into(), "group_555001".into()];
+        store.delete_thread_aliases(&aliases).unwrap();
+        // Second call must be a clean no-op (idempotent local removal).
+        store.delete_thread_aliases(&aliases).unwrap();
+
+        assert!(store.messages_for("g555001", 10).unwrap().is_empty());
+        let remaining = store.all_threads().unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].thread_id, "800002");
+        assert_eq!(store.messages_for("800002", 10).unwrap().len(), 1);
+    }
 }

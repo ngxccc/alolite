@@ -15,6 +15,7 @@ pub use model::{
     CallOutcome, DeliveryState, MessageKind, OutgoingMention, UnreadPolicy, WireMessageRef,
 };
 pub use polling::{CloudMessagesPage, LastMsgsBatch, PollBatch, PollState};
+pub use send::MessageDeleteTarget;
 pub use stickers::{StickerItem, StickerPackInfo};
 pub use threads::{ChatMessage, Thread};
 pub use unread::MuteSnapshot;

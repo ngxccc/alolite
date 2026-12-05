@@ -20,9 +20,10 @@ use crate::protocol::messaging::links::{
 use crate::protocol::messaging::model::mentions_to_wire_value;
 use crate::protocol::messaging::reactions::send_reaction;
 use crate::protocol::messaging::send::{
-    delete_message_for_me, forward_message_with_client_id, recall_message,
+    delete_message, forward_message_with_client_id, recall_message,
     send_group_message_with_client_id, send_group_message_with_mentions,
     send_message_with_client_id, send_quote_message_with_mentions, send_typing_indicator,
+    MessageDeleteTarget,
 };
 use crate::protocol::messaging::stickers::send_sticker_with_client_id;
 use crate::protocol::messaging::unread::send_seen_v2;
@@ -327,7 +328,35 @@ impl CoreEngine {
         }
     }
 
-    pub async fn delete_for_me(&self, to_id: String, is_group: bool, mut msg: ChatMessage) {
+    pub async fn delete_for_me(&self, to_id: String, is_group: bool, msg: ChatMessage) {
+        self.delete_message(to_id, is_group, msg, MessageDeleteTarget::ForMe)
+            .await;
+    }
+
+    pub async fn delete_message(
+        &self,
+        to_id: String,
+        is_group: bool,
+        mut msg: ChatMessage,
+        target: MessageDeleteTarget,
+    ) {
+        let local_only =
+            msg.id.is_empty() || msg.id.starts_with("out_") || msg.id.starts_with("local_");
+        if target == MessageDeleteTarget::GroupAdmin {
+            if !is_group {
+                self.emit(CoreEvent::StatusUpdate(
+                    "Xóa tin nhắn với quyền quản trị chỉ áp dụng cho nhóm".into(),
+                ));
+                return;
+            }
+            if local_only {
+                self.emit(CoreEvent::StatusUpdate(
+                    "Không thể xóa tin nhắn chưa gửi bằng quyền quản trị".into(),
+                ));
+                return;
+            }
+        }
+
         let s = self.session_snapshot();
         let start_epoch = self.store.current_epoch();
         let aliases = super::threads::thread_id_aliases(&to_id, is_group);
@@ -345,12 +374,10 @@ impl CoreEngine {
                 }
             }
         }
-        let local_only =
-            msg.id.is_empty() || msg.id.starts_with("out_") || msg.id.starts_with("local_");
         let res = if local_only {
             Ok(ActionAck::ok())
         } else {
-            delete_message_for_me(&s, &to_id, is_group, &msg).await
+            delete_message(&s, &to_id, is_group, &msg, target).await
         };
         if self.store.current_epoch() != start_epoch {
             return;

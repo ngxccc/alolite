@@ -57,6 +57,7 @@ import { useChatStore, useContactsStore, useSettingsStore, useUIStore } from "@/
 import {
   filterVisibleThreads,
   isThreadHidden,
+  resolveLastValidClientMessageId,
   isThreadMuted,
   isThreadPinned,
   resolveNewestSeenMessageId,
@@ -546,11 +547,10 @@ export function ThreadsSidebar() {
                     <ContextMenuItem
                       variant="destructive"
                       onClick={() => {
-                        const last = t.messages.at(-1);
                         void deleteThreadWithFeedback(
                           t.id,
                           t.is_group,
-                          last?.client_message_id ?? "",
+                          resolveLastValidClientMessageId(t),
                         );
                       }}
                     >

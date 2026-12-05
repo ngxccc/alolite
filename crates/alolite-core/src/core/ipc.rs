@@ -1297,4 +1297,10 @@ pub enum CoreCommand {
         mic_pct: u8,
     },
     StopCallMicTest,
+    DeleteMessage {
+        to_id: String,
+        is_group: bool,
+        msg: ChatMessage,
+        target: crate::protocol::messaging::MessageDeleteTarget,
+    },
 }

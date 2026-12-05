@@ -1,6 +1,16 @@
 import { useState } from "react";
-import { CornerUpLeft, Forward, RotateCcw, SmilePlus, Star, Trash2, Undo2 } from "lucide-react";
-import { deleteForMe, recallMessage } from "@/shared/commands";
+import {
+  CornerUpLeft,
+  Forward,
+  RotateCcw,
+  ShieldAlert,
+  SmilePlus,
+  Star,
+  Trash2,
+  Undo2,
+} from "lucide-react";
+import { deleteForMe, deleteMessage, recallMessage } from "@/shared/commands";
+import { canAdminDeleteMessage } from "@/shared/domain/threads";
 import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
 import {
@@ -9,7 +19,7 @@ import {
   ContextMenuSeparator,
 } from "@/shared/ui/context-menu";
 import { cn } from "cn";
-import { useChatStore } from "@/stores";
+import { useAuthStore, useChatStore } from "@/stores";
 import {
   CATEGORY_ICONS,
   EMOJI_CATEGORIES,
@@ -25,9 +35,11 @@ interface MessageContextMenuProps {
 }
 
 export function MessageContextMenu({ msg, thread, onSelectReaction }: MessageContextMenuProps) {
+  const currentUserId = useAuthStore((s) => s.uin);
   const setReplyingTo = useChatStore((s) => s.setReplyingTo);
   const setForwardMsg = useChatStore((s) => s.setForwardMsg);
   const toggleLocalStar = useChatStore((s) => s.toggleLocalStar);
+  const showAdminDelete = canAdminDeleteMessage(thread, currentUserId, msg);
   const [showAllEmojis, setShowAllEmojis] = useState(false);
   const [category, setCategory] = useState<string>("Smileys");
 
@@ -155,13 +167,23 @@ export function MessageContextMenu({ msg, thread, onSelectReaction }: MessageCon
         </ContextMenuItem>
       ) : null}
       <ContextMenuSeparator />
+      {showAdminDelete ? (
+        <ContextMenuItem
+          variant="destructive"
+          onClick={() => {
+            void deleteMessage(thread.id, thread.is_group, msg, "GroupAdmin");
+          }}
+        >
+          <ShieldAlert className="h-4 w-4" aria-hidden="true" /> Xóa với quyền quản trị
+        </ContextMenuItem>
+      ) : null}
       <ContextMenuItem
         variant="destructive"
         onClick={() => {
           void deleteForMe(thread.id, thread.is_group, msg);
         }}
       >
-        <Trash2 className="h-4 w-4" /> Xóa chỉ ở phía tôi
+        <Trash2 className="h-4 w-4" aria-hidden="true" /> Xóa chỉ ở phía tôi
       </ContextMenuItem>
     </ContextMenuContent>
   );

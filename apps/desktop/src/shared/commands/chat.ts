@@ -3,6 +3,7 @@ import { useUIStore } from "@/stores";
 import type {
   ChatMessage,
   GifItem,
+  MessageDeleteTarget,
   OutgoingMention,
   UrlSafetyCheckResult,
 } from "@/shared/types/ipc.generated";
@@ -91,6 +92,15 @@ export function recallMessage(toId: string, isGroup: boolean, msg: ChatMessage):
 
 export function deleteForMe(toId: string, isGroup: boolean, msg: ChatMessage): Promise<void> {
   return getIpcClient().deleteForMe(toId, isGroup, msg);
+}
+
+export function deleteMessage(
+  toId: string,
+  isGroup: boolean,
+  msg: ChatMessage,
+  target: MessageDeleteTarget,
+): Promise<void> {
+  return getIpcClient().deleteMessage(toId, isGroup, msg, target);
 }
 
 export function forwardMessage(

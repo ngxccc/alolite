@@ -638,60 +638,91 @@ impl CoreEngine {
         let clean_peer = strip_group_prefix(thread_id).trim();
         let mut best: Option<(i64, DeleteConversationAnchor)> = None;
 
+        let is_numeric_uid = |s: &str| {
+            let t = s.trim();
+            !t.is_empty() && t != "0" && t.chars().all(|c| c.is_ascii_digit())
+        };
+
         for alias in aliases {
             let Ok(msgs) = self.store.messages_for(&alias, 20).await else {
                 continue;
             };
-            let Some(msg) = msgs.iter().rev().find(|m| {
-                !m.msg_id.is_empty()
-                    && !m.msg_id.starts_with("local_")
-                    && !m.msg_id.starts_with("out_")
-            }) else {
-                continue;
-            };
+            for msg in msgs.iter().rev() {
+                if msg.msg_id.is_empty()
+                    || msg.msg_id == "0"
+                    || msg.msg_id.starts_with("local_")
+                    || msg.msg_id.starts_with("out_")
+                {
+                    continue;
+                }
 
-            let meta = serde_json::from_str::<crate::storage::threads::CachedMessageWireData>(
-                &msg.raw_json,
-            )
-            .unwrap_or_default();
-
-            let cli_msg_id = meta
-                .client_message_id()
-                .filter(|id| !id.starts_with("local_") && !id.starts_with("out_"))
-                .or_else(|| fallback_cli.map(str::to_string))
-                .or_else(|| (msg.ts > 0).then(|| msg.ts.to_string()))
+                let meta = serde_json::from_str::<crate::storage::threads::CachedMessageWireData>(
+                    &msg.raw_json,
+                )
                 .unwrap_or_default();
 
-            let sender_id = msg.sender_id.trim();
-            let is_numeric_uid = !sender_id.is_empty()
-                && sender_id != "0"
-                && sender_id.chars().all(|c| c.is_ascii_digit());
+                let cli_msg_id = meta
+                    .client_message_id()
+                    .filter(|id| !id.starts_with("local_") && !id.starts_with("out_"))
+                    .or_else(|| fallback_cli.map(str::to_string))
+                    .or_else(|| (msg.ts > 0).then(|| msg.ts.to_string()))
+                    .unwrap_or_default();
 
-            let owner_id = if msg.is_outgoing {
-                own_uin.trim().to_string()
-            } else if is_numeric_uid {
-                sender_id.to_string()
-            } else if !is_group && clean_peer.chars().all(|c| c.is_ascii_digit()) {
-                clean_peer.to_string()
-            } else {
-                String::new()
-            };
+                let sender_id = msg.sender_id.trim();
+                let raw_sender_uid = serde_json::from_str::<serde_json::Value>(&msg.raw_json)
+                    .ok()
+                    .and_then(|v| {
+                        ["uidFrom", "fromUid", "fromId", "senderId"]
+                            .iter()
+                            .find_map(|key| {
+                                v.get(*key).and_then(|field| match field {
+                                    serde_json::Value::String(s) if !s.trim().is_empty() => {
+                                        Some(s.trim().to_string())
+                                    }
+                                    serde_json::Value::Number(n) => Some(n.to_string()),
+                                    _ => None,
+                                })
+                            })
+                    });
 
-            let global_msg_id = msg
-                .msg_id
-                .split('_')
-                .next()
-                .unwrap_or(msg.msg_id.as_str())
-                .trim()
-                .to_string();
+                let owner_id = if msg.is_outgoing || sender_id == "0" {
+                    own_uin.trim().to_string()
+                } else if is_numeric_uid(sender_id) {
+                    sender_id.to_string()
+                } else if let Some(uid) = raw_sender_uid {
+                    if uid == "0" {
+                        own_uin.trim().to_string()
+                    } else if is_numeric_uid(&uid) {
+                        uid
+                    } else {
+                        String::new()
+                    }
+                } else if !is_group && is_numeric_uid(clean_peer) {
+                    clean_peer.to_string()
+                } else {
+                    String::new()
+                };
 
-            let anchor = DeleteConversationAnchor {
-                owner_id,
-                cli_msg_id,
-                global_msg_id,
-            };
-            if anchor.is_valid() && best.as_ref().is_none_or(|(best_ts, _)| msg.ts >= *best_ts) {
-                best = Some((msg.ts, anchor));
+                let global_msg_id = msg
+                    .msg_id
+                    .split('_')
+                    .next()
+                    .unwrap_or(msg.msg_id.as_str())
+                    .trim()
+                    .to_string();
+
+                let anchor = DeleteConversationAnchor {
+                    owner_id,
+                    cli_msg_id,
+                    global_msg_id,
+                }
+                .normalized_with_self(own_uin);
+                if anchor.is_valid() {
+                    if best.as_ref().is_none_or(|(best_ts, _)| msg.ts >= *best_ts) {
+                        best = Some((msg.ts, anchor));
+                    }
+                    break;
+                }
             }
         }
 

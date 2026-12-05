@@ -341,10 +341,41 @@ pub struct DeleteConversationAnchor {
 }
 
 impl DeleteConversationAnchor {
+    pub fn normalized_with_self(&self, own_uin: &str) -> Self {
+        let raw_owner = self.owner_id.trim();
+        let owner_id = if raw_owner == "0" {
+            own_uin.trim().to_string()
+        } else {
+            raw_owner.to_string()
+        };
+        Self {
+            owner_id,
+            cli_msg_id: self.cli_msg_id.trim().to_string(),
+            global_msg_id: self.global_msg_id.trim().to_string(),
+        }
+    }
+
     pub fn is_valid(&self) -> bool {
-        !self.owner_id.trim().is_empty()
-            && !self.cli_msg_id.trim().is_empty()
-            && !self.global_msg_id.trim().is_empty()
+        let owner = self.owner_id.trim();
+        let cli = self.cli_msg_id.trim();
+        let global = self.global_msg_id.trim();
+        !owner.is_empty()
+            && owner != "0"
+            && !cli.is_empty()
+            && !cli.starts_with("local_")
+            && !cli.starts_with("out_")
+            && !global.is_empty()
+            && global != "0"
+            && !global.starts_with("local_")
+            && !global.starts_with("out_")
+    }
+
+    pub fn to_wire_json(&self) -> Value {
+        json!({
+            "ownerId": self.owner_id.trim(),
+            "cliMsgId": self.cli_msg_id.trim(),
+            "globalMsgId": self.global_msg_id.trim()
+        })
     }
 }
 
@@ -531,17 +562,14 @@ pub async fn delete_conversation(
     is_group: bool,
     anchor: &DeleteConversationAnchor,
 ) -> Result<ActionAck> {
-    require_login(s)?;
-    if !anchor.is_valid() {
+    let login = require_login(s)?;
+    let normalized = anchor.normalized_with_self(&login.uin);
+    if !normalized.is_valid() {
         anyhow::bail!("Xóa hội thoại yêu cầu ownerId, cliMsgId và globalMsgId hợp lệ");
     }
     let clean = strip_group_prefix(thread_id).trim();
     let req_cli_msg_id = next_client_message_id().to_string();
-    let conver = json!({
-        "ownerId": anchor.owner_id.trim(),
-        "cliMsgId": anchor.cli_msg_id.trim(),
-        "globalMsgId": anchor.global_msg_id.trim()
-    });
+    let conver = normalized.to_wire_json();
     crate::logger::log_tag(
         "threads",
         crate::logger::LogLevel::Debug,
@@ -942,5 +970,47 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn delete_conversation_anchor_validates_fields_and_normalizes_self_owner() {
+        let self_shorthand = DeleteConversationAnchor {
+            owner_id: "0".into(),
+            cli_msg_id: " 1796304718676 ".into(),
+            global_msg_id: " 8558233949971 ".into(),
+        };
+        assert!(!self_shorthand.is_valid());
+
+        let normalized = self_shorthand.normalized_with_self("100001");
+        assert!(normalized.is_valid());
+        assert_eq!(
+            normalized.to_wire_json(),
+            json!({
+                "ownerId": "100001",
+                "cliMsgId": "1796304718676",
+                "globalMsgId": "8558233949971"
+            })
+        );
+
+        let synthetic_cli = DeleteConversationAnchor {
+            owner_id: "100001".into(),
+            cli_msg_id: "local_123".into(),
+            global_msg_id: "8558233949971".into(),
+        };
+        assert!(!synthetic_cli.is_valid());
+
+        let synthetic_global = DeleteConversationAnchor {
+            owner_id: "100001".into(),
+            cli_msg_id: "1796304718676".into(),
+            global_msg_id: "out_456".into(),
+        };
+        assert!(!synthetic_global.is_valid());
+
+        let zero_global = DeleteConversationAnchor {
+            owner_id: "100001".into(),
+            cli_msg_id: "1796304718676".into(),
+            global_msg_id: "0".into(),
+        };
+        assert!(!zero_global.is_valid());
     }
 }

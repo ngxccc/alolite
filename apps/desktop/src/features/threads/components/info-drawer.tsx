@@ -57,6 +57,7 @@ import {
   isThreadMuted,
   isThreadPinned,
   threadMemberCount,
+  resolveLastValidClientMessageId,
 } from "@/shared/domain/threads";
 
 function SectionHeader({
@@ -509,11 +510,10 @@ export function InfoDrawer() {
           variant="ghost"
           className="flex h-auto w-full cursor-pointer items-center justify-center gap-2 rounded-none py-3 text-xs font-medium text-destructive hover:bg-destructive/5 hover:text-destructive"
           onClick={() => {
-            const last = thread.messages.at(-1);
             void deleteThreadWithFeedback(
               thread.id,
               thread.is_group,
-              last?.client_message_id ?? "",
+              resolveLastValidClientMessageId(thread),
             );
           }}
         >
