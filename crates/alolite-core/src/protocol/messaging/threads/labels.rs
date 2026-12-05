@@ -232,9 +232,7 @@ pub fn is_version_conflict_error(err: &anyhow::Error) -> bool {
 pub async fn fetch_conversation_labels(s: &Session) -> Result<ConversationLabelsSnapshot> {
     require_login(s)?;
     let body = obj(&[("imei", json!(s.imei))]);
-    let resp = s
-        .api_get(registry::conversation::LABEL_GET, Some(&body))
-        .await?;
+    let resp = s.api_get(registry::conv::LABEL_GET, Some(&body)).await?;
     let env = ErrorEnvelopeWireData::parse(&resp);
     if let Some(code) = env.code_opt() {
         if code != 0 {
@@ -257,7 +255,7 @@ pub async fn update_conversation_labels(
         ("imei", json!(s.imei)),
     ]);
     let resp = s
-        .api_post(registry::conversation::LABEL_UPDATE, Some(&body))
+        .api_post(registry::conv::LABEL_UPDATE, Some(&body))
         .await?;
     let env = ErrorEnvelopeWireData::parse(&resp);
     if let Some(code) = env.code_opt() {
@@ -473,7 +471,6 @@ mod tests {
         s.login = Some(crate::session::LoginInfo::default());
         s.secret_key = Some(key);
         s.domains.skip_builtin_candidates = true;
-        s.domains.label = host.clone();
         s.domains
             .service_map_candidates
             .insert("label".into(), vec![host]);

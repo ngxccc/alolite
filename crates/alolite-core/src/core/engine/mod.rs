@@ -17,7 +17,7 @@ use crate::common::data_dir::AppPaths;
 use crate::common::keyring_store::MasterKeyStore;
 use crate::core::settings::AppSettings;
 use crate::protocol::messaging::polling::PollState;
-use crate::protocol::messaging::Thread;
+use crate::protocol::messaging::{ConversationLabelsSnapshot, Thread};
 use crate::protocol::session::Session;
 use crate::protocol::sync::SyncState;
 use crate::services::call_media::engine::CallAudioMode;

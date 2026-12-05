@@ -1143,14 +1143,14 @@ impl CoreEngine {
     ) {
         let mapped =
             crate::protocol::messaging::threads::labels::build_thread_labels_map(&snapshot.labels);
-        let mut updated_settings = None;
-        self.settings.mutate(|settings| {
+        let mut changed = false;
+        let next_settings = self.settings.update_with(|settings| {
             if settings.thread_labels != mapped {
                 settings.thread_labels = mapped;
-                updated_settings = Some(settings.clone());
+                changed = true;
             }
         });
-        if let Some(next_settings) = updated_settings {
+        if changed {
             self.emit(CoreEvent::SettingsUpdated(next_settings));
         }
     }
