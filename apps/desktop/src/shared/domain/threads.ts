@@ -628,10 +628,13 @@ function isSyntheticMessageId(id: string | null | undefined): boolean {
   return !trimmed || trimmed === "0" || trimmed.startsWith("out_") || trimmed.startsWith("local_");
 }
 
+export const GROUP_ADMIN_DELETE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 export function canAdminDeleteMessage(
   thread: Thread,
   currentUserId: string,
   msg: ChatMessage,
+  nowMs = Date.now(),
 ): boolean {
   const actor = currentUserId.trim();
   if (
@@ -641,6 +644,10 @@ export function canAdminDeleteMessage(
     msg.kind === "recall" ||
     isSyntheticMessageId(msg.id)
   ) {
+    return false;
+  }
+  const msgTs = normalizeTsMs(msg.ts);
+  if (msgTs > 0 && nowMs - msgTs > GROUP_ADMIN_DELETE_WINDOW_MS) {
     return false;
   }
 

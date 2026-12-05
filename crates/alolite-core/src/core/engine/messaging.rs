@@ -355,6 +355,18 @@ impl CoreEngine {
                 ));
                 return;
             }
+            let msg_ts = crate::clock::normalize_ts_ms(msg.ts);
+            if msg_ts > 0
+                && i64::try_from(crate::clock::now_ms())
+                    .unwrap_or(i64::MAX)
+                    .saturating_sub(msg_ts)
+                    > crate::protocol::messaging::Thread::GROUP_ADMIN_DELETE_WINDOW_MS
+            {
+                self.emit(CoreEvent::StatusUpdate(
+                    "Không thể xóa tin nhắn cho mọi người sau 24 giờ".into(),
+                ));
+                return;
+            }
         }
 
         let s = self.session_snapshot();
@@ -402,11 +414,16 @@ impl CoreEngine {
                 }
             }
             Ok(ack) => {
-                let err_s = format!("server error {}", ack.err_code().unwrap_or(0));
+                let code = ack.err_code().unwrap_or(0);
+                let err_s = format!("server error {code}");
                 crate::logger::log_error("core::delete", &err_s);
-                self.emit(CoreEvent::StatusUpdate(format!(
-                    "Xóa tin nhắn thất bại: {err_s}"
-                )));
+                let user_msg = if target == MessageDeleteTarget::GroupAdmin && code == 112 {
+                    "Không thể xóa tin nhắn cho mọi người (đã quá 24 giờ hoặc không đủ quyền)"
+                        .to_string()
+                } else {
+                    format!("Xóa tin nhắn thất bại: {err_s}")
+                };
+                self.emit(CoreEvent::StatusUpdate(user_msg));
             }
             Err(e) => {
                 crate::logger::log_error("core::delete", &e.to_string());

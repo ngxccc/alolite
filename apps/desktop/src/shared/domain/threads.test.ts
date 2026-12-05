@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { AppSettings, Thread } from "@/shared/types/ipc.generated";
 import {
+  GROUP_ADMIN_DELETE_WINDOW_MS,
   canAdminDeleteMessage,
   deleteMessageFromThread,
   resolveLastValidClientMessageId,
@@ -612,6 +613,9 @@ describe("threads hot-path equivalence", () => {
         admin_ids: ["200", "201"],
       },
     };
+    const now = 1_800_000_000_000;
+    const recentTs = now - 60_000;
+    const expiredTs = now - GROUP_ADMIN_DELETE_WINDOW_MS - 1;
     const memberMsg = {
       id: "9001",
       sender: "Member",
@@ -619,22 +623,24 @@ describe("threads hot-path equivalence", () => {
       text: "Hello",
       time: "09:00",
       is_outgoing: false,
-      ts: 2000,
+      ts: recentTs,
     };
     const adminMsg = { ...memberMsg, id: "9002", sender_id: "201" };
     const creatorMsg = { ...memberMsg, id: "9003", sender_id: "100" };
     const recalledMsg = { ...memberMsg, id: "9004", kind: "recall" as const };
     const localMsg = { ...memberMsg, id: "out_999" };
+    const expiredMsg = { ...memberMsg, id: "9005", ts: expiredTs };
 
-    expect(canAdminDeleteMessage(groupThread, "100", memberMsg)).toBe(true);
-    expect(canAdminDeleteMessage(groupThread, "100", adminMsg)).toBe(true);
-    expect(canAdminDeleteMessage(groupThread, "200", memberMsg)).toBe(true);
-    expect(canAdminDeleteMessage(groupThread, "200", adminMsg)).toBe(false);
-    expect(canAdminDeleteMessage(groupThread, "200", creatorMsg)).toBe(false);
-    expect(canAdminDeleteMessage(groupThread, "300", memberMsg)).toBe(false);
-    expect(canAdminDeleteMessage(groupThread, "100", recalledMsg)).toBe(false);
-    expect(canAdminDeleteMessage(groupThread, "100", localMsg)).toBe(false);
-    expect(canAdminDeleteMessage({ ...groupThread, is_group: false }, "100", memberMsg)).toBe(
+    expect(canAdminDeleteMessage(groupThread, "100", memberMsg, now)).toBe(true);
+    expect(canAdminDeleteMessage(groupThread, "100", adminMsg, now)).toBe(true);
+    expect(canAdminDeleteMessage(groupThread, "200", memberMsg, now)).toBe(true);
+    expect(canAdminDeleteMessage(groupThread, "200", adminMsg, now)).toBe(false);
+    expect(canAdminDeleteMessage(groupThread, "200", creatorMsg, now)).toBe(false);
+    expect(canAdminDeleteMessage(groupThread, "300", memberMsg, now)).toBe(false);
+    expect(canAdminDeleteMessage(groupThread, "100", recalledMsg, now)).toBe(false);
+    expect(canAdminDeleteMessage(groupThread, "100", localMsg, now)).toBe(false);
+    expect(canAdminDeleteMessage(groupThread, "100", expiredMsg, now)).toBe(false);
+    expect(canAdminDeleteMessage({ ...groupThread, is_group: false }, "100", memberMsg, now)).toBe(
       false,
     );
   });

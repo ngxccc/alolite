@@ -364,7 +364,22 @@ impl Thread {
         }
     }
 
+    pub const GROUP_ADMIN_DELETE_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
+
     pub fn can_admin_delete_message(&self, actor_uid: &str, msg: &ChatMessage) -> bool {
+        self.can_admin_delete_message_at(
+            actor_uid,
+            msg,
+            i64::try_from(clock::now_ms()).unwrap_or(i64::MAX),
+        )
+    }
+
+    pub fn can_admin_delete_message_at(
+        &self,
+        actor_uid: &str,
+        msg: &ChatMessage,
+        now_ms: i64,
+    ) -> bool {
         let actor = actor_uid.trim();
         if !self.is_group
             || actor.is_empty()
@@ -374,6 +389,10 @@ impl Thread {
             || msg.id.starts_with("out_")
             || msg.id.starts_with("local_")
         {
+            return false;
+        }
+        let msg_ts = clock::normalize_ts_ms(msg.ts);
+        if msg_ts > 0 && now_ms.saturating_sub(msg_ts) > Self::GROUP_ADMIN_DELETE_WINDOW_MS {
             return false;
         }
         let creator = self
@@ -469,37 +488,51 @@ mod tests {
             },
             ..Default::default()
         };
+        let now = 1_800_000_000_000i64;
+        let recent_ts = now - 60_000;
+        let expired_ts = now - Thread::GROUP_ADMIN_DELETE_WINDOW_MS - 1;
         let member_msg = ChatMessage {
             id: "9001".into(),
             sender_id: Some("300".into()),
+            ts: recent_ts,
             ..Default::default()
         };
         let other_admin_msg = ChatMessage {
             id: "9002".into(),
             sender_id: Some("201".into()),
+            ts: recent_ts,
             ..Default::default()
         };
         let creator_msg = ChatMessage {
             id: "9003".into(),
             sender_id: Some("100".into()),
+            ts: recent_ts,
             ..Default::default()
         };
         let recalled_msg = ChatMessage {
             id: "9004".into(),
             sender_id: Some("300".into()),
+            ts: recent_ts,
             kind: MessageKind::Recall,
             ..Default::default()
         };
+        let expired_msg = ChatMessage {
+            id: "9005".into(),
+            sender_id: Some("300".into()),
+            ts: expired_ts,
+            ..Default::default()
+        };
 
-        assert!(thread.can_admin_delete_message("100", &member_msg));
-        assert!(thread.can_admin_delete_message("100", &other_admin_msg));
-        assert!(thread.can_admin_delete_message("200", &member_msg));
-        assert!(!thread.can_admin_delete_message("200", &other_admin_msg));
-        assert!(!thread.can_admin_delete_message("200", &creator_msg));
-        assert!(!thread.can_admin_delete_message("300", &member_msg));
-        assert!(!thread.can_admin_delete_message("100", &recalled_msg));
+        assert!(thread.can_admin_delete_message_at("100", &member_msg, now));
+        assert!(thread.can_admin_delete_message_at("100", &other_admin_msg, now));
+        assert!(thread.can_admin_delete_message_at("200", &member_msg, now));
+        assert!(!thread.can_admin_delete_message_at("200", &other_admin_msg, now));
+        assert!(!thread.can_admin_delete_message_at("200", &creator_msg, now));
+        assert!(!thread.can_admin_delete_message_at("300", &member_msg, now));
+        assert!(!thread.can_admin_delete_message_at("100", &recalled_msg, now));
+        assert!(!thread.can_admin_delete_message_at("100", &expired_msg, now));
 
         thread.is_group = false;
-        assert!(!thread.can_admin_delete_message("100", &member_msg));
+        assert!(!thread.can_admin_delete_message_at("100", &member_msg, now));
     }
 }
