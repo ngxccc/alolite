@@ -16,6 +16,7 @@ use super::events::{CoreEvent, CoreEventSink, NoopEventSink};
 use crate::common::data_dir::AppPaths;
 use crate::common::keyring_store::MasterKeyStore;
 use crate::core::settings::AppSettings;
+use crate::protocol::messaging::links::{UrlSafetyCache, SCAN_URL_CACHE_CAPACITY};
 use crate::protocol::messaging::polling::PollState;
 use crate::protocol::messaging::Thread;
 use crate::protocol::session::Session;
@@ -269,6 +270,8 @@ pub struct CoreEngine {
     // Short-critical-section cache of GIF category id -> name for search fallback when server returns 212.
     pub(super) gif_category_names: StdMutex<HashMap<u64, String>>,
     pub(super) contact_aliases: StdMutex<HashMap<String, String>>,
+    // Short-critical-section LRU cache for scanURL verdicts (max 100 entries); never held across `.await`.
+    pub(super) url_safety_cache: StdMutex<UrlSafetyCache>,
     pub(super) alias_sync_lock: Mutex<()>,
     pub(super) settings: SettingsOwner,
     pub(super) media_pipeline: Arc<crate::services::media_pipeline::MediaDownloadPipeline>,
@@ -403,6 +406,7 @@ impl CoreEngineBuilder {
             autoreply_io_lock: Mutex::new(()),
             gif_category_names: StdMutex::new(HashMap::new()),
             contact_aliases: StdMutex::new(HashMap::new()),
+            url_safety_cache: StdMutex::new(UrlSafetyCache::new(SCAN_URL_CACHE_CAPACITY)),
             alias_sync_lock: Mutex::new(()),
             settings: SettingsOwner::new(settings, settings_path, self.persist_settings),
             media_pipeline,

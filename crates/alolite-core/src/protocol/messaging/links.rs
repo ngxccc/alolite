@@ -1,6 +1,8 @@
+use std::collections::VecDeque;
+
 use crate::protocol::wire::{
     next_client_message_id, obj, opt_str, require_login, strip_group_prefix, unwrap_data,
-    SendMessageReceipt, WireData,
+    ErrorEnvelopeWireData, SendMessageReceipt, WireData,
 };
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -467,6 +469,130 @@ pub async fn send_link_message_with_mentions(
     }
 }
 
+pub const SCAN_URL_CACHE_CAPACITY: usize = 100;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum UrlSafetyVerdict {
+    Safe,
+    Unsafe,
+    InvalidScheme,
+    FallbackOpen,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct UrlSafetyCheckResult {
+    pub url: String,
+    pub verdict: UrlSafetyVerdict,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScanUrlWireData {
+    #[serde(rename = "isSafe", alias = "is_safe")]
+    pub is_safe: Option<Value>,
+}
+
+impl ScanUrlWireData {
+    pub fn is_safe(&self) -> Option<bool> {
+        match self.is_safe.as_ref()? {
+            Value::Bool(b) => Some(*b),
+            Value::Number(n) => n.as_i64().map(|v| v != 0),
+            Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+                "true" | "1" => Some(true),
+                "false" | "0" => Some(false),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+pub fn normalize_scan_url(raw_url: &str) -> String {
+    raw_url.trim().to_lowercase()
+}
+
+/// Only `http` and `https` URLs with a non-empty host are eligible for `scanURL` and external open.
+pub fn is_valid_open_url(raw_url: &str) -> bool {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    match reqwest::Url::parse(trimmed) {
+        Ok(parsed) => matches!(parsed.scheme(), "http" | "https") && parsed.has_host(),
+        Err(_) => false,
+    }
+}
+
+pub fn parse_scan_url_response(dec: &Value) -> Result<bool> {
+    let env = ErrorEnvelopeWireData::from_value(dec);
+    if env.code() != 0 {
+        let msg = if env.message().is_empty() {
+            "scanURL error"
+        } else {
+            env.message()
+        };
+        anyhow::bail!("scanURL failed (error_code={}): {msg}", env.code());
+    }
+    let data = ScanUrlWireData::from_value(unwrap_data(dec));
+    data.is_safe()
+        .ok_or_else(|| anyhow::anyhow!("scanURL response missing isSafe field"))
+}
+
+/// Query Zalo's `scanURL` endpoint (`commandId = 12400`) for a single normalized URL.
+pub async fn scan_url(s: &Session, raw_url: &str) -> Result<bool> {
+    require_login(s)?;
+    let normalized = normalize_scan_url(raw_url);
+    let body = obj(&[("url", json!(normalized))]);
+    let dec = s.api_post(registry::message::SCAN_URL, Some(&body)).await?;
+    parse_scan_url_response(&dec)
+}
+
+#[derive(Debug, Clone)]
+pub struct UrlSafetyCache {
+    capacity: usize,
+    entries: VecDeque<(String, bool)>,
+}
+
+impl UrlSafetyCache {
+    pub fn new(capacity: usize) -> Self {
+        let cap = capacity.max(1);
+        Self {
+            capacity: cap,
+            entries: VecDeque::with_capacity(cap),
+        }
+    }
+
+    pub fn get(&mut self, normalized_url: &str) -> Option<bool> {
+        let pos = self
+            .entries
+            .iter()
+            .position(|(key, _)| key == normalized_url)?;
+        let entry = self.entries.remove(pos)?;
+        let verdict = entry.1;
+        self.entries.push_back(entry);
+        Some(verdict)
+    }
+
+    pub fn insert(&mut self, normalized_url: String, is_safe: bool) {
+        if let Some(pos) = self
+            .entries
+            .iter()
+            .position(|(key, _)| key == &normalized_url)
+        {
+            self.entries.remove(pos);
+        } else if self.entries.len() >= self.capacity {
+            self.entries.pop_front();
+        }
+        self.entries.push_back((normalized_url, is_safe));
+    }
+
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -490,5 +616,63 @@ mod tests {
         let first = shared_opengraph_client().expect("shared client builds");
         let second = shared_opengraph_client().expect("shared client reuses");
         assert!(std::ptr::eq(first, second));
+    }
+
+    #[test]
+    fn normalize_scan_url_trims_and_lowercases() {
+        assert_eq!(
+            normalize_scan_url("  HTTPS://Example.COM/Path?A=1  "),
+            "https://example.com/path?a=1"
+        );
+    }
+
+    #[test]
+    fn is_valid_open_url_accepts_http_https_and_rejects_unsafe_schemes() {
+        assert!(is_valid_open_url("https://example.com/path?x=1"));
+        assert!(is_valid_open_url("  http://localhost:8080/test  "));
+        assert!(!is_valid_open_url(""));
+        assert!(!is_valid_open_url("javascript:alert(1)"));
+        assert!(!is_valid_open_url("file:///etc/passwd"));
+        assert!(!is_valid_open_url(
+            "data:text/html,<script>alert(1)</script>"
+        ));
+        assert!(!is_valid_open_url("ftp://example.com/file"));
+        assert!(!is_valid_open_url("https://"));
+        assert!(!is_valid_open_url("not a url"));
+    }
+
+    #[test]
+    fn parse_scan_url_response_handles_safe_unsafe_and_errors() {
+        let safe = json!({ "error_code": 0, "data": { "isSafe": true } });
+        assert_eq!(parse_scan_url_response(&safe).unwrap(), true);
+
+        let unsafe_resp = json!({ "error_code": 0, "data": { "isSafe": false } });
+        assert_eq!(parse_scan_url_response(&unsafe_resp).unwrap(), false);
+
+        let numeric_false = json!({ "error_code": 0, "data": { "isSafe": 0 } });
+        assert_eq!(parse_scan_url_response(&numeric_false).unwrap(), false);
+
+        let server_err = json!({ "error_code": 500, "error_message": "internal" });
+        assert!(parse_scan_url_response(&server_err).is_err());
+
+        let missing_field = json!({ "error_code": 0, "data": {} });
+        assert!(parse_scan_url_response(&missing_field).is_err());
+    }
+
+    #[test]
+    fn url_safety_cache_evicts_least_recently_used_entry() {
+        let mut cache = UrlSafetyCache::new(2);
+        cache.insert("https://a.example".into(), true);
+        cache.insert("https://b.example".into(), false);
+        assert_eq!(cache.len(), 2);
+
+        // Touch `a` so `b` becomes the least recently used entry.
+        assert_eq!(cache.get("https://a.example"), Some(true));
+        cache.insert("https://c.example".into(), true);
+
+        assert_eq!(cache.len(), 2);
+        assert_eq!(cache.get("https://b.example"), None);
+        assert_eq!(cache.get("https://a.example"), Some(true));
+        assert_eq!(cache.get("https://c.example"), Some(true));
     }
 }

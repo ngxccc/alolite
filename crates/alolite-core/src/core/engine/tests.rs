@@ -1618,3 +1618,197 @@ async fn emit_login_failed_if_pending_notifies_only_when_session_not_logged_out(
         1
     );
 }
+
+#[tokio::test]
+async fn check_url_safety_short_circuits_invalid_scheme_without_network() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = Session::new(
+        crate::common::data_dir::AppPaths::new(dir.path()),
+        false,
+        false,
+    )
+    .unwrap();
+    let engine = CoreEngine::builder(session)
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
+
+    let called = Arc::new(AtomicBool::new(false));
+    let called_clone = Arc::clone(&called);
+    let res = engine
+        .check_url_safety_with(
+            "javascript:alert(1)",
+            Duration::from_millis(50),
+            move |_| async move {
+                called_clone.store(true, Ordering::SeqCst);
+                Ok(true)
+            },
+        )
+        .await;
+
+    assert_eq!(
+        res.verdict,
+        crate::protocol::messaging::UrlSafetyVerdict::InvalidScheme
+    );
+    assert!(!called.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn check_url_safety_caches_safe_and_unsafe_verdicts() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = Session::new(
+        crate::common::data_dir::AppPaths::new(dir.path()),
+        false,
+        false,
+    )
+    .unwrap();
+    let engine = CoreEngine::builder(session)
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
+
+    let calls = Arc::new(AtomicU32::new(0));
+    let c1 = Arc::clone(&calls);
+    let first = engine
+        .check_url_safety_with(
+            "https://Phish.Example/login",
+            Duration::from_millis(50),
+            move |_| async move {
+                c1.fetch_add(1, Ordering::SeqCst);
+                Ok(false)
+            },
+        )
+        .await;
+    assert_eq!(
+        first.verdict,
+        crate::protocol::messaging::UrlSafetyVerdict::Unsafe
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    // Case-insensitive cache hit must skip the network probe.
+    let c2 = Arc::clone(&calls);
+    let second = engine
+        .check_url_safety_with(
+            "  https://phish.example/login  ",
+            Duration::from_millis(50),
+            move |_| async move {
+                c2.fetch_add(1, Ordering::SeqCst);
+                Ok(true)
+            },
+        )
+        .await;
+    assert_eq!(
+        second.verdict,
+        crate::protocol::messaging::UrlSafetyVerdict::Unsafe
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn check_url_safety_falls_back_open_on_timeout_without_caching() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = Session::new(
+        crate::common::data_dir::AppPaths::new(dir.path()),
+        false,
+        false,
+    )
+    .unwrap();
+    let engine = CoreEngine::builder(session)
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
+
+    let timed_out = engine
+        .check_url_safety_with(
+            "https://slow.example/page",
+            Duration::from_millis(20),
+            |_| async {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                Ok(false)
+            },
+        )
+        .await;
+    assert_eq!(
+        timed_out.verdict,
+        crate::protocol::messaging::UrlSafetyVerdict::FallbackOpen
+    );
+
+    // Timeout must not be cached, so a subsequent fast response is honored.
+    let retry = engine
+        .check_url_safety_with(
+            "https://slow.example/page",
+            Duration::from_millis(50),
+            |_| async { Ok(false) },
+        )
+        .await;
+    assert_eq!(
+        retry.verdict,
+        crate::protocol::messaging::UrlSafetyVerdict::Unsafe
+    );
+}
+
+#[tokio::test]
+async fn check_url_safety_falls_back_open_on_error_without_caching() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = Session::new(
+        crate::common::data_dir::AppPaths::new(dir.path()),
+        false,
+        false,
+    )
+    .unwrap();
+    let engine = CoreEngine::builder(session)
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
+
+    let errored = engine
+        .check_url_safety_with(
+            "https://flaky.example/page",
+            Duration::from_millis(50),
+            |_| async { Err(anyhow::anyhow!("network down")) },
+        )
+        .await;
+    assert_eq!(
+        errored.verdict,
+        crate::protocol::messaging::UrlSafetyVerdict::FallbackOpen
+    );
+
+    let retry = engine
+        .check_url_safety_with(
+            "https://flaky.example/page",
+            Duration::from_millis(50),
+            |_| async { Ok(true) },
+        )
+        .await;
+    assert_eq!(
+        retry.verdict,
+        crate::protocol::messaging::UrlSafetyVerdict::Safe
+    );
+}
+
+#[tokio::test]
+async fn check_url_safety_falls_back_open_when_logged_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = Session::new(
+        crate::common::data_dir::AppPaths::new(dir.path()),
+        false,
+        false,
+    )
+    .unwrap();
+    let engine = CoreEngine::builder(session)
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
+
+    let safe_fallback = engine.check_url_safety("https://example.com").await;
+    assert_eq!(
+        safe_fallback.verdict,
+        crate::protocol::messaging::UrlSafetyVerdict::FallbackOpen
+    );
+
+    let invalid = engine.check_url_safety("file:///etc/passwd").await;
+    assert_eq!(
+        invalid.verdict,
+        crate::protocol::messaging::UrlSafetyVerdict::InvalidScheme
+    );
+}

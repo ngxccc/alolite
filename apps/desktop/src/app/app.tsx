@@ -15,6 +15,7 @@ import { ContactsView } from "@/features/contacts/components/contacts-view";
 import { PhoneLookupModal } from "@/features/contacts/components/phone-lookup-modal";
 import { PhoneSyncBar } from "@/features/sync/components/phone-sync-bar";
 import { WipeConfirmModal } from "@/features/settings/components/wipe-confirm-modal";
+import { UnsafeLinkDialog } from "@/features/chat/components/unsafe-link-dialog";
 import { ActiveCallBar } from "@/features/call/components/active-call-bar";
 import { IncomingCallModal } from "@/features/call/components/incoming-call-modal";
 import { useAuthStore, useChatStore, useSettingsStore, useUIStore } from "@/stores";
@@ -147,6 +148,7 @@ export function App() {
       <PhoneLookupModal />
       <PhoneSyncBar />
       <WipeConfirmModal />
+      <UnsafeLinkDialog />
       <ActiveCallBar />
       <IncomingCallModal />
       <ImageViewerModal

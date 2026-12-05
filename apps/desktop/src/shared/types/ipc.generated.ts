@@ -812,6 +812,13 @@ export type UpdateCheckResult = {
 
 export type UpdateDownloadPhase = "Idle" | "Downloading" | "Completed" | "Failed";
 
+export type UrlSafetyCheckResult = {
+	url: string,
+	verdict: UrlSafetyVerdict,
+};
+
+export type UrlSafetyVerdict = "safe" | "unsafe" | "invalid_scheme" | "fallback_open";
+
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };
 
 export type WireMessageRef = {

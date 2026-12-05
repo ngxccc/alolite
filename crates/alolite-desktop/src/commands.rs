@@ -144,3 +144,11 @@ pub fn take_pending_deep_link(
 pub fn set_active_thread(state: State<'_, AppCoreState>, thread_id: Option<String>) {
     state.notifications.set_active_thread(thread_id);
 }
+
+#[tauri::command]
+pub async fn scan_url_safety(
+    state: State<'_, AppCoreState>,
+    url: String,
+) -> Result<alolite_core::protocol::messaging::UrlSafetyCheckResult, String> {
+    Ok(state.engine.check_url_safety(&url).await)
+}

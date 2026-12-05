@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { getIpcClient } from "@/shared/api/ipc";
 import type { DevDiagnosticsSnapshot, UpdateCheckResult } from "@/shared/types/ipc.generated";
-import type { ImageViewerState, NavSection, SettingsTab } from "./types";
+import type { ImageViewerState, NavSection, SettingsTab, UnsafeUrlPromptState } from "./types";
 
 let toastSeq = 1;
 
@@ -22,6 +22,7 @@ export interface UIState {
   phoneLookupOpen: boolean;
   wipeConfirmOpen: boolean;
   imageViewerState: ImageViewerState | null;
+  unsafeUrlPrompt: UnsafeUrlPromptState | null;
 
   inChatSearchOpen: boolean;
   inChatSearchQuery: string;
@@ -54,6 +55,7 @@ export interface UIState {
   setPhoneLookupOpen: (open: boolean) => void;
   setWipeConfirmOpen: (open: boolean) => void;
   setImageViewerState: (viewer: ImageViewerState | null) => void;
+  setUnsafeUrlPrompt: (prompt: UnsafeUrlPromptState | null) => void;
 
   setInChatSearchOpen: (open: boolean) => void;
   setInChatSearchQuery: (query: string) => void;
@@ -98,6 +100,7 @@ export const useUIStore = create<UIState>()(
     phoneLookupOpen: false,
     wipeConfirmOpen: false,
     imageViewerState: null,
+    unsafeUrlPrompt: null,
 
     inChatSearchOpen: false,
     inChatSearchQuery: "",
@@ -171,6 +174,11 @@ export const useUIStore = create<UIState>()(
     setImageViewerState: (viewer) =>
       set((state) => {
         state.imageViewerState = viewer;
+      }),
+
+    setUnsafeUrlPrompt: (prompt) =>
+      set((state) => {
+        state.unsafeUrlPrompt = prompt;
       }),
 
     setInChatSearchOpen: (open) =>

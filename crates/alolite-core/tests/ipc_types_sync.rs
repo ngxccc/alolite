@@ -18,7 +18,9 @@ use alolite_core::core::ipc::{
 };
 use alolite_core::core::settings::AppSettings;
 use alolite_core::protocol::messaging::gifs::{GifCategory, GifItem};
-use alolite_core::protocol::messaging::links::LinkMetadata;
+use alolite_core::protocol::messaging::links::{
+    LinkMetadata, UrlSafetyCheckResult, UrlSafetyVerdict,
+};
 use alolite_core::protocol::messaging::model::{
     DeliveryState, MessageKind, OutgoingMention, UnreadPolicy, WireMessageRef,
 };
@@ -181,7 +183,9 @@ pub fn generate_ipc_typescript() -> String {
         .register::<AudioDeviceKind>()
         .register::<AudioDeviceInfo>()
         .register::<AudioDeviceList>()
-        .register::<alolite_core::core::AutoReplyRule>();
+        .register::<alolite_core::core::AutoReplyRule>()
+        .register::<UrlSafetyVerdict>()
+        .register::<UrlSafetyCheckResult>();
 
     let types = specta_serde::Format
         .map_types(&types)

@@ -15,6 +15,7 @@ import type {
   GifItem,
   ImportSummaryDto,
   OutgoingMention,
+  UrlSafetyCheckResult,
 } from "@/shared/types/ipc.generated";
 
 declare global {
@@ -439,6 +440,13 @@ export const ipc = {
     } else {
       window.open(url, "_blank", "noopener,noreferrer");
     }
+  },
+
+  scanUrlSafety(url: string): Promise<UrlSafetyCheckResult> {
+    if (!isTauriRuntime()) {
+      return Promise.resolve({ url, verdict: "fallback_open" });
+    }
+    return call<UrlSafetyCheckResult>("scan_url_safety", { url });
   },
 
   async pickFile(options?: {

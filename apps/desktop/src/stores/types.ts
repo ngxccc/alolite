@@ -21,3 +21,8 @@ export interface ImageViewerState {
   sender: string;
   time: string;
 }
+
+export interface UnsafeUrlPromptState {
+  url: string;
+  verdict: "unsafe" | "invalid_scheme";
+}

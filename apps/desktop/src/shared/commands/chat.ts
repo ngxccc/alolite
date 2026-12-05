@@ -1,6 +1,11 @@
 import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import { useUIStore } from "@/stores";
-import type { ChatMessage, GifItem, OutgoingMention } from "@/shared/types/ipc.generated";
+import type {
+  ChatMessage,
+  GifItem,
+  OutgoingMention,
+  UrlSafetyCheckResult,
+} from "@/shared/types/ipc.generated";
 
 export function sendMessage(
   toId: string,
@@ -195,6 +200,38 @@ export function downloadFile(url: string, fileName: string, downloadDir: string)
 
 export function openExternalUrl(url: string): Promise<void> {
   return getIpcClient().openExternalUrl(url);
+}
+
+const pendingUrlScans = new Set<string>();
+
+export function scanUrlSafety(url: string): Promise<UrlSafetyCheckResult> {
+  return getIpcClient().scanUrlSafety(url);
+}
+
+export async function openSafeExternalUrl(url: string): Promise<void> {
+  const trimmed = url.trim();
+  if (!trimmed || pendingUrlScans.has(trimmed)) {
+    return;
+  }
+  pendingUrlScans.add(trimmed);
+  try {
+    let result: UrlSafetyCheckResult;
+    try {
+      result = await scanUrlSafety(trimmed);
+    } catch {
+      result = { url: trimmed, verdict: "fallback_open" };
+    }
+    if (result.verdict === "unsafe" || result.verdict === "invalid_scheme") {
+      useUIStore.getState().setUnsafeUrlPrompt({
+        url: result.url || trimmed,
+        verdict: result.verdict,
+      });
+      return;
+    }
+    await openExternalUrl(trimmed);
+  } finally {
+    pendingUrlScans.delete(trimmed);
+  }
 }
 
 export function setHiddenChatPin(pin: string): Promise<void> {

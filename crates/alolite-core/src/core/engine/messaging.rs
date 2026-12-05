@@ -10,8 +10,12 @@ use crate::protocol::messaging::attachments::send_attachment;
 use crate::protocol::messaging::gifs::{
     send_gif_bytes_chunked_with_meta, send_gif_with_client_id, MAX_EXTERNAL_GIF_BYTES,
 };
+use std::future::Future;
+use std::time::Duration;
+
 use crate::protocol::messaging::links::{
-    extract_first_url, parse_link_metadata, send_link_message_with_mentions,
+    extract_first_url, is_valid_open_url, normalize_scan_url, parse_link_metadata, scan_url,
+    send_link_message_with_mentions, UrlSafetyCheckResult, UrlSafetyVerdict,
 };
 use crate::protocol::messaging::model::mentions_to_wire_value;
 use crate::protocol::messaging::reactions::send_reaction;
@@ -705,5 +709,109 @@ impl CoreEngine {
             reason = "best-effort cleanup of temporary paste image"
         )]
         let _ = tokio::task::spawn_blocking(move || std::fs::remove_file(&temp_path)).await;
+    }
+}
+
+/// Hard upper bound for `scanURL` network checks so slow/offline links never block opening.
+pub const SCAN_URL_TIMEOUT: Duration = Duration::from_millis(2500);
+
+impl CoreEngine {
+    /// Check an external URL against Zalo's `scanURL` safety endpoint with a 2.5s timeout cap.
+    /// Falls back to `FallbackOpen` on timeout, network error, or unauthenticated state without caching failures.
+    pub async fn check_url_safety(&self, raw_url: &str) -> UrlSafetyCheckResult {
+        let session = self.session_snapshot();
+        if session.login.is_none() {
+            let trimmed = raw_url.trim();
+            let verdict = if is_valid_open_url(trimmed) {
+                UrlSafetyVerdict::FallbackOpen
+            } else {
+                UrlSafetyVerdict::InvalidScheme
+            };
+            return UrlSafetyCheckResult {
+                url: trimmed.to_string(),
+                verdict,
+            };
+        }
+        self.check_url_safety_with(raw_url, SCAN_URL_TIMEOUT, move |url| async move {
+            scan_url(&session, &url).await
+        })
+        .await
+    }
+
+    pub(super) async fn check_url_safety_with<F, Fut>(
+        &self,
+        raw_url: &str,
+        timeout: Duration,
+        probe: F,
+    ) -> UrlSafetyCheckResult
+    where
+        F: FnOnce(String) -> Fut,
+        Fut: Future<Output = Result<bool>>,
+    {
+        let trimmed = raw_url.trim();
+        if !is_valid_open_url(trimmed) {
+            return UrlSafetyCheckResult {
+                url: trimmed.to_string(),
+                verdict: UrlSafetyVerdict::InvalidScheme,
+            };
+        }
+
+        let normalized = normalize_scan_url(trimmed);
+        {
+            let mut cache = self
+                .url_safety_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(is_safe) = cache.get(&normalized) {
+                return UrlSafetyCheckResult {
+                    url: trimmed.to_string(),
+                    verdict: if is_safe {
+                        UrlSafetyVerdict::Safe
+                    } else {
+                        UrlSafetyVerdict::Unsafe
+                    },
+                };
+            }
+        }
+
+        match tokio::time::timeout(timeout, probe(normalized.clone())).await {
+            Ok(Ok(is_safe)) => {
+                let mut cache = self
+                    .url_safety_cache
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                cache.insert(normalized, is_safe);
+                UrlSafetyCheckResult {
+                    url: trimmed.to_string(),
+                    verdict: if is_safe {
+                        UrlSafetyVerdict::Safe
+                    } else {
+                        UrlSafetyVerdict::Unsafe
+                    },
+                }
+            }
+            Ok(Err(err)) => {
+                crate::common::logger::log_tag(
+                    "links",
+                    crate::common::logger::LogLevel::Warn,
+                    &format!("scanURL check failed, falling back open: {err}"),
+                );
+                UrlSafetyCheckResult {
+                    url: trimmed.to_string(),
+                    verdict: UrlSafetyVerdict::FallbackOpen,
+                }
+            }
+            Err(_) => {
+                crate::common::logger::log_tag(
+                    "links",
+                    crate::common::logger::LogLevel::Warn,
+                    "scanURL check timed out, falling back open",
+                );
+                UrlSafetyCheckResult {
+                    url: trimmed.to_string(),
+                    verdict: UrlSafetyVerdict::FallbackOpen,
+                }
+            }
+        }
     }
 }

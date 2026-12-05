@@ -10,6 +10,7 @@ import {
   lookupPhone,
   openDiagnosticsDir,
   openExternalUrl,
+  openSafeExternalUrl,
   pickAndSendAttachment,
   requestQr,
   searchStickers,
@@ -172,5 +173,71 @@ describe("shared/commands stateless IPC dispatchers", () => {
     expect(useUIStore.getState().statusMessage).toBe("Mất kết nối máy chủ");
     expect(useUIStore.getState().toast?.message).toBe("Mất kết nối máy chủ");
     expect(useUIStore.getState().toast?.kind).toBe("error");
+  });
+
+  it("openSafeExternalUrl opens safe and fallback_open URLs without prompting", async () => {
+    const opened: string[] = [];
+    useUIStore.getState().setUnsafeUrlPrompt(null);
+
+    setIpcClient({
+      ...getIpcClient(),
+      scanUrlSafety: (url) => Promise.resolve({ url, verdict: "safe" }),
+      openExternalUrl: (url) => {
+        opened.push(url);
+        return Promise.resolve();
+      },
+    });
+    await openSafeExternalUrl("https://safe.example");
+    expect(opened).toEqual(["https://safe.example"]);
+    expect(useUIStore.getState().unsafeUrlPrompt).toBeNull();
+
+    setIpcClient({
+      ...getIpcClient(),
+      scanUrlSafety: () => Promise.reject(new Error("ipc timeout")),
+      openExternalUrl: (url) => {
+        opened.push(url);
+        return Promise.resolve();
+      },
+    });
+    await openSafeExternalUrl("https://slow.example");
+    expect(opened).toEqual(["https://safe.example", "https://slow.example"]);
+    expect(useUIStore.getState().unsafeUrlPrompt).toBeNull();
+  });
+
+  it("openSafeExternalUrl prompts confirmation when flagged unsafe or invalid_scheme", async () => {
+    const opened: string[] = [];
+    useUIStore.getState().setUnsafeUrlPrompt(null);
+
+    setIpcClient({
+      ...getIpcClient(),
+      scanUrlSafety: (url) => Promise.resolve({ url, verdict: "unsafe" }),
+      openExternalUrl: (url) => {
+        opened.push(url);
+        return Promise.resolve();
+      },
+    });
+    await openSafeExternalUrl("https://phish.example");
+    expect(opened).toEqual([]);
+    expect(useUIStore.getState().unsafeUrlPrompt).toEqual({
+      url: "https://phish.example",
+      verdict: "unsafe",
+    });
+
+    useUIStore.getState().setUnsafeUrlPrompt(null);
+    setIpcClient({
+      ...getIpcClient(),
+      scanUrlSafety: (url) => Promise.resolve({ url, verdict: "invalid_scheme" }),
+      openExternalUrl: (url) => {
+        opened.push(url);
+        return Promise.resolve();
+      },
+    });
+    await openSafeExternalUrl("javascript:alert(1)");
+    expect(opened).toEqual([]);
+    expect(useUIStore.getState().unsafeUrlPrompt).toEqual({
+      url: "javascript:alert(1)",
+      verdict: "invalid_scheme",
+    });
+    useUIStore.getState().setUnsafeUrlPrompt(null);
   });
 });

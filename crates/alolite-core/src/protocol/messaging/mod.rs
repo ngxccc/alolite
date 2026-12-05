@@ -10,7 +10,7 @@ pub mod threads;
 pub mod unread;
 
 pub use gifs::{GifCategory, GifItem};
-pub use links::LinkMetadata;
+pub use links::{LinkMetadata, UrlSafetyCheckResult, UrlSafetyVerdict};
 pub use model::{
     CallOutcome, DeliveryState, MessageKind, OutgoingMention, UnreadPolicy, WireMessageRef,
 };

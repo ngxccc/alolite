@@ -290,6 +290,8 @@ pub mod message {
         CommandSpec::new(12117, ApiDomain::Chat, "/api/message/deliveredv2");
     pub const SEEN_V2: CommandSpec =
         CommandSpec::new(12118, ApiDomain::Chat, "/api/message/seenv2");
+    pub const SCAN_URL: CommandSpec =
+        CommandSpec::new(12400, ApiDomain::File, "/api/message/scanurl");
     pub const UPLOAD_PHOTO: CommandSpec =
         CommandSpec::new(12651, ApiDomain::Photo, "/api/message/upload/photo");
 }

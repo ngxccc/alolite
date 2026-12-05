@@ -13,7 +13,7 @@ import {
   RotateCw,
   Video,
 } from "lucide-react";
-import { downloadFile, openExternalUrl } from "@/shared/commands";
+import { downloadFile, openExternalUrl, openSafeExternalUrl } from "@/shared/commands";
 import type { ChatMessage } from "@/shared/types/ipc.generated";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
@@ -330,7 +330,7 @@ export function LinkPreviewCard({ msg }: { msg: ChatMessage }) {
     <Button
       type="button"
       variant="ghost"
-      onClick={() => void openExternalUrl(msg.link_url!)}
+      onClick={() => void openSafeExternalUrl(msg.link_url!)}
       className="mt-2 block h-auto w-full max-w-90 rounded-[6px] border border-border/60 bg-background/50 p-2.5 text-left font-normal whitespace-normal transition-colors hover:bg-background/80"
     >
       {msg.link_thumb ? (
