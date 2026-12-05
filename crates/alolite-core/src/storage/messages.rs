@@ -62,7 +62,9 @@ impl MessageStore {
         let mut affected_threads: Vec<String> =
             aliases.iter().filter(|a| !a.is_empty()).cloned().collect();
 
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
 
         let mut deleted_by_id = 0usize;
         if !msg_id.is_empty() {
@@ -147,28 +149,17 @@ impl MessageStore {
             return Ok(Vec::new());
         };
         let sql_limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let mut stmt = self.conn.prepare(
-            "SELECT m.msg_id, m.thread_id, m.sender_id, m.sender_name, m.text, m.msg_type, m.ts, m.is_outgoing, m.raw_json
+        let sql = format!(
+            "SELECT {}
              FROM messages_fts
              JOIN messages m ON m.rowid = messages_fts.rowid
              WHERE messages_fts MATCH ?1
              ORDER BY m.ts DESC
              LIMIT ?2",
-        )?;
-        let rows = stmt.query_map(params![match_expr, sql_limit], |row| {
-            let is_outgoing_num: i64 = row.get(7)?;
-            Ok(StoredMessage {
-                msg_id: row.get(0)?,
-                thread_id: row.get(1)?,
-                sender_id: row.get(2).unwrap_or_default(),
-                sender_name: row.get(3).unwrap_or_default(),
-                text: row.get(4).unwrap_or_default(),
-                msg_type: row.get(5).unwrap_or_default(),
-                ts: row.get(6)?,
-                is_outgoing: is_outgoing_num != 0,
-                raw_json: row.get(8).unwrap_or_default(),
-            })
-        })?;
+            StoredMessage::SELECT_COLS_QUALIFIED
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![match_expr, sql_limit], StoredMessage::from_row)?;
         let mut out = Vec::new();
         for r in rows {
             out.push(r?);
@@ -209,14 +200,17 @@ impl MessageStore {
 
         match cursor {
             None => {
-                let mut stmt = self.conn.prepare(
-                    "SELECT msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json
+                let sql = format!(
+                    "SELECT {}
                      FROM messages
                      WHERE thread_id = ?1
                      ORDER BY ts DESC, msg_id DESC
                      LIMIT ?2",
-                )?;
-                let rows = stmt.query_map(params![thread_id, fetch_limit], map_stored_message)?;
+                    StoredMessage::SELECT_COLS
+                );
+                let mut stmt = self.conn.prepare(&sql)?;
+                let rows =
+                    stmt.query_map(params![thread_id, fetch_limit], StoredMessage::from_row)?;
                 for r in rows {
                     list.push(r?);
                 }
@@ -224,31 +218,35 @@ impl MessageStore {
             Some(c) => {
                 let before_id = c.before_msg_id.as_deref().filter(|id| !id.is_empty());
                 if let Some(mid) = before_id {
-                    let mut stmt = self.conn.prepare(
-                        "SELECT msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json
+                    let sql = format!(
+                        "SELECT {}
                          FROM messages
                          WHERE thread_id = ?1 AND (ts, msg_id) < (?2, ?3)
                          ORDER BY ts DESC, msg_id DESC
                          LIMIT ?4",
-                    )?;
+                        StoredMessage::SELECT_COLS
+                    );
+                    let mut stmt = self.conn.prepare(&sql)?;
                     let rows = stmt.query_map(
                         params![thread_id, c.before_ts, mid, fetch_limit],
-                        map_stored_message,
+                        StoredMessage::from_row,
                     )?;
                     for r in rows {
                         list.push(r?);
                     }
                 } else {
-                    let mut stmt = self.conn.prepare(
-                        "SELECT msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json
+                    let sql = format!(
+                        "SELECT {}
                          FROM messages
                          WHERE thread_id = ?1 AND ts < ?2
                          ORDER BY ts DESC, msg_id DESC
                          LIMIT ?3",
-                    )?;
+                        StoredMessage::SELECT_COLS
+                    );
+                    let mut stmt = self.conn.prepare(&sql)?;
                     let rows = stmt.query_map(
                         params![thread_id, c.before_ts, fetch_limit],
-                        map_stored_message,
+                        StoredMessage::from_row,
                     )?;
                     for r in rows {
                         list.push(r?);
@@ -295,21 +293,6 @@ impl MessageStore {
     pub fn messages_for(&self, thread_id: &str, limit: usize) -> Result<Vec<StoredMessage>> {
         Ok(self.messages_page(thread_id, None, limit)?.messages)
     }
-}
-
-fn map_stored_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredMessage> {
-    let is_outgoing_num: i64 = row.get(7)?;
-    Ok(StoredMessage {
-        msg_id: row.get(0)?,
-        thread_id: row.get(1)?,
-        sender_id: row.get(2).unwrap_or_default(),
-        sender_name: row.get(3).unwrap_or_default(),
-        text: row.get(4).unwrap_or_default(),
-        msg_type: row.get(5).unwrap_or_default(),
-        ts: row.get(6)?,
-        is_outgoing: is_outgoing_num != 0,
-        raw_json: row.get(8).unwrap_or_default(),
-    })
 }
 
 fn build_fts5_match_query(query: &str) -> Option<String> {
@@ -901,5 +884,152 @@ mod tests {
                 "unexpected full table scan in plan: {joined}"
             );
         }
+    }
+
+    #[test]
+    fn test_insert_twice_returns_false() {
+        let mut store = MessageStore::open(":memory:").unwrap();
+        let msg = StoredMessage {
+            msg_id: "m_1001".into(),
+            thread_id: "thread_1".into(),
+            sender_id: "u_1".into(),
+            sender_name: "Alice".into(),
+            text: "Hello".into(),
+            msg_type: "chat.text".into(),
+            ts: 1700000000,
+            is_outgoing: false,
+            raw_json: String::new(),
+        };
+
+        assert!(store.upsert_message(&msg).unwrap());
+        assert!(!store.upsert_message(&msg).unwrap()); // (INV-4)
+
+        let loaded = store.messages_for("thread_1", 10).unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].text, "Hello");
+    }
+
+    #[test]
+    fn test_messages_for_returns_ordered_rows() {
+        let mut store = MessageStore::open(":memory:").unwrap();
+        for i in 1..=5 {
+            store
+                .upsert_message(&StoredMessage {
+                    msg_id: format!("m_{i}"),
+                    thread_id: "t_test".into(),
+                    sender_id: "u_1".into(),
+                    sender_name: "Alice".into(),
+                    text: format!("msg {i}"),
+                    msg_type: "chat.text".into(),
+                    ts: 1000 + i,
+                    is_outgoing: false,
+                    raw_json: String::new(),
+                })
+                .unwrap();
+        }
+
+        let loaded = store.messages_for("t_test", 3).unwrap();
+        assert_eq!(loaded.len(), 3);
+        assert_eq!(loaded[0].msg_id, "m_3");
+        assert_eq!(loaded[1].msg_id, "m_4");
+        assert_eq!(loaded[2].msg_id, "m_5");
+    }
+
+    #[test]
+    fn oldest_msg_id_skips_local_ids_and_last_ts_never_goes_back() {
+        let mut store = MessageStore::open(":memory:").unwrap();
+
+        let thread_id = "t_oldest_order";
+        let msgs = [
+            ("out_client_001", 1000_i64),
+            ("1002", 1002),
+            ("1005", 1005),
+            ("t_oldest_order_1003", 1003),
+            ("1001", 1001),
+        ];
+        for (id, ts) in msgs {
+            store
+                .upsert_message(&StoredMessage {
+                    msg_id: id.into(),
+                    thread_id: thread_id.into(),
+                    sender_id: "u_1".into(),
+                    sender_name: "User".into(),
+                    text: "t".into(),
+                    msg_type: "chat.text".into(),
+                    ts,
+                    is_outgoing: false,
+                    raw_json: String::new(),
+                })
+                .unwrap();
+        }
+
+        assert_eq!(store.oldest_msg_id(thread_id).as_deref(), Some("1001"));
+
+        store
+            .upsert_thread(&StoredThread {
+                thread_id: thread_id.into(),
+                name: "Topic".into(),
+                is_group: false,
+                last_ts: 5000,
+            })
+            .unwrap();
+
+        store
+            .upsert_thread(&StoredThread {
+                thread_id: thread_id.into(),
+                name: "Topic Renamed".into(),
+                is_group: false,
+                last_ts: 2000,
+            })
+            .unwrap();
+
+        let all = store.all_threads().unwrap();
+        let loaded = all.iter().find(|t| t.thread_id == thread_id).unwrap();
+        assert_eq!(loaded.name, "Topic Renamed");
+        assert_eq!(loaded.last_ts, 5000);
+    }
+
+    #[test]
+    fn delete_thread_and_search_messages_work() {
+        let mut store = MessageStore::open(":memory:").unwrap();
+        let t = StoredThread {
+            thread_id: "t_del".into(),
+            name: "Hội thoại xóa".into(),
+            is_group: false,
+            last_ts: 1000,
+        };
+        store.upsert_thread(&t).unwrap();
+        store
+            .upsert_message(&StoredMessage {
+                msg_id: "m_del_1".into(),
+                thread_id: "t_del".into(),
+                sender_id: "u_1".into(),
+                sender_name: "Ngọc".into(),
+                text: "Cần tìm kiếm keyword đặc biệt".into(),
+                msg_type: "chat.text".into(),
+                ts: 1000,
+                is_outgoing: false,
+                raw_json: String::new(),
+            })
+            .unwrap();
+
+        let hits = store.search_messages("keyword đặc biệt", 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].msg_id, "m_del_1");
+
+        let name_hits = store.search_messages("ngọc", 10).unwrap();
+        assert_eq!(name_hits.len(), 1);
+
+        store.delete_thread("t_del").unwrap();
+        assert!(store.messages_for("t_del", 10).unwrap().is_empty());
+        assert!(!store
+            .all_threads()
+            .unwrap()
+            .iter()
+            .any(|th| th.thread_id == "t_del"));
+        assert!(store
+            .search_messages("keyword đặc biệt", 10)
+            .unwrap()
+            .is_empty());
     }
 }

@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
-use rusqlite::Connection;
 
+use super::db::{open_readonly_snapshot, PrivateTempDir, PrivateTempFile};
 use super::models::{MessageStore, StoredMessage, StoredThread};
 use super::thread_cache::{load_threads_cache, merge_thread_updates_in_memory, save_threads_cache};
 use super::threads::{persist_threads, upsert_thread_on_conn};
@@ -36,21 +36,7 @@ pub fn extract_conv_archives_from_entries(
     db_entries: Vec<(String, Vec<u8>)>,
     raw_uid: Option<i64>,
 ) -> Result<(Vec<ConvArchive>, Vec<i64>, Vec<i64>)> {
-    let temp_dir = std::env::temp_dir().join(format!(
-        "alolite_sync_{}",
-        crate::param_cipher::random_hex(8)
-    ));
-    std::fs::create_dir_all(&temp_dir)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        #[allow(
-            clippy::let_underscore_must_use,
-            reason = "best-effort 0700 chmod on scratch sync directory"
-        )]
-        let _ = std::fs::set_permissions(&temp_dir, std::fs::Permissions::from_mode(0o700));
-    }
-    let scratch_db = temp_dir.join("conv.sqlite");
+    let temp_dir = PrivateTempDir::new("alolite_sync")?;
 
     let mut fids = Vec::new();
     let mut gids = Vec::new();
@@ -77,10 +63,11 @@ pub fn extract_conv_archives_from_entries(
         if stem_fid.is_none() && stem_gid.is_none() {
             continue;
         }
-        if std::fs::write(&scratch_db, &db_bytes).is_err() {
+        let Ok(scratch_file) = PrivateTempFile::from_bytes_in(temp_dir.path(), "conv", &db_bytes)
+        else {
             continue;
-        }
-        let Ok(conn) = Connection::open(&scratch_db) else {
+        };
+        let Ok(conn) = open_readonly_snapshot(scratch_file.path()) else {
             continue;
         };
         let mut rows_out = Vec::new();
@@ -149,11 +136,7 @@ pub fn extract_conv_archives_from_entries(
             });
         }
     }
-    #[allow(
-        clippy::let_underscore_must_use,
-        reason = "best-effort sync scratch directory cleanup"
-    )]
-    let _ = std::fs::remove_dir_all(&temp_dir);
+    drop(temp_dir);
     Ok((archives, fids, gids))
 }
 
@@ -209,8 +192,7 @@ pub fn commit_conv_archives_to_store(
         }
     }
 
-    store.conn.execute_batch("BEGIN IMMEDIATE")?;
-    let tx_res = (|| -> Result<usize> {
+    let imported = store.with_immediate_tx(|store| {
         let mut imported = 0usize;
         for conv in conv_archives {
             let is_group = conv.stem_gid.is_some();
@@ -327,22 +309,7 @@ pub fn commit_conv_archives_to_store(
             }
         }
         Ok(imported)
-    })();
-
-    let imported = match tx_res {
-        Ok(n) => {
-            store.conn.execute_batch("COMMIT")?;
-            n
-        }
-        Err(e) => {
-            #[allow(
-                clippy::let_underscore_must_use,
-                reason = "best-effort rollback must not mask original ingest error"
-            )]
-            let _ = store.conn.execute_batch("ROLLBACK");
-            return Err(e);
-        }
-    };
+    })?;
 
     if let Err(err) = store.hydrate_threads(cached_threads, 50) {
         crate::logger::log_error("storage::sync_ingest", &format!("hydrate_threads: {err}"));
@@ -420,8 +387,7 @@ pub fn commit_sync_v2_messages_in_store(
     partitions: Vec<ParsedProtoPartition>,
     persist_cache: bool,
 ) -> Result<usize> {
-    store.conn.execute_batch("BEGIN IMMEDIATE")?;
-    let tx_res = (|| -> Result<usize> {
+    let imported = store.with_immediate_tx(|store| {
         let mut imported = 0usize;
         for part in partitions {
             let thread_id = part.id.clone();
@@ -471,22 +437,7 @@ pub fn commit_sync_v2_messages_in_store(
             }
         }
         Ok(imported)
-    })();
-
-    let imported = match tx_res {
-        Ok(n) => {
-            store.conn.execute_batch("COMMIT")?;
-            n
-        }
-        Err(e) => {
-            #[allow(
-                clippy::let_underscore_must_use,
-                reason = "best-effort rollback must not mask original sync v2 ingest error"
-            )]
-            let _ = store.conn.execute_batch("ROLLBACK");
-            return Err(e);
-        }
-    };
+    })?;
 
     if persist_cache {
         let mut cached_threads = load_threads_cache(paths, uin);
@@ -745,5 +696,142 @@ mod tests {
         assert!(err.is_err()); // (INV-4)
         assert!(store.is_autocommit());
         assert!(store.messages_for("10001", 10).unwrap().is_empty()); // (INV-4)
+    }
+
+    #[test]
+    fn commit_conv_archives_preserves_sqlite_name_when_cache_is_empty() {
+        let mut store = MessageStore::open(":memory:").unwrap();
+        store
+            .upsert_thread(&StoredThread {
+                thread_id: "998877".into(),
+                name: "Dev Core".into(),
+                is_group: true,
+                last_ts: 100,
+            })
+            .unwrap();
+
+        let mut cached_threads: Vec<Thread> = Vec::new();
+        let archives = vec![ConvArchive {
+            stem_fid: None,
+            stem_gid: Some(1),
+            rows: vec![RawArchiveRow {
+                sender_id_num: 10,
+                cli_msg_id: 500,
+                glb_msg_id: 9001,
+                msg_type_num: 1,
+                ts: 2000,
+                content_opt: Some("xin chao".into()),
+                bin_net_opt: None,
+            }],
+        }];
+        let mut fid_map = std::collections::HashMap::new();
+        fid_map.insert(10, "2000001".into());
+        let mut gid_map = std::collections::HashMap::new();
+        gid_map.insert(1, "998877".into());
+
+        let imported = commit_conv_archives_to_store(
+            &mut store,
+            &mut cached_threads,
+            archives,
+            &fid_map,
+            &gid_map,
+            "1000001",
+            "Me",
+            None,
+        )
+        .unwrap();
+        assert_eq!(imported, 1);
+
+        let stored = store.all_threads().unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].name, "Dev Core");
+        assert_eq!(cached_threads.len(), 1);
+        assert_eq!(cached_threads[0].name, "Dev Core");
+    }
+
+    #[test]
+    fn commit_conv_archives_resolves_prefixed_group_name_when_cache_uses_g_prefix() {
+        let mut store = MessageStore::open(":memory:").unwrap();
+        store
+            .upsert_thread(&StoredThread {
+                thread_id: "554433".into(),
+                name: "Product Sync".into(),
+                is_group: true,
+                last_ts: 100,
+            })
+            .unwrap();
+
+        let mut cached_threads = vec![Thread {
+            id: "g554433".into(),
+            name: "Nhóm g554433".into(),
+            is_group: true,
+            ..Default::default()
+        }];
+        let archives = vec![ConvArchive {
+            stem_fid: None,
+            stem_gid: Some(2),
+            rows: vec![RawArchiveRow {
+                sender_id_num: 10,
+                cli_msg_id: 501,
+                glb_msg_id: 9002,
+                msg_type_num: 1,
+                ts: 2500,
+                content_opt: Some("hello".into()),
+                bin_net_opt: None,
+            }],
+        }];
+        let fid_map = std::collections::HashMap::new();
+        let mut gid_map = std::collections::HashMap::new();
+        gid_map.insert(2, "554433".into());
+
+        commit_conv_archives_to_store(
+            &mut store,
+            &mut cached_threads,
+            archives,
+            &fid_map,
+            &gid_map,
+            "1000001",
+            "Me",
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(cached_threads.len(), 1);
+        assert_eq!(cached_threads[0].name, "Product Sync");
+    }
+
+    #[test]
+    fn persist_resolved_thread_names_updates_sqlite_when_restarted() {
+        let mut store = MessageStore::open(":memory:").unwrap();
+        store
+            .upsert_thread(&StoredThread {
+                thread_id: "776655".into(),
+                name: "Nhóm 776655".into(),
+                is_group: true,
+                last_ts: 1000,
+            })
+            .unwrap();
+
+        let resolved = vec![
+            Thread {
+                id: "776655".into(),
+                name: "Nhóm Dự Án".into(),
+                is_group: true,
+                ..Default::default()
+            },
+            Thread {
+                id: "889900".into(),
+                name: "Nhóm 889900".into(),
+                is_group: true,
+                ..Default::default()
+            },
+        ];
+        persist_resolved_thread_names_in_store(&mut store, &resolved).unwrap();
+
+        let mut fresh: Vec<Thread> = Vec::new();
+        store.hydrate_threads(&mut fresh, 10).unwrap();
+        assert_eq!(fresh.len(), 1);
+        assert_eq!(fresh[0].id, "776655");
+        assert_eq!(fresh[0].name, "Nhóm Dự Án");
     }
 }

@@ -1,0 +1,276 @@
+use std::collections::HashSet;
+
+use anyhow::Result;
+use rusqlite::{params, Connection};
+
+use super::db::with_immediate_tx_on_conn;
+
+pub const CURRENT_SCHEMA_VERSION: i64 = 4;
+
+pub(crate) fn check_supported_schema_version(user_version: i64) -> Result<()> {
+    if user_version > CURRENT_SCHEMA_VERSION {
+        anyhow::bail!(
+            "Cơ sở dữ liệu SQLite có phiên bản schema ({user_version}) mới hơn phiên bản ứng dụng hỗ trợ ({CURRENT_SCHEMA_VERSION}). Vui lòng nâng cấp AloLite."
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn bootstrap_and_migrate(conn: &Connection) -> Result<()> {
+    let user_version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    check_supported_schema_version(user_version)?;
+
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS messages (
+            msg_id TEXT PRIMARY KEY,
+            thread_id TEXT NOT NULL,
+            sender_id TEXT,
+            sender_name TEXT,
+            text TEXT,
+            msg_type TEXT,
+            ts INTEGER,
+            is_outgoing INTEGER,
+            raw_json TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_thread_ts ON messages(thread_id, ts);
+        CREATE TABLE IF NOT EXISTS threads (
+            thread_id TEXT PRIMARY KEY,
+            name TEXT,
+            is_group INTEGER,
+            last_ts INTEGER
+        );",
+    )?;
+
+    if user_version < 1 {
+        migrate_v1(conn)?;
+    }
+    if user_version < 2 {
+        migrate_v2(conn)?;
+    }
+    if user_version < 3 {
+        migrate_v3(conn)?;
+    }
+    if user_version < 4 {
+        migrate_v4(conn)?;
+    }
+    Ok(())
+}
+
+fn table_columns(conn: &Connection, table: &str) -> Result<HashSet<String>> {
+    let mut cols = HashSet::new();
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(1))?;
+    for name in rows {
+        cols.insert(name?);
+    }
+    Ok(cols)
+}
+
+fn migrate_v1(conn: &Connection) -> Result<()> {
+    with_immediate_tx_on_conn(conn, |conn| {
+        conn.execute_batch(
+            "DELETE FROM messages WHERE text = 'sendBubbleMessage';
+             PRAGMA user_version = 1;",
+        )?;
+        Ok(())
+    })
+}
+
+fn migrate_v2(conn: &Connection) -> Result<()> {
+    let existing_cols = table_columns(conn, "threads")?;
+    with_immediate_tx_on_conn(conn, |conn| {
+        for (col, def) in [
+            ("last_seen_id", "TEXT"),
+            ("unread_ids_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("mention_ids_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("is_marked_unread", "INTEGER NOT NULL DEFAULT 0"),
+            ("is_muted", "INTEGER NOT NULL DEFAULT 0"),
+            ("muted_until", "INTEGER"),
+        ] {
+            if !existing_cols.contains(col) {
+                conn.execute_batch(&format!("ALTER TABLE threads ADD COLUMN {col} {def};"))?;
+            }
+        }
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS sync_state (
+                key TEXT PRIMARY KEY NOT NULL,
+                value TEXT NOT NULL
+            );
+            PRAGMA user_version = 2;",
+        )?;
+        Ok(())
+    })
+}
+
+fn migrate_v3(conn: &Connection) -> Result<()> {
+    let existing_cols = table_columns(conn, "messages")?;
+    with_immediate_tx_on_conn(conn, |conn| {
+        for (col, def) in [
+            ("text_folded", "TEXT NOT NULL DEFAULT ''"),
+            ("sender_name_folded", "TEXT NOT NULL DEFAULT ''"),
+        ] {
+            if !existing_cols.contains(col) {
+                conn.execute_batch(&format!("ALTER TABLE messages ADD COLUMN {col} {def};"))?;
+            }
+        }
+
+        // Backfill folded columns for any pre-existing messages before rebuilding the FTS5 index.
+        let mut rows_to_backfill: Vec<(i64, String, String)> = Vec::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT rowid, COALESCE(text, ''), COALESCE(sender_name, '')
+                 FROM messages
+                 WHERE (text_folded = '' AND text <> '')
+                    OR (sender_name_folded = '' AND sender_name <> '')",
+            )?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            for row in rows {
+                rows_to_backfill.push(row?);
+            }
+        }
+        if !rows_to_backfill.is_empty() {
+            let mut upd = conn.prepare(
+                "UPDATE messages SET text_folded = ?1, sender_name_folded = ?2 WHERE rowid = ?3",
+            )?;
+            for (rowid, text, sender_name) in rows_to_backfill {
+                let tf = crate::common::strip_vn_diacritics(&text);
+                let sf = crate::common::strip_vn_diacritics(&sender_name);
+                upd.execute(params![tf, sf, rowid])?;
+            }
+        }
+
+        conn.execute_batch(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+                text_folded,
+                sender_name_folded,
+                content='messages',
+                content_rowid='rowid',
+                tokenize='unicode61'
+            );
+            CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
+                INSERT INTO messages_fts(rowid, text_folded, sender_name_folded)
+                VALUES (new.rowid, new.text_folded, new.sender_name_folded);
+            END;
+            CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
+                INSERT INTO messages_fts(messages_fts, rowid, text_folded, sender_name_folded)
+                VALUES ('delete', old.rowid, old.text_folded, old.sender_name_folded);
+            END;
+            CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE OF text_folded, sender_name_folded ON messages BEGIN
+                INSERT INTO messages_fts(messages_fts, rowid, text_folded, sender_name_folded)
+                VALUES ('delete', old.rowid, old.text_folded, old.sender_name_folded);
+                INSERT INTO messages_fts(rowid, text_folded, sender_name_folded)
+                VALUES (new.rowid, new.text_folded, new.sender_name_folded);
+            END;
+            INSERT INTO messages_fts(messages_fts) VALUES('rebuild');
+            PRAGMA user_version = 3;",
+        )?;
+        Ok(())
+    })
+}
+
+fn migrate_v4(conn: &Connection) -> Result<()> {
+    // Supports cursor-based history pagination:
+    // WHERE thread_id = ?1 AND (ts, msg_id) < (?2, ?3) ORDER BY ts DESC, msg_id DESC LIMIT ?4
+    with_immediate_tx_on_conn(conn, |conn| {
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_messages_thread_ts_id
+                 ON messages(thread_id, ts DESC, msg_id DESC);
+             PRAGMA user_version = 4;",
+        )?;
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "unit test assertions"
+)]
+mod tests {
+    use super::*;
+    use crate::common::keyring_store::{InMemoryKeyringBackend, MasterKeyStore};
+    use crate::storage::models::MessageStore;
+    use std::sync::Arc;
+
+    #[test]
+    fn migration_v2_upgrades_v1_db_and_rejects_future_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("test.db");
+        let key_store = MasterKeyStore::with_backend(Arc::new(InMemoryKeyringBackend::default()));
+
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE messages (
+                    msg_id TEXT PRIMARY KEY,
+                    thread_id TEXT NOT NULL,
+                    sender_id TEXT,
+                    sender_name TEXT,
+                    text TEXT,
+                    msg_type TEXT,
+                    ts INTEGER,
+                    is_outgoing INTEGER,
+                    raw_json TEXT
+                );
+                CREATE TABLE threads (
+                    thread_id TEXT PRIMARY KEY,
+                    name TEXT,
+                    is_group INTEGER,
+                    last_ts INTEGER
+                );
+                INSERT INTO threads (thread_id, name, is_group, last_ts) VALUES ('t1', 'Legacy', 0, 100);
+                PRAGMA user_version = 1;",
+            )
+            .unwrap();
+        }
+
+        let store = MessageStore::open_with_keyring(&db_path, &key_store).unwrap();
+        let ver: i64 = store
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(ver, CURRENT_SCHEMA_VERSION);
+        let unreads = store.load_thread_unreads().unwrap();
+        assert!(unreads.contains_key("t1"));
+        assert_eq!(unreads["t1"].last_seen_id, None);
+
+        store
+            .conn
+            .execute_batch("PRAGMA user_version = 99;")
+            .unwrap();
+        drop(store);
+
+        let err = MessageStore::open_with_keyring(&db_path, &key_store)
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("99"));
+    }
+
+    #[test]
+    fn plaintext_db_with_newer_schema_version_is_rejected_before_migration() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("future_schema.db");
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(&format!(
+                "CREATE TABLE messages (msg_id TEXT PRIMARY KEY); PRAGMA user_version = {};",
+                CURRENT_SCHEMA_VERSION + 5
+            ))
+            .unwrap();
+        }
+        assert!(std::fs::read(&db_path)
+            .unwrap()
+            .starts_with(b"SQLite format 3"));
+
+        let key_store = MasterKeyStore::with_backend(Arc::new(InMemoryKeyringBackend::default()));
+        let err = MessageStore::open_with_keyring(&db_path, &key_store)
+            .err()
+            .expect("future schema DB must be rejected");
+        assert!(err.to_string().contains("schema"));
+        // File must remain untouched plaintext (not destructively migrated).
+        assert!(std::fs::read(&db_path)
+            .unwrap()
+            .starts_with(b"SQLite format 3"));
+    }
+}

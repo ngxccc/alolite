@@ -1,33 +1,7 @@
 use crate::protocol::wire::{opt_text, val_u64, WireData};
 
 pub fn decode_zalo_cipher_payload(raw: &str, key: &str) -> String {
-    if raw.is_empty() || key.is_empty() {
-        return raw.to_string();
-    }
-    let s = if let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) {
-        if let Some(st) = val.as_str() {
-            st.to_string()
-        } else {
-            raw.to_string()
-        }
-    } else {
-        raw.to_string()
-    };
-
-    let key_chars: Vec<char> = key.chars().collect();
-    let k_len = key_chars.len();
-    let xored: String = s
-        .chars()
-        .enumerate()
-        .map(|(i, c)| {
-            let k = key_chars[i % k_len] as u32;
-            let code = c as u32 ^ k;
-            char::from_u32(code).unwrap_or(c)
-        })
-        .collect();
-
-    let (text, _meta) = extract_zalo_message_text_and_meta(&xored, 1);
-    text
+    decode_zalo_cipher_payload_with_meta(raw, key, 1).0
 }
 
 pub(super) fn decode_zalo_cipher_payload_with_meta(
@@ -279,4 +253,65 @@ pub(super) fn extract_zalo_message_text_and_meta(
         }
     }
     (xored.to_string(), meta)
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "unit test assertions"
+)]
+mod tests {
+    use super::*;
+    use crate::storage::importer::crypto::FALLBACK_ZALO_PC_CIPHER_KEY;
+
+    fn xor_encode(plain: &str, key: &str) -> String {
+        let key_chars: Vec<char> = key.chars().collect();
+        plain
+            .chars()
+            .enumerate()
+            .map(|(i, c)| {
+                let k = key_chars[i % key_chars.len()] as u32;
+                char::from_u32(c as u32 ^ k).unwrap_or(c)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn jxl_to_jpg_url_and_decode_zalo_cipher_payload_work() {
+        let jxl = "https://example.com/jxl/sample.jxl?jxlstatus=1&token=abc";
+        let jpg = jxl_to_jpg_url(jxl);
+        assert_eq!(jpg, "https://example.com/jpg/sample.jpg?token=abc");
+
+        let plain = "Hello world";
+        let enc = xor_encode(plain, FALLBACK_ZALO_PC_CIPHER_KEY);
+        let json_enc = serde_json::Value::String(enc).to_string();
+        let dec = decode_zalo_cipher_payload(&json_enc, FALLBACK_ZALO_PC_CIPHER_KEY);
+        assert_eq!(dec, plain);
+    }
+
+    #[test]
+    fn decode_zalo_cipher_payload_with_meta_extracts_sticker_and_photo() {
+        let sticker_json = r#"{"id":1234,"catId":56,"type":7}"#;
+        let enc_sticker =
+            serde_json::Value::String(xor_encode(sticker_json, FALLBACK_ZALO_PC_CIPHER_KEY))
+                .to_string();
+        let (txt, meta) =
+            decode_zalo_cipher_payload_with_meta(&enc_sticker, FALLBACK_ZALO_PC_CIPHER_KEY, 4);
+        assert_eq!(txt, "[Nhãn dán]");
+        assert_eq!(meta.get("stickerId"), Some(&serde_json::json!(1234)));
+        assert_eq!(meta.get("cateId"), Some(&serde_json::json!(56)));
+
+        let photo_json = r#"{"oriUrl":"https://example.com/jxl/a.jxl?jxlstatus=1","title":"Ảnh"}"#;
+        let enc_photo =
+            serde_json::Value::String(xor_encode(photo_json, FALLBACK_ZALO_PC_CIPHER_KEY))
+                .to_string();
+        let (ptxt, pmeta) =
+            decode_zalo_cipher_payload_with_meta(&enc_photo, FALLBACK_ZALO_PC_CIPHER_KEY, 2);
+        assert_eq!(ptxt, "Ảnh");
+        assert_eq!(
+            pmeta.get("link_url"),
+            Some(&serde_json::json!("https://example.com/jpg/a.jpg"))
+        );
+    }
 }

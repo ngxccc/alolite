@@ -4,7 +4,9 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::common::data_dir::AppPaths;
-use crate::protocol::messaging::{ChatMessage, MessageKind};
+use crate::protocol::messaging::model::{CallOutcome, MessageKind, WireMessageRef};
+use crate::protocol::messaging::ChatMessage;
+use crate::protocol::wire::{opt_string, opt_u64, WireData};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StoredMessage {
@@ -19,12 +21,49 @@ pub struct StoredMessage {
     pub raw_json: String,
 }
 
+impl StoredMessage {
+    pub(crate) const SELECT_COLS: &'static str =
+        "msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json";
+
+    pub(crate) const SELECT_COLS_QUALIFIED: &'static str =
+        "m.msg_id, m.thread_id, m.sender_id, m.sender_name, m.text, m.msg_type, m.ts, m.is_outgoing, m.raw_json";
+
+    pub(crate) fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        let is_outgoing_num: i64 = row.get(7).unwrap_or(0);
+        Ok(Self {
+            msg_id: row.get(0)?,
+            thread_id: row.get(1)?,
+            sender_id: row.get(2).unwrap_or_default(),
+            sender_name: row.get(3).unwrap_or_default(),
+            text: row.get(4).unwrap_or_default(),
+            msg_type: row.get(5).unwrap_or_default(),
+            ts: row.get(6).unwrap_or(0),
+            is_outgoing: is_outgoing_num != 0,
+            raw_json: row.get(8).unwrap_or_default(),
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StoredThread {
     pub thread_id: String,
     pub name: String,
     pub is_group: bool,
     pub last_ts: i64,
+}
+
+impl StoredThread {
+    pub(crate) const SELECT_COLS: &'static str = "thread_id, name, is_group, last_ts";
+
+    pub(crate) fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        let is_group_num: i64 = row.get(2).unwrap_or(0);
+        Ok(Self {
+            thread_id: row.get(0)?,
+            name: row.get(1).unwrap_or_default(),
+            is_group: is_group_num != 0,
+            last_ts: row.get(3).unwrap_or(0),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -65,7 +104,155 @@ pub fn db_path_for_account(paths: &AppPaths, uin: &str) -> PathBuf {
     }
 }
 
-pub(super) fn parse_non_empty_mention_array(val: &serde_json::Value) -> Option<serde_json::Value> {
+pub(crate) fn normalize_ts_ms(ts: i64) -> i64 {
+    if ts > 0 && ts < 10_000_000_000 {
+        ts.saturating_mul(1000)
+    } else {
+        ts
+    }
+}
+
+/// `messages.raw_json` schema; newest `raw_json` wins on upsert.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CachedMessageWireData {
+    #[serde(rename = "stickerId")]
+    pub sticker_id_camel: Option<serde_json::Value>,
+    #[serde(rename = "id")]
+    pub id: Option<serde_json::Value>,
+    #[serde(rename = "cateId")]
+    pub cate_id: Option<serde_json::Value>,
+    #[serde(rename = "catId")]
+    pub cat_id: Option<serde_json::Value>,
+    #[serde(rename = "type")]
+    pub sticker_type: Option<serde_json::Value>,
+    #[serde(rename = "reply_to_id")]
+    pub reply_to_id: Option<serde_json::Value>,
+    #[serde(rename = "reply_to_sender")]
+    pub reply_to_sender: Option<serde_json::Value>,
+    #[serde(rename = "reply_to_text")]
+    pub reply_to_text: Option<serde_json::Value>,
+    #[serde(rename = "reactions")]
+    pub reactions: Option<Vec<serde_json::Value>>,
+    #[serde(rename = "is_pinned")]
+    pub is_pinned: Option<serde_json::Value>,
+    #[serde(rename = "is_starred")]
+    pub is_starred: Option<serde_json::Value>,
+    #[serde(rename = "link_url")]
+    pub link_url: Option<serde_json::Value>,
+    #[serde(rename = "link_title")]
+    pub link_title: Option<serde_json::Value>,
+    #[serde(rename = "link_desc")]
+    pub link_desc: Option<serde_json::Value>,
+    #[serde(rename = "link_thumb")]
+    pub link_thumb: Option<serde_json::Value>,
+    #[serde(rename = "link_src")]
+    pub link_src: Option<serde_json::Value>,
+    #[serde(rename = "client_message_id")]
+    pub client_message_id: Option<serde_json::Value>,
+    #[serde(rename = "cliMsgId")]
+    pub cli_msg_id: Option<serde_json::Value>,
+    #[serde(rename = "call_outcome")]
+    pub call_outcome: Option<serde_json::Value>,
+    #[serde(rename = "call_duration_secs")]
+    pub call_duration_secs: Option<serde_json::Value>,
+    #[serde(rename = "mentions")]
+    pub mentions: Option<serde_json::Value>,
+    #[serde(rename = "mentionsList")]
+    pub mentions_list: Option<serde_json::Value>,
+}
+
+impl CachedMessageWireData {
+    pub fn sticker_id(&self) -> Option<u64> {
+        opt_u64(self.sticker_id_camel.as_ref()).or_else(|| opt_u64(self.id.as_ref()))
+    }
+
+    pub fn sticker_cate_id(&self) -> Option<u64> {
+        opt_u64(self.cate_id.as_ref()).or_else(|| opt_u64(self.cat_id.as_ref()))
+    }
+
+    pub fn sticker_type(&self) -> Option<u32> {
+        opt_u64(self.sticker_type.as_ref()).map(|n| n as u32)
+    }
+
+    pub fn reply_to_id(&self) -> Option<String> {
+        opt_string(self.reply_to_id.as_ref())
+    }
+
+    pub fn reply_to_sender(&self) -> Option<String> {
+        opt_string(self.reply_to_sender.as_ref())
+    }
+
+    pub fn reply_to_text(&self) -> Option<String> {
+        opt_string(self.reply_to_text.as_ref())
+    }
+
+    pub fn reactions(&self) -> Vec<String> {
+        self.reactions
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect()
+    }
+
+    pub fn is_pinned(&self) -> bool {
+        self.is_pinned
+            .as_ref()
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    }
+
+    pub fn is_starred(&self) -> bool {
+        self.is_starred
+            .as_ref()
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    }
+
+    pub fn link_url(&self) -> Option<String> {
+        opt_string(self.link_url.as_ref())
+    }
+
+    pub fn link_title(&self) -> Option<String> {
+        opt_string(self.link_title.as_ref())
+    }
+
+    pub fn link_desc(&self) -> Option<String> {
+        opt_string(self.link_desc.as_ref())
+    }
+
+    pub fn link_thumb(&self) -> Option<String> {
+        opt_string(self.link_thumb.as_ref())
+    }
+
+    pub fn link_src(&self) -> Option<String> {
+        opt_string(self.link_src.as_ref())
+    }
+
+    pub fn client_message_id(&self) -> Option<String> {
+        opt_string(self.client_message_id.as_ref()).or_else(|| opt_string(self.cli_msg_id.as_ref()))
+    }
+
+    pub fn call_outcome(&self) -> Option<CallOutcome> {
+        self.call_outcome
+            .as_ref()
+            .and_then(|v| serde_json::from_value::<CallOutcome>(v.clone()).ok())
+    }
+
+    pub fn call_duration_secs(&self) -> Option<u64> {
+        opt_u64(self.call_duration_secs.as_ref())
+    }
+
+    pub fn mentions(&self) -> Option<serde_json::Value> {
+        [self.mentions.as_ref(), self.mentions_list.as_ref()]
+            .into_iter()
+            .flatten()
+            .find_map(parse_non_empty_mention_array)
+    }
+}
+
+fn parse_non_empty_mention_array(val: &serde_json::Value) -> Option<serde_json::Value> {
     match val {
         serde_json::Value::Array(items) if !items.is_empty() => Some(val.clone()),
         serde_json::Value::String(raw) => {
@@ -203,5 +390,259 @@ impl From<&ChatMessage> for StoredMessage {
             is_outgoing: m.is_outgoing,
             raw_json,
         }
+    }
+}
+
+pub(crate) fn stored_message_to_chat_message(sm: StoredMessage) -> ChatMessage {
+    let time = if sm.ts > 0 {
+        crate::clock::message_time(sm.ts)
+    } else {
+        String::new()
+    };
+    let mut sticker_id = None;
+    let mut sticker_cate_id = None;
+    let mut sticker_type = None;
+    let mut reply_to_id = None;
+    let mut reply_to_sender = None;
+    let mut reply_to_text = None;
+    let mut reactions = Vec::new();
+    let mut is_pinned = false;
+    let mut is_starred = false;
+    let mut link_url = None;
+    let mut link_title = None;
+    let mut link_desc = None;
+    let mut link_thumb = None;
+    let mut link_src = None;
+    let mut call_outcome = None;
+    let mut call_duration_secs = None;
+    let mut client_message_id = String::new();
+    let mut wire_ref = WireMessageRef::default();
+    if !sm.raw_json.is_empty() {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&sm.raw_json) {
+            let cached = CachedMessageWireData::from_value(&val);
+            sticker_id = cached.sticker_id();
+            sticker_cate_id = cached.sticker_cate_id();
+            sticker_type = cached.sticker_type();
+            reply_to_id = cached.reply_to_id();
+            reply_to_sender = cached.reply_to_sender();
+            reply_to_text = cached.reply_to_text();
+            let r_summaries = crate::protocol::messaging::reactions::parse_reactions(&val);
+            if !r_summaries.is_empty() {
+                reactions = crate::protocol::messaging::reactions::legacy_emojis(&r_summaries);
+            } else {
+                reactions = cached.reactions();
+            }
+            is_pinned = cached.is_pinned();
+            is_starred = cached.is_starred();
+            link_url = cached.link_url();
+            link_title = cached.link_title();
+            link_desc = cached.link_desc();
+            link_thumb = cached.link_thumb();
+            link_src = cached.link_src();
+            call_outcome = cached.call_outcome();
+            call_duration_secs = cached.call_duration_secs();
+            if let Some(cid) = cached.client_message_id() {
+                client_message_id = cid;
+            }
+            if let Some(mentions) = cached.mentions() {
+                wire_ref.fields.insert("mentions".into(), mentions);
+            }
+        }
+    }
+    let sender_id_opt = if !sm.sender_id.is_empty() {
+        Some(sm.sender_id.clone())
+    } else if sm.sender_name.chars().all(|c| c.is_ascii_digit()) && !sm.sender_name.is_empty() {
+        Some(sm.sender_name.clone())
+    } else {
+        None
+    };
+    ChatMessage {
+        kind: MessageKind::from_wire_name(&sm.msg_type),
+        id: sm.msg_id,
+        sender: if !sm.sender_name.is_empty() {
+            sm.sender_name
+        } else {
+            sm.sender_id
+        },
+        sender_id: sender_id_opt,
+        text: sm.text,
+        time,
+        is_outgoing: sm.is_outgoing,
+        ts: sm.ts,
+        sticker_id,
+        sticker_cate_id,
+        sticker_type,
+        reply_to_id,
+        reply_to_sender,
+        reply_to_text,
+        reactions,
+        is_pinned,
+        is_starred,
+        link_url,
+        link_title,
+        link_desc,
+        link_thumb,
+        link_src,
+        call_outcome,
+        call_duration_secs,
+        client_message_id,
+        wire_ref,
+        ..Default::default()
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "unit test assertions"
+)]
+mod tests {
+    use super::*;
+    use crate::protocol::messaging::Thread;
+    use crate::storage::migrations::CURRENT_SCHEMA_VERSION;
+    use crate::storage::threads::persist_threads;
+
+    #[test]
+    fn test_persist_and_load_client_message_id() {
+        let mut store = MessageStore::open(":memory:").unwrap();
+        let t = Thread {
+            id: "user_99".into(),
+            name: "Test Client Msg ID".into(),
+            is_group: false,
+            messages: vec![ChatMessage {
+                id: "srv_99".into(),
+                client_message_id: "cli_123456789".into(),
+                sender: "Peer".into(),
+                text: "Hello with cli id".into(),
+                time: "12:00".into(),
+                is_outgoing: false,
+                ts: 1731215400000,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        persist_threads(&mut store, std::slice::from_ref(&t)).unwrap();
+        let mut loaded = vec![Thread {
+            id: "user_99".into(),
+            name: "Test Client Msg ID".into(),
+            is_group: false,
+            ..Default::default()
+        }];
+        store.hydrate_threads(&mut loaded, 10).unwrap();
+        assert_eq!(loaded[0].messages.len(), 1);
+        assert_eq!(loaded[0].messages[0].client_message_id, "cli_123456789");
+    }
+
+    #[test]
+    fn persist_and_hydrate_roundtrips_mentions_from_wire_ref_and_mention_info() {
+        let mut store = MessageStore::open(":memory:").unwrap();
+
+        let mut live_wire = WireMessageRef::default();
+        live_wire.fields.insert(
+            "mentions".into(),
+            serde_json::json!([{ "uid": "user-1", "pos": 0, "len": 18, "type": 0 }]),
+        );
+
+        let mut string_wire = WireMessageRef::default();
+        string_wire.fields.insert(
+            "mentionInfo".into(),
+            serde_json::json!(r#"[{"uid":"-1","pos":0,"len":4,"type":1}]"#),
+        );
+
+        let t = Thread {
+            id: "group_42".into(),
+            name: "Group Mentions".into(),
+            is_group: true,
+            messages: vec![
+                ChatMessage {
+                    id: "srv_m1".into(),
+                    sender: "Duy Lam".into(),
+                    text: "@Nguyễn Quốc Đương nộp báo cáo".into(),
+                    time: "10:51".into(),
+                    is_outgoing: false,
+                    ts: 1_731_215_400_000,
+                    wire_ref: live_wire,
+                    ..Default::default()
+                },
+                ChatMessage {
+                    id: "srv_m2".into(),
+                    sender: "Tôi".into(),
+                    text: "@all vào họp".into(),
+                    time: "10:52".into(),
+                    is_outgoing: true,
+                    ts: 1_731_215_460_000,
+                    wire_ref: string_wire,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        persist_threads(&mut store, std::slice::from_ref(&t)).unwrap();
+        let mut loaded = vec![Thread {
+            id: "group_42".into(),
+            name: "Group Mentions".into(),
+            is_group: true,
+            ..Default::default()
+        }];
+        store.hydrate_threads(&mut loaded, 10).unwrap();
+        assert_eq!(loaded[0].messages.len(), 2);
+        assert_eq!(
+            loaded[0].messages[0].wire_ref.fields.get("mentions"),
+            Some(&serde_json::json!([{ "uid": "user-1", "pos": 0, "len": 18, "type": 0 }]))
+        );
+        assert_eq!(
+            loaded[0].messages[1].wire_ref.fields.get("mentions"),
+            Some(&serde_json::json!([{ "uid": "-1", "pos": 0, "len": 4, "type": 1 }]))
+        );
+    }
+
+    #[test]
+    fn call_message_roundtrips_outcome_and_duration_without_extra_schema_columns() {
+        let mut store = MessageStore::open(":memory:").unwrap();
+        let ver: i64 = store
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            ver, CURRENT_SCHEMA_VERSION,
+            "schema version should match CURRENT_SCHEMA_VERSION"
+        );
+
+        let call_msg = ChatMessage {
+            id: "call_9001".into(),
+            kind: MessageKind::Call,
+            sender: "Tôi".into(),
+            sender_id: Some("0".into()),
+            text: "Cuộc gọi thoại (01:23)".into(),
+            time: "12:00".into(),
+            is_outgoing: true,
+            ts: 1_700_000_000_000,
+            call_outcome: Some(CallOutcome::Completed),
+            call_duration_secs: Some(83),
+            ..Default::default()
+        };
+
+        let mut sm = StoredMessage::from(&call_msg);
+        sm.thread_id = "peer-1".into();
+        assert_eq!(sm.msg_type, "chat.call");
+
+        assert!(store.upsert_message(&sm).unwrap());
+        assert!(!store.upsert_message(&sm).unwrap());
+
+        let mut threads = vec![Thread {
+            id: "peer-1".into(),
+            name: "Bạn bè".into(),
+            ..Default::default()
+        }];
+        store.hydrate_threads(&mut threads, 20).unwrap();
+
+        assert_eq!(threads[0].messages.len(), 1);
+        let hydrated = &threads[0].messages[0];
+        assert_eq!(hydrated.id, "call_9001");
+        assert_eq!(hydrated.kind, MessageKind::Call);
+        assert_eq!(hydrated.call_outcome, Some(CallOutcome::Completed));
+        assert_eq!(hydrated.call_duration_secs, Some(83));
     }
 }

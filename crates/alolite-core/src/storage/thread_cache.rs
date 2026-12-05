@@ -1,8 +1,11 @@
 use std::sync::Mutex;
 
+use super::hydration::{
+    merge_unread_monotonic, sort_messages_by_ts, sync_thread_summary, SummarySyncMode,
+};
+use super::models::MessageStore;
 use crate::common::data_dir::AppPaths;
 use crate::protocol::messaging::threads::{deduplicate_threads, Thread};
-use crate::storage::models::MessageStore;
 
 // Serializes read-modify-write cycles on `threads_cache.json` / `accounts/{uin}_threads.json`
 // across concurrent `spawn_blocking` tasks without holding locks across `.await`.
@@ -106,36 +109,6 @@ pub fn update_cached_thread_presentation(
     }
 }
 
-fn normalize_ts_ms(ts: i64) -> i64 {
-    if ts > 0 && ts < 10_000_000_000 {
-        ts.saturating_mul(1000)
-    } else {
-        ts
-    }
-}
-
-fn sync_thread_summary_from_newest(thread: &mut Thread) {
-    let Some(newest) = thread.messages.last() else {
-        return;
-    };
-    if !newest.text.is_empty() {
-        thread.preview = newest.text.replace('\n', " ");
-    }
-    if !newest.time.is_empty() {
-        thread.time = newest.time.clone();
-    }
-    if normalize_ts_ms(newest.ts) >= normalize_ts_ms(thread.presentation.last_message_ts) {
-        thread.presentation.last_message_ts = newest.ts;
-        if !newest.id.is_empty() {
-            thread.presentation.last_message_id = newest.id.clone();
-        }
-        if !newest.sender.is_empty() {
-            thread.presentation.last_sender = newest.sender.clone();
-        }
-        thread.presentation.last_outgoing = newest.is_outgoing;
-    }
-}
-
 pub(crate) fn merge_thread_updates_in_memory(threads: &mut Vec<Thread>, updates: &[Thread]) {
     for inc in updates {
         if inc.id.is_empty() || inc.id == "0" {
@@ -158,7 +131,7 @@ pub(crate) fn merge_thread_updates_in_memory(threads: &mut Vec<Thread>, updates:
                 existing.presentation.members = inc.presentation.members.clone();
             }
             existing.is_group = existing.is_group || inc.is_group;
-            crate::storage::threads::merge_unread_monotonic(&mut existing.unread, &inc.unread);
+            merge_unread_monotonic(&mut existing.unread, &inc.unread);
             for m in &inc.messages {
                 if !existing
                     .messages
@@ -176,14 +149,14 @@ pub(crate) fn merge_thread_updates_in_memory(threads: &mut Vec<Thread>, updates:
                     existing.time = inc.time.clone();
                 }
             } else {
-                existing.messages.sort_by_key(|m| normalize_ts_ms(m.ts));
-                sync_thread_summary_from_newest(existing);
+                sort_messages_by_ts(&mut existing.messages);
+                sync_thread_summary(existing, SummarySyncMode::Monotonic);
             }
         } else {
             let mut cloned = inc.clone();
             if !cloned.messages.is_empty() {
-                cloned.messages.sort_by_key(|m| normalize_ts_ms(m.ts));
-                sync_thread_summary_from_newest(&mut cloned);
+                sort_messages_by_ts(&mut cloned.messages);
+                sync_thread_summary(&mut cloned, SummarySyncMode::Monotonic);
             }
             threads.push(cloned);
         }
@@ -214,22 +187,7 @@ pub fn remove_cached_thread(paths: &AppPaths, active_uin: &str, aliases: &[Strin
 }
 
 pub(crate) fn rebuild_thread_summary_after_removal(thread: &mut Thread) {
-    thread.messages.sort_by_key(|m| normalize_ts_ms(m.ts));
-    if let Some(newest) = thread.messages.last() {
-        thread.preview = newest.text.replace('\n', " ");
-        thread.time = newest.time.clone();
-        thread.presentation.last_message_ts = newest.ts;
-        thread.presentation.last_message_id = newest.id.clone();
-        thread.presentation.last_sender = newest.sender.clone();
-        thread.presentation.last_outgoing = newest.is_outgoing;
-    } else {
-        thread.preview.clear();
-        thread.time.clear();
-        thread.presentation.last_message_ts = 0;
-        thread.presentation.last_message_id.clear();
-        thread.presentation.last_sender.clear();
-        thread.presentation.last_outgoing = false;
-    }
+    sync_thread_summary(thread, SummarySyncMode::Rebuild);
 }
 
 pub(crate) fn strip_message_from_thread(t: &mut Thread, msg_id: &str, ts: i64) -> bool {
@@ -319,29 +277,18 @@ fn save_threads_cache_unlocked(paths: &AppPaths, active_uin: &str, threads: &[Th
         })
         .collect();
     if let Ok(text) = serde_json::to_string(&slim) {
-        if !active_uin.is_empty() {
-            let dest = paths.account_threads_cache_file(active_uin);
-            if crate::common::data_dir::ensure_parent_dir(&dest).is_ok() {
-                if let Err(err) =
-                    crate::common::data_dir::write_private_atomic(&dest, text.as_bytes())
-                {
-                    crate::logger::log_error(
-                        "storage::thread_cache",
-                        &format!("write_private_atomic: {err}"),
-                    );
-                }
-            }
+        let dest = if !active_uin.is_empty() {
+            paths.account_threads_cache_file(active_uin)
         } else {
-            let dest = paths.threads_cache_file();
-            if crate::common::data_dir::ensure_parent_dir(&dest).is_ok() {
-                if let Err(err) =
-                    crate::common::data_dir::write_private_atomic(&dest, text.as_bytes())
-                {
-                    crate::logger::log_error(
-                        "storage::thread_cache",
-                        &format!("write_private_atomic: {err}"),
-                    );
-                }
+            paths.threads_cache_file()
+        };
+        if crate::common::data_dir::ensure_parent_dir(&dest).is_ok() {
+            if let Err(err) = crate::common::data_dir::write_private_atomic(&dest, text.as_bytes())
+            {
+                crate::logger::log_error(
+                    "storage::thread_cache",
+                    &format!("write_private_atomic: {err}"),
+                );
             }
         }
     }

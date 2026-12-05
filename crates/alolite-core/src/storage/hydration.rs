@@ -1,0 +1,510 @@
+use anyhow::Result;
+use rusqlite::params;
+
+use crate::protocol::messaging::model::MessageKind;
+use crate::protocol::messaging::threads::{
+    deduplicate_threads, is_generic_thread_name, ChatMessage, Thread,
+};
+use crate::protocol::messaging::unread::{compare_ids, UnreadState};
+use crate::protocol::wire::strip_group_prefix;
+
+use super::models::{normalize_ts_ms, stored_message_to_chat_message, MessageCursor, MessageStore};
+
+/// Deferred SQLite self-healing repairs collected during read-only thread hydration.
+#[derive(Debug, Default, Clone)]
+pub struct HydrateRepairs {
+    pub cloud_migrations: Vec<(String, String)>,
+    pub reset_last_ts_ids: Vec<String>,
+}
+
+impl HydrateRepairs {
+    pub fn is_empty(&self) -> bool {
+        self.cloud_migrations.is_empty() && self.reset_last_ts_ids.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SummarySyncMode {
+    Hydrate,
+    Monotonic,
+    Rebuild,
+}
+
+pub(crate) fn sort_messages_by_ts(messages: &mut [ChatMessage]) {
+    messages.sort_by_key(|m| normalize_ts_ms(m.ts));
+}
+
+pub(crate) fn sync_thread_summary(thread: &mut Thread, mode: SummarySyncMode) {
+    match mode {
+        SummarySyncMode::Hydrate => {
+            let Some(newest) = thread.messages.last() else {
+                return;
+            };
+            if !newest.text.is_empty() {
+                thread.preview = newest.text.replace('\n', " ");
+            }
+            if !newest.time.is_empty() {
+                thread.time = newest.time.clone();
+            }
+            thread.presentation.last_message_ts = newest.ts;
+            if !newest.id.is_empty() {
+                thread.presentation.last_message_id = newest.id.clone();
+            }
+            if !newest.sender.is_empty() {
+                thread.presentation.last_sender = newest.sender.clone();
+            }
+            thread.presentation.last_outgoing = newest.is_outgoing;
+        }
+        SummarySyncMode::Monotonic => {
+            let Some(newest) = thread.messages.last() else {
+                return;
+            };
+            if normalize_ts_ms(newest.ts) >= normalize_ts_ms(thread.presentation.last_message_ts) {
+                if !newest.text.is_empty() {
+                    thread.preview = newest.text.replace('\n', " ");
+                }
+                if !newest.time.is_empty() {
+                    thread.time = newest.time.clone();
+                }
+                thread.presentation.last_message_ts = newest.ts;
+                if !newest.id.is_empty() {
+                    thread.presentation.last_message_id = newest.id.clone();
+                }
+                if !newest.sender.is_empty() {
+                    thread.presentation.last_sender = newest.sender.clone();
+                }
+                thread.presentation.last_outgoing = newest.is_outgoing;
+            }
+        }
+        SummarySyncMode::Rebuild => {
+            sort_messages_by_ts(&mut thread.messages);
+            if let Some(newest) = thread.messages.last() {
+                thread.preview = newest.text.replace('\n', " ");
+                thread.time = newest.time.clone();
+                thread.presentation.last_message_ts = newest.ts;
+                thread.presentation.last_message_id = newest.id.clone();
+                thread.presentation.last_sender = newest.sender.clone();
+                thread.presentation.last_outgoing = newest.is_outgoing;
+            } else {
+                thread.preview.clear();
+                thread.time.clear();
+                thread.presentation.last_message_ts = 0;
+                thread.presentation.last_message_id.clear();
+                thread.presentation.last_sender.clear();
+                thread.presentation.last_outgoing = false;
+            }
+        }
+    }
+}
+
+pub(crate) fn merge_unread_monotonic(target: &mut UnreadState, incoming: &UnreadState) {
+    if let Some(point) = &incoming.last_seen_id {
+        target.advance_seen(point);
+    }
+    for id in &incoming.unread_ids {
+        let newer = target
+            .last_seen_id
+            .as_deref()
+            .is_none_or(|point| compare_ids(id, point).is_some_and(|o| o.is_gt()));
+        if newer {
+            target.unread_ids.insert(id.clone());
+        }
+    }
+    for id in &incoming.mention_ids {
+        if target.unread_ids.contains(id) {
+            target.mention_ids.insert(id.clone());
+        }
+    }
+    if incoming.settings_fresh || (target.last_seen_id.is_none() && incoming.last_seen_id.is_some())
+    {
+        target.muted = incoming.muted;
+        target.muted_until = incoming.muted_until;
+        target.marked_unread = incoming.marked_unread;
+    } else if incoming.marked_unread {
+        target.marked_unread = true;
+    }
+}
+
+fn merge_hydrated_message(existing: &mut ChatMessage, cm: ChatMessage) {
+    if existing.sender_id.is_none() && cm.sender_id.is_some() {
+        existing.sender_id = cm.sender_id;
+    }
+    if existing.sender.chars().all(|c| c.is_ascii_digit())
+        && !cm.sender.is_empty()
+        && !cm.sender.chars().all(|c| c.is_ascii_digit())
+    {
+        existing.sender = cm.sender;
+    }
+    if existing.sticker_id.is_none() && cm.sticker_id.is_some() {
+        existing.sticker_id = cm.sticker_id;
+        existing.sticker_cate_id = cm.sticker_cate_id;
+        existing.sticker_type = cm.sticker_type;
+    }
+    if existing.reply_to_text.is_none() && cm.reply_to_text.is_some() {
+        existing.reply_to_id = cm.reply_to_id;
+        existing.reply_to_sender = cm.reply_to_sender;
+        existing.reply_to_text = cm.reply_to_text;
+    }
+    if existing.link_url.is_none() && cm.link_url.is_some() {
+        existing.link_url = cm.link_url;
+        existing.link_title = cm.link_title;
+        existing.link_desc = cm.link_desc;
+        existing.link_thumb = cm.link_thumb;
+        existing.link_src = cm.link_src;
+        if !cm.text.is_empty() {
+            existing.text = cm.text;
+        }
+    }
+    if existing.reactions.is_empty() && !cm.reactions.is_empty() {
+        existing.reactions = cm.reactions;
+    }
+    if existing.client_message_id.is_empty() && !cm.client_message_id.is_empty() {
+        existing.client_message_id = cm.client_message_id;
+    }
+    if existing.kind == MessageKind::Unknown && cm.kind != MessageKind::Unknown {
+        existing.kind = cm.kind;
+    }
+    if existing.call_outcome.is_none() && cm.call_outcome.is_some() {
+        existing.call_outcome = cm.call_outcome;
+    }
+    if existing.call_duration_secs.is_none() && cm.call_duration_secs.is_some() {
+        existing.call_duration_secs = cm.call_duration_secs;
+    }
+    if let Some(mentions) = cm.wire_ref.fields.get("mentions") {
+        existing
+            .wire_ref
+            .fields
+            .entry("mentions".into())
+            .or_insert_with(|| mentions.clone());
+    }
+    existing.is_pinned = existing.is_pinned || cm.is_pinned;
+    existing.is_starred = existing.is_starred || cm.is_starred;
+}
+
+impl MessageStore {
+    pub fn hydrate_threads(
+        &self,
+        threads: &mut Vec<Thread>,
+        limit_per_thread: usize,
+    ) -> Result<usize> {
+        let (loaded, repairs) = self.hydrate_threads_readonly(threads, limit_per_thread)?;
+        if !repairs.is_empty() {
+            self.apply_hydrate_repairs(&repairs);
+        }
+        Ok(loaded)
+    }
+
+    pub fn apply_hydrate_repairs(&self, repairs: &HydrateRepairs) {
+        for (old_id, live_id) in &repairs.cloud_migrations {
+            if let Err(err) = self.conn.execute(
+                "UPDATE messages SET thread_id = ?1 WHERE thread_id = ?2",
+                params![live_id, old_id],
+            ) {
+                crate::logger::log_tag(
+                    "store",
+                    crate::logger::LogLevel::Warn,
+                    &format!("hydrate repair cloud message migration failed ({old_id}): {err}"),
+                );
+            }
+            if let Err(err) = self
+                .conn
+                .execute("DELETE FROM threads WHERE thread_id = ?1", params![old_id])
+            {
+                crate::logger::log_tag(
+                    "store",
+                    crate::logger::LogLevel::Warn,
+                    &format!("hydrate repair cloud thread cleanup failed ({old_id}): {err}"),
+                );
+            }
+        }
+        for tid in &repairs.reset_last_ts_ids {
+            if let Err(err) = self.conn.execute(
+                "UPDATE threads SET last_ts = 0 WHERE thread_id = ?1",
+                params![tid],
+            ) {
+                crate::logger::log_tag(
+                    "store",
+                    crate::logger::LogLevel::Warn,
+                    &format!("hydrate repair last_ts reset failed ({tid}): {err}"),
+                );
+            }
+        }
+    }
+
+    /// Read-only hydration safe for `query_only = ON` pooled connections; returns deferred SQL repairs.
+    pub fn hydrate_threads_readonly(
+        &self,
+        threads: &mut Vec<Thread>,
+        limit_per_thread: usize,
+    ) -> Result<(usize, HydrateRepairs)> {
+        let mut repairs = HydrateRepairs::default();
+        deduplicate_threads(threads, None);
+
+        let unreads = self.load_thread_unreads().unwrap_or_default();
+        let stored_threads = self.all_threads().unwrap_or_default();
+        for st in stored_threads {
+            if st.thread_id.is_empty() || st.thread_id == "0" {
+                continue;
+            }
+            let stored_unread = unreads.get(&st.thread_id).cloned().unwrap_or_default();
+            if let Some(existing) = threads.iter_mut().find(|t| {
+                t.id == st.thread_id
+                    || (st.is_group
+                        && t.is_group
+                        && strip_group_prefix(&t.id) == strip_group_prefix(&st.thread_id))
+            }) {
+                if is_generic_thread_name(&existing.name)
+                    && !st.name.is_empty()
+                    && !is_generic_thread_name(&st.name)
+                {
+                    existing.name = st.name;
+                }
+                existing.is_group = existing.is_group || st.is_group;
+                merge_unread_monotonic(&mut existing.unread, &stored_unread);
+                existing.presentation.muted = existing.unread.is_muted();
+            } else if !st.is_group
+                && st.name.contains("Cloud của tôi")
+                && threads
+                    .iter()
+                    .any(|t| !t.is_group && t.name.contains("Cloud của tôi"))
+            {
+                // Migrate stale session-scoped `send2me_id` ("Cloud của tôi") in SQLite to the active session's `id`.
+                // Normal contacts/groups must NEVER be merged by display name alone (#63).
+                if let Some(live_id) = threads
+                    .iter()
+                    .find(|t| !t.is_group && t.name.contains("Cloud của tôi"))
+                    .map(|t| t.id.clone())
+                {
+                    repairs.cloud_migrations.push((st.thread_id, live_id));
+                }
+            } else {
+                let muted = stored_unread.is_muted();
+                let mut t = Thread {
+                    presentation: Default::default(),
+                    unread: stored_unread,
+                    id: st.thread_id.clone(),
+                    name: if st.name.is_empty() {
+                        format!("Người dùng {}", st.thread_id)
+                    } else {
+                        st.name
+                    },
+                    preview: String::new(),
+                    time: String::new(),
+                    avatar: None,
+                    is_group: st.is_group,
+                    messages: Vec::new(),
+                    pinned_messages: Vec::new(),
+                };
+                t.presentation.muted = muted;
+                threads.push(t);
+            }
+        }
+
+        // Primary-key lookups for the messages actually in memory. One DEFERRED read-only
+        // transaction avoids per-SELECT autocommit file-lock churn (~50 us on Windows).
+        let tx = self.conn.unchecked_transaction()?;
+        let mut owner_of = self
+            .conn
+            .prepare("SELECT thread_id FROM messages WHERE msg_id = ?1")?;
+
+        let mut loaded_count = 0;
+        for t in threads.iter_mut() {
+            let before = t.messages.len();
+            let tid = t.id.clone();
+            t.messages.retain(|m| {
+                owner_of
+                    .query_row(params![m.id], |r| r.get::<_, String>(0))
+                    .map_or(true, |owner| owner == tid)
+            });
+            if t.messages.len() != before && t.messages.is_empty() {
+                t.preview.clear();
+                t.time.clear();
+                repairs.reset_last_ts_ids.push(t.id.clone());
+            }
+            let saved_msgs = self.messages_for(&t.id, limit_per_thread)?;
+            for sm in saved_msgs {
+                let cm = stored_message_to_chat_message(sm);
+                if let Some(existing) = t.messages.iter_mut().find(|existing| {
+                    (!existing.id.is_empty() && existing.id == cm.id)
+                        || (existing.text == cm.text
+                            && existing.is_outgoing == cm.is_outgoing
+                            && (existing.ts == cm.ts
+                                || (existing.ts != 0
+                                    && cm.ts != 0
+                                    && (existing.ts - cm.ts).abs() < 5000)))
+                }) {
+                    merge_hydrated_message(existing, cm);
+                } else {
+                    t.messages.push(cm);
+                    loaded_count += 1;
+                }
+            }
+            if !t.messages.is_empty() {
+                sort_messages_by_ts(&mut t.messages);
+                sync_thread_summary(t, SummarySyncMode::Hydrate);
+            }
+        }
+        drop(owner_of);
+        tx.commit()?;
+        deduplicate_threads(threads, None);
+        Ok((loaded_count, repairs))
+    }
+
+    /// Hydrates a single thread with one cursor-paginated page from SQLite without scanning other threads.
+    pub fn hydrate_thread_page_readonly(
+        &self,
+        thread_id: &str,
+        is_group: bool,
+        cursor: Option<&MessageCursor>,
+        limit: usize,
+    ) -> Result<(Thread, bool, Option<MessageCursor>)> {
+        let stored_meta = self.find_thread_meta(thread_id, is_group)?;
+        let resolved_id = stored_meta
+            .as_ref()
+            .map(|st| st.thread_id.as_str())
+            .unwrap_or(thread_id);
+        let stored_unread = self
+            .load_thread_unread_single(resolved_id)?
+            .unwrap_or_default();
+        let page = self.messages_page(resolved_id, cursor, limit)?;
+        let mut messages: Vec<ChatMessage> = page
+            .messages
+            .into_iter()
+            .map(stored_message_to_chat_message)
+            .collect();
+        sort_messages_by_ts(&mut messages);
+
+        let resolved_is_group = stored_meta
+            .as_ref()
+            .map_or(is_group, |st| st.is_group || is_group);
+        let name = stored_meta
+            .as_ref()
+            .map(|st| st.name.as_str())
+            .filter(|n| !n.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("Người dùng {thread_id}"));
+        let muted = stored_unread.is_muted();
+
+        let mut thread = Thread {
+            presentation: Default::default(),
+            unread: stored_unread,
+            id: thread_id.to_string(),
+            name,
+            preview: String::new(),
+            time: String::new(),
+            avatar: None,
+            is_group: resolved_is_group,
+            messages,
+            pinned_messages: Vec::new(),
+        };
+        thread.presentation.muted = muted;
+        if cursor.is_none() {
+            sync_thread_summary(&mut thread, SummarySyncMode::Hydrate);
+        }
+        Ok((thread, page.has_more, page.next_cursor))
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "unit test assertions"
+)]
+mod tests {
+    use super::*;
+    use crate::storage::models::{StoredMessage, StoredThread};
+    use crate::storage::threads::persist_threads;
+
+    #[test]
+    fn local_time_when_hydrating_seconds_and_milliseconds() {
+        let mut store = MessageStore::open(":memory:").unwrap();
+        store
+            .upsert_thread(&StoredThread {
+                thread_id: "thread-1".into(),
+                name: "Example".into(),
+                is_group: false,
+                last_ts: 1793467800000,
+            })
+            .unwrap();
+        for (id, ts) in [("msg-0001", 1793467800), ("msg-0002", 1793467800000)] {
+            store
+                .upsert_message(&StoredMessage {
+                    msg_id: id.into(),
+                    thread_id: "thread-1".into(),
+                    sender_id: "user-1".into(),
+                    sender_name: "Example".into(),
+                    text: "hello".into(),
+                    msg_type: "chat.text".into(),
+                    ts,
+                    is_outgoing: false,
+                    raw_json: String::new(),
+                })
+                .unwrap();
+        }
+        let mut threads = Vec::new();
+        assert_eq!(store.hydrate_threads(&mut threads, 10).unwrap(), 2);
+        let expected = crate::clock::message_time(1793467800000);
+        assert_eq!(threads[0].time, expected);
+        for message in &threads[0].messages {
+            assert_eq!(message.time, expected);
+        }
+        assert_eq!(
+            store.messages_for("thread-1", 10).unwrap()[0].ts,
+            1793467800
+        );
+    }
+
+    #[test]
+    fn unread_last_seen_id_is_monotonic_across_hydrate_and_persist_inv6() {
+        let mut store = MessageStore::open(":memory:").unwrap();
+        let mut unread = UnreadState::default();
+        unread.advance_seen("100");
+        unread.observe(&[ChatMessage {
+            id: "105".into(),
+            sender: "Alice".into(),
+            text: "New msg".into(),
+            ts: 1700000105,
+            is_outgoing: false,
+            ..Default::default()
+        }]);
+        assert_eq!(unread.count(), 1);
+
+        let thread = Thread {
+            id: "u_10".into(),
+            name: "Alice".into(),
+            unread,
+            messages: vec![ChatMessage {
+                id: "105".into(),
+                sender: "Alice".into(),
+                text: "New msg".into(),
+                ts: 1700000105,
+                is_outgoing: false,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        persist_threads(&mut store, &[thread]).unwrap();
+
+        store.mark_thread_seen("u_10", "105").unwrap();
+        let mut restarted: Vec<Thread> = Vec::new();
+        store.hydrate_threads(&mut restarted, 20).unwrap();
+        assert_eq!(restarted.len(), 1);
+        assert_eq!(restarted[0].unread.last_seen_id.as_deref(), Some("105")); // (INV-6)
+        assert_eq!(restarted[0].unread.count(), 0);
+
+        let mut older_unread = UnreadState::default();
+        older_unread.advance_seen("90");
+        let older_thread = Thread {
+            id: "u_10".into(),
+            name: "Alice".into(),
+            unread: older_unread,
+            ..Default::default()
+        };
+        persist_threads(&mut store, &[older_thread]).unwrap();
+
+        let mut after_older: Vec<Thread> = Vec::new();
+        store.hydrate_threads(&mut after_older, 20).unwrap();
+        assert_eq!(after_older[0].unread.last_seen_id.as_deref(), Some("105")); // (INV-6)
+    }
+}
