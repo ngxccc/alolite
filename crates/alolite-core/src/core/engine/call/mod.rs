@@ -281,6 +281,19 @@ fn snapshot_from_state(g: &CallManagerState, end_reason: Option<CallEndReason>) 
 }
 
 impl CallManager {
+    pub async fn set_screen_share_enabled(self: &Arc<Self>, enabled: bool) -> Result<()> {
+        let effects = {
+            let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            g.session
+                .apply(crate::protocol::call::CallEvent::SetScreenShareEnabled { enabled })?
+        };
+        if effects.is_empty() {
+            return Ok(());
+        }
+        self.execute_call_effects(effects).await;
+        Ok(())
+    }
+
     pub(super) fn ensure_voice_call_supported(&self) -> Result<()> {
         if self.audio_mode == CallAudioMode::System
             && !crate::services::call_media::is_voice_call_supported()
