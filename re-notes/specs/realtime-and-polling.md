@@ -12,7 +12,7 @@ Evidence tags: **[O]** Observed directly from live WebSocket/HTTP captures and r
 ## 1. WebSocket Transport (`zpw_ws`) [O, V]
 
 - **Endpoints**: Server-assigned list `config.zpw_ws` from `getServerInfo` (`wss://ws{1..8}-msg.chat.zalo.me/?zpw_ver=695&zpw_type=23&t=<ms>`), defined in `crates/alolite-core/src/protocol/endpoints.rs`.
-- **Auth Cookie**: `Cookie: zpw_sek=<token>` supplied on the WebSocket upgrade request (`crates/alolite-core/src/protocol/socket.rs`).
+- **Auth Cookie**: `Cookie: zpw_sek=<token>` supplied on the WebSocket upgrade request (`crates/alolite-core/src/protocol/socket/transport.rs`).
 - **Outer Binary Frame Layout**:
 
 ```text
