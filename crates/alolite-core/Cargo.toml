@@ -17,6 +17,10 @@ call = ["dep:pkg-config", "dep:cc"]
 name = "alolite-mcp"
 path = "src/bin/alolite-mcp.rs"
 
+[[bench]]
+name = "core_perf"
+harness = false
+
 [build-dependencies]
 cc = { version = "1.11", optional = true }
 pkg-config = { version = "0.3", optional = true }
