@@ -35,6 +35,23 @@ use crate::protocol::wire::{next_client_message_id, SendMessageReceipt};
 use crate::protocol::ActionAck;
 use crate::storage::{MessageCursor, MessagePage, StoredMessage};
 
+fn format_messaging_error(action_vi: &str, err: &anyhow::Error) -> String {
+    if SessionStatus::from_error(err) == SessionStatus::Expired {
+        return format!("{action_vi}: Phiên đăng nhập đã hết hạn.");
+    }
+    let raw = err.to_string();
+    if super::threads::outbox::is_transient_offline_error(err)
+        || crate::core::ipc::CoreErrorCode::classify_optional(&raw)
+            == Some(crate::core::ipc::CoreErrorCode::Network)
+    {
+        return format!("{action_vi}: Không có kết nối mạng.");
+    }
+    format!(
+        "{action_vi}: {}",
+        crate::core::ipc::sanitize_user_error_message(&raw)
+    )
+}
+
 impl CoreEngine {
     pub async fn get_messages_page(
         &self,
@@ -134,12 +151,11 @@ impl CoreEngine {
                     return;
                 }
                 Err(e) => {
-                    let err_s = e.to_string();
-                    crate::logger::log_error("core::send_link", &err_s);
+                    crate::logger::log_error("core::send_link", &e.to_string());
                     self.emit(CoreEvent::SendFailed {
                         thread_id: to_id,
                         text,
-                        error: err_s,
+                        error: format_messaging_error("Không thể gửi tin nhắn", &e),
                     });
                     let _ = self
                         .handle_rpc_expiry_if_needed(
@@ -172,12 +188,11 @@ impl CoreEngine {
                 });
             }
             Err(e) => {
-                let err_s = e.to_string();
-                crate::logger::log_error("core::send_message", &err_s);
+                crate::logger::log_error("core::send_message", &e.to_string());
                 self.emit(CoreEvent::SendFailed {
                     thread_id: to_id,
                     text,
-                    error: err_s,
+                    error: format_messaging_error("Không thể gửi tin nhắn", &e),
                 });
                 let _ = self
                     .handle_rpc_expiry_if_needed(
@@ -220,12 +235,11 @@ impl CoreEngine {
                 });
             }
             Err(e) => {
-                let err_s = e.to_string();
-                crate::logger::log_error("core::send_quote", &err_s);
+                crate::logger::log_error("core::send_quote", &e.to_string());
                 self.emit(CoreEvent::SendFailed {
                     thread_id: to_id,
                     text,
-                    error: err_s,
+                    error: format_messaging_error("Không thể gửi tin nhắn trả lời", &e),
                 });
             }
         }
@@ -267,17 +281,21 @@ impl CoreEngine {
                 self.emit(CoreEvent::StatusUpdate("Đã chuyển tiếp tin nhắn".into()));
             }
             Ok(receipt) => {
-                let err_s = format!("server error {}", receipt.err_code().unwrap_or(0));
-                crate::logger::log_error("core::forward", &err_s);
-                self.emit(CoreEvent::StatusUpdate(format!(
-                    "Chuyển tiếp thất bại: {err_s}"
-                )));
+                let code = receipt.err_code().unwrap_or(0);
+                crate::logger::log_error("core::forward", &format!("server error {code}"));
+                self.emit(CoreEvent::SendFailed {
+                    thread_id: target_id,
+                    text: String::new(),
+                    error: format!("Không thể chuyển tiếp tin nhắn (mã {code})."),
+                });
             }
             Err(e) => {
                 crate::logger::log_error("core::forward", &e.to_string());
-                self.emit(CoreEvent::StatusUpdate(format!(
-                    "Chuyển tiếp thất bại: {e}"
-                )));
+                self.emit(CoreEvent::SendFailed {
+                    thread_id: target_id,
+                    text: String::new(),
+                    error: format_messaging_error("Không thể chuyển tiếp tin nhắn", &e),
+                });
             }
         }
     }
@@ -301,29 +319,33 @@ impl CoreEngine {
                 });
             }
             Ok(ack) => {
-                let err_s = format!("server error {}", ack.err_code().unwrap_or(0));
-                crate::logger::log_error("core::react", &err_s);
+                let code = ack.err_code().unwrap_or(0);
+                crate::logger::log_error("core::react", &format!("server error {code}"));
                 self.emit(CoreEvent::ReactFailed {
-                    thread_id: to_id,
+                    thread_id: to_id.clone(),
                     msg_id: msg.id,
                     ts: msg.ts,
                     reaction,
                 });
-                self.emit(CoreEvent::StatusUpdate(format!(
-                    "Thả cảm xúc thất bại: {err_s}"
-                )));
+                self.emit(CoreEvent::SendFailed {
+                    thread_id: to_id,
+                    text: String::new(),
+                    error: format!("Không thể thả cảm xúc (mã {code})."),
+                });
             }
             Err(e) => {
                 crate::logger::log_error("core::react", &e.to_string());
                 self.emit(CoreEvent::ReactFailed {
-                    thread_id: to_id,
+                    thread_id: to_id.clone(),
                     msg_id: msg.id,
                     ts: msg.ts,
                     reaction,
                 });
-                self.emit(CoreEvent::StatusUpdate(format!(
-                    "Thả cảm xúc thất bại: {e}"
-                )));
+                self.emit(CoreEvent::SendFailed {
+                    thread_id: to_id,
+                    text: String::new(),
+                    error: format_messaging_error("Không thể thả cảm xúc", &e),
+                });
             }
         }
     }
@@ -415,21 +437,26 @@ impl CoreEngine {
             }
             Ok(ack) => {
                 let code = ack.err_code().unwrap_or(0);
-                let err_s = format!("server error {code}");
-                crate::logger::log_error("core::delete", &err_s);
+                crate::logger::log_error("core::delete", &format!("server error {code}"));
                 let user_msg = if target == MessageDeleteTarget::GroupAdmin && code == 112 {
-                    "Không thể xóa tin nhắn cho mọi người (đã quá 24 giờ hoặc không đủ quyền)"
+                    "Không thể xóa tin nhắn cho mọi người (đã quá 24 giờ hoặc không đủ quyền)."
                         .to_string()
                 } else {
-                    format!("Xóa tin nhắn thất bại: {err_s}")
+                    format!("Không thể xóa tin nhắn (mã {code}).")
                 };
-                self.emit(CoreEvent::StatusUpdate(user_msg));
+                self.emit(CoreEvent::SendFailed {
+                    thread_id: to_id,
+                    text: String::new(),
+                    error: user_msg,
+                });
             }
             Err(e) => {
                 crate::logger::log_error("core::delete", &e.to_string());
-                self.emit(CoreEvent::StatusUpdate(format!(
-                    "Xóa tin nhắn thất bại: {e}"
-                )));
+                self.emit(CoreEvent::SendFailed {
+                    thread_id: to_id,
+                    text: String::new(),
+                    error: format_messaging_error("Không thể xóa tin nhắn", &e),
+                });
             }
         }
     }
@@ -456,17 +483,21 @@ impl CoreEngine {
                 });
             }
             Ok(ack) => {
-                let err_s = format!("server error {}", ack.err_code().unwrap_or(0));
-                crate::logger::log_error("core::recall", &err_s);
-                self.emit(CoreEvent::StatusUpdate(format!(
-                    "Đã thu hồi cục bộ (Máy chủ: {err_s})"
-                )));
+                let code = ack.err_code().unwrap_or(0);
+                crate::logger::log_error("core::recall", &format!("server error {code}"));
+                self.emit(CoreEvent::SendFailed {
+                    thread_id: to_id,
+                    text: String::new(),
+                    error: format!("Không thể thu hồi tin nhắn (mã {code})."),
+                });
             }
             Err(e) => {
                 crate::logger::log_error("core::recall", &e.to_string());
-                self.emit(CoreEvent::StatusUpdate(format!(
-                    "Không thể thu hồi trên máy chủ: {e}"
-                )));
+                self.emit(CoreEvent::SendFailed {
+                    thread_id: to_id,
+                    text: String::new(),
+                    error: format_messaging_error("Không thể thu hồi tin nhắn", &e),
+                });
             }
         }
     }
@@ -506,12 +537,11 @@ impl CoreEngine {
                 });
             }
             Err(e) => {
-                let err_s = e.to_string();
-                crate::logger::log_error("core::send_sticker", &err_s);
+                crate::logger::log_error("core::send_sticker", &e.to_string());
                 self.emit(CoreEvent::SendFailed {
                     thread_id: to_id,
                     text: String::new(),
-                    error: err_s,
+                    error: format_messaging_error("Không thể gửi nhãn dán", &e),
                 });
                 let _ = self
                     .handle_rpc_expiry_if_needed(
@@ -652,12 +682,11 @@ impl CoreEngine {
                     });
                 }
                 Err(e) => {
-                    let err_s = e.to_string();
-                    crate::logger::log_error("core::send_local_gif", &err_s);
+                    crate::logger::log_error("core::send_local_gif", &e.to_string());
                     self.emit(CoreEvent::SendFailed {
                         thread_id: to_id,
                         text: caption,
-                        error: format!("Lỗi gửi GIF '{fname}': {err_s}"),
+                        error: format_messaging_error(&format!("Không thể gửi GIF '{fname}'"), &e),
                     });
                 }
             }
@@ -676,12 +705,11 @@ impl CoreEngine {
                 });
             }
             Err(e) => {
-                let err_s = e.to_string();
-                crate::logger::log_error("core::send_attachment", &err_s);
+                crate::logger::log_error("core::send_attachment", &e.to_string());
                 self.emit(CoreEvent::SendFailed {
                     thread_id: to_id,
                     text: caption,
-                    error: format!("Lỗi gửi '{fname}': {err_s}"),
+                    error: format_messaging_error(&format!("Không thể gửi '{fname}'"), &e),
                 });
             }
         }

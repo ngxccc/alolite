@@ -802,6 +802,16 @@ impl From<CoreEvent> for CoreEventDto {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn core_error_dto_sanitizes_raw_reqwest_url_into_vietnamese_network_error() {
+        let dto = CoreErrorDto::from_error(
+            "error sending request for url (https://tt-chat3-wpa.chat.zalo.me/api/message/deleteconver?zpw_ver=695&zpw_type=23)",
+        );
+        assert_eq!(dto.code, CoreErrorCode::Network);
+        assert!(!dto.message.contains("http"));
+        assert!(dto.message.contains("Không có kết nối mạng"));
+    }
+
     use super::*;
     use crate::core::events::CoreImageData;
 
@@ -965,8 +975,14 @@ impl CoreErrorCode {
         } else if lower.contains("network")
             || lower.contains("mạng")
             || lower.contains("timeout")
+            || lower.contains("timed out")
             || lower.contains("connect")
             || lower.contains("kết nối")
+            || lower.contains("error sending request")
+            || lower.contains("dns error")
+            || lower.contains("offline")
+            || lower.contains("unreachable")
+            || lower.contains("broken pipe")
         {
             Some(Self::Network)
         } else if lower.contains("not found") || lower.contains("không tìm thấy") {
@@ -1020,8 +1036,9 @@ impl CoreErrorDto {
     }
 
     pub fn from_error(err: impl std::fmt::Display) -> Self {
-        let message = err.to_string();
-        let code = CoreErrorCode::classify(&message);
+        let raw = err.to_string();
+        let code = CoreErrorCode::classify(&raw);
+        let message = sanitize_user_error_message(&raw);
         Self { code, message }
     }
 
@@ -1030,6 +1047,23 @@ impl CoreErrorDto {
             code: CoreErrorCode::Internal,
             message: message.into(),
         }
+    }
+}
+
+pub(crate) fn sanitize_user_error_message(raw: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    let is_raw_transport = lower.contains("error sending request")
+        || lower.contains("dns error")
+        || lower.contains("connection refused")
+        || lower.contains("connection reset")
+        || lower.contains("broken pipe")
+        || lower.contains("timed out")
+        || lower.contains("http://")
+        || lower.contains("https://");
+    if is_raw_transport {
+        "Không có kết nối mạng. Vui lòng kiểm tra kết nối và thử lại.".to_string()
+    } else {
+        raw.to_string()
     }
 }
 
