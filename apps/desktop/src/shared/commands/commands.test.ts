@@ -255,9 +255,9 @@ describe("shared/commands stateless IPC dispatchers", () => {
         return Promise.resolve();
       },
     });
-    await openSafeExternalUrl("https://double-click.example");
-    await openSafeExternalUrl("https://double-click.example");
-    expect(observedScanning).toEqual(["https://double-click.example"]);
+    await openSafeExternalUrl("https://double-click.example", "msg:42");
+    await openSafeExternalUrl("https://double-click.example", "msg:42");
+    expect(observedScanning).toEqual(["msg:42"]);
     expect(useUIStore.getState().scanningExternalUrl).toBeNull();
     expect(opened).toEqual(["https://double-click.example"]);
   });

@@ -210,7 +210,7 @@ export function scanUrlSafety(url: string): Promise<UrlSafetyCheckResult> {
   return getIpcClient().scanUrlSafety(url);
 }
 
-export async function openSafeExternalUrl(url: string): Promise<void> {
+export async function openSafeExternalUrl(url: string, sourceKey?: string): Promise<void> {
   const trimmed = url.trim();
   const now = Date.now();
   const lastOpenedAt = recentOpenedUrls.get(trimmed);
@@ -221,8 +221,9 @@ export async function openSafeExternalUrl(url: string): Promise<void> {
   ) {
     return;
   }
+  const activeKey = sourceKey ?? trimmed;
   pendingUrlScans.add(trimmed);
-  useUIStore.getState().setScanningExternalUrl(trimmed);
+  useUIStore.getState().setScanningExternalUrl(activeKey);
   try {
     let result: UrlSafetyCheckResult;
     try {
@@ -241,7 +242,7 @@ export async function openSafeExternalUrl(url: string): Promise<void> {
     await openExternalUrl(trimmed);
   } finally {
     pendingUrlScans.delete(trimmed);
-    if (useUIStore.getState().scanningExternalUrl === trimmed) {
+    if (useUIStore.getState().scanningExternalUrl === activeKey) {
       useUIStore.getState().setScanningExternalUrl(null);
     }
   }

@@ -328,7 +328,8 @@ export function FileMessageMedia({
 
 export function LinkPreviewCard({ msg }: { msg: ChatMessage }) {
   const linkUrl = msg.link_url?.trim() ?? "";
-  const isScanning = useUIStore((s) => Boolean(linkUrl && s.scanningExternalUrl === linkUrl));
+  const sourceKey = `msg:${msg.id || msg.ts}`;
+  const isScanning = useUIStore((s) => Boolean(linkUrl && s.scanningExternalUrl === sourceKey));
   if (!linkUrl) return null;
   return (
     <Button
@@ -336,7 +337,7 @@ export function LinkPreviewCard({ msg }: { msg: ChatMessage }) {
       variant="ghost"
       disabled={isScanning}
       aria-busy={isScanning}
-      onClick={() => void openSafeExternalUrl(linkUrl)}
+      onClick={() => void openSafeExternalUrl(linkUrl, sourceKey)}
       className="mt-2 block h-auto w-full max-w-90 rounded-[6px] border border-border/60 bg-background/50 p-2.5 text-left font-normal whitespace-normal transition-colors hover:border-border hover:bg-background/80 dark:hover:bg-background/80"
     >
       {msg.link_thumb ? (

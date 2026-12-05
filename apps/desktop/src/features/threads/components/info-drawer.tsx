@@ -470,7 +470,8 @@ export function InfoDrawer() {
               <span className="text-xs font-medium text-muted-foreground">Liên kết gần đây</span>
               {sharedLinks.map((m) => {
                 const linkUrl = m.link_url?.trim() ?? "";
-                const isScanning = Boolean(linkUrl && scanningExternalUrl === linkUrl);
+                const sourceKey = `drawer:${m.id || m.ts}`;
+                const isScanning = Boolean(linkUrl && scanningExternalUrl === sourceKey);
                 return (
                   <Button
                     key={m.id || m.ts}
@@ -478,7 +479,7 @@ export function InfoDrawer() {
                     variant="ghost"
                     disabled={!linkUrl || isScanning}
                     aria-busy={isScanning}
-                    onClick={() => linkUrl && void openSafeExternalUrl(linkUrl)}
+                    onClick={() => linkUrl && void openSafeExternalUrl(linkUrl, sourceKey)}
                     className="flex h-auto w-full flex-col items-start gap-0.5 rounded-md border border-border bg-background p-2 text-left font-normal transition-colors hover:bg-accent"
                   >
                     <span className="w-full truncate text-xs font-medium text-foreground">
