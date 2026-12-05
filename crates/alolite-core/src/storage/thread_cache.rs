@@ -1003,6 +1003,7 @@ mod tests {
 
         save_threads_cache(&paths, uin, &[initial.clone()]);
         let cache_path = paths.account_threads_cache_file(uin);
+        assert!(cache_path.is_file());
 
         #[cfg(unix)]
         let ino_before =
