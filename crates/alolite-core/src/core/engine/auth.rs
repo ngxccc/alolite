@@ -234,7 +234,12 @@ impl CoreEngine {
         info: &serde_json::Value,
     ) -> bool {
         let mut s = self.lock_session();
-        if !guard.matches(self, &s) || !s.has_live_credentials() {
+        // `getLoginInfo` hydrates `secret_key` (`zpw_enk`) after `qr::confirm` or password
+        // login, so require a live cookie token rather than `has_live_credentials()`.
+        if !guard.matches(self, &s)
+            || s.is_expired_marked()
+            || s.zpw_sek.as_deref().is_none_or(str::is_empty)
+        {
             return false;
         }
         login::apply_login_info_response(&mut s, info);
@@ -495,6 +500,18 @@ impl CoreEngine {
             .await
     }
 
+    pub(super) fn emit_login_failed_if_pending(&self, entry_guard: &AuthRpcGuard, message: &str) {
+        let pending = {
+            let s = self.lock_session();
+            entry_guard.matches(self, &s)
+                && !s.is_expired_marked()
+                && s.zpw_sek.as_deref().is_some_and(|v| !v.is_empty())
+        };
+        if pending {
+            self.emit(CoreEvent::LoginFailed(message.to_string()));
+        }
+    }
+
     async fn finalize_authenticated_login(
         self: &Arc<Self>,
         info_ctx: &'static str,
@@ -503,13 +520,22 @@ impl CoreEngine {
         session_ctx: &'static str,
         fallback_avatar_url: Option<&str>,
     ) -> bool {
+        let (_probe, entry_guard) = self.capture_auth_rpc_probe();
         if !self.fetch_and_apply_login_info_unlocked(info_ctx).await {
+            self.emit_login_failed_if_pending(
+                &entry_guard,
+                "Đăng nhập thất bại: Không lấy được thông tin phiên từ máy chủ Zalo.",
+            );
             return false;
         }
         let Some(s_clone) = self
             .sync_profile_me_unlocked(profile_ctx, fallback_avatar_url)
             .await
         else {
+            self.emit_login_failed_if_pending(
+                &entry_guard,
+                "Đăng nhập thất bại: Không nhận được khóa phiên từ máy chủ Zalo.",
+            );
             return false;
         };
         self.persist_device_identity_snapshot(s_clone.clone(), device_ctx)

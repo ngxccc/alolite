@@ -1505,3 +1505,116 @@ async fn wipe_local_data_preserves_login_while_draining_tasks_and_resetting_poll
         .iter()
         .any(|e| matches!(e, CoreEvent::LocalDataWiped)));
 }
+
+#[tokio::test]
+async fn apply_login_info_guarded_hydrates_qr_confirm_session_before_secret_key_exists() {
+    use serde_json::json;
+
+    use crate::protocol::auth::qr::{QrConfirmResult, QrLogin};
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(dir.path());
+    let sess = Session::new(paths, false, false).unwrap();
+    let engine = CoreEngine::builder(sess)
+        .db_path(":memory:")
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
+
+    // Post-qr::confirm state has `zpw_sek` + `login.uin` but not `zpw_enk` (`secret_key`) yet.
+    let confirmed = QrConfirmResult::new(
+        "fixture_sek_qr".into(),
+        json!({
+            "error_code": 0,
+            "data": {
+                "uid": "10001234567890123"
+            }
+        }),
+    );
+    {
+        let mut s = engine.lock_session();
+        confirmed.apply_to_session(&mut s, &QrLogin::default());
+        assert!(
+            !s.has_live_credentials(),
+            "secret_key is still absent until getLoginInfo runs"
+        );
+    }
+
+    let (_probe, guard) = engine.capture_auth_rpc_probe();
+    let login_info = json!({
+        "error_code": 0,
+        "data": {
+            "dkey": "10001234567890123",
+            "zpw_enk": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+            "send2me_id": "10001234567890123_0",
+            "display_name": "Fixture User"
+        }
+    });
+
+    assert!(
+        engine.apply_login_info_guarded(&guard, &login_info),
+        "getLoginInfo must hydrate zpw_enk onto a freshly confirmed QR session"
+    );
+
+    let updated = engine
+        .apply_synced_profile_guarded(
+            &guard,
+            Some(("10001234567890123".into(), "Fixture User".into())),
+            None,
+            None,
+        )
+        .expect("profile sync guard must succeed once zpw_enk is hydrated");
+    assert!(updated.has_live_credentials());
+    assert_eq!(
+        updated.login.as_ref().map(|l| l.display_name.as_str()),
+        Some("Fixture User")
+    );
+
+    // Must still reject expired or unauthenticated sessions.
+    {
+        let mut s = engine.lock_session();
+        s.mark_expired();
+    }
+    let (_expired_probe, expired_guard) = engine.capture_auth_rpc_probe();
+    assert!(!engine.apply_login_info_guarded(&expired_guard, &login_info));
+}
+
+#[tokio::test]
+async fn emit_login_failed_if_pending_notifies_only_when_session_not_logged_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(dir.path());
+    let mut sess = Session::new(paths, false, false).unwrap();
+    sess.set_zpw_sek("fixture_sek".into());
+
+    let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let engine = CoreEngine::builder(sess)
+        .sink(Arc::new(TestEventSink(Arc::clone(&events))))
+        .db_path(":memory:")
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
+
+    let (_probe, guard) = engine.capture_auth_rpc_probe();
+    engine.emit_login_failed_if_pending(&guard, "missing zpw_enk");
+    assert_eq!(
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| matches!(e, CoreEvent::LoginFailed(_)))
+            .count(),
+        1
+    );
+
+    engine.logout().await;
+    engine.emit_login_failed_if_pending(&guard, "stale failure");
+    assert_eq!(
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| matches!(e, CoreEvent::LoginFailed(_)))
+            .count(),
+        1
+    );
+}
