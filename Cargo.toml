@@ -23,6 +23,10 @@ debug = 0
 [profile.test]
 debug = 0
 
+[profile.bench]
+debug = "line-tables-only"
+strip = "none"
+
 [workspace.lints.rust]
 dead_code = "deny"
 unused_imports = "deny"

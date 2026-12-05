@@ -189,152 +189,185 @@ fn sample_stored_message(thread_id: &str, idx: usize, ts: i64) -> StoredMessage 
     }
 }
 
-fn run_suite(quick: bool) -> Result<BenchReport> {
+fn run_suite(
+    quick: bool,
+    task_filter: Option<&str>,
+    iters_override: Option<usize>,
+) -> Result<BenchReport> {
     let dir = tempfile::tempdir()?;
     let paths = AppPaths::new(dir.path());
     let key_store = MasterKeyStore::with_backend(Arc::new(InMemoryKeyringBackend::default()));
     let db_path = dir.path().join("bench_history.db");
+
+    let wants = |name: &str| -> bool { task_filter.is_none_or(|pat| name.contains(pat)) };
+    let resolve_iters = |default_iters: usize| -> usize { iters_override.unwrap_or(default_iters) };
 
     let thread_count = if quick { 60 } else { 200 };
     let msgs_per_thread = 20usize;
     let history_rows = if quick { 4_000 } else { 20_000 };
     let bulk_threads = build_threads(thread_count, msgs_per_thread);
 
-    let mut store = MessageStore::open_with_keyring(&db_path, &key_store)?;
-    persist_threads(&mut store, &bulk_threads)?;
+    let needs_heavy_db = wants("sqlite_sqlcipher_cold_open")
+        || wants("sqlite_history_pagination_50")
+        || wants("sqlite_fts5_search");
+    let needs_any_db = needs_heavy_db || wants("sqlite_persist_threads");
 
-    store.upsert_thread(&StoredThread {
-        thread_id: "t_heavy".to_string(),
-        name: "Heavy History Thread".to_string(),
-        is_group: true,
-        last_ts: 1_700_000_000_000 + (history_rows as i64) * 100,
-    })?;
-    for i in 0..history_rows {
-        let msg = sample_stored_message("t_heavy", i, 1_700_000_000_000 + (i as i64) * 100);
-        store.upsert_message(&msg)?;
+    if needs_any_db {
+        let mut store = MessageStore::open_with_keyring(&db_path, &key_store)?;
+        persist_threads(&mut store, &bulk_threads)?;
+        if needs_heavy_db {
+            store.upsert_thread(&StoredThread {
+                thread_id: "t_heavy".to_string(),
+                name: "Heavy History Thread".to_string(),
+                is_group: true,
+                last_ts: 1_700_000_000_000 + (history_rows as i64) * 100,
+            })?;
+            for i in 0..history_rows {
+                let msg = sample_stored_message("t_heavy", i, 1_700_000_000_000 + (i as i64) * 100);
+                store.upsert_message(&msg)?;
+            }
+        }
     }
-    drop(store);
 
     let mut results = Vec::new();
 
-    results.push(measure(
-        "sqlite_sqlcipher_cold_open",
-        format!("{thread_count}t_{history_rows}m"),
-        2,
-        10,
-        |_| {
-            let opened = MessageStore::open_with_keyring(&db_path, &key_store)?;
-            let threads = opened.all_threads()?;
-            black_box(threads.len());
-            Ok(())
-        },
-    )?);
+    if wants("sqlite_sqlcipher_cold_open") {
+        results.push(measure(
+            "sqlite_sqlcipher_cold_open",
+            format!("{thread_count}t_{history_rows}m"),
+            2,
+            resolve_iters(10),
+            |_| {
+                let opened = MessageStore::open_with_keyring(&db_path, &key_store)?;
+                let threads = opened.all_threads()?;
+                black_box(threads.len());
+                Ok(())
+            },
+        )?);
+    }
 
-    let store = MessageStore::open_with_keyring(&db_path, &key_store)?;
+    if wants("sqlite_history_pagination_50") || wants("sqlite_fts5_search") {
+        let store = MessageStore::open_with_keyring(&db_path, &key_store)?;
 
-    results.push(measure(
-        "sqlite_history_pagination_50",
-        format!("{history_rows}m_page50"),
-        5,
-        50,
-        |_| {
-            let page1 = store.messages_page("t_heavy", None, 50)?;
-            let page2 = store.messages_page("t_heavy", page1.next_cursor.as_ref(), 50)?;
-            black_box(page2.messages.len());
-            Ok(())
-        },
-    )?);
+        if wants("sqlite_history_pagination_50") {
+            results.push(measure(
+                "sqlite_history_pagination_50",
+                format!("{history_rows}m_page50"),
+                5,
+                resolve_iters(50),
+                |_| {
+                    let page1 = store.messages_page("t_heavy", None, 50)?;
+                    let page2 = store.messages_page("t_heavy", page1.next_cursor.as_ref(), 50)?;
+                    black_box(page2.messages.len());
+                    Ok(())
+                },
+            )?);
+        }
 
-    results.push(measure(
-        "sqlite_fts5_search",
-        format!("{history_rows}m_limit50"),
-        5,
-        30,
-        |_| {
-            let hits = store.search_messages("tong ket quy bon dac biet", 50)?;
-            black_box(hits.len());
-            Ok(())
-        },
-    )?);
+        if wants("sqlite_fts5_search") {
+            results.push(measure(
+                "sqlite_fts5_search",
+                format!("{history_rows}m_limit50"),
+                5,
+                resolve_iters(30),
+                |_| {
+                    let hits = store.search_messages("tong ket quy bon dac biet", 50)?;
+                    black_box(hits.len());
+                    Ok(())
+                },
+            )?);
+        }
+    }
 
-    drop(store);
+    if wants("sqlite_persist_threads") {
+        results.push(measure(
+            "sqlite_persist_threads",
+            format!("{thread_count}t_x_{msgs_per_thread}m"),
+            1,
+            resolve_iters(5),
+            |_| {
+                let mut s = MessageStore::open_with_keyring(&db_path, &key_store)?;
+                let written = persist_threads(&mut s, &bulk_threads)?;
+                black_box(written);
+                Ok(())
+            },
+        )?);
+    }
 
-    results.push(measure(
-        "sqlite_persist_threads",
-        format!("{thread_count}t_x_{msgs_per_thread}m"),
-        1,
-        5,
-        |_| {
-            let mut s = MessageStore::open_with_keyring(&db_path, &key_store)?;
-            let written = persist_threads(&mut s, &bulk_threads)?;
-            black_box(written);
-            Ok(())
-        },
-    )?);
-
-    let upsert_count = if quick { 200 } else { 1_000 };
-    results.push(measure(
-        "sqlite_upsert_messages_unbatched",
-        format!("{upsert_count}m"),
-        1,
-        5,
-        |iter| {
-            let mut s = MessageStore::open_with_keyring(&db_path, &key_store)?;
-            let base = 1_800_000_000_000i64 + (iter as i64) * 100_000;
-            for j in 0..upsert_count {
-                let msg =
-                    sample_stored_message("t_upsert", iter * upsert_count + j, base + j as i64);
-                let inserted = s.upsert_message(&msg)?;
-                black_box(inserted);
-            }
-            Ok(())
-        },
-    )?);
+    if wants("sqlite_upsert_messages_unbatched") {
+        let upsert_count = if quick { 200 } else { 1_000 };
+        results.push(measure(
+            "sqlite_upsert_messages_unbatched",
+            format!("{upsert_count}m"),
+            1,
+            resolve_iters(5),
+            |iter| {
+                let mut s = MessageStore::open_with_keyring(&db_path, &key_store)?;
+                let base = 1_800_000_000_000i64 + (iter as i64) * 100_000;
+                for j in 0..upsert_count {
+                    let msg =
+                        sample_stored_message("t_upsert", iter * upsert_count + j, base + j as i64);
+                    let inserted = s.upsert_message(&msg)?;
+                    black_box(inserted);
+                }
+                Ok(())
+            },
+        )?);
+    }
 
     let active_uin = "bench_uin";
-    results.push(measure(
-        "threads_cache_save",
-        format!("{thread_count}t_x_{msgs_per_thread}m"),
-        2,
-        15,
-        |_| {
+    if wants("threads_cache_save") {
+        results.push(measure(
+            "threads_cache_save",
+            format!("{thread_count}t_x_{msgs_per_thread}m"),
+            2,
+            resolve_iters(15),
+            |_| {
+                save_threads_cache(&paths, active_uin, &bulk_threads);
+                Ok(())
+            },
+        )?);
+    }
+
+    if wants("threads_cache_load") {
+        if !wants("threads_cache_save") {
             save_threads_cache(&paths, active_uin, &bulk_threads);
-            Ok(())
-        },
-    )?);
+        }
+        results.push(measure(
+            "threads_cache_load",
+            format!("{thread_count}t_x_{msgs_per_thread}m"),
+            2,
+            resolve_iters(20),
+            |_| {
+                let loaded = load_threads_cache(&paths, active_uin);
+                black_box(loaded.len());
+                Ok(())
+            },
+        )?);
+    }
 
-    results.push(measure(
-        "threads_cache_load",
-        format!("{thread_count}t_x_{msgs_per_thread}m"),
-        2,
-        20,
-        |_| {
-            let loaded = load_threads_cache(&paths, active_uin);
-            black_box(loaded.len());
-            Ok(())
-        },
-    )?);
-
-    let cipher = ParamCipher::new("30", "bench-imei-0001", 1_700_000_000)?;
-    let payload = json!({
-        "toid": "1234567890",
-        "msg": "Bench payload for ParamCipher v2 signkey and AES encryption",
-        "clientId": 1700000000123i64,
-        "imei": "bench-imei-0001"
-    });
-    results.push(measure(
-        "param_cipher_build_body_x100",
-        "100_calls".to_string(),
-        5,
-        30,
-        |_| {
-            for _ in 0..100 {
-                let body = cipher.build_body("30", "694", &payload, "chat")?;
-                black_box(body);
-            }
-            Ok(())
-        },
-    )?);
+    if wants("param_cipher_build_body_x100") {
+        let cipher = ParamCipher::new("30", "bench-imei-0001", 1_700_000_000)?;
+        let payload = json!({
+            "toid": "1234567890",
+            "msg": "Bench payload for ParamCipher v2 signkey and AES encryption",
+            "clientId": 1700000000123i64,
+            "imei": "bench-imei-0001"
+        });
+        results.push(measure(
+            "param_cipher_build_body_x100",
+            "100_calls".to_string(),
+            5,
+            resolve_iters(30),
+            |_| {
+                for _ in 0..100 {
+                    let body = cipher.build_body("30", "694", &payload, "chat")?;
+                    black_box(body);
+                }
+                Ok(())
+            },
+        )?);
+    }
 
     let cpus = std::thread::available_parallelism()
         .map(usize::from)
@@ -379,10 +412,29 @@ fn main() -> Result<()> {
     let json_mode = args.iter().any(|a| a == "--json")
         || std::env::var("ALOLITE_BENCH_FORMAT").is_ok_and(|v| v.eq_ignore_ascii_case("json"));
     let quick = args.iter().any(|a| a == "--quick");
+    let mut task_filter: Option<String> = None;
+    let mut iters_override: Option<usize> = None;
+    let mut i = 1usize;
+    while i < args.len() {
+        if args[i] == "--task" {
+            if let Some(v) = args.get(i + 1) {
+                task_filter = Some(v.clone());
+                i += 1;
+            }
+        } else if args[i] == "--iters" {
+            if let Some(v) = args.get(i + 1) {
+                if let Ok(n) = v.parse::<usize>() {
+                    iters_override = Some(n.max(1));
+                }
+                i += 1;
+            }
+        }
+        i += 1;
+    }
 
     // Measure wall clock across setup + benchmarks to surface harness runtime clearly.
     let started = Instant::now();
-    let report = run_suite(quick)?;
+    let report = run_suite(quick, task_filter.as_deref(), iters_override)?;
     let total: Duration = started.elapsed();
 
     if json_mode {
