@@ -1,5 +1,5 @@
 import { isCloudThread } from "@/shared/domain/threads";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { Thread } from "@/shared/types/ipc.generated";
 import { cn } from "cn";
 import { dayKey, matchesVnQuery } from "@/shared/utils/text";
@@ -16,6 +16,8 @@ import { MessageBubble } from "./message-bubble";
 import { useChatScroll } from "./use-chat-scroll";
 import { useSenderLookup } from "./use-sender-lookup";
 
+const EMPTY_MENTION_NAMES: readonly string[] = [];
+
 export function ChatArea() {
   const thread: Thread | undefined = useChatStore((s) =>
     s.selectedThreadId ? s.threadsById[s.selectedThreadId] : undefined,
@@ -31,25 +33,35 @@ export function ChatArea() {
   const friendStatusByUid = useContactsStore((s) => s.friendStatusByUid);
   const hydratedThreadIdsRef = useRef<Set<string>>(new Set());
 
-  const pinnedMessages = thread?.pinned_messages.length
-    ? thread.pinned_messages
-    : (thread?.messages.filter((m) => m.is_pinned) ?? []);
+  const pinnedMessages = useMemo(
+    () =>
+      thread?.pinned_messages.length
+        ? thread.pinned_messages
+        : (thread?.messages.filter((m) => m.is_pinned) ?? []),
+    [thread],
+  );
 
   const { resolveSender, resolveReplySenderName } = useSenderLookup();
   const currentUserName = useAuthStore((s) => s.displayName);
-  const mentionNames = thread ? collectThreadMentionNames(thread, currentUserName) : [];
+  const mentionNames = useMemo(
+    () => (thread ? collectThreadMentionNames(thread, currentUserName) : EMPTY_MENTION_NAMES),
+    [thread, currentUserName],
+  );
 
-  let visibleMessages = thread?.messages ?? [];
-  if (filterStarredOnly) {
-    visibleMessages = visibleMessages.filter((m) => Boolean(m.is_starred));
-  }
-  if (inChatSearchOpen && inChatSearchQuery.trim()) {
-    visibleMessages = visibleMessages.filter((m) => matchesVnQuery(m.text, inChatSearchQuery));
-  }
-  const limit = thread ? (renderLimitByThread[thread.id] ?? 150) : 150;
-  if (visibleMessages.length > limit) {
-    visibleMessages = visibleMessages.slice(-limit);
-  }
+  const renderLimit = thread ? (renderLimitByThread[thread.id] ?? 150) : 150;
+  const visibleMessages = useMemo(() => {
+    let list = thread?.messages ?? [];
+    if (filterStarredOnly) {
+      list = list.filter((m) => Boolean(m.is_starred));
+    }
+    if (inChatSearchOpen && inChatSearchQuery.trim()) {
+      list = list.filter((m) => matchesVnQuery(m.text, inChatSearchQuery));
+    }
+    if (list.length > renderLimit) {
+      list = list.slice(-renderLimit);
+    }
+    return list;
+  }, [thread?.messages, filterStarredOnly, inChatSearchOpen, inChatSearchQuery, renderLimit]);
 
   useEffect(() => {
     if (!thread) return;
@@ -90,7 +102,6 @@ export function ChatArea() {
   }
 
   const totalCount = thread.messages.length;
-  const renderLimit = renderLimitByThread[thread.id] ?? 150;
   const canShowMoreLocal = totalCount > renderLimit;
   const localHistoryPage = localHistoryPageByThread[thread.id];
   const reachedStart = Boolean(historyReachedStart[thread.id]);

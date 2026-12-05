@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { toast as sonnerToast } from "sonner";
 import { downloadFile } from "@/shared/commands";
 import { attachContextMenuGuard } from "@/shared/lib/context-menu-guard";
@@ -11,18 +11,35 @@ import { NavRail } from "@/features/navigation/components/nav-rail";
 import { ThreadsSidebar } from "@/features/threads/components/threads-sidebar";
 import { InfoDrawer } from "@/features/threads/components/info-drawer";
 import { ChatArea } from "@/features/chat/components/chat-area";
-import { ForwardModal } from "@/features/chat/components/forward-modal";
 import { ContactsView } from "@/features/contacts/components/contacts-view";
 import { PhoneLookupModal } from "@/features/contacts/components/phone-lookup-modal";
 import { PhoneSyncBar } from "@/features/sync/components/phone-sync-bar";
-import { PhoneSyncModal } from "@/features/sync/components/phone-sync-modal";
-import { SettingsModal } from "@/features/settings/components/settings-modal";
 import { WipeConfirmModal } from "@/features/settings/components/wipe-confirm-modal";
-import { DevToolsModal } from "@/features/devtools/components/dev-tools-modal";
 import { ActiveCallBar } from "@/features/call/components/active-call-bar";
 import { IncomingCallModal } from "@/features/call/components/incoming-call-modal";
-import { useAuthStore, useSettingsStore, useUIStore } from "@/stores";
+import { useAuthStore, useChatStore, useSettingsStore, useUIStore } from "@/stores";
 import { startDesktopRuntime } from "./desktop-runtime";
+
+const SettingsModal = lazy(() =>
+  import("@/features/settings/components/settings-modal").then((m) => ({
+    default: m.SettingsModal,
+  })),
+);
+const DevToolsModal = lazy(() =>
+  import("@/features/devtools/components/dev-tools-modal").then((m) => ({
+    default: m.DevToolsModal,
+  })),
+);
+const ForwardModal = lazy(() =>
+  import("@/features/chat/components/forward-modal").then((m) => ({
+    default: m.ForwardModal,
+  })),
+);
+const PhoneSyncModal = lazy(() =>
+  import("@/features/sync/components/phone-sync-modal").then((m) => ({
+    default: m.PhoneSyncModal,
+  })),
+);
 
 export function App() {
   const themeMode = useSettingsStore((s) => s.settings?.theme_mode ?? "dark");
@@ -31,9 +48,13 @@ export function App() {
   const toast = useUIStore((s) => s.toast);
   const clearToast = useUIStore((s) => s.clearToast);
   const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);
+  const settingsOpen = useUIStore((s) => s.settingsOpen);
+  const devToolsOpen = useUIStore((s) => s.devToolsOpen);
+  const phoneSyncOpen = useUIStore((s) => s.phoneSyncOpen);
   const activeSection = useUIStore((s) => s.activeSection);
   const imageViewer = useUIStore((s) => s.imageViewerState);
   const setImageViewerState = useUIStore((s) => s.setImageViewerState);
+  const hasForwardMsg = useChatStore((s) => s.forwardMsg !== null);
   const bootstrapped = useAuthStore((s) => s.bootstrapped);
   const loggedIn = useAuthStore((s) => s.loggedIn);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -117,13 +138,15 @@ export function App() {
         </div>
       )}
 
-      <SettingsModal />
+      <Suspense fallback={null}>
+        {settingsOpen ? <SettingsModal /> : null}
+        {phoneSyncOpen ? <PhoneSyncModal /> : null}
+        {hasForwardMsg ? <ForwardModal /> : null}
+        {devToolsOpen ? <DevToolsModal /> : null}
+      </Suspense>
       <PhoneLookupModal />
-      <PhoneSyncModal />
       <PhoneSyncBar />
-      <ForwardModal />
       <WipeConfirmModal />
-      <DevToolsModal />
       <ActiveCallBar />
       <IncomingCallModal />
       <ImageViewerModal

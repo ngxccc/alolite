@@ -27,6 +27,8 @@ interface MentionRange {
 const NUMERIC_UID_REGEX = /^\d{6,}$/;
 const FALLBACK_ALL_REGEX = /(^|[\s([{"'“‘])(@all)(?=$|[\s.,!?;:)\]}"'”’])/gi;
 const IGNORED_SENDER_NAMES = new Set(["tôi", "bạn", "thành viên"]);
+const FALLBACK_REGEX_CACHE_LIMIT = 64;
+const fallbackRegexCache = new Map<string, RegExp>();
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -34,11 +36,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function toUnknownArray(value: unknown): readonly unknown[] | null {
   if (!Array.isArray(value)) return null;
-  const items: unknown[] = [];
-  for (const item of value) {
-    items.push(item);
-  }
-  return items;
+  return value as readonly unknown[];
 }
 
 function escapeRegExp(value: string): string {
@@ -191,6 +189,15 @@ function buildFallbackRegex(mentionNames?: readonly string[]): RegExp {
     return FALLBACK_ALL_REGEX;
   }
 
+  const cacheKey = mentionNames.join("\0");
+  const cached = fallbackRegexCache.get(cacheKey);
+  if (cached) {
+    // Refresh insertion order for bounded LRU eviction.
+    fallbackRegexCache.delete(cacheKey);
+    fallbackRegexCache.set(cacheKey, cached);
+    return cached;
+  }
+
   const tokens = new Map<string, string>([["@all", "@all"]]);
   for (const rawName of mentionNames) {
     const trimmed = rawName.trim();
@@ -202,12 +209,25 @@ function buildFallbackRegex(mentionNames?: readonly string[]): RegExp {
     }
   }
 
-  const alternation = [...tokens.values()]
-    .sort((a, b) => b.length - a.length)
-    .map(escapeRegExp)
-    .join("|");
+  const compiled =
+    tokens.size === 1
+      ? FALLBACK_ALL_REGEX
+      : new RegExp(
+          `(^|[\\s([{"'“‘])(${[...tokens.values()]
+            .sort((a, b) => b.length - a.length)
+            .map(escapeRegExp)
+            .join("|")})(?=$|[\\s.,!?;:)\\]}"'”’])`,
+          "gi",
+        );
 
-  return new RegExp(`(^|[\\s([{"'“‘])(${alternation})(?=$|[\\s.,!?;:)\\]}"'”’])`, "gi");
+  if (fallbackRegexCache.size >= FALLBACK_REGEX_CACHE_LIMIT) {
+    const oldestKey = fallbackRegexCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      fallbackRegexCache.delete(oldestKey);
+    }
+  }
+  fallbackRegexCache.set(cacheKey, compiled);
+  return compiled;
 }
 
 function appendFallbackMentionSegments(
@@ -216,6 +236,10 @@ function appendFallbackMentionSegments(
   out: MessageTextSegment[],
 ): void {
   if (!text) return;
+  if (!text.includes("@")) {
+    out.push({ kind: "text", text });
+    return;
+  }
 
   fallbackRegex.lastIndex = 0;
   let cursor = 0;
@@ -255,21 +279,35 @@ export function parseMessageMentions(
   if (!text) return [];
 
   const rawMentions = collectRawMentions(msg);
-  const ranges = normalizeRanges(extractStructuredRanges(text, rawMentions));
-  const fallbackRegex = buildFallbackRegex(mentionNames);
+  const ranges =
+    rawMentions.length > 0 ? normalizeRanges(extractStructuredRanges(text, rawMentions)) : [];
 
   if (ranges.length === 0) {
+    if (!text.includes("@")) {
+      return [{ kind: "text", text }];
+    }
     const fallback: MessageTextSegment[] = [];
-    appendFallbackMentionSegments(text, fallbackRegex, fallback);
+    appendFallbackMentionSegments(text, buildFallbackRegex(mentionNames), fallback);
     return fallback;
   }
+
+  let fallbackRegex: RegExp | null = null;
+  const getFallbackRegex = (): RegExp => {
+    fallbackRegex ??= buildFallbackRegex(mentionNames);
+    return fallbackRegex;
+  };
 
   const segments: MessageTextSegment[] = [];
   let cursor = 0;
 
   for (const range of ranges) {
     if (range.start > cursor) {
-      appendFallbackMentionSegments(text.slice(cursor, range.start), fallbackRegex, segments);
+      const slice = text.slice(cursor, range.start);
+      if (slice.includes("@")) {
+        appendFallbackMentionSegments(slice, getFallbackRegex(), segments);
+      } else {
+        segments.push({ kind: "text", text: slice });
+      }
     }
     const mentionText = text.slice(range.start, range.end);
     segments.push({
@@ -282,7 +320,12 @@ export function parseMessageMentions(
   }
 
   if (cursor < text.length) {
-    appendFallbackMentionSegments(text.slice(cursor), fallbackRegex, segments);
+    const tail = text.slice(cursor);
+    if (tail.includes("@")) {
+      appendFallbackMentionSegments(tail, getFallbackRegex(), segments);
+    } else {
+      segments.push({ kind: "text", text: tail });
+    }
   }
 
   return segments;

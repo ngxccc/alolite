@@ -274,3 +274,70 @@ it("collects unique non-numeric mention names from thread members, senders, and 
 
   expect(names).toEqual(["Nguyễn Quốc Đương", "Trần Văn Ngọc", "Duy Lam", "Ngọc"]);
 });
+
+describe("fallback mention regex cache and fast-paths", () => {
+  it("invalidates fallback matching cleanly when mentionNames change and survives >64 distinct sets", () => {
+    const msg = sampleMessage({ text: "Hỏi @Lan và @Minh về tiến độ" });
+
+    expect(parseMessageMentions(msg, ["Lan"])).toEqual([
+      { kind: "text", text: "Hỏi " },
+      { kind: "mention", text: "@Lan", uid: undefined, isAll: false },
+      { kind: "text", text: " và @Minh về tiến độ" },
+    ]);
+
+    expect(parseMessageMentions(msg, ["Lan", "Minh"])).toEqual([
+      { kind: "text", text: "Hỏi " },
+      { kind: "mention", text: "@Lan", uid: undefined, isAll: false },
+      { kind: "text", text: " và " },
+      { kind: "mention", text: "@Minh", uid: undefined, isAll: false },
+      { kind: "text", text: " về tiến độ" },
+    ]);
+
+    expect(parseMessageMentions(msg, ["Minh"])).toEqual([
+      { kind: "text", text: "Hỏi @Lan và " },
+      { kind: "mention", text: "@Minh", uid: undefined, isAll: false },
+      { kind: "text", text: " về tiến độ" },
+    ]);
+
+    for (let i = 0; i < 80; i += 1) {
+      const name = `Thành Viên ${i}`;
+      const res = parseMessageMentions(sampleMessage({ text: `Chào @${name}!` }), [name]);
+      expect(res).toEqual([
+        { kind: "text", text: "Chào " },
+        { kind: "mention", text: `@${name}`, uid: undefined, isAll: false },
+        { kind: "text", text: "!" },
+      ]);
+    }
+
+    expect(parseMessageMentions(msg, ["Lan"])).toEqual([
+      { kind: "text", text: "Hỏi " },
+      { kind: "mention", text: "@Lan", uid: undefined, isAll: false },
+      { kind: "text", text: " và @Minh về tiến độ" },
+    ]);
+  });
+
+  it("handles plain text without @ and mixed structured + fallback mentions consistently", () => {
+    const plain = parseMessageMentions(sampleMessage({ text: "Không có ký tự tag nào" }), [
+      "Nguyễn Văn A",
+    ]);
+    expect(plain).toEqual([{ kind: "text", text: "Không có ký tự tag nào" }]);
+
+    const mixed = parseMessageMentions(
+      sampleMessage({
+        text: "@An kiểm tra cùng @all nhé",
+        wire_ref: {
+          fields: {
+            mentions: [{ uid: "u-an", pos: 0, len: 3 }],
+          },
+        },
+      }),
+      ["An"],
+    );
+    expect(mixed).toEqual([
+      { kind: "mention", text: "@An", uid: "u-an", isAll: false },
+      { kind: "text", text: " kiểm tra cùng " },
+      { kind: "mention", text: "@all", uid: "-1", isAll: true },
+      { kind: "text", text: " nhé" },
+    ]);
+  });
+});

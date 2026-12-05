@@ -561,3 +561,39 @@ describe("threads domain utils", () => {
     ).toEqual(["g1"]);
   });
 });
+
+describe("threads hot-path equivalence", () => {
+  it("reuses existing messages array when incoming update carries no messages", () => {
+    const existing: Thread = {
+      ...thread("t_keep", 2000),
+      messages: [
+        {
+          id: "100",
+          sender: "Lan",
+          text: "Tin cũ",
+          time: "09:00",
+          is_outgoing: false,
+          ts: 2000,
+        },
+      ],
+    };
+    const incoming: Thread = {
+      ...thread("t_keep", 2000),
+      name: "Lan (Updated)",
+      messages: [],
+    };
+    const merged = mergeThreadInto(existing, incoming);
+    expect(merged.messages).toBe(existing.messages);
+    expect(merged.name).toBe("Lan (Updated)");
+  });
+
+  it("produces identical ordering for already-sorted and unsorted thread lists", () => {
+    const a = thread("a", 5000);
+    const b = thread("b", 4000);
+    const c = thread("c", 3000);
+    const settings = { pinned_threads: ["c"] };
+
+    expect(sortThreads([c, a, b], settings).map((t) => t.id)).toEqual(["c", "a", "b"]);
+    expect(sortThreads([b, a, c], settings).map((t) => t.id)).toEqual(["c", "a", "b"]);
+  });
+});

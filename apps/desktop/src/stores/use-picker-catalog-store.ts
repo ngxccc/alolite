@@ -3,6 +3,7 @@ import { immer } from "zustand/middleware/immer";
 import type {
   GifCategory,
   GifItem,
+  PinnedPackMeta,
   StickerItem,
   StickerPackInfo,
 } from "@/shared/types/ipc.generated";
@@ -79,6 +80,11 @@ export interface PickerCatalogState {
   gifCategoryHasMore: Record<number, boolean | undefined>;
   gifCategoryError: Record<number, string | null | undefined>;
 
+  hydrateStickerBootstrap: (
+    popularStickers: StickerItem[],
+    onionStickers: StickerItem[],
+    pinnedPacks: readonly PinnedPackMeta[],
+  ) => void;
   setPopularStickers: (items: StickerItem[]) => void;
   setOnionStickers: (items: StickerItem[]) => void;
   recordRecentSticker: (item: StickerItem) => void;
@@ -123,7 +129,7 @@ export interface PickerCatalogState {
 }
 
 export const usePickerCatalogStore = create<PickerCatalogState>()(
-  immer((set) => ({
+  immer((set, get) => ({
     popularStickers: [],
     onionStickers: [],
     recentStickers: readStoredJson<StickerItem[]>(RECENT_STICKERS_STORAGE_KEY, []),
@@ -153,6 +159,20 @@ export const usePickerCatalogStore = create<PickerCatalogState>()(
     gifCategoryLoading: {},
     gifCategoryHasMore: {},
     gifCategoryError: {},
+
+    hydrateStickerBootstrap: (popularStickers, onionStickers, pinnedPacks) => {
+      const nextPackItems: Record<number, StickerItem[] | undefined> = {
+        ...get().stickerPackItems,
+      };
+      for (const pack of pinnedPacks) {
+        nextPackItems[pack.cate_id] = pack.items;
+      }
+      set({
+        popularStickers,
+        onionStickers,
+        stickerPackItems: nextPackItems,
+      });
+    },
 
     setPopularStickers: (items) =>
       set((state) => {

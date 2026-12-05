@@ -3,7 +3,7 @@ import {
   computeMuteUntilSec,
   resolveMuteDurationSec,
 } from "@/features/threads/utils/mute-presets";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   BellOff,
@@ -65,6 +65,8 @@ import {
   threadUnreadCount,
 } from "@/shared/domain/threads";
 
+const ESTIMATE_THREAD_ROW_SIZE = () => 58;
+
 export function ThreadsSidebar() {
   const threads = useChatStore((s) => s.threads);
   const selectedThreadId = useChatStore((s) => s.selectedThreadId);
@@ -109,23 +111,40 @@ export function ThreadsSidebar() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const totalUnread = threads.reduce((sum, t) => sum + threadUnreadCount(t), 0);
+  const totalUnread = useMemo(
+    () => threads.reduce((sum, t) => sum + threadUnreadCount(t), 0),
+    [threads],
+  );
 
-  const orderedThreads = settings ? sortThreads(threads, settings) : threads;
+  const orderedThreads = useMemo(
+    () => (settings ? sortThreads(threads, settings) : threads),
+    [threads, settings],
+  );
 
-  const visibleThreads = filterVisibleThreads(
-    orderedThreads,
-    settings,
-    threadFilter,
-    unreadOnly,
-    searchQuery,
-    showHiddenThreads,
+  const visibleThreads = useMemo(
+    () =>
+      filterVisibleThreads(
+        orderedThreads,
+        settings,
+        threadFilter,
+        unreadOnly,
+        searchQuery,
+        showHiddenThreads,
+      ),
+    [orderedThreads, settings, threadFilter, unreadOnly, searchQuery, showHiddenThreads],
+  );
+
+  const getScrollElement = useCallback(() => listRef.current, []);
+  const getItemKey = useCallback(
+    (index: number) => visibleThreads.at(index)?.id ?? index,
+    [visibleThreads],
   );
 
   const virtualizer = useVirtualizer({
     count: visibleThreads.length,
-    getScrollElement: () => listRef.current,
-    estimateSize: () => 58,
+    getScrollElement,
+    estimateSize: ESTIMATE_THREAD_ROW_SIZE,
+    getItemKey,
     overscan: 8,
   });
   const handleSearchKeyDown = (key: string) => {

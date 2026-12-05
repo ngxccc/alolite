@@ -85,18 +85,15 @@ export function bootstrapStores(snap: CoreBootstrapSnapshot): void {
   );
   call.setVoiceCallSupport(snap.voice_call_supported, snap.voice_call_reason ?? null);
   contacts.setContactAliases(snap.contact_aliases);
-  chat.setThreads(snap.threads);
-  chat.selectThread(null);
-  chat.setInfoDrawerOpen(snap.settings.info_drawer_open);
-  chat.setPinnedPacks(snap.pinned_packs);
-  chat.setIsSyncing(snap.sync_running);
-  chat.setPhoneSyncRunning(snap.phone_sync_running);
+  chat.hydrateBootstrap({
+    threads: snap.threads,
+    infoDrawerOpen: snap.settings.info_drawer_open,
+    pinnedPacks: snap.pinned_packs,
+    isSyncing: snap.sync_running,
+    phoneSyncRunning: snap.phone_sync_running,
+  });
 
-  catalog.setPopularStickers(snap.popular_stickers);
-  catalog.setOnionStickers(snap.onion_stickers);
-  for (const p of snap.pinned_packs) {
-    catalog.setStickerPackItems(p.cate_id, p.items);
-  }
+  catalog.hydrateStickerBootstrap(snap.popular_stickers, snap.onion_stickers, snap.pinned_packs);
 }
 
 export function dispatchCoreEvent(event: CoreEventDto): void {

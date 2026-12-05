@@ -1068,3 +1068,116 @@ describe("useSettingsStore & IpcClient port", () => {
     expect(useSettingsStore.getState().autoreplyRules).toEqual([]);
   });
 });
+
+describe("useChatStore mergeThreadsUpdate fast-path and batched bootstrap hydration", () => {
+  const makeTestThread = (id: string, ts: number, pinned = false): Thread => ({
+    id,
+    name: `Thread ${id}`,
+    preview: `Preview ${id}`,
+    time: "10:00",
+    avatar: null,
+    is_group: false,
+    messages: [
+      {
+        id: `${ts}`,
+        sender: `User ${id}`,
+        text: `Preview ${id}`,
+        time: "10:00",
+        is_outgoing: false,
+        ts,
+      },
+    ],
+    pinned_messages: [],
+    presentation: {
+      pinned,
+      muted: false,
+      hidden: false,
+      last_message_ts: ts,
+      last_message_id: `${ts}`,
+      last_sender: `User ${id}`,
+      last_sender_id: "",
+      last_outgoing: false,
+      members: [],
+      member_count: null,
+    },
+    unread: {
+      last_seen_id: null,
+      unread_ids: [],
+      mention_ids: [],
+      marked_unread: false,
+      muted: false,
+      muted_until: null,
+    },
+  });
+
+  it("preserves order on in-place updates and re-sorts when timestamp or new thread changes order", () => {
+    useChatStore.getState().resetChatSession();
+    useChatStore.getState().applyThreadSettings({
+      pinned_threads: ["t1"],
+      hidden_threads: [],
+      muted_threads: {},
+    });
+    useChatStore
+      .getState()
+      .setThreads([
+        makeTestThread("t1", 1000, true),
+        makeTestThread("t2", 3000),
+        makeTestThread("t3", 2000),
+      ]);
+
+    expect(useChatStore.getState().threads.map((t) => t.id)).toEqual(["t1", "t2", "t3"]);
+
+    // In-place update that does not change relative sort order.
+    useChatStore.getState().mergeThreadsUpdate([makeTestThread("t2", 3500)]);
+    expect(useChatStore.getState().threads.map((t) => t.id)).toEqual(["t1", "t2", "t3"]);
+    expect(useChatStore.getState().threadsById.t2?.presentation.last_message_ts).toBe(3500);
+
+    // Update that promotes t3 above t2 (while keeping pinned t1 first).
+    useChatStore.getState().mergeThreadsUpdate([makeTestThread("t3", 5000)]);
+    expect(useChatStore.getState().threads.map((t) => t.id)).toEqual(["t1", "t3", "t2"]);
+    expect(useChatStore.getState().threadsById.t3?.presentation.last_message_ts).toBe(5000);
+
+    // New thread arriving with newest timestamp slots right after pinned t1.
+    useChatStore.getState().mergeThreadsUpdate([makeTestThread("t4", 6000)]);
+    expect(useChatStore.getState().threads.map((t) => t.id)).toEqual(["t1", "t4", "t3", "t2"]);
+    expect(Object.keys(useChatStore.getState().threadsById).length).toBe(4);
+  });
+
+  it("hydrates chat and picker catalog bootstrap state atomically", () => {
+    useChatStore.getState().resetChatSession();
+    useChatStore.getState().applyThreadSettings({
+      pinned_threads: ["t2"],
+      hidden_threads: [],
+      muted_threads: {},
+    });
+    useChatStore.getState().hydrateBootstrap({
+      threads: [makeTestThread("t1", 5000), makeTestThread("t2", 1000)],
+      infoDrawerOpen: true,
+      pinnedPacks: [],
+      isSyncing: true,
+      phoneSyncRunning: false,
+    });
+
+    const chatState = useChatStore.getState();
+    expect(chatState.threads.map((t) => t.id)).toEqual(["t2", "t1"]);
+    expect(chatState.threadsById.t2?.presentation.pinned).toBe(true);
+    expect(chatState.selectedThreadId).toBeNull();
+    expect(chatState.infoDrawerOpen).toBe(true);
+    expect(chatState.isSyncing).toBe(true);
+
+    usePickerCatalogStore.getState().hydrateStickerBootstrap(
+      [{ sticker_id: 1, cate_id: 10, sticker_type: 1, label: "wave" }],
+      [],
+      [
+        {
+          cate_id: 42,
+          name: "Pack 42",
+          items: [{ sticker_id: 9, cate_id: 42, sticker_type: 1, label: "wave" }],
+        },
+      ],
+    );
+    const catalogState = usePickerCatalogStore.getState();
+    expect(catalogState.popularStickers).toHaveLength(1);
+    expect(catalogState.stickerPackItems[42]?.[0]?.sticker_id).toBe(9);
+  });
+});

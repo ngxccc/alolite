@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { Fragment, useMemo } from "react";
 import type { ChatMessage } from "@/shared/types/ipc.generated";
 import { parseMessageMentions } from "@/features/chat/utils/mentions";
 
@@ -19,7 +19,7 @@ interface MessageTextProps {
 }
 
 export function MessageText({ msg, mentionNames, className, as = "div" }: MessageTextProps) {
-  const segments = parseMessageMentions(msg, mentionNames);
+  const segments = useMemo(() => parseMessageMentions(msg, mentionNames), [msg, mentionNames]);
   const content = segments.map((segment, index) => {
     switch (segment.kind) {
       case "text":

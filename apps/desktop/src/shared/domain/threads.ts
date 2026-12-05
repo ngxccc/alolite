@@ -6,6 +6,16 @@ export type ThreadPresentationSettings = Pick<
   "pinned_threads" | "hidden_threads" | "muted_threads"
 >;
 
+export interface ThreadProjectionContext {
+  readonly pinnedSet: ReadonlySet<string>;
+  readonly hiddenSet: ReadonlySet<string>;
+  readonly settings: Pick<AppSettings, "muted_threads">;
+  readonly nowUnix: number;
+}
+
+const DIGITS_ONLY_REGEX = /^\d+$/;
+const NUMERIC_SENDER_REGEX = /^\d{6,}$/;
+
 export function resolveThreadMuteState(
   threadId: string,
   settings: Pick<AppSettings, "muted_threads">,
@@ -57,17 +67,64 @@ export function isThreadPinned(
   return thread.presentation.pinned;
 }
 
+export function compareThreadOrder(a: Thread, b: Thread, pinnedSet: ReadonlySet<string>): number {
+  const aPinned = pinnedSet.has(a.id) ? 1 : 0;
+  const bPinned = pinnedSet.has(b.id) ? 1 : 0;
+  if (aPinned !== bPinned) return bPinned - aPinned;
+  return threadLastActivityTs(b) - threadLastActivityTs(a);
+}
+
+export function sortThreadsWithPinnedSet(
+  threads: readonly Thread[],
+  pinnedSet: ReadonlySet<string>,
+): Thread[] {
+  const len = threads.length;
+  if (len <= 1) return [...threads];
+
+  let prevPinned = pinnedSet.has(threads[0]!.id) ? 1 : 0;
+  let prevTs = threadLastActivityTs(threads[0]!);
+  let alreadySorted = true;
+  const keys: { thread: Thread; pinned: number; ts: number }[] = [
+    { thread: threads[0]!, pinned: prevPinned, ts: prevTs },
+  ];
+
+  for (let i = 1; i < len; i += 1) {
+    const thread = threads[i]!;
+    const pinned = pinnedSet.has(thread.id) ? 1 : 0;
+    const ts = threadLastActivityTs(thread);
+    keys.push({ thread, pinned, ts });
+    if (alreadySorted && (pinned > prevPinned || (pinned === prevPinned && ts > prevTs))) {
+      alreadySorted = false;
+    }
+    prevPinned = pinned;
+    prevTs = ts;
+  }
+
+  if (alreadySorted) {
+    return [...threads];
+  }
+
+  keys.sort((a, b) => (a.pinned !== b.pinned ? b.pinned - a.pinned : b.ts - a.ts));
+  return keys.map((entry) => entry.thread);
+}
+
 export function sortThreads(
   threads: readonly Thread[],
   settings: Pick<AppSettings, "pinned_threads">,
 ): Thread[] {
-  const pinnedSet = new Set(settings.pinned_threads);
-  return [...threads].sort((a, b) => {
-    const aPinned = pinnedSet.has(a.id) ? 1 : 0;
-    const bPinned = pinnedSet.has(b.id) ? 1 : 0;
-    if (aPinned !== bPinned) return bPinned - aPinned;
-    return threadLastActivityTs(b) - threadLastActivityTs(a);
-  });
+  return sortThreadsWithPinnedSet(threads, new Set(settings.pinned_threads));
+}
+
+export function createThreadProjectionContext(
+  settings: ThreadPresentationSettings,
+  nowUnix = Math.floor(Date.now() / 1000),
+): ThreadProjectionContext {
+  return {
+    pinnedSet: new Set(settings.pinned_threads),
+    hiddenSet: new Set(settings.hidden_threads),
+    settings,
+    nowUnix,
+  };
 }
 
 function projectThreadWithSets(
@@ -105,6 +162,10 @@ function projectThreadWithSets(
   };
 }
 
+export function projectThreadWithContext(thread: Thread, ctx: ThreadProjectionContext): Thread {
+  return projectThreadWithSets(thread, ctx.pinnedSet, ctx.hiddenSet, ctx.settings, ctx.nowUnix);
+}
+
 export function projectThreadWithSettings(
   thread: Thread,
   settings: ThreadPresentationSettings,
@@ -124,12 +185,9 @@ export function projectThreadsWithSettings(
   settings: ThreadPresentationSettings,
   nowUnix = Math.floor(Date.now() / 1000),
 ): Thread[] {
-  const pinnedSet = new Set(settings.pinned_threads);
-  const hiddenSet = new Set(settings.hidden_threads);
-  const projected = threads.map((t) =>
-    projectThreadWithSets(t, pinnedSet, hiddenSet, settings, nowUnix),
-  );
-  return sortThreads(projected, settings);
+  const ctx = createThreadProjectionContext(settings, nowUnix);
+  const projected = threads.map((t) => projectThreadWithContext(t, ctx));
+  return sortThreadsWithPinnedSet(projected, ctx.pinnedSet);
 }
 
 export function deleteMessageFromThread(
@@ -239,7 +297,7 @@ export function reconcileSentMessage(thread: Thread, msg: ChatMessage): Thread {
 }
 
 export function compareNumericIds(a: string, b: string): number | null {
-  if (!/^\d+$/.test(a) || !/^\d+$/.test(b)) return null;
+  if (!DIGITS_ONLY_REGEX.test(a) || !DIGITS_ONLY_REGEX.test(b)) return null;
   const na = a.replace(/^0+/, "") || "0";
   const nb = b.replace(/^0+/, "") || "0";
   if (na.length !== nb.length) return na.length < nb.length ? -1 : 1;
@@ -249,7 +307,7 @@ export function compareNumericIds(a: string, b: string): number | null {
 export function advanceUnreadSeenFromMessages(thread: Thread): void {
   let newest = thread.unread.last_seen_id;
   for (const m of thread.messages) {
-    if (!m.id || !/^\d+$/.test(m.id)) continue;
+    if (!m.id || !DIGITS_ONLY_REGEX.test(m.id)) continue;
     if (newest == null) {
       newest = m.id;
     } else {
@@ -288,16 +346,47 @@ export function mergeUnreadState(
   const incomingUnread = safeStringList(incoming.unread_ids);
   const existingMentions = safeStringList(existing.mention_ids);
   const incomingMentions = safeStringList(incoming.mention_ids);
-  const combinedUnread = new Set([...existingUnread, ...incomingUnread]);
-  const unreadIds = Array.from(combinedUnread).filter((id) => {
-    if (lastSeen == null) return true;
-    const cmp = compareNumericIds(id, lastSeen);
-    return cmp == null || cmp > 0;
-  });
-  const unreadSet = new Set(unreadIds);
-  const mentionIds = Array.from(new Set([...existingMentions, ...incomingMentions])).filter((id) =>
-    unreadSet.has(id),
-  );
+
+  let unreadIds: string[];
+  if (existingUnread.length === 0 && incomingUnread.length === 0) {
+    unreadIds = [];
+  } else {
+    const combinedUnread = new Set<string>();
+    for (const id of existingUnread) combinedUnread.add(id);
+    for (const id of incomingUnread) combinedUnread.add(id);
+    unreadIds = [];
+    for (const id of combinedUnread) {
+      if (lastSeen == null) {
+        unreadIds.push(id);
+      } else {
+        const cmp = compareNumericIds(id, lastSeen);
+        if (cmp == null || cmp > 0) {
+          unreadIds.push(id);
+        }
+      }
+    }
+  }
+
+  let mentionIds: string[];
+  if (unreadIds.length === 0 || (existingMentions.length === 0 && incomingMentions.length === 0)) {
+    mentionIds = [];
+  } else {
+    const unreadSet = new Set(unreadIds);
+    const seenMentions = new Set<string>();
+    mentionIds = [];
+    for (const id of existingMentions) {
+      if (unreadSet.has(id) && !seenMentions.has(id)) {
+        seenMentions.add(id);
+        mentionIds.push(id);
+      }
+    }
+    for (const id of incomingMentions) {
+      if (unreadSet.has(id) && !seenMentions.has(id)) {
+        seenMentions.add(id);
+        mentionIds.push(id);
+      }
+    }
+  }
 
   const incomingHasState =
     incoming.last_seen_id != null ||
@@ -320,17 +409,41 @@ export function mergeUnreadState(
   };
 }
 
-export function mergeThreadInto(existing: Thread, incoming: Thread): Thread {
+function mergeMessages(
+  existingMessages: readonly ChatMessage[],
+  incomingMessages: readonly ChatMessage[],
+): ChatMessage[] {
+  if (incomingMessages.length === 0) {
+    return existingMessages as ChatMessage[];
+  }
+  if (existingMessages.length === 0) {
+    const copy = [...incomingMessages];
+    let sorted = true;
+    let prevTs = normalizeTsMs(copy[0]!.ts);
+    for (let i = 1; i < copy.length; i += 1) {
+      const ts = normalizeTsMs(copy[i]!.ts);
+      if (ts < prevTs) {
+        sorted = false;
+        break;
+      }
+      prevTs = ts;
+    }
+    if (!sorted) {
+      copy.sort((a, b) => normalizeTsMs(a.ts) - normalizeTsMs(b.ts));
+    }
+    return copy;
+  }
+
   const seen = new Map<string, ChatMessage>();
   const clientKeyToMapKey = new Map<string, string>();
-  for (const m of existing.messages) {
+  for (const m of existingMessages) {
     const key = m.id || m.client_message_id || `${m.ts}:${m.sender}:${m.text}`;
     seen.set(key, m);
     if (m.client_message_id) {
       clientKeyToMapKey.set(m.client_message_id, key);
     }
   }
-  for (const m of incoming.messages) {
+  for (const m of incomingMessages) {
     const key = m.id || m.client_message_id || `${m.ts}:${m.sender}:${m.text}`;
     let matchedKey = seen.has(key) ? key : undefined;
     if (!matchedKey && m.client_message_id) {
@@ -344,9 +457,9 @@ export function mergeThreadInto(existing: Thread, incoming: Thread): Thread {
       if (matchedKey !== key) {
         seen.delete(matchedKey);
       }
-      const incNonNumeric = Boolean(m.sender) && !/^\d{6,}$/.test(m.sender.trim());
+      const incNonNumeric = Boolean(m.sender) && !NUMERIC_SENDER_REGEX.test(m.sender.trim());
       const replyIncNonNumeric =
-        Boolean(m.reply_to_sender) && !/^\d{6,}$/.test(m.reply_to_sender!.trim());
+        Boolean(m.reply_to_sender) && !NUMERIC_SENDER_REGEX.test(m.reply_to_sender!.trim());
       const resolvedKind = m.kind && m.kind !== "unknown" ? m.kind : prev.kind;
       seen.set(key, {
         ...prev,
@@ -365,9 +478,26 @@ export function mergeThreadInto(existing: Thread, incoming: Thread): Thread {
       clientKeyToMapKey.set(m.client_message_id, key);
     }
   }
-  const merged = Array.from(seen.values()).sort(
-    (a, b) => normalizeTsMs(a.ts) - normalizeTsMs(b.ts),
-  );
+
+  const merged: ChatMessage[] = [];
+  let sorted = true;
+  let prevTs = -Infinity;
+  for (const msg of seen.values()) {
+    const ts = normalizeTsMs(msg.ts);
+    if (sorted && ts < prevTs) {
+      sorted = false;
+    }
+    prevTs = ts;
+    merged.push(msg);
+  }
+  if (!sorted) {
+    merged.sort((a, b) => normalizeTsMs(a.ts) - normalizeTsMs(b.ts));
+  }
+  return merged;
+}
+
+export function mergeThreadInto(existing: Thread, incoming: Thread): Thread {
+  const merged = mergeMessages(existing.messages, incoming.messages);
   const newest = merged.at(-1);
   const newestTs = newest ? normalizeTsMs(newest.ts) : 0;
   const existingPresTs = normalizeTsMs(existing.presentation.last_message_ts);
@@ -449,7 +579,7 @@ export function isThreadHidden(
 export function resolveNewestSeenMessageId(thread: Pick<Thread, "messages">): string {
   for (let i = thread.messages.length - 1; i >= 0; i -= 1) {
     const id = thread.messages[i]?.id;
-    if (id && /^\d+$/.test(id)) {
+    if (id && DIGITS_ONLY_REGEX.test(id)) {
       return id;
     }
   }

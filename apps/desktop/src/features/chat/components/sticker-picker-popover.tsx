@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { ChevronLeft, Maximize2, Minimize2, Smile } from "lucide-react";
 import { cn } from "cn";
 import type { GifItem, StickerItem } from "@/shared/types/ipc.generated";
@@ -6,12 +6,17 @@ import { Button } from "@/shared/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover";
 import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
-import { EmojiTab } from "./sticker-picker/emoji-tab";
-import { GifTab } from "./sticker-picker/gif-tab";
 import type { PickerMode, SubView } from "./sticker-picker/picker-shared";
-import { StickerTab } from "./sticker-picker/sticker-tab";
 
 export { StickerThumb } from "./sticker-picker/picker-shared";
+
+const StickerTab = lazy(() =>
+  import("./sticker-picker/sticker-tab").then((m) => ({ default: m.StickerTab })),
+);
+const EmojiTab = lazy(() =>
+  import("./sticker-picker/emoji-tab").then((m) => ({ default: m.EmojiTab })),
+);
+const GifTab = lazy(() => import("./sticker-picker/gif-tab").then((m) => ({ default: m.GifTab })));
 
 interface StickerPickerPopoverProps {
   open: boolean;
@@ -177,19 +182,21 @@ export function StickerPickerPopover({
         )}
 
         {open ? (
-          subView !== null || mode === "sticker" ? (
-            <StickerTab
-              subView={subView}
-              onSubViewChange={setSubView}
-              activeSectionKey={activeSectionKey}
-              onActiveSectionKeyChange={setActiveSectionKey}
-              onPickSticker={handleSelectSticker}
-            />
-          ) : mode === "emoji" ? (
-            <EmojiTab onPickEmoji={onPickEmoji} />
-          ) : (
-            <GifTab onPickGif={handleSelectGif} onPickGifFile={onPickGifFile} />
-          )
+          <Suspense fallback={null}>
+            {subView !== null || mode === "sticker" ? (
+              <StickerTab
+                subView={subView}
+                onSubViewChange={setSubView}
+                activeSectionKey={activeSectionKey}
+                onActiveSectionKeyChange={setActiveSectionKey}
+                onPickSticker={handleSelectSticker}
+              />
+            ) : mode === "emoji" ? (
+              <EmojiTab onPickEmoji={onPickEmoji} />
+            ) : (
+              <GifTab onPickGif={handleSelectGif} onPickGifFile={onPickGifFile} />
+            )}
+          </Suspense>
         ) : null}
       </PopoverContent>
     </Popover>

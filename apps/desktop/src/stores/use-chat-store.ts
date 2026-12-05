@@ -2,10 +2,14 @@ import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import {
   advanceUnreadSeenFromMessages,
+  compareThreadOrder,
+  createThreadProjectionContext,
   deleteMessageFromThread,
   mergeThreadInto,
+  projectThreadWithContext,
   projectThreadsWithSettings,
   reconcileSentMessage,
+  sortThreadsWithPinnedSet,
   type ThreadPresentationSettings,
   threadUnreadCount,
 } from "@/shared/domain/threads";
@@ -20,6 +24,14 @@ type MuteEventItem = Extract<
   CoreEventDto,
   { type: "MuteEventsReceived" }
 >["payload"]["events"][number];
+
+export interface ChatBootstrapPayload {
+  threads: Thread[];
+  infoDrawerOpen: boolean;
+  pinnedPacks: PinnedPackMeta[];
+  isSyncing: boolean;
+  phoneSyncRunning: boolean;
+}
 
 export interface ChatStoreState {
   threads: Thread[];
@@ -47,6 +59,7 @@ export interface ChatStoreState {
   phoneSyncRunning: boolean;
   phoneSyncProgress: { current: number; total: number; stage?: string } | null;
 
+  hydrateBootstrap: (payload: ChatBootstrapPayload) => void;
   setThreads: (threads: Thread[]) => void;
   selectThread: (threadId: string | null) => void;
   setThreadFilter: (filter: "all" | "direct" | "groups") => void;
@@ -95,12 +108,16 @@ export interface ChatStoreState {
   ) => void;
 }
 
-function syncThreadsIndex(state: Pick<ChatStoreState, "threads" | "threadsById">): void {
+function buildThreadsIndex(threads: readonly Thread[]): Record<string, Thread> {
   const next: Record<string, Thread> = {};
-  for (const thread of state.threads) {
+  for (const thread of threads) {
     next[thread.id] = thread;
   }
-  state.threadsById = next;
+  return next;
+}
+
+function syncThreadsIndex(state: Pick<ChatStoreState, "threads" | "threadsById">): void {
+  state.threadsById = buildThreadsIndex(state.threads);
 }
 
 export function selectTotalUnreadCount(state: ChatStoreState): number {
@@ -112,7 +129,7 @@ export function selectTotalUnreadCount(state: ChatStoreState): number {
 }
 
 export const useChatStore = create<ChatStoreState>()(
-  immer((set) => ({
+  immer((set, get) => ({
     threads: [],
     threadSettings: null,
     threadsById: {},
@@ -135,13 +152,35 @@ export const useChatStore = create<ChatStoreState>()(
     phoneSyncRunning: false,
     phoneSyncProgress: null,
 
-    setThreads: (threads) =>
-      set((state) => {
-        state.threads = state.threadSettings
-          ? projectThreadsWithSettings(threads, state.threadSettings)
-          : threads;
-        syncThreadsIndex(state);
-      }),
+    hydrateBootstrap: (payload) => {
+      const currentSettings = get().threadSettings;
+      const nextThreads = currentSettings
+        ? projectThreadsWithSettings(payload.threads, currentSettings)
+        : payload.threads;
+      // Bypass Immer draft proxy traversal on bulk thread hydration.
+      set({
+        threads: nextThreads,
+        threadsById: buildThreadsIndex(nextThreads),
+        selectedThreadId: null,
+        replyingTo: null,
+        quoteHighlightId: null,
+        infoDrawerOpen: payload.infoDrawerOpen,
+        pinnedPacks: payload.pinnedPacks,
+        isSyncing: payload.isSyncing,
+        phoneSyncRunning: payload.phoneSyncRunning,
+      });
+    },
+
+    setThreads: (threads) => {
+      const currentSettings = get().threadSettings;
+      const nextThreads = currentSettings
+        ? projectThreadsWithSettings(threads, currentSettings)
+        : threads;
+      set({
+        threads: nextThreads,
+        threadsById: buildThreadsIndex(nextThreads),
+      });
+    },
 
     selectThread: (threadId) =>
       set((state) => {
@@ -238,39 +277,103 @@ export const useChatStore = create<ChatStoreState>()(
         }
       }),
 
-    mergeThreadsUpdate: (updates) =>
-      set((state) => {
-        if (updates.length === 0) return;
-        const currentSettings = state.threadSettings;
-        const byId = new Map(state.threads.map((t) => [t.id, t]));
-        for (const incoming of updates) {
-          if (!incoming.id || incoming.id === "0") continue;
-          const existing = byId.get(incoming.id);
-          let merged = existing ? mergeThreadInto(existing, incoming) : incoming;
-          if (merged.id === state.selectedThreadId) {
-            merged = {
-              ...merged,
-              unread: {
-                ...merged.unread,
-                unread_ids: [],
-                mention_ids: [],
-                marked_unread: false,
-              },
-            };
-          }
-          byId.set(incoming.id, merged);
+    mergeThreadsUpdate: (updates) => {
+      if (updates.length === 0) return;
+      const state = get();
+      const currentSettings = state.threadSettings;
+      const projectionCtx = currentSettings ? createThreadProjectionContext(currentSettings) : null;
+      const updatedById = new Map<string, Thread>();
+
+      for (const incoming of updates) {
+        if (!incoming.id || incoming.id === "0") continue;
+        const existing = updatedById.get(incoming.id) ?? state.threadsById[incoming.id];
+        let merged = existing ? mergeThreadInto(existing, incoming) : incoming;
+        if (
+          merged.id === state.selectedThreadId &&
+          (merged.unread.unread_ids.length > 0 ||
+            merged.unread.mention_ids.length > 0 ||
+            merged.unread.marked_unread)
+        ) {
+          merged = {
+            ...merged,
+            unread: {
+              ...merged.unread,
+              unread_ids: [],
+              mention_ids: [],
+              marked_unread: false,
+            },
+          };
         }
-        const rawList = Array.from(byId.values());
-        const sorted = currentSettings
-          ? projectThreadsWithSettings(rawList, currentSettings)
-          : rawList;
-        state.threads = sorted;
-        syncThreadsIndex(state);
-        state.selectedThreadId =
-          state.selectedThreadId && sorted.some((t) => t.id === state.selectedThreadId)
-            ? state.selectedThreadId
-            : null;
-      }),
+        if (projectionCtx) {
+          merged = projectThreadWithContext(merged, projectionCtx);
+        }
+        updatedById.set(incoming.id, merged);
+      }
+
+      if (updatedById.size === 0) return;
+
+      let nextThreads = state.threads.slice();
+      const nextById: Record<string, Thread> = { ...state.threadsById };
+      const touchedIndices: number[] = [];
+      let matchedExisting = 0;
+
+      for (let i = 0; i < nextThreads.length; i += 1) {
+        const current = nextThreads[i]!;
+        const replacement = updatedById.get(current.id);
+        if (replacement) {
+          nextThreads[i] = replacement;
+          nextById[current.id] = replacement;
+          touchedIndices.push(i);
+          matchedExisting += 1;
+          if (matchedExisting === updatedById.size) break;
+        }
+      }
+
+      if (matchedExisting < updatedById.size) {
+        for (const [id, merged] of updatedById) {
+          if (!Object.hasOwn(state.threadsById, id)) {
+            touchedIndices.push(nextThreads.length);
+            nextThreads.push(merged);
+            nextById[id] = merged;
+          }
+        }
+      }
+
+      if (projectionCtx && nextThreads.length > 1) {
+        let needsSort = false;
+        for (const idx of touchedIndices) {
+          const item = nextThreads[idx]!;
+          if (
+            idx > 0 &&
+            compareThreadOrder(nextThreads[idx - 1]!, item, projectionCtx.pinnedSet) > 0
+          ) {
+            needsSort = true;
+            break;
+          }
+          if (
+            idx + 1 < nextThreads.length &&
+            compareThreadOrder(item, nextThreads[idx + 1]!, projectionCtx.pinnedSet) > 0
+          ) {
+            needsSort = true;
+            break;
+          }
+        }
+        if (needsSort) {
+          nextThreads = sortThreadsWithPinnedSet(nextThreads, projectionCtx.pinnedSet);
+        }
+      }
+
+      const nextSelectedThreadId =
+        state.selectedThreadId && Object.hasOwn(nextById, state.selectedThreadId)
+          ? state.selectedThreadId
+          : null;
+
+      set({
+        threads: nextThreads,
+        threadsById: nextById,
+        selectedThreadId: nextSelectedThreadId,
+      });
+    },
 
     reconcileSentMessageInThread: (threadId, msg) =>
       set((state) => {
@@ -365,34 +468,40 @@ export const useChatStore = create<ChatStoreState>()(
         syncThreadsIndex(state);
       }),
 
-    applyThreadSettings: (settings) =>
-      set((state) => {
-        state.threadSettings = settings;
-        if (!settings || state.threads.length === 0) return;
-        state.threads = projectThreadsWithSettings(state.threads, settings);
-        syncThreadsIndex(state);
-      }),
+    applyThreadSettings: (settings) => {
+      const prevThreads = get().threads;
+      if (!settings || prevThreads.length === 0) {
+        set({ threadSettings: settings });
+        return;
+      }
+      const nextThreads = projectThreadsWithSettings(prevThreads, settings);
+      set({
+        threadSettings: settings,
+        threads: nextThreads,
+        threadsById: buildThreadsIndex(nextThreads),
+      });
+    },
 
     resetChatSession: () =>
-      set((state) => {
-        state.threads = [];
-        state.threadSettings = null;
-        syncThreadsIndex(state);
-        state.selectedThreadId = null;
-        state.threadFilter = "all";
-        state.searchQuery = "";
-        state.historyReachedStart = {};
-        state.localHistoryPageByThread = {};
-        state.renderLimitByThread = {};
-        state.replyingTo = null;
-        state.forwardMsg = null;
-        state.filterStarredOnly = false;
-        state.quoteHighlightId = null;
-        state.infoDrawerOpen = false;
-        state.pinnedPacks = [];
-        state.isSyncing = false;
-        state.phoneSyncRunning = false;
-        state.phoneSyncProgress = null;
+      set({
+        threads: [],
+        threadSettings: null,
+        threadsById: {},
+        selectedThreadId: null,
+        threadFilter: "all",
+        searchQuery: "",
+        historyReachedStart: {},
+        localHistoryPageByThread: {},
+        renderLimitByThread: {},
+        replyingTo: null,
+        forwardMsg: null,
+        filterStarredOnly: false,
+        quoteHighlightId: null,
+        infoDrawerOpen: false,
+        pinnedPacks: [],
+        isSyncing: false,
+        phoneSyncRunning: false,
+        phoneSyncProgress: null,
       }),
 
     setPinnedPacks: (packs) =>
