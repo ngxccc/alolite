@@ -2193,9 +2193,9 @@ mod tests {
         let mtime3 = std::fs::metadata(&cache_file).unwrap().modified().unwrap();
         assert_eq!(mtime1, mtime3); // (INV-6)
 
-        // Mutating preview must trigger a fresh cache write.
+        // Mutating a persisted field (e.g. thread name) must trigger a fresh cache write.
         std::thread::sleep(std::time::Duration::from_millis(25));
-        thread.preview = "updated".into();
+        thread.name = "Alice Updated".into();
         let _ = store
             .persist_poll_batch_for("uin_elide", epoch, vec![thread], PollState::default())
             .await
@@ -2203,6 +2203,7 @@ mod tests {
         let mtime4 = std::fs::metadata(&cache_file).unwrap().modified().unwrap();
         assert!(mtime4 > mtime1);
         let reloaded = store.load_cached_threads_for("uin_elide").await;
+        assert_eq!(reloaded[0].name, "Alice Updated");
         assert_eq!(reloaded[0].preview, "hello"); // newest message summary remains authoritative
     }
 
