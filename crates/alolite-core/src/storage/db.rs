@@ -170,12 +170,15 @@ impl PrivateTempDir {
             std::process::id(),
             crate::param_cipher::random_hex(8)
         ));
-        let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
-        {
+        let builder = {
             use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
+            let mut b = std::fs::DirBuilder::new();
+            b.mode(0o700);
+            b
+        };
+        #[cfg(not(unix))]
+        let builder = std::fs::DirBuilder::new();
         builder.create(&path).with_context(|| {
             format!(
                 "failed to create private temporary directory: {}",
