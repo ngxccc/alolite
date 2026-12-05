@@ -1,7 +1,9 @@
+import { useUIStore } from "@/stores";
 import { useEffect, useState } from "react";
 import {
   Download,
   ExternalLink,
+  Loader2,
   FileText,
   ImageOff,
   Phone,
@@ -325,12 +327,16 @@ export function FileMessageMedia({
 }
 
 export function LinkPreviewCard({ msg }: { msg: ChatMessage }) {
-  if (!msg.link_url) return null;
+  const linkUrl = msg.link_url?.trim() ?? "";
+  const isScanning = useUIStore((s) => Boolean(linkUrl && s.scanningExternalUrl === linkUrl));
+  if (!linkUrl) return null;
   return (
     <Button
       type="button"
       variant="ghost"
-      onClick={() => void openSafeExternalUrl(msg.link_url!)}
+      disabled={isScanning}
+      aria-busy={isScanning}
+      onClick={() => void openSafeExternalUrl(linkUrl)}
       className="mt-2 block h-auto w-full max-w-90 rounded-[6px] border border-border/60 bg-background/50 p-2.5 text-left font-normal whitespace-normal transition-colors hover:bg-background/80"
     >
       {msg.link_thumb ? (
@@ -344,16 +350,30 @@ export function LinkPreviewCard({ msg }: { msg: ChatMessage }) {
       ) : null}
       <div className="flex items-start gap-1.5">
         {!msg.link_thumb ? (
-          <ExternalLink className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+          isScanning ? (
+            <Loader2
+              className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-primary"
+              aria-hidden="true"
+            />
+          ) : (
+            <ExternalLink className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+          )
         ) : null}
         <div className="min-w-0">
           <div className="truncate text-sm font-semibold text-foreground">
-            {msg.link_title ?? msg.link_url}
+            {msg.link_title ?? linkUrl}
           </div>
           {msg.link_desc ? (
             <div className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{msg.link_desc}</div>
           ) : null}
-          {msg.link_src ? (
+          {isScanning ? (
+            <div className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+              {msg.link_thumb ? (
+                <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
+              ) : null}
+              <span>Đang kiểm tra an toàn liên kết…</span>
+            </div>
+          ) : msg.link_src ? (
             <div className="mt-1 truncate text-xs text-primary">{msg.link_src}</div>
           ) : null}
         </div>

@@ -23,6 +23,7 @@ export interface UIState {
   wipeConfirmOpen: boolean;
   imageViewerState: ImageViewerState | null;
   unsafeUrlPrompt: UnsafeUrlPromptState | null;
+  scanningExternalUrl: string | null;
 
   inChatSearchOpen: boolean;
   inChatSearchQuery: string;
@@ -56,6 +57,7 @@ export interface UIState {
   setWipeConfirmOpen: (open: boolean) => void;
   setImageViewerState: (viewer: ImageViewerState | null) => void;
   setUnsafeUrlPrompt: (prompt: UnsafeUrlPromptState | null) => void;
+  setScanningExternalUrl: (url: string | null) => void;
 
   setInChatSearchOpen: (open: boolean) => void;
   setInChatSearchQuery: (query: string) => void;
@@ -101,6 +103,7 @@ export const useUIStore = create<UIState>()(
     wipeConfirmOpen: false,
     imageViewerState: null,
     unsafeUrlPrompt: null,
+    scanningExternalUrl: null,
 
     inChatSearchOpen: false,
     inChatSearchQuery: "",
@@ -179,6 +182,11 @@ export const useUIStore = create<UIState>()(
     setUnsafeUrlPrompt: (prompt) =>
       set((state) => {
         state.unsafeUrlPrompt = prompt;
+      }),
+
+    setScanningExternalUrl: (url) =>
+      set((state) => {
+        state.scanningExternalUrl = url;
       }),
 
     setInChatSearchOpen: (open) =>

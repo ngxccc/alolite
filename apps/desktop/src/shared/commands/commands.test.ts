@@ -240,4 +240,25 @@ describe("shared/commands stateless IPC dispatchers", () => {
     });
     useUIStore.getState().setUnsafeUrlPrompt(null);
   });
+
+  it("openSafeExternalUrl suppresses rapid double-clicks and tracks scanningExternalUrl state", async () => {
+    const opened: string[] = [];
+    const observedScanning: (string | null)[] = [];
+    setIpcClient({
+      ...getIpcClient(),
+      scanUrlSafety: (url) => {
+        observedScanning.push(useUIStore.getState().scanningExternalUrl);
+        return Promise.resolve({ url, verdict: "safe" });
+      },
+      openExternalUrl: (url) => {
+        opened.push(url);
+        return Promise.resolve();
+      },
+    });
+    await openSafeExternalUrl("https://double-click.example");
+    await openSafeExternalUrl("https://double-click.example");
+    expect(observedScanning).toEqual(["https://double-click.example"]);
+    expect(useUIStore.getState().scanningExternalUrl).toBeNull();
+    expect(opened).toEqual(["https://double-click.example"]);
+  });
 });

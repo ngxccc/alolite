@@ -203,6 +203,8 @@ export function openExternalUrl(url: string): Promise<void> {
 }
 
 const pendingUrlScans = new Set<string>();
+const recentOpenedUrls = new Map<string, number>();
+const URL_OPEN_COOLDOWN_MS = 600;
 
 export function scanUrlSafety(url: string): Promise<UrlSafetyCheckResult> {
   return getIpcClient().scanUrlSafety(url);
@@ -210,10 +212,17 @@ export function scanUrlSafety(url: string): Promise<UrlSafetyCheckResult> {
 
 export async function openSafeExternalUrl(url: string): Promise<void> {
   const trimmed = url.trim();
-  if (!trimmed || pendingUrlScans.has(trimmed)) {
+  const now = Date.now();
+  const lastOpenedAt = recentOpenedUrls.get(trimmed);
+  if (
+    !trimmed ||
+    pendingUrlScans.has(trimmed) ||
+    (lastOpenedAt !== undefined && now - lastOpenedAt < URL_OPEN_COOLDOWN_MS)
+  ) {
     return;
   }
   pendingUrlScans.add(trimmed);
+  useUIStore.getState().setScanningExternalUrl(trimmed);
   try {
     let result: UrlSafetyCheckResult;
     try {
@@ -228,9 +237,13 @@ export async function openSafeExternalUrl(url: string): Promise<void> {
       });
       return;
     }
+    recentOpenedUrls.set(trimmed, Date.now());
     await openExternalUrl(trimmed);
   } finally {
     pendingUrlScans.delete(trimmed);
+    if (useUIStore.getState().scanningExternalUrl === trimmed) {
+      useUIStore.getState().setScanningExternalUrl(null);
+    }
   }
 }
 

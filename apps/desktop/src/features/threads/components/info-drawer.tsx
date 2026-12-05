@@ -11,6 +11,7 @@ import {
   ChevronDown,
   ChevronRight,
   FileText,
+  Loader2,
   Pencil,
   Pin,
   Trash2,
@@ -24,6 +25,7 @@ import {
   acceptFriend,
   addFriend,
   deleteThreadWithFeedback,
+  openSafeExternalUrl,
   rejectFriend,
   setContactAlias,
   undoFriend,
@@ -139,6 +141,7 @@ export function InfoDrawer() {
   const userOnlineMap = useContactsStore((s) => s.userOnlineMap);
   const contactAliases = useContactsStore((s) => s.contactAliases);
   const setImageViewerState = useUIStore((s) => s.setImageViewerState);
+  const scanningExternalUrl = useUIStore((s) => s.scanningExternalUrl);
 
   const [membersExpanded, setMembersExpanded] = useState(true);
   const [aliasDialogOpen, setAliasDialogOpen] = useState(false);
@@ -465,20 +468,35 @@ export function InfoDrawer() {
           ) : (
             <div className="flex flex-col gap-2">
               <span className="text-xs font-medium text-muted-foreground">Liên kết gần đây</span>
-              {sharedLinks.map((m) => (
-                <a
-                  key={m.id || m.ts}
-                  href={m.link_url ?? "#"}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex flex-col gap-0.5 rounded-md border border-border bg-background p-2 transition-colors hover:bg-accent"
-                >
-                  <span className="truncate text-xs font-medium text-foreground">
-                    {m.link_title || m.link_url}
-                  </span>
-                  <span className="truncate text-[11px] text-muted-foreground">{m.link_url}</span>
-                </a>
-              ))}
+              {sharedLinks.map((m) => {
+                const linkUrl = m.link_url?.trim() ?? "";
+                const isScanning = Boolean(linkUrl && scanningExternalUrl === linkUrl);
+                return (
+                  <Button
+                    key={m.id || m.ts}
+                    type="button"
+                    variant="ghost"
+                    disabled={!linkUrl || isScanning}
+                    aria-busy={isScanning}
+                    onClick={() => linkUrl && void openSafeExternalUrl(linkUrl)}
+                    className="flex h-auto w-full flex-col items-start gap-0.5 rounded-md border border-border bg-background p-2 text-left font-normal transition-colors hover:bg-accent"
+                  >
+                    <span className="w-full truncate text-xs font-medium text-foreground">
+                      {m.link_title || linkUrl}
+                    </span>
+                    <span className="flex w-full items-center gap-1 truncate text-[11px] text-muted-foreground">
+                      {isScanning ? (
+                        <>
+                          <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
+                          <span>Đang kiểm tra an toàn liên kết…</span>
+                        </>
+                      ) : (
+                        linkUrl
+                      )}
+                    </span>
+                  </Button>
+                );
+              })}
             </div>
           )}
         </TabsContent>
