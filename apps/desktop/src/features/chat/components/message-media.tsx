@@ -22,7 +22,9 @@ import { MessageText } from "./message-text";
 import { jxlToJpgUrl } from "@/shared/utils/text";
 import {
   type CallCardMeta,
-  isGifUrl,
+  formatFileSize,
+  resolvePhotoMediaUrls,
+  resolveVideoFileName,
   shouldHideMediaCaption,
   stickerThumbnailUrl,
 } from "@/shared/domain/messages";
@@ -53,12 +55,7 @@ export function PhotoMessageMedia({
   flush?: boolean;
   onOpenViewer: (texKey: string, fullUrl: string) => void;
 }) {
-  const rawUrl = msg.link_url ?? (isGifUrl(msg.text) ? msg.text.trim() : "");
-  const isGif = msg.kind === "gif" || isGifUrl(rawUrl) || isGifUrl(msg.link_title);
-  const initialSrc = isGif
-    ? rawUrl || jxlToJpgUrl(msg.link_thumb ?? "")
-    : jxlToJpgUrl(msg.link_thumb ?? rawUrl);
-  const fullUrl = rawUrl || initialSrc;
+  const { isGif, initialSrc, fallbackSrc, fullUrl } = resolvePhotoMediaUrls(msg);
   const [src, setSrc] = useState(initialSrc);
   const [loadFailed, setLoadFailed] = useState(false);
   const key = `img_${msg.id || msg.ts}`;
@@ -81,9 +78,8 @@ export function PhotoMessageMedia({
             loading="lazy"
             decoding="async"
             onError={() => {
-              const fallback = isGif ? jxlToJpgUrl(msg.link_thumb ?? "") : jxlToJpgUrl(rawUrl);
-              if (fallback && fallback !== src) {
-                setSrc(fallback);
+              if (fallbackSrc && fallbackSrc !== src) {
+                setSrc(fallbackSrc);
               } else {
                 setLoadFailed(true);
               }
@@ -167,12 +163,7 @@ export function VideoMessageMedia({
   const [posterFailed, setPosterFailed] = useState(false);
   const videoUrl = msg.link_url ?? "";
   const posterUrl = msg.link_thumb ? jxlToJpgUrl(msg.link_thumb) : undefined;
-  const fileName =
-    msg.link_title && !msg.link_title.startsWith("[")
-      ? msg.link_title.endsWith(".mp4")
-        ? msg.link_title
-        : `${msg.link_title}.mp4`
-      : "video.mp4";
+  const fileName = resolveVideoFileName(msg.link_title);
 
   useEffect(() => {
     setPlaying(false);
@@ -280,27 +271,6 @@ export function VideoMessageMedia({
       ) : null}
     </div>
   );
-}
-
-export function fileIconColor(fileName?: string): string {
-  const ext = (fileName ?? "").split(".").pop()?.toLowerCase() ?? "";
-  if (["pdf"].includes(ext)) return "bg-red-500";
-  if (["doc", "docx"].includes(ext)) return "bg-blue-600";
-  if (["xls", "xlsx"].includes(ext)) return "bg-green-600";
-  if (["ppt", "pptx"].includes(ext)) return "bg-orange-500";
-  if (["zip", "rar", "7z"].includes(ext)) return "bg-yellow-600";
-  if (["mp3", "ogg", "wav", "aac"].includes(ext)) return "bg-purple-500";
-  return "bg-primary";
-}
-
-export function formatFileSize(desc?: string): string {
-  if (!desc) return "";
-  if (/[KMG]B/i.test(desc)) return desc;
-  const n = parseFloat(desc);
-  if (isNaN(n)) return desc;
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
 export function FileMessageMedia({

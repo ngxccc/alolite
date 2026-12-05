@@ -1,6 +1,17 @@
 import { describe, expect, it } from "bun:test";
 import type { ChatMessage } from "@/shared/types/ipc.generated";
-import { isFileMessage, isPhotoMessage, parseCallCard, stickerThumbnailUrl } from "./messages";
+import {
+  classifyMessageBubble,
+  extractThreadSharedMedia,
+  formatFileSize,
+  isFileMessage,
+  isPhotoMessage,
+  parseCallCard,
+  resolveDeliveryLabel,
+  resolvePhotoMediaUrls,
+  resolveVideoFileName,
+  stickerThumbnailUrl,
+} from "./messages";
 
 function msg(patch: Partial<ChatMessage>): ChatMessage {
   return {
@@ -100,5 +111,127 @@ describe("chat message utils", () => {
   it("builds Onion and standard sticker CDN URLs", () => {
     expect(stickerThumbnailUrl({ sticker_id: 5, cate_id: 0 })).toContain("/default/thumb/5.png");
     expect(stickerThumbnailUrl({ sticker_id: 98930, cate_id: 61900 })).toContain("eid=98930");
+  });
+
+  it("classifies message bubbles with strict precedence (recalled > sticker > call > video > photo > file > text)", () => {
+    const sample: ChatMessage = {
+      id: "1",
+      sender: "A",
+      text: "",
+      time: "10:00",
+      is_outgoing: false,
+      ts: 1000,
+    };
+    expect(
+      classifyMessageBubble({
+        ...sample,
+        text: "[Tin nhắn đã thu hồi]",
+        sticker_id: 1,
+        link_url: "https://cdn.example/a.jpg",
+      }).kind,
+    ).toBe("recalled");
+
+    expect(
+      classifyMessageBubble({
+        ...sample,
+        sticker_id: 42,
+        link_url: "https://cdn.example/a.jpg",
+      }).kind,
+    ).toBe("sticker");
+
+    expect(
+      classifyMessageBubble({
+        ...sample,
+        kind: "call",
+        call_outcome: "missed",
+        text: "Cuộc gọi nhỡ",
+      }).kind,
+    ).toBe("call");
+
+    expect(
+      classifyMessageBubble({
+        ...sample,
+        kind: "video",
+        link_url: "https://cdn.example/v.mp4",
+      }).kind,
+    ).toBe("video");
+
+    expect(
+      classifyMessageBubble({
+        ...sample,
+        text: "https://media.example/funny.gif",
+      }).kind,
+    ).toBe("photo");
+
+    expect(
+      classifyMessageBubble({
+        ...sample,
+        kind: "file",
+        link_url: "https://cdn.example/doc.pdf",
+      }).kind,
+    ).toBe("file");
+
+    expect(classifyMessageBubble({ ...sample, text: "Hello" }).kind).toBe("text");
+  });
+
+  it("extracts shared photos, files, and links while excluding recalled messages, stickers, and calls", () => {
+    const sample: ChatMessage = {
+      id: "0",
+      sender: "A",
+      text: "",
+      time: "10:00",
+      is_outgoing: false,
+      ts: 1000,
+    };
+    const msgs: ChatMessage[] = [
+      { ...sample, id: "recalled", text: "[Tin nhắn đã thu hồi]", link_url: "https://a.com/x.jpg" },
+      { ...sample, id: "stk", sticker_id: 7, link_url: "https://a.com/stk.png" },
+      { ...sample, id: "call", kind: "call", call_outcome: "completed", link_url: "https://a.com" },
+      { ...sample, id: "gif", text: "https://media.example/cat.gif" },
+      { ...sample, id: "file", kind: "file", link_url: "https://cdn.example/a.pdf" },
+      { ...sample, id: "link", text: "Read this", link_url: "https://docs.example.com" },
+    ];
+    const shared = extractThreadSharedMedia(msgs);
+    expect(shared.photos.map((m) => m.id)).toEqual(["gif"]);
+    expect(shared.files.map((m) => m.id)).toEqual(["file"]);
+    expect(shared.links.map((m) => m.id)).toEqual(["link"]);
+  });
+
+  it("resolves photo URLs, video filenames, file sizes, and delivery labels", () => {
+    const sample: ChatMessage = {
+      id: "1",
+      sender: "A",
+      text: "",
+      time: "10:00",
+      is_outgoing: false,
+      ts: 1000,
+    };
+    const photo = resolvePhotoMediaUrls({
+      ...sample,
+      link_url: "https://cdn.zdn.vn/photo.jxl",
+      link_thumb: "https://cdn.zdn.vn/thumb.jxl",
+    });
+    expect(photo.isGif).toBe(false);
+    expect(photo.initialSrc).toContain(".jpg");
+    expect(photo.fallbackSrc).toContain(".jpg");
+
+    expect(resolveVideoFileName("clip")).toBe("clip.mp4");
+    expect(resolveVideoFileName("clip.mp4")).toBe("clip.mp4");
+    expect(resolveVideoFileName("[Video]")).toBe("video.mp4");
+
+    expect(formatFileSize("512")).toBe("512 B");
+    expect(formatFileSize("2048")).toBe("2.0 KB");
+    expect(formatFileSize("2097152")).toBe("2.0 MB");
+    expect(formatFileSize("3.5 MB")).toBe("3.5 MB");
+
+    expect(resolveDeliveryLabel({ is_outgoing: false, delivery: "Read" })).toBeNull();
+    expect(resolveDeliveryLabel({ is_outgoing: true, delivery: "Read" })).toEqual({
+      label: "· Đã xem",
+      emphasized: true,
+    });
+    expect(resolveDeliveryLabel({ is_outgoing: true, delivery: "Delivered" })).toEqual({
+      label: "· Đã gửi",
+      emphasized: false,
+    });
   });
 });

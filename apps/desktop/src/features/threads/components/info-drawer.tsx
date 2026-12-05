@@ -49,7 +49,7 @@ import {
   useUIStore,
   type ImageViewerState,
 } from "@/stores";
-import { isFileMessage, isPhotoMessage, isVideoMessage } from "@/shared/domain/messages";
+import { extractThreadSharedMedia } from "@/shared/domain/messages";
 import {
   isCloudThread,
   isThreadMuted,
@@ -158,22 +158,11 @@ export function InfoDrawer() {
   const pinned = isThreadPinned(thread, settings);
   const memberCount = threadMemberCount(thread);
 
-  const sharedPhotos = thread.messages
-    .filter((m) => isPhotoMessage(m) && Boolean(m.link_thumb ?? m.link_url))
-    .slice(-12)
-    .toReversed();
-
-  const sharedFiles = thread.messages
-    .filter((m) => isFileMessage(m) && Boolean(m.link_url || m.link_title || m.text))
-    .slice(-10)
-    .toReversed();
-
-  const sharedLinks = thread.messages
-    .filter(
-      (m) => Boolean(m.link_url) && !isPhotoMessage(m) && !isFileMessage(m) && !isVideoMessage(m),
-    )
-    .slice(-10)
-    .toReversed();
+  const {
+    photos: sharedPhotos,
+    files: sharedFiles,
+    links: sharedLinks,
+  } = extractThreadSharedMedia(thread.messages);
 
   const handleTogglePin = () => {
     void togglePinThread(thread.id, thread.is_group);

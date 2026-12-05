@@ -1,5 +1,5 @@
 import type { CallOutcome, ChatMessage, StickerItem } from "@/shared/types/ipc.generated";
-import { formatCallDuration } from "@/shared/utils/text";
+import { formatCallDuration, jxlToJpgUrl } from "@/shared/utils/text";
 
 export function stickerCacheKey(stickerId: number, cateId = 0): string {
   return `stk_${cateId}_${stickerId}`;
@@ -206,4 +206,116 @@ export function shouldHideMediaCaption(msg: ChatMessage): boolean {
     return true;
   }
   return false;
+}
+
+export type MessageBubbleClassification =
+  | { kind: "recalled" }
+  | { kind: "sticker" }
+  | { kind: "call"; callCard: CallCardMeta }
+  | { kind: "video" }
+  | { kind: "photo" }
+  | { kind: "file" }
+  | { kind: "text" };
+
+export function isRecalledMessage(msg: Pick<ChatMessage, "text">): boolean {
+  return msg.text.trim() === "[Tin nhắn đã thu hồi]";
+}
+
+export function classifyMessageBubble(msg: ChatMessage): MessageBubbleClassification {
+  if (isRecalledMessage(msg)) return { kind: "recalled" };
+  if (msg.sticker_id) return { kind: "sticker" };
+  const callCard = parseCallCard(msg);
+  if (callCard) return { kind: "call", callCard };
+  if (isVideoMessage(msg) && Boolean(msg.link_url)) return { kind: "video" };
+  if (isPhotoMessage(msg) && Boolean(msg.link_thumb ?? msg.link_url ?? isGifUrl(msg.text))) {
+    return { kind: "photo" };
+  }
+  if (isFileMessage(msg) && Boolean(msg.link_url)) return { kind: "file" };
+  return { kind: "text" };
+}
+
+export interface ThreadSharedMedia {
+  photos: ChatMessage[];
+  files: ChatMessage[];
+  links: ChatMessage[];
+}
+
+export function extractThreadSharedMedia(
+  messages: readonly ChatMessage[],
+  limits: { photos?: number; files?: number; links?: number } = {},
+): ThreadSharedMedia {
+  const maxPhotos = limits.photos ?? 12;
+  const maxFiles = limits.files ?? 10;
+  const maxLinks = limits.links ?? 10;
+  const photos: ChatMessage[] = [];
+  const files: ChatMessage[] = [];
+  const links: ChatMessage[] = [];
+
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const m = messages[i];
+    if (!m) continue;
+    const classified = classifyMessageBubble(m);
+    if (classified.kind === "photo") {
+      if (photos.length < maxPhotos) photos.push(m);
+    } else if (classified.kind === "file") {
+      if (files.length < maxFiles) files.push(m);
+    } else if (classified.kind === "text" && m.link_url) {
+      if (links.length < maxLinks) links.push(m);
+    }
+    if (photos.length >= maxPhotos && files.length >= maxFiles && links.length >= maxLinks) {
+      break;
+    }
+  }
+
+  return { photos, files, links };
+}
+
+export interface PhotoMediaUrls {
+  rawUrl: string;
+  isGif: boolean;
+  initialSrc: string;
+  fallbackSrc: string;
+  fullUrl: string;
+}
+
+export function resolvePhotoMediaUrls(msg: ChatMessage): PhotoMediaUrls {
+  const rawUrl = msg.link_url ?? (isGifUrl(msg.text) ? msg.text.trim() : "");
+  const isGif = msg.kind === "gif" || isGifUrl(rawUrl) || isGifUrl(msg.link_title);
+  const initialSrc = isGif
+    ? rawUrl || jxlToJpgUrl(msg.link_thumb ?? "")
+    : jxlToJpgUrl(msg.link_thumb ?? rawUrl);
+  const fallbackSrc = isGif ? jxlToJpgUrl(msg.link_thumb ?? "") : jxlToJpgUrl(rawUrl);
+  const fullUrl = rawUrl || initialSrc;
+  return { rawUrl, isGif, initialSrc, fallbackSrc, fullUrl };
+}
+
+export function resolveVideoFileName(linkTitle?: string | null): string {
+  if (linkTitle && !linkTitle.startsWith("[")) {
+    return linkTitle.endsWith(".mp4") ? linkTitle : `${linkTitle}.mp4`;
+  }
+  return "video.mp4";
+}
+
+export function formatFileSize(desc?: string): string {
+  if (!desc) return "";
+  if (/[KMG]B/i.test(desc)) return desc;
+  const n = parseFloat(desc);
+  if (Number.isNaN(n)) return desc;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+export function resolveDeliveryLabel(
+  msg: Pick<ChatMessage, "is_outgoing" | "delivery">,
+): { label: string; emphasized: boolean } | null {
+  if (!msg.is_outgoing) return null;
+  const delivery = msg.delivery as string | undefined;
+  if (delivery === "seen" || delivery === "Read") {
+    return { label: "· Đã xem", emphasized: true };
+  }
+  if (delivery === "sent" || delivery === "ServerAccepted" || delivery === "Delivered") {
+    return { label: "· Đã gửi", emphasized: false };
+  }
+  return null;
 }

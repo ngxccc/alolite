@@ -10,13 +10,7 @@ import {
 } from "@/shared/ui/chat";
 import { cn } from "cn";
 import { useChatStore, useSettingsStore, useUIStore } from "@/stores";
-import {
-  isFileMessage,
-  isGifUrl,
-  isPhotoMessage,
-  isVideoMessage,
-  parseCallCard,
-} from "@/shared/domain/messages";
+import { classifyMessageBubble, resolveDeliveryLabel } from "@/shared/domain/messages";
 import {
   CallCardMedia,
   FileMessageMedia,
@@ -62,21 +56,14 @@ export function MessageBubble({
   const setImageViewerState = useUIStore((s) => s.setImageViewerState);
   const setStatusMessage = useUIStore((s) => s.setStatusMessage);
 
-  const isRecalled = msg.text.trim() === "[Tin nhắn đã thu hồi]";
-  const callCard = parseCallCard(msg);
-  const isBareSticker = Boolean(msg.sticker_id);
+  const bubble = classifyMessageBubble(msg);
+  const isRecalled = bubble.kind === "recalled";
+  const isBareSticker = bubble.kind === "sticker";
   const isTextOrRich = !isBareSticker;
-  const isPhotoBubble =
-    !isRecalled &&
-    !msg.sticker_id &&
-    !callCard &&
-    isPhotoMessage(msg) &&
-    Boolean(msg.link_thumb ?? msg.link_url ?? isGifUrl(msg.text));
-  const isVideoBubble =
-    !isRecalled && !msg.sticker_id && !callCard && isVideoMessage(msg) && Boolean(msg.link_url);
-  const isFileBubble =
-    !isRecalled && !msg.sticker_id && !callCard && isFileMessage(msg) && Boolean(msg.link_url);
-  const isFlushMedia = (isPhotoBubble || isVideoBubble || isFileBubble) && !msg.reply_to_text;
+  const isFlushMedia =
+    (bubble.kind === "photo" || bubble.kind === "video" || bubble.kind === "file") &&
+    !msg.reply_to_text;
+  const deliveryBadge = resolveDeliveryLabel(msg);
   const bubbleVariant = msg.is_outgoing ? "sent" : "received";
 
   const handleReaction = (reaction: string) => {
@@ -151,13 +138,13 @@ export function MessageBubble({
             </Button>
           ) : null}
 
-          {isRecalled ? (
+          {bubble.kind === "recalled" ? (
             <span>Tin nhắn đã được thu hồi</span>
-          ) : msg.sticker_id ? (
+          ) : bubble.kind === "sticker" ? (
             <StickerMessageMedia msg={msg} />
-          ) : callCard ? (
-            <CallCardMedia callCard={callCard} />
-          ) : isVideoBubble ? (
+          ) : bubble.kind === "call" ? (
+            <CallCardMedia callCard={bubble.callCard} />
+          ) : bubble.kind === "video" ? (
             <VideoMessageMedia
               msg={msg}
               mentionNames={mentionNames}
@@ -167,7 +154,7 @@ export function MessageBubble({
               inlineVideoReason={inlineVideoReason}
               onNotify={(message) => showToast(message)}
             />
-          ) : isPhotoBubble ? (
+          ) : bubble.kind === "photo" ? (
             <PhotoMessageMedia
               msg={msg}
               mentionNames={mentionNames}
@@ -182,7 +169,7 @@ export function MessageBubble({
                 })
               }
             />
-          ) : isFileBubble ? (
+          ) : bubble.kind === "file" ? (
             <FileMessageMedia msg={msg} downloadDir={downloadDir} flush={isFlushMedia} />
           ) : (
             <div className="min-w-0">
@@ -206,14 +193,10 @@ export function MessageBubble({
               )}
             >
               {msg.is_starred ? <Star className="h-3 w-3 text-warning" /> : null}
-              {msg.is_outgoing &&
-              ((msg.delivery as string) === "seen" || msg.delivery === "Read") ? (
-                <span className="opacity-80">· Đã xem</span>
-              ) : msg.is_outgoing &&
-                ((msg.delivery as string) === "sent" ||
-                  msg.delivery === "ServerAccepted" ||
-                  msg.delivery === "Delivered") ? (
-                <span className="opacity-60">· Đã gửi</span>
+              {deliveryBadge ? (
+                <span className={deliveryBadge.emphasized ? "opacity-80" : "opacity-60"}>
+                  {deliveryBadge.label}
+                </span>
               ) : null}
             </ChatBubbleTimestamp>
           ) : null}
