@@ -181,6 +181,9 @@ pub enum CoreEvent {
         name: String,
         items: Vec<StickerItem>,
     },
+    StickerDetailLoaded {
+        item: StickerItem,
+    },
     StickerSearchResults {
         keyword: String,
         items: Vec<StickerItem>,

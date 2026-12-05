@@ -29,12 +29,24 @@ pub struct StickerPackInfo {
     pub icon_url: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
 pub struct StickerItem {
     pub sticker_id: u64,
     pub cate_id: u64,
     pub sticker_type: u32,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprite_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumb_url: Option<String>,
+    #[serde(default)]
+    pub total_frames: u32,
+    #[serde(default)]
+    pub duration_ms: u32,
+    #[serde(default)]
+    pub fkey: u32,
+    #[serde(default)]
+    pub ext: u32,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -287,7 +299,21 @@ impl PersonalizedStickerListWireData {
     }
 }
 
-/// Sticker entry accepting both camelCase (catalog) and snake_case (suggest/search) keys.
+fn opt_u64_flex(v: Option<&Value>) -> Option<u64> {
+    v.and_then(|val| {
+        val.as_u64()
+            .or_else(|| val.as_str().and_then(|s| s.trim().parse().ok()))
+    })
+}
+
+fn normalize_https_url(v: Option<&Value>) -> Option<String> {
+    v.and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.replace("http://", "https://"))
+}
+
+/// Sticker entry accepting both camelCase (catalog/detail) and snake_case (suggest/search) keys.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StickerItemWireData {
@@ -303,43 +329,100 @@ pub struct StickerItemWireData {
     pub cate_id_snake: Option<Value>,
     #[serde(rename = "type")]
     pub sticker_type: Option<Value>,
+    #[serde(rename = "stickerSpriteUrl", alias = "sticker_sprite_url")]
+    pub sticker_sprite_url: Option<Value>,
+    #[serde(rename = "stickerWebpUrl", alias = "sticker_webp_url")]
+    pub sticker_webp_url: Option<Value>,
+    #[serde(rename = "stickerUrl", alias = "sticker_url")]
+    pub sticker_url: Option<Value>,
+    #[serde(rename = "totalFrames", alias = "total_frames")]
+    pub total_frames: Option<Value>,
+    #[serde(rename = "duration")]
+    pub duration: Option<Value>,
+    #[serde(rename = "fkey")]
+    pub fkey: Option<Value>,
+    #[serde(rename = "ext")]
+    pub ext: Option<Value>,
 }
 
 impl StickerItemWireData {
     pub fn id(&self) -> Option<u64> {
-        self.id
-            .as_ref()
-            .or(self.sticker_id_camel.as_ref())
-            .and_then(Value::as_u64)
+        opt_u64_flex(self.id.as_ref().or(self.sticker_id_camel.as_ref()))
     }
 
     pub fn sticker_id(&self) -> Option<u64> {
-        self.sticker_id_snake
-            .as_ref()
-            .or(self.id.as_ref())
-            .and_then(Value::as_u64)
+        opt_u64_flex(
+            self.sticker_id_snake
+                .as_ref()
+                .or(self.id.as_ref())
+                .or(self.sticker_id_camel.as_ref()),
+        )
     }
 
     pub fn cate_id(&self, default: u64) -> u64 {
-        self.cate_id_camel
-            .as_ref()
-            .and_then(Value::as_u64)
-            .unwrap_or(default)
+        opt_u64_flex(self.cate_id_camel.as_ref().or(self.cate_id_snake.as_ref())).unwrap_or(default)
     }
 
     pub fn cate_id_snake(&self) -> u64 {
-        self.cate_id_snake
-            .as_ref()
-            .or(self.cate_id_camel.as_ref())
-            .and_then(Value::as_u64)
-            .unwrap_or(0)
+        opt_u64_flex(self.cate_id_snake.as_ref().or(self.cate_id_camel.as_ref())).unwrap_or(0)
     }
 
     pub fn sticker_type(&self) -> u32 {
-        self.sticker_type
-            .as_ref()
-            .and_then(Value::as_u64)
-            .unwrap_or(7) as u32
+        opt_u64_flex(self.sticker_type.as_ref()).unwrap_or(7) as u32
+    }
+
+    pub fn sprite_url(&self) -> Option<String> {
+        normalize_https_url(self.sticker_sprite_url.as_ref())
+    }
+
+    pub fn thumb_url(&self) -> Option<String> {
+        normalize_https_url(self.sticker_webp_url.as_ref())
+            .or_else(|| normalize_https_url(self.sticker_url.as_ref()))
+    }
+
+    pub fn total_frames(&self) -> u32 {
+        opt_u64_flex(self.total_frames.as_ref())
+            .unwrap_or(0)
+            .min(u32::MAX as u64) as u32
+    }
+
+    pub fn duration_ms(&self) -> u32 {
+        opt_u64_flex(self.duration.as_ref())
+            .unwrap_or(0)
+            .min(u32::MAX as u64) as u32
+    }
+
+    pub fn fkey(&self) -> u32 {
+        let total = self.total_frames();
+        let raw = opt_u64_flex(self.fkey.as_ref())
+            .unwrap_or(0)
+            .min(u32::MAX as u64) as u32;
+        if total > 0 {
+            raw.min(total.saturating_sub(1))
+        } else {
+            0
+        }
+    }
+
+    pub fn ext(&self) -> u32 {
+        opt_u64_flex(self.ext.as_ref())
+            .unwrap_or(0)
+            .min(u32::MAX as u64) as u32
+    }
+
+    pub fn to_sticker_item(&self, sticker_id: u64, cate_id: u64, label: String) -> StickerItem {
+        StickerItem {
+            sticker_id,
+            cate_id,
+            sticker_type: self.sticker_type(),
+            label,
+            sprite_url: self.sprite_url(),
+            thumb_url: self.thumb_url(),
+            total_frames: self.total_frames(),
+            duration_ms: self.duration_ms(),
+            fkey: self.fkey(),
+            ext: self.ext(),
+        }
     }
 }
 
@@ -639,6 +722,7 @@ pub async fn fetch_sticker_pack_items(
                 cate_id: 0,
                 sticker_type: 7,
                 label: format!("Củ hành #{id}"),
+                ..Default::default()
             })
             .collect());
     }
@@ -649,7 +733,7 @@ pub async fn fetch_sticker_pack_items(
         reason = "best-effort sticker cache directory creation"
     )]
     let _ = std::fs::create_dir_all(&cache_dir);
-    let cache_path = cache_dir.join(format!("pack_{cate_id}.json"));
+    let cache_path = cache_dir.join(format!("pack_v2_{cate_id}.json"));
     if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
         if let Ok(cached) = serde_json::from_str::<Vec<StickerItem>>(&raw_cache) {
             if !cached.is_empty() {
@@ -673,12 +757,11 @@ pub async fn fetch_sticker_pack_items(
         let Some(sid) = wire.id() else {
             continue;
         };
-        items.push(StickerItem {
-            sticker_id: sid,
-            cate_id: wire.cate_id(cate_id),
-            sticker_type: wire.sticker_type(),
-            label: format!("{pack_name} #{}", idx + 1),
-        });
+        items.push(wire.to_sticker_item(
+            sid,
+            wire.cate_id(cate_id),
+            format!("{pack_name} #{}", idx + 1),
+        ));
     }
 
     if !items.is_empty() {
@@ -691,6 +774,44 @@ pub async fn fetch_sticker_pack_items(
         }
     }
     Ok(items)
+}
+
+pub async fn fetch_sticker_detail(s: &Session, sticker_id: u64) -> Result<StickerItem> {
+    let cache_dir = s.paths.stickers_cache_dir();
+    #[allow(
+        clippy::let_underscore_must_use,
+        reason = "best-effort sticker cache directory creation"
+    )]
+    let _ = std::fs::create_dir_all(&cache_dir);
+    let cache_path = cache_dir.join(format!("detail_{sticker_id}.json"));
+    if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
+        if let Ok(cached) = serde_json::from_str::<StickerItem>(&raw_cache) {
+            if cached.sticker_id == sticker_id {
+                return Ok(cached);
+            }
+        }
+    }
+
+    require_login(s)?;
+    let dec = s
+        .api_get(
+            registry::sticker::STICKER_DETAIL,
+            Some(&json!({ "sid": sticker_id })),
+        )
+        .await?;
+    let payload = dec.get("data").unwrap_or(&dec);
+    let wire = StickerItemWireData::from_value(payload);
+    let sid = wire.id().or_else(|| wire.sticker_id()).unwrap_or(sticker_id);
+    let item = wire.to_sticker_item(sid, wire.cate_id_snake(), format!("Sticker #{sid}"));
+
+    if let Ok(txt) = serde_json::to_string(&item) {
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort sticker detail cache write"
+        )]
+        let _ = std::fs::write(&cache_path, txt);
+    }
+    Ok(item)
 }
 
 pub fn normalize_sticker_keyword(s: &str) -> String {
@@ -866,7 +987,14 @@ pub async fn fetch_sticker_suggest_keywords(s: &Session) -> Result<Vec<String>> 
     Ok(fetch_sticker_suggest_keyword_set(s).await?.keywords)
 }
 
-async fn query_sticker_endpoints_once(s: &Session, queries: &[String]) -> Vec<(u64, u64, u32, u8)> {
+struct ScoredStickerMatch {
+    cate_id: u64,
+    sticker_id: u64,
+    wire: StickerItemWireData,
+    score: u8,
+}
+
+async fn query_sticker_endpoints_once(s: &Session, queries: &[String]) -> Vec<ScoredStickerMatch> {
     let mut futs = Vec::with_capacity(queries.len());
     for (q_idx, q) in queries.iter().enumerate() {
         let sugg_body = obj(&[
@@ -892,7 +1020,7 @@ async fn query_sticker_endpoints_once(s: &Session, queries: &[String]) -> Vec<(u
                     Some((
                         wire.cate_id_snake(),
                         sid,
-                        wire.sticker_type(),
+                        wire,
                         if is_primary { 3u8 } else { 2u8 },
                     ))
                 })
@@ -924,7 +1052,7 @@ async fn query_sticker_endpoints_once(s: &Session, queries: &[String]) -> Vec<(u
                     Some((
                         wire.cate_id_snake(),
                         sid,
-                        wire.sticker_type(),
+                        wire,
                         if is_primary { 3u8 } else { 2u8 },
                     ))
                 })
@@ -937,25 +1065,30 @@ async fn query_sticker_endpoints_once(s: &Session, queries: &[String]) -> Vec<(u
         futures_util::future::join_all(search_futs)
     );
 
-    let mut score_map: HashMap<u64, (u64, u32, u8)> = HashMap::new();
+    let mut score_map: HashMap<u64, ScoredStickerMatch> = HashMap::new();
     for batch in sugg_batches.into_iter().chain(search_batches) {
-        for (cid, sid, stype, weight) in batch {
+        for (cid, sid, wire, weight) in batch {
             score_map
                 .entry(sid)
                 .and_modify(|e| {
-                    e.2 = e.2.saturating_add(weight);
-                    if e.0 == 0 && cid > 0 {
-                        e.0 = cid;
+                    e.score = e.score.saturating_add(weight);
+                    if e.cate_id == 0 && cid > 0 {
+                        e.cate_id = cid;
+                    }
+                    if e.wire.sprite_url().is_none() && wire.sprite_url().is_some() {
+                        e.wire = wire.clone();
                     }
                 })
-                .or_insert((cid, stype, weight));
+                .or_insert(ScoredStickerMatch {
+                    cate_id: cid,
+                    sticker_id: sid,
+                    wire,
+                    score: weight,
+                });
         }
     }
 
-    score_map
-        .into_iter()
-        .map(|(sid, (cid, stype, score))| (cid, sid, stype, score))
-        .collect()
+    score_map.into_values().collect()
 }
 
 pub async fn search_stickers_by_keyword(s: &Session, keyword: &str) -> Result<Vec<StickerItem>> {
@@ -969,7 +1102,7 @@ pub async fn search_stickers_by_keyword(s: &Session, keyword: &str) -> Result<Ve
         reason = "best-effort sticker cache directory creation"
     )]
     let _ = std::fs::create_dir_all(&cache_dir);
-    let cache_path = cache_dir.join(format!("suggest_v2_{}.json", md5_hex(&kw)));
+    let cache_path = cache_dir.join(format!("suggest_v3_{}.json", md5_hex(&kw)));
     if let Ok(raw_cache) = std::fs::read_to_string(&cache_path) {
         if let Ok(cached) = serde_json::from_str::<Vec<StickerItem>>(&raw_cache) {
             if !cached.is_empty() {
@@ -1012,44 +1145,40 @@ pub async fn search_stickers_by_keyword(s: &Session, keyword: &str) -> Result<Ve
     ];
     let has_modern_char = raw_items
         .iter()
-        .any(|(cid, _, _, _)| *cid >= 10000 && !LEGACY_NON_CHAR_PACKS.contains(cid));
+        .any(|m| m.cate_id >= 10000 && !LEGACY_NON_CHAR_PACKS.contains(&m.cate_id));
     if has_modern_char {
-        raw_items.retain(|(cid, _, _, _)| *cid >= 10000 && !LEGACY_NON_CHAR_PACKS.contains(cid));
+        raw_items.retain(|m| m.cate_id >= 10000 && !LEGACY_NON_CHAR_PACKS.contains(&m.cate_id));
     }
-    raw_items.sort_by(|a, b| b.3.cmp(&a.3).then_with(|| b.0.cmp(&a.0)));
+    raw_items.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| b.cate_id.cmp(&a.cate_id)));
 
     let mut pack_counts: HashMap<u64, usize> = HashMap::new();
     let mut out = Vec::with_capacity(24);
     let mut deferred = Vec::new();
-    for &(cid, sid, stype, _) in &raw_items {
-        let cnt = pack_counts.entry(cid).or_insert(0);
+    for m in raw_items {
+        let cnt = pack_counts.entry(m.cate_id).or_insert(0);
         if *cnt >= 2 {
-            deferred.push((cid, sid, stype));
+            deferred.push(m);
             continue;
         }
         *cnt += 1;
         let idx = out.len() + 1;
-        out.push(StickerItem {
-            sticker_id: sid,
-            cate_id: cid,
-            sticker_type: stype,
-            label: format!("{kw} #{idx}"),
-        });
+        out.push(
+            m.wire
+                .to_sticker_item(m.sticker_id, m.cate_id, format!("{kw} #{idx}")),
+        );
         if out.len() >= 24 {
             break;
         }
     }
-    for (cid, sid, stype) in deferred {
+    for m in deferred {
         if out.len() >= 24 {
             break;
         }
         let idx = out.len() + 1;
-        out.push(StickerItem {
-            sticker_id: sid,
-            cate_id: cid,
-            sticker_type: stype,
-            label: format!("{kw} #{idx}"),
-        });
+        out.push(
+            m.wire
+                .to_sticker_item(m.sticker_id, m.cate_id, format!("{kw} #{idx}")),
+        );
     }
 
     if !out.is_empty() {
@@ -1298,5 +1427,42 @@ mod tests {
         assert_eq!(rec.msg_id, "s-1");
         let _ = bad_h.join().unwrap();
         assert_eq!(good_h.join().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn parses_sprite_sheet_metadata_and_clamps_fkey() {
+        let wire = StickerItemWireData::from_value(&serde_json::json!({
+            "id": 101001,
+            "cateId": 12815,
+            "type": 7,
+            "stickerSpriteUrl": "http://stc-stick.zdn.vn/sprites/101001.png",
+            "stickerWebpUrl": "http://stc-stick.zdn.vn/webp/101001.webp",
+            "stickerUrl": "http://stc-stick.zdn.vn/png/101001.png",
+            "totalFrames": "12",
+            "duration": 80,
+            "fkey": 99,
+            "ext": 1
+        }));
+        let item = wire.to_sticker_item(101001, 12815, "Bé Hai #1".into());
+        assert_eq!(
+            item.sprite_url.as_deref(),
+            Some("https://stc-stick.zdn.vn/sprites/101001.png")
+        );
+        assert_eq!(
+            item.thumb_url.as_deref(),
+            Some("https://stc-stick.zdn.vn/webp/101001.webp")
+        );
+        assert_eq!(item.total_frames, 12);
+        assert_eq!(item.duration_ms, 80);
+        assert_eq!(item.fkey, 11);
+        assert_eq!(item.ext, 1);
+
+        let legacy: StickerItem = serde_json::from_str(
+            r#"{"sticker_id":98930,"cate_id":61900,"sticker_type":7,"label":"Zapy #1"}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.sprite_url, None);
+        assert_eq!(legacy.total_frames, 0);
+        assert_eq!(legacy.duration_ms, 0);
     }
 }

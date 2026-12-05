@@ -16,6 +16,20 @@ const RECENT_EMOJIS_STORAGE_KEY = "alolite.recentEmojis";
 const RECENT_GIFS_STORAGE_KEY = "alolite.recentGifs";
 const LOCAL_PACKS_STORAGE_KEY = "alolite.localStickerPacks";
 
+function indexStickerDetails(
+  details: Record<number, StickerItem | undefined>,
+  items: StickerItem[],
+): void {
+  for (const item of items) {
+    if (
+      item.sticker_id > 0 &&
+      (item.sprite_url || item.thumb_url || (item.total_frames ?? 0) >= 2 || item.ext === 2)
+    ) {
+      details[item.sticker_id] = item;
+    }
+  }
+}
+
 function mergeUniqueGifs(existing: GifItem[], incoming: GifItem[]): GifItem[] {
   const seen = new Set(existing.map((g) => g.id));
   const merged = [...existing];
@@ -58,6 +72,7 @@ export interface PickerCatalogState {
   localStickerPacks: StickerPackInfo[];
   stickerStoreLoading: boolean;
   stickerPackItems: Record<number, StickerItem[] | undefined>;
+  stickerDetails: Record<number, StickerItem | undefined>;
   stickerSearchResults: StickerItem[];
   stickerSearchLoading: boolean;
   recentGifs: GifItem[];
@@ -90,6 +105,7 @@ export interface PickerCatalogState {
   moveLocalStickerPack: (packId: number, direction: "up" | "down") => void;
   setStickerStoreLoading: (loading: boolean) => void;
   setStickerPackItems: (cateId: number, items: StickerItem[]) => void;
+  setStickerDetail: (item: StickerItem) => void;
   setStickerSearchResults: (items: StickerItem[]) => void;
   setStickerSearchLoading: (loading: boolean) => void;
   recordRecentGif: (gif: GifItem) => void;
@@ -133,6 +149,7 @@ export const usePickerCatalogStore = create<PickerCatalogState>()(
     localStickerPacks: readStoredJson<StickerPackInfo[]>(LOCAL_PACKS_STORAGE_KEY, []),
     stickerStoreLoading: false,
     stickerPackItems: {},
+    stickerDetails: {},
     stickerSearchResults: [],
     stickerSearchLoading: false,
     recentGifs: readStoredJson<GifItem[]>(RECENT_GIFS_STORAGE_KEY, []),
@@ -157,11 +174,13 @@ export const usePickerCatalogStore = create<PickerCatalogState>()(
     setPopularStickers: (items) =>
       set((state) => {
         state.popularStickers = items;
+        indexStickerDetails(state.stickerDetails, items);
       }),
 
     setOnionStickers: (items) =>
       set((state) => {
         state.onionStickers = items;
+        indexStickerDetails(state.stickerDetails, items);
       }),
 
     recordRecentSticker: (item) =>
@@ -230,12 +249,21 @@ export const usePickerCatalogStore = create<PickerCatalogState>()(
     setStickerPackItems: (cateId, items) =>
       set((state) => {
         state.stickerPackItems[cateId] = items;
+        indexStickerDetails(state.stickerDetails, items);
+      }),
+
+    setStickerDetail: (item) =>
+      set((state) => {
+        if (item.sticker_id > 0) {
+          state.stickerDetails[item.sticker_id] = item;
+        }
       }),
 
     setStickerSearchResults: (items) =>
       set((state) => {
         state.stickerSearchResults = items;
         state.stickerSearchLoading = false;
+        indexStickerDetails(state.stickerDetails, items);
       }),
 
     setStickerSearchLoading: (loading) =>
@@ -346,6 +374,7 @@ export const usePickerCatalogStore = create<PickerCatalogState>()(
         writeStoredJson(LOCAL_PACKS_STORAGE_KEY, []);
         state.stickerStoreLoading = false;
         state.stickerPackItems = {};
+        state.stickerDetails = {};
         state.stickerSearchResults = [];
         state.stickerSearchLoading = false;
         state.recentGifs = [];

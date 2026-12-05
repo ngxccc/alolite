@@ -567,6 +567,11 @@ pub mod sticker {
         ApiDomain::Sticker,
         "/api/message/sticker/category/detail",
     );
+    pub const STICKER_DETAIL: CommandSpec = CommandSpec::new(
+        11279,
+        ApiDomain::Sticker,
+        "/api/message/sticker/sticker_detail",
+    );
     pub const CATEGORY_DETAIL: CommandSpec = CommandSpec::new(
         11284,
         ApiDomain::Sticker,
@@ -690,6 +695,7 @@ mod tests {
             social::FRIEND_UNDO,
             social::GROUP_MEMBERS,
             social::PROFILE_LAST_ONLINE,
+            sticker::STICKER_DETAIL,
             sticker::CATEGORY_DETAIL,
             sticker::SUGGEST_KEYWORDS,
             sticker::SUGGEST_STICKERS,

@@ -172,6 +172,9 @@ impl CoreEngine {
             CoreCommand::FetchStickerPack { cate_id, name } => {
                 self.fetch_sticker_pack(cate_id, name).await;
             }
+            CoreCommand::FetchStickerDetail { sticker_id } => {
+                self.fetch_sticker_detail(sticker_id).await;
+            }
             CoreCommand::SearchStickers { keyword } => self.search_stickers(keyword).await,
             CoreCommand::SuggestComposerStickers { keyword } => {
                 self.suggest_composer_stickers(keyword).await;

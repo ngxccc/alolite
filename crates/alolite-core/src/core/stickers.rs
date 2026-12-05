@@ -19,6 +19,7 @@ impl PresetSticker {
             cate_id: self.cate_id,
             sticker_type: self.sticker_type,
             label: self.label.to_string(),
+            ..Default::default()
         }
     }
 }
@@ -88,6 +89,7 @@ pub fn builtin_pack_stickers(
                         cate_id: custom.cate_id,
                         sticker_type: custom.sticker_type,
                         label: format!("{} #{}", custom.name, i + 1),
+                        ..Default::default()
                     })
                     .collect(),
             );
@@ -117,6 +119,7 @@ pub fn builtin_pack_stickers(
                 cate_id,
                 sticker_type: 7,
                 label: format!("{name} #{}", i + 1),
+                ..Default::default()
             })
             .collect(),
     )

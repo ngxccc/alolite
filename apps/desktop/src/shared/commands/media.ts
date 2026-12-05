@@ -20,6 +20,10 @@ export function fetchStickerPack(packId: number, packName: string): Promise<void
   return getIpcClient().fetchStickerPack(packId, packName);
 }
 
+export function fetchStickerDetail(stickerId: number): Promise<void> {
+  return getIpcClient().fetchStickerDetail(stickerId);
+}
+
 export function fetchTrendingGifs(offset = 0, limit = 24): Promise<void> {
   return getIpcClient().fetchTrendingGifs(offset, limit);
 }
