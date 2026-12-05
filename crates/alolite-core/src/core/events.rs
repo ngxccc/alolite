@@ -8,8 +8,7 @@ use crate::protocol::auth::QrLogin;
 use crate::protocol::messaging::unread::MuteControlEvent;
 use crate::protocol::messaging::{
     ChatMessage, ConversationLabelsSnapshot, GifCategory, GifItem, LinkMetadata, PollDetail,
-    PollRealtimeUpdate, StickerItem,
-    StickerPackInfo, Thread,
+    PollRealtimeUpdate, StickerItem, StickerPackInfo, Thread,
 };
 use crate::protocol::social::{FriendshipStatus, IncomingFriendRequest, PhoneLookupResult};
 use crate::services::native_notifications::{AuthorizationStatus, NotificationError};

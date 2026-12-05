@@ -30,7 +30,7 @@ build params (JSON object)
 | :------------- | :--------------------------------- | :---------------------------------------------- |
 | `0`            | Success                            | Decrypt and deserialize `data`                  |
 | `114`          | Invalid parameter type             | Malformed nested JSON payload; do not retry     |
-| `161`          | Invalid or inaccessible group      | Poll create (`12080`): invalid group; do not retry |
+| `161`          | Invalid or inaccessible group      | Poll create (`12080`): invalid group; no retry  |
 | `429`          | Rate limited                       | Exponential backoff with jitter                 |
 | `600` / `-102` | Session missing or expired         | Fail closed; clear session and trigger re-auth  |
 | `10002`        | Group not found (`cm/getrecentv2`) | Expected when called with a 1:1 UID             |
