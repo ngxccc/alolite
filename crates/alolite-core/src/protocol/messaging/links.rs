@@ -588,7 +588,7 @@ impl UrlSafetyCache {
     }
 
     #[cfg(test)]
-    pub fn len(&self) -> usize {
+    fn len(&self) -> usize {
         self.entries.len()
     }
 }
@@ -644,13 +644,13 @@ mod tests {
     #[test]
     fn parse_scan_url_response_handles_safe_unsafe_and_errors() {
         let safe = json!({ "error_code": 0, "data": { "isSafe": true } });
-        assert_eq!(parse_scan_url_response(&safe).unwrap(), true);
+        assert!(parse_scan_url_response(&safe).unwrap());
 
         let unsafe_resp = json!({ "error_code": 0, "data": { "isSafe": false } });
-        assert_eq!(parse_scan_url_response(&unsafe_resp).unwrap(), false);
+        assert!(!parse_scan_url_response(&unsafe_resp).unwrap());
 
         let numeric_false = json!({ "error_code": 0, "data": { "isSafe": 0 } });
-        assert_eq!(parse_scan_url_response(&numeric_false).unwrap(), false);
+        assert!(!parse_scan_url_response(&numeric_false).unwrap());
 
         let server_err = json!({ "error_code": 500, "error_message": "internal" });
         assert!(parse_scan_url_response(&server_err).is_err());
