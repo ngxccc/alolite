@@ -11,7 +11,8 @@ pub use mentions::{
     classify_message_mention, detect_message_mention, MentionDetection, MENTION_ALL_ID,
 };
 pub use mute::{
-    extract_mute_controls, extract_mute_map, get_mute_conversations, get_mute_snapshot,
-    merge_mute_metadata, set_mute_conversation, MuteControlEvent, MuteSnapshot,
+    extract_mute_control_timestamps_ms, extract_mute_controls, extract_mute_map,
+    extract_mute_timestamps_ms, get_mute_conversations, get_mute_snapshot, merge_mute_metadata,
+    set_mute_conversation, MuteControlEvent, MuteSnapshot,
 };
 pub use state::{compare_ids, UnreadState};

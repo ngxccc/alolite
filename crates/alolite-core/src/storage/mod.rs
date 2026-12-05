@@ -5,6 +5,7 @@ mod migrations;
 pub mod importer;
 pub mod messages;
 pub mod models;
+pub mod outbox;
 pub mod pool;
 pub mod sync_ingest;
 pub mod thread_cache;
@@ -15,6 +16,7 @@ pub(crate) use db::is_in_memory_path;
 pub use importer::*;
 pub use migrations::CURRENT_SCHEMA_VERSION;
 pub use models::*;
+pub use outbox::{canonical_outbox_entity_id, OutboxMutationPayload, OutboxOp, PendingMutation};
 pub use pool::SqliteStorePool;
 pub use sync_ingest::{
     commit_conv_archives_to_store, commit_mobile_backup_in_store, commit_phone_sync_in_store,

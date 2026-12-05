@@ -5,7 +5,7 @@ use rusqlite::{params, Connection};
 
 use super::db::with_immediate_tx_on_conn;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 4;
+pub const CURRENT_SCHEMA_VERSION: i64 = 5;
 
 pub(crate) fn check_supported_schema_version(user_version: i64) -> Result<()> {
     if user_version > CURRENT_SCHEMA_VERSION {
@@ -52,6 +52,9 @@ pub(crate) fn bootstrap_and_migrate(conn: &Connection) -> Result<()> {
     }
     if user_version < 4 {
         migrate_v4(conn)?;
+    }
+    if user_version < 5 {
+        migrate_v5(conn)?;
     }
     Ok(())
 }
@@ -176,6 +179,30 @@ fn migrate_v4(conn: &Connection) -> Result<()> {
             "CREATE INDEX IF NOT EXISTS idx_messages_thread_ts_id
                  ON messages(thread_id, ts DESC, msg_id DESC);
              PRAGMA user_version = 4;",
+        )?;
+        Ok(())
+    })
+}
+
+fn migrate_v5(conn: &Connection) -> Result<()> {
+    // Supports deterministic FIFO outbox replay ordering:
+    // SELECT ... FROM pending_mutations ORDER BY client_updated_at_ms ASC LIMIT ?1
+    with_immediate_tx_on_conn(conn, |conn| {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS pending_mutations (
+                 entity_id TEXT NOT NULL,
+                 op_kind TEXT NOT NULL,
+                 thread_id TEXT NOT NULL,
+                 is_group INTEGER NOT NULL,
+                 payload_json TEXT NOT NULL,
+                 client_updated_at_ms INTEGER NOT NULL,
+                 attempt_count INTEGER NOT NULL DEFAULT 0,
+                 last_error TEXT,
+                 PRIMARY KEY (entity_id, op_kind)
+             );
+             CREATE INDEX IF NOT EXISTS idx_pending_mutations_updated
+                 ON pending_mutations(client_updated_at_ms ASC);
+             PRAGMA user_version = 5;",
         )?;
         Ok(())
     })
