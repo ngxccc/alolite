@@ -544,6 +544,7 @@ static NOTIFICATION_AVATAR_WRITE_COUNT: std::sync::atomic::AtomicU64 =
 
 /// Escapes Pango/HTML markup metacharacters (`&`, `<`, `>`) for Freedesktop D-Bus notification
 /// bodies so untrusted message text cannot inject tags or trigger daemon XML parse failures.
+#[cfg(any(target_os = "linux", test))]
 #[must_use]
 pub fn escape_freedesktop_notification_markup(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
