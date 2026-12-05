@@ -3,6 +3,8 @@ import { cn } from "cn";
 import { stickerThumbnailUrl } from "@/shared/domain/messages";
 import type { StickerItem } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
+import { usePickerCatalogStore } from "@/stores";
+import { AnimatedSticker } from "../animated-sticker";
 
 export type PickerMode = "sticker" | "emoji" | "gif";
 export type SubView = "store" | "manage" | null;
@@ -19,6 +21,12 @@ export function StickerThumb({
   onPick: () => void;
   size?: "sm" | "md";
 }) {
+  const cachedDetail = usePickerCatalogStore((s) => s.stickerDetails[item.sticker_id]);
+  const resolvedItem =
+    item.sprite_url || (item.total_frames ?? 0) >= 2 || item.ext === 2
+      ? item
+      : (cachedDetail ?? item);
+
   return (
     <Button
       type="button"
@@ -29,18 +37,13 @@ export function StickerThumb({
         "group flex aspect-square h-auto w-full cursor-pointer items-center justify-center rounded-lg p-1 transition-colors duration-150 hover:bg-accent/80",
       )}
     >
-      <img
-        src={stickerThumbnailUrl({
-          sticker_id: item.sticker_id,
-          cate_id: item.cate_id,
-        })}
+      <AnimatedSticker
+        stickerId={item.sticker_id}
+        cateId={item.cate_id}
+        item={resolvedItem}
         alt={item.label}
-        loading="lazy"
-        decoding="async"
-        className={cn(
-          "object-contain transition-transform duration-150 group-hover:scale-105",
-          size === "sm" ? "h-12 w-12" : "h-15 w-15",
-        )}
+        size={size === "sm" ? 48 : 60}
+        className="transition-transform duration-150 group-hover:scale-105"
       />
     </Button>
   );

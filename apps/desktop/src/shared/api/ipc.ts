@@ -244,6 +244,8 @@ export const ipc = {
   fetchOwnedStickerPacks: () => dispatch({ type: "FetchOwnedStickerPacks" }),
   fetchStickerPack: (cateId: number, name: string) =>
     dispatch({ type: "FetchStickerPack", payload: { cate_id: cateId, name } }),
+  fetchStickerDetail: (stickerId: number) =>
+    dispatch({ type: "FetchStickerDetail", payload: { sticker_id: stickerId } }),
   searchStickers: (keyword: string) => dispatch({ type: "SearchStickers", payload: { keyword } }),
   suggestComposerStickers: (keyword: string) =>
     dispatch({ type: "SuggestComposerStickers", payload: { keyword } }),

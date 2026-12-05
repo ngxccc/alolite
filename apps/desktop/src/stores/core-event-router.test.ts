@@ -1053,6 +1053,50 @@ describe("coreEventRouter + feature domain invariants", () => {
     expect(useUIStore.getState().wipeConfirmOpen).toBe(false);
   });
 
+  it("routes StickerDetailLoaded and StickerPackItemsLoaded into stickerDetails cache (#254)", () => {
+    dispatchCoreEvent({
+      type: "StickerDetailLoaded",
+      payload: {
+        item: {
+          sticker_id: 101001,
+          cate_id: 12815,
+          sticker_type: 7,
+          label: "Bé Hai #1",
+          sprite_url: "https://stc-stick.zdn.vn/sprites/101001.png",
+          total_frames: 10,
+          duration_ms: 80,
+          fkey: 0,
+          ext: 1,
+        },
+      },
+    });
+    expect(usePickerCatalogStore.getState().stickerDetails[101001]?.total_frames).toBe(10);
+
+    dispatchCoreEvent({
+      type: "StickerPackItemsLoaded",
+      payload: {
+        cate_id: 12815,
+        name: "Bé Hai",
+        items: [
+          {
+            sticker_id: 101002,
+            cate_id: 12815,
+            sticker_type: 7,
+            label: "Bé Hai #2",
+            sprite_url: "https://stc-stick.zdn.vn/sprites/101002.png",
+            total_frames: 8,
+            duration_ms: 100,
+            fkey: 0,
+            ext: 1,
+          },
+        ],
+      },
+    });
+    expect(usePickerCatalogStore.getState().stickerDetails[101002]?.sprite_url).toBe(
+      "https://stc-stick.zdn.vn/sprites/101002.png",
+    );
+  });
+
   it("preserves server-only MuteEventsReceived with null settings_until across unrelated SettingsUpdated", () => {
     const settings = makeSettings();
     bootstrapStores({

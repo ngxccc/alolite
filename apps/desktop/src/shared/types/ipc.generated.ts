@@ -243,6 +243,8 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 } } | { type: "FetchStickerStore" } | { type: "FetchOwnedStickerPacks" } | { type: "FetchStickerPack"; payload: {
 	cate_id: number,
 	name: string,
+} } | { type: "FetchStickerDetail"; payload: {
+	sticker_id: number,
 } } | { type: "SearchStickers"; payload: {
 	keyword: string,
 } } | { type: "SuggestComposerStickers"; payload: {
@@ -418,6 +420,8 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	cate_id: number,
 	name: string,
 	items: StickerItem[],
+} } | { type: "StickerDetailLoaded"; payload: {
+	item: StickerItem,
 } } | { type: "StickerSearchResults"; payload: {
 	keyword: string,
 	items: StickerItem[],
@@ -758,6 +762,12 @@ export type StickerItem = {
 	cate_id: number,
 	sticker_type: number,
 	label: string,
+	sprite_url?: string | null,
+	thumb_url?: string | null,
+	total_frames?: number,
+	duration_ms?: number,
+	fkey?: number,
+	ext?: number,
 };
 
 export type StickerPackInfo = {

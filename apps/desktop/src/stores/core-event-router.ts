@@ -353,6 +353,10 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       catalog.setStickerPackItems(event.payload.cate_id, event.payload.items);
       return;
 
+    case "StickerDetailLoaded":
+      catalog.setStickerDetail(event.payload.item);
+      return;
+
     case "StickerSearchResults":
       catalog.setStickerSearchResults(event.payload.items);
       return;
