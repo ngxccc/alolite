@@ -29,6 +29,32 @@ pub(crate) fn build_http_client(jar: &Arc<Jar>) -> Result<Client> {
 }
 
 impl Session {
+    pub(crate) fn format_dev_response_preview(&self, raw_text: &str) -> String {
+        let formatted = match serde_json::from_str::<Value>(raw_text) {
+            Ok(mut val) => {
+                let key = self.session_key_bytes();
+                let maybe_b64 = val
+                    .get("data")
+                    .and_then(Value::as_str)
+                    .filter(|b64| !b64.is_empty() && !b64.starts_with('{') && !key.is_empty())
+                    .map(str::to_string);
+                if let Some(b64) = maybe_b64 {
+                    if let Ok(pt) = crate::crypto::decode_aes(key, &b64) {
+                        if let Ok(inner) = serde_json::from_str::<Value>(&pt) {
+                            if let Some(obj) = val.as_object_mut() {
+                                obj.insert("data".into(), inner);
+                            }
+                        }
+                    }
+                }
+                redact_sensitive_json(&mut val);
+                serde_json::to_string_pretty(&val).unwrap_or_else(|_| raw_text.to_string())
+            }
+            Err(_) => raw_text.to_string(),
+        };
+        crate::logger::scrub_sensitive_log_text(&formatted).into_owned()
+    }
+
     fn logged_url(&self, url: &str) -> crate::logger::RedactedUrl {
         if self.dump_raw {
             crate::logger::RedactedUrl::raw_for_dump(url)
@@ -280,13 +306,18 @@ impl Session {
         };
 
         let safe_url = self.logged_url(url);
+        let preview = if crate::logger::is_dev_mode() {
+            Some(self.format_dev_response_preview(&text))
+        } else {
+            None
+        };
         crate::logger::log_request(
             &method,
             &safe_url,
             Some(status.as_u16()),
             latency_ms,
             body.as_deref().unwrap_or(""),
-            Some(&text),
+            preview.as_deref(),
             err_str.as_deref(),
         );
 
@@ -314,5 +345,68 @@ impl Session {
             return Err(SessionError::new(code, msg).at(url).into());
         }
         Ok(v)
+    }
+}
+
+fn redact_sensitive_json(val: &mut Value) {
+    const SENSITIVE_KEYS: &[&str] = &[
+        "zpw_sek",
+        "zpw_enk",
+        "cookie",
+        "password",
+        "passw",
+        "secret_key",
+        "session_key",
+        "otp",
+        "new_pin",
+    ];
+    match val {
+        Value::Object(map) => {
+            for (k, v) in map.iter_mut() {
+                let lower = k.to_ascii_lowercase();
+                if SENSITIVE_KEYS.iter().any(|s| lower.contains(s)) {
+                    *v = Value::String("<redacted>".into());
+                } else {
+                    redact_sensitive_json(v);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items.iter_mut() {
+                redact_sensitive_json(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, reason = "unit test assertions")]
+mod tests {
+    use super::*;
+    use crate::common::data_dir::AppPaths;
+
+    #[test]
+    fn format_dev_response_preview_decrypts_aes_data_and_scrubs_secrets() {
+        let mut session =
+            Session::new(AppPaths::new("/tmp/alolite-test"), false, false).expect("session init");
+        let key = b"0123456789abcdef".to_vec();
+        session.secret_key = Some(key.clone());
+
+        let inner = serde_json::json!({
+            "archivedChatStatus": 1,
+            "zpw_sek": "super-secret-cookie-value"
+        });
+        let encrypted = crate::crypto::encode_aes(&key, &inner.to_string()).expect("aes encode");
+        let raw = serde_json::json!({
+            "error_code": 0,
+            "error_message": "Successful.",
+            "data": encrypted
+        })
+        .to_string();
+
+        let preview = session.format_dev_response_preview(&raw);
+        assert!(preview.contains("\"archivedChatStatus\": 1"));
+        assert!(!preview.contains("super-secret-cookie-value"));
     }
 }
