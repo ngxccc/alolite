@@ -5,6 +5,7 @@ pub mod engine;
 pub mod leveler;
 pub mod neteq;
 pub mod opus_codec;
+pub mod screen;
 pub mod video;
 pub mod wav_dump;
 
@@ -47,6 +48,9 @@ pub use neteq::{NetEq, NetEqConfig, PopOutcome};
 pub use opus_codec::{LibOpusDecoder, LibOpusEncoder};
 pub use opus_codec::{NullOpusDecoder, NullOpusEncoder, OpusDecoderBackend, OpusEncoderBackend};
 
+#[cfg(all(target_os = "linux", feature = "call"))]
+pub use screen::XdgPortalScreenCapture;
+pub use screen::{NullScreenCapture, ScreenCaptureBackend, ScreenCaptureInfo};
 #[cfg(alolite_call_native)]
 pub use video::{is_openh264_available, OpenH264Decoder, OpenH264Encoder, V4l2FfmpegCamera};
 pub use video::{
