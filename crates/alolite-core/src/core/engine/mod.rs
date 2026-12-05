@@ -253,6 +253,7 @@ pub struct CoreEngine {
     pub(super) store: StoreHandle,
     pub(super) sink: Arc<dyn CoreEventSink>,
     pub(super) is_polling: Arc<AtomicBool>,
+    pub(super) outbox_reconciling: Arc<AtomicBool>,
     pub(super) poll_failures: Arc<AtomicU32>,
     pub(super) poll_paused_until: Arc<AtomicU64>,
     // Background polling and WS stay idle until the server accepts credentials so a dead zpw_sek never loops.
@@ -394,6 +395,7 @@ impl CoreEngineBuilder {
             store,
             sink: self.sink,
             is_polling: Arc::new(AtomicBool::new(false)),
+            outbox_reconciling: Arc::new(AtomicBool::new(false)),
             poll_failures: Arc::new(AtomicU32::new(0)),
             poll_paused_until: Arc::new(AtomicU64::new(0)),
             session_verified: Arc::new(AtomicBool::new(false)),

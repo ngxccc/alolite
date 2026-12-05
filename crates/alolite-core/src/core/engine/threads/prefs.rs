@@ -403,6 +403,7 @@ pub(in crate::core::engine) struct SyncControlEffects {
     pub hidden_chat_events: Vec<HiddenChatControlEvent>,
     pub mutes: Option<HashMap<String, i64>>,
     pub mute_events: Vec<MuteControlEvent>,
+    pub mute_control_timestamps_ms: HashMap<String, i64>,
     pub sync_controls: Vec<MobileSyncControlEvent>,
 }
 

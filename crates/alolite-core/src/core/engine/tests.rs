@@ -1812,3 +1812,96 @@ async fn check_url_safety_falls_back_open_when_logged_out() {
         crate::protocol::messaging::UrlSafetyVerdict::InvalidScheme
     );
 }
+
+#[tokio::test]
+async fn bootstrap_snapshot_returns_under_one_second_when_profile_and_group_hosts_stall() {
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
+
+    use crate::common::data_dir::AppPaths;
+    use crate::common::keyring_store::{InMemoryKeyringBackend, MasterKeyStore};
+    use crate::protocol::messaging::Thread;
+    use crate::protocol::session::LoginInfo;
+    use crate::storage::{save_threads_cache, MessageStore, StoredMessage, StoredThread};
+
+    // Blackhole listener: accepts TCP connections and intentionally stalls without replying.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let stall_host = format!("http://{}", listener.local_addr().unwrap());
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(dir.path());
+    let key_store = MasterKeyStore::with_backend(Arc::new(InMemoryKeyringBackend::default()));
+
+    let mut session = Session::new(paths.clone(), false, false).unwrap();
+    session.zpw_sek = Some("sek_offline_boot".into());
+    session.secret_key = Some(vec![7u8; 32]);
+    session.domains.skip_builtin_candidates = true;
+    session.domains.profile = stall_host.clone();
+    session.domains.group = stall_host.clone();
+    session.domains.friend = stall_host.clone();
+    session.login = Some(LoginInfo {
+        uin: "777001".into(),
+        display_name: "Offline User".into(),
+        avatar: String::new(),
+        zpw_enk: String::new(),
+        zpw_sek: "sek_offline_boot".into(),
+        send2me_id: String::new(),
+    });
+
+    let thread = Thread {
+        id: "g99001".into(),
+        name: "Nhóm 99001".into(),
+        is_group: true,
+        ..Default::default()
+    };
+    save_threads_cache(&paths, "777001", &[thread]);
+    let db_path = crate::storage::db_path_for_account(&paths, "777001");
+    {
+        let mut store = MessageStore::open_with_keyring(&db_path, &key_store).unwrap();
+        store
+            .upsert_thread(&StoredThread {
+                thread_id: "g99001".into(),
+                name: "Nhóm 99001".into(),
+                is_group: true,
+                last_ts: 1_700_000_000_000,
+            })
+            .unwrap();
+        store
+            .upsert_message(&StoredMessage {
+                msg_id: "m_offline_1".into(),
+                thread_id: "g99001".into(),
+                sender_id: "peer_2".into(),
+                sender_name: "Bob".into(),
+                text: "Cached offline message".into(),
+                msg_type: "chat.text".into(),
+                ts: 1_700_000_000_000,
+                is_outgoing: false,
+                raw_json: String::new(),
+            })
+            .unwrap();
+    }
+
+    let engine = CoreEngine::builder(session)
+        .key_store(key_store)
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
+
+    let started = Instant::now();
+    let snap = engine.bootstrap_snapshot().await;
+    let elapsed = started.elapsed();
+
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "bootstrap_snapshot must return in <1s offline, took {elapsed:?}"
+    ); // (INV-10)
+    assert!(snap.logged_in);
+    assert_eq!(snap.uin, "777001");
+    assert_eq!(snap.threads.len(), 1);
+    assert_eq!(snap.threads[0].id, "g99001");
+    assert_eq!(snap.threads[0].messages.len(), 1);
+    assert_eq!(snap.threads[0].messages[0].text, "Cached offline message");
+
+    engine.shutdown(Duration::from_millis(200)).await;
+    drop(listener);
+}

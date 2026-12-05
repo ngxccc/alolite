@@ -17,11 +17,12 @@ use crate::storage::{
     commit_mobile_backup_in_store, commit_phone_sync_in_store, commit_sync_v2_messages_in_store,
     db_path_for_account, import_history_from_path_with_keyring as storage_import_history,
     import_zl_zip_backup_with_keyring as storage_import_zl_zip, load_threads_cache,
-    persist_resolved_thread_names_in_store, persist_threads as storage_persist_threads,
-    persist_threads_with_poll_state, persist_threads_with_ws_state, save_threads_cache,
-    thread_cache::merge_threads_into_cache, thread_cache::remove_cached_message,
-    thread_cache::remove_cached_thread, thread_cache::update_cached_thread_unread, ConvArchive,
-    ImportReport, MessageCursor, MessagePage, MessageStore, SqliteStorePool, StoredMessage,
+    outbox::DEFAULT_OUTBOX_LIST_LIMIT, persist_resolved_thread_names_in_store,
+    persist_threads as storage_persist_threads, persist_threads_with_poll_state,
+    persist_threads_with_ws_state, save_threads_cache, thread_cache::merge_threads_into_cache,
+    thread_cache::remove_cached_message, thread_cache::remove_cached_thread,
+    thread_cache::update_cached_thread_unread, ConvArchive, ImportReport, MessageCursor,
+    MessagePage, MessageStore, OutboxOp, PendingMutation, SqliteStorePool, StoredMessage,
     ZlZipImportOptions, ZlZipImportReport,
 };
 
@@ -1335,8 +1336,14 @@ impl StoreHandle {
                 uin,
                 expected_epoch,
                 move |paths, _db_path, pool, tracker| {
-                    pool.write(|store| store.delete_thread_aliases(&aliases))
-                        .map_err(StoreError::Storage)?;
+                    pool.write(|store| {
+                        store.delete_thread_aliases(&aliases)?;
+                        for alias in &aliases {
+                            store.delete_outbox_mutations_for_entity(alias)?;
+                        }
+                        Ok(())
+                    })
+                    .map_err(StoreError::Storage)?;
                     if !in_memory {
                         remove_cached_thread(&paths, &uin_owned, &aliases);
                         tracker.invalidate();
@@ -1618,6 +1625,106 @@ impl StoreHandle {
             })
             .await,
         );
+    }
+
+    pub(in crate::core::engine) async fn enqueue_outbox_mutation_for(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        mutation: PendingMutation,
+    ) -> Result<(), StoreError> {
+        self.run_epoch_guarded(
+            expected_uin,
+            expected_epoch,
+            move |_paths, _db, pool, _tr| {
+                pool.write(|store| store.enqueue_outbox_mutation(&mutation))
+                    .map_err(StoreError::Storage)
+            },
+        )
+        .await
+    }
+
+    pub(in crate::core::engine) async fn list_outbox_mutations_for(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+    ) -> Result<Vec<PendingMutation>, StoreError> {
+        if !self.matches_account_epoch(expected_uin, expected_epoch) {
+            return Err(StoreError::StaleEpoch);
+        }
+        let db_path = self.db_path_for_uin(expected_uin);
+        let pool = self.pool_for(&db_path);
+        let handle = self.clone();
+        let uin_owned = expected_uin.to_string();
+        tokio::task::spawn_blocking(move || {
+            if !handle.matches_account_epoch(&uin_owned, expected_epoch) {
+                return Err(StoreError::StaleEpoch);
+            }
+            pool.read(|store| store.list_outbox_mutations(DEFAULT_OUTBOX_LIST_LIMIT))
+                .map_err(StoreError::Storage)
+        })
+        .await
+        .map_err(|err| StoreError::Storage(anyhow::anyhow!(err)))?
+    }
+
+    pub(in crate::core::engine) async fn delete_outbox_mutation_if_older_for(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        entity_id: String,
+        op: OutboxOp,
+        max_client_ts_ms: i64,
+    ) -> Result<bool, StoreError> {
+        self.run_epoch_guarded(
+            expected_uin,
+            expected_epoch,
+            move |_paths, _db, pool, _tr| {
+                pool.write(|store| {
+                    store.delete_outbox_mutation_if_older_or_eq(&entity_id, op, max_client_ts_ms)
+                })
+                .map_err(StoreError::Storage)
+            },
+        )
+        .await
+    }
+
+    pub(in crate::core::engine) async fn prune_stale_outbox_mutations_for(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        server_ts_by_key: Vec<(String, OutboxOp, i64)>,
+    ) -> Result<usize, StoreError> {
+        if server_ts_by_key.is_empty() {
+            return Ok(0);
+        }
+        self.run_epoch_guarded(
+            expected_uin,
+            expected_epoch,
+            move |_paths, _db, pool, _tr| {
+                pool.write(|store| store.prune_stale_outbox_mutations(&server_ts_by_key))
+                    .map_err(StoreError::Storage)
+            },
+        )
+        .await
+    }
+
+    pub(in crate::core::engine) async fn record_outbox_attempt_error_for(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        entity_id: String,
+        op: OutboxOp,
+        error_msg: String,
+    ) -> Result<(), StoreError> {
+        self.run_epoch_guarded(
+            expected_uin,
+            expected_epoch,
+            move |_paths, _db, pool, _tr| {
+                pool.write(|store| store.record_outbox_attempt_error(&entity_id, op, &error_msg))
+                    .map_err(StoreError::Storage)
+            },
+        )
+        .await
     }
 }
 

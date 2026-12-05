@@ -90,7 +90,7 @@ impl CoreEngine {
         settings.apply_privacy_blockers(&privacy);
         self.apply_call_audio_settings(&settings);
 
-        let (logged_in, uin, mut display_name, mut avatar, send2me_id) = {
+        let (logged_in, uin, display_name, avatar, send2me_id) = {
             let s = self.lock_session();
             // Authenticated endpoints need the cookie plus the AES key; a snapshot holding
             // only `login` cannot work, so it must not unlock the chat UI.
@@ -109,54 +109,7 @@ impl CoreEngine {
                 .unwrap_or_default();
             (logged_in, uin, display_name, avatar, send2me_id)
         };
-        if logged_in && avatar.is_none() {
-            let start_epoch = self.store.current_epoch();
-            let mut s_probe = self.session_snapshot();
-            let start_sek = s_probe.zpw_sek.clone();
-            if let Some((uid, name)) = s_probe.sync_profile_me().await {
-                let synced_avatar = s_probe
-                    .login
-                    .as_ref()
-                    .map(|l| l.avatar.clone())
-                    .filter(|a| !a.is_empty());
-                if let Some(ava) = synced_avatar.as_deref() {
-                    let (updated_ava, session_snap) = {
-                        let mut sl = self.lock_session();
-                        if sl.zpw_sek == start_sek
-                            && self.store.matches_account_epoch(&uin, start_epoch)
-                            && (uid == uin || uin.is_empty())
-                        {
-                            let out = super::threads::apply_synced_profile(
-                                &mut sl,
-                                &uid,
-                                &name,
-                                Some(ava),
-                            );
-                            (out, Some(sl.clone()))
-                        } else {
-                            (None, None)
-                        }
-                    };
-                    if let Some(snap) = session_snap {
-                        let _ = self
-                            .persist_session_snapshot(
-                                snap,
-                                "save_to_file after profile sync",
-                                false,
-                            )
-                            .await;
-                        self.save_account_snapshot_async(uid.clone(), "maintenance")
-                            .await;
-                        if updated_ava.is_some() {
-                            avatar = updated_ava;
-                        }
-                        if display_name.is_empty() && !name.is_empty() {
-                            display_name = name;
-                        }
-                    }
-                }
-            }
-        }
+        let start_epoch = self.store.current_epoch();
 
         let paths_for_accounts = self.paths.clone();
         let uin_for_accounts = uin.clone();
@@ -182,9 +135,10 @@ impl CoreEngine {
             aux_res.unwrap_or_else(|_| (Vec::new(), Vec::new(), (true, None)));
 
         if logged_in && !threads.is_empty() {
-            let s_snap = self.session_snapshot();
-            crate::protocol::social::groups::resolve_thread_names(&s_snap, &mut threads).await;
             self.apply_cached_aliases_to_threads(&mut threads, &send2me_id);
+        }
+        if logged_in {
+            self.spawn_bootstrap_enrichment(&uin, start_epoch, avatar.is_none(), &threads);
         }
         super::threads::prefs::project_thread_presentation(
             &mut threads,
@@ -255,6 +209,133 @@ impl CoreEngine {
             voice_call_supported,
             voice_call_reason,
         }
+    }
+
+    fn spawn_bootstrap_enrichment(
+        &self,
+        uin: &str,
+        start_epoch: u64,
+        needs_profile_sync: bool,
+        threads: &[crate::protocol::messaging::Thread],
+    ) {
+        if self.lifecycle.is_shutdown() {
+            return;
+        }
+        let mut unresolved: Vec<crate::protocol::messaging::Thread> = threads
+            .iter()
+            .filter(|t| {
+                crate::protocol::messaging::threads::is_generic_thread_name(&t.name)
+                    || t.avatar.as_deref().unwrap_or("").is_empty()
+                    || (t.is_group
+                        && (t.presentation.member_count.is_none()
+                            || t.presentation.members.is_empty()))
+            })
+            .cloned()
+            .collect();
+        if !needs_profile_sync && unresolved.is_empty() {
+            return;
+        }
+        let mut s_probe = self.session_snapshot();
+        let start_sek = s_probe.zpw_sek.clone();
+        let uin_owned = uin.to_string();
+        let session_arc = Arc::clone(&self.session);
+        let store = self.store.clone();
+        let sink = Arc::clone(&self.sink);
+        let paths = self.paths.clone();
+        let mut account_rx = self.lifecycle.account_rx();
+
+        self.lifecycle.spawn_account(async move {
+            if needs_profile_sync {
+                let synced = tokio::select! {
+                    _ = super::lifecycle::wait_cancelled(&mut account_rx) => return,
+                    res = s_probe.sync_profile_me() => res,
+                };
+                if let Some((uid, name)) = synced {
+                    let synced_avatar = s_probe
+                        .login
+                        .as_ref()
+                        .map(|l| l.avatar.clone())
+                        .filter(|a| !a.is_empty());
+                    let (updated_ava, session_snap) = {
+                        let mut sl = session_arc
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        if sl.zpw_sek == start_sek
+                            && store.matches_account_epoch(&uin_owned, start_epoch)
+                            && (uid == uin_owned || uin_owned.is_empty())
+                        {
+                            let out = super::threads::apply_synced_profile(
+                                &mut sl,
+                                &uid,
+                                &name,
+                                synced_avatar.as_deref(),
+                            );
+                            (out, Some(sl.clone()))
+                        } else {
+                            (None, None)
+                        }
+                    };
+                    if let Some(snap) = session_snap {
+                        let session_file = paths.session_file();
+                        let paths_acc = paths.clone();
+                        let uid_acc = uid.clone();
+                        if let Err(err) = tokio::task::spawn_blocking(move || {
+                            if let Err(err) = snap.save_to_file(&session_file) {
+                                crate::logger::log_error(
+                                    "core::bootstrap_enrichment",
+                                    &format!("save_to_file after profile sync: {err}"),
+                                );
+                            }
+                            if let Err(err) = crate::services::account_manager::save_current_account_snapshot(
+                                &paths_acc,
+                                &uid_acc,
+                            ) {
+                                crate::logger::log_error(
+                                    "core::bootstrap_enrichment",
+                                    &format!("save_account_snapshot: {err}"),
+                                );
+                            }
+                        })
+                        .await
+                        {
+                            crate::logger::log_error(
+                                "core::bootstrap_enrichment",
+                                &format!("persist profile join: {err}"),
+                            );
+                        }
+                        if store.matches_account_epoch(&uin_owned, start_epoch) {
+                            sink.emit(CoreEvent::LoginSuccess {
+                                name,
+                                uin: uid,
+                                avatar: updated_ava,
+                            });
+                        }
+                    }
+                }
+            }
+
+            if !unresolved.is_empty() && store.matches_account_epoch(&uin_owned, start_epoch) {
+                tokio::select! {
+                    _ = super::lifecycle::wait_cancelled(&mut account_rx) => return,
+                    _ = crate::protocol::social::groups::resolve_thread_names(&s_probe, &mut unresolved) => {}
+                }
+                if !store.matches_account_epoch(&uin_owned, start_epoch) {
+                    return;
+                }
+                if let Err(super::store_handle::StoreError::Storage(err)) = store
+                    .persist_resolved_names_for(&uin_owned, start_epoch, unresolved.clone())
+                    .await
+                {
+                    crate::logger::log_error(
+                        "core::bootstrap_enrichment",
+                        &format!("persist_resolved_names_for: {err}"),
+                    );
+                }
+                if store.matches_account_epoch(&uin_owned, start_epoch) {
+                    sink.emit(CoreEvent::ThreadsUpdated(unresolved));
+                }
+            }
+        });
     }
 
     /// Loads persisted local threads and settings for host controllers (tray/notifications)

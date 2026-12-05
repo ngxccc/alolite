@@ -5,6 +5,7 @@ use crate::protocol::session::Session;
 use crate::protocol::wire::strip_group_prefix;
 
 mod mutations;
+pub(in crate::core::engine) mod outbox;
 pub(in crate::core::engine) mod prefs;
 mod sync;
 #[cfg(test)]

@@ -169,6 +169,15 @@ impl CoreEngine {
             },
         )
         .await;
+        let mut reconcile_state = super::outbox::ReconcileServerState::default();
+        if let Some(mute_snap) = outcome.mute_snapshot {
+            reconcile_state.ingest_mute_snapshot(mute_snap);
+        }
+        if let Some(ref pinned_refs) = outcome.pinned {
+            reconcile_state.pinned = Some(pinned_refs.clone());
+        }
+        reconcile_state.ingest_pinned_controls(&outcome.pinned_events);
+
         if outcome.stale_epoch
             || !self
                 .apply_sync_control_effects(
@@ -191,6 +200,9 @@ impl CoreEngine {
         {
             return;
         }
+        let _ = self
+            .reconcile_outbox(&s, &start_uin, start_epoch, Some(reconcile_state))
+            .await;
         let total_msgs: usize = outcome.threads.iter().map(|t| t.messages.len()).sum();
         let n_threads = outcome.threads.len();
         self.emit(CoreEvent::ThreadsUpdated(outcome.threads));
@@ -211,6 +223,7 @@ impl CoreEngine {
         if s.has_live_credentials() && self.is_session_verified() {
             let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
             if self.store.matches_account_epoch(&uin, start_epoch) {
+                let had_poll_failures = self.poll_failures.load(Ordering::Relaxed) > 0;
                 let transport = SessionSyncTransport(&s);
                 let now_secs = unix_now().max(0) as u64;
                 let outcome = MessageSyncPipeline::poll_tick(
@@ -276,6 +289,9 @@ impl CoreEngine {
                                 .await
                             {
                                 return;
+                            }
+                            if had_poll_failures || has_reset {
+                                let _ = self.reconcile_outbox(&s, &uin, start_epoch, None).await;
                             }
                             if !threads.is_empty() {
                                 let send2me_id = s

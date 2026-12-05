@@ -125,12 +125,27 @@ impl CoreEngine {
                 if !has_credentials || *root_rx.borrow() {
                     return;
                 }
-                tokio::select! {
-                    _ = wait_cancelled(&mut root_rx) => return,
-                    _ = engine.refresh_threads(false) => {}
-                }
-                if !engine.is_session_verified() || *root_rx.borrow() {
-                    return;
+                let mut backoff_secs = 2u64;
+                loop {
+                    tokio::select! {
+                        _ = wait_cancelled(&mut root_rx) => return,
+                        _ = engine.refresh_threads(false) => {}
+                    }
+                    if engine.is_session_verified() || *root_rx.borrow() {
+                        break;
+                    }
+                    let should_retry = {
+                        let s = engine.lock_session();
+                        s.has_live_credentials() && !s.is_expired_marked()
+                    };
+                    if !should_retry {
+                        return;
+                    }
+                    tokio::select! {
+                        _ = wait_cancelled(&mut root_rx) => return,
+                        _ = tokio::time::sleep(Duration::from_secs(backoff_secs)) => {}
+                    }
+                    backoff_secs = (backoff_secs.saturating_mul(2)).min(30);
                 }
                 tokio::select! {
                     _ = wait_cancelled(&mut root_rx) => return,
@@ -469,6 +484,7 @@ impl CoreEngine {
                         pinned_events: outcome.pinned_events,
                         hidden_chat_events: outcome.hidden_chat_events,
                         mute_events: outcome.mute_events,
+                        mute_control_timestamps_ms: outcome.mute_control_timestamps_ms,
                         sync_controls: outcome.sync_controls,
                         ..Default::default()
                     },
