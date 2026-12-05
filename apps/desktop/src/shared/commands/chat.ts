@@ -208,3 +208,24 @@ export function resetHiddenChatPin(): Promise<void> {
 export function verifyHiddenChatPin(pin: string): Promise<void> {
   return getIpcClient().verifyHiddenChatPin(pin);
 }
+
+export function syncConversationLabels(): Promise<void> {
+  return getIpcClient().syncConversationLabels();
+}
+
+export function setThreadLabel(threadId: string, labelId: number | null): Promise<void> {
+  return getIpcClient().setThreadLabel(threadId, labelId);
+}
+
+export function saveLabelDefinition(
+  id: number | null,
+  text: string,
+  emoji: string,
+  color: string,
+): Promise<void> {
+  return getIpcClient().saveLabelDefinition(id, text, emoji, color);
+}
+
+export function deleteLabelDefinition(id: number): Promise<void> {
+  return getIpcClient().deleteLabelDefinition(id);
+}

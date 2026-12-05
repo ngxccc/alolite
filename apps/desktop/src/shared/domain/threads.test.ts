@@ -11,6 +11,8 @@ import {
   reconcileSentMessage,
   resolveNewestSeenMessageId,
   resolveThreadMuteState,
+  resolveLabelThreadIds,
+  resolveThreadLabel,
   sortThreads,
 } from "./threads";
 
@@ -595,5 +597,28 @@ describe("threads hot-path equivalence", () => {
 
     expect(sortThreads([c, a, b], settings).map((t) => t.id)).toEqual(["c", "a", "b"]);
     expect(sortThreads([b, a, c], settings).map((t) => t.id)).toEqual(["c", "a", "b"]);
+  });
+
+  it("resolves and filters conversation labels across direct and group IDs (#296)", () => {
+    const labels = [
+      {
+        id: 1,
+        text: "Khách hàng",
+        emoji: "💼",
+        color: "#2563eb",
+        conversations: ["u_1", "g_200"],
+      },
+    ];
+    const t1 = thread("u_1", 1000);
+    const t2 = thread("200", 900);
+    const t3 = thread("u_3", 800);
+
+    expect(resolveThreadLabel("u_1", labels)?.text).toBe("Khách hàng");
+    expect(resolveThreadLabel("200", labels)?.id).toBe(1);
+    expect(resolveThreadLabel("u_3", labels)).toBeNull();
+
+    const ids = resolveLabelThreadIds(labels, 1);
+    const filtered = filterVisibleThreads([t1, t2, t3], null, "all", false, "", false, ids);
+    expect(filtered.map((t) => t.id)).toEqual(["u_1", "200"]);
   });
 });

@@ -1,4 +1,9 @@
-import type { AppSettings, ChatMessage, Thread } from "@/shared/types/ipc.generated";
+import type {
+  AppSettings,
+  ChatMessage,
+  ConversationLabel,
+  Thread,
+} from "@/shared/types/ipc.generated";
 import { matchesVnQuery, normalizeTsMs } from "@/shared/utils/text";
 
 export type ThreadPresentationSettings = Pick<
@@ -586,6 +591,38 @@ export function resolveNewestSeenMessageId(thread: Pick<Thread, "messages">): st
   return thread.messages.at(-1)?.id ?? "";
 }
 
+export function resolveThreadLabel(
+  threadId: string,
+  labels: readonly ConversationLabel[],
+): ConversationLabel | null {
+  const normalized = threadId.replace(/^g_/, "");
+  for (const label of labels) {
+    if (
+      label.conversations.some((cid) => cid === threadId || cid.replace(/^g_/, "") === normalized)
+    ) {
+      return label;
+    }
+  }
+  return null;
+}
+
+export function resolveLabelThreadIds(
+  labels: readonly ConversationLabel[],
+  selectedLabelId: number | null,
+): Set<string> | null {
+  if (selectedLabelId === null) return null;
+  const label = labels.find((l) => l.id === selectedLabelId);
+  if (!label) return new Set();
+  const ids = new Set<string>();
+  for (const cid of label.conversations) {
+    ids.add(cid);
+    const bare = cid.replace(/^g_/, "");
+    ids.add(bare);
+    ids.add(`g_${bare}`);
+  }
+  return ids;
+}
+
 export function filterVisibleThreads(
   orderedThreads: readonly Thread[],
   settings: Pick<AppSettings, "hidden_threads"> | null,
@@ -593,6 +630,7 @@ export function filterVisibleThreads(
   unreadOnly: boolean,
   searchQuery: string,
   showHiddenThreads = false,
+  labelThreadIds: ReadonlySet<string> | null = null,
 ): Thread[] {
   const hiddenSet = new Set(settings?.hidden_threads ?? []);
   const trimmedQuery = searchQuery.trim();
@@ -605,6 +643,7 @@ export function filterVisibleThreads(
     if (isHidden) return false;
     if (threadFilter === "direct" && t.is_group) return false;
     if (threadFilter === "groups" && !t.is_group) return false;
+    if (labelThreadIds !== null && !labelThreadIds.has(t.id)) return false;
     if (unreadOnly) {
       const unread = threadUnreadCount(t);
       if (unread === 0 && !t.unread.marked_unread) return false;

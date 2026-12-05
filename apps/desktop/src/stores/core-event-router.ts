@@ -85,6 +85,7 @@ export function bootstrapStores(snap: CoreBootstrapSnapshot): void {
   );
   call.setVoiceCallSupport(snap.voice_call_supported, snap.voice_call_reason ?? null);
   contacts.setContactAliases(snap.contact_aliases);
+  chat.setConversationLabels(snap.conversation_labels);
   chat.hydrateBootstrap({
     threads: snap.threads,
     infoDrawerOpen: snap.settings.info_drawer_open,
@@ -557,6 +558,10 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
 
     case "ContactAliasesSynced":
       contacts.setContactAliases(event.payload.aliases);
+      return;
+
+    case "ConversationLabelsSynced":
+      chat.setConversationLabels(event.payload.snapshot);
       return;
 
     case "CallStateChanged":
