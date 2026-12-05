@@ -11,7 +11,6 @@ use crate::protocol::wire::{error_text, obj, require_login, ErrorEnvelopeWireDat
 const MAX_VERSION_CONFLICT_RETRIES: usize = 2;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(default)]
 pub struct ConversationLabel {
     pub id: u32,
     pub text: String,
@@ -21,7 +20,6 @@ pub struct ConversationLabel {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(default)]
 pub struct ConversationLabelsSnapshot {
     pub labels: Vec<ConversationLabel>,
     pub version: i64,
