@@ -50,6 +50,53 @@ impl I420Frame {
     }
 }
 
+/// Converts a planar `I420` (`YUV420p`) frame into tightly packed `RGBA8` bytes (BT.601).
+#[must_use]
+pub fn i420_to_rgba(frame: &I420Frame) -> Option<Vec<u8>> {
+    let w = usize::try_from(frame.width).ok()?;
+    let h = usize::try_from(frame.height).ok()?;
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let y_len = w.checked_mul(h)?;
+    let cw = w / 2;
+    let ch = h / 2;
+    let uv_len = cw.checked_mul(ch)?;
+    let needed = y_len.checked_add(uv_len.checked_mul(2)?)?;
+    if frame.data.len() < needed {
+        return None;
+    }
+    let y_plane = &frame.data[..y_len];
+    let u_plane = &frame.data[y_len..y_len + uv_len];
+    let v_plane = &frame.data[y_len + uv_len..needed];
+
+    let mut rgba = vec![255u8; y_len.checked_mul(4)?];
+    for row in 0..h {
+        let uv_row = (row / 2).min(ch.saturating_sub(1));
+        for col in 0..w {
+            let y = i32::from(y_plane[row * w + col]);
+            let (u, v) = if cw > 0 && ch > 0 {
+                let uv_idx = uv_row * cw + (col / 2).min(cw - 1);
+                (
+                    i32::from(u_plane[uv_idx]) - 128,
+                    i32::from(v_plane[uv_idx]) - 128,
+                )
+            } else {
+                (0, 0)
+            };
+            let c = y - 16;
+            let r = ((298 * c + 409 * v + 128) >> 8).clamp(0, 255) as u8;
+            let g = ((298 * c - 100 * u - 208 * v + 128) >> 8).clamp(0, 255) as u8;
+            let b = ((298 * c + 516 * u + 128) >> 8).clamp(0, 255) as u8;
+            let out_idx = (row * w + col) * 4;
+            rgba[out_idx] = r;
+            rgba[out_idx + 1] = g;
+            rgba[out_idx + 2] = b;
+        }
+    }
+    Some(rgba)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncodedVideoFrame {
     pub is_keyframe: bool,
@@ -858,7 +905,7 @@ impl VideoDecoderBackend for NullVideoDecoder {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct CameraDeviceInfo {
     pub id: String,
     pub name: String,
@@ -1844,5 +1891,13 @@ mod tests {
         );
         let tier = pipe.adapt_quality(300_000, 5, 120_000, 1_500_000);
         assert!(tier.target_bitrate_bps >= 120_000 && tier.target_bitrate_bps <= 1_500_000);
+    }
+
+    #[test]
+    fn i420_to_rgba_converts_black_frame_accurately() {
+        let frame = I420Frame::black(4, 4, 0);
+        let rgba = i420_to_rgba(&frame).expect("rgba");
+        assert_eq!(rgba.len(), 4 * 4 * 4);
+        assert_eq!(&rgba[..4], &[0, 0, 0, 255]);
     }
 }
