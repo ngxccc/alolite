@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use crate::protocol::registry;
 use crate::protocol::session::{Session, SessionError};
-use crate::protocol::wire::{error_text, obj, require_login, ErrorEnvelopeWireData, WireData};
+use crate::protocol::wire::{error_text, obj, require_login, ErrorEnvelopeWireData};
 
 const MAX_VERSION_CONFLICT_RETRIES: usize = 2;
 
