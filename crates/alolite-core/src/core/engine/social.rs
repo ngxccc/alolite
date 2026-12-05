@@ -318,14 +318,13 @@ impl CoreEngine {
         }
         restore_original_names_for_uids(&mut threads, &restored, &removed_old_aliases, send2me_id);
         apply_contact_aliases_to_threads(&mut threads, &new_aliases, send2me_id);
-        if self
+        let Ok(threads) = self
             .store
-            .persist_alias_updates_for(uin, expected_epoch, threads.clone())
+            .persist_alias_updates_for(uin, expected_epoch, threads)
             .await
-            .is_err()
-        {
+        else {
             return;
-        }
+        };
         super::sync_pipeline::merge_known_threads(&self.known_threads, &threads);
         self.emit(CoreEvent::ContactAliasesSynced(new_aliases));
         self.emit(CoreEvent::ThreadsUpdated(threads));
@@ -377,14 +376,13 @@ impl CoreEngine {
         }
         restore_original_names_for_uids(&mut threads, &restored, &removed_old_aliases, send2me_id);
         apply_contact_aliases_to_threads(&mut threads, &aliases, send2me_id);
-        if self
+        let Ok(threads) = self
             .store
-            .persist_alias_updates_for(&uin, epoch, threads.clone())
+            .persist_alias_updates_for(&uin, epoch, threads)
             .await
-            .is_err()
-        {
+        else {
             return Ok(());
-        }
+        };
         super::sync_pipeline::merge_known_threads(&self.known_threads, &threads);
         self.emit(CoreEvent::ContactAliasesSynced(aliases));
         self.emit(CoreEvent::ThreadsUpdated(threads));

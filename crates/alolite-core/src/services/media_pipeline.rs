@@ -358,8 +358,15 @@ impl MediaDownloadPipeline {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<Vec<u8>, MediaError>>,
     {
-        if let Some(hit) = self.read_cached_by_url(url, max_bytes).await {
-            return Ok(hit);
+        let already_in_flight = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(url);
+        if !already_in_flight {
+            if let Some(hit) = self.read_cached_by_url(url, max_bytes).await {
+                return Ok(hit);
+            }
         }
 
         let in_flight_guard = InFlightGuard {

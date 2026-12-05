@@ -1030,6 +1030,7 @@ impl CoreEngine {
         self.teardown_account_state(TeardownKind::WipeLocalData)
             .await;
         self.store.wipe_local_data().await;
+        self.rendered_media.clear();
         let paths = self.paths.clone();
         let cas_cache = Arc::clone(self.media_pipeline.cache());
         if let Err(err) = tokio::task::spawn_blocking(move || {

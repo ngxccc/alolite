@@ -231,49 +231,62 @@ impl CoreEngine {
                         );
                         account_rx = engine.lifecycle.account_rx();
                     }
-                    let s_snap = engine.session_snapshot();
                     // The socket authenticates with the same cookie, so it must not be opened
                     // before the server accepted the credentials; a restored-but-dead
                     // `zpw_sek` otherwise produces a rejected handshake on every reconnect.
-                    if s_snap.has_live_credentials() && engine.is_session_verified() {
-                        let cur_sek = s_snap.zpw_sek.clone().unwrap_or_default();
+                    let (has_creds, needs_reconnect, cur_epoch, reconnect_snap) = if engine
+                        .is_session_verified()
+                    {
                         let cur_epoch = engine.store.current_epoch();
-                        if !cur_sek.is_empty()
-                            && (ws_rx.is_none() || ws_sek != cur_sek || ws_epoch != cur_epoch)
-                        {
-                            let uin = s_snap
-                                .login
-                                .as_ref()
-                                .map(|l| l.uin.clone())
-                                .unwrap_or_default();
-                            if engine.store.matches_account_epoch(&uin, cur_epoch) {
-                                cancel_active_ws(
-                                    &mut ws_cancel_tx,
-                                    &mut ws_rx,
-                                    &mut ws_sek,
-                                    &mut ws_session,
-                                    &mut ws_epoch,
-                                );
-                                ws_sek = cur_sek;
-                                ws_epoch = cur_epoch;
-                                ws_session = Some(s_snap.clone());
-                                let initial_ws = engine.store.load_ws_queue_state_for(&uin).await;
-                                let ws_state = Arc::new(std::sync::Mutex::new(initial_ws));
-                                let (conn_tx, conn_rx) = tokio::sync::watch::channel(false);
-                                ws_cancel_tx = Some(conn_tx);
-                                ws_rx = Some(crate::socket::spawn_cancellable(
-                                    s_snap.clone(),
-                                    ws_state,
-                                    conn_rx,
-                                ));
-                            } else {
-                                cancel_active_ws(
-                                    &mut ws_cancel_tx,
-                                    &mut ws_rx,
-                                    &mut ws_sek,
-                                    &mut ws_session,
-                                    &mut ws_epoch,
-                                );
+                        let s = engine.lock_session();
+                        if s.has_live_credentials() {
+                            let sek_ref = s.zpw_sek.as_deref().unwrap_or_default();
+                            let need = !sek_ref.is_empty()
+                                && (ws_rx.is_none() || ws_sek != sek_ref || ws_epoch != cur_epoch);
+                            let snap = need.then(|| {
+                                let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
+                                (sek_ref.to_string(), uin, s.clone())
+                            });
+                            (true, need, cur_epoch, snap)
+                        } else {
+                            (false, false, cur_epoch, None)
+                        }
+                    } else {
+                        (false, false, 0, None)
+                    };
+                    if has_creds {
+                        if needs_reconnect {
+                            if let Some((cur_sek, uin, s_snap)) = reconnect_snap {
+                                if engine.store.matches_account_epoch(&uin, cur_epoch) {
+                                    cancel_active_ws(
+                                        &mut ws_cancel_tx,
+                                        &mut ws_rx,
+                                        &mut ws_sek,
+                                        &mut ws_session,
+                                        &mut ws_epoch,
+                                    );
+                                    ws_sek = cur_sek;
+                                    ws_epoch = cur_epoch;
+                                    ws_session = Some(s_snap.clone());
+                                    let initial_ws =
+                                        engine.store.load_ws_queue_state_for(&uin).await;
+                                    let ws_state = Arc::new(std::sync::Mutex::new(initial_ws));
+                                    let (conn_tx, conn_rx) = tokio::sync::watch::channel(false);
+                                    ws_cancel_tx = Some(conn_tx);
+                                    ws_rx = Some(crate::socket::spawn_cancellable(
+                                        s_snap,
+                                        ws_state,
+                                        conn_rx,
+                                    ));
+                                } else {
+                                    cancel_active_ws(
+                                        &mut ws_cancel_tx,
+                                        &mut ws_rx,
+                                        &mut ws_sek,
+                                        &mut ws_session,
+                                        &mut ws_epoch,
+                                    );
+                                }
                             }
                         }
                         if let Some(rx) = ws_rx.as_mut() {
@@ -410,9 +423,9 @@ impl CoreEngine {
         let uin = s_snap
             .login
             .as_ref()
-            .map(|l| l.uin.clone())
+            .map(|l| l.uin.as_str())
             .unwrap_or_default();
-        if !self.store.matches_account_epoch(&uin, expected_epoch) {
+        if !self.store.matches_account_epoch(uin, expected_epoch) {
             return;
         }
         let data_node = ev.payload.get("data").unwrap_or(&ev.payload);
@@ -427,24 +440,19 @@ impl CoreEngine {
             }
         }
 
-        let uin = s_snap
-            .login
-            .as_ref()
-            .map(|l| l.uin.clone())
-            .unwrap_or_default();
         let send2me_id = s_snap
             .login
             .as_ref()
-            .map(|l| l.send2me_id.clone())
+            .map(|l| l.send2me_id.as_str())
             .unwrap_or_default();
         let transport = SessionSyncTransport(s_snap);
         let mut outcome = MessageSyncPipeline::ingest_ws_event(
             &transport,
             &self.store,
             &self.known_threads,
-            &uin,
+            uin,
             expected_epoch,
-            &send2me_id,
+            send2me_id,
             &ev,
             unix_now(),
         )
@@ -454,7 +462,7 @@ impl CoreEngine {
             || !self
                 .apply_sync_control_effects(
                     s_snap,
-                    &uin,
+                    uin,
                     expected_epoch,
                     super::threads::prefs::SyncControlEffects {
                         sync_aliases_from_server: outcome.has_alias_sync,
@@ -469,10 +477,10 @@ impl CoreEngine {
         {
             return;
         }
-        if !outcome.threads.is_empty() && self.store.matches_account_epoch(&uin, expected_epoch) {
-            self.apply_cached_aliases_to_threads(&mut outcome.threads, &send2me_id);
+        if !outcome.threads.is_empty() && self.store.matches_account_epoch(uin, expected_epoch) {
+            self.apply_cached_aliases_to_threads(&mut outcome.threads, send2me_id);
             self.dispatch_autoreplies(s_snap, &outcome.threads).await;
-            if self.store.matches_account_epoch(&uin, expected_epoch) {
+            if self.store.matches_account_epoch(uin, expected_epoch) {
                 let ws_threads: Vec<Thread> = outcome
                     .threads
                     .iter()

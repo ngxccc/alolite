@@ -158,11 +158,29 @@ impl CoreEngine {
             }
         }
 
-        let mut threads = if logged_in {
-            self.list_threads(MessageStore::PRELOAD_MSGS).await
-        } else {
-            Vec::new()
+        let paths_for_accounts = self.paths.clone();
+        let uin_for_accounts = uin.clone();
+        let custom_stickers_path = self.paths.custom_stickers_file();
+        let aux_fut = tokio::task::spawn_blocking(move || {
+            let accounts = crate::services::account_manager::list_saved_accounts(
+                &paths_for_accounts,
+                &uin_for_accounts,
+            );
+            let packs = load_custom_sticker_packs(custom_stickers_path);
+            let video_cap = detect_inline_video_support();
+            (accounts, packs, video_cap)
+        });
+        let threads_fut = async {
+            if logged_in {
+                self.list_threads(MessageStore::PRELOAD_MSGS).await
+            } else {
+                Vec::new()
+            }
         };
+        let (mut threads, aux_res) = tokio::join!(threads_fut, aux_fut);
+        let (saved_accounts, custom_packs, (inline_video_supported, inline_video_reason)) =
+            aux_res.unwrap_or_else(|_| (Vec::new(), Vec::new(), (true, None)));
+
         if logged_in && !threads.is_empty() {
             let s_snap = self.session_snapshot();
             crate::protocol::social::groups::resolve_thread_names(&s_snap, &mut threads).await;
@@ -182,19 +200,6 @@ impl CoreEngine {
                 .collect(),
         );
 
-        let paths_for_accounts = self.paths.clone();
-        let uin_for_accounts = uin.clone();
-        let custom_stickers_path = self.paths.custom_stickers_file();
-        let (saved_accounts, custom_packs) = tokio::task::spawn_blocking(move || {
-            let accounts = crate::services::account_manager::list_saved_accounts(
-                &paths_for_accounts,
-                &uin_for_accounts,
-            );
-            let packs = load_custom_sticker_packs(custom_stickers_path);
-            (accounts, packs)
-        })
-        .await
-        .unwrap_or_default();
         let db_path = self
             .store
             .db_path_for_uin(&uin)
@@ -202,7 +207,7 @@ impl CoreEngine {
             .into_owned();
         let popular_stickers = POPULAR_STICKERS.iter().map(|p| p.to_item()).collect();
         let onion_stickers = ONION_STICKERS.iter().map(|p| p.to_item()).collect();
-        let mut pinned_packs = Vec::new();
+        let mut pinned_packs = Vec::with_capacity(custom_packs.len() + FEATURED_PACK_TABS.len());
         for custom in &custom_packs {
             if let Some(items) = builtin_pack_stickers(custom.cate_id, &custom_packs) {
                 pinned_packs.push(PinnedPackMeta {
@@ -224,11 +229,6 @@ impl CoreEngine {
                 });
             }
         }
-
-        let (inline_video_supported, inline_video_reason) =
-            tokio::task::spawn_blocking(detect_inline_video_support)
-                .await
-                .unwrap_or((true, None));
         let (voice_call_supported, voice_call_reason) =
             crate::services::call_media::voice_call_capability();
 

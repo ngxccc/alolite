@@ -405,14 +405,14 @@ impl MessageSyncPipeline {
                     transport.resolve_thread_names(&mut temp_threads).await;
                 }
                 let ps_snap = poll_state.lock().await.clone();
-                if matches!(
-                    store
-                        .persist_poll_batch_for(uin, epoch, temp_threads.clone(), ps_snap)
-                        .await,
-                    Err(StoreError::StaleEpoch)
-                ) {
-                    return PollTickOutcome::StaleEpoch;
-                }
+                let temp_threads = match store
+                    .persist_poll_batch_for(uin, epoch, temp_threads, ps_snap)
+                    .await
+                {
+                    Ok(returned) => returned,
+                    Err(StoreError::StaleEpoch) => return PollTickOutcome::StaleEpoch,
+                    Err(StoreError::Storage(_)) => Vec::new(),
+                };
                 merge_known_threads(known_threads, &temp_threads);
                 PollTickOutcome::Updated {
                     threads: temp_threads,
@@ -471,27 +471,24 @@ impl MessageSyncPipeline {
 
             if !temp_threads.is_empty() {
                 transport.resolve_thread_names(&mut temp_threads).await;
-                if matches!(
-                    store
-                        .persist_ws_batch_for(
-                            uin,
-                            epoch,
-                            temp_threads.clone(),
-                            ev.ws_cursor_snapshot.clone(),
-                        )
-                        .await,
-                    Err(StoreError::StaleEpoch)
-                ) {
-                    return WsIngestOutcome {
-                        threads: Vec::new(),
-                        mute_events: Vec::new(),
-                        hidden_chat_events: Vec::new(),
-                        pinned_events: Vec::new(),
-                        sync_controls: Vec::new(),
-                        has_alias_sync: false,
-                        stale_epoch: true,
-                    };
-                }
+                temp_threads = match store
+                    .persist_ws_batch_for(uin, epoch, temp_threads, ev.ws_cursor_snapshot.clone())
+                    .await
+                {
+                    Ok(returned) => returned,
+                    Err(StoreError::StaleEpoch) => {
+                        return WsIngestOutcome {
+                            threads: Vec::new(),
+                            mute_events: Vec::new(),
+                            hidden_chat_events: Vec::new(),
+                            pinned_events: Vec::new(),
+                            sync_controls: Vec::new(),
+                            has_alias_sync: false,
+                            stale_epoch: true,
+                        };
+                    }
+                    Err(StoreError::Storage(_)) => Vec::new(),
+                };
                 merge_known_threads(known_threads, &temp_threads);
             } else if ev.ws_cursor_snapshot.is_some()
                 && !has_more
@@ -800,25 +797,27 @@ impl MessageSyncPipeline {
         } else {
             None
         };
-        if matches!(
-            store
-                .persist_refresh_for(uin, epoch, list.clone(), ps_to_persist)
-                .await,
-            Err(StoreError::StaleEpoch)
-        ) {
-            return RefreshOutcome {
-                threads: Vec::new(),
-                errors,
-                mutes: None,
-                pinned: None,
-                aliases: None,
-                mute_events: Vec::new(),
-                hidden_chat_events: Vec::new(),
-                pinned_events: Vec::new(),
-                sync_controls: Vec::new(),
-                stale_epoch: true,
-            };
-        }
+        let list = match store
+            .persist_refresh_for(uin, epoch, list, ps_to_persist)
+            .await
+        {
+            Ok(returned) => returned,
+            Err(StoreError::StaleEpoch) => {
+                return RefreshOutcome {
+                    threads: Vec::new(),
+                    errors,
+                    mutes: None,
+                    pinned: None,
+                    aliases: None,
+                    mute_events: Vec::new(),
+                    hidden_chat_events: Vec::new(),
+                    pinned_events: Vec::new(),
+                    sync_controls: Vec::new(),
+                    stale_epoch: true,
+                };
+            }
+            Err(StoreError::Storage(_)) => Vec::new(),
+        };
 
         // Monotonic merge preserves threads added concurrently via `handle_ws_event_at_epoch` (INV-6).
         merge_known_threads(known_threads, &list);

@@ -528,14 +528,9 @@ impl CoreEngine {
             return;
         }
         if !t.messages.is_empty() || !t.name.is_empty() || !t.pinned_messages.is_empty() {
-            if self
-                .store
-                .persist_single_thread_for(uin, epoch, t.clone())
-                .await
-                .is_err()
-            {
+            let Ok(t) = self.store.persist_single_thread_for(uin, epoch, t).await else {
                 return;
-            }
+            };
             if !self.store.matches_account_epoch(uin, epoch) {
                 return;
             }

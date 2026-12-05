@@ -1,5 +1,6 @@
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 
 use super::CoreEngine;
 use crate::core::events::CoreEvent;
@@ -78,9 +79,9 @@ fn prune_rendered_media_cache_with_limits(
     max_bytes: u64,
     max_files: usize,
     stale_tmp_age: std::time::Duration,
-) {
+) -> bool {
     let Ok(entries) = std::fs::read_dir(cache_dir) else {
-        return;
+        return false;
     };
     let now = std::time::SystemTime::now();
     let mut png_files: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
@@ -118,12 +119,13 @@ fn prune_rendered_media_cache_with_limits(
     }
 
     if total_bytes <= max_bytes && png_files.len() <= max_files {
-        return;
+        return false;
     }
 
     // Evict oldest files first by modification time.
     png_files.sort_by_key(|(_, _, modified)| *modified);
     let mut remaining_files = png_files.len();
+    let mut evicted_any = false;
     for (path, size, _) in png_files {
         if total_bytes <= max_bytes && remaining_files <= max_files {
             break;
@@ -131,11 +133,13 @@ fn prune_rendered_media_cache_with_limits(
         if std::fs::remove_file(&path).is_ok() {
             total_bytes = total_bytes.saturating_sub(size);
             remaining_files = remaining_files.saturating_sub(1);
+            evicted_any = true;
         }
     }
+    evicted_any
 }
 
-fn maybe_prune_rendered_media_cache(cache_dir: &Path) {
+fn maybe_prune_rendered_media_cache(cache_dir: &Path) -> bool {
     let count = RENDERED_MEDIA_WRITE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     if count.is_multiple_of(RENDERED_MEDIA_PRUNE_INTERVAL) {
         prune_rendered_media_cache_with_limits(
@@ -143,18 +147,179 @@ fn maybe_prune_rendered_media_cache(cache_dir: &Path) {
             RENDERED_MEDIA_MAX_BYTES,
             RENDERED_MEDIA_MAX_FILES,
             STALE_TEMP_MAX_AGE,
-        );
+        )
+    } else {
+        false
+    }
+}
+
+type InFlightRenderRx = tokio::sync::watch::Receiver<Option<Option<String>>>;
+
+#[derive(Default)]
+struct RenderedMediaHitCache {
+    paths: HashMap<String, String>,
+    order: VecDeque<String>,
+}
+
+impl RenderedMediaHitCache {
+    fn get(&self, key: &str) -> Option<String> {
+        self.paths.get(key).cloned()
+    }
+
+    fn insert(&mut self, key: String, path: String) {
+        if let Some(existing) = self.paths.get_mut(&key) {
+            *existing = path;
+            return;
+        }
+        while self.paths.len() >= RENDERED_MEDIA_MAX_FILES {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.paths.remove(&oldest);
+        }
+        self.order.push_back(key.clone());
+        self.paths.insert(key, path);
+    }
+
+    fn clear(&mut self) {
+        self.paths.clear();
+        self.order.clear();
+    }
+}
+
+enum InFlightAcquire {
+    Leader(InFlightRenderGuard),
+    Waiter(InFlightRenderRx),
+}
+
+struct InFlightRenderGuard {
+    coordinator: Arc<RenderedMediaCoordinator>,
+    key: String,
+    tx: Option<tokio::sync::watch::Sender<Option<Option<String>>>>,
+}
+
+impl InFlightRenderGuard {
+    fn finish(mut self, result: Option<String>) {
+        self.coordinator.remove_in_flight(&self.key);
+        if let Some(tx) = self.tx.take() {
+            tx.send_replace(Some(result));
+        }
+    }
+}
+
+impl Drop for InFlightRenderGuard {
+    fn drop(&mut self) {
+        if let Some(tx) = self.tx.take() {
+            self.coordinator.remove_in_flight(&self.key);
+            tx.send_replace(Some(None));
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct RenderedMediaCoordinator {
+    // Short-critical-section caches; neither lock is ever held across `.await` or nested.
+    verified_hits: StdMutex<RenderedMediaHitCache>,
+    in_flight: StdMutex<HashMap<String, InFlightRenderRx>>,
+}
+
+impl RenderedMediaCoordinator {
+    pub(super) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(super) fn clear(&self) {
+        self.verified_hits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+    }
+
+    fn lookup_verified(&self, key: &str) -> Option<String> {
+        self.verified_hits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(key)
+    }
+
+    fn record_verified(&self, key: String, path: String, evicted_any: bool) {
+        let mut hits = self
+            .verified_hits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if evicted_any {
+            hits.clear();
+        }
+        hits.insert(key, path);
+    }
+
+    fn acquire_in_flight(self: &Arc<Self>, key: &str) -> InFlightAcquire {
+        let mut map = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(rx) = map.get(key) {
+            return InFlightAcquire::Waiter(rx.clone());
+        }
+        let (tx, rx) = tokio::sync::watch::channel(None);
+        map.insert(key.to_owned(), rx);
+        InFlightAcquire::Leader(InFlightRenderGuard {
+            coordinator: Arc::clone(self),
+            key: key.to_owned(),
+            tx: Some(tx),
+        })
+    }
+
+    fn remove_in_flight(&self, key: &str) {
+        self.in_flight
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(key);
     }
 }
 
 impl CoreEngine {
     pub async fn fetch_sticker_image(&self, key: String, url: String) {
+        if let Some(cached_path) = self.rendered_media.lookup_verified(&key) {
+            self.emit(CoreEvent::StickerImageReady {
+                key,
+                path: cached_path,
+            });
+            return;
+        }
+
+        let in_flight_guard = match self.rendered_media.acquire_in_flight(&key) {
+            InFlightAcquire::Leader(guard) => guard,
+            InFlightAcquire::Waiter(mut rx) => {
+                // Coalesce concurrent requests for the same key; leader emits StickerImageReady
+                // before signalling completion so waiters observe the committed cache file.
+                loop {
+                    if rx.borrow().is_some() {
+                        return;
+                    }
+                    if rx.changed().await.is_err() {
+                        return;
+                    }
+                }
+            }
+        };
+
+        // Re-check after becoming leader in case a previous leader just populated the hit cache.
+        if let Some(cached_path) = self.rendered_media.lookup_verified(&key) {
+            self.emit(CoreEvent::StickerImageReady {
+                key,
+                path: cached_path.clone(),
+            });
+            in_flight_guard.finish(Some(cached_path));
+            return;
+        }
+
         let cache_dir = self.paths.rendered_media_cache_dir();
         let cache_path = self.paths.rendered_media_cache_file(&key);
         let data_dir = self.paths.data_dir().to_path_buf();
         let is_http = url.starts_with("http://") || url.starts_with("https://");
 
-        // Fast path: header-only validation on cached PNG avoids decoding full pixels on every hit.
+        // Header-only validation on cached PNG avoids decoding full pixels on cold-process hit.
         // Corrupt cache entries are removed so execution falls through to re-fetch from source.
         let probe_path = cache_path.clone();
         let cache_hit = match tokio::task::spawn_blocking(move || {
@@ -192,10 +357,14 @@ impl CoreEngine {
         };
 
         if cache_hit {
+            let path_str = cache_path.to_string_lossy().into_owned();
+            self.rendered_media
+                .record_verified(key.clone(), path_str.clone(), false);
             self.emit(CoreEvent::StickerImageReady {
                 key,
-                path: cache_path.to_string_lossy().into_owned(),
+                path: path_str.clone(),
             });
+            in_flight_guard.finish(Some(path_str));
             return;
         }
 
@@ -232,24 +401,26 @@ impl CoreEngine {
         };
 
         let Some(bytes) = bytes_opt else {
+            in_flight_guard.finish(None);
             return;
         };
 
-        let sink = Arc::clone(&self.sink);
+        let key_for_render = key.clone();
         let cas_cache = Arc::clone(self.media_pipeline.cache());
-        if let Err(err) = tokio::task::spawn_blocking(move || {
+        let render_res = tokio::task::spawn_blocking(move || {
             let Ok(mut dyn_img) = crate::services::thumbnail::decode_bounded_image(&bytes) else {
                 if from_network {
                     cas_cache.remove_by_url(&fetch_url);
                 }
-                return;
+                return None;
             };
-            if !key.starts_with("ava_") && !key.starts_with("hd_") {
+            if !key_for_render.starts_with("ava_") && !key_for_render.starts_with("hd_") {
                 dyn_img = crate::services::thumbnail::resize_within_bounds(dyn_img, 720, 720);
             }
             let mut rgba = dyn_img.to_rgba8();
-            if key.starts_with("ava_") {
-                let side = rgba.width().min(rgba.height()).clamp(32, 160);
+            if key_for_render.starts_with("ava_") {
+                let min_dim = rgba.width().min(rgba.height());
+                let side = min_dim.clamp(1, 160);
                 let x0 = (rgba.width() - side) / 2;
                 let y0 = (rgba.height() - side) / 2;
                 let cropped = image::imageops::crop_imm(&rgba, x0, y0, side, side).to_image();
@@ -290,7 +461,7 @@ impl CoreEngine {
                         cache_path.display()
                     ),
                 );
-                return;
+                return None;
             }
             if let Err(err) = write_rendered_media_atomic(&cache_path, &png_bytes) {
                 crate::logger::log_tag(
@@ -301,20 +472,33 @@ impl CoreEngine {
                         cache_path.display()
                     ),
                 );
-                return;
+                return None;
             }
-            maybe_prune_rendered_media_cache(&cache_dir);
-            sink.emit(CoreEvent::StickerImageReady {
-                key,
-                path: cache_path.to_string_lossy().into_owned(),
-            });
+            let evicted_any = maybe_prune_rendered_media_cache(&cache_dir);
+            Some((cache_path.to_string_lossy().into_owned(), evicted_any))
         })
-        .await
-        {
-            crate::logger::log_error(
-                "core::fetch_sticker_image",
-                &format!("media render task failed: {err}"),
-            );
+        .await;
+
+        match render_res {
+            Ok(Some((path_str, evicted_any))) => {
+                self.rendered_media
+                    .record_verified(key.clone(), path_str.clone(), evicted_any);
+                self.emit(CoreEvent::StickerImageReady {
+                    key,
+                    path: path_str.clone(),
+                });
+                in_flight_guard.finish(Some(path_str));
+            }
+            Ok(None) => {
+                in_flight_guard.finish(None);
+            }
+            Err(err) => {
+                crate::logger::log_error(
+                    "core::fetch_sticker_image",
+                    &format!("media render task failed: {err}"),
+                );
+                in_flight_guard.finish(None);
+            }
         }
     }
 
@@ -863,6 +1047,87 @@ mod tests {
         assert!(!dir.join("item_1.png").exists());
         assert!(dir.join("item_2.png").exists());
         assert!(dir.join("item_3.png").exists());
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn fetch_sticker_image_coalesces_concurrent_cold_requests_and_caches_warm_hits() {
+        use crate::common::data_dir::AppPaths;
+        use crate::core::events::CoreEventSink;
+
+        struct VecSink(StdMutex<Vec<CoreEvent>>);
+        impl CoreEventSink for VecSink {
+            fn emit(&self, ev: CoreEvent) {
+                self.0.lock().unwrap().push(ev);
+            }
+        }
+
+        let dir = temp_dir("coalesce");
+        let paths = AppPaths::new(&dir);
+        let src = paths.data_dir().join("src.png");
+        let img = image::RgbaImage::from_pixel(64, 64, image::Rgba([10, 20, 30, 255]));
+        let mut png_bytes = Vec::new();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(
+                &mut std::io::Cursor::new(&mut png_bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        std::fs::write(&src, png_bytes).unwrap();
+        let url = format!("local://{}", src.display());
+
+        let sink = Arc::new(VecSink(StdMutex::new(Vec::new())));
+        let session = Session::new(paths.clone(), false, false).unwrap();
+        let engine = CoreEngine::builder(session)
+            .paths(paths.clone())
+            .sink(sink.clone())
+            .persist_settings(false)
+            .build();
+
+        let barrier = Arc::new(tokio::sync::Barrier::new(12));
+        let mut handles = Vec::with_capacity(12);
+        for _ in 0..12 {
+            let eng = Arc::clone(&engine);
+            let b = Arc::clone(&barrier);
+            let u = url.clone();
+            handles.push(tokio::spawn(async move {
+                b.wait().await;
+                eng.fetch_sticker_image("ava_coalesce".into(), u).await;
+            }));
+        }
+        for h in handles {
+            h.await.unwrap();
+        }
+
+        let ready_count = sink
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(
+                |e| matches!(e, CoreEvent::StickerImageReady { key, .. } if key == "ava_coalesce"),
+            )
+            .count();
+        assert_eq!(ready_count, 1);
+        assert!(engine.rendered_media.in_flight.lock().unwrap().is_empty());
+        assert!(engine
+            .rendered_media
+            .lookup_verified("ava_coalesce")
+            .is_some());
+
+        // Subsequent warm hit emits immediately from verified hit cache.
+        engine.fetch_sticker_image("ava_coalesce".into(), url).await;
+        let ready_count_after = sink
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(
+                |e| matches!(e, CoreEvent::StickerImageReady { key, .. } if key == "ava_coalesce"),
+            )
+            .count();
+        assert_eq!(ready_count_after, 2);
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -338,12 +338,40 @@ pub(in crate::core::engine) fn project_thread_presentation(
             }
         }
     }
+    let has_prefs = !settings.pinned_threads.is_empty()
+        || !settings.hidden_threads.is_empty()
+        || !settings.muted_threads.is_empty();
+    if !has_prefs {
+        for t in threads.iter_mut() {
+            if t.unread.is_muted() {
+                t.presentation.muted = true;
+            }
+        }
+        return;
+    }
+    let pinned_set: HashSet<&str> = settings.pinned_threads.iter().map(String::as_str).collect();
     for t in threads.iter_mut() {
-        let aliases = thread_id_aliases(&t.id, t.is_group);
-        if aliases
-            .iter()
-            .any(|id| settings.pinned_threads.iter().any(|p| p == id))
-        {
+        if !t.is_group {
+            let id = t.id.as_str();
+            if pinned_set.contains(id) {
+                t.presentation.pinned = true;
+            }
+            if settings.hidden_threads.contains(id) {
+                t.presentation.hidden = true;
+            }
+            if let Some(&until) = settings.muted_threads.get(id) {
+                if until == -1 || until > now_ts {
+                    t.presentation.muted = true;
+                    t.unread.muted = true;
+                    t.unread.muted_until = (until > 0).then_some(until);
+                }
+            } else if t.unread.is_muted() {
+                t.presentation.muted = true;
+            }
+            continue;
+        }
+        let aliases = thread_id_aliases(&t.id, true);
+        if aliases.iter().any(|id| pinned_set.contains(id.as_str())) {
             t.presentation.pinned = true;
         }
         if aliases

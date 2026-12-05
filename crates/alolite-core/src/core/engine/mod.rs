@@ -272,6 +272,7 @@ pub struct CoreEngine {
     pub(super) alias_sync_lock: Mutex<()>,
     pub(super) settings: SettingsOwner,
     pub(super) media_pipeline: Arc<crate::services::media_pipeline::MediaDownloadPipeline>,
+    rendered_media: Arc<media::RenderedMediaCoordinator>,
     lifecycle: lifecycle::EngineLifecycle,
 }
 
@@ -405,6 +406,7 @@ impl CoreEngineBuilder {
             alias_sync_lock: Mutex::new(()),
             settings: SettingsOwner::new(settings, settings_path, self.persist_settings),
             media_pipeline,
+            rendered_media: Arc::new(media::RenderedMediaCoordinator::new()),
             lifecycle: lifecycle::EngineLifecycle::new(),
         })
     }
