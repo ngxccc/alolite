@@ -337,7 +337,7 @@ export function LinkPreviewCard({ msg }: { msg: ChatMessage }) {
       disabled={isScanning}
       aria-busy={isScanning}
       onClick={() => void openSafeExternalUrl(linkUrl)}
-      className="mt-2 block h-auto w-full max-w-90 rounded-[6px] border border-border/60 bg-background/50 p-2.5 text-left font-normal whitespace-normal transition-colors hover:bg-background/80"
+      className="mt-2 block h-auto w-full max-w-90 rounded-[6px] border border-border/60 bg-background/50 p-2.5 text-left font-normal whitespace-normal transition-colors hover:border-border hover:bg-background/80 dark:hover:bg-background/80"
     >
       {msg.link_thumb ? (
         <img

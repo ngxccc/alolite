@@ -536,6 +536,17 @@ pub(super) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
     let mut content = raw_content_val
         .and_then(extract_content_text)
         .unwrap_or_default();
+    if msg_type == "chat.recommended" && link_url.is_some() {
+        if let Some(title) = link_title
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+        {
+            if link_desc.as_deref().map(str::trim) == Some(content.trim()) {
+                content = title.to_string();
+            }
+        }
+    }
 
     let is_photo_msg = matches!(msg_type.as_str(), "chat.photo" | "photo" | "2")
         || link_src.as_deref() == Some("Hình ảnh Zalo")
@@ -894,5 +905,30 @@ mod tests {
         assert_eq!(msg.sender_id.as_deref(), Some("800099"));
         assert_eq!(msg.client_message_id, "1710000000777");
         assert!(!msg.is_outgoing);
+    }
+
+    #[test]
+    fn parse_chat_recommended_link_preserves_user_text_over_opengraph_desc() {
+        let item = json!({
+            "msgId": "90001",
+            "uidFrom": "12345",
+            "msgType": "chat.recommended",
+            "ts": "1733400000000",
+            "content": {
+                "title": "https://github.com/ngxccc/alolite/pull/308\n\ntest",
+                "description": "Summary Implements Zalo's scanURL link safety check",
+                "href": "https://github.com/ngxccc/alolite/pull/308",
+                "params": "{\"src\":\"github.com\"}"
+            }
+        });
+        let parsed = parse_chat_message(&item).expect("must parse chat.recommended link");
+        assert_eq!(
+            parsed.text,
+            "https://github.com/ngxccc/alolite/pull/308\n\ntest"
+        );
+        assert_eq!(
+            parsed.link_desc.as_deref(),
+            Some("Summary Implements Zalo's scanURL link safety check")
+        );
     }
 }
