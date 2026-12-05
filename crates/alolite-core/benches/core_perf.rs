@@ -315,6 +315,32 @@ fn run_suite(
         )?);
     }
 
+    if wants("sqlite_upsert_messages_batch") {
+        let upsert_count = if quick { 200 } else { 1_000 };
+        results.push(measure(
+            "sqlite_upsert_messages_batch",
+            format!("{upsert_count}m"),
+            1,
+            resolve_iters(5),
+            |iter| {
+                let mut s = MessageStore::open_with_keyring(&db_path, &key_store)?;
+                let base = 1_800_000_000_000i64 + (iter as i64) * 100_000;
+                let batch: Vec<StoredMessage> = (0..upsert_count)
+                    .map(|j| {
+                        sample_stored_message(
+                            "t_upsert_batch",
+                            iter * upsert_count + j,
+                            base + j as i64,
+                        )
+                    })
+                    .collect();
+                let inserted = s.upsert_messages_batch(&batch)?;
+                black_box(inserted);
+                Ok(())
+            },
+        )?);
+    }
+
     let active_uin = "bench_uin";
     if wants("threads_cache_save") {
         results.push(measure(
