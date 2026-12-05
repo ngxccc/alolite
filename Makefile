@@ -1,4 +1,4 @@
-.PHONY: all dev dev-desktop build build-desktop mcp test lint check deny fmt docs package clean version-check version-bump release help
+.PHONY: all dev dev-desktop build build-desktop mcp test lint-js lint check deny fmt docs package clean version-check version-bump release help
 
 all: dev-desktop
 
@@ -9,7 +9,8 @@ help:
 	@echo "  make build         - Build headless MCP server binary (alolite-mcp)"
 	@echo "  make build-desktop - Build frontend & Tauri desktop binary (alolite-desktop)"
 	@echo "  make test          - Run Rust workspace tests + desktop TypeScript tests"
-	@echo "  make lint          - Check Rust clippy, architecture/scripts, formatting & desktop UI"
+	@echo "  make lint-js       - Check architecture/scripts, formatting & desktop UI"
+	@echo "  make lint          - Check Rust clippy and lint-js"
 	@echo "  make fmt           - Format Rust workspace, Desktop UI, scripts & Markdown docs"
 	@echo "  make docs          - Build and open alolite-core private Rustdoc in browser"
 	@echo "  make package       - Build all Linux packages (.deb, .rpm, .AppImage, .tar.gz)"
@@ -37,14 +38,16 @@ test:
 	cargo test --locked
 	cd apps/desktop && bun test
 
-lint:
-	cargo clippy --workspace --all-targets -- -D warnings
+lint-js:
 	bun run version:check
 	bun run check:arch
 	bun run lint:scripts
 	bun run test:scripts
 	bun run format:check
 	cd apps/desktop && bun run check
+
+lint: lint-js
+	cargo clippy --workspace --all-targets -- -D warnings
 
 fmt:
 	cargo fmt --all

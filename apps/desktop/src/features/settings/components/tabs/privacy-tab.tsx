@@ -113,7 +113,7 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
 
   return (
     <>
-      <div className="mb-3 flex items-center justify-between gap-2 pl-4">
+      <div className="mb-3 flex items-center justify-between gap-2 pr-4">
         <div className="text-base font-medium text-foreground">Trạng thái hoạt động</div>
         <Button
           type="button"
