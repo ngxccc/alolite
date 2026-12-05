@@ -1,5 +1,6 @@
 import type { CallOutcome, ChatMessage, StickerItem } from "@/shared/types/ipc.generated";
 import { formatCallDuration, jxlToJpgUrl } from "@/shared/utils/text";
+import { extractPollIdFromMessage } from "./polls";
 
 export function stickerCacheKey(stickerId: number, cateId = 0): string {
   return `stk_${cateId}_${stickerId}`;
@@ -211,6 +212,7 @@ export function shouldHideMediaCaption(msg: ChatMessage): boolean {
 export type MessageBubbleClassification =
   | { kind: "recalled" }
   | { kind: "sticker" }
+  | { kind: "poll"; pollId: number | null }
   | { kind: "call"; callCard: CallCardMeta }
   | { kind: "video" }
   | { kind: "photo" }
@@ -224,6 +226,8 @@ export function isRecalledMessage(msg: Pick<ChatMessage, "text">): boolean {
 export function classifyMessageBubble(msg: ChatMessage): MessageBubbleClassification {
   if (isRecalledMessage(msg)) return { kind: "recalled" };
   if (msg.sticker_id) return { kind: "sticker" };
+  const pollId = extractPollIdFromMessage(msg);
+  if (msg.kind === "poll" || pollId !== null) return { kind: "poll", pollId };
   const callCard = parseCallCard(msg);
   if (callCard) return { kind: "call", callCard };
   if (isVideoMessage(msg) && Boolean(msg.link_url)) return { kind: "video" };

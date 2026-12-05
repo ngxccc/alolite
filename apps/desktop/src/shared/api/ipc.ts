@@ -13,6 +13,7 @@ import type {
   CoreBootstrapSnapshot,
   CoreCommand,
   CoreEventDto,
+  CreatePollRequest,
   DevDiagnosticsSnapshot,
   GifItem,
   ImportSummaryDto,
@@ -202,6 +203,24 @@ export const ipc = {
       type: "RecallMessage",
       payload: { to_id: toId, is_group: isGroup, msg },
     }),
+  createPoll: (request: CreatePollRequest) =>
+    dispatchStrict({ type: "CreatePoll", payload: { request } }),
+  getPollDetail: (pollId: number) =>
+    dispatchStrict({ type: "GetPollDetail", payload: { poll_id: pollId } }),
+  votePoll: (pollId: number, optionIds: number[]) =>
+    dispatchStrict({ type: "VotePoll", payload: { poll_id: pollId, option_ids: optionIds } }),
+  addPollOption: (pollId: number, newOptions: string[], votedOptionIds?: number[]) =>
+    dispatchStrict({
+      type: "AddPollOption",
+      payload: {
+        poll_id: pollId,
+        new_options: newOptions,
+        ...(votedOptionIds ? { voted_option_ids: votedOptionIds } : {}),
+      },
+    }),
+  sharePoll: (pollId: number) =>
+    dispatchStrict({ type: "SharePoll", payload: { poll_id: pollId } }),
+  lockPoll: (pollId: number) => dispatchStrict({ type: "LockPoll", payload: { poll_id: pollId } }),
   sendSticker: (
     toId: string,
     stickerId: number,

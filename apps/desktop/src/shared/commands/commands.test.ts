@@ -1,26 +1,36 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { getIpcClient, resetIpcClient, setIpcClient } from "@/shared/api/ipc";
-import { useUIStore } from "@/stores";
+import { usePollStore, useUIStore } from "@/stores";
 import {
+  addPollOption,
   answerCall,
   cancelCloudSync,
+  createPoll,
   deleteThreadWithFeedback,
   exportDiagnosticReport,
-  markThreadReadLocal,
+  fetchPollDetailOnce,
+  getPollDetail,
+  lockPoll,
   lookupPhone,
+  markThreadReadLocal,
   openDiagnosticsDir,
   openExternalUrl,
   openSafeExternalUrl,
   pickAndSendAttachment,
   requestQr,
+  resetPollInFlightCache,
   searchStickers,
   sendMessage,
   setContactAlias,
+  sharePoll,
+  votePoll,
 } from "./index";
 
 describe("shared/commands stateless IPC dispatchers", () => {
   afterEach(() => {
     resetIpcClient();
+    resetPollInFlightCache();
+    usePollStore.getState().resetPolls();
   });
 
   it("forwards stateless fire-and-forget commands directly to IpcClient without store state", async () => {
@@ -260,5 +270,87 @@ describe("shared/commands stateless IPC dispatchers", () => {
     expect(observedScanning).toEqual(["msg:42"]);
     expect(useUIStore.getState().scanningExternalUrl).toBeNull();
     expect(opened).toEqual(["https://double-click.example"]);
+  });
+
+  it("forwards all poll commands to IpcClient and propagates strict rejections", async () => {
+    const calls: string[] = [];
+    setIpcClient({
+      ...getIpcClient(),
+      createPoll: (req) => {
+        calls.push(`createPoll:${req.group_id}:${req.question}:${req.options.join(",")}`);
+        return Promise.resolve();
+      },
+      getPollDetail: (pollId) => {
+        calls.push(`getPollDetail:${pollId}`);
+        return Promise.resolve();
+      },
+      votePoll: (pollId, optionIds) => {
+        calls.push(`votePoll:${pollId}:${optionIds.join(",")}`);
+        return Promise.resolve();
+      },
+      addPollOption: (pollId, newOptions, votedOptionIds) => {
+        calls.push(
+          `addPollOption:${pollId}:${newOptions.join(",")}:${(votedOptionIds ?? []).join(",")}`,
+        );
+        return Promise.resolve();
+      },
+      sharePoll: (pollId) => {
+        calls.push(`sharePoll:${pollId}`);
+        return Promise.resolve();
+      },
+      lockPoll: (pollId) => {
+        calls.push(`lockPoll:${pollId}`);
+        return Promise.reject(new Error("Không có quyền khóa"));
+      },
+    });
+
+    await createPoll({ group_id: "g1", question: "Ăn trưa?", options: ["Phở", "Cơm"] });
+    await getPollDetail(101);
+    await votePoll(101, [1, 2]);
+    await addPollOption(101, ["Bún"], [1]);
+    await sharePoll(101);
+    let lockErr: unknown = null;
+    try {
+      await lockPoll(101);
+    } catch (err) {
+      lockErr = err;
+    }
+    expect(lockErr).toBeInstanceOf(Error);
+    expect((lockErr as Error).message).toBe("Không có quyền khóa");
+
+    expect(calls).toEqual([
+      "createPoll:g1:Ăn trưa?:Phở,Cơm",
+      "getPollDetail:101",
+      "votePoll:101:1,2",
+      "addPollOption:101:Bún:1",
+      "sharePoll:101",
+      "lockPoll:101",
+    ]);
+  });
+
+  it("fetchPollDetailOnce deduplicates concurrent fetches and clears loading on rejection", async () => {
+    const first = Promise.withResolvers<void>();
+    let calls = 0;
+    setIpcClient({
+      ...getIpcClient(),
+      getPollDetail: () => {
+        calls += 1;
+        if (calls === 1) {
+          return first.promise;
+        }
+        return Promise.reject(new Error("network down"));
+      },
+    });
+
+    const p1 = fetchPollDetailOnce(77);
+    const p2 = fetchPollDetailOnce(77);
+    expect(calls).toBe(1);
+    expect(usePollStore.getState().loadingById[77]).toBe(true);
+    first.resolve();
+    await Promise.all([p1, p2]);
+
+    await fetchPollDetailOnce(77);
+    expect(calls).toBe(2);
+    expect(usePollStore.getState().loadingById[77]).toBe(false);
   });
 });

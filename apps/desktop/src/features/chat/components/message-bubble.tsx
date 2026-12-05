@@ -23,6 +23,7 @@ import { ContextMenu, ContextMenuTrigger } from "@/shared/ui/context-menu";
 import { MessageReactionsChip } from "./message-reactions";
 import { MessageContextMenu } from "./message-actions";
 import { MessageText } from "./message-text";
+import { PollCard } from "./poll-card";
 import type { ResolvedSender } from "./use-sender-lookup";
 
 interface MessageBubbleProps {
@@ -171,6 +172,13 @@ export function MessageBubble({
             />
           ) : bubble.kind === "file" ? (
             <FileMessageMedia msg={msg} downloadDir={downloadDir} flush={isFlushMedia} />
+          ) : bubble.kind === "poll" ? (
+            <PollCard
+              key={bubble.pollId ?? "none"}
+              msg={msg}
+              thread={thread}
+              pollId={bubble.pollId}
+            />
           ) : (
             <div className="min-w-0">
               <MessageText

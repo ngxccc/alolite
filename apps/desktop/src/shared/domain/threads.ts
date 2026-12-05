@@ -1,3 +1,4 @@
+import { extractPollIdFromMessage } from "@/shared/domain/polls";
 import type {
   AppSettings,
   ChatMessage,
@@ -274,18 +275,33 @@ export function deleteMessageFromThread(
 }
 
 export function reconcileSentMessage(thread: Thread, msg: ChatMessage): Thread {
-  const existingIdx = thread.messages.findIndex(
-    (m) =>
-      (msg.client_message_id && m.client_message_id === msg.client_message_id) ||
-      (msg.id && m.id === msg.id),
-  );
+  const incomingPollId = extractPollIdFromMessage(msg);
+  const incomingIsSyntheticPoll = Boolean(msg.id.startsWith("poll_"));
+  const existingIdx = thread.messages.findIndex((m) => {
+    if (msg.client_message_id && m.client_message_id === msg.client_message_id) return true;
+    if (msg.id && m.id === msg.id) return true;
+    if (incomingPollId !== null) {
+      const existingPollId = extractPollIdFromMessage(m);
+      if (existingPollId === incomingPollId) return true;
+    }
+    return false;
+  });
   const messages = [...thread.messages];
   if (existingIdx >= 0) {
-    messages[existingIdx] = { ...messages[existingIdx], ...msg };
+    const existing = messages[existingIdx]!;
+    // Preserve an already-arrived server MSG_POLL echo when synthetic PollCreated arrives late.
+    if (incomingIsSyntheticPoll && existing.id && !existing.id.startsWith("poll_")) {
+      return thread;
+    }
+    messages[existingIdx] = { ...existing, ...msg };
   } else {
     messages.push(msg);
   }
   messages.sort((a, b) => normalizeTsMs(a.ts) - normalizeTsMs(b.ts));
+  const newestTs = Math.max(
+    normalizeTsMs(thread.presentation.last_message_ts),
+    normalizeTsMs(msg.ts),
+  );
   return {
     ...thread,
     preview: msg.text || thread.preview,
@@ -293,7 +309,7 @@ export function reconcileSentMessage(thread: Thread, msg: ChatMessage): Thread {
     messages,
     presentation: {
       ...thread.presentation,
-      last_message_ts: Math.max(thread.presentation.last_message_ts, msg.ts),
+      last_message_ts: newestTs,
       last_message_id: msg.id || thread.presentation.last_message_id,
       last_sender: msg.sender,
       last_outgoing: msg.is_outgoing,
@@ -455,6 +471,15 @@ function mergeMessages(
       const byClient = clientKeyToMapKey.get(m.client_message_id);
       if (byClient?.startsWith("out_")) {
         matchedKey = byClient;
+      }
+    }
+    if (!matchedKey) {
+      const incomingPollId = extractPollIdFromMessage(m);
+      if (incomingPollId !== null) {
+        const syntheticPollKey = `poll_${incomingPollId}`;
+        if (seen.has(syntheticPollKey)) {
+          matchedKey = syntheticPollKey;
+        }
       }
     }
     const prev = matchedKey ? seen.get(matchedKey) : undefined;

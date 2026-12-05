@@ -7,7 +7,7 @@ import {
   type KeyboardEvent,
   useMemo,
 } from "react";
-import { CornerUpLeft, Image, Info, Paperclip, Send, ThumbsUp, X } from "lucide-react";
+import { BarChart3, CornerUpLeft, Image, Info, Paperclip, Send, ThumbsUp, X } from "lucide-react";
 import {
   loadGroupHistory,
   parseLinkPreview,
@@ -46,6 +46,7 @@ import {
   type PendingComposerMention,
 } from "@/features/chat/utils/composer-mentions";
 import { MentionSuggestionsPopup } from "./mention-suggestions-popup";
+import { CreatePollDialog } from "./create-poll-dialog";
 import { StickerPickerPopover, StickerThumb } from "./sticker-picker-popover";
 
 interface ComposerProps {
@@ -71,6 +72,7 @@ export function Composer({ thread }: ComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const requestedRosterRef = useRef<Set<string>>(new Set());
   const [stickerOpen, setStickerOpen] = useState(false);
+  const [createPollOpen, setCreatePollOpen] = useState(false);
   const [dismissedLinkFor, setDismissedLinkFor] = useState("");
   const [pendingUpload, setPendingUpload] = useState<{
     fileName: string;
@@ -99,6 +101,7 @@ export function Composer({ thread }: ComposerProps) {
     setMentionTrigger(null);
     setMentionIndex(0);
     setDismissedTriggerStart(null);
+    setCreatePollOpen(false);
   }, [thread.id]);
 
   useEffect(() => {
@@ -500,6 +503,26 @@ export function Composer({ thread }: ComposerProps) {
           />
           <TooltipContent>Đính kèm tập tin</TooltipContent>
         </Tooltip>
+
+        {thread.is_group ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-lg"
+                  aria-label="Tạo bình chọn"
+                  className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-black/5 hover:text-foreground dark:hover:bg-white/5"
+                  onClick={() => setCreatePollOpen(true)}
+                >
+                  <BarChart3 className="size-5.5" strokeWidth={1.65} aria-hidden="true" />
+                </Button>
+              }
+            />
+            <TooltipContent>Tạo bình chọn</TooltipContent>
+          </Tooltip>
+        ) : null}
       </div>
 
       <div className="flex items-center gap-2 pt-0.5">
@@ -567,6 +590,15 @@ export function Composer({ thread }: ComposerProps) {
           )}
         </div>
       </div>
+
+      {thread.is_group ? (
+        <CreatePollDialog
+          open={createPollOpen}
+          onOpenChange={setCreatePollOpen}
+          groupId={thread.id}
+          groupName={thread.name}
+        />
+      ) : null}
     </div>
   );
 }

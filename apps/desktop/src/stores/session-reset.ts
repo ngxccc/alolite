@@ -3,7 +3,9 @@ import { useCallStore } from "./use-call-store";
 import { useChatStore } from "./use-chat-store";
 import { useContactsStore } from "./use-contacts-store";
 import { useMediaCacheStore } from "./use-media-cache-store";
+import { resetPollInFlightCache } from "@/shared/commands/polls";
 import { usePickerCatalogStore } from "./use-picker-catalog-store";
+import { usePollStore } from "./use-poll-store";
 import { useSettingsStore } from "./use-settings-store";
 import { useUIStore } from "./use-ui-store";
 
@@ -21,6 +23,8 @@ export function resetAccountSession(options: ResetAccountSessionOptions = {}): v
   useContactsStore.getState().resetContacts();
   useMediaCacheStore.getState().resetMediaCache();
   usePickerCatalogStore.getState().resetPickerCatalog();
+  usePollStore.getState().resetPolls();
+  resetPollInFlightCache();
   useCallStore.getState().resetCall();
   useSettingsStore.getState().resetAccountSettings();
 

@@ -19,7 +19,9 @@ import { useCallStore } from "./use-call-store";
 import { type ChatStoreState, useChatStore } from "./use-chat-store";
 import { useContactsStore } from "./use-contacts-store";
 import { useMediaCacheStore } from "./use-media-cache-store";
+import { fetchPollDetailOnce } from "@/shared/commands/polls";
 import { usePickerCatalogStore } from "./use-picker-catalog-store";
+import { usePollStore } from "./use-poll-store";
 import { useSettingsStore } from "./use-settings-store";
 import { type UIState, useUIStore } from "./use-ui-store";
 
@@ -579,6 +581,62 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
     case "CallAudioLevels":
       useCallStore.getState().applyAudioLevels(event.payload);
+      return;
+
+    case "PollCreated": {
+      const { poll } = event.payload;
+      usePollStore.getState().upsertPoll(poll);
+      const bareGroupId = poll.group_id.replace(/^(group_|g_|g)/, "");
+      const targetThread =
+        chat.threadsById[poll.group_id] ??
+        chat.threadsById[`g${bareGroupId}`] ??
+        chat.threadsById[`g_${bareGroupId}`] ??
+        chat.threadsById[`group_${bareGroupId}`] ??
+        chat.threadsById[bareGroupId];
+      if (targetThread) {
+        const now = formatClockNow();
+        chat.reconcileSentMessageInThread(targetThread.id, {
+          id: `poll_${poll.poll_id}`,
+          kind: "poll",
+          poll_id: poll.poll_id,
+          sender: "Tôi",
+          text: poll.question || "[Bình chọn]",
+          time: now,
+          is_outgoing: true,
+          ts: poll.created_time > 0 ? poll.created_time : Date.now(),
+        });
+      }
+      ui.showToast("Đã tạo bình chọn", "success");
+      return;
+    }
+
+    case "PollDetailLoaded":
+    case "PollUpdated":
+      usePollStore.getState().upsertPoll(event.payload.poll);
+      return;
+
+    case "PollRealtimeUpdated": {
+      const { update } = event.payload;
+      usePollStore.getState().applyRealtimeUpdate(update);
+      if (!update.detail && update.poll_id > 0) {
+        void fetchPollDetailOnce(update.poll_id);
+      }
+      return;
+    }
+
+    case "PollLocked":
+      usePollStore.getState().markPollLocked(event.payload.poll_id);
+      ui.showToast("Đã khóa bình chọn", "info");
+      return;
+
+    case "PollShared":
+      usePollStore.getState().setPending(event.payload.poll_id, false);
+      ui.showToast("Đã chia sẻ bình chọn", "success");
+      return;
+
+    case "PollActionFailed":
+      usePollStore.getState().recordActionFailure(event.payload.poll_id, event.payload.error);
+      ui.showToast(event.payload.error || "Thao tác bình chọn thất bại", "error");
       return;
   }
 }
