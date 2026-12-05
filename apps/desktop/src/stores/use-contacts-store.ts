@@ -115,11 +115,13 @@ export const useContactsStore = create<ContactsStoreState>()(
 
     resetContacts: () =>
       set((state) => {
+        state.contactsSubTab = "friends";
         state.contactsSearchQuery = "";
         state.phoneLookupQuery = "";
         state.phoneLookupLoading = false;
         state.phoneLookupResult = null;
         state.phoneLookupError = null;
+        state.friendRequests = [];
         state.friendStatusByUid = {};
         state.userOnlineMap = {};
         state.contactAliases = {};

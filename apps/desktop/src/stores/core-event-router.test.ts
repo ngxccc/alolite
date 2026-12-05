@@ -1010,4 +1010,101 @@ describe("coreEventRouter + feature domain invariants", () => {
     useChatStore.getState().resetChatSession();
     expect(useChatStore.getState().localHistoryPageByThread).toEqual({});
   });
+
+  it("clears friendRequests, UI modals/viewer/search, and chat session filters on LoggedOut", () => {
+    useContactsStore.getState().setFriendRequests([
+      {
+        user_id: "u-req",
+        display_name: "Requester",
+        zalo_name: "Requester",
+        avatar: "",
+        message: "Xin chào",
+        created_at: 1700000000,
+        recomm_type: 2,
+      },
+    ]);
+    useContactsStore.getState().setContactsSubTab("friend_requests");
+    useChatStore.getState().setSearchQuery("secret");
+    useChatStore.getState().setThreadFilter("groups");
+    useChatStore.getState().setInfoDrawerOpen(true);
+    useUIStore.getState().setImageViewerState({
+      texKey: "k1",
+      fullUrl: "asset://private.png",
+      title: "Private",
+      sender: "Alice",
+      time: "10:00",
+    });
+    useUIStore.getState().setInChatSearchOpen(true);
+    useUIStore.getState().setInChatSearchQuery("private query");
+    useUIStore.getState().setPhoneSyncOpen(true);
+    useUIStore.getState().setWipeConfirmOpen(true);
+
+    dispatchCoreEvent({ type: "LoggedOut" });
+
+    expect(useContactsStore.getState().friendRequests).toEqual([]);
+    expect(useContactsStore.getState().contactsSubTab).toBe("friends");
+    expect(useChatStore.getState().searchQuery).toBe("");
+    expect(useChatStore.getState().threadFilter).toBe("all");
+    expect(useChatStore.getState().infoDrawerOpen).toBe(false);
+    expect(useUIStore.getState().imageViewerState).toBeNull();
+    expect(useUIStore.getState().inChatSearchOpen).toBe(false);
+    expect(useUIStore.getState().inChatSearchQuery).toBe("");
+    expect(useUIStore.getState().phoneSyncOpen).toBe(false);
+    expect(useUIStore.getState().wipeConfirmOpen).toBe(false);
+  });
+
+  it("preserves server-only MuteEventsReceived with null settings_until across unrelated SettingsUpdated", () => {
+    const settings = makeSettings();
+    bootstrapStores({
+      app_version: "0.4.1",
+      dev_mode: false,
+      logged_in: true,
+      uin: "100",
+      display_name: "Me",
+      avatar: null,
+      contact_aliases: {},
+      threads: [makeThread("t_mute", "Muted Peer", 1000)],
+      settings,
+      saved_accounts: [],
+      popular_stickers: [],
+      onion_stickers: [],
+      pinned_packs: [],
+      app_logo_data_url: "",
+      active_db_path: "",
+      sync_running: false,
+      phone_sync_running: false,
+      inline_video_supported: true,
+      inline_video_reason: null,
+      voice_call_supported: true,
+      voice_call_reason: null,
+    });
+
+    dispatchCoreEvent({
+      type: "MuteEventsReceived",
+      payload: {
+        events: [
+          {
+            thread_id: "t_mute",
+            is_group: false,
+            muted: true,
+            muted_until: null,
+            settings_until: null,
+          },
+        ],
+      },
+    });
+    expect(useChatStore.getState().threadsById.t_mute?.presentation.muted).toBe(true);
+
+    dispatchCoreEvent({
+      type: "SettingsUpdated",
+      payload: {
+        settings: {
+          ...settings,
+          theme_mode: "light",
+        },
+      },
+    });
+    expect(useChatStore.getState().threadsById.t_mute?.presentation.muted).toBe(true);
+    useChatStore.getState().resetChatSession();
+  });
 });

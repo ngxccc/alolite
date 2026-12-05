@@ -8,6 +8,7 @@ import { useMediaCacheStore } from "./use-media-cache-store";
 import { usePickerCatalogStore } from "./use-picker-catalog-store";
 import { useSettingsStore } from "./use-settings-store";
 import { initStoreHostSync } from "./host-sync";
+import { resetAccountSession } from "./session-reset";
 import type { AppSettings, ChatMessage, Thread } from "@/shared/types/ipc.generated";
 import { isThreadPinned, sortThreads } from "@/shared/domain/threads";
 
@@ -434,7 +435,7 @@ describe("useSettingsStore & IpcClient port", () => {
     expect(saveCalls).toBe(0);
   });
 
-  it("treats expired muted_threads timestamps as unmuted in applySettingsSync", () => {
+  it("treats expired muted_threads timestamps as unmuted in applyThreadSettings", () => {
     const futureUntil = Math.floor(Date.now() / 1000) + 3600;
     const makeThread = (id: string, ts: number): Thread => ({
       id,
@@ -475,7 +476,7 @@ describe("useSettingsStore & IpcClient port", () => {
         makeThread("future", 800),
       ]);
 
-    useChatStore.getState().applySettingsSync(
+    useChatStore.getState().applyThreadSettings(
       sampleSettings({
         muted_threads: {
           expired: 100,
@@ -796,5 +797,274 @@ describe("useSettingsStore & IpcClient port", () => {
 
     useChatStore.getState().resetChatSession();
     expect(selectTotalUnreadCount(useChatStore.getState())).toBe(0);
+  });
+
+  it("ignores stale rollback when a newer mutation on the same key supersedes it", async () => {
+    const base = sampleSettings({ pinned_threads: [] });
+    useSettingsStore.getState().setSettings(base, { authoritative: true });
+
+    let rejectFirst!: (err: Error) => void;
+    let resolveSecond!: () => void;
+    let call = 0;
+    setIpcClient({
+      ...getIpcClient(),
+      pinThread: () => {
+        call += 1;
+        if (call === 1) {
+          return new Promise<void>((_res, rej) => {
+            rejectFirst = rej;
+          });
+        }
+        return new Promise<void>((res) => {
+          resolveSecond = res;
+        });
+      },
+    });
+
+    const p1 = useSettingsStore.getState().togglePinThread("t-1", false);
+    const p2 = useSettingsStore.getState().togglePinThread("t-1", false);
+    resolveSecond();
+    await p2;
+    expect(useSettingsStore.getState().settings?.pinned_threads).toEqual([]);
+
+    rejectFirst(new Error("stale failure"));
+    await p1;
+    expect(useSettingsStore.getState().settings?.pinned_threads).toEqual([]);
+    resetIpcClient();
+  });
+
+  it("clears matching replyingTo, forwardMsg, and quoteHighlightId on deleteMessageLocal", () => {
+    const msg: ChatMessage = {
+      id: "m-ref",
+      sender: "Alice",
+      text: "Target",
+      time: "10:00",
+      is_outgoing: false,
+      ts: 1000,
+    };
+    useChatStore.getState().setThreads([
+      {
+        id: "t-ref",
+        name: "Alice",
+        preview: "Target",
+        time: "10:00",
+        avatar: null,
+        is_group: false,
+        messages: [msg],
+        pinned_messages: [],
+        presentation: {
+          members: [],
+          member_count: null,
+          last_message_ts: 1000,
+          last_message_id: "m-ref",
+          last_sender: "Alice",
+          last_sender_id: "",
+          last_outgoing: false,
+          pinned: false,
+          muted: false,
+          hidden: false,
+        },
+        unread: {
+          last_seen_id: null,
+          unread_ids: [],
+          mention_ids: [],
+          marked_unread: false,
+          muted: false,
+          muted_until: null,
+        },
+      },
+    ]);
+    useChatStore.getState().setReplyingTo(msg);
+    useChatStore.getState().setForwardMsg(msg);
+    useChatStore.getState().setQuoteHighlightId("m-ref");
+
+    useChatStore.getState().deleteMessageLocal("t-ref", "m-ref", 1000);
+    expect(useChatStore.getState().replyingTo).toBeNull();
+    expect(useChatStore.getState().forwardMsg).toBeNull();
+    expect(useChatStore.getState().quoteHighlightId).toBeNull();
+    useChatStore.getState().resetChatSession();
+  });
+
+  it("isolates overlapping optimistic mutations so one rejection does not clobber another key", async () => {
+    const base = sampleSettings({ pinned_threads: [], muted_threads: {} });
+    useSettingsStore.getState().setSettings(base, { authoritative: true });
+    useChatStore.getState().setThreads([
+      {
+        id: "t-a",
+        name: "A",
+        preview: "",
+        time: "10:00",
+        avatar: null,
+        is_group: false,
+        messages: [],
+        pinned_messages: [],
+        presentation: {
+          members: [],
+          member_count: null,
+          last_message_ts: 100,
+          last_message_id: "",
+          last_sender: "",
+          last_sender_id: "",
+          last_outgoing: false,
+          pinned: false,
+          muted: false,
+          hidden: false,
+        },
+        unread: {
+          last_seen_id: null,
+          unread_ids: [],
+          mention_ids: [],
+          marked_unread: false,
+          muted: false,
+          muted_until: null,
+        },
+      },
+      {
+        id: "t-b",
+        name: "B",
+        preview: "",
+        time: "10:01",
+        avatar: null,
+        is_group: false,
+        messages: [],
+        pinned_messages: [],
+        presentation: {
+          members: [],
+          member_count: null,
+          last_message_ts: 200,
+          last_message_id: "",
+          last_sender: "",
+          last_sender_id: "",
+          last_outgoing: false,
+          pinned: false,
+          muted: false,
+          hidden: false,
+        },
+        unread: {
+          last_seen_id: null,
+          unread_ids: [],
+          mention_ids: [],
+          marked_unread: false,
+          muted: false,
+          muted_until: null,
+        },
+      },
+    ]);
+
+    let rejectPin!: (err: Error) => void;
+    let resolveMute!: () => void;
+    setIpcClient({
+      ...getIpcClient(),
+      pinThread: () =>
+        new Promise<void>((_res, rej) => {
+          rejectPin = rej;
+        }),
+      muteThread: () =>
+        new Promise<void>((res) => {
+          resolveMute = res;
+        }),
+    });
+
+    const pinPromise = useSettingsStore.getState().togglePinThread("t-a", false);
+    expect(useChatStore.getState().threads.map((t) => t.id)).toEqual(["t-a", "t-b"]);
+    expect(useChatStore.getState().threadsById["t-a"]?.presentation.pinned).toBe(true);
+
+    const mutePromise = useSettingsStore.getState().muteThread("t-b", false, -1, true, -1);
+    expect(useChatStore.getState().threadsById["t-b"]?.presentation.muted).toBe(true);
+
+    useSettingsStore.getState().setSettings(sampleSettings({ theme_mode: "light" }));
+    expect(useSettingsStore.getState().settings?.theme_mode).toBe("light");
+    expect(useSettingsStore.getState().settings?.pinned_threads).toEqual(["t-a"]);
+    expect(useSettingsStore.getState().settings?.muted_threads).toEqual({ "t-b": -1 });
+
+    resolveMute();
+    await mutePromise;
+    rejectPin(new Error("Pin failed"));
+    await pinPromise;
+
+    expect(useSettingsStore.getState().settings?.pinned_threads).toEqual([]);
+    expect(useSettingsStore.getState().settings?.muted_threads).toEqual({ "t-b": -1 });
+    expect(useSettingsStore.getState().settings?.theme_mode).toBe("light");
+    expect(useChatStore.getState().threads.map((t) => t.id)).toEqual(["t-b", "t-a"]);
+    expect(useChatStore.getState().threadsById["t-b"]?.presentation.muted).toBe(true);
+    expect(useChatStore.getState().threadsById["t-a"]?.presentation.pinned).toBe(false);
+    useChatStore.getState().resetChatSession();
+  });
+
+  it("resets all account-scoped store fields and ignores stale in-flight autoreply loads across account switch", async () => {
+    let resolveRules!: (
+      rules: {
+        id: string;
+        keyword: string;
+        match_mode?: string;
+        reply_text: string;
+        enabled?: boolean;
+        scope?: string;
+      }[],
+    ) => void;
+    setIpcClient({
+      ...getIpcClient(),
+      isTauriRuntime: () => true,
+      getAutoreplyRules: () =>
+        new Promise((res) => {
+          resolveRules = res;
+        }),
+    });
+
+    useContactsStore.getState().setFriendRequests([
+      {
+        user_id: "u_req_1",
+        display_name: "Alice",
+        zalo_name: "Alice",
+        avatar: "",
+        message: "Hi",
+        created_at: 1000,
+        recomm_type: 1,
+      },
+    ]);
+    useContactsStore.getState().setContactsSubTab("friend_requests");
+    useChatStore.getState().setSearchQuery("secret");
+    useChatStore.getState().setThreadFilter("groups");
+    useChatStore.getState().setInfoDrawerOpen(true);
+    useChatStore.getState().setIsSyncing(true);
+    useUIStore.getState().setInChatSearchOpen(true);
+    useUIStore.getState().setInChatSearchQuery("private");
+    useUIStore.getState().setImageViewerState({
+      texKey: "k2",
+      fullUrl: "asset://x.png",
+      title: "x.png",
+      sender: "Me",
+      time: "10:00",
+    });
+    useUIStore.getState().setPhoneSyncOpen(true);
+    useUIStore.getState().setWipeConfirmOpen(true);
+
+    const loadPromise = useSettingsStore.getState().loadAutoreplyRules();
+    resetAccountSession();
+
+    resolveRules([
+      {
+        id: "r1",
+        keyword: "hi",
+        match_mode: "contains",
+        reply_text: "hello",
+        enabled: true,
+        scope: "all",
+      },
+    ]);
+    await loadPromise;
+
+    expect(useContactsStore.getState().friendRequests).toEqual([]);
+    expect(useContactsStore.getState().contactsSubTab).toBe("friends");
+    expect(useChatStore.getState().searchQuery).toBe("");
+    expect(useChatStore.getState().threadFilter).toBe("all");
+    expect(useChatStore.getState().infoDrawerOpen).toBe(false);
+    expect(useChatStore.getState().isSyncing).toBe(false);
+    expect(useUIStore.getState().inChatSearchOpen).toBe(false);
+    expect(useUIStore.getState().inChatSearchQuery).toBe("");
+    expect(useUIStore.getState().imageViewerState).toBeNull();
+    expect(useUIStore.getState().phoneSyncOpen).toBe(false);
+    expect(useUIStore.getState().wipeConfirmOpen).toBe(false);
+    expect(useSettingsStore.getState().autoreplyRules).toEqual([]);
   });
 });

@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react";
-import { BootstrapEventBuffer, MAX_BOOTSTRAP_BUFFER_SIZE } from "./bootstrap-buffer";
 import { toast as sonnerToast } from "sonner";
-import { formatIpcError, getIpcClient, setIpcErrorHandler } from "@/shared/api/ipc";
-import { checkForUpdates, downloadFile } from "@/shared/commands";
+import { downloadFile } from "@/shared/commands";
 import { attachContextMenuGuard } from "@/shared/lib/context-menu-guard";
 import { Card } from "@/shared/ui/card";
 import { ImageViewerModal } from "@/shared/ui/image-viewer-modal";
@@ -23,15 +21,8 @@ import { WipeConfirmModal } from "@/features/settings/components/wipe-confirm-mo
 import { DevToolsModal } from "@/features/devtools/components/dev-tools-modal";
 import { ActiveCallBar } from "@/features/call/components/active-call-bar";
 import { IncomingCallModal } from "@/features/call/components/incoming-call-modal";
-import {
-  bootstrapStores,
-  dispatchCoreEvent,
-  handleDeepLinkAction,
-  initStoreHostSync,
-  useAuthStore,
-  useSettingsStore,
-  useUIStore,
-} from "@/stores";
+import { useAuthStore, useSettingsStore, useUIStore } from "@/stores";
+import { startDesktopRuntime } from "./desktop-runtime";
 
 export function App() {
   const themeMode = useSettingsStore((s) => s.settings?.theme_mode ?? "dark");
@@ -61,67 +52,7 @@ export function App() {
     document.documentElement.setAttribute("data-font-size", fontSize);
   }, [fontSize]);
 
-  useEffect(() => {
-    setIpcErrorHandler((message) => useUIStore.getState().showToast(message, "error"));
-    const client = getIpcClient();
-    if (!client.isTauriRuntime()) {
-      setBootError("Giao diện cần chạy bên trong cửa sổ ứng dụng Tauri AloLite.");
-      return () => setIpcErrorHandler(null);
-    }
-
-    let unlisten: (() => void) | undefined;
-    let unlistenDeepLink: (() => void) | undefined;
-    let active = true;
-    const isActive = () => active;
-    const eventBuffer = new BootstrapEventBuffer(MAX_BOOTSTRAP_BUFFER_SIZE, (dropped) => {
-      console.warn(
-        `[bootstrap] event buffer full (${MAX_BOOTSTRAP_BUFFER_SIZE}), dropping oldest event:`,
-        dropped.type,
-      );
-    });
-
-    void (async () => {
-      try {
-        const [unlistenEv, unlistenDl, snapshot] = await Promise.all([
-          client.onCoreEvent((event) => {
-            if (isActive()) eventBuffer.push(event, dispatchCoreEvent);
-          }),
-          client.onDeepLink((action) => {
-            if (isActive()) handleDeepLinkAction(action);
-          }),
-          client.bootstrapState(),
-        ]);
-        if (!isActive()) {
-          unlistenEv();
-          unlistenDl();
-          return;
-        }
-        unlisten = unlistenEv;
-        unlistenDeepLink = unlistenDl;
-        eventBuffer.hydrateAndDrain(() => bootstrapStores(snapshot), dispatchCoreEvent);
-        try {
-          const pending = await client.takePendingDeepLink();
-          if (isActive() && pending) {
-            handleDeepLinkAction(pending);
-          }
-        } catch (err) {
-          useUIStore.getState().showToast(formatIpcError(err), "error");
-        }
-        if (snapshot.logged_in && snapshot.settings.auto_check_updates) {
-          void checkForUpdates(true);
-        }
-      } catch (err) {
-        if (isActive()) setBootError(String(err));
-      }
-    })();
-
-    return () => {
-      active = false;
-      unlisten?.();
-      unlistenDeepLink?.();
-      setIpcErrorHandler(null);
-    };
-  }, []);
+  useEffect(() => startDesktopRuntime({ onBootError: setBootError }), []);
 
   useEffect(() => {
     if (!toast) return;
@@ -145,8 +76,6 @@ export function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [setSettingsOpen]);
-
-  useEffect(() => initStoreHostSync(), []);
 
   useEffect(() => attachContextMenuGuard(window, import.meta.env.DEV), []);
 

@@ -1,6 +1,14 @@
 import { describe, expect, it } from "bun:test";
 import type { AppSettings, Thread } from "@/shared/types/ipc.generated";
-import { isThreadMuted, mergeThreadInto, reconcileSentMessage, sortThreads } from "./threads";
+import {
+  deleteMessageFromThread,
+  isThreadMuted,
+  mergeThreadInto,
+  projectThreadsWithSettings,
+  reconcileSentMessage,
+  resolveThreadMuteState,
+  sortThreads,
+} from "./threads";
 
 const baseSettings: AppSettings = {
   show_all_contacts: false,
@@ -393,5 +401,84 @@ describe("threads domain utils", () => {
     expect(merged.messages[0]?.sender).toBe("Nguyen Van A");
     expect(merged.messages[0]?.reply_to_sender).toBe("Em Lan");
     expect(merged.presentation.last_sender).toBe("Nguyen Van A");
+  });
+
+  it("resolves mute state for indefinite, active future, expired, and absent entries", () => {
+    const prefs = { muted_threads: { indef: -1, active: 500, expired: 100 } };
+    expect(resolveThreadMuteState("indef", prefs, 200)).toEqual({ muted: true, muted_until: null });
+    expect(resolveThreadMuteState("active", prefs, 200)).toEqual({ muted: true, muted_until: 500 });
+    expect(resolveThreadMuteState("expired", prefs, 200)).toEqual({
+      muted: false,
+      muted_until: null,
+    });
+    expect(resolveThreadMuteState("none", prefs, 200)).toEqual({ muted: false, muted_until: null });
+  });
+
+  it("projects thread flags and preserves object identity for unchanged threads", () => {
+    const unchanged = thread("a", 5000);
+    const toPin = thread("b", 1000);
+    const toHide = thread("c", 2000);
+    const prefs = {
+      pinned_threads: ["b"],
+      hidden_threads: ["c"],
+      muted_threads: { c: -1 },
+    };
+
+    const projected = projectThreadsWithSettings([unchanged, toPin, toHide], prefs, 200);
+    expect(projected.map((t) => t.id)).toEqual(["b", "a", "c"]);
+    expect(projected[1]).toBe(unchanged);
+    expect(projected[0]?.presentation.pinned).toBe(true);
+    expect(projected[2]?.presentation.hidden).toBe(true);
+    expect(projected[2]?.presentation.muted).toBe(true);
+    expect(projected[2]?.unread.muted).toBe(true);
+  });
+
+  it("deletes target message purely and recomputes summary only when newest changes", () => {
+    const older = {
+      id: "m1",
+      sender: "Alice",
+      text: "Older",
+      time: "09:00",
+      is_outgoing: false,
+      ts: 1000,
+    };
+    const newest = {
+      id: "m2",
+      sender: "Me",
+      text: "Line1\nLine2",
+      time: "09:05",
+      is_outgoing: true,
+      ts: 2000,
+    };
+    const base: Thread = {
+      ...thread("t-1", 2000),
+      preview: "Line1 Line2",
+      time: "09:05",
+      messages: [older, newest],
+      presentation: {
+        ...thread("t-1", 2000).presentation,
+        last_message_id: "m2",
+        last_message_ts: 2000,
+        last_sender: "Me",
+        last_outgoing: true,
+      },
+      unread: {
+        ...thread("t-1", 2000).unread,
+        unread_ids: ["m1", "m2"],
+        mention_ids: ["m2"],
+      },
+    };
+
+    const afterDeleteOld = deleteMessageFromThread(base, "m1", older.ts);
+    expect(afterDeleteOld.messages.map((m) => m.id)).toEqual(["m2"]);
+    expect(afterDeleteOld.preview).toBe("Line1 Line2");
+    expect(afterDeleteOld.unread.unread_ids).toEqual(["m2"]);
+
+    const afterDeleteNewest = deleteMessageFromThread(base, "m2", newest.ts);
+    expect(afterDeleteNewest.messages.map((m) => m.id)).toEqual(["m1"]);
+    expect(afterDeleteNewest.preview).toBe("Older");
+    expect(afterDeleteNewest.time).toBe("09:00");
+    expect(afterDeleteNewest.presentation.last_message_id).toBe("m1");
+    expect(afterDeleteNewest.unread.mention_ids).toEqual([]);
   });
 });

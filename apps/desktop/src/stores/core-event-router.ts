@@ -1,31 +1,50 @@
-import { sortThreads } from "@/shared/domain/threads";
 import { getIpcClient } from "@/shared/api/ipc";
 import { VI_AUTH_ERRORS, VI_CORE_ERRORS, VI_PHONE_SYNC_STAGES } from "@/shared/i18n/vi";
+import { nextMediaAssetVersion, resolveMediaAssetSrc } from "@/shared/lib/media-src";
 import type {
   ChatMessage,
   CoreBootstrapSnapshot,
   CoreEventDto,
 } from "@/shared/types/ipc.generated";
-import { nextMediaAssetVersion, resolveMediaAssetSrc } from "@/shared/lib/media-src";
 import { formatClockNow } from "@/shared/utils/text";
 import {
   clearPendingOpenThreadIfUnresolved,
   consumePendingDeepLinkPhoneLookup,
   navigateToThreadIfAllowed,
-  resetPendingDeepLinkState,
   tryResolvePendingOpenThread,
 } from "./deep-link";
+import { resetAccountSession } from "./session-reset";
 import { useAuthStore } from "./use-auth-store";
 import { useCallStore } from "./use-call-store";
-import { useChatStore } from "./use-chat-store";
+import { type ChatStoreState, useChatStore } from "./use-chat-store";
 import { useContactsStore } from "./use-contacts-store";
 import { useMediaCacheStore } from "./use-media-cache-store";
 import { usePickerCatalogStore } from "./use-picker-catalog-store";
 import { useSettingsStore } from "./use-settings-store";
-import { useUIStore } from "./use-ui-store";
+import { type UIState, useUIStore } from "./use-ui-store";
+
+function commitOutgoingSentMessage(
+  chat: ChatStoreState,
+  ui: UIState,
+  payload: { thread_id: string; msg_id?: string | null; client_message_id: string },
+  fields: Omit<ChatMessage, "id" | "client_message_id" | "sender" | "time" | "is_outgoing" | "ts">,
+  statusPrefix: string,
+): void {
+  const now = formatClockNow();
+  const msg: ChatMessage = {
+    id: payload.msg_id || `out_${payload.client_message_id}`,
+    client_message_id: payload.client_message_id,
+    sender: "Tôi",
+    time: now,
+    is_outgoing: true,
+    ts: Date.now(),
+    ...fields,
+  };
+  chat.reconcileSentMessageInThread(payload.thread_id, msg);
+  ui.setStatusMessage(`${statusPrefix} lúc ${now}`);
+}
 
 export function bootstrapStores(snap: CoreBootstrapSnapshot): void {
-  const sorted = sortThreads(snap.threads, snap.settings);
   const auth = useAuthStore.getState();
   const ui = useUIStore.getState();
   const chat = useChatStore.getState();
@@ -53,7 +72,7 @@ export function bootstrapStores(snap: CoreBootstrapSnapshot): void {
     inlineVideoReason: snap.inline_video_reason ?? null,
   });
 
-  useSettingsStore.getState().setSettings(snap.settings);
+  useSettingsStore.getState().setSettings(snap.settings, { authoritative: true });
   call.setSelectedDevices(
     snap.settings.selected_mic_device || null,
     snap.settings.selected_speaker_device || null,
@@ -66,7 +85,7 @@ export function bootstrapStores(snap: CoreBootstrapSnapshot): void {
   );
   call.setVoiceCallSupport(snap.voice_call_supported, snap.voice_call_reason ?? null);
   contacts.setContactAliases(snap.contact_aliases);
-  chat.setThreads(sorted);
+  chat.setThreads(snap.threads);
   chat.selectThread(null);
   chat.setInfoDrawerOpen(snap.settings.info_drawer_open);
   chat.setPinnedPacks(snap.pinned_packs);
@@ -106,13 +125,7 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
     case "LoginSuccess": {
       const switchingAccount = Boolean(auth.uin && auth.uin !== event.payload.uin);
       if (switchingAccount) {
-        resetPendingDeepLinkState();
-        ui.setPhoneLookupOpen(false);
-        chat.resetChatSession();
-        contacts.resetContacts();
-        media.resetMediaCache();
-        catalog.resetPickerCatalog();
-        useCallStore.getState().resetCall();
+        resetAccountSession();
       }
       auth.setLoggedIn({
         uin: event.payload.uin,
@@ -146,14 +159,7 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
     case "LoggedOut":
     case "SessionExpired":
       auth.setLoggedOut();
-      chat.resetChatSession();
-      contacts.resetContacts();
-      media.resetMediaCache();
-      catalog.resetPickerCatalog();
-      useCallStore.getState().resetCall();
-      resetPendingDeepLinkState();
-      ui.setPhoneLookupOpen(false);
-      ui.setSettingsOpen(false);
+      resetAccountSession();
       ui.setStatusMessage(
         event.type === "SessionExpired"
           ? event.payload.message || VI_CORE_ERRORS[event.payload.code]
@@ -162,10 +168,6 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
 
     case "AccountSwitched": {
-      const currentSettings = useSettingsStore.getState().settings;
-      const sorted = currentSettings
-        ? sortThreads(event.payload.threads, currentSettings)
-        : event.payload.threads;
       auth.setLoggedIn({
         uin: event.payload.uin,
         displayName: event.payload.name,
@@ -178,17 +180,10 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
         })),
       );
       void auth.refreshSavedAccounts();
-      chat.resetChatSession();
-      contacts.resetContacts();
+      resetAccountSession();
       contacts.setContactAliases(event.payload.contact_aliases);
-      media.resetMediaCache();
-      catalog.resetPickerCatalog();
-      useCallStore.getState().resetCall();
-      chat.setThreads(sorted);
+      chat.setThreads(event.payload.threads);
       chat.selectThread(null);
-      resetPendingDeepLinkState();
-      ui.setPhoneLookupOpen(false);
-      ui.setSettingsOpen(false);
       ui.setStatusMessage(`Đã chuyển sang tài khoản ${event.payload.name}`);
       ui.showToast(`Đã chuyển sang ${event.payload.name}`, "success");
       return;
@@ -217,62 +212,45 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
     }
 
-    case "MessageSent": {
-      const now = formatClockNow();
-      const finalId = event.payload.msg_id || `out_${event.payload.client_message_id}`;
-      const msg: ChatMessage = {
-        id: finalId,
-        client_message_id: event.payload.client_message_id,
-        sender: "Tôi",
-        text: event.payload.text,
-        time: now,
-        is_outgoing: true,
-        ts: Date.now(),
-      };
-      chat.reconcileSentMessageInThread(event.payload.thread_id, msg);
-      ui.setStatusMessage(`Đã gửi tin nhắn lúc ${now}`);
+    case "MessageSent":
+      commitOutgoingSentMessage(
+        chat,
+        ui,
+        event.payload,
+        { text: event.payload.text },
+        "Đã gửi tin nhắn",
+      );
       return;
-    }
 
-    case "StickerSent": {
-      const now = formatClockNow();
-      const finalId = event.payload.msg_id || `out_${event.payload.client_message_id}`;
-      const msg: ChatMessage = {
-        id: finalId,
-        client_message_id: event.payload.client_message_id,
-        sender: "Tôi",
-        text: "[Nhãn dán]",
-        time: now,
-        is_outgoing: true,
-        ts: Date.now(),
-        sticker_id: event.payload.sticker_id,
-        sticker_cate_id: event.payload.cate_id,
-        sticker_type: event.payload.sticker_type,
-      };
-      chat.reconcileSentMessageInThread(event.payload.thread_id, msg);
-      ui.setStatusMessage(`Đã gửi nhãn dán lúc ${now}`);
+    case "StickerSent":
+      commitOutgoingSentMessage(
+        chat,
+        ui,
+        event.payload,
+        {
+          text: "[Nhãn dán]",
+          sticker_id: event.payload.sticker_id,
+          sticker_cate_id: event.payload.cate_id,
+          sticker_type: event.payload.sticker_type,
+        },
+        "Đã gửi nhãn dán",
+      );
       return;
-    }
 
-    case "GifSent": {
-      const now = formatClockNow();
-      const finalId = event.payload.msg_id || `out_${event.payload.client_message_id}`;
-      const msg: ChatMessage = {
-        id: finalId,
-        client_message_id: event.payload.client_message_id,
-        kind: "gif",
-        sender: "Tôi",
-        text: "[GIF]",
-        time: now,
-        is_outgoing: true,
-        ts: Date.now(),
-        link_url: event.payload.gif.url,
-        link_thumb: event.payload.gif.thumb_url || event.payload.gif.url,
-      };
-      chat.reconcileSentMessageInThread(event.payload.thread_id, msg);
-      ui.setStatusMessage(`Đã gửi GIF lúc ${now}`);
+    case "GifSent":
+      commitOutgoingSentMessage(
+        chat,
+        ui,
+        event.payload,
+        {
+          kind: "gif",
+          text: "[GIF]",
+          link_url: event.payload.gif.url,
+          link_thumb: event.payload.gif.thumb_url || event.payload.gif.url,
+        },
+        "Đã gửi GIF",
+      );
       return;
-    }
 
     case "AttachmentSent":
       chat.reconcileSentMessageInThread(event.payload.thread_id, event.payload.msg);
@@ -283,25 +261,20 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       chat.reconcileSentMessageInThread(event.payload.thread_id, event.payload.msg);
       return;
 
-    case "QuoteSent": {
-      const now = formatClockNow();
-      const finalId = event.payload.msg_id || `out_${event.payload.client_message_id}`;
-      const msg: ChatMessage = {
-        id: finalId,
-        client_message_id: event.payload.client_message_id,
-        sender: "Tôi",
-        text: event.payload.text,
-        time: now,
-        is_outgoing: true,
-        ts: Date.now(),
-        reply_to_id: event.payload.quoted.id,
-        reply_to_sender: event.payload.quoted.sender,
-        reply_to_text: event.payload.quoted.text,
-      };
-      chat.reconcileSentMessageInThread(event.payload.thread_id, msg);
-      ui.setStatusMessage(`Đã gửi trả lời lúc ${now}`);
+    case "QuoteSent":
+      commitOutgoingSentMessage(
+        chat,
+        ui,
+        event.payload,
+        {
+          text: event.payload.text,
+          reply_to_id: event.payload.quoted.id,
+          reply_to_sender: event.payload.quoted.sender,
+          reply_to_text: event.payload.quoted.text,
+        },
+        "Đã gửi trả lời",
+      );
       return;
-    }
 
     case "Reacted":
       chat.reactToMessage(
@@ -490,17 +463,13 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
           : event.payload.added > 0
             ? `Đã đồng bộ ${event.payload.added} tin nhắn (${event.payload.active_threads} hội thoại)`
             : `Đồng bộ hoàn tất (${event.payload.active_threads} hội thoại)`;
-      const currentSettings = useSettingsStore.getState().settings;
-      const sorted = currentSettings
-        ? sortThreads(event.payload.threads, currentSettings)
-        : event.payload.threads;
       chat.setPhoneSyncRunning(false);
       chat.setPhoneSyncProgress({
         current: event.payload.error ? 0 : 1,
         total: 1,
         stage: msg,
       });
-      if (sorted.length > 0) chat.setThreads(sorted);
+      if (event.payload.threads.length > 0) chat.setThreads(event.payload.threads);
       ui.showToast(msg, event.payload.error ? "error" : "info");
       return;
     }
@@ -516,7 +485,6 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
 
     case "SettingsUpdated":
       useSettingsStore.getState().setSettings(event.payload.settings);
-      chat.applySettingsSync(event.payload.settings);
       return;
 
     case "NotificationAuthorization":

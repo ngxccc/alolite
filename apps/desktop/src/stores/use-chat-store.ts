@@ -2,14 +2,14 @@ import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import {
   advanceUnreadSeenFromMessages,
+  deleteMessageFromThread,
   mergeThreadInto,
+  projectThreadsWithSettings,
   reconcileSentMessage,
-  sortThreads,
+  type ThreadPresentationSettings,
   threadUnreadCount,
 } from "@/shared/domain/threads";
-import { normalizeTsMs } from "@/shared/utils/text";
 import type {
-  AppSettings,
   ChatMessage,
   CoreEventDto,
   PinnedPackMeta,
@@ -23,7 +23,7 @@ type MuteEventItem = Extract<
 
 export interface ChatStoreState {
   threads: Thread[];
-  settingsSnapshot: AppSettings | null;
+  threadSettings: ThreadPresentationSettings | null;
   threadsById: Record<string, Thread>;
   selectedThreadId: string | null;
   threadFilter: "all" | "direct" | "groups";
@@ -83,8 +83,7 @@ export interface ChatStoreState {
   recallMessageLocal: (threadId: string, msgId: string | null | undefined, ts: number) => void;
   clearAllMessagesLocal: () => void;
   applyMuteEvents: (events: MuteEventItem[]) => void;
-  setSettingsSnapshot: (settings: AppSettings | null) => void;
-  applySettingsSync: (settings: AppSettings) => void;
+  applyThreadSettings: (settings: ThreadPresentationSettings | null) => void;
   resetChatSession: () => void;
 
   setPinnedPacks: (packs: PinnedPackMeta[]) => void;
@@ -115,7 +114,7 @@ export function selectTotalUnreadCount(state: ChatStoreState): number {
 export const useChatStore = create<ChatStoreState>()(
   immer((set) => ({
     threads: [],
-    settingsSnapshot: null,
+    threadSettings: null,
     threadsById: {},
     selectedThreadId: null,
     threadFilter: "all",
@@ -138,7 +137,9 @@ export const useChatStore = create<ChatStoreState>()(
 
     setThreads: (threads) =>
       set((state) => {
-        state.threads = threads;
+        state.threads = state.threadSettings
+          ? projectThreadsWithSettings(threads, state.threadSettings)
+          : threads;
         syncThreadsIndex(state);
       }),
 
@@ -240,43 +241,29 @@ export const useChatStore = create<ChatStoreState>()(
     mergeThreadsUpdate: (updates) =>
       set((state) => {
         if (updates.length === 0) return;
-        const currentSettings = state.settingsSnapshot;
-        const pinnedSet = currentSettings ? new Set(currentSettings.pinned_threads) : null;
+        const currentSettings = state.threadSettings;
         const byId = new Map(state.threads.map((t) => [t.id, t]));
         for (const incoming of updates) {
           if (!incoming.id || incoming.id === "0") continue;
           const existing = byId.get(incoming.id);
-          if (existing) {
-            const merged = mergeThreadInto(existing, incoming);
-            if (pinnedSet) {
-              merged.presentation.pinned = pinnedSet.has(merged.id);
-            }
-            if (incoming.id === state.selectedThreadId) {
-              merged.unread.unread_ids = [];
-              merged.unread.mention_ids = [];
-              merged.unread.marked_unread = false;
-            }
-            byId.set(incoming.id, merged);
-          } else {
-            const nextThread = pinnedSet
-              ? {
-                  ...incoming,
-                  presentation: {
-                    ...incoming.presentation,
-                    pinned: pinnedSet.has(incoming.id),
-                  },
-                }
-              : incoming;
-            if (nextThread.id === state.selectedThreadId) {
-              nextThread.unread.unread_ids = [];
-              nextThread.unread.mention_ids = [];
-              nextThread.unread.marked_unread = false;
-            }
-            byId.set(nextThread.id, nextThread);
+          let merged = existing ? mergeThreadInto(existing, incoming) : incoming;
+          if (merged.id === state.selectedThreadId) {
+            merged = {
+              ...merged,
+              unread: {
+                ...merged.unread,
+                unread_ids: [],
+                mention_ids: [],
+                marked_unread: false,
+              },
+            };
           }
+          byId.set(incoming.id, merged);
         }
         const rawList = Array.from(byId.values());
-        const sorted = currentSettings ? sortThreads(rawList, currentSettings) : rawList;
+        const sorted = currentSettings
+          ? projectThreadsWithSettings(rawList, currentSettings)
+          : rawList;
         state.threads = sorted;
         syncThreadsIndex(state);
         state.selectedThreadId =
@@ -329,50 +316,15 @@ export const useChatStore = create<ChatStoreState>()(
 
     deleteMessageLocal: (threadId, msgId, ts) =>
       set((state) => {
-        const thread = state.threads.find((t) => t.id === threadId);
-        if (!thread) return;
-        const before = thread.messages.length;
-        thread.messages = thread.messages.filter(
-          (m) => !((msgId && m.id === msgId) || (!msgId && m.ts === ts)),
-        );
+        const idx = state.threads.findIndex((t) => t.id === threadId);
+        if (idx === -1) return;
+        const existing = state.threads[idx];
+        if (!existing) return;
+        state.threads[idx] = deleteMessageFromThread(existing, msgId, ts);
         if (msgId) {
-          thread.unread.unread_ids = thread.unread.unread_ids.filter((id) => id !== msgId);
-          thread.unread.mention_ids = thread.unread.mention_ids.filter((id) => id !== msgId);
-        }
-        const removed = thread.messages.length !== before;
-        let newest: ChatMessage | undefined;
-        let newestTs = -1;
-        for (const m of thread.messages) {
-          const tsMs = normalizeTsMs(m.ts);
-          if (!newest || tsMs >= newestTs) {
-            newest = m;
-            newestTs = tsMs;
-          }
-        }
-        const summaryStale =
-          (Boolean(msgId) && thread.presentation.last_message_id === msgId) ||
-          (removed &&
-            (!newest ||
-              newest.id !== thread.presentation.last_message_id ||
-              newest.ts !== thread.presentation.last_message_ts));
-        if (summaryStale) {
-          if (newest) {
-            thread.preview = newest.text.replace(/\n/g, " ");
-            thread.time = newest.time;
-            thread.presentation.last_message_ts = newest.ts;
-            thread.presentation.last_message_id = newest.id;
-            thread.presentation.last_sender = newest.sender;
-            thread.presentation.last_sender_id = newest.sender_id ?? "";
-            thread.presentation.last_outgoing = newest.is_outgoing;
-          } else {
-            thread.preview = "";
-            thread.time = "";
-            thread.presentation.last_message_ts = 0;
-            thread.presentation.last_message_id = "";
-            thread.presentation.last_sender = "";
-            thread.presentation.last_sender_id = "";
-            thread.presentation.last_outgoing = false;
-          }
+          if (state.replyingTo?.id === msgId) state.replyingTo = null;
+          if (state.forwardMsg?.id === msgId) state.forwardMsg = null;
+          if (state.quoteHighlightId === msgId) state.quoteHighlightId = null;
         }
         syncThreadsIndex(state);
       }),
@@ -413,46 +365,34 @@ export const useChatStore = create<ChatStoreState>()(
         syncThreadsIndex(state);
       }),
 
-    setSettingsSnapshot: (settings) =>
+    applyThreadSettings: (settings) =>
       set((state) => {
-        state.settingsSnapshot = settings;
-      }),
-
-    applySettingsSync: (settings) =>
-      set((state) => {
-        state.settingsSnapshot = settings;
-        const pinnedSet = new Set(settings.pinned_threads);
-        const hiddenSet = new Set(settings.hidden_threads);
-        const nowUnix = Math.floor(Date.now() / 1000);
-        for (const t of state.threads) {
-          t.presentation.pinned = pinnedSet.has(t.id);
-          t.presentation.hidden = hiddenSet.has(t.id);
-          const until = settings.muted_threads[t.id];
-          if (until === -1 || (typeof until === "number" && until > nowUnix)) {
-            t.presentation.muted = true;
-            t.unread.muted = true;
-            t.unread.muted_until = until > 0 ? until : null;
-          } else {
-            t.presentation.muted = false;
-            t.unread.muted = false;
-            t.unread.muted_until = null;
-          }
-        }
-        state.threads = sortThreads(state.threads, settings);
+        state.threadSettings = settings;
+        if (!settings || state.threads.length === 0) return;
+        state.threads = projectThreadsWithSettings(state.threads, settings);
         syncThreadsIndex(state);
       }),
 
     resetChatSession: () =>
       set((state) => {
         state.threads = [];
+        state.threadSettings = null;
         syncThreadsIndex(state);
         state.selectedThreadId = null;
+        state.threadFilter = "all";
+        state.searchQuery = "";
         state.historyReachedStart = {};
         state.localHistoryPageByThread = {};
         state.renderLimitByThread = {};
         state.replyingTo = null;
         state.forwardMsg = null;
+        state.filterStarredOnly = false;
         state.quoteHighlightId = null;
+        state.infoDrawerOpen = false;
+        state.pinnedPacks = [];
+        state.isSyncing = false;
+        state.phoneSyncRunning = false;
+        state.phoneSyncProgress = null;
       }),
 
     setPinnedPacks: (packs) =>

@@ -1,13 +1,29 @@
 import type { AppSettings, ChatMessage, Thread } from "@/shared/types/ipc.generated";
 import { normalizeTsMs } from "@/shared/utils/text";
 
+export type ThreadPresentationSettings = Pick<
+  AppSettings,
+  "pinned_threads" | "hidden_threads" | "muted_threads"
+>;
+
+export function resolveThreadMuteState(
+  threadId: string,
+  settings: Pick<AppSettings, "muted_threads">,
+  nowUnix = Math.floor(Date.now() / 1000),
+): { muted: boolean; muted_until: number | null } {
+  const until = settings.muted_threads[threadId];
+  if (until === -1 || (typeof until === "number" && until > nowUnix)) {
+    return { muted: true, muted_until: until > 0 ? until : null };
+  }
+  return { muted: false, muted_until: null };
+}
+
 export function isThreadMuted(
   thread: Thread,
-  settings: AppSettings,
+  settings: Pick<AppSettings, "muted_threads">,
   nowUnix = Math.floor(Date.now() / 1000),
 ): boolean {
-  const until = settings.muted_threads[thread.id];
-  if (typeof until === "number" && (until === -1 || until > nowUnix)) return true;
+  if (resolveThreadMuteState(thread.id, settings, nowUnix).muted) return true;
   if (thread.unread.muted) {
     return thread.unread.muted_until == null || thread.unread.muted_until > nowUnix;
   }
@@ -31,14 +47,20 @@ export function threadLastActivityTs(thread: Thread): number {
   );
 }
 
-export function isThreadPinned(thread: Thread, settings: AppSettings | null): boolean {
+export function isThreadPinned(
+  thread: Thread,
+  settings: Pick<AppSettings, "pinned_threads"> | null,
+): boolean {
   if (settings) {
     return settings.pinned_threads.includes(thread.id);
   }
   return thread.presentation.pinned;
 }
 
-export function sortThreads(threads: Thread[], settings: AppSettings): Thread[] {
+export function sortThreads(
+  threads: readonly Thread[],
+  settings: Pick<AppSettings, "pinned_threads">,
+): Thread[] {
   const pinnedSet = new Set(settings.pinned_threads);
   return [...threads].sort((a, b) => {
     const aPinned = pinnedSet.has(a.id) ? 1 : 0;
@@ -46,6 +68,146 @@ export function sortThreads(threads: Thread[], settings: AppSettings): Thread[] 
     if (aPinned !== bPinned) return bPinned - aPinned;
     return threadLastActivityTs(b) - threadLastActivityTs(a);
   });
+}
+
+function projectThreadWithSets(
+  thread: Thread,
+  pinnedSet: ReadonlySet<string>,
+  hiddenSet: ReadonlySet<string>,
+  settings: Pick<AppSettings, "muted_threads">,
+  nowUnix: number,
+): Thread {
+  const nextPinned = pinnedSet.has(thread.id);
+  const nextHidden = hiddenSet.has(thread.id);
+  const muteState = resolveThreadMuteState(thread.id, settings, nowUnix);
+  if (
+    thread.presentation.pinned === nextPinned &&
+    thread.presentation.hidden === nextHidden &&
+    thread.presentation.muted === muteState.muted &&
+    thread.unread.muted === muteState.muted &&
+    thread.unread.muted_until === muteState.muted_until
+  ) {
+    return thread;
+  }
+  return {
+    ...thread,
+    presentation: {
+      ...thread.presentation,
+      pinned: nextPinned,
+      hidden: nextHidden,
+      muted: muteState.muted,
+    },
+    unread: {
+      ...thread.unread,
+      muted: muteState.muted,
+      muted_until: muteState.muted_until,
+    },
+  };
+}
+
+export function projectThreadWithSettings(
+  thread: Thread,
+  settings: ThreadPresentationSettings,
+  nowUnix = Math.floor(Date.now() / 1000),
+): Thread {
+  return projectThreadWithSets(
+    thread,
+    new Set(settings.pinned_threads),
+    new Set(settings.hidden_threads),
+    settings,
+    nowUnix,
+  );
+}
+
+export function projectThreadsWithSettings(
+  threads: readonly Thread[],
+  settings: ThreadPresentationSettings,
+  nowUnix = Math.floor(Date.now() / 1000),
+): Thread[] {
+  const pinnedSet = new Set(settings.pinned_threads);
+  const hiddenSet = new Set(settings.hidden_threads);
+  const projected = threads.map((t) =>
+    projectThreadWithSets(t, pinnedSet, hiddenSet, settings, nowUnix),
+  );
+  return sortThreads(projected, settings);
+}
+
+export function deleteMessageFromThread(
+  thread: Thread,
+  msgId: string | null | undefined,
+  ts: number,
+): Thread {
+  const before = thread.messages.length;
+  const messages = thread.messages.filter(
+    (m) => !((msgId && m.id === msgId) || (!msgId && m.ts === ts)),
+  );
+  const unread = msgId
+    ? {
+        ...thread.unread,
+        unread_ids: thread.unread.unread_ids.filter((id) => id !== msgId),
+        mention_ids: thread.unread.mention_ids.filter((id) => id !== msgId),
+      }
+    : thread.unread;
+
+  const removed = messages.length !== before;
+  let newest: ChatMessage | undefined;
+  let newestTs = -1;
+  for (const m of messages) {
+    const tsMs = normalizeTsMs(m.ts);
+    if (!newest || tsMs >= newestTs) {
+      newest = m;
+      newestTs = tsMs;
+    }
+  }
+
+  const summaryStale =
+    (Boolean(msgId) && thread.presentation.last_message_id === msgId) ||
+    (removed &&
+      (!newest ||
+        newest.id !== thread.presentation.last_message_id ||
+        newest.ts !== thread.presentation.last_message_ts));
+
+  if (!summaryStale) {
+    return {
+      ...thread,
+      messages,
+      unread,
+    };
+  }
+
+  if (newest) {
+    return {
+      ...thread,
+      messages,
+      unread,
+      preview: newest.text.replace(/\n/g, " "),
+      time: newest.time,
+      presentation: {
+        ...thread.presentation,
+        last_message_ts: newest.ts,
+        last_message_id: newest.id,
+        last_sender: newest.sender,
+        last_sender_id: newest.sender_id ?? "",
+        last_outgoing: newest.is_outgoing,
+      },
+    };
+  }
+
+  return {
+    ...thread,
+    messages,
+    unread,
+    preview: "",
+    time: "",
+    presentation: {
+      ...thread.presentation,
+      last_message_ts: 0,
+      last_message_id: "",
+      last_sender: "",
+      last_sender_id: "",
+      last_outgoing: false,
+    },
+  };
 }
 
 export function reconcileSentMessage(thread: Thread, msg: ChatMessage): Thread {
