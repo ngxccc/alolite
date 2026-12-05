@@ -801,7 +801,10 @@ pub async fn fetch_sticker_detail(s: &Session, sticker_id: u64) -> Result<Sticke
         .await?;
     let payload = dec.get("data").unwrap_or(&dec);
     let wire = StickerItemWireData::from_value(payload);
-    let sid = wire.id().or_else(|| wire.sticker_id()).unwrap_or(sticker_id);
+    let sid = wire
+        .id()
+        .or_else(|| wire.sticker_id())
+        .unwrap_or(sticker_id);
     let item = wire.to_sticker_item(sid, wire.cate_id_snake(), format!("Sticker #{sid}"));
 
     if let Ok(txt) = serde_json::to_string(&item) {
@@ -1149,7 +1152,11 @@ pub async fn search_stickers_by_keyword(s: &Session, keyword: &str) -> Result<Ve
     if has_modern_char {
         raw_items.retain(|m| m.cate_id >= 10000 && !LEGACY_NON_CHAR_PACKS.contains(&m.cate_id));
     }
-    raw_items.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| b.cate_id.cmp(&a.cate_id)));
+    raw_items.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| b.cate_id.cmp(&a.cate_id))
+    });
 
     let mut pack_counts: HashMap<u64, usize> = HashMap::new();
     let mut out = Vec::with_capacity(24);
