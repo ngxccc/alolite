@@ -1,3 +1,4 @@
+import { extractPollIdFromMessage, resolvePrimaryPollMessageKeys } from "@/shared/domain/polls";
 import { shouldRefreshPeerPresence } from "@/shared/domain/presence";
 import { isCloudThread } from "@/shared/domain/threads";
 import { useEffect, useMemo, useRef } from "react";
@@ -115,6 +116,15 @@ export function ChatArea() {
 
   let prevDay = "";
 
+  const primaryPollKeys = resolvePrimaryPollMessageKeys(visibleMessages);
+  const pollCountByPollId = new Map<number, number>();
+  for (const m of visibleMessages) {
+    const pid = extractPollIdFromMessage(m);
+    if (pid !== null) {
+      pollCountByPollId.set(pid, (pollCountByPollId.get(pid) ?? 0) + 1);
+    }
+  }
+
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-canvas">
       <ChatHeader thread={thread} />
@@ -159,19 +169,38 @@ export function ChatArea() {
             >
               {showDivider ? <DateDivider ts={msg.ts} /> : null}
 
-              <MessageBubble
-                msg={msg}
-                thread={thread}
-                isGroupedWithPrev={isGroupedWithPrev}
-                highlighted={highlighted}
-                senderInfo={senderInfo}
-                mentionNames={mentionNames}
-                jumpToQuoted={jumpToQuoted}
-                resolveReplySenderName={resolveReplySenderName}
-                setRef={(el) => {
-                  msgRefs.current[msgKey] = el;
-                }}
-              />
+              {(() => {
+                const msgPollId = extractPollIdFromMessage(msg);
+                const primaryKey = msgPollId !== null ? primaryPollKeys.get(msgPollId) : undefined;
+                const isPollActivityOnly = Boolean(primaryKey && primaryKey !== msgKey);
+                return (
+                  <MessageBubble
+                    msg={msg}
+                    thread={thread}
+                    isGroupedWithPrev={isGroupedWithPrev}
+                    highlighted={highlighted}
+                    senderInfo={senderInfo}
+                    mentionNames={mentionNames}
+                    jumpToQuoted={jumpToQuoted}
+                    resolveReplySenderName={resolveReplySenderName}
+                    isPollActivityOnly={isPollActivityOnly}
+                    pollRevisionCount={
+                      msgPollId !== null ? (pollCountByPollId.get(msgPollId) ?? 1) : 1
+                    }
+                    onJumpToPrimaryPoll={
+                      primaryKey
+                        ? () => {
+                            const target = msgRefs.current[primaryKey];
+                            target?.scrollIntoView({ behavior: "smooth", block: "center" });
+                          }
+                        : undefined
+                    }
+                    setRef={(el) => {
+                      msgRefs.current[msgKey] = el;
+                    }}
+                  />
+                );
+              })()}
             </div>
           );
         })}

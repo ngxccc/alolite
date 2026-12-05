@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   AlertCircle,
   BarChart3,
@@ -24,10 +24,15 @@ import {
   canLockPoll,
   canViewPollVoters,
   computeNextVoteSelection,
+  extractPollMessageAction,
   formatPollActivityLabel,
+  formatPollActivityPillText,
+  formatPollErrorMessage,
   formatPollExpiry,
   getVotedOptionIds,
   isPollExpired,
+  isPollVoteLocked,
+  shouldHidePollResults,
 } from "@/shared/domain/polls";
 import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
 import {
@@ -47,13 +52,57 @@ import { cn } from "cn";
 import { useAuthStore, usePollStore } from "@/stores";
 import { PollVotersDialog } from "./poll-voters-dialog";
 
+interface PollActivityPillProps {
+  msg: ChatMessage;
+  pollId: number | null;
+  senderName: string;
+  onJumpToPrimary?: () => void;
+}
+
+export function PollActivityPill({
+  msg,
+  pollId,
+  senderName,
+  onJumpToPrimary,
+}: PollActivityPillProps) {
+  const poll = usePollStore((s) => (pollId ? s.pollsById[pollId] : undefined));
+  const action = extractPollMessageAction(msg);
+  const question = poll?.question || (msg.text !== "[Bình chọn]" ? msg.text : "");
+  const label = formatPollActivityPillText(
+    msg.is_outgoing ? "Bạn" : senderName || msg.sender,
+    action,
+    question,
+  );
+
+  return (
+    <div className="my-1 flex justify-center px-3">
+      <div className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/70 bg-muted/60 px-3 py-1 text-xs text-muted-foreground">
+        <BarChart3 className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+        <span className="truncate">{label}</span>
+        {onJumpToPrimary ? (
+          <Button
+            type="button"
+            variant="link"
+            size="xs"
+            className="h-auto shrink-0 px-1 py-0 text-xs"
+            onClick={onJumpToPrimary}
+          >
+            Xem
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 interface PollCardProps {
   msg: ChatMessage;
   thread: Thread;
   pollId: number | null;
+  pollRevisionCount?: number;
 }
 
-export function PollCard({ msg, thread, pollId }: PollCardProps) {
+export function PollCard({ msg, thread, pollId, pollRevisionCount = 1 }: PollCardProps) {
   const currentUserUin = useAuthStore((s) => s.uin);
   const poll = usePollStore((s) => (pollId ? s.pollsById[pollId] : undefined));
   const isLoading = usePollStore((s) => (pollId ? Boolean(s.loadingById[pollId]) : false));
@@ -68,11 +117,20 @@ export function PollCard({ msg, thread, pollId }: PollCardProps) {
   const [votersOpen, setVotersOpen] = useState(false);
   const [lockDialogOpen, setLockDialogOpen] = useState(false);
 
+  const lastRevisionRef = useRef(pollRevisionCount);
+
   useEffect(() => {
     if (pollId && !poll) {
       void fetchPollDetailOnce(pollId);
     }
   }, [pollId, poll]);
+
+  useEffect(() => {
+    if (pollId && pollRevisionCount > lastRevisionRef.current) {
+      lastRevisionRef.current = pollRevisionCount;
+      void fetchPollDetailOnce(pollId);
+    }
+  }, [pollId, pollRevisionCount]);
 
   const canInspectVoters = poll ? canViewPollVoters(poll) : false;
   const isClosedOrExpired = poll ? poll.is_closed || isPollExpired(poll) : false;
@@ -118,7 +176,7 @@ export function PollCard({ msg, thread, pollId }: PollCardProps) {
           <div className="flex items-center justify-between gap-2 text-xs text-destructive">
             <span className="flex items-center gap-1">
               <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
-              {pollError}
+              {formatPollErrorMessage(pollError)}
             </span>
             <Button
               type="button"
@@ -145,18 +203,23 @@ export function PollCard({ msg, thread, pollId }: PollCardProps) {
   }
 
   const expiryLabel = formatPollExpiry(poll.expired_time);
+  const hideResults = shouldHidePollResults(poll);
+  const voteLocked = isPollVoteLocked(poll);
+  const hasVoted = getVotedOptionIds(poll).length > 0;
+  const anonymousLocked = poll.is_anonymous && hasVoted && !isClosedOrExpired;
   const canLock = canLockPoll(poll, currentUserUin, thread);
   const canAddOption =
     poll.allow_add_new_option && !isClosedOrExpired && poll.options.length < MAX_POLL_OPTIONS;
+  const showActivityStrip = Boolean(activity && activity.action !== "created");
 
   const handleToggleOption = async (optionId: number) => {
-    if (isClosedOrExpired || isPending) return;
+    if (voteLocked || isPending) return;
     const nextSelection = computeNextVoteSelection(poll, optionId);
     setPending(poll.poll_id, true);
     try {
       await votePoll(poll.poll_id, nextSelection);
     } catch (err) {
-      recordActionFailure(poll.poll_id, formatIpcError(err));
+      recordActionFailure(poll.poll_id, formatPollErrorMessage(formatIpcError(err)));
     } finally {
       setPending(poll.poll_id, false);
     }
@@ -173,7 +236,7 @@ export function PollCard({ msg, thread, pollId }: PollCardProps) {
       setNewOptionText("");
       setShowAddOption(false);
     } catch (err) {
-      recordActionFailure(poll.poll_id, formatIpcError(err));
+      recordActionFailure(poll.poll_id, formatPollErrorMessage(formatIpcError(err)));
     } finally {
       setPending(poll.poll_id, false);
     }
@@ -185,7 +248,7 @@ export function PollCard({ msg, thread, pollId }: PollCardProps) {
     try {
       await sharePoll(poll.poll_id);
     } catch (err) {
-      recordActionFailure(poll.poll_id, formatIpcError(err));
+      recordActionFailure(poll.poll_id, formatPollErrorMessage(formatIpcError(err)));
     } finally {
       setPending(poll.poll_id, false);
     }
@@ -198,7 +261,7 @@ export function PollCard({ msg, thread, pollId }: PollCardProps) {
       await lockPoll(poll.poll_id);
       setLockDialogOpen(false);
     } catch (err) {
-      recordActionFailure(poll.poll_id, formatIpcError(err));
+      recordActionFailure(poll.poll_id, formatPollErrorMessage(formatIpcError(err)));
     } finally {
       setPending(poll.poll_id, false);
     }
@@ -232,7 +295,7 @@ export function PollCard({ msg, thread, pollId }: PollCardProps) {
         </div>
       ) : null}
 
-      {activity ? (
+      {showActivityStrip && activity ? (
         <div className="rounded-md bg-muted/60 px-2 py-1 text-[11px] text-muted-foreground">
           {formatPollActivityLabel(activity)}
         </div>
@@ -240,15 +303,13 @@ export function PollCard({ msg, thread, pollId }: PollCardProps) {
 
       <div className="flex flex-col gap-1.5">
         {poll.options.map((opt) => {
-          const percent = poll.is_hide_vote_preview
-            ? 0
-            : calculateOptionPercent(opt.votes, poll.total_votes);
+          const percent = hideResults ? 0 : calculateOptionPercent(opt.votes, poll.total_votes);
           return (
             <Button
               key={opt.option_id}
               type="button"
               variant="ghost"
-              disabled={isClosedOrExpired || isPending}
+              disabled={voteLocked || isPending}
               onClick={() => void handleToggleOption(opt.option_id)}
               aria-pressed={opt.voted}
               className={cn(
@@ -256,7 +317,7 @@ export function PollCard({ msg, thread, pollId }: PollCardProps) {
                 opt.voted
                   ? "border-primary/60 bg-primary/10 text-foreground hover:bg-primary/20 dark:bg-primary/15 dark:hover:bg-primary/25"
                   : "border-border/80 bg-background/70 text-foreground hover:border-foreground/30 hover:bg-background/95 dark:border-border dark:bg-background/60 dark:hover:border-foreground/30 dark:hover:bg-background/90",
-                (isClosedOrExpired || isPending) && "cursor-not-allowed opacity-75",
+                (voteLocked || isPending) && "cursor-not-allowed opacity-75",
               )}
             >
               <span
@@ -284,12 +345,19 @@ export function PollCard({ msg, thread, pollId }: PollCardProps) {
                 </span>
               </span>
               <span className="relative z-10 shrink-0 text-[11px] text-muted-foreground tabular-nums">
-                {poll.is_hide_vote_preview ? "Ẩn" : `${opt.votes} (${percent}%)`}
+                {hideResults ? "Ẩn" : `${opt.votes} (${percent}%)`}
               </span>
             </Button>
           );
         })}
       </div>
+
+      {anonymousLocked ? (
+        <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+          <Lock className="size-3 shrink-0" aria-hidden="true" />
+          <span>Không thể thay đổi lựa chọn trong bình chọn ẩn danh</span>
+        </div>
+      ) : null}
 
       {canAddOption ? (
         showAddOption ? (
@@ -339,15 +407,13 @@ export function PollCard({ msg, thread, pollId }: PollCardProps) {
       {pollError && !lockDialogOpen ? (
         <p role="alert" className="flex items-center gap-1 text-xs text-destructive">
           <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
-          <span>{pollError}</span>
+          <span>{formatPollErrorMessage(pollError)}</span>
         </p>
       ) : null}
 
       <div className="flex items-center justify-between gap-2 border-t border-border/70 pt-2 text-xs text-muted-foreground">
         <span className="tabular-nums">
-          {poll.is_hide_vote_preview
-            ? "Đã ẩn kết quả tạm thời"
-            : `${poll.total_votes} lượt bình chọn`}
+          {hideResults ? "Ẩn kết quả khi chưa bình chọn" : `${poll.total_votes} lượt bình chọn`}
         </span>
         <div className="flex items-center gap-1">
           {isPending ? (
@@ -415,7 +481,7 @@ export function PollCard({ msg, thread, pollId }: PollCardProps) {
           {pollError ? (
             <p role="alert" className="flex items-center gap-1 text-xs text-destructive">
               <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
-              <span>{pollError}</span>
+              <span>{formatPollErrorMessage(pollError)}</span>
             </p>
           ) : null}
           <AlertDialogFooter>

@@ -2,6 +2,7 @@ import type {
   ChatMessage,
   PollDetail,
   PollRealtimeUpdate,
+  PollUpdateAction,
   Thread,
 } from "@/shared/types/ipc.generated";
 import { normalizeTsMs } from "@/shared/utils/text";
@@ -52,6 +53,50 @@ function readPollIdFromRecord(value: unknown): number | null {
   return null;
 }
 
+function classifyPollActionHint(raw: string): PollUpdateAction | null {
+  const lower = raw.trim().toLowerCase();
+  if (!lower) return null;
+  if (lower.includes("create") || lower.includes("new")) return "created";
+  if (lower.includes("end") || lower.includes("lock") || lower.includes("close")) return "ended";
+  if (lower.includes("add") && lower.includes("opt")) return "option_added";
+  if (lower.includes("vote")) return "voted";
+  if (lower.includes("update") || lower.includes("share")) return "updated";
+  return null;
+}
+
+function readPollActionFromRecord(value: unknown): PollUpdateAction | null {
+  if (!value) return null;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed.startsWith("{")) {
+      try {
+        return readPollActionFromRecord(JSON.parse(trimmed));
+      } catch {
+        return null;
+      }
+    }
+    return classifyPollActionHint(trimmed);
+  }
+  if (typeof value !== "object" || Array.isArray(value)) return null;
+  const rec = value as Record<string, unknown>;
+  for (const key of ["act", "action", "subType", "msgType"]) {
+    const candidate = rec[key];
+    if (typeof candidate === "string") {
+      const classified = classifyPollActionHint(candidate);
+      if (classified) return classified;
+    }
+  }
+  if (rec.params !== undefined) {
+    const nested = readPollActionFromRecord(rec.params);
+    if (nested) return nested;
+  }
+  if (rec.content !== undefined) {
+    const nested = readPollActionFromRecord(rec.content);
+    if (nested) return nested;
+  }
+  return null;
+}
+
 export function extractPollIdFromMessage(msg: ChatMessage): number | null {
   const direct = parsePositivePollId(msg.poll_id);
   if (direct !== null) return direct;
@@ -66,6 +111,67 @@ export function extractPollIdFromMessage(msg: ChatMessage): number | null {
     readPollIdFromRecord(fields.content) ??
     readPollIdFromRecord(fields)
   );
+}
+
+export function extractPollMessageAction(msg: ChatMessage): PollUpdateAction | null {
+  const fields = msg.wire_ref?.fields;
+  if (fields) {
+    const fromWire =
+      readPollActionFromRecord(fields.params) ??
+      readPollActionFromRecord(fields.content) ??
+      readPollActionFromRecord(fields);
+    if (fromWire) return fromWire;
+  }
+  const lowerText = msg.text.toLowerCase();
+  if (
+    lowerText.includes("khóa") ||
+    lowerText.includes("kết thúc") ||
+    lowerText.includes("locked")
+  ) {
+    return "ended";
+  }
+  if (lowerText.includes("thêm phương án") || lowerText.includes("added")) {
+    return "option_added";
+  }
+  if (lowerText.includes("đã bình chọn") || lowerText.includes("voted")) {
+    return "voted";
+  }
+  return null;
+}
+
+/**
+ * Picks at most one primary message key per `poll_id` to render the full interactive `PollCard`.
+ * All other messages sharing the same `poll_id` render as compact activity pills so votes and
+ * updates never duplicate full poll cards in the chat timeline.
+ */
+export function resolvePrimaryPollMessageKeys(
+  messages: readonly ChatMessage[],
+): Map<number, string> {
+  const primaryByPollId = new Map<number, string>();
+  const createdByPollId = new Set<number>();
+
+  for (let idx = 0; idx < messages.length; idx++) {
+    const msg = messages[idx]!;
+    const pollId = extractPollIdFromMessage(msg);
+    if (pollId === null) continue;
+    const msgKey = msg.id || `${msg.ts}_${idx}`;
+    const action = extractPollMessageAction(msg);
+
+    if (!primaryByPollId.has(pollId)) {
+      primaryByPollId.set(pollId, msgKey);
+      if (action === "created") {
+        createdByPollId.add(pollId);
+      }
+      continue;
+    }
+
+    if (action === "created" && !createdByPollId.has(pollId)) {
+      primaryByPollId.set(pollId, msgKey);
+      createdByPollId.add(pollId);
+    }
+  }
+
+  return primaryByPollId;
 }
 
 export function validateCreatePollDraft(
@@ -106,13 +212,32 @@ export function computeNextVoteSelection(poll: PollDetail, optionId: number): nu
   return [...current, optionId];
 }
 
-export function canViewPollVoters(poll: PollDetail): boolean {
-  return poll.total_votes > 0 && !poll.is_anonymous && !poll.is_hide_vote_preview;
-}
-
 export function isPollExpired(poll: Pick<PollDetail, "expired_time">, nowMs = Date.now()): boolean {
   if (poll.expired_time <= 0) return false;
   return normalizeTsMs(poll.expired_time) <= nowMs;
+}
+
+/**
+ * `is_hide_vote_preview` hides results only until the user votes or the poll closes/expires,
+ * matching Zalo's "Hide results when not voted" semantics.
+ */
+export function shouldHidePollResults(poll: PollDetail, nowMs = Date.now()): boolean {
+  if (!poll.is_hide_vote_preview) return false;
+  if (poll.is_closed || isPollExpired(poll, nowMs)) return false;
+  return getVotedOptionIds(poll).length === 0;
+}
+
+/**
+ * Voting is locked when the poll is closed/expired, or when the user already voted in an
+ * anonymous poll (Zalo rejects vote changes on anonymous polls with error_code=112).
+ */
+export function isPollVoteLocked(poll: PollDetail, nowMs = Date.now()): boolean {
+  if (poll.is_closed || isPollExpired(poll, nowMs)) return true;
+  return poll.is_anonymous && getVotedOptionIds(poll).length > 0;
+}
+
+export function canViewPollVoters(poll: PollDetail, nowMs = Date.now()): boolean {
+  return poll.total_votes > 0 && !poll.is_anonymous && !shouldHidePollResults(poll, nowMs);
 }
 
 export function canLockPoll(
@@ -140,6 +265,42 @@ export function formatPollActivityLabel(update: PollRealtimeUpdate): string {
     case "updated":
       return "Bình chọn vừa được cập nhật";
   }
+}
+
+export function formatPollActivityPillText(
+  senderName: string,
+  action: PollUpdateAction | null,
+  question: string,
+): string {
+  const actor = senderName.trim() || "Thành viên";
+  const subject = question.trim() ? `: ${question.trim()}` : "";
+  switch (action) {
+    case "voted":
+      return `${actor} đã bình chọn${subject}`;
+    case "option_added":
+      return `${actor} đã thêm phương án${subject}`;
+    case "ended":
+      return `${actor} đã khóa bình chọn${subject}`;
+    case "created":
+      return `${actor} đã tạo bình chọn${subject}`;
+    default:
+      return `${actor} đã cập nhật bình chọn${subject}`;
+  }
+}
+
+export function formatPollErrorMessage(raw: string): string {
+  const cleaned = raw.replace(/^polls::[a-z_]+:\s*/i, "").trim();
+  if (!cleaned) return "Thao tác bình chọn thất bại.";
+  if (cleaned.includes("error_code=112")) {
+    return "Không thể thay đổi lựa chọn trong bình chọn này.";
+  }
+  if (cleaned.includes("error_code=166")) {
+    return "Bạn không đủ quyền thực hiện thao tác này trong nhóm.";
+  }
+  if (cleaned.includes("error_code=161")) {
+    return "Nhóm không hợp lệ hoặc không thể truy cập.";
+  }
+  return cleaned;
 }
 
 export function formatPollExpiry(expiredTimeRaw: number, nowMs = Date.now()): string | null {

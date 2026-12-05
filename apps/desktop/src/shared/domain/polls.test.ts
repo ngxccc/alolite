@@ -8,8 +8,12 @@ import {
   computeNextVoteSelection,
   extractPollIdFromMessage,
   formatPollActivityLabel,
+  formatPollErrorMessage,
   formatPollExpiry,
   isPollExpired,
+  isPollVoteLocked,
+  resolvePrimaryPollMessageKeys,
+  shouldHidePollResults,
   validateCreatePollDraft,
 } from "./polls";
 
@@ -130,7 +134,19 @@ describe("poll domain rules (QC-1, QC-2)", () => {
     expect(canViewPollVoters(makePoll())).toBe(true);
     expect(canViewPollVoters(makePoll({ total_votes: 0 }))).toBe(false);
     expect(canViewPollVoters(makePoll({ is_anonymous: true }))).toBe(false);
-    expect(canViewPollVoters(makePoll({ is_hide_vote_preview: true }))).toBe(false);
+    // When is_hide_vote_preview is true, voters remain hidden before voting and become visible after voting.
+    expect(
+      canViewPollVoters(
+        makePoll({
+          is_hide_vote_preview: true,
+          options: [
+            { option_id: 1, content: "Phở", votes: 1, voted: false, voters: ["u2"] },
+            { option_id: 2, content: "Cơm tấm", votes: 0, voted: false, voters: [] },
+          ],
+        }),
+      ),
+    ).toBe(false);
+    expect(canViewPollVoters(makePoll({ is_hide_vote_preview: true }))).toBe(true);
   });
 
   test("canLockPoll allows creator, group owner, or group admin when open and unexpired", () => {
@@ -192,5 +208,52 @@ describe("poll domain rules (QC-1, QC-2)", () => {
 
     expect(calculateOptionPercent(0, 0)).toBe(0);
     expect(calculateOptionPercent(2, 3)).toBe(67);
+  });
+
+  test("shouldHidePollResults hides only before user votes or poll closes", () => {
+    const unvotedHidden = makePoll({
+      is_hide_vote_preview: true,
+      options: [
+        { option_id: 1, content: "A", votes: 1, voted: false, voters: [] },
+        { option_id: 2, content: "B", votes: 0, voted: false, voters: [] },
+      ],
+    });
+    expect(shouldHidePollResults(unvotedHidden)).toBe(true);
+    expect(shouldHidePollResults({ ...unvotedHidden, is_closed: true })).toBe(false);
+    expect(shouldHidePollResults(makePoll({ is_hide_vote_preview: true }))).toBe(false);
+  });
+
+  test("isPollVoteLocked locks closed, expired, and already-voted anonymous polls", () => {
+    expect(isPollVoteLocked(makePoll({ is_anonymous: true }))).toBe(true);
+    expect(
+      isPollVoteLocked(
+        makePoll({
+          is_anonymous: true,
+          options: [
+            { option_id: 1, content: "A", votes: 0, voted: false, voters: [] },
+            { option_id: 2, content: "B", votes: 0, voted: false, voters: [] },
+          ],
+        }),
+      ),
+    ).toBe(false);
+    expect(isPollVoteLocked(makePoll({ is_anonymous: false }))).toBe(false);
+  });
+
+  test("resolvePrimaryPollMessageKeys selects at most one card per poll_id and formatPollErrorMessage maps error codes", () => {
+    const msgs = [
+      makeMessage({ id: "m1", kind: "poll", poll_id: 5001, text: "hi" }),
+      makeMessage({ id: "m2", kind: "poll", poll_id: 5001, text: "You voted in the poll: hi" }),
+      makeMessage({ id: "m3", kind: "poll", poll_id: 5002, text: "other" }),
+    ];
+    const primary = resolvePrimaryPollMessageKeys(msgs);
+    expect(primary.get(5001)).toBe("m1");
+    expect(primary.get(5002)).toBe("m3");
+
+    expect(formatPollErrorMessage("polls::vote_poll: error_code=112 (Lỗi không xác định)")).toBe(
+      "Không thể thay đổi lựa chọn trong bình chọn này.",
+    );
+    expect(formatPollErrorMessage("polls::create_poll: error_code=166 (Không đủ quyền.)")).toBe(
+      "Bạn không đủ quyền thực hiện thao tác này trong nhóm.",
+    );
   });
 });

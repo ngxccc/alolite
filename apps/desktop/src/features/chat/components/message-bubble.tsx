@@ -23,7 +23,7 @@ import { ContextMenu, ContextMenuTrigger } from "@/shared/ui/context-menu";
 import { MessageReactionsChip } from "./message-reactions";
 import { MessageContextMenu } from "./message-actions";
 import { MessageText } from "./message-text";
-import { PollCard } from "./poll-card";
+import { PollActivityPill, PollCard } from "./poll-card";
 import type { ResolvedSender } from "./use-sender-lookup";
 
 interface MessageBubbleProps {
@@ -36,6 +36,9 @@ interface MessageBubbleProps {
   jumpToQuoted: (msg: ChatMessage) => void;
   resolveReplySenderName: (raw?: string | null) => string;
   setRef: (el: HTMLDivElement | null) => void;
+  isPollActivityOnly?: boolean;
+  pollRevisionCount?: number;
+  onJumpToPrimaryPoll?: () => void;
 }
 
 export function MessageBubble({
@@ -48,6 +51,9 @@ export function MessageBubble({
   jumpToQuoted,
   resolveReplySenderName,
   setRef,
+  isPollActivityOnly = false,
+  pollRevisionCount = 1,
+  onJumpToPrimaryPoll,
 }: MessageBubbleProps) {
   const downloadDir = useSettingsStore((s) => s.settings?.download_dir ?? "");
   const reactToMessage = useChatStore((s) => s.reactToMessage);
@@ -58,6 +64,18 @@ export function MessageBubble({
   const setStatusMessage = useUIStore((s) => s.setStatusMessage);
 
   const bubble = classifyMessageBubble(msg);
+  if (bubble.kind === "poll" && isPollActivityOnly) {
+    return (
+      <div ref={setRef}>
+        <PollActivityPill
+          msg={msg}
+          pollId={bubble.pollId}
+          senderName={senderInfo?.name ?? msg.sender}
+          onJumpToPrimary={onJumpToPrimaryPoll}
+        />
+      </div>
+    );
+  }
   const isRecalled = bubble.kind === "recalled";
   const isBareSticker = bubble.kind === "sticker";
   const isTextOrRich = !isBareSticker;
@@ -178,6 +196,7 @@ export function MessageBubble({
               msg={msg}
               thread={thread}
               pollId={bubble.pollId}
+              pollRevisionCount={pollRevisionCount}
             />
           ) : (
             <div className="min-w-0">

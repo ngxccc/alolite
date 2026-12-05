@@ -1,3 +1,4 @@
+import { formatPollErrorMessage } from "@/shared/domain/polls";
 import { resolveGroupThread } from "@/shared/domain/threads";
 import { getIpcClient } from "@/shared/api/ipc";
 import { VI_AUTH_ERRORS, VI_CORE_ERRORS, VI_PHONE_SYNC_STAGES } from "@/shared/i18n/vi";
@@ -629,9 +630,13 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       ui.showToast("Đã chia sẻ bình chọn", "success");
       return;
 
-    case "PollActionFailed":
-      usePollStore.getState().recordActionFailure(event.payload.poll_id, event.payload.error);
-      ui.showToast(event.payload.error || "Thao tác bình chọn thất bại", "error");
+    case "PollActionFailed": {
+      const friendly = formatPollErrorMessage(event.payload.error);
+      usePollStore.getState().recordActionFailure(event.payload.poll_id, friendly);
+      if (event.payload.action !== "create_poll") {
+        ui.showToast(friendly, "error");
+      }
       return;
+    }
   }
 }

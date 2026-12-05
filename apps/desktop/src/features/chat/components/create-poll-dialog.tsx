@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { createPoll, formatIpcError } from "@/shared/commands";
-import { MAX_POLL_OPTIONS, MIN_POLL_OPTIONS, validateCreatePollDraft } from "@/shared/domain/polls";
+import {
+  MAX_POLL_OPTIONS,
+  MIN_POLL_OPTIONS,
+  formatPollErrorMessage,
+  validateCreatePollDraft,
+} from "@/shared/domain/polls";
 import { Button } from "@/shared/ui/button";
 import {
   Dialog,
@@ -140,7 +145,7 @@ export function CreatePollDialog({
       }
     } catch (err) {
       if (submitSessionRef.current === session) {
-        setError(formatIpcError(err));
+        setError(formatPollErrorMessage(formatIpcError(err)));
       }
     } finally {
       if (submitSessionRef.current === session) {
