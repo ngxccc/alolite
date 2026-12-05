@@ -289,6 +289,15 @@ impl CoreEngine {
                     Ok(()) => {
                         self.outbox_dirty
                             .store(true, std::sync::atomic::Ordering::Release);
+                        if !self
+                            .is_offline
+                            .swap(true, std::sync::atomic::Ordering::AcqRel)
+                        {
+                            self.emit(CoreEvent::SessionUnreachable(
+                                "Đang ở chế độ ngoại tuyến — đã lưu thay đổi cục bộ, sẽ tự đồng bộ khi có mạng"
+                                    .into(),
+                            ));
+                        }
                     }
                     Err(StoreError::StaleEpoch) => return Ok(()),
                     Err(StoreError::Storage(store_err)) => return Err(store_err),
@@ -411,6 +420,15 @@ impl CoreEngine {
                     Ok(()) => {
                         self.outbox_dirty
                             .store(true, std::sync::atomic::Ordering::Release);
+                        if !self
+                            .is_offline
+                            .swap(true, std::sync::atomic::Ordering::AcqRel)
+                        {
+                            self.emit(CoreEvent::SessionUnreachable(
+                                "Đang ở chế độ ngoại tuyến — đã lưu thay đổi cục bộ, sẽ tự đồng bộ khi có mạng"
+                                    .into(),
+                            ));
+                        }
                     }
                     Err(StoreError::StaleEpoch) => {}
                     Err(StoreError::Storage(store_err)) => {
@@ -520,6 +538,15 @@ impl CoreEngine {
                     Ok(()) => {
                         self.outbox_dirty
                             .store(true, std::sync::atomic::Ordering::Release);
+                        if !self
+                            .is_offline
+                            .swap(true, std::sync::atomic::Ordering::AcqRel)
+                        {
+                            self.emit(CoreEvent::SessionUnreachable(
+                                "Đang ở chế độ ngoại tuyến — đã lưu thay đổi cục bộ, sẽ tự đồng bộ khi có mạng"
+                                    .into(),
+                            ));
+                        }
                     }
                     Err(StoreError::StaleEpoch) => return Ok(()),
                     Err(StoreError::Storage(store_err)) => return Err(store_err),

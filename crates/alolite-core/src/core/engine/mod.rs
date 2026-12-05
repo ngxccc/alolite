@@ -255,6 +255,8 @@ pub struct CoreEngine {
     pub(super) is_polling: Arc<AtomicBool>,
     pub(super) outbox_reconciling: Arc<AtomicBool>,
     pub(super) outbox_dirty: Arc<AtomicBool>,
+    pub(super) is_offline: Arc<AtomicBool>,
+    pub(super) ws_reconnect_gen: Arc<AtomicU64>,
     pub(super) poll_failures: Arc<AtomicU32>,
     pub(super) poll_paused_until: Arc<AtomicU64>,
     // Background polling and WS stay idle until the server accepts credentials so a dead zpw_sek never loops.
@@ -398,6 +400,8 @@ impl CoreEngineBuilder {
             is_polling: Arc::new(AtomicBool::new(false)),
             outbox_reconciling: Arc::new(AtomicBool::new(false)),
             outbox_dirty: Arc::new(AtomicBool::new(true)),
+            is_offline: Arc::new(AtomicBool::new(false)),
+            ws_reconnect_gen: Arc::new(AtomicU64::new(0)),
             poll_failures: Arc::new(AtomicU32::new(0)),
             poll_paused_until: Arc::new(AtomicU64::new(0)),
             session_verified: Arc::new(AtomicBool::new(false)),

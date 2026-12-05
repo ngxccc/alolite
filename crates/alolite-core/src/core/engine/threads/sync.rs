@@ -66,7 +66,7 @@ impl CoreEngine {
         {
             return;
         }
-        match s.session_status().await {
+        let recovered_from_offline = match s.session_status().await {
             SessionStatus::Valid => {
                 if !self.store.matches_account_epoch(&start_uin, start_epoch) {
                     return;
@@ -81,8 +81,14 @@ impl CoreEngine {
                     }
                 }
                 self.set_session_verified(true);
+                let was_offline = self.is_offline.swap(false, Ordering::AcqRel);
+                if was_offline {
+                    self.ws_reconnect_gen.fetch_add(1, Ordering::AcqRel);
+                }
+                was_offline
             }
             SessionStatus::Expired => {
+                self.is_offline.store(false, Ordering::Release);
                 let _ = self
                     .handle_expired_session_for_epoch(
                         &start_uin,
@@ -98,13 +104,15 @@ impl CoreEngine {
                         "core::refresh_threads",
                         "không kết nối được máy chủ Zalo",
                     );
-                    self.emit(CoreEvent::SessionUnreachable(
-                        "Không kết nối được máy chủ Zalo".into(),
-                    ));
+                    if !self.is_offline.swap(true, Ordering::AcqRel) {
+                        self.emit(CoreEvent::SessionUnreachable(
+                            "Đang ở chế độ ngoại tuyến — sẽ tự đồng bộ khi có mạng".into(),
+                        ));
+                    }
                 }
                 return;
             }
-        }
+        };
         if let Some((uid, name)) = s.sync_profile_me().await {
             let synced_avatar = s
                 .login
@@ -212,7 +220,7 @@ impl CoreEngine {
             threads: n_threads,
             messages: total_msgs,
             errors: outcome.errors,
-            manual,
+            manual: manual || recovered_from_offline,
         });
     }
 
@@ -260,7 +268,12 @@ impl CoreEngine {
                             first_failure,
                         } => {
                             if first_failure {
-                                self.emit(CoreEvent::SessionUnreachable(message));
+                                crate::logger::log_error("core::poll_once", &message);
+                            }
+                            if !self.is_offline.swap(true, Ordering::AcqRel) {
+                                self.emit(CoreEvent::SessionUnreachable(
+                                    "Đang ở chế độ ngoại tuyến — sẽ tự đồng bộ khi có mạng".into(),
+                                ));
                             }
                         }
                         PollTickOutcome::Updated {
@@ -292,13 +305,26 @@ impl CoreEngine {
                             {
                                 return;
                             }
-                            if had_poll_failures
+                            let recovered_from_offline =
+                                had_poll_failures || self.is_offline.swap(false, Ordering::AcqRel);
+                            if recovered_from_offline
                                 || has_reset
                                 || self.outbox_dirty.load(Ordering::Acquire)
                             {
                                 let reconcile_report =
                                     self.reconcile_outbox(&s, &uin, start_epoch, None).await;
                                 reconcile_report.apply_to_threads(&mut threads);
+                            }
+                            if recovered_from_offline {
+                                self.ws_reconnect_gen.fetch_add(1, Ordering::AcqRel);
+                                let engine = Arc::clone(self);
+                                let mut account_rx = self.lifecycle.account_rx();
+                                self.lifecycle.spawn_account(async move {
+                                    tokio::select! {
+                                        _ = crate::core::engine::lifecycle::wait_cancelled(&mut account_rx) => {}
+                                        _ = engine.refresh_threads(true) => {}
+                                    }
+                                });
                             }
                             if !threads.is_empty() {
                                 let send2me_id = s

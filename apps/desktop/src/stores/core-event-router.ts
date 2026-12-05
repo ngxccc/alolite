@@ -186,11 +186,12 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
     }
 
-    case "SessionUnreachable":
-      ui.setStatusMessage(
-        `Mất kết nối tạm thời: ${event.payload.message || VI_CORE_ERRORS[event.payload.code]}`,
-      );
+    case "SessionUnreachable": {
+      const msg = event.payload.message || VI_CORE_ERRORS[event.payload.code];
+      ui.setStatusMessage(`Mất kết nối tạm thời: ${msg}`);
+      ui.showToast(msg, "info");
       return;
+    }
 
     case "ThreadsUpdated": {
       if (!auth.loggedIn || event.payload.threads.length === 0) return;

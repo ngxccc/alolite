@@ -145,7 +145,7 @@ impl CoreEngine {
                         _ = wait_cancelled(&mut root_rx) => return,
                         _ = tokio::time::sleep(Duration::from_secs(backoff_secs)) => {}
                     }
-                    backoff_secs = (backoff_secs.saturating_mul(2)).min(30);
+                    backoff_secs = (backoff_secs.saturating_mul(2)).min(10);
                 }
                 tokio::select! {
                     _ = wait_cancelled(&mut root_rx) => return,
@@ -211,6 +211,7 @@ impl CoreEngine {
                 let mut ws_cancel_tx: Option<tokio::sync::watch::Sender<bool>> = None;
                 let mut ws_sek = String::new();
                 let mut ws_epoch = 0u64;
+                let mut ws_gen = 0u64;
                 let mut ws_session: Option<Session> = None;
                 let cancel_active_ws = |tx: &mut Option<tokio::sync::watch::Sender<bool>>,
                                         rx: &mut Option<tokio::sync::mpsc::UnboundedReceiver<crate::socket::WsEvent>>,
@@ -253,11 +254,15 @@ impl CoreEngine {
                         .is_session_verified()
                     {
                         let cur_epoch = engine.store.current_epoch();
+                        let cur_ws_gen = engine.ws_reconnect_gen.load(Ordering::Acquire);
                         let s = engine.lock_session();
                         if s.has_live_credentials() {
                             let sek_ref = s.zpw_sek.as_deref().unwrap_or_default();
                             let need = !sek_ref.is_empty()
-                                && (ws_rx.is_none() || ws_sek != sek_ref || ws_epoch != cur_epoch);
+                                && (ws_rx.is_none()
+                                    || ws_sek != sek_ref
+                                    || ws_epoch != cur_epoch
+                                    || ws_gen != cur_ws_gen);
                             let snap = need.then(|| {
                                 let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
                                 (sek_ref.to_string(), uin, s.clone())
@@ -282,6 +287,7 @@ impl CoreEngine {
                                     );
                                     ws_sek = cur_sek;
                                     ws_epoch = cur_epoch;
+                                    ws_gen = engine.ws_reconnect_gen.load(Ordering::Acquire);
                                     ws_session = Some(s_snap.clone());
                                     let initial_ws =
                                         engine.store.load_ws_queue_state_for(&uin).await;

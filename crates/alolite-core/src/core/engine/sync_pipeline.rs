@@ -389,8 +389,8 @@ impl MessageSyncPipeline {
                     let msg = e.to_string();
                     crate::logger::log_error("core::poll_messages", &msg);
                     if failures >= 3 {
-                        let backoff_secs = 5u64 << (failures.saturating_sub(3)).min(3);
-                        let pause_until = now_secs + backoff_secs.min(60);
+                        let backoff_secs = 5u64 << (failures.saturating_sub(3)).min(1);
+                        let pause_until = now_secs + backoff_secs.min(10);
                         poll_paused_until.store(pause_until, Ordering::Relaxed);
                     }
                     PollTickOutcome::TransientError {
