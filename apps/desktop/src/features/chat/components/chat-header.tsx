@@ -1,5 +1,5 @@
 import { isCloudThread } from "@/shared/domain/threads";
-import { PanelLeft, PanelRight, Phone, Star, Users } from "lucide-react";
+import { PanelLeft, PanelRight, Phone, Star, Users, Video } from "lucide-react";
 import type { Thread } from "@/shared/types/ipc.generated";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { Badge } from "@/shared/ui/badge";
@@ -30,6 +30,7 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
   const voiceCallSupported = useCallStore((s) => s.voiceCallSupported);
   const voiceCallReason = useCallStore((s) => s.voiceCallReason);
   const startCall = useCallStore((s) => s.startCall);
+  const startVideoCall = useCallStore((s) => s.startVideoCall);
   const canAudioCall = !thread.is_group && !isCloudThread(thread);
 
   return (
@@ -109,28 +110,52 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
 
       <div className="flex shrink-0 items-center gap-1">
         {canAudioCall ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Gọi thoại"
-                  disabled={callPhase !== "idle" || !voiceCallSupported}
-                  className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                  onClick={() => {
-                    void startCall(thread.id, thread.name, thread.avatar);
-                  }}
-                >
-                  <Phone className="h-4.5 w-4.5" aria-hidden="true" />
-                </Button>
-              }
-            />
-            <TooltipContent>
-              {!voiceCallSupported && voiceCallReason ? voiceCallReason : "Gọi thoại"}
-            </TooltipContent>
-          </Tooltip>
+          <>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Gọi thoại"
+                    disabled={callPhase !== "idle" || !voiceCallSupported}
+                    className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                    onClick={() => {
+                      void startCall(thread.id, thread.name, thread.avatar);
+                    }}
+                  >
+                    <Phone className="h-4.5 w-4.5" aria-hidden="true" />
+                  </Button>
+                }
+              />
+              <TooltipContent>
+                {!voiceCallSupported && voiceCallReason ? voiceCallReason : "Gọi thoại"}
+              </TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Gọi video"
+                    disabled={callPhase !== "idle" || !voiceCallSupported}
+                    className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                    onClick={() => {
+                      void startVideoCall(thread.id, thread.name, thread.avatar);
+                    }}
+                  >
+                    <Video className="h-4.5 w-4.5" aria-hidden="true" />
+                  </Button>
+                }
+              />
+              <TooltipContent>
+                {!voiceCallSupported && voiceCallReason ? voiceCallReason : "Gọi video"}
+              </TooltipContent>
+            </Tooltip>
+          </>
         ) : null}
 
         <InChatSearch
