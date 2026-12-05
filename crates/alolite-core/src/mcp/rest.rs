@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::actions;
-use super::jsonrpc::handle_mcp_request;
+use super::actions::{self, McpBackend};
+use super::jsonrpc::handle_mcp_request_with;
 use crate::core::{AutoReplyRule, CoreEngine};
 use crate::protocol::wire::opt_str;
 use crate::storage::MessageCursor;
@@ -81,8 +81,24 @@ impl AutoReplyRestWireData {
     }
 }
 
+fn action_to_rest(res: actions::ActionResult) -> (u16, Value) {
+    match res {
+        Ok(val) => (200, val),
+        Err(err) => err.into_rest_response(),
+    }
+}
+
 pub async fn handle_rest_request(
     engine: &CoreEngine,
+    method: &str,
+    path_and_query: &str,
+    body: &str,
+) -> (u16, Value) {
+    handle_rest_request_with(engine, method, path_and_query, body).await
+}
+
+pub(super) async fn handle_rest_request_with<B: McpBackend + ?Sized>(
+    backend: &B,
     method: &str,
     path_and_query: &str,
     body: &str,
@@ -100,13 +116,13 @@ pub async fn handle_rest_request(
         .collect();
 
     match (method, path) {
-        ("GET", "/api/v1/status") | ("GET", "/health") => (200, actions::status(engine).await),
+        ("GET", "/api/v1/status") | ("GET", "/health") => (200, actions::status(backend).await),
         ("GET", "/api/v1/threads") => {
             let limit = query_params
                 .get("limit")
                 .and_then(|s| s.parse::<usize>().ok())
                 .unwrap_or(100);
-            (200, actions::list_threads(engine, limit).await)
+            (200, actions::list_threads(backend, limit).await)
         }
         ("GET", p) if p.starts_with("/api/v1/threads/") && p.ends_with("/messages") => {
             let tid = p
@@ -127,8 +143,7 @@ pub async fn handle_rest_request(
                         .filter(|id| !id.is_empty())
                         .cloned(),
                 });
-            let (err, val) = actions::get_messages(engine, tid, cursor, limit).await;
-            (if err { 400 } else { 200 }, val)
+            action_to_rest(actions::get_messages(backend, tid, cursor, limit).await)
         }
         ("GET", "/api/v1/search") => {
             let q = query_params.get("q").map(String::as_str).unwrap_or("");
@@ -136,27 +151,24 @@ pub async fn handle_rest_request(
                 .get("limit")
                 .and_then(|s| s.parse::<usize>().ok())
                 .unwrap_or(50);
-            let (err, val) = actions::search_messages(engine, q, limit).await;
-            (if err { 400 } else { 200 }, val)
+            action_to_rest(actions::search_messages(backend, q, limit).await)
         }
         ("POST", "/api/v1/messages/send") => {
             let args: SendMessageBodyWireData = match parse_json_body(body) {
                 Ok(v) => v,
                 Err(resp) => return resp,
             };
-            let Some(to_id) = args.to_id() else {
-                return (400, json!({ "error": "Missing required argument: to_id" }));
+            let to_id = match actions::require_arg(args.to_id(), "to_id") {
+                Ok(v) => v,
+                Err(err) => return err.into_rest_response(),
             };
-            let Some(text) = args.text() else {
-                return (400, json!({ "error": "Missing required argument: text" }));
+            let text = match actions::require_arg(args.text(), "text") {
+                Ok(v) => v,
+                Err(err) => return err.into_rest_response(),
             };
-            let (err, val) = actions::send_message(engine, to_id, text, args.is_group()).await;
-            (if err { 400 } else { 200 }, val)
+            action_to_rest(actions::send_message(backend, to_id, text, args.is_group()).await)
         }
-        ("GET", "/api/v1/autoreply") => (
-            200,
-            json!({ "ok": true, "rules": engine.autoreply_rules() }),
-        ),
+        ("GET", "/api/v1/autoreply") => (200, actions::list_autoreply_rules(backend)),
         ("POST", "/api/v1/autoreply") => {
             let payload: AutoReplyRestWireData = match parse_json_body(body) {
                 Ok(v) => v,
@@ -167,25 +179,26 @@ pub async fn handle_rest_request(
                     .into_iter()
                     .filter_map(|v| serde_json::from_value(v).ok())
                     .collect();
-                match actions::replace_autoreply_rules(engine, rules).await {
+                match actions::replace_autoreply_rules(backend, rules).await {
                     Ok(saved) => (200, json!({ "ok": true, "rules": saved })),
                     Err(e) => (500, json!({ "ok": false, "error": e.to_string() })),
                 }
             } else {
-                let (err, val) = actions::configure_autoreply(
-                    engine,
-                    payload.action(),
-                    payload.keyword(),
-                    payload.reply_text(),
-                    payload.match_mode(),
+                action_to_rest(
+                    actions::configure_autoreply(
+                        backend,
+                        payload.action(),
+                        payload.keyword(),
+                        payload.reply_text(),
+                        payload.match_mode(),
+                    )
+                    .await,
                 )
-                .await;
-                (if err { 400 } else { 200 }, val)
             }
         }
-        ("GET", "/api/v1/export") => (200, actions::export_snapshot(engine).await),
+        ("GET", "/api/v1/export") => (200, actions::export_snapshot(backend).await),
         ("POST", "/api/v1/mcp") => match serde_json::from_str::<Value>(body) {
-            Ok(req) => match handle_mcp_request(engine, &req).await {
+            Ok(req) => match handle_mcp_request_with(backend, &req).await {
                 Some(resp) => (200, resp),
                 None => (202, json!({ "ok": true })),
             },
@@ -243,4 +256,50 @@ fn url_decode(s: &str) -> String {
         }
     }
     String::from_utf8_lossy(&bytes).into_owned()
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    reason = "unit tests assert on deterministic in-memory FakeBackend responses"
+)]
+mod tests {
+    use super::super::actions::test_support::FakeBackend;
+    use super::*;
+
+    #[tokio::test]
+    async fn rest_routes_decode_queries_and_preserve_error_statuses() {
+        let backend = FakeBackend {
+            fail_save_rules: Some("disk full".into()),
+            ..Default::default()
+        };
+
+        let (status, search) =
+            handle_rest_request_with(&backend, "GET", "/api/v1/search?q=Hello+MCP", "").await;
+        assert_eq!(status, 200);
+        assert_eq!(search["results"].as_array().unwrap().len(), 1);
+
+        let (status, rules) =
+            handle_rest_request_with(&backend, "GET", "/api/v1/autoreply", "").await;
+        assert_eq!(status, 200);
+        assert_eq!(rules["ok"], true);
+        assert!(rules["rules"].is_array());
+
+        let (status, save_err) =
+            handle_rest_request_with(&backend, "POST", "/api/v1/autoreply", r#"{"rules":[]}"#)
+                .await;
+        assert_eq!(status, 500);
+        assert_eq!(save_err["ok"], false);
+        assert!(save_err["error"].as_str().unwrap().contains("disk full"));
+
+        let (status, missing_arg) = handle_rest_request_with(
+            &backend,
+            "POST",
+            "/api/v1/messages/send",
+            r#"{"to_id":"u1"}"#,
+        )
+        .await;
+        assert_eq!(status, 400);
+        assert_eq!(missing_arg["error"], "Missing required argument: text");
+    }
 }

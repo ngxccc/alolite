@@ -1,13 +1,15 @@
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::actions;
+use super::actions::{self, McpBackend};
 use crate::core::CoreEngine;
 use crate::protocol::wire::{opt_str, val_i64, WireData};
 use crate::storage::MessageCursor;
+
+pub(super) const MAX_IPC_LINE_BYTES: usize = 16 * 1024 * 1024;
 
 /// Notifications (requests without `id`) produce no response.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -157,6 +159,13 @@ impl ToolArgsWireData {
 
 /// Returns `None` for JSON-RPC notifications.
 pub async fn handle_mcp_request(engine: &CoreEngine, req: &Value) -> Option<Value> {
+    handle_mcp_request_with(engine, req).await
+}
+
+pub(super) async fn handle_mcp_request_with<B: McpBackend + ?Sized>(
+    backend: &B,
+    req: &Value,
+) -> Option<Value> {
     let request = McpRequestWireData::from_value(req);
     let params = request.params();
     let params_wire = McpParamsWireData::from_value(&params);
@@ -210,17 +219,7 @@ pub async fn handle_mcp_request(engine: &CoreEngine, req: &Value) -> Option<Valu
         })),
         "resources/read" => {
             let uri = params_wire.uri();
-            let content = match uri {
-                "zalo://threads" => {
-                    let threads = engine.list_threads(20).await;
-                    serde_json::to_string_pretty(&threads).unwrap_or_else(|_| "[]".into())
-                }
-                "zalo://autoreply" => {
-                    let rules = engine.autoreply_rules();
-                    serde_json::to_string_pretty(&rules).unwrap_or_else(|_| "[]".into())
-                }
-                _ => json!({ "error": format!("Unknown resource URI: {uri}") }).to_string(),
-            };
+            let content = actions::read_resource(backend, uri).await;
             Some(json!({
                 "jsonrpc": "2.0",
                 "id": req_id,
@@ -315,7 +314,7 @@ pub async fn handle_mcp_request(engine: &CoreEngine, req: &Value) -> Option<Valu
         "tools/call" => {
             let name = params_wire.tool_name();
             let args = params_wire.arguments();
-            let (is_err, payload) = execute_tool_call(engine, name, &args).await;
+            let (is_err, payload) = execute_tool_call(backend, name, &args).await;
             Some(json!({
                 "jsonrpc": "2.0",
                 "id": req_id,
@@ -339,45 +338,45 @@ pub async fn handle_mcp_request(engine: &CoreEngine, req: &Value) -> Option<Valu
     }
 }
 
-async fn execute_tool_call(engine: &CoreEngine, name: &str, args: &Value) -> (bool, Value) {
+async fn execute_tool_call<B: McpBackend + ?Sized>(
+    backend: &B,
+    name: &str,
+    args: &Value,
+) -> (bool, Value) {
     let tool_args = ToolArgsWireData::from_value(args);
-    match name {
-        "zalo_status" => (false, actions::status(engine).await),
+    let result = match name {
+        "zalo_status" => Ok(actions::status(backend).await),
         "zalo_list_threads" => {
             let limit = tool_args.limit(50, 500);
-            (false, actions::list_threads(engine, limit).await)
+            Ok(actions::list_threads(backend, limit).await)
         }
-        "zalo_get_messages" => {
-            let Some(tid) = tool_args.thread_id() else {
-                return (
-                    true,
-                    json!({ "error": "Missing required argument: thread_id" }),
-                );
-            };
-            let limit = tool_args.limit(50, 500);
-            let cursor = tool_args.message_cursor();
-            actions::get_messages(engine, tid, cursor, limit).await
-        }
-        "zalo_search_messages" => {
-            let Some(q) = tool_args.query() else {
-                return (true, json!({ "error": "Missing required argument: query" }));
-            };
-            let limit = tool_args.limit(50, 200);
-            actions::search_messages(engine, q, limit).await
-        }
-        "zalo_send_message" => {
-            let Some(to_id) = tool_args.to_id() else {
-                return (true, json!({ "error": "Missing required argument: to_id" }));
-            };
-            let Some(text) = tool_args.text() else {
-                return (true, json!({ "error": "Missing required argument: text" }));
-            };
-            let is_group = tool_args.is_group();
-            actions::send_message(engine, to_id, text, is_group).await
-        }
+        "zalo_get_messages" => match actions::require_arg(tool_args.thread_id(), "thread_id") {
+            Ok(tid) => {
+                let limit = tool_args.limit(50, 500);
+                let cursor = tool_args.message_cursor();
+                actions::get_messages(backend, tid, cursor, limit).await
+            }
+            Err(err) => Err(err),
+        },
+        "zalo_search_messages" => match actions::require_arg(tool_args.query(), "query") {
+            Ok(q) => {
+                let limit = tool_args.limit(50, 200);
+                actions::search_messages(backend, q, limit).await
+            }
+            Err(err) => Err(err),
+        },
+        "zalo_send_message" => match (
+            actions::require_arg(tool_args.to_id(), "to_id"),
+            actions::require_arg(tool_args.text(), "text"),
+        ) {
+            (Ok(to_id), Ok(text)) => {
+                actions::send_message(backend, to_id, text, tool_args.is_group()).await
+            }
+            (Err(err), _) | (_, Err(err)) => Err(err),
+        },
         "zalo_configure_autoreply" => {
             actions::configure_autoreply(
-                engine,
+                backend,
                 tool_args.action(),
                 tool_args.keyword(),
                 tool_args.reply_text(),
@@ -385,17 +384,98 @@ async fn execute_tool_call(engine: &CoreEngine, name: &str, args: &Value) -> (bo
             )
             .await
         }
-        _ => (true, json!({ "error": format!("Unknown tool: {name}") })),
+        _ => Err(actions::ActionError::InvalidInput(format!(
+            "Unknown tool: {name}"
+        ))),
+    };
+
+    match result {
+        Ok(payload) => (false, payload),
+        Err(err) => (true, err.into_mcp_payload()),
     }
 }
 
-async fn process_mcp_line(engine: &CoreEngine, line: &str) -> Result<Option<String>> {
+pub(super) fn expects_jsonrpc_response(line: &str) -> bool {
+    let Ok(val) = serde_json::from_str::<Value>(line.trim()) else {
+        return true;
+    };
+    let req = McpRequestWireData::from_value(&val);
+    !(req.id().is_none() || req.method().starts_with("notifications/"))
+}
+
+// Cancel-safe when the caller preserves `raw` across `tokio::select!` iterations.
+pub(super) async fn read_bounded_line_raw<R>(
+    reader: &mut R,
+    raw: &mut Vec<u8>,
+    buf: &mut String,
+    max_bytes: usize,
+) -> Result<usize>
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+{
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt};
+
+    // Read raw bytes first so a length cutoff mid-codepoint reports size overflow rather than UTF-8 error.
+    let remaining = max_bytes.saturating_sub(raw.len()) as u64 + 1;
+    let mut limited = reader.take(remaining);
+    let n = limited.read_until(b'\n', raw).await?;
+    if raw.len() > max_bytes {
+        raw.clear();
+        anyhow::bail!("IPC line exceeded maximum length of {max_bytes} bytes");
+    }
+    if n == 0 && raw.is_empty() {
+        return Ok(0);
+    }
+    let bytes = std::mem::take(raw);
+    let len = bytes.len();
+    let text = String::from_utf8(bytes).context("IPC line contained invalid UTF-8")?;
+    buf.push_str(&text);
+    Ok(len)
+}
+
+pub(super) async fn read_bounded_line<R>(
+    reader: &mut R,
+    buf: &mut String,
+    max_bytes: usize,
+) -> Result<usize>
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+{
+    let mut raw = Vec::new();
+    read_bounded_line_raw(reader, &mut raw, buf, max_bytes).await
+}
+
+pub(super) fn read_bounded_line_sync<R>(
+    reader: &mut R,
+    buf: &mut String,
+    max_bytes: usize,
+) -> Result<usize>
+where
+    R: std::io::BufRead,
+{
+    use std::io::{BufRead, Read};
+
+    let mut raw = Vec::new();
+    let mut limited = reader.by_ref().take(max_bytes as u64 + 1);
+    let n = limited.read_until(b'\n', &mut raw)?;
+    if n > max_bytes {
+        anyhow::bail!("IPC line exceeded maximum length of {max_bytes} bytes");
+    }
+    let text = String::from_utf8(raw).context("IPC line contained invalid UTF-8")?;
+    buf.push_str(&text);
+    Ok(n)
+}
+
+async fn process_mcp_line<B: McpBackend + ?Sized>(
+    backend: &B,
+    line: &str,
+) -> Result<Option<String>> {
     let trimmed = line.trim();
     if trimmed.is_empty() {
         return Ok(None);
     }
     let resp = match serde_json::from_str::<Value>(trimmed) {
-        Ok(req) => handle_mcp_request(engine, &req).await,
+        Ok(req) => handle_mcp_request_with(backend, &req).await,
         Err(e) => Some(json!({
             "jsonrpc": "2.0",
             "id": null,
@@ -413,21 +493,30 @@ async fn process_mcp_line(engine: &CoreEngine, line: &str) -> Result<Option<Stri
     Ok(Some(out))
 }
 
-pub async fn serve_mcp_io<R, W>(engine: Arc<CoreEngine>, reader: R, mut writer: W) -> Result<()>
+pub async fn serve_mcp_io<R, W>(engine: Arc<CoreEngine>, reader: R, writer: W) -> Result<()>
 where
     R: tokio::io::AsyncRead + Unpin,
     W: tokio::io::AsyncWrite + Unpin,
 {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    serve_mcp_io_with(engine.as_ref(), reader, writer).await
+}
+
+pub(super) async fn serve_mcp_io_with<B, R, W>(backend: &B, reader: R, mut writer: W) -> Result<()>
+where
+    B: McpBackend + ?Sized,
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::{AsyncWriteExt, BufReader};
 
     let mut lines = BufReader::new(reader);
     let mut buf = String::new();
     loop {
         buf.clear();
-        if lines.read_line(&mut buf).await? == 0 {
+        if read_bounded_line(&mut lines, &mut buf, MAX_IPC_LINE_BYTES).await? == 0 {
             break;
         }
-        if let Some(out) = process_mcp_line(&engine, &buf).await? {
+        if let Some(out) = process_mcp_line(backend, &buf).await? {
             writer.write_all(out.as_bytes()).await?;
             writer.flush().await?;
         }
@@ -438,9 +527,10 @@ where
 /// Blocking `stdin`/`stdout` I/O runs inside `spawn_blocking` (`INV-3`).
 pub async fn run_mcp_stdio_server(engine: Arc<CoreEngine>) -> Result<()> {
     loop {
-        let line_opt = tokio::task::spawn_blocking(|| -> std::io::Result<Option<String>> {
+        let line_opt = tokio::task::spawn_blocking(|| -> Result<Option<String>> {
+            let mut stdin = std::io::stdin().lock();
             let mut line = String::new();
-            if std::io::stdin().read_line(&mut line)? == 0 {
+            if read_bounded_line_sync(&mut stdin, &mut line, MAX_IPC_LINE_BYTES)? == 0 {
                 Ok(None)
             } else {
                 Ok(Some(line))
@@ -452,7 +542,7 @@ pub async fn run_mcp_stdio_server(engine: Arc<CoreEngine>) -> Result<()> {
             break;
         };
 
-        if let Some(out) = process_mcp_line(&engine, &line).await? {
+        if let Some(out) = process_mcp_line(engine.as_ref(), &line).await? {
             tokio::task::spawn_blocking(move || -> std::io::Result<()> {
                 use std::io::Write;
                 let mut stdout = std::io::stdout().lock();
@@ -466,28 +556,28 @@ pub async fn run_mcp_stdio_server(engine: Arc<CoreEngine>) -> Result<()> {
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "unit tests assert on deterministic in-memory fixtures"
+)]
 mod tests {
+    use super::super::actions::test_support::FakeBackend;
     use super::*;
-    use crate::common::data_dir::AppPaths;
-    use crate::core::CallAudioMode;
-    use crate::protocol::Session;
 
     #[tokio::test]
     async fn serve_mcp_io_handles_requests_parse_errors_and_eof_over_async_streams() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-        let dir = tempfile::tempdir().unwrap();
-        let session = Session::new(AppPaths::new(dir.path()), false, false).unwrap();
-        let engine = CoreEngine::builder(session)
-            .db_path(":memory:")
-            .call_audio_mode(CallAudioMode::Null)
-            .persist_settings(false)
-            .build();
-
+        let backend = Arc::new(FakeBackend::default());
         let (mut in_tx, in_rx) = tokio::io::duplex(4096);
         let (out_tx, mut out_rx) = tokio::io::duplex(4096);
 
-        let server = tokio::spawn(serve_mcp_io(engine, in_rx, out_tx));
+        let backend_task = Arc::clone(&backend);
+        let server =
+            tokio::spawn(
+                async move { serve_mcp_io_with(backend_task.as_ref(), in_rx, out_tx).await },
+            );
         in_tx
             .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n{bad-json\n")
             .await
@@ -505,5 +595,95 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0]["id"], 1);
         assert_eq!(lines[1]["error"]["code"], -32700);
+    }
+
+    #[tokio::test]
+    async fn read_bounded_line_rejects_oversized_multibyte_utf8_with_length_error() {
+        use tokio::io::BufReader;
+
+        // "á" is 2 UTF-8 bytes; 17 copies = 34 bytes so byte 33 splits mid-character.
+        let payload = "á".repeat(17);
+        let mut reader = BufReader::new(payload.as_bytes());
+        let mut out = String::new();
+        let err = read_bounded_line(&mut reader, &mut out, 32)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("exceeded maximum length"));
+
+        let mut sync_reader = std::io::Cursor::new(payload.as_bytes());
+        let mut sync_out = String::new();
+        let sync_err = read_bounded_line_sync(&mut sync_reader, &mut sync_out, 32).unwrap_err();
+        assert!(sync_err.to_string().contains("exceeded maximum length"));
+    }
+
+    #[tokio::test]
+    async fn expects_jsonrpc_response_matches_handle_mcp_request_notification_rules() {
+        let backend = FakeBackend::default();
+        for (line, expected) in [
+            (
+                r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+                false,
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":1,"method":"notifications/cancelled"}"#,
+                false,
+            ),
+            (r#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#, false),
+            (r#"{"jsonrpc":"2.0","id":7,"method":"initialize"}"#, true),
+        ] {
+            assert_eq!(expects_jsonrpc_response(line), expected, "line={line}");
+            let parsed: Value = serde_json::from_str(line).unwrap();
+            assert_eq!(
+                handle_mcp_request_with(&backend, &parsed).await.is_some(),
+                expected,
+                "handler mismatch for line={line}"
+            );
+        }
+        assert!(expects_jsonrpc_response("{malformed-json"));
+    }
+
+    #[tokio::test]
+    async fn handle_mcp_request_with_dispatches_tools_resources_and_errors() {
+        let backend = FakeBackend::default();
+
+        let missing_tid = handle_mcp_request_with(
+            &backend,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": { "name": "zalo_get_messages", "arguments": {} }
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(missing_tid["result"]["isError"], true);
+        assert!(missing_tid["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Missing required argument: thread_id"));
+
+        let res_unknown = handle_mcp_request_with(
+            &backend,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "resources/read",
+                "params": { "uri": "zalo://missing" }
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(res_unknown["result"]["contents"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Unknown resource URI: zalo://missing"));
+
+        let notif_with_id = handle_mcp_request_with(
+            &backend,
+            &json!({ "jsonrpc": "2.0", "id": 3, "method": "notifications/initialized" }),
+        )
+        .await;
+        assert!(notif_with_id.is_none());
     }
 }
