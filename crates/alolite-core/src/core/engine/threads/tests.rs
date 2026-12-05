@@ -66,6 +66,9 @@ struct StubThreadTransport {
     delete_ack: ActionAck,
     delete_err: Option<&'static str>,
     mute_snapshot: std::collections::HashMap<String, i64>,
+    hidden_pin_ack: ActionAck,
+    reset_pin_ack: ActionAck,
+    on_before_return: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl Default for StubThreadTransport {
@@ -77,6 +80,9 @@ impl Default for StubThreadTransport {
             delete_ack: ActionAck::ok(),
             delete_err: None,
             mute_snapshot: std::collections::HashMap::new(),
+            hidden_pin_ack: ActionAck::ok(),
+            reset_pin_ack: ActionAck::ok(),
+            on_before_return: None,
         }
     }
 }
@@ -88,6 +94,9 @@ impl ThreadMutationTransport for StubThreadTransport {
         _is_group: bool,
         _pin: bool,
     ) -> Result<ActionAck> {
+        if let Some(cb) = &self.on_before_return {
+            cb();
+        }
         if let Some(msg) = self.pin_err {
             anyhow::bail!("{msg}");
         }
@@ -101,6 +110,9 @@ impl ThreadMutationTransport for StubThreadTransport {
         _duration_sec: i64,
         _mute: bool,
     ) -> Result<ActionAck> {
+        if let Some(cb) = &self.on_before_return {
+            cb();
+        }
         Ok(self.mute_ack.clone())
     }
 
@@ -116,6 +128,9 @@ impl ThreadMutationTransport for StubThreadTransport {
         _is_group: bool,
         _hide: bool,
     ) -> Result<ActionAck> {
+        if let Some(cb) = &self.on_before_return {
+            cb();
+        }
         Ok(self.hide_ack.clone())
     }
 
@@ -129,6 +144,28 @@ impl ThreadMutationTransport for StubThreadTransport {
             anyhow::bail!("{msg}");
         }
         Ok(self.delete_ack.clone())
+    }
+
+    async fn update_hidden_pin(&self, _pin_hash: &str) -> Result<ActionAck> {
+        if let Some(cb) = &self.on_before_return {
+            cb();
+        }
+        Ok(self.hidden_pin_ack.clone())
+    }
+
+    async fn reset_hidden_pin(&self) -> Result<ActionAck> {
+        if let Some(cb) = &self.on_before_return {
+            cb();
+        }
+        Ok(self.reset_pin_ack.clone())
+    }
+
+    async fn get_pinned_refs(&self) -> Result<Vec<PinnedThreadRef>> {
+        Ok(Vec::new())
+    }
+
+    async fn get_hidden_conversations(&self) -> Result<HiddenChatSnapshot> {
+        Ok(HiddenChatSnapshot::default())
     }
 }
 
@@ -629,7 +666,7 @@ async fn ws_hidden_chat_controls_sync_add_remove_change_pin_and_reset() {
     engine.handle_ws_event(&session, pin_ev).await;
     assert!(engine.settings().hidden_chat_pin_configured);
     let pin_disk =
-        std::fs::read_to_string(engine.paths().data_dir().join("hidden_pin.sha256")).unwrap();
+        std::fs::read_to_string(engine.paths().account_hidden_pin_file("100001")).unwrap();
     assert_eq!(pin_disk, "81dc9bdb52d04dc20036dbd8313ed055");
 
     // 3. Remote unhide of "10001" via WS 603
@@ -678,7 +715,7 @@ async fn ws_hidden_chat_controls_sync_add_remove_change_pin_and_reset() {
     engine.handle_ws_event(&session, reset_ev).await;
     assert!(!engine.settings().hidden_chat_pin_configured);
     assert!(engine.settings().hidden_threads.is_empty());
-    assert!(!engine.paths().data_dir().join("hidden_pin.sha256").exists());
+    assert!(!engine.paths().account_hidden_pin_file("100001").exists());
 }
 
 #[tokio::test]
@@ -701,20 +738,25 @@ async fn apply_hidden_chat_snapshot_syncs_pin_canonical_ids_and_emits_settings_u
         .unwrap()
         .push(("g555".into(), "Team".into(), true));
 
+    let epoch = engine.store.current_epoch();
     engine
-        .apply_hidden_chat_snapshot(HiddenChatSnapshot {
-            pin_hash: Some("d93591bdf7860e1e4ee2fca799911215".into()),
-            threads: vec![
-                crate::protocol::messaging::threads::HiddenChatThreadRef {
-                    thread_id: "555".into(),
-                    is_group: true,
-                },
-                crate::protocol::messaging::threads::HiddenChatThreadRef {
-                    thread_id: "900".into(),
-                    is_group: false,
-                },
-            ],
-        })
+        .apply_hidden_chat_snapshot(
+            "100001",
+            epoch,
+            HiddenChatSnapshot {
+                pin_hash: Some("d93591bdf7860e1e4ee2fca799911215".into()),
+                threads: vec![
+                    crate::protocol::messaging::threads::HiddenChatThreadRef {
+                        thread_id: "555".into(),
+                        is_group: true,
+                    },
+                    crate::protocol::messaging::threads::HiddenChatThreadRef {
+                        thread_id: "900".into(),
+                        is_group: false,
+                    },
+                ],
+            },
+        )
         .await;
 
     let settings = engine.settings();
@@ -860,4 +902,188 @@ async fn ws_pinned_convers_controls_sync_pin_and_unpin() {
     };
     engine.handle_ws_event(&session, unpin_ev).await;
     assert_eq!(engine.settings().pinned_threads, vec!["20002"]);
+}
+
+#[tokio::test]
+async fn hidden_pin_is_isolated_per_account_and_migrates_legacy_only_when_single_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = crate::common::data_dir::AppPaths::new(dir.path());
+    let mut session = Session::new(paths.clone(), false, false).unwrap();
+    session.login = Some(LoginInfo {
+        uin: "111".into(),
+        display_name: "Account A".into(),
+        zpw_enk: "enk".into(),
+        zpw_sek: "sek".into(),
+        send2me_id: String::new(),
+        avatar: String::new(),
+    });
+    let engine = CoreEngine::builder(session)
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
+    engine.store.switch_account("111");
+
+    // Single-account legacy global PIN migrates on read and unlinks legacy file.
+    std::fs::write(
+        paths.legacy_hidden_pin_file(),
+        "81dc9bdb52d04dc20036dbd8313ed055",
+    )
+    .unwrap();
+    engine.verify_hidden_chat_pin("1234").await.unwrap();
+    assert!(paths.account_hidden_pin_file("111").exists());
+    assert!(!paths.legacy_hidden_pin_file().exists());
+
+    // Switching to Account B must not inherit Account A's PIN.
+    engine.store.switch_account("222");
+    let err = engine.verify_hidden_chat_pin("1234").await.unwrap_err();
+    assert_eq!(err.code, crate::core::ipc::CoreErrorCode::InvalidInput);
+
+    // Multi-account directory refuses to migrate a legacy global PIN to Account B.
+    std::fs::create_dir_all(paths.accounts_dir()).unwrap();
+    std::fs::write(
+        paths.account_session_file("111"),
+        r#"{"uin":"111","display_name":"Account A"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        paths.account_session_file("222"),
+        r#"{"uin":"222","display_name":"Account B"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        paths.legacy_hidden_pin_file(),
+        "81dc9bdb52d04dc20036dbd8313ed055",
+    )
+    .unwrap();
+    assert!(engine.verify_hidden_chat_pin("1234").await.is_err());
+    assert!(!paths.account_hidden_pin_file("222").exists());
+
+    // Setting and resetting PIN on Account B scopes strictly to Account B.
+    let transport = StubThreadTransport::default();
+    engine
+        .set_hidden_chat_pin_with(&transport, "5678")
+        .await
+        .unwrap();
+    engine.verify_hidden_chat_pin("5678").await.unwrap();
+    assert!(paths.account_hidden_pin_file("222").exists());
+    assert!(paths.account_hidden_pin_file("111").exists());
+
+    engine.reset_hidden_chat_pin_with(&transport).await.unwrap();
+    assert!(!paths.account_hidden_pin_file("222").exists());
+    assert!(paths.account_hidden_pin_file("111").exists());
+}
+
+#[tokio::test]
+async fn mid_flight_account_switch_drops_stale_preference_mutations_inv6() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = crate::common::data_dir::AppPaths::new(dir.path());
+    let mut session = Session::new(paths.clone(), false, false).unwrap();
+    session.login = Some(LoginInfo {
+        uin: "111".into(),
+        display_name: "Account A".into(),
+        zpw_enk: "enk".into(),
+        zpw_sek: "sek".into(),
+        send2me_id: String::new(),
+        avatar: String::new(),
+    });
+    let events = Arc::new(std::sync::Mutex::new(Vec::<CoreEvent>::new()));
+    let sink: Arc<dyn crate::core::events::CoreEventSink> =
+        Arc::new(CollectSink(Arc::clone(&events)));
+    let engine = CoreEngine::builder(session)
+        .sink(sink)
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
+    engine.store.switch_account("111");
+    let epoch_a = engine.store.current_epoch();
+
+    let store_for_cb = engine.store.clone();
+    let switching_transport = StubThreadTransport {
+        on_before_return: Some(Arc::new(move || {
+            store_for_cb.switch_account("222");
+        })),
+        ..Default::default()
+    };
+
+    // Pin mutation that finishes after account switch must not mutate settings or emit events (INV-6).
+    engine
+        .pin_thread_with(&switching_transport, "thread_a", false, true)
+        .await
+        .unwrap();
+    assert!(engine.settings().pinned_threads.is_empty());
+
+    // Hidden chat snapshot with stale epoch must not touch Account B's PIN or settings (INV-6).
+    engine
+        .apply_hidden_chat_snapshot(
+            "111",
+            epoch_a,
+            HiddenChatSnapshot {
+                pin_hash: Some("81dc9bdb52d04dc20036dbd8313ed055".into()),
+                threads: vec![crate::protocol::messaging::threads::HiddenChatThreadRef {
+                    thread_id: "thread_a".into(),
+                    is_group: false,
+                }],
+            },
+        )
+        .await;
+    assert!(engine.settings().hidden_threads.is_empty());
+    assert!(!engine.settings().hidden_chat_pin_configured);
+    assert!(!paths.account_hidden_pin_file("222").exists());
+
+    // Mid-flight set_hidden_chat_pin must not write PIN into the new account (INV-6).
+    let store_for_cb2 = engine.store.clone();
+    let switching_pin_transport = StubThreadTransport {
+        on_before_return: Some(Arc::new(move || {
+            store_for_cb2.switch_account("333");
+        })),
+        ..Default::default()
+    };
+    engine
+        .set_hidden_chat_pin_with(&switching_pin_transport, "9999")
+        .await
+        .unwrap();
+    assert!(!paths.account_hidden_pin_file("333").exists());
+    assert!(!engine.settings().hidden_chat_pin_configured);
+}
+
+#[tokio::test]
+async fn initial_host_seed_projects_pinned_hidden_and_muted_threads() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = crate::common::data_dir::AppPaths::new(dir.path());
+    let mut session = Session::new(paths, false, false).unwrap();
+    session.set_zpw_sek("sek".to_string());
+    session.secret_key = Some(vec![7u8; 32]);
+    session.login = Some(LoginInfo {
+        uin: "100".into(),
+        display_name: "Tester".into(),
+        zpw_enk: "enk".into(),
+        zpw_sek: "sek".into(),
+        send2me_id: "cloud_100".into(),
+        avatar: String::new(),
+    });
+    let engine = CoreEngine::builder(session)
+        .db_path(":memory:")
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
+    engine
+        .store
+        .persist_threads(vec![Thread {
+            id: "555".into(),
+            name: "Pinned Group".into(),
+            is_group: true,
+            ..Default::default()
+        }])
+        .await;
+    engine.update_settings_with(|s| {
+        s.pinned_threads = vec!["g555".into()];
+        s.hidden_threads.insert("555".into());
+        s.muted_threads.insert("555".into(), -1);
+    });
+
+    let (threads, _) = engine.initial_host_seed().await;
+    let group = threads.iter().find(|t| t.id == "555").unwrap();
+    assert!(group.presentation.pinned);
+    assert!(group.presentation.hidden);
+    assert!(group.presentation.muted);
 }

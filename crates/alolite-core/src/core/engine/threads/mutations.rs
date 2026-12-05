@@ -1,9 +1,19 @@
+use std::sync::Arc;
+
 use anyhow::Result;
 
+use super::prefs::{
+    compute_hidden_control_diff, compute_hidden_diff, compute_pinned_control_diff,
+    compute_pinned_diff, is_group_id, resolve_mute_state, HiddenPinFileAction, HiddenPinPolicy,
+    SyncControlEffects, ThreadPresentationPatch,
+};
 use super::thread_id_aliases;
 use crate::clock::unix_now;
+use crate::core::engine::store_handle::StoreError;
 use crate::core::engine::CoreEngine;
 use crate::core::events::CoreEvent;
+use crate::core::ipc::CoreErrorDto;
+use crate::protocol::messaging::threads::mutations::{reset_hidden_pin, update_hidden_pin};
 use crate::protocol::messaging::threads::{
     delete_conversation, get_hidden_conversations, get_pinned_refs, set_hidden_conversation,
     update_pinned_conversation, DeleteConversationAnchor, HiddenChatControlEvent,
@@ -45,6 +55,17 @@ pub(super) trait ThreadMutationTransport: Send + Sync {
         is_group: bool,
         anchor: &DeleteConversationAnchor,
     ) -> impl std::future::Future<Output = Result<ActionAck>> + Send;
+    fn update_hidden_pin(
+        &self,
+        pin_hash: &str,
+    ) -> impl std::future::Future<Output = Result<ActionAck>> + Send;
+    fn reset_hidden_pin(&self) -> impl std::future::Future<Output = Result<ActionAck>> + Send;
+    fn get_pinned_refs(
+        &self,
+    ) -> impl std::future::Future<Output = Result<Vec<PinnedThreadRef>>> + Send;
+    fn get_hidden_conversations(
+        &self,
+    ) -> impl std::future::Future<Output = Result<HiddenChatSnapshot>> + Send;
 }
 
 struct SessionThreadMutationTransport<'a>(&'a Session);
@@ -80,6 +101,22 @@ impl ThreadMutationTransport for SessionThreadMutationTransport<'_> {
     ) -> Result<ActionAck> {
         delete_conversation(self.0, thread_id, is_group, anchor).await
     }
+
+    async fn update_hidden_pin(&self, pin_hash: &str) -> Result<ActionAck> {
+        update_hidden_pin(self.0, pin_hash).await
+    }
+
+    async fn reset_hidden_pin(&self) -> Result<ActionAck> {
+        reset_hidden_pin(self.0).await
+    }
+
+    async fn get_pinned_refs(&self) -> Result<Vec<PinnedThreadRef>> {
+        get_pinned_refs(self.0).await
+    }
+
+    async fn get_hidden_conversations(&self) -> Result<HiddenChatSnapshot> {
+        get_hidden_conversations(self.0).await
+    }
 }
 
 fn ensure_ack_ok(ack: ActionAck, action: &str) -> Result<()> {
@@ -94,6 +131,71 @@ fn ensure_ack_ok(ack: ActionAck, action: &str) -> Result<()> {
 }
 
 impl CoreEngine {
+    async fn commit_presentation_patches(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        patches: Vec<ThreadPresentationPatch>,
+        log_op: &str,
+    ) -> bool {
+        match self
+            .store
+            .apply_thread_presentation_patches_for(expected_uin, expected_epoch, patches)
+            .await
+        {
+            Ok(()) => true,
+            Err(StoreError::StaleEpoch) => false,
+            Err(StoreError::Storage(err)) => {
+                crate::logger::log_error("core::store", &format!("{log_op}: {err}"));
+                self.store
+                    .matches_account_epoch(expected_uin, expected_epoch)
+            }
+        }
+    }
+
+    async fn apply_hidden_pin_action(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        action: HiddenPinFileAction,
+    ) -> bool {
+        match action {
+            HiddenPinFileAction::NoChange => self
+                .store
+                .matches_account_epoch(expected_uin, expected_epoch),
+            HiddenPinFileAction::Write(pin_hash) => {
+                match self
+                    .store
+                    .write_hidden_pin_for(expected_uin, expected_epoch, pin_hash)
+                    .await
+                {
+                    Ok(()) => true,
+                    Err(StoreError::StaleEpoch) => false,
+                    Err(StoreError::Storage(err)) => {
+                        crate::logger::log_error("core::write_hidden_pin_for", &err.to_string());
+                        self.store
+                            .matches_account_epoch(expected_uin, expected_epoch)
+                    }
+                }
+            }
+            HiddenPinFileAction::Remove => {
+                match self
+                    .store
+                    .remove_hidden_pin_for(expected_uin, expected_epoch)
+                    .await
+                {
+                    Ok(()) => true,
+                    Err(StoreError::StaleEpoch) => false,
+                    Err(StoreError::Storage(err)) => {
+                        crate::logger::log_error("core::remove_hidden_pin_for", &err.to_string());
+                        self.store
+                            .matches_account_epoch(expected_uin, expected_epoch)
+                    }
+                }
+            }
+        }
+    }
+
     pub async fn pin_thread(&self, thread_id: &str, is_group: bool, pin: bool) -> Result<()> {
         let s = self.session_snapshot();
         self.pin_thread_with(
@@ -112,15 +214,40 @@ impl CoreEngine {
         is_group: bool,
         pin: bool,
     ) -> Result<()> {
+        let (_, expected_uin, _, expected_epoch) = self.store.snapshot_location();
         let ack = transport.update_pinned(thread_id, is_group, pin).await?;
         ensure_ack_ok(ack, "Ghim hội thoại")?;
+        if !self
+            .store
+            .matches_account_epoch(&expected_uin, expected_epoch)
+        {
+            return Ok(());
+        }
 
         let canonical_id = self.canonical_thread_id(thread_id, is_group);
         let aliases = thread_id_aliases(thread_id, is_group);
-        self.store
-            .set_thread_pinned(&canonical_id, is_group, pin)
-            .await;
+        if !self
+            .commit_presentation_patches(
+                &expected_uin,
+                expected_epoch,
+                vec![ThreadPresentationPatch::pinned(
+                    &canonical_id,
+                    is_group,
+                    pin,
+                )],
+                "pin_thread",
+            )
+            .await
+        {
+            return Ok(());
+        }
 
+        if !self
+            .store
+            .matches_account_epoch(&expected_uin, expected_epoch)
+        {
+            return Ok(());
+        }
         let updated = self.update_settings_with(|settings| {
             settings.pinned_threads.retain(|id| !aliases.contains(id));
             if pin {
@@ -178,6 +305,7 @@ impl CoreEngine {
         duration_sec: i64,
         mute: bool,
     ) -> Result<()> {
+        let (_, expected_uin, _, expected_epoch) = self.store.snapshot_location();
         let ack = transport
             .set_muted(thread_id, is_group, duration_sec, mute)
             .await?;
@@ -189,25 +317,41 @@ impl CoreEngine {
                 "Bật lại thông báo hội thoại"
             },
         )?;
+        if !self
+            .store
+            .matches_account_epoch(&expected_uin, expected_epoch)
+        {
+            return Ok(());
+        }
 
         let now = unix_now();
-        let (muted, muted_until, settings_until) = if mute && duration_sec != 0 {
-            if duration_sec < 0 {
-                (true, None, Some(-1))
-            } else {
-                let until = now.saturating_add(duration_sec);
-                (true, Some(until), Some(until))
-            }
-        } else {
-            (false, None, None)
-        };
+        let (muted, muted_until, settings_until) = resolve_mute_state(mute, duration_sec, now);
 
         let canonical_id = self.canonical_thread_id(thread_id, is_group);
         let aliases = thread_id_aliases(thread_id, is_group);
-        self.store
-            .set_thread_muted(&canonical_id, is_group, muted, muted_until)
-            .await;
+        if !self
+            .commit_presentation_patches(
+                &expected_uin,
+                expected_epoch,
+                vec![ThreadPresentationPatch::muted(
+                    &canonical_id,
+                    is_group,
+                    muted,
+                    muted_until,
+                )],
+                "mute_thread",
+            )
+            .await
+        {
+            return Ok(());
+        }
 
+        if !self
+            .store
+            .matches_account_epoch(&expected_uin, expected_epoch)
+        {
+            return Ok(());
+        }
         let mut updated = self.update_settings_with(|settings| {
             for alias in &aliases {
                 settings.muted_threads.remove(alias);
@@ -218,6 +362,13 @@ impl CoreEngine {
         });
 
         if let Ok(snap) = transport.get_mute_snapshot(now).await {
+            if !self
+                .store
+                .matches_account_epoch(&expected_uin, expected_epoch)
+            {
+                return Ok(());
+            }
+            let known = self.known_threads_snapshot();
             let mut normalized = self.normalize_mute_map(snap.mutes);
             for alias in &aliases {
                 normalized.remove(alias);
@@ -230,7 +381,7 @@ impl CoreEngine {
                     settings.muted_threads.remove(alias);
                 }
                 for (k, &until) in &normalized {
-                    let grp = k.starts_with('g') || k.starts_with("group_");
+                    let grp = is_group_id(&known, k);
                     for alias in thread_id_aliases(k, grp) {
                         if alias != *k {
                             settings.muted_threads.remove(&alias);
@@ -242,7 +393,12 @@ impl CoreEngine {
             self.emit(CoreEvent::MuteSnapshotSynced(normalized));
         }
 
-        self.emit(CoreEvent::SettingsUpdated(updated));
+        if self
+            .store
+            .matches_account_epoch(&expected_uin, expected_epoch)
+        {
+            self.emit(CoreEvent::SettingsUpdated(updated));
+        }
         Ok(())
     }
 
@@ -264,15 +420,40 @@ impl CoreEngine {
         is_group: bool,
         hide: bool,
     ) -> Result<()> {
+        let (_, expected_uin, _, expected_epoch) = self.store.snapshot_location();
         let ack = transport.set_hidden(thread_id, is_group, hide).await?;
         ensure_ack_ok(ack, "Ẩn hội thoại")?;
+        if !self
+            .store
+            .matches_account_epoch(&expected_uin, expected_epoch)
+        {
+            return Ok(());
+        }
 
         let canonical_id = self.canonical_thread_id(thread_id, is_group);
         let aliases = thread_id_aliases(thread_id, is_group);
-        self.store
-            .set_thread_hidden(&canonical_id, is_group, hide)
-            .await;
+        if !self
+            .commit_presentation_patches(
+                &expected_uin,
+                expected_epoch,
+                vec![ThreadPresentationPatch::hidden(
+                    &canonical_id,
+                    is_group,
+                    hide,
+                )],
+                "hide_thread",
+            )
+            .await
+        {
+            return Ok(());
+        }
 
+        if !self
+            .store
+            .matches_account_epoch(&expected_uin, expected_epoch)
+        {
+            return Ok(());
+        }
         let updated = self.update_settings_with(|settings| {
             for alias in &aliases {
                 settings.hidden_threads.remove(alias);
@@ -282,6 +463,145 @@ impl CoreEngine {
             }
         });
         self.emit(CoreEvent::SettingsUpdated(updated));
+        Ok(())
+    }
+
+    pub(in crate::core::engine) async fn set_hidden_chat_pin(
+        &self,
+        pin: &str,
+    ) -> Result<(), CoreErrorDto> {
+        let s = self.session_snapshot();
+        self.set_hidden_chat_pin_with(&SessionThreadMutationTransport(&s), pin)
+            .await
+    }
+
+    pub(super) async fn set_hidden_chat_pin_with<T: ThreadMutationTransport>(
+        &self,
+        transport: &T,
+        pin: &str,
+    ) -> Result<(), CoreErrorDto> {
+        let hash = HiddenPinPolicy::validate_and_hash(pin).map_err(CoreErrorDto::invalid_input)?;
+        let (_, expected_uin, _, expected_epoch) = self.store.snapshot_location();
+        let ack = transport
+            .update_hidden_pin(&hash)
+            .await
+            .map_err(|e| CoreErrorDto::from_error(format!("Không thể cập nhật mã PIN: {e}")))?;
+        ensure_ack_ok(ack, "Cập nhật mã PIN").map_err(CoreErrorDto::from_error)?;
+        if !self
+            .store
+            .matches_account_epoch(&expected_uin, expected_epoch)
+        {
+            return Ok(());
+        }
+
+        match self
+            .store
+            .write_hidden_pin_for(&expected_uin, expected_epoch, hash)
+            .await
+        {
+            Ok(()) => {}
+            Err(StoreError::StaleEpoch) => return Ok(()),
+            Err(StoreError::Storage(e)) => {
+                return Err(CoreErrorDto::from_error(format!(
+                    "Không thể lưu mã PIN: {e}"
+                )));
+            }
+        }
+        if !self
+            .store
+            .matches_account_epoch(&expected_uin, expected_epoch)
+        {
+            return Ok(());
+        }
+        let updated = self.update_settings_with(|settings| {
+            settings.hidden_chat_pin_configured = true;
+            settings.hidden_chat_pin_enabled = true;
+        });
+        self.emit(CoreEvent::SettingsUpdated(updated));
+        Ok(())
+    }
+
+    pub(in crate::core::engine) async fn reset_hidden_chat_pin(&self) -> Result<(), CoreErrorDto> {
+        let s = self.session_snapshot();
+        self.reset_hidden_chat_pin_with(&SessionThreadMutationTransport(&s))
+            .await
+    }
+
+    pub(super) async fn reset_hidden_chat_pin_with<T: ThreadMutationTransport>(
+        &self,
+        transport: &T,
+    ) -> Result<(), CoreErrorDto> {
+        let (_, expected_uin, _, expected_epoch) = self.store.snapshot_location();
+        let ack = transport
+            .reset_hidden_pin()
+            .await
+            .map_err(|e| CoreErrorDto::from_error(format!("Không thể đặt lại mã PIN: {e}")))?;
+        ensure_ack_ok(ack, "Đặt lại mã PIN").map_err(CoreErrorDto::from_error)?;
+        if !self
+            .store
+            .matches_account_epoch(&expected_uin, expected_epoch)
+        {
+            return Ok(());
+        }
+
+        if !self
+            .apply_hidden_pin_action(&expected_uin, expected_epoch, HiddenPinFileAction::Remove)
+            .await
+        {
+            return Ok(());
+        }
+
+        let known = self.known_threads_snapshot();
+        let patches: Vec<ThreadPresentationPatch> = self
+            .settings()
+            .hidden_threads
+            .into_iter()
+            .map(|prev_id| {
+                let is_group = is_group_id(&known, &prev_id);
+                ThreadPresentationPatch::hidden(prev_id, is_group, false)
+            })
+            .collect();
+        if !self
+            .commit_presentation_patches(&expected_uin, expected_epoch, patches, "reset_hidden_pin")
+            .await
+        {
+            return Ok(());
+        }
+
+        if !self
+            .store
+            .matches_account_epoch(&expected_uin, expected_epoch)
+        {
+            return Ok(());
+        }
+        let updated = self.update_settings_with(|settings| {
+            settings.hidden_chat_pin_configured = false;
+            settings.hidden_threads.clear();
+        });
+        self.emit(CoreEvent::SettingsUpdated(updated));
+        Ok(())
+    }
+
+    pub(in crate::core::engine) async fn verify_hidden_chat_pin(
+        &self,
+        pin: &str,
+    ) -> Result<(), CoreErrorDto> {
+        let (_, expected_uin, _, expected_epoch) = self.store.snapshot_location();
+        let stored = match self
+            .store
+            .read_hidden_pin_for(&expected_uin, expected_epoch)
+            .await
+        {
+            Ok(hash) => hash,
+            Err(StoreError::StaleEpoch) => String::new(),
+            Err(StoreError::Storage(err)) => {
+                crate::logger::log_error("core::read_hidden_pin_for", &err.to_string());
+                String::new()
+            }
+        };
+        if !HiddenPinPolicy::verify(&stored, pin) {
+            return Err(CoreErrorDto::invalid_input("Mã PIN không đúng"));
+        }
         Ok(())
     }
 
@@ -412,11 +732,11 @@ impl CoreEngine {
             .await
         {
             Ok(()) => {}
-            Err(crate::core::engine::store_handle::StoreError::StaleEpoch) => return Ok(()),
+            Err(StoreError::StaleEpoch) => return Ok(()),
             Err(e) => return Err(e.into()),
         }
 
-        if self.store.current_epoch() != expected_epoch {
+        if !self.store.matches_account_epoch(&uin, expected_epoch) {
             return Ok(());
         }
 
@@ -452,13 +772,27 @@ impl CoreEngine {
         expected_uin: &str,
         expected_epoch: u64,
     ) {
+        self.sync_pinned_conversations_with(
+            &SessionThreadMutationTransport(s),
+            expected_uin,
+            expected_epoch,
+        )
+        .await;
+    }
+
+    pub(super) async fn sync_pinned_conversations_with<T: ThreadMutationTransport>(
+        &self,
+        transport: &T,
+        expected_uin: &str,
+        expected_epoch: u64,
+    ) {
         if !self
             .store
             .matches_account_epoch(expected_uin, expected_epoch)
         {
             return;
         }
-        match get_pinned_refs(s).await {
+        match transport.get_pinned_refs().await {
             Ok(pinned) => {
                 self.apply_pinned_snapshot(expected_uin, expected_epoch, pinned)
                     .await;
@@ -481,44 +815,20 @@ impl CoreEngine {
         {
             return;
         }
-        let mut normalized = Vec::with_capacity(pinned.len());
-        let mut group_flags = std::collections::HashMap::with_capacity(pinned.len());
-        for item in pinned {
-            let canonical_id = self.canonical_thread_id(&item.thread_id, item.is_group);
-            if !normalized.contains(&canonical_id) {
-                group_flags.insert(canonical_id.clone(), item.is_group);
-                normalized.push(canonical_id);
-            }
-        }
-
+        let known = self.known_threads_snapshot();
         let prev_pinned = self.settings().pinned_threads;
-        for removed in &prev_pinned {
-            if !self
-                .store
-                .matches_account_epoch(expected_uin, expected_epoch)
-            {
-                return;
-            }
-            if !normalized.contains(removed) {
-                let is_group = self.is_known_group_thread(removed);
-                self.store
-                    .set_thread_pinned_for(expected_uin, expected_epoch, removed, is_group, false)
-                    .await;
-            }
-        }
-        for added in &normalized {
-            if !self
-                .store
-                .matches_account_epoch(expected_uin, expected_epoch)
-            {
-                return;
-            }
-            if !prev_pinned.contains(added) {
-                let is_group = group_flags.get(added).copied().unwrap_or(false);
-                self.store
-                    .set_thread_pinned_for(expected_uin, expected_epoch, added, is_group, true)
-                    .await;
-            }
+        let diff = compute_pinned_diff(&prev_pinned, &pinned, &known);
+
+        if !self
+            .commit_presentation_patches(
+                expected_uin,
+                expected_epoch,
+                diff.patches,
+                "apply_pinned_snapshot",
+            )
+            .await
+        {
+            return;
         }
 
         if !self
@@ -528,10 +838,10 @@ impl CoreEngine {
             return;
         }
         if let Some(updated) = self.settings.update_if_changed(|settings| {
-            if settings.pinned_threads == normalized {
+            if settings.pinned_threads == diff.next_pinned {
                 return false;
             }
-            settings.pinned_threads = normalized.clone();
+            settings.pinned_threads = diff.next_pinned.clone();
             true
         }) {
             self.emit(CoreEvent::SettingsUpdated(updated));
@@ -551,26 +861,20 @@ impl CoreEngine {
         {
             return;
         }
-        events.sort_by_key(|e| e.ts);
-        let mut deltas: Vec<(String, Vec<String>, bool, bool)> = Vec::new();
-        for ev in events {
-            for item in ev.items {
-                let canonical_id = self.canonical_thread_id(&item.thread_id, item.is_group);
-                let aliases = thread_id_aliases(&item.thread_id, item.is_group);
-                deltas.push((canonical_id, aliases, item.is_group, ev.pin));
-            }
-        }
+        let known = self.known_threads_snapshot();
+        let prev_pinned = self.settings().pinned_threads;
+        let diff = compute_pinned_control_diff(&prev_pinned, &mut events, &known);
 
-        for (canonical_id, _, is_group, pin) in &deltas {
-            if !self
-                .store
-                .matches_account_epoch(expected_uin, expected_epoch)
-            {
-                return;
-            }
-            self.store
-                .set_thread_pinned_for(expected_uin, expected_epoch, canonical_id, *is_group, *pin)
-                .await;
+        if !self
+            .commit_presentation_patches(
+                expected_uin,
+                expected_epoch,
+                diff.patches,
+                "apply_pinned_controls",
+            )
+            .await
+        {
+            return;
         }
 
         if !self
@@ -580,102 +884,103 @@ impl CoreEngine {
             return;
         }
         if let Some(updated) = self.settings.update_if_changed(|settings| {
-            let mut next = settings.pinned_threads.clone();
-            for (canonical_id, aliases, _, pin) in &deltas {
-                next.retain(|id| id != canonical_id && !aliases.contains(id));
-                if *pin {
-                    next.push(canonical_id.clone());
-                }
-            }
-            if settings.pinned_threads == next {
+            if settings.pinned_threads == diff.next_pinned {
                 return false;
             }
-            settings.pinned_threads = next;
+            settings.pinned_threads = diff.next_pinned.clone();
             true
         }) {
             self.emit(CoreEvent::SettingsUpdated(updated));
         }
     }
 
-    pub(in crate::core::engine) async fn sync_hidden_conversations(&self, s: &Session) {
-        match get_hidden_conversations(s).await {
-            Ok(snapshot) => self.apply_hidden_chat_snapshot(snapshot).await,
+    pub(in crate::core::engine) async fn sync_hidden_conversations(
+        &self,
+        s: &Session,
+        expected_uin: &str,
+        expected_epoch: u64,
+    ) {
+        self.sync_hidden_conversations_with(
+            &SessionThreadMutationTransport(s),
+            expected_uin,
+            expected_epoch,
+        )
+        .await;
+    }
+
+    pub(super) async fn sync_hidden_conversations_with<T: ThreadMutationTransport>(
+        &self,
+        transport: &T,
+        expected_uin: &str,
+        expected_epoch: u64,
+    ) {
+        if !self
+            .store
+            .matches_account_epoch(expected_uin, expected_epoch)
+        {
+            return;
+        }
+        match transport.get_hidden_conversations().await {
+            Ok(snapshot) => {
+                self.apply_hidden_chat_snapshot(expected_uin, expected_epoch, snapshot)
+                    .await;
+            }
             Err(e) => {
                 crate::logger::log_error("core::sync_hidden_conversations", &e.to_string());
             }
         }
     }
 
-    pub(in crate::core::engine) async fn write_hidden_pin_file(
-        &self,
-        pin_hash: String,
-    ) -> std::io::Result<()> {
-        let pin_path = self.paths.data_dir().join("hidden_pin.sha256");
-        tokio::task::spawn_blocking(move || std::fs::write(&pin_path, &pin_hash))
-            .await
-            .unwrap_or_else(|e| Err(std::io::Error::other(e)))
-    }
-
-    pub(in crate::core::engine) async fn remove_hidden_pin_file(&self) {
-        let pin_path = self.paths.data_dir().join("hidden_pin.sha256");
-        match tokio::task::spawn_blocking(move || std::fs::remove_file(&pin_path)).await {
-            Ok(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
-                crate::logger::log_error("core::remove_hidden_pin_file", &e.to_string());
-            }
-            Err(e) => {
-                crate::logger::log_error("core::remove_hidden_pin_file", &e.to_string());
-            }
-            _ => {}
-        }
-    }
-
-    pub(in crate::core::engine) async fn read_hidden_pin_file(&self) -> String {
-        let pin_path = self.paths.data_dir().join("hidden_pin.sha256");
-        tokio::task::spawn_blocking(move || std::fs::read_to_string(&pin_path).unwrap_or_default())
-            .await
-            .unwrap_or_default()
-    }
-
     pub(in crate::core::engine) async fn apply_hidden_chat_snapshot(
         &self,
+        expected_uin: &str,
+        expected_epoch: u64,
         snapshot: HiddenChatSnapshot,
     ) {
-        let has_pin = if let Some(pin_hash) = snapshot.pin_hash {
-            if let Err(e) = self.write_hidden_pin_file(pin_hash).await {
-                crate::logger::log_error("core::write_hidden_pin_file", &e.to_string());
-            }
-            true
-        } else {
-            self.remove_hidden_pin_file().await;
-            false
-        };
-
-        let mut server_set = std::collections::HashSet::with_capacity(snapshot.threads.len());
-        let mut group_flags = std::collections::HashMap::with_capacity(snapshot.threads.len());
-        for item in snapshot.threads {
-            let canonical_id = self.canonical_thread_id(&item.thread_id, item.is_group);
-            group_flags.insert(canonical_id.clone(), item.is_group);
-            server_set.insert(canonical_id);
+        if !self
+            .store
+            .matches_account_epoch(expected_uin, expected_epoch)
+        {
+            return;
         }
-
+        let known = self.known_threads_snapshot();
         let prev_hidden = self.settings().hidden_threads;
-        for removed in prev_hidden.difference(&server_set) {
-            let is_group = removed.starts_with('g') || removed.starts_with("group_");
-            self.store.set_thread_hidden(removed, is_group, false).await;
+        let diff = compute_hidden_diff(&prev_hidden, snapshot, &known);
+
+        if !self
+            .apply_hidden_pin_action(expected_uin, expected_epoch, diff.pin_action)
+            .await
+        {
+            return;
         }
-        for added in server_set.difference(&prev_hidden) {
-            let is_group = group_flags.get(added).copied().unwrap_or(false);
-            self.store.set_thread_hidden(added, is_group, true).await;
+        if !self
+            .commit_presentation_patches(
+                expected_uin,
+                expected_epoch,
+                diff.patches,
+                "apply_hidden_chat_snapshot",
+            )
+            .await
+        {
+            return;
         }
 
+        if !self
+            .store
+            .matches_account_epoch(expected_uin, expected_epoch)
+        {
+            return;
+        }
         if let Some(updated) = self.settings.update_if_changed(|settings| {
             let mut changed = false;
-            if settings.hidden_chat_pin_configured != has_pin {
-                settings.hidden_chat_pin_configured = has_pin;
-                changed = true;
+            if let Some(has_pin) = diff.pin_configured {
+                if settings.hidden_chat_pin_configured != has_pin {
+                    settings.hidden_chat_pin_configured = has_pin;
+                    changed = true;
+                }
             }
-            if settings.hidden_threads != server_set {
-                settings.hidden_threads = server_set.clone();
+            if settings.hidden_threads != diff.next_hidden {
+                settings.hidden_threads = diff.next_hidden.clone();
                 changed = true;
             }
             changed
@@ -686,75 +991,147 @@ impl CoreEngine {
 
     pub(in crate::core::engine) async fn apply_hidden_chat_controls(
         &self,
+        expected_uin: &str,
+        expected_epoch: u64,
         events: Vec<HiddenChatControlEvent>,
     ) {
-        if events.is_empty() {
+        if events.is_empty()
+            || !self
+                .store
+                .matches_account_epoch(expected_uin, expected_epoch)
+        {
             return;
         }
-        let mut pin_configured: Option<bool> = None;
-        let mut hidden_set = self.settings().hidden_threads;
+        let known = self.known_threads_snapshot();
+        let prev_hidden = self.settings().hidden_threads;
+        let diff = compute_hidden_control_diff(&prev_hidden, events, &known);
 
-        for ev in events {
-            match ev {
-                HiddenChatControlEvent::AddRemove {
-                    add_items,
-                    del_items,
-                } => {
-                    for item in del_items {
-                        let canonical_id = self.canonical_thread_id(&item.thread_id, item.is_group);
-                        for alias in thread_id_aliases(&item.thread_id, item.is_group) {
-                            hidden_set.remove(&alias);
-                        }
-                        hidden_set.remove(&canonical_id);
-                        self.store
-                            .set_thread_hidden(&canonical_id, item.is_group, false)
-                            .await;
-                    }
-                    for item in add_items {
-                        let canonical_id = self.canonical_thread_id(&item.thread_id, item.is_group);
-                        for alias in thread_id_aliases(&item.thread_id, item.is_group) {
-                            hidden_set.remove(&alias);
-                        }
-                        hidden_set.insert(canonical_id.clone());
-                        self.store
-                            .set_thread_hidden(&canonical_id, item.is_group, true)
-                            .await;
-                    }
-                }
-                HiddenChatControlEvent::ChangePin { pin_hash } => {
-                    if let Err(e) = self.write_hidden_pin_file(pin_hash).await {
-                        crate::logger::log_error("core::write_hidden_pin_file", &e.to_string());
-                    }
-                    pin_configured = Some(true);
-                }
-                HiddenChatControlEvent::Reset => {
-                    self.remove_hidden_pin_file().await;
-                    for prev_id in hidden_set.drain() {
-                        let is_group = prev_id.starts_with('g') || prev_id.starts_with("group_");
-                        self.store
-                            .set_thread_hidden(&prev_id, is_group, false)
-                            .await;
-                    }
-                    pin_configured = Some(false);
-                }
-            }
+        if !self
+            .apply_hidden_pin_action(expected_uin, expected_epoch, diff.pin_action)
+            .await
+        {
+            return;
+        }
+        if !self
+            .commit_presentation_patches(
+                expected_uin,
+                expected_epoch,
+                diff.patches,
+                "apply_hidden_chat_controls",
+            )
+            .await
+        {
+            return;
         }
 
+        if !self
+            .store
+            .matches_account_epoch(expected_uin, expected_epoch)
+        {
+            return;
+        }
         if let Some(updated) = self.settings.update_if_changed(|settings| {
             let mut changed = false;
-            if let Some(cfg) = pin_configured {
+            if let Some(cfg) = diff.pin_configured {
                 if settings.hidden_chat_pin_configured != cfg {
                     settings.hidden_chat_pin_configured = cfg;
                     changed = true;
                 }
             }
-            if settings.hidden_threads != hidden_set {
-                settings.hidden_threads = hidden_set.clone();
+            if settings.hidden_threads != diff.next_hidden {
+                settings.hidden_threads = diff.next_hidden.clone();
                 changed = true;
             }
             changed
         }) {
             self.emit(CoreEvent::SettingsUpdated(updated));
         }
+    }
+
+    pub(in crate::core::engine) async fn apply_sync_control_effects(
+        self: &Arc<Self>,
+        s: &Session,
+        expected_uin: &str,
+        expected_epoch: u64,
+        effects: SyncControlEffects,
+    ) -> bool {
+        if !self
+            .store
+            .matches_account_epoch(expected_uin, expected_epoch)
+        {
+            return false;
+        }
+        if effects.sync_hidden_snapshot {
+            self.sync_hidden_conversations(s, expected_uin, expected_epoch)
+                .await;
+            if !self
+                .store
+                .matches_account_epoch(expected_uin, expected_epoch)
+            {
+                return false;
+            }
+        }
+        if !effects.hidden_chat_events.is_empty() {
+            self.apply_hidden_chat_controls(
+                expected_uin,
+                expected_epoch,
+                effects.hidden_chat_events,
+            )
+            .await;
+            if !self
+                .store
+                .matches_account_epoch(expected_uin, expected_epoch)
+            {
+                return false;
+            }
+        }
+        if let Some(aliases) = effects.aliases {
+            self.replace_contact_aliases(aliases.clone());
+            self.emit(CoreEvent::ContactAliasesSynced(aliases));
+        }
+        if let Some(pinned) = effects.pinned {
+            self.apply_pinned_snapshot(expected_uin, expected_epoch, pinned)
+                .await;
+        } else if effects.sync_pinned_snapshot {
+            self.sync_pinned_conversations(s, expected_uin, expected_epoch)
+                .await;
+        } else if !effects.pinned_events.is_empty() {
+            self.apply_pinned_controls(expected_uin, expected_epoch, effects.pinned_events)
+                .await;
+        }
+        if !self
+            .store
+            .matches_account_epoch(expected_uin, expected_epoch)
+        {
+            return false;
+        }
+        if let Some(mutes) = effects.mutes {
+            let normalized = self.sync_mute_snapshot_into_settings(mutes);
+            self.emit(CoreEvent::MuteSnapshotSynced(normalized));
+        }
+        if !effects.mute_events.is_empty() {
+            self.emit(CoreEvent::MuteEventsReceived(effects.mute_events));
+        }
+        for sync_ev in effects.sync_controls {
+            if !self
+                .store
+                .matches_account_epoch(expected_uin, expected_epoch)
+            {
+                return false;
+            }
+            self.handle_sync_control_event(s, sync_ev).await;
+        }
+        if effects.sync_aliases_from_server {
+            if !self
+                .store
+                .matches_account_epoch(expected_uin, expected_epoch)
+            {
+                return false;
+            }
+            self.sync_contact_aliases_from_server(s, expected_uin, expected_epoch, 4)
+                .await;
+        }
+        self.store
+            .matches_account_epoch(expected_uin, expected_epoch)
     }
 }

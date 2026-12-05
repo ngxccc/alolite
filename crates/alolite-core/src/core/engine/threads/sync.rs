@@ -168,43 +168,26 @@ impl CoreEngine {
             },
         )
         .await;
-        if outcome.stale_epoch || !self.store.matches_account_epoch(&start_uin, start_epoch) {
-            return;
-        }
-        self.sync_hidden_conversations(&s).await;
-        if !outcome.hidden_chat_events.is_empty() {
-            self.apply_hidden_chat_controls(outcome.hidden_chat_events)
-                .await;
-        }
-        if !self.store.matches_account_epoch(&start_uin, start_epoch) {
-            return;
-        }
-        if let Some(aliases) = outcome.aliases {
-            self.replace_contact_aliases(aliases.clone());
-            self.emit(CoreEvent::ContactAliasesSynced(aliases));
-        }
-        if let Some(pinned) = outcome.pinned {
-            self.apply_pinned_snapshot(&start_uin, start_epoch, pinned)
-                .await;
-        } else if !outcome.pinned_events.is_empty() {
-            self.apply_pinned_controls(&start_uin, start_epoch, outcome.pinned_events)
-                .await;
-        }
-        if let Some(mutes) = outcome.mutes {
-            let normalized = self.sync_mute_snapshot_into_settings(mutes);
-            self.emit(CoreEvent::MuteSnapshotSynced(normalized));
-        }
-        if !outcome.mute_events.is_empty() {
-            self.emit(CoreEvent::MuteEventsReceived(outcome.mute_events));
-        }
-        for sync_ev in outcome.sync_controls {
-            if !self.store.matches_account_epoch(&start_uin, start_epoch) {
-                return;
-            }
-            self.handle_sync_control_event(&s, sync_ev).await;
-        }
-
-        if !self.store.matches_account_epoch(&start_uin, start_epoch) {
+        if outcome.stale_epoch
+            || !self
+                .apply_sync_control_effects(
+                    &s,
+                    &start_uin,
+                    start_epoch,
+                    super::prefs::SyncControlEffects {
+                        sync_hidden_snapshot: true,
+                        aliases: outcome.aliases,
+                        pinned: outcome.pinned,
+                        pinned_events: outcome.pinned_events,
+                        hidden_chat_events: outcome.hidden_chat_events,
+                        mutes: outcome.mutes,
+                        mute_events: outcome.mute_events,
+                        sync_controls: outcome.sync_controls,
+                        ..Default::default()
+                    },
+                )
+                .await
+        {
             return;
         }
         let total_msgs: usize = outcome.threads.iter().map(|t| t.messages.len()).sum();
@@ -268,35 +251,25 @@ impl CoreEngine {
                             has_reset,
                             has_alias_sync,
                         } => {
-                            for sync_ev in sync_controls {
-                                if !self.store.matches_account_epoch(&uin, start_epoch) {
-                                    break;
-                                }
-                                self.handle_sync_control_event(&s, sync_ev).await;
-                            }
-                            if !self.store.matches_account_epoch(&uin, start_epoch) {
+                            if !self
+                                .apply_sync_control_effects(
+                                    &s,
+                                    &uin,
+                                    start_epoch,
+                                    super::prefs::SyncControlEffects {
+                                        sync_hidden_snapshot: has_reset,
+                                        sync_pinned_snapshot: has_reset,
+                                        sync_aliases_from_server: has_alias_sync,
+                                        pinned_events,
+                                        hidden_chat_events,
+                                        mute_events,
+                                        sync_controls,
+                                        ..Default::default()
+                                    },
+                                )
+                                .await
+                            {
                                 return;
-                            }
-                            if !mute_events.is_empty() {
-                                self.emit(CoreEvent::MuteEventsReceived(mute_events));
-                            }
-                            if has_reset {
-                                self.sync_hidden_conversations(&s).await;
-                                self.sync_pinned_conversations(&s, &uin, start_epoch).await;
-                            }
-                            if !self.store.matches_account_epoch(&uin, start_epoch) {
-                                return;
-                            }
-                            if !hidden_chat_events.is_empty() {
-                                self.apply_hidden_chat_controls(hidden_chat_events).await;
-                            }
-                            if !has_reset && !pinned_events.is_empty() {
-                                self.apply_pinned_controls(&uin, start_epoch, pinned_events)
-                                    .await;
-                            }
-                            if has_alias_sync {
-                                self.sync_contact_aliases_from_server(&s, &uin, start_epoch, 4)
-                                    .await;
                             }
                             if !threads.is_empty() {
                                 let send2me_id = s

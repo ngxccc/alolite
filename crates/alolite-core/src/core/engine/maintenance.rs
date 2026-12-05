@@ -168,38 +168,12 @@ impl CoreEngine {
             crate::protocol::social::groups::resolve_thread_names(&s_snap, &mut threads).await;
             self.apply_cached_aliases_to_threads(&mut threads, &send2me_id);
         }
-        if !send2me_id.is_empty() {
-            for t in threads.iter_mut() {
-                if !t.is_group && t.name.contains("Cloud của tôi") {
-                    t.id = send2me_id.clone();
-                }
-            }
-        }
-        let now_ts = unix_now();
-        for t in threads.iter_mut() {
-            let aliases = super::threads::thread_id_aliases(&t.id, t.is_group);
-            if aliases
-                .iter()
-                .any(|id| settings.pinned_threads.iter().any(|p| p == id))
-            {
-                t.presentation.pinned = true;
-            }
-            if aliases
-                .iter()
-                .any(|id| settings.hidden_threads.contains(id))
-            {
-                t.presentation.hidden = true;
-            }
-            if let Some(&until) = aliases.iter().find_map(|id| settings.muted_threads.get(id)) {
-                if until == -1 || until > now_ts {
-                    t.presentation.muted = true;
-                    t.unread.muted = true;
-                    t.unread.muted_until = (until > 0).then_some(until);
-                }
-            } else if t.unread.is_muted() {
-                t.presentation.muted = true;
-            }
-        }
+        super::threads::prefs::project_thread_presentation(
+            &mut threads,
+            &settings,
+            &send2me_id,
+            unix_now(),
+        );
         crate::protocol::messaging::threads::deduplicate_threads(&mut threads, None);
         self.set_known_threads(
             threads
@@ -307,32 +281,12 @@ impl CoreEngine {
         } else {
             Vec::new()
         };
-        if !send2me_id.is_empty() {
-            for t in &mut threads {
-                if !t.is_group && t.name.contains("Cloud của tôi") {
-                    t.id.clone_from(&send2me_id);
-                }
-            }
-        }
-        let now_ts = unix_now();
-        for t in &mut threads {
-            let aliases = super::threads::thread_id_aliases(&t.id, t.is_group);
-            if aliases
-                .iter()
-                .any(|id| settings.hidden_threads.contains(id))
-            {
-                t.presentation.hidden = true;
-            }
-            if let Some(&until) = aliases.iter().find_map(|id| settings.muted_threads.get(id)) {
-                if until == -1 || until > now_ts {
-                    t.presentation.muted = true;
-                    t.unread.muted = true;
-                    t.unread.muted_until = (until > 0).then_some(until);
-                }
-            } else if t.unread.is_muted() {
-                t.presentation.muted = true;
-            }
-        }
+        super::threads::prefs::project_thread_presentation(
+            &mut threads,
+            &settings,
+            &send2me_id,
+            unix_now(),
+        );
         crate::protocol::messaging::threads::deduplicate_threads(&mut threads, None);
         (threads, settings)
     }

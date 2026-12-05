@@ -5,6 +5,7 @@ use crate::protocol::session::Session;
 use crate::protocol::wire::strip_group_prefix;
 
 mod mutations;
+pub(in crate::core::engine) mod prefs;
 mod sync;
 #[cfg(test)]
 mod tests;
@@ -51,26 +52,20 @@ pub(super) fn thread_id_aliases(thread_id: &str, is_group: bool) -> Vec<String> 
 
 impl CoreEngine {
     pub(super) fn canonical_thread_id(&self, thread_id: &str, is_group: bool) -> String {
-        let clean = strip_group_prefix(thread_id).trim();
-        if let Ok(known) = self.known_threads.lock() {
-            if let Some((id, _, _)) = known.iter().find(|(id, _, grp)| {
-                id == thread_id || (is_group && *grp && strip_group_prefix(id).trim() == clean)
-            }) {
-                return id.clone();
-            }
-        }
-        thread_id.to_string()
+        let known = self.known_threads_snapshot();
+        prefs::resolve_canonical_id(&known, thread_id, is_group)
     }
 
     pub(super) fn normalize_mute_map(
         &self,
         mutes: std::collections::HashMap<String, i64>,
     ) -> std::collections::HashMap<String, i64> {
+        let known = self.known_threads_snapshot();
         mutes
             .into_iter()
             .map(|(k, until)| {
-                let is_group = k.starts_with('g') || k.starts_with("group_");
-                (self.canonical_thread_id(&k, is_group), until)
+                let is_group = prefs::is_group_id(&known, &k);
+                (prefs::resolve_canonical_id(&known, &k, is_group), until)
             })
             .collect()
     }
@@ -98,17 +93,5 @@ impl CoreEngine {
 
     pub async fn persist_threads(&self, threads_snapshot: Vec<Thread>) {
         self.store.persist_threads(threads_snapshot).await;
-    }
-
-    pub(super) fn is_known_group_thread(&self, thread_id: &str) -> bool {
-        if thread_id.starts_with('g') || thread_id.starts_with("group_") {
-            return true;
-        }
-        let clean = strip_group_prefix(thread_id).trim();
-        self.known_threads.lock().ok().is_some_and(|known| {
-            known.iter().any(|(id, _, grp)| {
-                *grp && (id == thread_id || strip_group_prefix(id).trim() == clean)
-            })
-        })
     }
 }

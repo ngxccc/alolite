@@ -5,17 +5,6 @@ use super::CoreEngine;
 use crate::core::ipc::{CoreCommand, CoreErrorDto};
 use crate::storage::MessageStore;
 
-fn hash_hidden_pin(pin: &str) -> String {
-    use md5::{Digest, Md5};
-    let mut hasher = Md5::new();
-    hasher.update(pin.as_bytes());
-    hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
 impl CoreEngine {
     async fn require_authenticated(&self) -> Result<(), CoreErrorDto> {
         let has_creds = self.lock_session().has_live_credentials();
@@ -264,65 +253,15 @@ impl CoreEngine {
             }
             CoreCommand::SetHiddenChatPin { pin } => {
                 self.require_authenticated().await?;
-                let trimmed = pin.trim();
-                if trimmed.len() != 4 || !trimmed.chars().all(|c| c.is_ascii_digit()) {
-                    return Err(CoreErrorDto::invalid_input("Mã PIN phải gồm đúng 4 chữ số"));
-                }
-                let hash = hash_hidden_pin(trimmed);
-                let s = self.session_snapshot();
-                let ack = crate::messaging::threads::mutations::update_hidden_pin(&s, &hash)
-                    .await
-                    .map_err(|e| {
-                        CoreErrorDto::from_error(format!("Không thể cập nhật mã PIN: {e}"))
-                    })?;
-                if !ack.is_ok() {
-                    let code = ack.err_code().unwrap_or(-1);
-                    let msg = ack
-                        .error_message
-                        .unwrap_or_else(|| format!("Cập nhật mã PIN thất bại (mã {code})"));
-                    return Err(CoreErrorDto::from_error(msg));
-                }
-                self.write_hidden_pin_file(hash)
-                    .await
-                    .map_err(|e| CoreErrorDto::from_error(format!("Không thể lưu mã PIN: {e}")))?;
-                let updated = self.update_settings_with(|settings| {
-                    settings.hidden_chat_pin_configured = true;
-                    settings.hidden_chat_pin_enabled = true;
-                });
-                self.emit(crate::core::events::CoreEvent::SettingsUpdated(updated));
+                self.set_hidden_chat_pin(&pin).await?;
             }
             CoreCommand::ResetHiddenChatPin => {
                 self.require_authenticated().await?;
-                let s = self.session_snapshot();
-                let ack = crate::messaging::threads::mutations::reset_hidden_pin(&s)
-                    .await
-                    .map_err(|e| {
-                        CoreErrorDto::from_error(format!("Không thể đặt lại mã PIN: {e}"))
-                    })?;
-                if !ack.is_ok() {
-                    let code = ack.err_code().unwrap_or(-1);
-                    let msg = ack
-                        .error_message
-                        .unwrap_or_else(|| format!("Đặt lại mã PIN thất bại (mã {code})"));
-                    return Err(CoreErrorDto::from_error(msg));
-                }
-                self.remove_hidden_pin_file().await;
-                let prev_hidden = self.settings().hidden_threads;
-                for prev_id in &prev_hidden {
-                    let is_group = prev_id.starts_with('g') || prev_id.starts_with("group_");
-                    self.store.set_thread_hidden(prev_id, is_group, false).await;
-                }
-                let updated = self.update_settings_with(|settings| {
-                    settings.hidden_chat_pin_configured = false;
-                    settings.hidden_threads.clear();
-                });
-                self.emit(crate::core::events::CoreEvent::SettingsUpdated(updated));
+                self.reset_hidden_chat_pin().await?;
             }
             CoreCommand::VerifyHiddenChatPin { pin } => {
-                let stored = self.read_hidden_pin_file().await;
-                if stored.is_empty() || stored.trim() != hash_hidden_pin(pin.trim()) {
-                    return Err(CoreErrorDto::invalid_input("Mã PIN không đúng"));
-                }
+                self.require_authenticated().await?;
+                self.verify_hidden_chat_pin(&pin).await?;
             }
             CoreCommand::DeleteThread {
                 thread_id,

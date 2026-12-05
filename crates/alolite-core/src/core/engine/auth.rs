@@ -731,42 +731,27 @@ impl CoreEngine {
             |_| {},
         )
         .await;
-        if !outcome.stale_epoch && self.store.matches_account_epoch(&uin, bootstrap_epoch) {
-            self.sync_hidden_conversations(&s).await;
-            if !outcome.hidden_chat_events.is_empty() {
-                self.apply_hidden_chat_controls(outcome.hidden_chat_events)
-                    .await;
-            }
-            if !self.store.matches_account_epoch(&uin, bootstrap_epoch) {
-                return;
-            }
-            if let Some(aliases) = outcome.aliases {
-                self.replace_contact_aliases(aliases.clone());
-                self.emit(CoreEvent::ContactAliasesSynced(aliases));
-            }
-            if let Some(pinned) = outcome.pinned {
-                self.apply_pinned_snapshot(&uin, bootstrap_epoch, pinned)
-                    .await;
-            } else if !outcome.pinned_events.is_empty() {
-                self.apply_pinned_controls(&uin, bootstrap_epoch, outcome.pinned_events)
-                    .await;
-            }
-            if let Some(mutes) = outcome.mutes {
-                let normalized = self.sync_mute_snapshot_into_settings(mutes);
-                self.emit(CoreEvent::MuteSnapshotSynced(normalized));
-            }
-            if !outcome.mute_events.is_empty() {
-                self.emit(CoreEvent::MuteEventsReceived(outcome.mute_events));
-            }
-            for sync_ev in outcome.sync_controls {
-                if !self.store.matches_account_epoch(&uin, bootstrap_epoch) {
-                    return;
-                }
-                self.handle_sync_control_event(&s, sync_ev).await;
-            }
-            if self.store.matches_account_epoch(&uin, bootstrap_epoch) {
-                self.emit(CoreEvent::ThreadsUpdated(outcome.threads));
-            }
+        if !outcome.stale_epoch
+            && self
+                .apply_sync_control_effects(
+                    &s,
+                    &uin,
+                    bootstrap_epoch,
+                    super::threads::prefs::SyncControlEffects {
+                        sync_hidden_snapshot: true,
+                        aliases: outcome.aliases,
+                        pinned: outcome.pinned,
+                        pinned_events: outcome.pinned_events,
+                        hidden_chat_events: outcome.hidden_chat_events,
+                        mutes: outcome.mutes,
+                        mute_events: outcome.mute_events,
+                        sync_controls: outcome.sync_controls,
+                        ..Default::default()
+                    },
+                )
+                .await
+        {
+            self.emit(CoreEvent::ThreadsUpdated(outcome.threads));
         }
 
         let engine_kw = Arc::clone(self);

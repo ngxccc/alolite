@@ -79,6 +79,18 @@ impl AppPaths {
         self.accounts_dir().join(format!("{safe}_threads.json"))
     }
 
+    #[must_use]
+    pub fn legacy_hidden_pin_file(&self) -> PathBuf {
+        self.data_dir.join("hidden_pin.sha256")
+    }
+
+    #[must_use]
+    pub fn account_hidden_pin_file(&self, uin: &str) -> PathBuf {
+        let safe = safe_account_segment(uin);
+        self.accounts_dir()
+            .join(format!("{safe}_hidden_pin.sha256"))
+    }
+
     /// Returns the legacy DB path when `uin` is empty.
     #[must_use]
     pub fn account_history_db(&self, uin: &str) -> PathBuf {

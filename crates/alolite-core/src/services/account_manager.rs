@@ -175,6 +175,7 @@ pub fn delete_saved_account(paths: &AppPaths, uin: &str) -> Result<()> {
     {
         let _ = std::fs::remove_file(paths.account_session_file(uin));
         let _ = std::fs::remove_file(paths.account_threads_cache_file(uin));
+        let _ = std::fs::remove_file(paths.account_hidden_pin_file(uin));
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_file(wal);
         let _ = std::fs::remove_file(shm);

@@ -2,13 +2,15 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex};
 
-use crate::common::data_dir::AppPaths;
+use super::threads::prefs::ThreadPresentationPatch;
+use crate::common::data_dir::{ensure_parent_dir, write_private_atomic, AppPaths};
 use crate::common::keyring_store::MasterKeyStore;
 use crate::protocol::messaging::polling::PollState;
 use crate::protocol::messaging::unread::UnreadState;
 use crate::protocol::messaging::{ChatMessage, Thread};
 use crate::protocol::socket::WsQueueState;
 use crate::protocol::sync::ParsedProtoPartition;
+use crate::protocol::wire::strip_group_prefix;
 use crate::storage::{
     commit_mobile_backup_in_store, commit_phone_sync_in_store, commit_sync_v2_messages_in_store,
     db_path_for_account, import_history_from_path_with_keyring as storage_import_history,
@@ -16,9 +18,8 @@ use crate::storage::{
     persist_threads as storage_persist_threads, persist_threads_with_poll_state,
     persist_threads_with_ws_state, save_threads_cache, thread_cache::merge_threads_into_cache,
     thread_cache::remove_cached_message, thread_cache::remove_cached_thread,
-    thread_cache::update_cached_thread_presentation, thread_cache::update_cached_thread_unread,
-    ConvArchive, ImportReport, MessageCursor, MessagePage, MessageStore, SqliteStorePool,
-    StoredMessage,
+    thread_cache::update_cached_thread_unread, ConvArchive, ImportReport, MessageCursor,
+    MessagePage, MessageStore, SqliteStorePool, StoredMessage,
 };
 
 fn log_store_err<T, E: std::fmt::Display>(op: &str, res: Result<T, E>) {
@@ -461,108 +462,202 @@ impl StoreHandle {
         }
     }
 
-    pub async fn set_thread_pinned(&self, thread_id: &str, is_group: bool, pinned: bool) {
-        let (_, uin, _, epoch) = self.snapshot_location();
-        self.set_thread_pinned_for(&uin, epoch, thread_id, is_group, pinned)
-            .await;
-    }
-
-    pub async fn set_thread_pinned_for(
+    pub(in crate::core::engine) async fn apply_thread_presentation_patches_for(
         &self,
         expected_uin: &str,
         expected_epoch: u64,
-        thread_id: &str,
-        is_group: bool,
-        pinned: bool,
-    ) {
-        if self.is_in_memory() {
-            return;
+        patches: Vec<ThreadPresentationPatch>,
+    ) -> Result<(), StoreError> {
+        if !self.matches_account_epoch(expected_uin, expected_epoch) {
+            return Err(StoreError::StaleEpoch);
         }
-        let uin = expected_uin.to_string();
-        let tid = thread_id.to_string();
-        let res = self
-            .run_epoch_guarded(
-                expected_uin,
-                expected_epoch,
-                move |paths, _db_path, _pool| {
-                    update_cached_thread_presentation(
-                        &paths,
-                        &uin,
-                        &tid,
-                        is_group,
-                        Some(pinned),
-                        None,
-                        None,
-                    );
-                    Ok(())
-                },
-            )
-            .await;
-        if let Err(StoreError::Storage(err)) = res {
-            crate::logger::log_error("core::store", &format!("set_thread_pinned join: {err}"));
+        let patches: Vec<ThreadPresentationPatch> = patches
+            .into_iter()
+            .filter(|p| !p.thread_id.trim().is_empty())
+            .collect();
+        if patches.is_empty() {
+            return Ok(());
         }
-    }
-
-    pub async fn set_thread_muted(
-        &self,
-        thread_id: &str,
-        is_group: bool,
-        muted: bool,
-        muted_until: Option<i64>,
-    ) {
-        let (_, uin, _, epoch) = self.snapshot_location();
-        let uin_owned = uin.clone();
+        let has_mute_updates = patches.iter().any(|p| p.muted.is_some());
         let in_memory = self.is_in_memory();
-        let tid = thread_id.to_string();
-        let res = self
-            .run_epoch_guarded(&uin, epoch, move |paths, _db_path, pool| {
-                log_store_err(
-                    "set_thread_muted",
-                    pool.write(|store| store.set_thread_muted(&tid, is_group, muted, muted_until)),
-                );
-                if !in_memory {
-                    update_cached_thread_presentation(
-                        &paths,
-                        &uin_owned,
-                        &tid,
-                        is_group,
-                        None,
-                        Some((muted, muted_until)),
-                        None,
+        if in_memory && !has_mute_updates {
+            return Ok(());
+        }
+        let uin_owned = expected_uin.to_string();
+        self.run_epoch_guarded(
+            expected_uin,
+            expected_epoch,
+            move |paths, _db_path, pool| {
+                if has_mute_updates {
+                    log_store_err(
+                        "apply_thread_presentation_patches",
+                        pool.write(|store| {
+                            for patch in &patches {
+                                if let Some((muted, muted_until)) = patch.muted {
+                                    store.set_thread_muted(
+                                        &patch.thread_id,
+                                        patch.is_group,
+                                        muted,
+                                        muted_until,
+                                    )?;
+                                }
+                            }
+                            Ok(())
+                        }),
                     );
                 }
+                if !in_memory {
+                    let mut threads = load_threads_cache(&paths, &uin_owned);
+                    let mut changed = false;
+                    for patch in &patches {
+                        let clean = strip_group_prefix(&patch.thread_id).trim();
+                        for t in threads.iter_mut() {
+                            let matched = t.id == patch.thread_id
+                                || (patch.is_group
+                                    && t.is_group
+                                    && strip_group_prefix(&t.id).trim() == clean);
+                            if !matched {
+                                continue;
+                            }
+                            if let Some(p) = patch.pinned {
+                                t.presentation.pinned = p;
+                            }
+                            if let Some((m, until)) = patch.muted {
+                                t.presentation.muted = m;
+                                t.unread.muted = m;
+                                t.unread.muted_until = until;
+                            }
+                            if let Some(h) = patch.hidden {
+                                t.presentation.hidden = h;
+                            }
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        save_threads_cache(&paths, &uin_owned, &threads);
+                    }
+                }
                 Ok(())
-            })
-            .await;
-        if let Err(StoreError::Storage(err)) = res {
-            crate::logger::log_error("core::store", &format!("set_thread_muted join: {err}"));
-        }
+            },
+        )
+        .await
     }
 
-    pub async fn set_thread_hidden(&self, thread_id: &str, is_group: bool, hidden: bool) {
-        if self.is_in_memory() {
-            return;
+    pub(in crate::core::engine) async fn write_hidden_pin_for(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        pin_hash: String,
+    ) -> Result<(), StoreError> {
+        let uin = expected_uin.trim();
+        if uin.is_empty() {
+            return Err(StoreError::Storage(anyhow::anyhow!(
+                "missing active account UIN"
+            )));
         }
-        let (_, uin, _, epoch) = self.snapshot_location();
-        let uin_owned = uin.clone();
-        let tid = thread_id.to_string();
-        let res = self
-            .run_epoch_guarded(&uin, epoch, move |paths, _db_path, _pool| {
-                update_cached_thread_presentation(
-                    &paths,
-                    &uin_owned,
-                    &tid,
-                    is_group,
-                    None,
-                    None,
-                    Some(hidden),
+        let uin_owned = uin.to_string();
+        self.run_epoch_guarded(uin, expected_epoch, move |paths, _db_path, _pool| {
+            let dest = paths.account_hidden_pin_file(&uin_owned);
+            ensure_parent_dir(&dest)?;
+            write_private_atomic(&dest, pin_hash.as_bytes())?;
+            if can_claim_legacy_hidden_pin(&paths, &uin_owned) {
+                #[allow(
+                    clippy::let_underscore_must_use,
+                    reason = "best-effort cleanup of legacy global hidden PIN file after per-account write"
+                )]
+                let _ = std::fs::remove_file(paths.legacy_hidden_pin_file());
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    pub(in crate::core::engine) async fn remove_hidden_pin_for(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+    ) -> Result<(), StoreError> {
+        let uin = expected_uin.trim();
+        if uin.is_empty() {
+            return Err(StoreError::Storage(anyhow::anyhow!(
+                "missing active account UIN"
+            )));
+        }
+        let uin_owned = uin.to_string();
+        self.run_epoch_guarded(uin, expected_epoch, move |paths, _db_path, _pool| {
+            let dest = paths.account_hidden_pin_file(&uin_owned);
+            if let Err(err) = std::fs::remove_file(&dest) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    crate::logger::log_error("core::remove_hidden_pin_for", &err.to_string());
+                }
+            }
+            if can_claim_legacy_hidden_pin(&paths, &uin_owned) {
+                #[allow(
+                    clippy::let_underscore_must_use,
+                    reason = "best-effort cleanup of legacy global hidden PIN file on reset"
+                )]
+                let _ = std::fs::remove_file(paths.legacy_hidden_pin_file());
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    pub(in crate::core::engine) async fn read_hidden_pin_for(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+    ) -> Result<String, StoreError> {
+        let uin = expected_uin.trim();
+        if uin.is_empty() {
+            return Ok(String::new());
+        }
+        let uin_owned = uin.to_string();
+        self.run_epoch_guarded(uin, expected_epoch, move |paths, _db_path, _pool| {
+            let dest = paths.account_hidden_pin_file(&uin_owned);
+            if let Ok(content) = std::fs::read_to_string(&dest) {
+                let trimmed = content.trim();
+                if !trimmed.is_empty() {
+                    return Ok(trimmed.to_string());
+                }
+            }
+            let legacy = paths.legacy_hidden_pin_file();
+            let Ok(legacy_content) = std::fs::read_to_string(&legacy) else {
+                return Ok(String::new());
+            };
+            let trimmed = legacy_content.trim();
+            if trimmed.is_empty() {
+                return Ok(String::new());
+            }
+            // Only migrate the legacy global file when no other saved account exists so
+            // Account A's PIN can never be claimed by Account B on multi-account hosts.
+            if !can_claim_legacy_hidden_pin(&paths, &uin_owned) {
+                crate::logger::log_tag(
+                    "core::store",
+                    crate::logger::LogLevel::Info,
+                    "skipping legacy hidden PIN migration in multi-account directory",
                 );
-                Ok(())
-            })
-            .await;
-        if let Err(StoreError::Storage(err)) = res {
-            crate::logger::log_error("core::store", &format!("set_thread_hidden join: {err}"));
-        }
+                return Ok(String::new());
+            }
+            if let Err(err) = ensure_parent_dir(&dest)
+                .and_then(|()| write_private_atomic(&dest, trimmed.as_bytes()))
+            {
+                crate::logger::log_error("core::migrate_hidden_pin", &err.to_string());
+            } else {
+                #[allow(
+                    clippy::let_underscore_must_use,
+                    reason = "best-effort removal of legacy global hidden PIN file after migration"
+                )]
+                let _ = std::fs::remove_file(&legacy);
+                crate::logger::log_tag(
+                    "core::store",
+                    crate::logger::LogLevel::Debug,
+                    "migrated legacy hidden PIN file to per-account path",
+                );
+            }
+            Ok(trimmed.to_string())
+        })
+        .await
     }
 
     pub async fn load_thread_unreads_for(&self, uin: &str) -> HashMap<String, UnreadState> {
@@ -1248,6 +1343,16 @@ impl StoreHandle {
                 }
                 remove_db_and_sidecars(&db_path);
                 save_threads_cache(&paths, &uin, &[]);
+                #[allow(
+                    clippy::let_underscore_must_use,
+                    reason = "best-effort hidden PIN file cleanup during local data wipe"
+                )]
+                {
+                    if !uin.is_empty() {
+                        let _ = std::fs::remove_file(paths.account_hidden_pin_file(&uin));
+                    }
+                    let _ = std::fs::remove_file(paths.legacy_hidden_pin_file());
+                }
                 if let Some(pool) = handle.detach_pool(&db_path) {
                     pool.invalidate();
                 }
@@ -1255,6 +1360,30 @@ impl StoreHandle {
             .await,
         );
     }
+}
+
+fn can_claim_legacy_hidden_pin(paths: &AppPaths, expected_uin: &str) -> bool {
+    let expected_session = paths.account_session_file(expected_uin);
+    let expected_name = expected_session
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    let Ok(entries) = std::fs::read_dir(paths.accounts_dir()) else {
+        return true;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if !name_str.ends_with(".json") || name_str.ends_with("_threads.json") {
+            continue;
+        }
+        if name_str != expected_name {
+            return false;
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -1352,9 +1481,18 @@ mod tests {
         store.persist_threads(vec![thread.clone()]).await;
         store.mark_thread_unread("t_mem", true).await;
         store.mark_thread_seen("t_mem", "100").await;
-        store.set_thread_pinned("t_mem", false, true).await;
-        store.set_thread_muted("t_mem", false, true, None).await;
-        store.set_thread_hidden("t_mem", false, true).await;
+        store
+            .apply_thread_presentation_patches_for(
+                "uin_mem",
+                epoch,
+                vec![
+                    ThreadPresentationPatch::pinned("t_mem", false, true),
+                    ThreadPresentationPatch::muted("t_mem", false, true, None),
+                    ThreadPresentationPatch::hidden("t_mem", false, true),
+                ],
+            )
+            .await
+            .unwrap();
         store
             .persist_poll_batch_for("uin_mem", epoch, vec![thread.clone()], PollState::default())
             .await
@@ -1573,7 +1711,18 @@ mod tests {
             }));
             let s2 = store.clone();
             tasks.push(tokio::spawn(async move {
-                s2.set_thread_muted("2001", false, i % 2 == 0, None).await;
+                s2.apply_thread_presentation_patches_for(
+                    "uin_ser",
+                    epoch,
+                    vec![ThreadPresentationPatch::muted(
+                        "2001",
+                        false,
+                        i % 2 == 0,
+                        None,
+                    )],
+                )
+                .await
+                .unwrap();
             }));
             let s3 = store.clone();
             let t3 = thread.clone();
@@ -1590,8 +1739,18 @@ mod tests {
         // Apply deterministic final state and verify both SQLite and threads_cache agree (INV-6).
         store.mark_thread_seen("2001", "9000999").await;
         store
-            .set_thread_muted("2001", false, true, Some(1_900_000_000))
-            .await;
+            .apply_thread_presentation_patches_for(
+                "uin_ser",
+                epoch,
+                vec![ThreadPresentationPatch::muted(
+                    "2001",
+                    false,
+                    true,
+                    Some(1_900_000_000),
+                )],
+            )
+            .await
+            .unwrap();
 
         let unreads = store.load_thread_unreads_for("uin_ser").await;
         let state = unreads.get("2001").unwrap();
@@ -1603,5 +1762,74 @@ mod tests {
         assert_eq!(cached_t.unread.last_seen_id.as_deref(), Some("9000999")); // (INV-6)
         assert!(cached_t.presentation.muted); // (INV-6)
         assert_eq!(cached_t.unread.muted_until, Some(1_900_000_000)); // (INV-6)
+    }
+
+    #[tokio::test]
+    async fn apply_thread_presentation_patches_batches_and_rejects_stale_epoch_inv3_inv6() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path());
+        let key_store = MasterKeyStore::with_backend(Arc::new(
+            crate::common::keyring_store::InMemoryKeyringBackend::default(),
+        ));
+        let store = StoreHandle::with_key_store(paths, None, "uin_batch", key_store);
+        let epoch = store.current_epoch();
+        store
+            .persist_refresh_for(
+                "uin_batch",
+                epoch,
+                vec![
+                    Thread {
+                        id: "1001".into(),
+                        name: "Alice".into(),
+                        ..Default::default()
+                    },
+                    Thread {
+                        id: "2002".into(),
+                        name: "Team".into(),
+                        is_group: true,
+                        ..Default::default()
+                    },
+                ],
+                None,
+            )
+            .await
+            .unwrap();
+
+        store
+            .apply_thread_presentation_patches_for(
+                "uin_batch",
+                epoch,
+                vec![
+                    ThreadPresentationPatch::pinned("1001", false, true),
+                    ThreadPresentationPatch::hidden("1001", false, true),
+                    ThreadPresentationPatch::muted("g2002", true, true, Some(1_950_000_000)),
+                    ThreadPresentationPatch::pinned("g2002", true, true),
+                ],
+            )
+            .await
+            .unwrap();
+
+        let cached = store.load_cached_threads_for("uin_batch").await;
+        let t1 = cached.iter().find(|t| t.id == "1001").unwrap();
+        assert!(t1.presentation.pinned);
+        assert!(t1.presentation.hidden);
+        let t2 = cached.iter().find(|t| t.id == "2002").unwrap();
+        assert!(t2.presentation.pinned);
+        assert!(t2.presentation.muted);
+        assert_eq!(t2.unread.muted_until, Some(1_950_000_000));
+
+        let unreads = store.load_thread_unreads_for("uin_batch").await;
+        assert!(unreads.get("2002").is_some_and(|u| u.muted)); // (INV-6)
+
+        // Switching accounts invalidates the old epoch (INV-6).
+        store.switch_account("uin_other");
+        let stale = store
+            .apply_thread_presentation_patches_for(
+                "uin_batch",
+                epoch,
+                vec![ThreadPresentationPatch::pinned("1001", false, false)],
+            )
+            .await;
+        assert!(matches!(stale, Err(StoreError::StaleEpoch))); // (INV-6)
     }
 }

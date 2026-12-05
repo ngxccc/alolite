@@ -471,29 +471,24 @@ impl CoreEngine {
         )
         .await;
 
-        if outcome.stale_epoch || !self.store.matches_account_epoch(&uin, expected_epoch) {
+        if outcome.stale_epoch
+            || !self
+                .apply_sync_control_effects(
+                    s_snap,
+                    &uin,
+                    expected_epoch,
+                    super::threads::prefs::SyncControlEffects {
+                        sync_aliases_from_server: outcome.has_alias_sync,
+                        pinned_events: outcome.pinned_events,
+                        hidden_chat_events: outcome.hidden_chat_events,
+                        mute_events: outcome.mute_events,
+                        sync_controls: outcome.sync_controls,
+                        ..Default::default()
+                    },
+                )
+                .await
+        {
             return;
-        }
-        if !outcome.mute_events.is_empty() {
-            self.emit(CoreEvent::MuteEventsReceived(outcome.mute_events));
-        }
-        if !outcome.hidden_chat_events.is_empty() {
-            self.apply_hidden_chat_controls(outcome.hidden_chat_events)
-                .await;
-        }
-        if !outcome.pinned_events.is_empty() {
-            self.apply_pinned_controls(&uin, expected_epoch, outcome.pinned_events)
-                .await;
-        }
-        for sync_ev in outcome.sync_controls {
-            if !self.store.matches_account_epoch(&uin, expected_epoch) {
-                return;
-            }
-            self.handle_sync_control_event(s_snap, sync_ev).await;
-        }
-        if outcome.has_alias_sync {
-            self.sync_contact_aliases_from_server(s_snap, &uin, expected_epoch, 4)
-                .await;
         }
         if !outcome.threads.is_empty() && self.store.matches_account_epoch(&uin, expected_epoch) {
             self.apply_cached_aliases_to_threads(&mut outcome.threads, &send2me_id);
