@@ -1,96 +1,179 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
 use super::contact::{
-    avatar_url_time, is_generic_thread_name, should_replace_avatar, threads_represent_same_contact,
+    avatar_file_key, avatar_url_time, is_generic_thread_name, should_replace_avatar,
+    threads_represent_same_contact,
 };
 use super::entity::Thread;
 use super::message::ChatMessage;
-use crate::protocol::wire::wire_identity;
 
-fn wire_sender(value: Option<&Value>) -> Option<String> {
+fn wire_sender(value: Option<&Value>) -> Option<Cow<'_, str>> {
     match value? {
-        Value::String(value) if !value.is_empty() => Some(value.clone()),
-        Value::Number(value) => value.as_u64().map(|id| id.to_string()),
+        Value::String(value) if !value.is_empty() => Some(Cow::Borrowed(value.as_str())),
+        Value::Number(value) => value.as_u64().map(|id| Cow::Owned(id.to_string())),
         _ => None,
     }
 }
 
-fn server_message_id(message: &ChatMessage) -> Option<String> {
-    let wire_server = wire_identity(message.wire_ref.server_id.as_ref());
-    let wire_client = wire_identity(message.wire_ref.client_id.as_ref());
+fn wire_identity_str(s: &str) -> Option<&str> {
+    let trimmed = s.trim();
+    (!trimmed.is_empty() && trimmed != "0").then_some(trimmed)
+}
+
+fn wire_identity_cow(value: Option<&Value>) -> Option<Cow<'_, str>> {
+    match value? {
+        Value::String(s) => wire_identity_str(s).map(Cow::Borrowed),
+        Value::Number(n) => n
+            .as_u64()
+            .filter(|id| *id > 0)
+            .map(|id| Cow::Owned(id.to_string())),
+        _ => None,
+    }
+}
+
+fn server_message_id(message: &ChatMessage) -> Option<Cow<'_, str>> {
+    let wire_server = wire_identity_cow(message.wire_ref.server_id.as_ref());
+    let wire_client = wire_identity_cow(message.wire_ref.client_id.as_ref());
     if message.id.starts_with("out_")
         || message.id.is_empty()
         || wire_client.as_deref() == Some(message.id.as_str())
     {
         wire_server
     } else {
-        wire_identity(Some(&Value::String(message.id.clone())))
+        wire_identity_str(&message.id).map(Cow::Borrowed)
     }
 }
 
-fn client_message_id(message: &ChatMessage) -> Option<String> {
-    let wire = wire_identity(message.wire_ref.client_id.as_ref());
+fn client_message_id(message: &ChatMessage) -> Option<Cow<'_, str>> {
+    let wire = wire_identity_cow(message.wire_ref.client_id.as_ref());
     if message.client_message_id.trim().is_empty() || message.client_message_id == "0" {
         wire
     } else if wire
-        .as_ref()
-        .is_some_and(|id| id != &message.client_message_id)
+        .as_deref()
+        .is_some_and(|id| id != message.client_message_id.as_str())
     {
         None
     } else {
-        Some(message.client_message_id.clone())
+        Some(Cow::Borrowed(message.client_message_id.as_str()))
+    }
+}
+
+enum RowSet {
+    Single(usize),
+    Multi(HashSet<usize>),
+}
+
+impl RowSet {
+    fn insert(&mut self, index: usize) {
+        match self {
+            Self::Single(existing) if *existing == index => {}
+            Self::Single(existing) => {
+                let mut set = HashSet::with_capacity(2);
+                set.insert(*existing);
+                set.insert(index);
+                *self = Self::Multi(set);
+            }
+            Self::Multi(set) => {
+                set.insert(index);
+            }
+        }
+    }
+
+    fn remove(&mut self, index: usize) -> bool {
+        match self {
+            Self::Single(existing) => *existing == index,
+            Self::Multi(set) => {
+                set.remove(&index);
+                set.is_empty()
+            }
+        }
+    }
+
+    fn single(&self) -> Option<usize> {
+        match self {
+            Self::Single(index) => Some(*index),
+            Self::Multi(set) if set.len() == 1 => set.iter().next().copied(),
+            Self::Multi(_) => None,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Single(_) => false,
+            Self::Multi(set) => set.is_empty(),
+        }
     }
 }
 
 #[derive(Default)]
 pub struct MessageIdentityIndex {
-    rows: HashMap<(u8, String), HashSet<usize>>,
+    buckets: [HashMap<String, RowSet>; 4],
 }
 
 impl MessageIdentityIndex {
-    fn keys(message: &ChatMessage) -> Vec<(u8, String)> {
-        let mut keys = Vec::with_capacity(3);
-        if let Some(id) = server_message_id(message) {
-            keys.push((0, id));
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            buckets: [
+                HashMap::with_capacity(capacity),
+                HashMap::new(),
+                HashMap::with_capacity(capacity),
+                HashMap::with_capacity(capacity),
+            ],
+        }
+    }
+
+    fn keys<'a>(message: &'a ChatMessage) -> [Option<(usize, Cow<'a, str>)>; 3] {
+        let first = if let Some(id) = server_message_id(message) {
+            Some((0, id))
         } else if message.id.starts_with("out_") {
-            keys.push((1, message.id.clone()));
-        }
-        if !message.id.starts_with("out_") {
-            if let Some(id) = wire_identity(Some(&Value::String(message.id.clone()))) {
-                keys.push((3, id));
-            }
-        }
-        if let Some(id) = client_message_id(message) {
-            keys.push((2, id));
-        }
-        keys
+            Some((1, Cow::Borrowed(message.id.as_str())))
+        } else {
+            None
+        };
+        let second = if !message.id.starts_with("out_") {
+            wire_identity_str(&message.id).map(|id| (3, Cow::Borrowed(id)))
+        } else {
+            None
+        };
+        let third = client_message_id(message).map(|id| (2, id));
+        [first, second, third]
     }
 
     pub fn insert(&mut self, message: &ChatMessage, index: usize) {
-        for key in Self::keys(message) {
-            self.rows.entry(key).or_default().insert(index);
+        for (bucket, id) in Self::keys(message).into_iter().flatten() {
+            let map = &mut self.buckets[bucket];
+            if let Some(rows) = map.get_mut(id.as_ref()) {
+                rows.insert(index);
+            } else {
+                map.insert(id.into_owned(), RowSet::Single(index));
+            }
         }
     }
 
     pub fn remove(&mut self, message: &ChatMessage, index: usize) {
-        for key in Self::keys(message) {
-            if let Some(rows) = self.rows.get_mut(&key) {
-                rows.remove(&index);
+        for (bucket, id) in Self::keys(message).into_iter().flatten() {
+            let map = &mut self.buckets[bucket];
+            let remove_entry = map
+                .get_mut(id.as_ref())
+                .is_some_and(|rows| rows.remove(index));
+            if remove_entry {
+                map.remove(id.as_ref());
             }
         }
     }
 
     pub fn find(&self, messages: &[ChatMessage], incoming: &ChatMessage) -> Option<usize> {
-        for key in Self::keys(incoming) {
-            let Some(rows) = self.rows.get(&key).filter(|rows| !rows.is_empty()) else {
+        for (bucket, id) in Self::keys(incoming).into_iter().flatten() {
+            let Some(rows) = self.buckets[bucket]
+                .get(id.as_ref())
+                .filter(|rows| !rows.is_empty())
+            else {
                 continue;
             };
-            if rows.len() != 1 {
-                return None;
-            }
-            let index = *rows.iter().next()?;
+            let index = rows.single()?;
             let existing = &messages[index];
             if existing.is_outgoing != incoming.is_outgoing {
                 return None;
@@ -103,11 +186,11 @@ impl MessageIdentityIndex {
                     return None;
                 }
             }
-            if key.0 != 2 {
-                if key.0 == 3 {
+            if bucket != 2 {
+                if bucket == 3 {
                     if let (Some(a), Some(b)) = (
-                        wire_identity(existing.wire_ref.server_id.as_ref()),
-                        wire_identity(incoming.wire_ref.server_id.as_ref()),
+                        wire_identity_cow(existing.wire_ref.server_id.as_ref()),
+                        wire_identity_cow(incoming.wire_ref.server_id.as_ref()),
                     ) {
                         if a != b {
                             return None;
@@ -135,7 +218,7 @@ impl MessageIdentityIndex {
 
 /// Merge a local send acknowledgement without replacing an existing server clock.
 pub fn merge_sent_message(thread: &mut Thread, mut message: ChatMessage) {
-    let mut identities = MessageIdentityIndex::default();
+    let mut identities = MessageIdentityIndex::with_capacity(thread.messages.len());
     for (row, existing) in thread.messages.iter().enumerate() {
         identities.insert(existing, row);
     }
@@ -146,13 +229,14 @@ pub fn merge_sent_message(thread: &mut Thread, mut message: ChatMessage) {
         message.ts = 0;
         message.time.clear();
     }
-    merge_thread_into(
+    merge_thread_into_with_index(
         thread,
         Thread {
             messages: vec![message],
             ..Default::default()
         },
         false,
+        identities,
     );
 }
 
@@ -161,6 +245,19 @@ pub fn merge_thread_into(
     target: &mut Thread,
     incoming: Thread,
     incoming_id_is_authoritative: bool,
+) {
+    let mut identities = MessageIdentityIndex::with_capacity(target.messages.len());
+    for (index, message) in target.messages.iter().enumerate() {
+        identities.insert(message, index);
+    }
+    merge_thread_into_with_index(target, incoming, incoming_id_is_authoritative, identities);
+}
+
+fn merge_thread_into_with_index(
+    target: &mut Thread,
+    incoming: Thread,
+    incoming_id_is_authoritative: bool,
+    mut identities: MessageIdentityIndex,
 ) {
     if incoming_id_is_authoritative && !incoming.id.is_empty() && incoming.id != "0" {
         target.id = incoming.id;
@@ -176,11 +273,6 @@ pub fn merge_thread_into(
     target.is_group = target.is_group || incoming.is_group;
     if !incoming.pinned_messages.is_empty() {
         target.pinned_messages = incoming.pinned_messages;
-    }
-
-    let mut identities = MessageIdentityIndex::default();
-    for (index, message) in target.messages.iter().enumerate() {
-        identities.insert(message, index);
     }
 
     for msg in incoming.messages {
@@ -217,8 +309,17 @@ pub fn merge_thread_into(
     }
 }
 
+fn non_default_avatar_key(avatar: Option<&str>) -> Option<String> {
+    avatar_file_key(avatar).filter(|k| !k.contains("default"))
+}
+
 pub fn deduplicate_threads(threads: &mut Vec<Thread>, authoritative_ids: Option<&HashSet<String>>) {
     let mut merged: Vec<Thread> = Vec::with_capacity(threads.len());
+    let mut id_to_idx: HashMap<String, usize> = HashMap::with_capacity(threads.len());
+    let mut avatar_to_indices: HashMap<(bool, String), Vec<usize>> =
+        HashMap::with_capacity(threads.len());
+    let mut cloud_indices: Vec<usize> = Vec::new();
+
     for mut t in threads.drain(..) {
         if t.id.is_empty() || t.id == "0" {
             continue;
@@ -231,17 +332,54 @@ pub fn deduplicate_threads(threads: &mut Vec<Thread>, authoritative_ids: Option<
                 t.time = newest.time.clone();
             }
         }
-        if let Some(existing) = merged.iter_mut().find(|e| {
-            if e.id == t.id {
-                return true;
-            }
-            if let Some(auth) = authoritative_ids {
-                if auth.contains(&e.id) && auth.contains(&t.id) {
-                    return false;
+
+        let t_avatar_key = non_default_avatar_key(t.avatar.as_deref());
+        let t_is_cloud = !t.is_group && t.name.contains("Cloud của tôi");
+        let t_is_auth = authoritative_ids.is_some_and(|auth| auth.contains(&t.id));
+
+        let mut match_idx = id_to_idx.get(&t.id).copied();
+
+        if t_is_cloud {
+            for &idx in &cloud_indices {
+                if match_idx.is_some_and(|best| idx >= best) {
+                    break;
+                }
+                let e = &merged[idx];
+                if t_is_auth && authoritative_ids.is_some_and(|auth| auth.contains(&e.id)) {
+                    continue;
+                }
+                if threads_represent_same_contact(e, &t) {
+                    match_idx = Some(idx);
+                    break;
                 }
             }
-            threads_represent_same_contact(e, &t)
-        }) {
+        }
+
+        if let Some(ref key) = t_avatar_key {
+            if let Some(candidates) = avatar_to_indices.get(&(t.is_group, key.clone())) {
+                for &idx in candidates {
+                    if match_idx.is_some_and(|best| idx >= best) {
+                        break;
+                    }
+                    let e = &merged[idx];
+                    if t_is_auth && authoritative_ids.is_some_and(|auth| auth.contains(&e.id)) {
+                        continue;
+                    }
+                    if threads_represent_same_contact(e, &t) {
+                        match_idx = Some(idx);
+                        break;
+                    }
+                }
+            }
+        }
+
+        if let Some(idx) = match_idx {
+            let existing = &mut merged[idx];
+            let old_id = existing.id.clone();
+            let old_avatar_key = non_default_avatar_key(existing.avatar.as_deref());
+            let old_is_group = existing.is_group;
+            let old_is_cloud = !existing.is_group && existing.name.contains("Cloud của tôi");
+
             let incoming_auth = if let Some(auth) = authoritative_ids {
                 auth.contains(&t.id) && !auth.contains(&existing.id)
             } else {
@@ -254,10 +392,45 @@ pub fn deduplicate_threads(threads: &mut Vec<Thread>, authoritative_ids: Option<
                 }
             };
             merge_thread_into(existing, t, incoming_auth);
+
+            if existing.id != old_id {
+                if id_to_idx.get(&old_id).copied() == Some(idx) {
+                    id_to_idx.remove(&old_id);
+                }
+                id_to_idx.entry(existing.id.clone()).or_insert(idx);
+            }
+            let new_avatar_key = non_default_avatar_key(existing.avatar.as_deref());
+            if new_avatar_key != old_avatar_key || existing.is_group != old_is_group {
+                if let Some(key) = new_avatar_key {
+                    let bucket = avatar_to_indices
+                        .entry((existing.is_group, key))
+                        .or_default();
+                    if let Err(pos) = bucket.binary_search(&idx) {
+                        bucket.insert(pos, idx);
+                    }
+                }
+            }
+            if !old_is_cloud && !existing.is_group && existing.name.contains("Cloud của tôi") {
+                if let Err(pos) = cloud_indices.binary_search(&idx) {
+                    cloud_indices.insert(pos, idx);
+                }
+            }
         } else {
+            let idx = merged.len();
+            id_to_idx.entry(t.id.clone()).or_insert(idx);
+            if t_is_cloud {
+                cloud_indices.push(idx);
+            }
+            if let Some(key) = t_avatar_key {
+                avatar_to_indices
+                    .entry((t.is_group, key))
+                    .or_default()
+                    .push(idx);
+            }
             merged.push(t);
         }
     }
+
     let cloud_msg_ids: HashSet<String> = merged
         .iter()
         .filter(|t| t.name.contains("Cloud của tôi"))
@@ -390,5 +563,27 @@ mod tests {
         assert_eq!(threads.len(), 1);
         assert_eq!(threads[0].id, "1000000000000000006");
         assert_eq!(threads[0].preview, "Hi");
+    }
+
+    #[test]
+    fn deduplicate_threads_preserves_authoritative_ids_and_cloud_merge() {
+        let auth = HashSet::from(["auth-1".to_string(), "auth-2".to_string()]);
+        let avatar =
+            "https://s120-ava-talk.zadn.vn/1/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.jpg?time=1797763127";
+        let a = Thread {
+            id: "auth-1".into(),
+            name: "Same Name".into(),
+            avatar: Some(avatar.into()),
+            ..Default::default()
+        };
+        let b = Thread {
+            id: "auth-2".into(),
+            name: "Same Name".into(),
+            avatar: Some(avatar.into()),
+            ..Default::default()
+        };
+        let mut threads = vec![a, b];
+        deduplicate_threads(&mut threads, Some(&auth));
+        assert_eq!(threads.len(), 2); // (INV-4)
     }
 }

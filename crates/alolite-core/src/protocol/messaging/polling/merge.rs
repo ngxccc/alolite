@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde_json::Value;
 
 use super::parse::{extract_message_thread_id_ext, parse_chat_message, unwrap_polling_data};
@@ -14,12 +16,9 @@ pub fn merge_previews(threads: &mut Vec<Thread>, resp: &Value) {
     {
         data_node = inner_data;
     }
-    let cloud_tid: Option<String> = threads
-        .iter()
-        .find(|t| t.name.contains("Cloud của tôi"))
-        .map(|t| t.id.clone());
 
     if let Some(arr) = data_node.as_array() {
+        entries.reserve(arr.len());
         for item in arr {
             entries.push((item, is_group_flag(item)));
         }
@@ -34,6 +33,7 @@ pub fn merge_previews(threads: &mut Vec<Thread>, resp: &Value) {
             ("allmsgs", false),
         ] {
             if let Some(arr) = obj.get(key).and_then(Value::as_array) {
+                entries.reserve(arr.len());
                 for item in arr {
                     entries.push((item, is_grp || is_group_flag(item)));
                 }
@@ -46,6 +46,7 @@ pub fn merge_previews(threads: &mut Vec<Thread>, resp: &Value) {
             }
         }
         if !found_list {
+            entries.reserve(obj.len());
             for (_, val) in obj {
                 if val.is_object() {
                     entries.push((val, is_group_flag(val)));
@@ -54,30 +55,41 @@ pub fn merge_previews(threads: &mut Vec<Thread>, resp: &Value) {
         }
     }
 
-    let mut message_indices: Vec<MessageIdentityIndex> = threads
+    if entries.is_empty() {
+        return;
+    }
+
+    let cloud_tid: Option<String> = threads
         .iter()
-        .map(|thread| {
-            let mut index = MessageIdentityIndex::default();
-            for (row, message) in thread.messages.iter().enumerate() {
-                index.insert(message, row);
-            }
-            index
-        })
-        .collect();
+        .find(|t| t.name.contains("Cloud của tôi"))
+        .map(|t| t.id.clone());
+
+    let mut thread_index_by_id: HashMap<String, usize> = HashMap::with_capacity(threads.len());
+    for (idx, thread) in threads.iter().enumerate() {
+        thread_index_by_id.entry(thread.id.clone()).or_insert(idx);
+    }
+
+    let mut message_indices: Vec<Option<MessageIdentityIndex>> =
+        (0..threads.len()).map(|_| None).collect();
+    let mut touched_threads: Vec<bool> = vec![false; threads.len()];
+    let mut raw_msgs: Vec<(&Value, bool)> = Vec::new();
 
     for (entry, is_grp_bucket) in entries {
-        let mut raw_msgs: Vec<(&Value, bool)> = Vec::new();
+        raw_msgs.clear();
         if let Some(arr) = entry.get("messages").and_then(Value::as_array) {
+            raw_msgs.reserve(arr.len());
             for m in arr {
                 raw_msgs.push((m, is_grp_bucket || is_group_flag(m)));
             }
         }
         if let Some(arr) = entry.get("msgs").and_then(Value::as_array) {
+            raw_msgs.reserve(arr.len());
             for m in arr {
                 raw_msgs.push((m, is_grp_bucket || is_group_flag(m)));
             }
         }
         if let Some(arr) = entry.get("groupMsgs").and_then(Value::as_array) {
+            raw_msgs.reserve(arr.len());
             for m in arr {
                 raw_msgs.push((m, true));
             }
@@ -96,7 +108,7 @@ pub fn merge_previews(threads: &mut Vec<Thread>, resp: &Value) {
             raw_msgs.push((entry, is_grp_bucket));
         }
 
-        for (m_val, is_grp) in raw_msgs {
+        for &(m_val, is_grp) in &raw_msgs {
             let Some(parsed) = parse_chat_message(m_val) else {
                 continue;
             };
@@ -106,9 +118,16 @@ pub fn merge_previews(threads: &mut Vec<Thread>, resp: &Value) {
                 continue;
             };
 
-            if let Some(thread_index) = threads.iter().position(|thread| thread.id == tid) {
+            if let Some(thread_index) = thread_index_by_id.get(&tid).copied() {
                 let t = &mut threads[thread_index];
-                let identities = &mut message_indices[thread_index];
+                let identities = message_indices[thread_index].get_or_insert_with(|| {
+                    let mut index = MessageIdentityIndex::with_capacity(t.messages.len());
+                    for (row, message) in t.messages.iter().enumerate() {
+                        index.insert(message, row);
+                    }
+                    index
+                });
+                touched_threads[thread_index] = true;
                 if thread_is_group {
                     t.is_group = true;
                 }
@@ -127,9 +146,12 @@ pub fn merge_previews(threads: &mut Vec<Thread>, resp: &Value) {
                 } else {
                     format!("Người dùng {tid}")
                 };
-                let mut identities = MessageIdentityIndex::default();
+                let mut identities = MessageIdentityIndex::with_capacity(1);
                 identities.insert(&parsed, 0);
-                message_indices.push(identities);
+                let new_idx = threads.len();
+                thread_index_by_id.insert(tid.clone(), new_idx);
+                message_indices.push(Some(identities));
+                touched_threads.push(true);
                 threads.push(Thread {
                     id: tid,
                     name: default_name,
@@ -143,8 +165,8 @@ pub fn merge_previews(threads: &mut Vec<Thread>, resp: &Value) {
         }
     }
 
-    for t in threads.iter_mut() {
-        if !t.messages.is_empty() {
+    for (t, touched) in threads.iter_mut().zip(touched_threads) {
+        if touched && !t.messages.is_empty() {
             t.messages.sort_by_key(|m| m.ts);
             if let Some(newest) = t.messages.last() {
                 if !newest.text.is_empty() {
@@ -168,17 +190,23 @@ pub fn merge_group_history(thread: &mut Thread, resp: &Value) {
     }
 
     if let Some(arr) = data_node.as_array() {
+        raw_msgs.reserve(arr.len());
         raw_msgs.extend(arr);
     } else if let Some(obj) = data_node.as_object() {
         for key in ["msgs", "groupMsgs", "messages"] {
             if let Some(arr) = obj.get(key).and_then(Value::as_array) {
+                raw_msgs.reserve(arr.len());
                 raw_msgs.extend(arr);
             }
         }
     }
 
+    if raw_msgs.is_empty() {
+        return;
+    }
+
     let clean_thread_id = strip_group_prefix(&thread.id).to_string();
-    let mut identities = MessageIdentityIndex::default();
+    let mut identities = MessageIdentityIndex::with_capacity(thread.messages.len());
     for (row, message) in thread.messages.iter().enumerate() {
         identities.insert(message, row);
     }

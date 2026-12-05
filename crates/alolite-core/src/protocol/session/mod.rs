@@ -25,6 +25,7 @@ mod tests;
 
 pub use domains::Domains;
 pub use persistence::{detect_device_name, official_imei, DeviceIdentity, LoginInfo, SavedSession};
+pub(crate) use privacy::push_urlencoded;
 pub use privacy::{redact_secret, redact_url, truncate, urlencode, PrivacyPolicy};
 pub use status::{SessionError, SessionStatus, AUTH_ERROR_CODES};
 pub(crate) use transport::build_http_client;

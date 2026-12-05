@@ -1,9 +1,10 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::protocol::session::urlencode;
+use crate::protocol::session::push_urlencoded;
 use crate::protocol::wire::{field_str, pick_str, WireData};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -13,16 +14,45 @@ pub struct QueueCursor {
     pub ids: Vec<String>,
 }
 
-fn max_action_id(a: &str, b: &str) -> String {
-    let na = a.parse::<u128>().unwrap_or(0);
-    let nb = b.parse::<u128>().unwrap_or(0);
+fn advance_action_id(slot: &mut String, candidate: &str) {
+    let na = slot.parse::<u128>().unwrap_or(0);
+    let nb = candidate.parse::<u128>().unwrap_or(0);
     if nb >= na && nb > 0 {
-        b.to_string()
-    } else if na > 0 {
-        a.to_string()
-    } else {
-        "1".into()
+        if slot != candidate {
+            slot.clear();
+            slot.push_str(candidate);
+        }
+    } else if na == 0 && slot != "1" {
+        slot.clear();
+        slot.push('1');
     }
+}
+
+fn select_recent_queue_ids<'a, I>(candidates: I, max_lid: u128) -> Vec<String>
+where
+    I: IntoIterator<Item = Cow<'a, str>>,
+{
+    let mut parsed: Vec<(u128, Cow<'a, str>)> = candidates
+        .into_iter()
+        .filter_map(|s| {
+            if s.is_empty() {
+                return None;
+            }
+            match s.parse::<u128>() {
+                Ok(n) if n <= max_lid => Some((n, s)),
+                Ok(_) => None,
+                Err(_) => Some((0, s)),
+            }
+        })
+        .collect();
+    if parsed.is_empty() {
+        return Vec::new();
+    }
+    parsed.sort_by_key(|(num, _)| std::cmp::Reverse(*num));
+    parsed.dedup_by(|a, b| a.1 == b.1);
+    parsed.truncate(10);
+    parsed.reverse();
+    parsed.into_iter().map(|(_, s)| s.into_owned()).collect()
 }
 
 /// One `queueStatus` entry; confirmed `ids` are clamped to `lastId` so stale queues never jump.
@@ -78,11 +108,16 @@ impl PollState {
         use base64::Engine;
         let q_json = serde_json::to_string(&self.queues).unwrap_or_else(|_| "{}".into());
         let b64 = base64::engine::general_purpose::STANDARD.encode(q_json.as_bytes());
-        let tail = urlencode(&format!("{b64},1"));
-        format!(
-            "{},{},{}",
-            self.last_action_id, self.last_action_id_other, tail
-        )
+        let mut out = String::with_capacity(
+            self.last_action_id.len() + self.last_action_id_other.len() + b64.len() + 16,
+        );
+        out.push_str(&self.last_action_id);
+        out.push(',');
+        out.push_str(&self.last_action_id_other);
+        out.push(',');
+        push_urlencoded(&mut out, &b64);
+        out.push_str("%2C1");
+        out
     }
 
     pub fn update_from_response(&mut self, resp: &Value) {
@@ -114,12 +149,12 @@ impl PollState {
         }
         if let Some(lai) = pick_str(data_node, &["lastActionId"]) {
             if lai != "0" {
-                self.last_action_id = max_action_id(&self.last_action_id, &lai);
+                advance_action_id(&mut self.last_action_id, &lai);
             }
         }
         if let Some(laio) = pick_str(data_node, &["lastActionIdOther"]) {
             if laio != "0" {
-                self.last_action_id_other = max_action_id(&self.last_action_id_other, &laio);
+                advance_action_id(&mut self.last_action_id_other, &laio);
             }
         }
         if let Some(qs) = data_node.get("queueStatus").and_then(Value::as_object) {
@@ -137,26 +172,21 @@ impl PollState {
                 let wire = QueueStatusEntryWireData::from_value(qval);
                 if let Some(lid) = wire.last_id() {
                     if lid != "0" {
-                        entry.last_id = max_action_id(&entry.last_id, &lid);
+                        advance_action_id(&mut entry.last_id, &lid);
                     }
                 }
                 let ids_arr = wire.ids();
                 if !ids_arr.is_empty() {
                     let max_lid = entry.last_id.parse::<u128>().unwrap_or(u128::MAX);
-                    let mut new_ids: Vec<String> = ids_arr
-                        .iter()
-                        .filter_map(|v| match v {
-                            Value::String(s) if !s.is_empty() => Some(s.clone()),
-                            Value::Number(n) => Some(n.to_string()),
+                    let new_ids = select_recent_queue_ids(
+                        ids_arr.iter().filter_map(|v| match v {
+                            Value::String(s) if !s.is_empty() => Some(Cow::Borrowed(s.as_str())),
+                            Value::Number(n) => Some(Cow::Owned(n.to_string())),
                             _ => None,
-                        })
-                        .filter(|s| s.parse::<u128>().map(|n| n <= max_lid).unwrap_or(true))
-                        .collect();
+                        }),
+                        max_lid,
+                    );
                     if !new_ids.is_empty() {
-                        new_ids.sort_by_key(|s| std::cmp::Reverse(s.parse::<u128>().unwrap_or(0)));
-                        new_ids.dedup();
-                        new_ids.truncate(10);
-                        new_ids.reverse();
                         entry.ids = new_ids;
                     }
                 }
@@ -167,29 +197,26 @@ impl PollState {
     /// Merges `incoming` cursors monotonically so concurrent `refresh_threads` and `poll_once`
     /// never regress `last_action_id`, `last_action_id_other`, or per-queue cursors (`INV-6`).
     pub fn merge_monotonic(&mut self, incoming: &PollState) {
-        self.last_action_id = max_action_id(&self.last_action_id, &incoming.last_action_id);
-        self.last_action_id_other =
-            max_action_id(&self.last_action_id_other, &incoming.last_action_id_other);
+        advance_action_id(&mut self.last_action_id, &incoming.last_action_id);
+        advance_action_id(
+            &mut self.last_action_id_other,
+            &incoming.last_action_id_other,
+        );
         for (qid, inc_q) in &incoming.queues {
             match self.queues.get_mut(qid) {
                 Some(cur_q) => {
-                    cur_q.last_id = max_action_id(&cur_q.last_id, &inc_q.last_id);
+                    advance_action_id(&mut cur_q.last_id, &inc_q.last_id);
                     if !inc_q.ids.is_empty() {
                         let max_lid = cur_q.last_id.parse::<u128>().unwrap_or(u128::MAX);
-                        let mut merged: Vec<String> = cur_q
-                            .ids
-                            .iter()
-                            .chain(inc_q.ids.iter())
-                            .filter(|s| !s.is_empty())
-                            .filter(|s| s.parse::<u128>().map(|n| n <= max_lid).unwrap_or(true))
-                            .cloned()
-                            .collect();
+                        let merged = select_recent_queue_ids(
+                            cur_q
+                                .ids
+                                .iter()
+                                .chain(inc_q.ids.iter())
+                                .map(|s| Cow::Borrowed(s.as_str())),
+                            max_lid,
+                        );
                         if !merged.is_empty() {
-                            merged
-                                .sort_by_key(|s| std::cmp::Reverse(s.parse::<u128>().unwrap_or(0)));
-                            merged.dedup();
-                            merged.truncate(10);
-                            merged.reverse();
                             cur_q.ids = merged;
                         }
                     }

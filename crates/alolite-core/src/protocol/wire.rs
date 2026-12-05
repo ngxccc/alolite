@@ -14,7 +14,7 @@ pub fn require_login(s: &Session) -> Result<&LoginInfo> {
 }
 
 pub fn obj(pairs: &[(&str, Value)]) -> Value {
-    let mut m = Map::new();
+    let mut m = Map::with_capacity(pairs.len());
     for (k, v) in pairs {
         m.insert((*k).to_string(), v.clone());
     }
@@ -30,15 +30,16 @@ pub fn unwrap_data(v: &Value) -> &Value {
 
 pub fn pick_str(v: &Value, keys: &[&str]) -> Option<String> {
     for k in keys {
-        if let Some(s) = v.get(*k).and_then(Value::as_str) {
+        let Some(val) = v.get(*k) else {
+            continue;
+        };
+        if let Some(s) = val.as_str() {
             if !s.is_empty() {
                 return Some(s.to_string());
             }
-        }
-        if let Some(n) = v.get(*k).and_then(Value::as_i64) {
+        } else if let Some(n) = val.as_i64() {
             return Some(n.to_string());
-        }
-        if let Some(n) = v.get(*k).and_then(Value::as_u64) {
+        } else if let Some(n) = val.as_u64() {
             return Some(n.to_string());
         }
     }
@@ -105,7 +106,7 @@ pub fn error_text(msg: &str) -> &str {
 /// Never-failing wire deserialization; malformed payloads degrade to `Default`.
 pub trait WireData: Sized + Default + serde::de::DeserializeOwned {
     fn from_value(v: &Value) -> Self {
-        serde_json::from_value(v.clone()).unwrap_or_default()
+        Self::deserialize(v).unwrap_or_default()
     }
 }
 
@@ -174,14 +175,18 @@ pub fn chat_send_host(s: &Session) -> &str {
 }
 
 pub fn iter_control_items(data_node: &Value) -> Vec<&Value> {
-    let mut out = Vec::new();
     if let Some(arr) = data_node.get("controls").and_then(Value::as_array) {
+        let mut out = Vec::with_capacity(arr.len());
         for item in arr {
             out.push(item.get("content").unwrap_or(item));
         }
-    } else if let Some(arr) = data_node.as_array() {
+        return out;
+    }
+    if let Some(arr) = data_node.as_array() {
+        let mut out = Vec::with_capacity(arr.len());
         for item in arr {
             if let Some(sub) = item.get("controls").and_then(Value::as_array) {
+                out.reserve(sub.len());
                 for s in sub {
                     out.push(s.get("content").unwrap_or(s));
                 }
@@ -189,10 +194,9 @@ pub fn iter_control_items(data_node: &Value) -> Vec<&Value> {
                 out.push(item.get("content").unwrap_or(item));
             }
         }
-    } else {
-        out.push(data_node.get("content").unwrap_or(data_node));
+        return out;
     }
-    out
+    vec![data_node.get("content").unwrap_or(data_node)]
 }
 
 pub fn parse_control_data(raw: Option<&Value>) -> Value {
@@ -242,7 +246,7 @@ pub struct ErrorEnvelopeWireData {
 
 impl ErrorEnvelopeWireData {
     pub fn parse(resp: &Value) -> Self {
-        serde_json::from_value(resp.clone()).unwrap_or_default()
+        Self::from_value(resp)
     }
 
     pub fn code_opt(&self) -> Option<i64> {

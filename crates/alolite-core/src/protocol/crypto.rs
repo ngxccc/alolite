@@ -63,18 +63,16 @@ pub fn parse_secret_key(zpw_enk: &str) -> Vec<u8> {
 
 /// Protocol `signkey` and chunk checksum compatibility only; never for security decisions.
 pub fn md5_hex_bytes(bytes: &[u8]) -> String {
+    const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
     let mut h = Md5::new();
     h.update(bytes);
     let out = h.finalize();
-    out.iter().fold(String::with_capacity(32), |mut acc, b| {
-        use std::fmt::Write;
-        #[allow(
-            clippy::let_underscore_must_use,
-            reason = "fmt::Write for String is infallible"
-        )]
-        let _ = write!(acc, "{b:02x}");
-        acc
-    })
+    let mut acc = String::with_capacity(32);
+    for b in out {
+        acc.push(HEX_LOWER[(b >> 4) as usize] as char);
+        acc.push(HEX_LOWER[(b & 0x0F) as usize] as char);
+    }
+    acc
 }
 
 pub fn md5_hex(s: &str) -> String {
@@ -84,8 +82,18 @@ pub fn md5_hex(s: &str) -> String {
 /// Computes `md5("zsecure" + tag + values sorted by key)`.
 pub fn sign_key(tag: &str, params: &serde_json::Map<String, serde_json::Value>) -> String {
     let mut keys: Vec<&String> = params.keys().collect();
-    keys.sort();
-    let mut s = String::from("zsecure");
+    keys.sort_unstable();
+    let est_len: usize = 7
+        + tag.len()
+        + params
+            .values()
+            .map(|v| match v {
+                serde_json::Value::String(s) => s.len(),
+                _ => 16,
+            })
+            .sum::<usize>();
+    let mut s = String::with_capacity(est_len);
+    s.push_str("zsecure");
     s.push_str(tag);
     for k in keys {
         match &params[k] {

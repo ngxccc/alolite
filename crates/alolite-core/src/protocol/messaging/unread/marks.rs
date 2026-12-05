@@ -1,3 +1,5 @@
+use std::collections::{HashMap, HashSet};
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -124,8 +126,27 @@ impl ManualUnreadRowWireData {
 
 /// Ignores subchat cursors (`type == 2` with `sct` present).
 pub fn merge_read_points(threads: &mut [Thread], data: &Value) {
+    if threads.is_empty() {
+        return;
+    }
     let wire = ReadPointsWireData::from_value(data);
-    for entry in wire.entries() {
+    let entries = wire.entries();
+    if entries.is_empty() {
+        return;
+    }
+
+    let mut exact_idx: HashMap<String, usize> = HashMap::with_capacity(threads.len());
+    let mut group_idx: HashMap<String, usize> = HashMap::new();
+    for (idx, t) in threads.iter().enumerate() {
+        exact_idx.entry(t.id.clone()).or_insert(idx);
+        if t.is_group {
+            group_idx
+                .entry(t.id.trim_start_matches('g').to_string())
+                .or_insert(idx);
+        }
+    }
+
+    for entry in entries {
         let entry = ReadPointWireData::from_value(entry);
         if entry.is_ignored_subchat() {
             continue;
@@ -137,17 +158,23 @@ pub fn merge_read_points(threads: &mut [Thread], data: &Value) {
             continue;
         }
         let group = entry.is_group();
-        let tid = if group {
-            format!("g{}", id.trim_start_matches('g'))
+        let found_idx = if group {
+            let bare = id.trim_start_matches('g');
+            let exact = if id.starts_with('g') {
+                exact_idx.get(id.as_str()).copied()
+            } else {
+                exact_idx.get(&format!("g{bare}")).copied()
+            };
+            let grp = group_idx.get(bare).copied();
+            match (exact, grp) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            }
         } else {
-            id
+            exact_idx.get(id.as_str()).copied()
         };
-        if let Some(thread) = threads.iter_mut().find(|t| {
-            t.id == tid
-                || (group
-                    && t.is_group
-                    && t.id.trim_start_matches('g') == tid.trim_start_matches('g'))
-        }) {
+        if let Some(idx) = found_idx {
+            let thread = &mut threads[idx];
             thread.unread.advance_seen(&point);
             thread.unread.fresh = true;
         }
@@ -201,8 +228,9 @@ pub fn parse_manual_unread_marks(response: &Value) -> anyhow::Result<Vec<ManualU
 }
 
 pub fn merge_manual_unread_marks(threads: &mut [Thread], marks: &[ManualUnreadMark]) {
+    let mark_ids: HashSet<&str> = marks.iter().map(|mark| mark.thread_id.as_str()).collect();
     for thread in threads {
-        thread.unread.marked_unread = marks.iter().any(|mark| mark.thread_id == thread.id);
+        thread.unread.marked_unread = mark_ids.contains(thread.id.as_str());
         thread.unread.settings_fresh = true;
         thread.unread.fresh = true;
     }

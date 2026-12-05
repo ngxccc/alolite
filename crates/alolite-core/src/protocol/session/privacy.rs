@@ -100,16 +100,25 @@ pub fn redact_secret(s: &str) -> String {
     format!("{prefix}…<redacted>")
 }
 
-pub fn urlencode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() * 3);
+pub(crate) fn push_urlencoded(out: &mut String, s: &str) {
+    const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
     for b in s.bytes() {
         match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
                 out.push(b as char);
             }
-            _ => out.push_str(&format!("%{b:02X}")),
+            _ => {
+                out.push('%');
+                out.push(HEX_UPPER[(b >> 4) as usize] as char);
+                out.push(HEX_UPPER[(b & 0x0F) as usize] as char);
+            }
         }
     }
+}
+
+pub fn urlencode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + s.len() / 2);
+    push_urlencoded(&mut out, s);
     out
 }
 

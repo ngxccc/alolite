@@ -64,8 +64,14 @@ fn parse_tlv_entries(buf: &[u8], le: bool) -> Option<Vec<(u32, &[u8])>> {
     if buf.len() < 8 {
         return None;
     }
-    let mut off = 0;
-    let mut out = Vec::new();
+    let first_tag = read_u32_endian(&buf[0..4], le);
+    let first_len = read_u32_endian(&buf[4..8], le) as usize;
+    if first_len > buf.len() - 8 {
+        return None;
+    }
+    let mut out = Vec::with_capacity((buf.len() / 16).clamp(4, 32));
+    out.push((first_tag, &buf[8..8 + first_len]));
+    let mut off = 8 + first_len;
     while off + 8 <= buf.len() {
         let tag = read_u32_endian(&buf[off..off + 4], le);
         let len = read_u32_endian(&buf[off + 4..off + 8], le) as usize;
@@ -76,7 +82,7 @@ fn parse_tlv_entries(buf: &[u8], le: bool) -> Option<Vec<(u32, &[u8])>> {
         out.push((tag, &buf[off..off + len]));
         off += len;
     }
-    if buf.len() - off > 8 || out.is_empty() {
+    if buf.len() - off > 8 {
         return None;
     }
     Some(out)
@@ -281,11 +287,11 @@ pub fn build_synced_message_content(
         .unwrap_or("webchat")
         .to_string();
     let mut text = content_opt.unwrap_or_default().trim().to_string();
-    let mut meta = serde_json::Map::new();
-
     let parsed_bin = bin_net_opt.and_then(parse_bin_net_tlv);
-    if let Some(bn) = &parsed_bin {
-        if let Some(q) = &bn.quote {
+    let mut meta = serde_json::Map::with_capacity(if parsed_bin.is_some() { 6 } else { 0 });
+
+    if let Some(bn) = parsed_bin {
+        if let Some(q) = bn.quote {
             let q_id = q
                 .global_msg_id
                 .filter(|&id| id > 0)
@@ -296,13 +302,12 @@ pub fn build_synced_message_content(
             }
             let q_sender = q
                 .from_d
-                .clone()
                 .filter(|s| !s.is_empty())
                 .or_else(|| q.owner_id.and_then(|oid| fid_map.get(&oid).cloned()));
             if let Some(qs) = q_sender {
                 meta.insert("reply_to_sender".into(), json!(qs));
             }
-            let q_text = q.msg.clone().filter(|s| !s.is_empty()).or_else(|| {
+            let q_text = q.msg.filter(|s| !s.is_empty()).or_else(|| {
                 q.attach
                     .as_ref()
                     .filter(|a| !a.is_empty())
@@ -323,7 +328,7 @@ pub fn build_synced_message_content(
                     if pos < 0 || len <= 0 {
                         return None;
                     }
-                    let mut obj = serde_json::Map::new();
+                    let mut obj = serde_json::Map::with_capacity(4);
                     if let Some(uid) = m.uid {
                         let uid_str = if uid == -1 {
                             "-1".to_string()

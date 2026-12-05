@@ -6,12 +6,7 @@ use crate::crypto;
 /// 32-byte UTF-8 AES-256 key used to derive `zcid`.
 pub const PARAM_CIPHER_KEY: &[u8] = b"3FC4F0D2AB50057BCE0D90D9187A22B1";
 
-fn split_even_odd(s: &str) -> (Vec<char>, Vec<char>) {
-    let chars: Vec<char> = s.chars().collect();
-    let even = chars.iter().step_by(2).copied().collect();
-    let odd = chars.iter().skip(1).step_by(2).copied().collect();
-    (even, odd)
-}
+const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
 
 pub fn random_hex(len: usize) -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -36,15 +31,12 @@ fn encode_hex_upper(key: &[u8], text: &str) -> Result<String> {
     let b64 = crypto::encode_aes(key, text)?;
     use base64::{engine::general_purpose::STANDARD as B64, Engine};
     let raw = B64.decode(b64)?;
-    Ok(raw.iter().fold(String::new(), |mut acc, b| {
-        use std::fmt::Write;
-        #[allow(
-            clippy::let_underscore_must_use,
-            reason = "fmt::Write for String is infallible"
-        )]
-        let _ = write!(acc, "{b:02X}");
-        acc
-    }))
+    let mut out = String::with_capacity(raw.len() * 2);
+    for b in raw {
+        out.push(HEX_UPPER[(b >> 4) as usize] as char);
+        out.push(HEX_UPPER[(b & 0x0F) as usize] as char);
+    }
+    Ok(out)
 }
 
 /// Per-request encryption material; servers reject unencrypted `params=` with `18060`.
@@ -60,14 +52,18 @@ impl ParamCipher {
         let plain = format!("{api_type},{imei},{first_launch_time}");
         let zcid = encode_hex_upper(PARAM_CIPHER_KEY, &plain)?;
         let zcid_ext = random_hex(10);
-        let md5_upper = crypto::md5_hex(&zcid_ext).to_uppercase();
-        let (n_even, _) = split_even_odd(&md5_upper);
-        let (a_even, mut a_odd) = split_even_odd(&zcid);
-        a_odd.reverse();
-
-        let key: String = n_even.iter().take(8).collect::<String>()
-            + &a_even.iter().take(12).collect::<String>()
-            + &a_odd.iter().take(12).collect::<String>();
+        let md5_lower = crypto::md5_hex(&zcid_ext);
+        let zcid_bytes = zcid.as_bytes();
+        let mut key = String::with_capacity(32);
+        for &b in md5_lower.as_bytes().iter().step_by(2).take(8) {
+            key.push(b.to_ascii_uppercase() as char);
+        }
+        for &b in zcid_bytes.iter().step_by(2).take(12) {
+            key.push(b as char);
+        }
+        for &b in zcid_bytes.iter().skip(1).step_by(2).rev().take(12) {
+            key.push(b as char);
+        }
 
         Ok(Self {
             zcid,
@@ -100,16 +96,19 @@ impl ParamCipher {
     ) -> Result<Value> {
         let encrypted = self.encrypt_payload(payload)?;
 
-        let mut m = Map::new();
-        for (k, v) in self.params().as_object().cloned().unwrap_or_default() {
-            m.insert(k, v);
-        }
-        m.insert("params".into(), json!(encrypted));
-        m.insert("type".into(), json!(api_type));
-        m.insert("client_version".into(), json!(api_version));
+        let mut m = Map::with_capacity(7);
+        m.insert("zcid".into(), Value::String(self.zcid.clone()));
+        m.insert("zcid_ext".into(), Value::String(self.zcid_ext.clone()));
+        m.insert("enc_ver".into(), Value::String(self.enc_ver.to_string()));
+        m.insert("params".into(), Value::String(encrypted));
+        m.insert("type".into(), Value::String(api_type.to_string()));
+        m.insert(
+            "client_version".into(),
+            Value::String(api_version.to_string()),
+        );
 
         let sig = crypto::sign_key(tag, &m);
-        m.insert("signkey".into(), json!(sig));
+        m.insert("signkey".into(), Value::String(sig));
         Ok(Value::Object(m))
     }
 

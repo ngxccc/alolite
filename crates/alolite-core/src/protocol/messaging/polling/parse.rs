@@ -498,13 +498,20 @@ fn extract_reactions(it: &Value) -> Vec<String> {
                 .and_then(Value::as_str)
             {
                 let em = icon_to_emoji(icon);
-                if !res.contains(&em.to_string()) {
+                if !res.iter().any(|existing| existing == em) {
                     res.push(em.to_string());
                 }
             }
         }
     }
     res
+}
+
+fn contains_ascii_case_insensitive(haystack: &str, needle_lower: &[u8]) -> bool {
+    haystack
+        .as_bytes()
+        .windows(needle_lower.len())
+        .any(|w| w.eq_ignore_ascii_case(needle_lower))
 }
 
 pub(super) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
@@ -540,7 +547,7 @@ pub(super) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
     ) || link_src.as_deref() == Some("Tập tin Zalo")
         || link_url
             .as_deref()
-            .is_some_and(|u| u.to_ascii_lowercase().contains("/renewmedia"));
+            .is_some_and(|u| contains_ascii_case_insensitive(u, b"/renewmedia"));
 
     if is_photo_msg && !is_file_msg && sticker_meta.is_none() {
         link_src = Some("Hình ảnh Zalo".to_string());
@@ -652,11 +659,18 @@ pub(super) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
     }
 
     let uid_from = wire.uid_from();
-    let display_sender = wire.display_sender().unwrap_or_else(|| uid_from.clone());
-
     let is_outgoing = uid_from == "0" || uid_from.is_empty() || wire.is_outgoing_flag();
-    let sender_id =
-        (!is_outgoing && !uid_from.is_empty() && uid_from != "0").then(|| uid_from.clone());
+    let (display_sender, sender_id) = match wire.display_sender() {
+        Some(name) => {
+            let sid = (!is_outgoing && !uid_from.is_empty() && uid_from != "0").then_some(uid_from);
+            (name, sid)
+        }
+        None => {
+            let sid =
+                (!is_outgoing && !uid_from.is_empty() && uid_from != "0").then(|| uid_from.clone());
+            (uid_from, sid)
+        }
+    };
 
     let ts = wire.timestamp();
 

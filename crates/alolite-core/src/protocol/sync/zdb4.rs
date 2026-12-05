@@ -66,14 +66,14 @@ fn decompress_zdb4_stream(compressed: &[u8]) -> Result<Vec<u8>> {
             .map(|pos| pos + 2)
             .unwrap_or(compressed.len());
         let mut cursor = Cursor::new(&compressed[..xz_end]);
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(compressed.len().saturating_mul(2));
         lzma_rs::xz_decompress(&mut cursor, &mut out)
             .map_err(|e| anyhow::anyhow!("XZ decompress failed: {e}"))?;
         return Ok(out);
     }
     let unpadded = strip_pkcs7_padding(compressed);
     let mut cursor = Cursor::new(unpadded);
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(unpadded.len().saturating_mul(2));
     if lzma_rs::lzma_decompress(&mut cursor, &mut out).is_ok() {
         return Ok(out);
     }
@@ -99,15 +99,12 @@ pub fn decrypt_and_unpack_zdb4_container(
         anyhow::bail!("backup file too small: {} bytes", crypt_data.len());
     }
 
-    let hex_key: String = raw_key
-        .iter()
-        .take(16)
-        .map(|b| format!("{b:02X}"))
-        .collect();
-    let key_32: &[u8; 32] = hex_key
-        .as_bytes()
-        .try_into()
-        .map_err(|err| anyhow::anyhow!("derived ZDB4.0 key length mismatch: {err}"))?;
+    const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
+    let mut key_32 = zeroize::Zeroizing::new([0u8; 32]);
+    for (i, &b) in raw_key.iter().take(16).enumerate() {
+        key_32[i * 2] = HEX_UPPER[(b >> 4) as usize];
+        key_32[i * 2 + 1] = HEX_UPPER[(b & 0x0F) as usize];
+    }
 
     type Aes256CbcDec = cbc::Decryptor<aes::Aes256>;
     const CHUNK_SIZE: usize = 65_536;
@@ -119,11 +116,11 @@ pub fn decrypt_and_unpack_zdb4_container(
         if aligned_len == 0 {
             break;
         }
-        let mut buf = chunk[..aligned_len].to_vec();
-        let dec = Aes256CbcDec::new(key_32.into(), &iv_zero.into());
-        dec.decrypt_padded::<cipher::block_padding::NoPadding>(&mut buf)
+        let start = decrypted.len();
+        decrypted.extend_from_slice(&chunk[..aligned_len]);
+        let dec = Aes256CbcDec::new((&*key_32).into(), &iv_zero.into());
+        dec.decrypt_padded::<cipher::block_padding::NoPadding>(&mut decrypted[start..])
             .map_err(|e| anyhow::anyhow!("AES-256-CBC chunk decrypt failed: {e:?}"))?;
-        decrypted.extend_from_slice(&buf);
     }
 
     if !decrypted.starts_with(b"ZDB4.0") {
