@@ -56,7 +56,7 @@ Rules:
 
 - **No `unwrap()` or `expect()` on network, parse, file, or user-input paths.** Allowed in tests and in compile-time invariants with a message.
 - **`?` over manual matching.** Add `.context("...")` when the error crosses a module boundary.
-- **Never swallow errors silently.** `let _ = ...` is allowed only for best-effort cleanup, and requires a Tier 2 comment.
+- **Never swallow errors silently.** `let _ = ...` is allowed only for best-effort cleanup, and requires a Tier 2 comment. Do not turn a fallible operation into an ignored `bool` or `Option` return; log rejections and early-returns at `Warn`/`Error` via `logger::log_tag` or `logger::log_error` unless the path is an intentional stale-epoch cancellation.
 - **Never include secrets in error text.** Omit cookies, `zpw_sek`, `zpw_enk`, tokens, and raw `session.json` fragments.
 - **User-facing messages are Vietnamese; log messages are English.**
 
@@ -96,7 +96,7 @@ Rules:
 
 - The UI thread sends `WorkerCmd` and renders `WorkerEvent`; it never performs I/O (INV-3).
 - One command variant maps to one user intent. Do not add a generic `Do(String)` escape hatch.
-- Every command that can fail emits a terminal event (success or error); the UI must not hang on a dropped command.
+- Every command or async auth flow that can fail emits a terminal event (success or error) and never drops a `false`/`None` failure silently; the UI must not hang on a dropped command.
 - Long-running tasks report progress events rather than blocking the channel.
 - Channels are unbounded today for UI responsiveness; any producer that can flood must rate-limit at the source.
 
