@@ -151,14 +151,16 @@ mod tests {
             for body in responses {
                 if let Ok((mut stream, _)) = listener.accept() {
                     let mut buf = [0u8; 4096];
-                    let _ = stream.read(&mut buf);
+                    let _n = stream.read(&mut buf).unwrap_or(0);
                     let resp = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                         body.len(),
                         body
                     );
-                    let _ = stream.write_all(resp.as_bytes());
-                    let _ = stream.flush();
+                    stream
+                        .write_all(resp.as_bytes())
+                        .expect("write mock response");
+                    stream.flush().expect("flush mock response");
                 }
             }
         });

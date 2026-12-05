@@ -608,8 +608,10 @@ mod tests {
                     response_body.len(),
                     response_body
                 );
-                let _ = stream.write_all(http_resp.as_bytes());
-                let _ = stream.flush();
+                stream
+                    .write_all(http_resp.as_bytes())
+                    .expect("write mock response");
+                stream.flush().expect("flush mock response");
             }
         });
 
