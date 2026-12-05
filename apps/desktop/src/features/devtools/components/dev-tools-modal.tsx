@@ -33,13 +33,14 @@ export function DevToolsModal() {
 
   return (
     <Dialog open={devToolsOpen} onOpenChange={(open) => !open && setDevToolsOpen(false)}>
-      <DialogContent className="h-140 max-w-4xl">
-        <DialogHeader className="pr-10">
-          <DialogTitle>
-            <Bug className="h-4 w-4 text-primary" /> Công cụ kiểm tra & Chẩn đoán giao thức
+      <DialogContent className="flex h-140 flex-col overflow-hidden sm:max-w-4xl">
+        <DialogHeader className="flex-row items-center justify-between gap-3 pr-10">
+          <DialogTitle className="flex items-center gap-2">
+            <Bug className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+            <span>Công cụ kiểm tra & Chẩn đoán giao thức</span>
           </DialogTitle>
-          <Button variant="outline" size="sm" onClick={() => void load()}>
-            <RefreshCw className="h-3.5 w-3.5" /> Làm mới
+          <Button variant="outline" size="sm" className="shrink-0" onClick={() => void load()}>
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /> Làm mới
           </Button>
         </DialogHeader>
 
@@ -86,10 +87,10 @@ export function DevToolsModal() {
               </div>
             </ScrollArea>
 
-            <ScrollArea className="min-h-0 flex-1 text-xs">
+            <ScrollArea className="min-h-0 min-w-0 flex-1 text-xs">
               {selectedLog ? (
-                <div className="flex flex-col gap-2 pr-2">
-                  <div className="font-mono font-bold text-foreground">
+                <div className="flex min-w-0 flex-col gap-2 pr-2">
+                  <div className="font-mono font-bold break-all text-foreground">
                     {selectedLog.method} {selectedLog.url}
                   </div>
                   <div className="text-muted-foreground">
@@ -99,7 +100,7 @@ export function DevToolsModal() {
                   {selectedLog.error_msg ? (
                     <div className="text-destructive">Lỗi: {selectedLog.error_msg}</div>
                   ) : null}
-                  <pre className="overflow-x-auto rounded-lg border border-border bg-muted p-3 font-mono text-xs whitespace-pre-wrap">
+                  <pre className="overflow-x-auto rounded-lg border border-border bg-muted p-3 font-mono text-xs break-all whitespace-pre-wrap">
                     {selectedLog.decrypted_preview ?? selectedLog.payload_preview}
                   </pre>
                 </div>

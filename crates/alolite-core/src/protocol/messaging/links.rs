@@ -306,13 +306,15 @@ pub async fn parse_link_metadata(s: &Session, raw_url: &str) -> Result<LinkMetad
         if let Ok(dec) = s.api_get(registry::message::PARSE_LINK, Some(&body)).await {
             let d = LinkMetaWireData::from_value(unwrap_data(&dec));
             if let Some(t) = d.title() {
-                if !t.is_empty() && t != url {
-                    meta.title = t.to_string();
+                let clean = unescape_html_entities(t);
+                if !clean.is_empty() && clean != url {
+                    meta.title = clean;
                 }
             }
             if let Some(ds) = d.desc() {
-                if !ds.is_empty() && ds != url {
-                    meta.desc = ds.to_string();
+                let clean = unescape_html_entities(ds);
+                if !clean.is_empty() && clean != url {
+                    meta.desc = clean;
                 }
             }
             if let Some(th) = d.thumb() {

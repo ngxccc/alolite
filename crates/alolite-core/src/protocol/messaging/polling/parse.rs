@@ -59,10 +59,10 @@ impl ContentTextWireData {
 
     pub fn caption_text(&self) -> Option<&str> {
         [
-            &self.description,
             &self.caption,
-            &self.text,
             &self.msg,
+            &self.text,
+            &self.description,
             &self.title,
         ]
         .into_iter()
