@@ -309,6 +309,8 @@ function sampleSettings(overrides: Partial<AppSettings> = {}): AppSettings {
     multi_profile_name: "",
     info_drawer_open: false,
     archived_chat_status: false,
+    display_on_recommend_friend: true,
+    show_stranger_msg_directly: true,
     ...overrides,
   };
 }

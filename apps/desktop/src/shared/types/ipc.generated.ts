@@ -16,6 +16,9 @@ export type AccountPrivacyPatch = {
 	friend_src_group?: boolean | null,
 	friend_src_card?: boolean | null,
 	archived_chat_status?: boolean | null,
+	display_on_recommend_friend?: boolean | null,
+	show_stranger_msg_directly?: boolean | null,
+	quick_message_status?: boolean | null,
 };
 
 export type AccountPrivacySettings = {
@@ -31,6 +34,9 @@ export type AccountPrivacySettings = {
 	friend_src_group?: boolean | null,
 	friend_src_card?: boolean | null,
 	archived_chat_status?: boolean | null,
+	display_on_recommend_friend?: boolean | null,
+	show_stranger_msg_directly?: boolean | null,
+	quick_message_status?: boolean | null,
 	two_factor_enabled?: boolean | null,
 };
 
@@ -96,6 +102,8 @@ export type AppSettings = {
 	multi_profile_name: string,
 	info_drawer_open: boolean,
 	archived_chat_status: boolean,
+	display_on_recommend_friend: boolean,
+	show_stranger_msg_directly: boolean,
 };
 
 export type AudioDeviceInfo = {

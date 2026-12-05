@@ -22,6 +22,9 @@ pub struct AccountPrivacySettings {
     pub friend_src_group: Option<bool>,
     pub friend_src_card: Option<bool>,
     pub archived_chat_status: Option<bool>,
+    pub display_on_recommend_friend: Option<bool>,
+    pub show_stranger_msg_directly: Option<bool>,
+    pub quick_message_status: Option<bool>,
     pub two_factor_enabled: Option<bool>,
 }
 
@@ -38,6 +41,9 @@ pub struct AccountPrivacyPatch {
     pub friend_src_group: Option<bool>,
     pub friend_src_card: Option<bool>,
     pub archived_chat_status: Option<bool>,
+    pub display_on_recommend_friend: Option<bool>,
+    pub show_stranger_msg_directly: Option<bool>,
+    pub quick_message_status: Option<bool>,
 }
 
 impl AccountPrivacyPatch {
@@ -53,6 +59,9 @@ impl AccountPrivacyPatch {
             && self.friend_src_group.is_none()
             && self.friend_src_card.is_none()
             && self.archived_chat_status.is_none()
+            && self.display_on_recommend_friend.is_none()
+            && self.show_stranger_msg_directly.is_none()
+            && self.quick_message_status.is_none()
     }
 }
 
@@ -134,6 +143,12 @@ struct PrivacyFieldsWireData {
     add_friend_via_contact: Option<Value>,
     #[serde(rename = "archivedChatStatus", alias = "archived_chat_status")]
     archived_chat_status: Option<Value>,
+    #[serde(rename = "display_on_recommend_friend")]
+    display_on_recommend_friend: Option<Value>,
+    #[serde(rename = "setting_show_stranger_msg_directly")]
+    setting_show_stranger_msg_directly: Option<Value>,
+    #[serde(rename = "quick_message_status")]
+    quick_message_status: Option<Value>,
     #[serde(
         rename = "setting_2FA_status",
         alias = "setting_2fa_status",
@@ -247,6 +262,15 @@ fn merge_privacy_fields(target: &mut AccountPrivacySettings, wire: &PrivacyField
     if let Some(v) = wire_bool(wire.archived_chat_status.as_ref()) {
         target.archived_chat_status = Some(v);
     }
+    if let Some(v) = wire_bool(wire.display_on_recommend_friend.as_ref()) {
+        target.display_on_recommend_friend = Some(v);
+    }
+    if let Some(v) = wire_bool(wire.setting_show_stranger_msg_directly.as_ref()) {
+        target.show_stranger_msg_directly = Some(v);
+    }
+    if let Some(v) = wire_bool(wire.quick_message_status.as_ref()) {
+        target.quick_message_status = Some(v);
+    }
     if let Some(v) = wire_bool(wire.enable_2fa.as_ref()) {
         target.two_factor_enabled = Some(v);
     }
@@ -352,6 +376,15 @@ pub fn build_setting_update_params(patch: &AccountPrivacyPatch) -> Result<Value>
     }
     if let Some(v) = patch.archived_chat_status {
         map.insert("archivedChatStatus".into(), flag(v));
+    }
+    if let Some(v) = patch.display_on_recommend_friend {
+        map.insert("display_on_recommend_friend".into(), flag(v));
+    }
+    if let Some(v) = patch.show_stranger_msg_directly {
+        map.insert("setting_show_stranger_msg_directly".into(), flag(v));
+    }
+    if let Some(v) = patch.quick_message_status {
+        map.insert("quick_message_status".into(), flag(v));
     }
 
     Ok(Value::Object(map))
@@ -540,6 +573,9 @@ mod tests {
         assert_eq!(parsed.friend_src_group, Some(false));
         assert_eq!(parsed.friend_src_card, Some(false));
         assert_eq!(parsed.archived_chat_status, Some(false));
+        assert_eq!(parsed.display_on_recommend_friend, Some(false));
+        assert_eq!(parsed.show_stranger_msg_directly, Some(true));
+        assert_eq!(parsed.quick_message_status, Some(true));
         assert_eq!(parsed.two_factor_enabled, Some(false));
     }
 
@@ -605,6 +641,9 @@ mod tests {
             friend_src_group: Some(true),
             friend_src_card: Some(false),
             archived_chat_status: Some(true),
+            display_on_recommend_friend: Some(false),
+            show_stranger_msg_directly: Some(true),
+            quick_message_status: Some(false),
         };
         assert_eq!(
             build_setting_update_params(&patch).expect("valid multi-key patch"),
@@ -618,7 +657,10 @@ mod tests {
                 "add_friend_via_qr": 0,
                 "add_friend_via_group": 1,
                 "add_friend_via_contact": 0,
-                "archivedChatStatus": 1
+                "archivedChatStatus": 1,
+                "display_on_recommend_friend": 0,
+                "setting_show_stranger_msg_directly": 1,
+                "quick_message_status": 0
             })
         );
     }

@@ -68,6 +68,8 @@ const baseSettings: AppSettings = {
   font_size: "medium",
   info_drawer_open: false,
   archived_chat_status: false,
+  display_on_recommend_friend: true,
+  show_stranger_msg_directly: true,
 };
 
 function thread(id: string, ts: number): Thread {

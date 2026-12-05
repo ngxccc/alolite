@@ -177,6 +177,14 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
           options={ALLOW_MESSAGE_OPTIONS}
         />
         <RowDivider />
+        <SwitchRow
+          label="Hiển thị tin nhắn từ người lạ trực tiếp"
+          desc="Hiển thị ngay trong danh sách trò chuyện thay vì gom vào tin nhắn chờ."
+          checked={settings.show_stranger_msg_directly}
+          disabled={updatingServer}
+          onChange={(v) => void applyServerPatch({ show_stranger_msg_directly: v })}
+        />
+        <RowDivider />
         <SelectRow
           label="Cho phép gọi điện từ"
           value={normalizeSelectValue(settings.allow_call_from, ALLOW_CALL_OPTIONS)}
@@ -194,6 +202,14 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
           checked={settings.archived_chat_status}
           disabled={updatingServer}
           onChange={(v) => void applyServerPatch({ archived_chat_status: v })}
+        />
+        <RowDivider />
+        <SwitchRow
+          label="Bật tin nhắn nhanh"
+          desc="Đồng bộ trạng thái tính năng tin nhắn nhanh với tài khoản Zalo."
+          checked={settings.quick_messages_enabled}
+          disabled={updatingServer}
+          onChange={(v) => void applyServerPatch({ quick_message_status: v })}
         />
         <RowDivider />
         <div className="flex min-h-11 items-center justify-between gap-4 px-4 py-3">
@@ -268,6 +284,13 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
           checked={settings.friend_src_card}
           disabled={updatingServer}
           onChange={(v) => void applyServerPatch({ friend_src_card: v })}
+        />
+        <RowDivider />
+        <SwitchRow
+          label='Cho phép hiển thị trong mục "Có thể bạn quen"'
+          checked={settings.display_on_recommend_friend}
+          disabled={updatingServer}
+          onChange={(v) => void applyServerPatch({ display_on_recommend_friend: v })}
         />
       </SettingCard>
 

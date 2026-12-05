@@ -60,6 +60,10 @@ pub struct AppSettings {
     pub info_drawer_open: bool,
     #[serde(default)]
     pub archived_chat_status: bool,
+    #[serde(default = "default_true")]
+    pub display_on_recommend_friend: bool,
+    #[serde(default = "default_true")]
+    pub show_stranger_msg_directly: bool,
 }
 
 impl Default for AppSettings {
@@ -127,6 +131,8 @@ impl Default for AppSettings {
             multi_profile_name: "acc2".into(),
             info_drawer_open: false,
             archived_chat_status: false,
+            display_on_recommend_friend: true,
+            show_stranger_msg_directly: true,
         }
     }
 }
@@ -219,6 +225,24 @@ impl AppSettings {
                 changed = true;
             }
         }
+        if let Some(v) = remote.display_on_recommend_friend {
+            if self.display_on_recommend_friend != v {
+                self.display_on_recommend_friend = v;
+                changed = true;
+            }
+        }
+        if let Some(v) = remote.show_stranger_msg_directly {
+            if self.show_stranger_msg_directly != v {
+                self.show_stranger_msg_directly = v;
+                changed = true;
+            }
+        }
+        if let Some(v) = remote.quick_message_status {
+            if self.quick_messages_enabled != v {
+                self.quick_messages_enabled = v;
+                changed = true;
+            }
+        }
         changed
     }
 
@@ -237,6 +261,9 @@ impl AppSettings {
             friend_src_group: patch.friend_src_group,
             friend_src_card: patch.friend_src_card,
             archived_chat_status: patch.archived_chat_status,
+            display_on_recommend_friend: patch.display_on_recommend_friend,
+            show_stranger_msg_directly: patch.show_stranger_msg_directly,
+            quick_message_status: patch.quick_message_status,
             two_factor_enabled: None,
         };
         let mut changed = self.apply_account_privacy_settings(&remote);
@@ -300,6 +327,9 @@ mod tests {
             friend_src_group: Some(false),
             friend_src_card: Some(false),
             archived_chat_status: Some(true),
+            display_on_recommend_friend: Some(false),
+            show_stranger_msg_directly: Some(false),
+            quick_message_status: Some(false),
             two_factor_enabled: Some(true),
         };
         assert!(settings.apply_account_privacy_settings(&remote));
@@ -313,6 +343,9 @@ mod tests {
         assert!(!settings.friend_src_group);
         assert!(!settings.friend_src_card);
         assert!(settings.archived_chat_status);
+        assert!(!settings.display_on_recommend_friend);
+        assert!(!settings.show_stranger_msg_directly);
+        assert!(!settings.quick_messages_enabled);
         assert!(!settings.apply_account_privacy_settings(&remote));
     }
 
