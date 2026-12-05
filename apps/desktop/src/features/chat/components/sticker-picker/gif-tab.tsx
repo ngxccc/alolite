@@ -12,27 +12,11 @@ import { Input } from "@/shared/ui/input";
 import { ScrollArea } from "@/shared/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { usePickerCatalogStore, useSettingsStore } from "@/stores";
-
-function parseDirectGifUrl(raw: string): GifItem | null {
-  const trimmed = raw.trim();
-  if (!/^https:\/\//i.test(trimmed)) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== "https:" || !parsed.hostname) return null;
-    // Reconstruct canonical HTTPS URL without credentials/hash to prevent DOM XSS taint propagation.
-    const safeUrl = `https://${parsed.host}${parsed.pathname}${parsed.search}`;
-    if (!safeUrl.startsWith("https://") || /[<>"'\s]/.test(safeUrl)) return null;
-    return {
-      id: `url_${safeUrl}`,
-      url: safeUrl,
-      thumb_url: safeUrl,
-      width: 0,
-      height: 0,
-    };
-  } catch {
-    return null;
-  }
-}
+import {
+  deriveGifTabViewState,
+  type GifCategorySelection,
+  resolveGifFeedAction,
+} from "../../utils/picker-catalog";
 
 function GifThumb({
   gif,
@@ -142,12 +126,29 @@ export function GifTab({ onPickGif, onPickGifFile }: GifTabProps) {
   const setGifCategoryLoading = usePickerCatalogStore((s) => s.setGifCategoryLoading);
 
   const [query, setQuery] = useState("");
-  const [selectedCate, setSelectedCate] = useState<"trending" | "recent" | number>("trending");
+  const [selectedCate, setSelectedCate] = useState<GifCategorySelection>("trending");
   const gifSearchTimerRef = useRef<number | null>(null);
   const [directPreviewError, setDirectPreviewError] = useState(false);
 
-  const trimmedQuery = query.trim();
-  const directUrlGif = parseDirectGifUrl(trimmedQuery);
+  const { directUrlGif, isSearching, isRecentTab, items, isLoading, hasMore, activeError } =
+    deriveGifTabViewState({
+      query,
+      selectedCate,
+      gifSearchQuery,
+      gifSearchResults,
+      gifSearchLoading,
+      gifSearchHasMore,
+      gifSearchError,
+      recentGifs,
+      gifCategoryItems,
+      gifCategoryLoading,
+      gifCategoryHasMore,
+      gifCategoryError,
+      trendingGifs,
+      trendingGifsLoading,
+      trendingGifsHasMore,
+      trendingGifsError,
+    });
 
   useEffect(() => {
     setDirectPreviewError(false);
@@ -217,84 +218,41 @@ export function GifTab({ onPickGif, onPickGifFile }: GifTabProps) {
     void searchGifs(trimmed, 0);
   };
 
-  const handleRetry = () => {
+  const dispatchFeedAction = (mode: "retry" | "load_more") => {
     if (!enableGifSearch) return;
-    const trimmed = query.trim();
-    if (trimmed && !/^https:\/\//i.test(trimmed)) {
-      beginGifSearch(trimmed);
-      void searchGifs(trimmed, 0);
-    } else if (typeof selectedCate === "number") {
-      setGifCategoryLoading(selectedCate, true);
-      void fetchGifsByCategory(selectedCate, 0);
+    const action = resolveGifFeedAction(
+      {
+        query,
+        selectedCate,
+        searchResultCount: gifSearchResults.length,
+        categoryItemCount:
+          typeof selectedCate === "number" ? (gifCategoryItems[selectedCate]?.length ?? 0) : 0,
+        trendingCount: trendingGifs.length,
+      },
+      mode,
+    );
+    if (action.kind === "search") {
+      beginGifSearch(action.keyword, action.append);
+      void searchGifs(action.keyword, action.offset);
+    } else if (action.kind === "category") {
+      setGifCategoryLoading(action.cateId, true);
+      void fetchGifsByCategory(action.cateId, action.offset);
     } else {
       setTrendingGifsLoading(true);
-      void fetchTrendingGifs(0);
+      void fetchTrendingGifs(action.offset);
     }
   };
 
-  const handleLoadMore = () => {
-    if (!enableGifSearch) return;
-    const trimmed = query.trim();
-    if (trimmed && !/^https:\/\//i.test(trimmed)) {
-      beginGifSearch(trimmed, true);
-      void searchGifs(trimmed, gifSearchResults.length);
-    } else if (typeof selectedCate === "number") {
-      const cur = gifCategoryItems[selectedCate] ?? [];
-      setGifCategoryLoading(selectedCate, true);
-      void fetchGifsByCategory(selectedCate, cur.length);
-    } else {
-      setTrendingGifsLoading(true);
-      void fetchTrendingGifs(trendingGifs.length);
-    }
-  };
+  const handleRetry = () => dispatchFeedAction("retry");
+  const handleLoadMore = () => dispatchFeedAction("load_more");
 
-  const handleSelectCate = (cate: "trending" | "recent" | number) => {
+  const handleSelectCate = (cate: GifCategorySelection) => {
     setSelectedCate(cate);
     if (typeof cate === "number" && !gifCategoryItems[cate]?.length && !gifCategoryLoading[cate]) {
       setGifCategoryLoading(cate, true);
       void fetchGifsByCategory(cate, 0);
     }
   };
-
-  const isSearching = trimmedQuery.length > 0 && !directUrlGif;
-  const searchMatchesQuery = gifSearchQuery === trimmedQuery;
-
-  const isRecentTab = !isSearching && selectedCate === "recent";
-  const isCategoryTab = !isSearching && typeof selectedCate === "number";
-
-  const items = isSearching
-    ? searchMatchesQuery
-      ? gifSearchResults
-      : []
-    : isRecentTab
-      ? recentGifs
-      : isCategoryTab
-        ? (gifCategoryItems[selectedCate] ?? [])
-        : trendingGifs;
-
-  const isLoading = isSearching
-    ? gifSearchLoading || !searchMatchesQuery
-    : isRecentTab
-      ? false
-      : isCategoryTab
-        ? Boolean(gifCategoryLoading[selectedCate])
-        : trendingGifsLoading;
-
-  const hasMore = isSearching
-    ? searchMatchesQuery && gifSearchHasMore
-    : isRecentTab
-      ? false
-      : isCategoryTab
-        ? Boolean(gifCategoryHasMore[selectedCate])
-        : trendingGifsHasMore;
-
-  const activeError = isSearching
-    ? gifSearchError
-    : isRecentTab
-      ? null
-      : isCategoryTab
-        ? (gifCategoryError[selectedCate] ?? null)
-        : trendingGifsError;
 
   if (!enableGifSearch) {
     return (

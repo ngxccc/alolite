@@ -7,15 +7,8 @@ import { Button } from "@/shared/ui/button";
 export type PickerMode = "sticker" | "emoji" | "gif";
 export type SubView = "store" | "manage" | null;
 
-export interface ResolvedPack {
-  key: string;
-  id: number | "recent" | "popular" | "onion";
-  name: string;
-  iconUrl?: string;
-  items: StickerItem[];
-  totalCount: number;
-  source: "builtin" | "owned" | "pinned" | "local";
-}
+import type { ResolvedPack } from "../../utils/picker-catalog";
+export type { ResolvedPack };
 
 export function StickerThumb({
   item,

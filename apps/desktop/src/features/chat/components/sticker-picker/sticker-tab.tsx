@@ -18,12 +18,18 @@ import {
   fetchStickerStore,
   searchStickers,
 } from "@/shared/commands";
-import type { PinnedPackMeta, StickerItem, StickerPackInfo } from "@/shared/types/ipc.generated";
+import type { StickerItem, StickerPackInfo } from "@/shared/types/ipc.generated";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { ScrollArea } from "@/shared/ui/scroll-area";
 import { useChatStore, usePickerCatalogStore } from "@/stores";
+import {
+  collectOwnedStickerPackIds,
+  filterStoreStickerPacks,
+  resolveStickerPacks,
+  selectPacksToPrefetch,
+} from "../../utils/picker-catalog";
 import { PackIcon, StickerThumb, type ResolvedPack, type SubView } from "./picker-shared";
 
 export interface StickerTabProps {
@@ -86,107 +92,32 @@ export function StickerTab({
     return () => window.clearTimeout(timer);
   }, [stickerQuery, setStickerSearchLoading]);
 
-  const resolvedPacks = useMemo<ResolvedPack[]>(() => {
-    const packs: ResolvedPack[] = [];
-    const seenIds = new Set<number>();
-
-    if (recentStickers.length > 0) {
-      packs.push({
-        key: "recent",
-        id: "recent",
-        name: "Gần đây",
-        items: recentStickers,
-        totalCount: recentStickers.length,
-        source: "builtin",
-      });
-    }
-
-    if (popularStickers.length > 0) {
-      packs.push({
-        key: "popular",
-        id: "popular",
-        name: "Phổ biến",
-        items: popularStickers,
-        totalCount: popularStickers.length,
-        source: "builtin",
-      });
-    }
-
-    if (onionStickers.length > 0) {
-      packs.push({
-        key: "onion",
-        id: "onion",
-        name: "Củ hành",
-        items: onionStickers,
-        totalCount: onionStickers.length,
-        source: "builtin",
-      });
-    }
-
-    for (const p of ownedStickerPacks) {
-      if (p.id === 0 || seenIds.has(p.id)) continue;
-      seenIds.add(p.id);
-      const items = stickerPackItems[p.id] ?? [];
-      packs.push({
-        key: String(p.id),
-        id: p.id,
-        name: p.name,
-        iconUrl: p.icon_url || undefined,
-        items,
-        totalCount: p.total_image || items.length,
-        source: "owned",
-      });
-    }
-
-    for (const p of pinnedPacks) {
-      if (seenIds.has(p.cate_id)) continue;
-      seenIds.add(p.cate_id);
-      const items = stickerPackItems[p.cate_id] ?? p.items;
-      packs.push({
-        key: String(p.cate_id),
-        id: p.cate_id,
-        name: p.name,
-        items,
-        totalCount: items.length,
-        source: "pinned",
-      });
-    }
-
-    for (const p of localStickerPacks) {
-      if (seenIds.has(p.id)) continue;
-      seenIds.add(p.id);
-      const items = stickerPackItems[p.id] ?? [];
-      packs.push({
-        key: String(p.id),
-        id: p.id,
-        name: p.name,
-        iconUrl: p.icon_url || undefined,
-        items,
-        totalCount: p.total_image || items.length,
-        source: "local",
-      });
-    }
-
-    return packs;
-  }, [
-    recentStickers,
-    popularStickers,
-    onionStickers,
-    ownedStickerPacks,
-    pinnedPacks,
-    localStickerPacks,
-    stickerPackItems,
-  ]);
+  const resolvedPacks = useMemo<ResolvedPack[]>(
+    () =>
+      resolveStickerPacks({
+        recentStickers,
+        popularStickers,
+        onionStickers,
+        ownedStickerPacks,
+        pinnedPacks,
+        localStickerPacks,
+        stickerPackItems,
+      }),
+    [
+      recentStickers,
+      popularStickers,
+      onionStickers,
+      ownedStickerPacks,
+      pinnedPacks,
+      localStickerPacks,
+      stickerPackItems,
+    ],
+  );
 
   // Pre-fetch the first couple of unloaded owned/local packs when opened so sections populate smoothly
   useEffect(() => {
     if (subView !== null) return;
-    const unloaded = resolvedPacks
-      .filter(
-        (p): p is ResolvedPack & { id: number } => typeof p.id === "number" && p.items.length === 0,
-      )
-      .slice(0, 3);
-    for (const p of unloaded) {
+    for (const p of selectPacksToPrefetch(resolvedPacks, 3)) {
       void fetchStickerPack(p.id, p.name);
     }
   }, [subView, resolvedPacks]);
@@ -201,13 +132,7 @@ export function StickerTab({
       <StickerStoreView
         packs={stickerStorePacks}
         loading={stickerStoreLoading}
-        ownedIds={
-          new Set([
-            ...ownedStickerPacks.map((p) => p.id),
-            ...pinnedPacks.map((p: PinnedPackMeta) => p.cate_id),
-            ...localStickerPacks.map((p) => p.id),
-          ])
-        }
+        ownedIds={collectOwnedStickerPackIds(ownedStickerPacks, pinnedPacks, localStickerPacks)}
         stickerPackItems={stickerPackItems}
         onDownload={(pack) => {
           addLocalStickerPack(pack);
@@ -516,11 +441,7 @@ function StickerStoreView({
   onPickSticker: (item: StickerItem) => void;
 }) {
   const [filter, setFilter] = useState("");
-  const filtered = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    if (!q) return packs;
-    return packs.filter((p) => p.name.toLowerCase().includes(q));
-  }, [packs, filter]);
+  const filtered = useMemo(() => filterStoreStickerPacks(packs, filter), [packs, filter]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
