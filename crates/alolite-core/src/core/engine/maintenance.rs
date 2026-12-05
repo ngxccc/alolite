@@ -362,6 +362,56 @@ impl CoreEngine {
         .map_err(|e| e.to_string())?
     }
 
+    pub async fn import_zl_zip_backup(
+        &self,
+        archive_path: PathBuf,
+    ) -> std::result::Result<crate::storage::ZlZipImportReport, String> {
+        if !archive_path.is_file() {
+            return Err(format!(
+                "Tệp sao lưu không tồn tại: {}",
+                archive_path.display()
+            ));
+        }
+        let (uid, dkey) = {
+            let s = self.lock_session();
+            let uid = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
+            let dkey = s.backup_dkey().unwrap_or_default().to_string();
+            (uid, dkey)
+        };
+        if uid.is_empty() || dkey.is_empty() {
+            return Err(
+                "Cần đăng nhập tài khoản trước khi nhập bản sao lưu Zalo PC (.zl.zip).".into(),
+            );
+        }
+        let opts = crate::storage::ZlZipImportOptions {
+            uid,
+            dkey,
+            media_cas_dir: self.paths.media_cas_dir(),
+            allowed_group_ids: None,
+            version_override: None,
+        };
+        let report = self
+            .store
+            .import_zl_zip_backup(archive_path, opts)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let threads = self.list_threads(MessageStore::PRELOAD_MSGS).await;
+        self.emit(CoreEvent::ThreadsUpdated(threads));
+        if report.media_restored > 0 {
+            self.emit(CoreEvent::StatusUpdate(format!(
+                "Đã nhập {} tin nhắn từ {} hội thoại và khôi phục {} tệp media!",
+                report.messages_imported, report.threads_imported, report.media_restored
+            )));
+        } else {
+            self.emit(CoreEvent::StatusUpdate(format!(
+                "Đã nhập thành công {} tin nhắn từ {} hội thoại!",
+                report.messages_imported, report.threads_imported
+            )));
+        }
+        Ok(report)
+    }
+
     pub async fn import_history_from_path(
         &self,
         src_path: PathBuf,
@@ -370,6 +420,14 @@ impl CoreEngine {
             return Err(format!("Đường dẫn không tồn tại: {}", src_path.display()));
         }
         let src_display = src_path.display().to_string();
+        if is_zl_zip_backup_file(&src_path) {
+            let report = self.import_zl_zip_backup(src_path).await?;
+            return Ok(ImportSummaryDto {
+                threads_imported: report.threads_imported,
+                messages_imported: report.messages_imported,
+                source_path: src_display,
+            });
+        }
         let report = self
             .store
             .import_history_from_path(src_path)
@@ -415,6 +473,18 @@ impl CoreEngine {
             },
         }
     }
+}
+
+fn is_zl_zip_backup_file(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    let lower = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    lower.ends_with(".zl.zip") || lower.ends_with(".zip")
 }
 
 fn read_scrubbed_tail(path: &Path, max_bytes: usize) -> Option<String> {

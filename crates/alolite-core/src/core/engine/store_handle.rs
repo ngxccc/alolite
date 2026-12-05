@@ -16,12 +16,13 @@ use crate::protocol::wire::strip_group_prefix;
 use crate::storage::{
     commit_mobile_backup_in_store, commit_phone_sync_in_store, commit_sync_v2_messages_in_store,
     db_path_for_account, import_history_from_path_with_keyring as storage_import_history,
-    load_threads_cache, persist_resolved_thread_names_in_store,
-    persist_threads as storage_persist_threads, persist_threads_with_poll_state,
-    persist_threads_with_ws_state, save_threads_cache, thread_cache::merge_threads_into_cache,
-    thread_cache::remove_cached_message, thread_cache::remove_cached_thread,
-    thread_cache::update_cached_thread_unread, ConvArchive, ImportReport, MessageCursor,
-    MessagePage, MessageStore, SqliteStorePool, StoredMessage,
+    import_zl_zip_backup_with_keyring as storage_import_zl_zip, load_threads_cache,
+    persist_resolved_thread_names_in_store, persist_threads as storage_persist_threads,
+    persist_threads_with_poll_state, persist_threads_with_ws_state, save_threads_cache,
+    thread_cache::merge_threads_into_cache, thread_cache::remove_cached_message,
+    thread_cache::remove_cached_thread, thread_cache::update_cached_thread_unread, ConvArchive,
+    ImportReport, MessageCursor, MessagePage, MessageStore, SqliteStorePool, StoredMessage,
+    ZlZipImportOptions, ZlZipImportReport,
 };
 
 fn log_store_err<T, E: std::fmt::Display>(op: &str, res: Result<T, E>) {
@@ -1545,6 +1546,33 @@ impl StoreHandle {
                 pool.invalidate();
             }
             let res = storage_import_history(&src_path, &db_path, &key_store);
+            tracker.invalidate();
+            if let Some(pool) = handle.detach_pool(&db_path) {
+                pool.invalidate();
+            }
+            res
+        })
+        .await?
+    }
+
+    pub async fn import_zl_zip_backup(
+        &self,
+        archive_path: PathBuf,
+        opts: ZlZipImportOptions,
+    ) -> anyhow::Result<ZlZipImportReport> {
+        let key_store = self.key_store.clone();
+        let db_path = self.active_db_path();
+        let handle = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut tracker = handle
+                .write_lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(pool) = handle.detach_pool(&db_path) {
+                pool.invalidate();
+            }
+            let res = storage_import_zl_zip(&archive_path, &db_path, &key_store, &opts)
+                .map_err(anyhow::Error::from);
             tracker.invalidate();
             if let Some(pool) = handle.detach_pool(&db_path) {
                 pool.invalidate();

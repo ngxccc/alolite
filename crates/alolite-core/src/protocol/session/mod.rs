@@ -59,6 +59,8 @@ pub struct Session {
     #[zeroize(skip)]
     pub(crate) server_zpw_sek: Arc<StdMutex<Option<Zeroizing<String>>>>,
     pub login: Option<LoginInfo>,
+    /// Raw `data.dkey` from `getLoginInfo`, preserved separately from `uin` for `.zl.zip` decryption.
+    pub backup_dkey: Option<String>,
     #[zeroize(skip)]
     pub dump: bool,
     /// Skip URL redaction in dumps (needed to reproduce signature failures).
@@ -103,6 +105,7 @@ impl Session {
             zpw_sek: None,
             server_zpw_sek: Arc::new(StdMutex::new(None)),
             login: None,
+            backup_dkey: None,
             dump,
             dump_raw,
             expired_at: None,
@@ -125,5 +128,19 @@ impl Session {
 
     pub(crate) fn set_paths(&mut self, paths: AppPaths) {
         self.paths = paths;
+    }
+
+    /// Returns raw `data.dkey` when available, falling back to `login.uin` for `.zl.zip` decryption.
+    #[must_use]
+    pub fn backup_dkey(&self) -> Option<&str> {
+        self.backup_dkey
+            .as_deref()
+            .filter(|v| !v.is_empty())
+            .or_else(|| {
+                self.login
+                    .as_ref()
+                    .map(|l| l.uin.as_str())
+                    .filter(|v| !v.is_empty())
+            })
     }
 }

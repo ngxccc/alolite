@@ -4,9 +4,11 @@ use serde::{Deserialize, Serialize};
 
 pub mod crypto;
 pub mod payload;
+pub mod zl_zip;
 
 pub use crypto::*;
 pub use payload::*;
+pub use zl_zip::*;
 
 use super::db::{open_readonly_snapshot, PrivateTempFile};
 use super::models::{MessageStore, StoredMessage, StoredThread};

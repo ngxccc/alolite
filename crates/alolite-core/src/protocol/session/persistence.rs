@@ -157,6 +157,8 @@ struct SessionSecretsPayload {
     companion_priv: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     companion_master_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    backup_dkey: Option<String>,
 }
 
 pub fn detect_device_name() -> String {
@@ -261,6 +263,7 @@ impl Session {
 
     fn reset_account_state_inner(&mut self, rebuild_http: bool) {
         self.login.zeroize();
+        self.backup_dkey.zeroize();
         self.zpw_sek.zeroize();
         self.secret_key.zeroize();
         self.session_key.zeroize();
@@ -337,6 +340,7 @@ impl Session {
                 .as_ref()
                 .map(|k| base64::engine::general_purpose::STANDARD.encode(k)),
             companion_master_id: self.companion_master_id.clone(),
+            backup_dkey: self.backup_dkey.clone().filter(|v| !v.is_empty()),
         };
         let secrets_json = Zeroizing::new(serde_json::to_vec(&secrets)?);
         let encrypted_secrets = key_store
@@ -421,6 +425,7 @@ impl Session {
                 companion_ik: saved.companion_ik.take(),
                 companion_priv: saved.companion_priv.take(),
                 companion_master_id: saved.companion_master_id.take(),
+                backup_dkey: None,
             }
         };
 
@@ -478,6 +483,7 @@ impl Session {
         self.companion_ik = decode_secret_b64(secrets.companion_ik.take());
         self.companion_priv = decode_secret_b64(secrets.companion_priv.take());
         self.companion_master_id = secrets.companion_master_id.take();
+        self.backup_dkey = secrets.backup_dkey.take().filter(|v| !v.is_empty());
         self.companion_link_id = saved.companion_link_id;
 
         if is_legacy_plaintext {

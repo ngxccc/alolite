@@ -126,6 +126,30 @@ fn upsert_messages_on_conn(conn: &Connection, msgs: &[StoredMessage]) -> Result<
 }
 
 impl MessageStore {
+    /// Inserts a message strictly with `INSERT OR IGNORE` (`replace = false`), preserving any
+    /// existing local row verbatim (`INV-4`). Returns `true` only when a new row was inserted.
+    pub fn insert_message_if_absent(&mut self, msg: &StoredMessage) -> Result<bool> {
+        let text_folded = strip_vn_diacritics(&msg.text);
+        let sender_name_folded = strip_vn_diacritics(&msg.sender_name);
+        let rows = self
+            .conn
+            .prepare_cached(INSERT_MESSAGE_SQL)?
+            .execute(params![
+                msg.msg_id,
+                msg.thread_id,
+                msg.sender_id,
+                msg.sender_name,
+                msg.text,
+                msg.msg_type,
+                msg.ts,
+                i64::from(msg.is_outgoing),
+                msg.raw_json,
+                text_folded,
+                sender_name_folded,
+            ])?;
+        Ok(rows > 0)
+    }
+
     pub fn upsert_message(&mut self, msg: &StoredMessage) -> Result<bool> {
         let text_folded = strip_vn_diacritics(&msg.text);
         let sender_name_folded = strip_vn_diacritics(&msg.sender_name);

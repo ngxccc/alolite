@@ -154,12 +154,20 @@ impl CasDiskCache {
 
     pub fn put_for_url(&self, url: &str, bytes: &[u8]) -> Result<CasStoreOutcome, MediaError> {
         let outcome = self.put_bytes(bytes)?;
+        self.link_url_to_hash(url, &outcome.hash)?;
+        Ok(outcome)
+    }
+
+    /// Associates a remote URL with an existing CAS content hash without rewriting the blob.
+    pub fn link_url_to_hash(&self, url: &str, content_hash: &str) -> Result<(), MediaError> {
+        if !is_valid_sha256_hex(content_hash) {
+            return Err(MediaError::Io);
+        }
         let ref_path = self.url_ref_path(url);
         if let Some(parent) = ref_path.parent() {
             ensure_private_dir_tree(&self.root, parent)?;
         }
-        write_atomic_replace(&ref_path, outcome.hash.as_bytes())?;
-        Ok(outcome)
+        write_atomic_replace(&ref_path, content_hash.as_bytes())
     }
 
     pub fn clear(&self) {

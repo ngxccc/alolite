@@ -498,6 +498,11 @@ impl LoginConfigWireData {
             .unwrap_or_default()
     }
 
+    /// Raw `data.dkey` without falling back to `uid`, used for `.zl.zip` backup key derivation.
+    pub fn raw_dkey(&self) -> String {
+        field_str(self.dkey.as_ref()).unwrap_or_default()
+    }
+
     pub fn zpw_enk(&self) -> String {
         field_str(self.zpw_enk.as_ref()).unwrap_or_default()
     }
@@ -541,6 +546,7 @@ impl LoginConfigWireData {
 /// Retains established credentials when a partial payload omits fields, and clears the expired marker (#21).
 pub fn apply_login_config(s: &mut Session, typed: &LoginConfigWireData) {
     let new_dkey = typed.dkey();
+    let raw_backup_dkey = typed.raw_dkey();
     let new_enk = typed.zpw_enk();
     let new_send2me_id = typed.send2me_id();
     let new_sek = typed.zpw_sek();
@@ -588,6 +594,9 @@ pub fn apply_login_config(s: &mut Session, typed: &LoginConfigWireData) {
         current.send2me_id = new_send2me_id.to_string();
     }
 
+    if !raw_backup_dkey.is_empty() {
+        s.backup_dkey = Some(raw_backup_dkey);
+    }
     s.login = Some(current);
 
     s.apply_server_info_wire(&typed.server_info);
@@ -632,6 +641,26 @@ mod tests {
         let login = s.login.as_ref().unwrap();
         assert_eq!(login.zpw_sek, "sek_abc_123");
         assert_eq!(login.uin, "12345");
+        assert_eq!(s.backup_dkey(), Some("12345"));
+    }
+
+    #[test]
+    fn apply_login_config_preserves_distinct_dkey_separately_from_uid() {
+        let mut s = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+        )
+        .unwrap();
+        let cfg = LoginConfigWireData::from_value(&serde_json::json!({
+            "uid": "100001",
+            "dkey": "distinct_backup_dkey_999",
+            "zpw_enk": "dGVzdF9lbmtfMzJfYnl0ZXNfbG9uZ19hZXNfa2V5IQ==",
+            "zpw_sek": "sek_distinct_123"
+        }));
+        apply_login_config(&mut s, &cfg);
+        assert_eq!(s.login.as_ref().unwrap().uin, "100001");
+        assert_eq!(s.backup_dkey(), Some("distinct_backup_dkey_999"));
     }
 
     #[test]

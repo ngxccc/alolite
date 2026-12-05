@@ -13,6 +13,7 @@ pub mod history;
 pub mod phone;
 pub mod v2_proto;
 pub mod zdb4;
+pub mod zl_zip;
 pub use bin_net::{
     build_synced_message_content, is_excluded_archive_msg_type, parse_bin_net_tlv, BinNetAttach,
     BinNetData, BinNetMention, BinNetQuote,
@@ -32,6 +33,13 @@ pub use v2_proto::{
     ParsedProtoPartition, SyncV2Keys,
 };
 pub use zdb4::decrypt_and_unpack_zdb4_container;
+pub use zl_zip::{
+    classify_tar_entry_path, deduplicate_message_records, derive_from_login_config,
+    derive_zl_zip_key_iv, parse_zconversation_line, parse_zmessage_line, sanitize_tar_path,
+    stream_tar_entries, xor_decode_zb_message, Aes256CbcReader, TarEntryHeader, ZlZipCipherParams,
+    ZlZipConversationRecord, ZlZipDumpFormat, ZlZipEntryKind, ZlZipError, ZlZipMediaKind,
+    ZlZipMessageRecord, ZlZipVersion,
+};
 
 #[derive(
     Default, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
