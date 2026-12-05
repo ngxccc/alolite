@@ -1,5 +1,5 @@
 import type { AppSettings, ChatMessage, Thread } from "@/shared/types/ipc.generated";
-import { normalizeTsMs } from "@/shared/utils/text";
+import { matchesVnQuery, normalizeTsMs } from "@/shared/utils/text";
 
 export type ThreadPresentationSettings = Pick<
   AppSettings,
@@ -431,4 +431,59 @@ export function mergeThreadInto(existing: Thread, incoming: Thread): Thread {
       hidden: existing.presentation.hidden || incoming.presentation.hidden,
     },
   };
+}
+
+const CLOUD_THREAD_MARKER = "Cloud của tôi";
+
+export function isCloudThread(thread: Pick<Thread, "name">): boolean {
+  return thread.name.includes(CLOUD_THREAD_MARKER);
+}
+
+export function isThreadHidden(
+  thread: Pick<Thread, "id" | "presentation">,
+  settings: Pick<AppSettings, "hidden_threads"> | null,
+): boolean {
+  return Boolean(settings?.hidden_threads.includes(thread.id)) || thread.presentation.hidden;
+}
+
+export function resolveNewestSeenMessageId(thread: Pick<Thread, "messages">): string {
+  for (let i = thread.messages.length - 1; i >= 0; i -= 1) {
+    const id = thread.messages[i]?.id;
+    if (id && /^\d+$/.test(id)) {
+      return id;
+    }
+  }
+  return thread.messages.at(-1)?.id ?? "";
+}
+
+export function filterVisibleThreads(
+  orderedThreads: readonly Thread[],
+  settings: Pick<AppSettings, "hidden_threads"> | null,
+  threadFilter: "all" | "direct" | "groups",
+  unreadOnly: boolean,
+  searchQuery: string,
+  showHiddenThreads = false,
+): Thread[] {
+  const hiddenSet = new Set(settings?.hidden_threads ?? []);
+  const trimmedQuery = searchQuery.trim();
+
+  return orderedThreads.filter((t) => {
+    const isHidden = hiddenSet.has(t.id) || t.presentation.hidden;
+    if (showHiddenThreads) {
+      return isHidden;
+    }
+    if (isHidden) return false;
+    if (threadFilter === "direct" && t.is_group) return false;
+    if (threadFilter === "groups" && !t.is_group) return false;
+    if (unreadOnly) {
+      const unread = threadUnreadCount(t);
+      if (unread === 0 && !t.unread.marked_unread) return false;
+    }
+    if (!trimmedQuery) return true;
+    return (
+      matchesVnQuery(t.name, searchQuery) ||
+      matchesVnQuery(t.preview, searchQuery) ||
+      t.messages.some((m) => matchesVnQuery(m.text, searchQuery))
+    );
+  });
 }

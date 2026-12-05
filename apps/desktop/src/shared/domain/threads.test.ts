@@ -2,10 +2,14 @@ import { describe, expect, it } from "bun:test";
 import type { AppSettings, Thread } from "@/shared/types/ipc.generated";
 import {
   deleteMessageFromThread,
+  filterVisibleThreads,
+  isCloudThread,
+  isThreadHidden,
   isThreadMuted,
   mergeThreadInto,
   projectThreadsWithSettings,
   reconcileSentMessage,
+  resolveNewestSeenMessageId,
   resolveThreadMuteState,
   sortThreads,
 } from "./threads";
@@ -480,5 +484,80 @@ describe("threads domain utils", () => {
     expect(afterDeleteNewest.time).toBe("09:00");
     expect(afterDeleteNewest.presentation.last_message_id).toBe("m1");
     expect(afterDeleteNewest.unread.mention_ids).toEqual([]);
+  });
+
+  it("detects Cloud threads, hidden status from settings or presentation, and newest numeric seen ID", () => {
+    expect(isCloudThread({ name: "Cloud của tôi" })).toBe(true);
+    expect(isCloudThread({ name: "Alice" })).toBe(false);
+
+    const hiddenByPres = thread("h1", 1000);
+    hiddenByPres.presentation.hidden = true;
+    expect(isThreadHidden(hiddenByPres, { hidden_threads: [] })).toBe(true);
+    expect(isThreadHidden(thread("h2", 1000), { hidden_threads: ["h2"] })).toBe(true);
+    expect(isThreadHidden(thread("v1", 1000), { hidden_threads: [] })).toBe(false);
+
+    const withMsgs: Thread = {
+      ...thread("m1", 2000),
+      messages: [
+        { id: "100", sender: "A", text: "a", time: "10:00", is_outgoing: false, ts: 1000 },
+        { id: "out_999", sender: "Me", text: "b", time: "10:01", is_outgoing: true, ts: 2000 },
+      ],
+    };
+    expect(resolveNewestSeenMessageId(withMsgs)).toBe("100");
+    expect(
+      resolveNewestSeenMessageId({
+        messages: [
+          { id: "out_1", sender: "Me", text: "a", time: "10:00", is_outgoing: true, ts: 1000 },
+        ],
+      }),
+    ).toBe("out_1");
+    expect(resolveNewestSeenMessageId({ messages: [] })).toBe("");
+  });
+
+  it("filters visible threads by hidden flag, group/direct tab, unread state, and Vietnamese search", () => {
+    const directUnread = {
+      ...thread("d1", 3000),
+      name: "Nguyễn Văn An",
+      preview: "Chào buổi sáng",
+      unread: { ...thread("d1", 3000).unread, unread_ids: ["501"] },
+    };
+    const groupRead = {
+      ...thread("g1", 2000),
+      name: "Nhóm Đồ Án",
+      is_group: true,
+      messages: [
+        {
+          id: "601",
+          sender: "Lan",
+          text: "Báo cáo tuần",
+          time: "09:00",
+          is_outgoing: false,
+          ts: 2000,
+        },
+      ],
+    };
+    const hidden = thread("h1", 4000);
+    hidden.presentation.hidden = true;
+    const all = [hidden, directUnread, groupRead];
+
+    expect(filterVisibleThreads(all, null, "all", false, "", false).map((t) => t.id)).toEqual([
+      "d1",
+      "g1",
+    ]);
+    expect(filterVisibleThreads(all, null, "all", false, "", true).map((t) => t.id)).toEqual([
+      "h1",
+    ]);
+    expect(filterVisibleThreads(all, null, "direct", false, "", false).map((t) => t.id)).toEqual([
+      "d1",
+    ]);
+    expect(filterVisibleThreads(all, null, "groups", false, "", false).map((t) => t.id)).toEqual([
+      "g1",
+    ]);
+    expect(filterVisibleThreads(all, null, "all", true, "", false).map((t) => t.id)).toEqual([
+      "d1",
+    ]);
+    expect(
+      filterVisibleThreads(all, null, "all", false, "bao cao tuan", false).map((t) => t.id),
+    ).toEqual(["g1"]);
   });
 });

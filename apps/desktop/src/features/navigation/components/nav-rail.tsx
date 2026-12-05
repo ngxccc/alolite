@@ -1,3 +1,4 @@
+import { isCloudThread } from "@/shared/domain/threads";
 import { useState } from "react";
 import {
   Bug,
@@ -197,9 +198,7 @@ export function NavRail() {
   const isDark = (settings?.theme_mode ?? "dark") !== "light";
 
   const openCloudThread = () => {
-    const cloud = useChatStore
-      .getState()
-      .threads.find((t) => !t.is_group && t.name.includes("Cloud của tôi"));
+    const cloud = useChatStore.getState().threads.find((t) => !t.is_group && isCloudThread(t));
     if (cloud) {
       setActiveSection("chat");
       setInChatSearchOpen(false);

@@ -50,7 +50,12 @@ import {
   type ImageViewerState,
 } from "@/stores";
 import { isFileMessage, isPhotoMessage, isVideoMessage } from "@/shared/domain/messages";
-import { isThreadMuted, isThreadPinned, threadMemberCount } from "@/shared/domain/threads";
+import {
+  isCloudThread,
+  isThreadMuted,
+  isThreadPinned,
+  threadMemberCount,
+} from "@/shared/domain/threads";
 
 function SectionHeader({
   label,
@@ -145,7 +150,7 @@ export function InfoDrawer() {
 
   if (!infoDrawerOpen || !thread) return null;
 
-  const isCloud = thread.name.includes("Cloud của tôi");
+  const isCloud = isCloudThread(thread);
   const friendStatus = friendStatusMap[thread.id] ?? "Unknown";
   const canEditAlias = !thread.is_group && !isCloud && friendStatus !== "Stranger";
   const online = userOnlineMap[thread.id];

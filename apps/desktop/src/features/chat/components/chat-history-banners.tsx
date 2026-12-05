@@ -1,3 +1,4 @@
+import { isCloudThread } from "@/shared/domain/threads";
 import { ChevronUp } from "lucide-react";
 import { loadGroupHistory } from "@/shared/commands";
 import type { Thread } from "@/shared/types/ipc.generated";
@@ -57,7 +58,7 @@ export function ChatHistoryBanners({
           Xem thêm tin cũ trong máy
         </Button>
       ) : null}
-      {!reachedStart && (thread.is_group || thread.name.includes("Cloud của tôi")) ? (
+      {!reachedStart && (thread.is_group || isCloudThread(thread)) ? (
         <Button
           type="button"
           variant="ghost"

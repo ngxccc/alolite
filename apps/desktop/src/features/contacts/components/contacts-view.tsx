@@ -13,23 +13,15 @@ import { ContactAliasDialog } from "@/shared/ui/contact-alias-dialog";
 import { Button } from "@/shared/ui/button";
 import { Card } from "@/shared/ui/card";
 import { Input } from "@/shared/ui/input";
-import { PinOtpInput } from "@/shared/ui/pin-otp-input";
+import { HiddenChatPinDialog } from "@/shared/ui/hidden-chat-pin-dialog";
 import { ScrollArea } from "@/shared/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/shared/ui/dialog";
 import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { cn } from "cn";
 import { foldVnSearch, matchesVnQuery } from "@/shared/utils/text";
-import { verifyHiddenChatPin } from "@/shared/commands";
+import { isCloudThread, isThreadHidden } from "@/shared/domain/threads";
 import type { IncomingFriendRequest, Thread } from "@/shared/types/ipc.generated";
 import {
   useChatStore,
@@ -92,38 +84,20 @@ export function ContactsView() {
   const settings = useSettingsStore((s) => s.settings);
 
   const [pendingThreadId, setPendingThreadId] = useState<string | null>(null);
-  const [pinInput, setPinInput] = useState("");
-  const [pinError, setPinError] = useState<string | null>(null);
   const [aliasTargetId, setAliasTargetId] = useState<string | null>(null);
 
   const openThread = (threadId: string) => {
-    const isHidden = settings?.hidden_threads.includes(threadId);
+    const matched = threads.find((t) => t.id === threadId);
+    const isHidden = matched
+      ? isThreadHidden(matched, settings)
+      : Boolean(settings?.hidden_threads.includes(threadId));
     if (isHidden && settings?.hidden_chat_pin_configured) {
       setPendingThreadId(threadId);
-      setPinInput("");
-      setPinError(null);
       return;
     }
     setActiveSection("chat");
     setInChatSearchOpen(false);
     selectThread(threadId);
-  };
-
-  const handleConfirmPin = async () => {
-    if (!pendingThreadId) return;
-    try {
-      await verifyHiddenChatPin(pinInput.trim());
-    } catch {
-      setPinError("Mã PIN không đúng.");
-      return;
-    }
-    const targetId = pendingThreadId;
-    setPendingThreadId(null);
-    setPinInput("");
-    setPinError(null);
-    setActiveSection("chat");
-    setInChatSearchOpen(false);
-    selectThread(targetId);
   };
 
   const [localSearch, setLocalSearch] = useState("");
@@ -136,13 +110,9 @@ export function ContactsView() {
       return !t.is_group && friendStatusMap[t.id] === "IncomingPending";
     }
     if (sub === "groups") {
-      return t.is_group && !t.name.includes("Cloud của tôi");
+      return t.is_group && !isCloudThread(t);
     }
-    return (
-      !t.is_group &&
-      !t.name.includes("Cloud của tôi") &&
-      friendStatusMap[t.id] !== "IncomingPending"
-    );
+    return !t.is_group && !isCloudThread(t) && friendStatusMap[t.id] !== "IncomingPending";
   });
 
   const searchQuery = (localSearch || contactsSearchQuery).trim();
@@ -263,51 +233,20 @@ export function ContactsView() {
           </div>
         </ScrollArea>
       </main>
-      <Dialog
-        open={Boolean(pendingThreadId)}
+      <HiddenChatPinDialog
+        mode={pendingThreadId ? "verify_open" : null}
         onOpenChange={(open) => {
-          if (!open) {
-            setPendingThreadId(null);
-            setPinInput("");
-            setPinError(null);
-          }
+          if (!open) setPendingThreadId(null);
         }}
-      >
-        <DialogContent className="sm:max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Nhập mã PIN để mở trò chuyện</DialogTitle>
-            <DialogDescription>
-              Hội thoại này đang được ẩn. Nhập mã PIN 4 chữ số để tiếp tục.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-col items-center gap-2 py-2">
-            <PinOtpInput
-              value={pinInput}
-              invalid={Boolean(pinError)}
-              autoFocus
-              onChange={(value) => {
-                setPinInput(value);
-                setPinError(null);
-              }}
-              onSubmit={() => void handleConfirmPin()}
-            />
-            {pinError && <p className="text-center text-xs text-destructive">{pinError}</p>}
-          </div>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => {
-                setPendingThreadId(null);
-                setPinInput("");
-                setPinError(null);
-              }}
-            >
-              Hủy
-            </Button>
-            <Button onClick={() => void handleConfirmPin()}>Xác nhận</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        onSuccess={() => {
+          const targetId = pendingThreadId;
+          setPendingThreadId(null);
+          if (!targetId) return;
+          setActiveSection("chat");
+          setInChatSearchOpen(false);
+          selectThread(targetId);
+        }}
+      />
       {aliasTarget && (
         <ContactAliasDialog
           open={Boolean(aliasTarget)}

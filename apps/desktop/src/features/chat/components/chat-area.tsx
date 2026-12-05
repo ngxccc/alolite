@@ -1,3 +1,4 @@
+import { isCloudThread } from "@/shared/domain/threads";
 import { useEffect, useRef } from "react";
 import type { Thread } from "@/shared/types/ipc.generated";
 import { cn } from "cn";
@@ -56,11 +57,7 @@ export function ChatArea() {
       hydratedThreadIdsRef.current.add(thread.id);
       void loadGroupHistory(thread.id, thread.is_group, thread.messages.length, false);
     }
-    if (
-      !thread.is_group &&
-      !thread.name.includes("Cloud của tôi") &&
-      !friendStatusByUid[thread.id]
-    ) {
+    if (!thread.is_group && !isCloudThread(thread) && !friendStatusByUid[thread.id]) {
       void checkFriendStatus(thread.id);
     }
   }, [thread, friendStatusByUid]);

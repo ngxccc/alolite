@@ -1,3 +1,4 @@
+import { isCloudThread } from "@/shared/domain/threads";
 import { useState } from "react";
 import { RefreshCw, Trash2 } from "lucide-react";
 import {
@@ -88,7 +89,7 @@ export function SyncTab() {
                 size="sm"
                 onClick={() => {
                   const targets = threads
-                    .filter((t) => t.is_group || t.name.includes("Cloud của tôi"))
+                    .filter((t) => t.is_group || isCloudThread(t))
                     .map<[string, string, boolean]>((t) => [t.id, t.name, t.is_group]);
                   setIsSyncing(true);
                   void syncHistory(targets);

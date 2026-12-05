@@ -1,5 +1,6 @@
 import { formatIpcError, type DeepLinkAction } from "@/shared/api/ipc";
 import { lookupPhone } from "@/shared/commands/contacts";
+import { isThreadHidden } from "@/shared/domain/threads";
 import type { Thread } from "@/shared/types/ipc.generated";
 import { useAuthStore } from "./use-auth-store";
 import { useChatStore } from "./use-chat-store";
@@ -60,8 +61,7 @@ export function findDeepLinkThread(
 export function navigateToThreadIfAllowed(matched: Thread): boolean {
   const ui = useUIStore.getState();
   const settings = useSettingsStore.getState().settings;
-  const isHidden =
-    matched.presentation.hidden || Boolean(settings?.hidden_threads.includes(matched.id));
+  const isHidden = isThreadHidden(matched, settings);
   if (isHidden && settings?.hidden_chat_pin_configured) {
     ui.showToast("Hội thoại này đang bị ẩn. Vui lòng nhập mã PIN trong danh sách để mở.", "info");
     return false;

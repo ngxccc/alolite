@@ -1,3 +1,4 @@
+import { isCloudThread } from "@/shared/domain/threads";
 import { PanelLeft, PanelRight, Phone, Star, Users } from "lucide-react";
 import type { Thread } from "@/shared/types/ipc.generated";
 import { UserAvatar } from "@/shared/ui/user-avatar";
@@ -29,7 +30,7 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
   const voiceCallSupported = useCallStore((s) => s.voiceCallSupported);
   const voiceCallReason = useCallStore((s) => s.voiceCallReason);
   const startCall = useCallStore((s) => s.startCall);
-  const canAudioCall = !thread.is_group && !thread.name.includes("Cloud của tôi");
+  const canAudioCall = !thread.is_group && !isCloudThread(thread);
 
   return (
     <header className="flex h-16 shrink-0 items-center justify-between border-b border-border bg-background px-5">
@@ -96,7 +97,7 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
                   <Users className="h-3 w-3 shrink-0" />
                   <span className="truncate">Nhóm trò chuyện</span>
                 </>
-              ) : thread.name.includes("Cloud của tôi") ? (
+              ) : isCloudThread(thread) ? (
                 "Lưu trữ đám mây cá nhân"
               ) : (
                 onlineInfo?.[1] || (friendStatus === "Stranger" ? "Người lạ" : "Trực tuyến")
