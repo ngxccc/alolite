@@ -15,7 +15,7 @@ pub struct AccountPrivacySettings {
     /// `0` = hidden, `1` = full date (DMY), `2` = day and month only.
     pub show_birthday: Option<u8>,
     pub allow_stranger_message: Option<bool>,
-    /// `0` = friends only, `1` = friends and contacted strangers, `2` = everyone.
+    /// `2` (or `0`) = friends only, `3` (or `1`) = friends and contacted strangers, `4` = everyone.
     pub allow_stranger_call: Option<u8>,
     pub allow_search_by_phone: Option<bool>,
     pub friend_src_qr: Option<bool>,
@@ -103,7 +103,8 @@ struct PrivacyFieldsWireData {
     )]
     view_birthday: Option<Value>,
     #[serde(
-        rename = "receive_message_stranger",
+        rename = "receive_message",
+        alias = "receive_message_stranger",
         alias = "allow_message_stranger",
         alias = "receiveMessageStranger"
     )]
@@ -134,7 +135,9 @@ struct PrivacyFieldsWireData {
     #[serde(rename = "archivedChatStatus", alias = "archived_chat_status")]
     archived_chat_status: Option<Value>,
     #[serde(
-        rename = "enable_2fa",
+        rename = "setting_2FA_status",
+        alias = "setting_2fa_status",
+        alias = "enable_2fa",
         alias = "enable2FA",
         alias = "two_factor_enabled",
         alias = "is_enable_2fa",
@@ -226,7 +229,7 @@ fn merge_privacy_fields(target: &mut AccountPrivacySettings, wire: &PrivacyField
     if let Some(v) = wire_bool(wire.receive_message_stranger.as_ref()) {
         target.allow_stranger_message = Some(v);
     }
-    if let Some(v) = wire_u8(wire.receive_call_stranger.as_ref(), 2) {
+    if let Some(v) = wire_u8(wire.receive_call_stranger.as_ref(), 4) {
         target.allow_stranger_call = Some(v);
     }
     if let Some(v) = wire_bool(wire.add_friend_via_phone.as_ref()) {
@@ -327,13 +330,13 @@ pub fn build_setting_update_params(patch: &AccountPrivacyPatch) -> Result<Value>
         map.insert("view_birthday".into(), Value::from(v));
     }
     if let Some(v) = patch.allow_stranger_message {
-        map.insert("receive_message_stranger".into(), flag(v));
+        map.insert("receive_message".into(), flag(v));
     }
     if let Some(v) = patch.allow_stranger_call {
-        if v > 2 {
-            bail!("invalid receive_call_stranger value: {v}");
+        if v > 4 {
+            bail!("invalid accept_stranger_call value: {v}");
         }
-        map.insert("receive_call_stranger".into(), Value::from(v));
+        map.insert("accept_stranger_call".into(), Value::from(v));
     }
     if let Some(v) = patch.allow_search_by_phone {
         map.insert("add_friend_via_phone".into(), flag(v));
@@ -504,6 +507,43 @@ mod tests {
     }
 
     #[test]
+    fn parse_account_settings_when_live_setting_me_payload_received() {
+        let resp = json!({
+            "error_code": 0,
+            "error_message": "Successful.",
+            "data": {
+                "accept_stranger_call": 4,
+                "add_friend_via_contact": 0,
+                "add_friend_via_group": 0,
+                "add_friend_via_phone": 1,
+                "add_friend_via_qr": 1,
+                "archived_chat_status": 0,
+                "display_on_recommend_friend": 0,
+                "display_seen_status": 0,
+                "quick_message_status": 1,
+                "receive_message": 1,
+                "setting_2FA_status": 0,
+                "setting_show_stranger_msg_directly": 1,
+                "show_online_status": false,
+                "view_birthday": 0
+            }
+        });
+
+        let parsed = parse_account_settings_response(&resp).expect("live setting/me payload");
+        assert_eq!(parsed.show_online_status, Some(false));
+        assert_eq!(parsed.show_seen_status, Some(false));
+        assert_eq!(parsed.show_birthday, Some(0));
+        assert_eq!(parsed.allow_stranger_message, Some(true));
+        assert_eq!(parsed.allow_stranger_call, Some(4));
+        assert_eq!(parsed.allow_search_by_phone, Some(true));
+        assert_eq!(parsed.friend_src_qr, Some(true));
+        assert_eq!(parsed.friend_src_group, Some(false));
+        assert_eq!(parsed.friend_src_card, Some(false));
+        assert_eq!(parsed.archived_chat_status, Some(false));
+        assert_eq!(parsed.two_factor_enabled, Some(false));
+    }
+
+    #[test]
     fn parse_account_settings_when_fields_missing_or_malformed() {
         let resp = json!({
             "error_code": 0,
@@ -559,7 +599,7 @@ mod tests {
             show_seen_status: Some(true),
             show_birthday: Some(1),
             allow_stranger_message: Some(false),
-            allow_stranger_call: Some(2),
+            allow_stranger_call: Some(4),
             allow_search_by_phone: Some(true),
             friend_src_qr: Some(false),
             friend_src_group: Some(true),
@@ -572,8 +612,8 @@ mod tests {
                 "show_online_status": 0,
                 "display_seen_status": 1,
                 "view_birthday": 1,
-                "receive_message_stranger": 0,
-                "receive_call_stranger": 2,
+                "receive_message": 0,
+                "accept_stranger_call": 4,
                 "add_friend_via_phone": 1,
                 "add_friend_via_qr": 0,
                 "add_friend_via_group": 1,
@@ -592,7 +632,7 @@ mod tests {
         })
         .is_err());
         assert!(build_setting_update_params(&AccountPrivacyPatch {
-            allow_stranger_call: Some(3),
+            allow_stranger_call: Some(5),
             ..Default::default()
         })
         .is_err());

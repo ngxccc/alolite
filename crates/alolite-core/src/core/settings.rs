@@ -269,8 +269,8 @@ fn stranger_message_to_label(allow: bool) -> &'static str {
 
 fn stranger_call_code_to_label(code: u8) -> &'static str {
     match code {
-        0 => "Chỉ bạn bè",
-        2 => "Tất cả mọi người",
+        0 | 2 => "Chỉ bạn bè",
+        4 => "Tất cả mọi người",
         _ => "Bạn bè và người lạ từng liên hệ",
     }
 }

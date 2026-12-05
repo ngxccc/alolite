@@ -24,7 +24,7 @@ export type AccountPrivacySettings = {
 	/**  `0` = hidden, `1` = full date (DMY), `2` = day and month only. */
 	show_birthday?: number | null,
 	allow_stranger_message?: boolean | null,
-	/**  `0` = friends only, `1` = friends and contacted strangers, `2` = everyone. */
+	/**  `2` (or `0`) = friends only, `3` (or `1`) = friends and contacted strangers, `4` = everyone. */
 	allow_stranger_call?: number | null,
 	allow_search_by_phone?: boolean | null,
 	friend_src_qr?: boolean | null,

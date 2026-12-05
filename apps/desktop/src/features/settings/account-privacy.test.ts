@@ -21,9 +21,9 @@ describe("account-privacy helpers", () => {
     expect(labelToAllowStrangerMessage("Tất cả mọi người")).toBe(true);
     expect(labelToAllowStrangerMessage("Chỉ bạn bè")).toBe(false);
 
-    expect(labelToAllowStrangerCallCode("Chỉ bạn bè")).toBe(0);
-    expect(labelToAllowStrangerCallCode("Bạn bè và người lạ từng liên hệ")).toBe(1);
-    expect(labelToAllowStrangerCallCode("Tất cả mọi người")).toBe(2);
+    expect(labelToAllowStrangerCallCode("Chỉ bạn bè")).toBe(2);
+    expect(labelToAllowStrangerCallCode("Bạn bè và người lạ từng liên hệ")).toBe(3);
+    expect(labelToAllowStrangerCallCode("Tất cả mọi người")).toBe(4);
   });
 
   it("normalizes unknown select values to the first supported option", () => {

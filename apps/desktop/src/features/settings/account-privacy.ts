@@ -14,13 +14,13 @@ export const ALLOW_MESSAGE_OPTIONS: { value: string; label: string; allowStrange
 ];
 
 export const ALLOW_CALL_OPTIONS: { value: string; label: string; code: number }[] = [
-  { value: "Chỉ bạn bè", label: "Chỉ bạn bè", code: 0 },
+  { value: "Chỉ bạn bè", label: "Chỉ bạn bè", code: 2 },
   {
     value: "Bạn bè và người lạ từng liên hệ",
     label: "Bạn bè và người lạ từng liên hệ",
-    code: 1,
+    code: 3,
   },
-  { value: "Tất cả mọi người", label: "Tất cả mọi người", code: 2 },
+  { value: "Tất cả mọi người", label: "Tất cả mọi người", code: 4 },
 ];
 
 export function labelToBirthdayCode(label: string): number {
@@ -35,7 +35,7 @@ export function labelToAllowStrangerMessage(label: string): boolean {
 
 export function labelToAllowStrangerCallCode(label: string): number {
   const match = ALLOW_CALL_OPTIONS.find((item) => item.value === label);
-  return match ? match.code : 1;
+  return match ? match.code : 3;
 }
 
 export function normalizeSelectValue(
