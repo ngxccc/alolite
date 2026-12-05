@@ -43,25 +43,16 @@ body:
       placeholder: "e.g. Do not implement sticker store purchase flows or VoIP reactions."
     validations:
       required: false
-  - type: dropdown
-    id: area
+  - type: textarea
+    id: qc-gates
     attributes:
-      label: Area
-      description: "Select the primary architectural domain."
-      options:
-        - "area:core (engine, services, runtime, common)"
-        - "area:protocol (wire, crypto, socket, endpoints, registry)"
-        - "area:auth (QR/password login, trusted device, session)"
-        - "area:net (HTTP failover, WebSocket framing, ParamCipher v2)"
-        - "area:chat (threads, message identity, reactions, recall)"
-        - "area:store (SQLite schema, migrations, cache)"
-        - "area:mcp (MCP server, REST daemon, autoreply)"
-        - "area:ui (Tauri v2 host & React frontend)"
-        - "area:cli (command-line interface, terminal QR)"
-        - "area:packaging (Linux .deb, .rpm, .AppImage, tarball)"
-        - "area:assets (desktop icons, SVGs, branding)"
-        - "area:docs (documentation book, ADRs, standards, README)"
-        - "area:ci (GitHub Actions workflows)"
-        - "area:harness (AGENTS.md, AI tooling, scripts)"
+      label: QC Gates
+      description: "Verifiable quality checks required before merge."
+      value: |
+        <!-- Each item must map to an automated test or verifiable check before merge. Add/remove rows to fit scope (typically 3–8 verifiable items) -->
+        - [ ] **QC-1 (Happy path):** ...
+        - [ ] **QC-2 (Edge / invalid input):** ...
+        - [ ] **QC-3 (Invariant / non-regression):** ...
+        - [ ] **QC-4 (Error / failure handling):** ...
     validations:
       required: true
