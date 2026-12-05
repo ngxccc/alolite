@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertCircle, RefreshCw, ShieldCheck } from "lucide-react";
+import { AlertCircle, RefreshCw } from "lucide-react";
 import {
   fetchAccountSettings,
   formatIpcError,
@@ -113,7 +113,7 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
 
   return (
     <>
-      <div className="mb-3 flex items-center justify-between gap-2">
+      <div className="mb-3 flex items-center justify-between gap-2 pl-4">
         <div className="text-base font-medium text-foreground">Trạng thái hoạt động</div>
         <Button
           type="button"
@@ -190,7 +190,7 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
         <RowDivider />
         <SwitchRow
           label="Hiển thị mục Trò chuyện lưu trữ"
-          desc="Đồng bộ trạng thái lưu trữ hội thoại (archivedChatStatus) với tài khoản Zalo."
+          desc="Đồng bộ trạng thái lưu trữ hội thoại với tài khoản Zalo."
           checked={settings.archived_chat_status}
           disabled={updatingServer}
           onChange={(v) => void applyServerPatch({ archived_chat_status: v })}
@@ -276,7 +276,6 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
         <div className="flex min-h-11 items-center justify-between gap-4 px-4 py-3">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
               <span className="text-sm text-foreground">Bảo mật hai lớp (2FA)</span>
               <Badge variant={twoFactorBadgeVariant}>{twoFactorBadgeLabel}</Badge>
             </div>
