@@ -17,7 +17,7 @@ Persistence is local SQLite encrypted at rest with bundled SQLCipher (`rusqlite`
 | Raw payloads | Keep `raw_json TEXT` for forward-compatible replay; never parse it on the hot path.                                       |
 | Foreign keys | `PRAGMA foreign_keys = ON` per connection when relations are added.                                                       |
 
-The current tables are `messages (msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json, text_folded, sender_name_folded)` with FTS5 virtual table `messages_fts`, `threads (thread_id, name, is_group, last_ts, last_seen_id, unread_ids_json, mention_ids_json, is_marked_unread, is_muted, muted_until)`, and `sync_state (key, value)`. Extend the schema with new tables instead of overloading existing columns.
+The current tables are `messages (msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json, text_folded, sender_name_folded)` with FTS5 virtual table `messages_fts`, `threads (thread_id, name, is_group, last_ts, last_seen_id, unread_ids_json, mention_ids_json, is_marked_unread, is_muted, muted_until)`, `sync_state (key, value)`, and `pending_mutations (entity_id, op_kind, thread_id, is_group, payload_json, client_updated_at_ms, attempt_count, last_error)`. Extend the schema with new tables instead of overloading existing columns.
 
 ---
 

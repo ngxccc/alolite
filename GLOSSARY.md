@@ -45,6 +45,7 @@ This glossary keeps protocol vocabulary, UI vocabulary, and storage vocabulary a
 | **CoreEngine** | UI-independent Tokio runtime (`crates/alolite-core/src/core/`) owning `Session`, WebSocket and polling loops, SQLite, and MCP/REST. `crates/alolite-desktop` and `alolite-mcp` act as thin adapters. | "backend", "service"                 |
 | **UI thread**  | The Tauri WebView event loop (`apps/desktop/src/`), which must never block on I/O.                                                                                                                   | "frontend"                           |
 | **Store**      | Local SQLite database managed by `MessageStore` (`crates/alolite-core/src/storage/`), paired with a fast-startup JSON snapshot in `storage::thread_cache`.                                           | "cache" (cache is non-authoritative) |
+| **Mutation outbox** | Per-account SQLCipher table (`pending_mutations`, schema v5) coalescing offline `setmute`, `pin`, and `mark_unread` toggles by `(entity_id, op_kind)` for pull-first reconnect reconciliation. | "retry queue", "offline log" |
 
 ## Product and workspace naming
 
@@ -89,3 +90,4 @@ Domain invariants are tagged `INV-N` here and referenced verbatim from code and 
 - **INV-7.** At most one `CallSession` is active at any time under the Single-Call Invariant. Duplicate `callId` invites are deduplicated, and concurrent incoming calls while non-`Idle` are rejected.
 - **INV-8.** Call media uses SRTP (`srtpMode: 1`, `AES-128-CM + HMAC-SHA1-80`) by default, and raw SRTP keys, unredacted peer IPs, and PCM audio are never written to logs.
 - **INV-9.** UDP media sockets and audio I/O threads never hold the `CoreEngine::session` mutex. Signaling borrows `Session` only for transient HTTP requests.
+- **INV-10.** `CoreEngine::bootstrap_snapshot` performs zero blocking network I/O, offline state mutations (`setmute`, `pin`, `mark_unread`) coalesce per `(entity_id, op_kind)` in SQLCipher, and reconnect reconciliation pulls authoritative server state first and drops stale local mutations whenever `server_ts > client_updated_at_ms`.
