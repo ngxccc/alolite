@@ -11,6 +11,7 @@ export type SettingsTab =
   | "appearance"
   | "messages"
   | "utilities"
+  | "business"
   | "update";
 
 export interface ImageViewerState {

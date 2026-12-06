@@ -17,6 +17,7 @@ import {
 } from "./deep-link";
 import { resetAccountSession } from "./session-reset";
 import { useAuthStore } from "./use-auth-store";
+import { useBusinessStore } from "./use-business-store";
 import { useCallStore } from "./use-call-store";
 import { type ChatStoreState, useChatStore } from "./use-chat-store";
 import { useContactsStore } from "./use-contacts-store";
@@ -90,6 +91,7 @@ export function bootstrapStores(snap: CoreBootstrapSnapshot): void {
   call.setVoiceCallSupport(snap.voice_call_supported, snap.voice_call_reason ?? null);
   contacts.setContactAliases(snap.contact_aliases);
   chat.setConversationLabels(snap.conversation_labels);
+  useBusinessStore.getState().setQuickMessages(snap.quick_messages);
   chat.hydrateBootstrap({
     threads: snap.threads,
     infoDrawerOpen: snap.settings.info_drawer_open,
@@ -577,6 +579,51 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
     case "ConversationLabelsSynced":
       chat.setConversationLabels(event.payload.snapshot);
       return;
+
+    case "QuickMessagesSynced":
+      useBusinessStore.getState().setQuickMessages(event.payload.snapshot);
+      return;
+
+    case "ServerAutoReplyRulesSynced":
+      useBusinessStore.getState().setServerAutoReplyRules(event.payload.snapshot);
+      return;
+
+    case "Business": {
+      const bizStore = useBusinessStore.getState();
+      const bizEv = event.payload;
+      switch (bizEv.type) {
+        case "BizAccountLoaded": {
+          const ownUin = useAuthStore.getState().uin;
+          if (ownUin && bizEv.payload.profile.user_id === ownUin) {
+            bizStore.setOwnBizProfile(bizEv.payload.profile, ownUin);
+          }
+          return;
+        }
+        case "CatalogsLoaded":
+          bizStore.setCatalogs(bizEv.payload.page);
+          return;
+        case "CatalogMutated":
+          bizStore.upsertCatalog(
+            bizEv.payload.result.item,
+            bizEv.payload.result.version_ls_catalog,
+          );
+          return;
+        case "CatalogDeleted":
+          bizStore.removeCatalog(bizEv.payload.catalog_id);
+          return;
+        case "ProductsLoaded":
+          bizStore.setCatalogProducts(bizEv.payload.catalog_id, bizEv.payload.page);
+          return;
+        case "ProductMutated":
+          bizStore.upsertProduct(bizEv.payload.result.item);
+          return;
+        case "ProductsDeleted":
+          bizStore.removeProducts(bizEv.payload.catalog_id, bizEv.payload.result.deleted_ids);
+          return;
+        default:
+          return;
+      }
+    }
 
     case "CallStateChanged":
       useCallStore.getState().applyCallState(event.payload);

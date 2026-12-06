@@ -1,4 +1,5 @@
 import { resetPendingDeepLinkState } from "./deep-link";
+import { useBusinessStore } from "./use-business-store";
 import { useCallStore } from "./use-call-store";
 import { useChatStore } from "./use-chat-store";
 import { useContactsStore } from "./use-contacts-store";
@@ -24,6 +25,7 @@ export function resetAccountSession(options: ResetAccountSessionOptions = {}): v
   useMediaCacheStore.getState().resetMediaCache();
   usePickerCatalogStore.getState().resetPickerCatalog();
   usePollStore.getState().resetPolls();
+  useBusinessStore.getState().resetBusiness();
   resetPollInFlightCache();
   useCallStore.getState().resetCall();
   useSettingsStore.getState().resetAccountSettings();

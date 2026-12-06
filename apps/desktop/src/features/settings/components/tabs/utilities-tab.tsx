@@ -1,8 +1,26 @@
 import { useEffect, useState } from "react";
-import { FileText, FolderOpen } from "lucide-react";
-import { exportDiagnosticReport, openDiagnosticsDir, spawnMultiProfile } from "@/shared/commands";
-import { useSettingsStore, useUIStore } from "@/stores";
+import {
+  Check,
+  FileText,
+  FolderOpen,
+  Image as ImageIcon,
+  Pencil,
+  RefreshCw,
+  X,
+} from "lucide-react";
+import {
+  createQuickMessage,
+  deleteQuickMessages,
+  exportDiagnosticReport,
+  formatIpcError,
+  openDiagnosticsDir,
+  spawnMultiProfile,
+  syncQuickMessages,
+  updateQuickMessage,
+} from "@/shared/commands";
+import { useBusinessStore, useSettingsStore, useUIStore } from "@/stores";
 import type { AutoReplyRule } from "@/shared/types/ipc.generated";
+import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { SectionHeading, SettingCard, SwitchRow } from "../primitives";
@@ -13,6 +31,13 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
   const autoReplyRules = useSettingsStore((s) => s.autoreplyRules);
   const loadAutoreplyRules = useSettingsStore((s) => s.loadAutoreplyRules);
   const saveAutoreplyRules = useSettingsStore((s) => s.saveAutoreplyRules);
+  const quickMessages = useBusinessStore((s) => s.quickMessages);
+  const [newQmKw, setNewQmKw] = useState("");
+  const [newQmTitle, setNewQmTitle] = useState("");
+  const [editingQmId, setEditingQmId] = useState<number | null>(null);
+  const [editingQmKw, setEditingQmKw] = useState("");
+  const [editingQmTitle, setEditingQmTitle] = useState("");
+  const [qmBusy, setQmBusy] = useState(false);
   const [newRuleKw, setNewRuleKw] = useState("");
   const [newRuleReply, setNewRuleReply] = useState("");
   const [lastDiagnosticPath, setLastDiagnosticPath] = useState<string | null>(null);
@@ -52,6 +77,194 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
               onClick={() => void spawnMultiProfile(settings.multi_profile_name)}
             >
               Mở Profile mới
+            </Button>
+          </div>
+        </div>
+      </SettingCard>
+
+      <div className="flex items-center justify-between">
+        <SectionHeading>Tin nhắn nhanh</SectionHeading>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={qmBusy}
+          onClick={async () => {
+            setQmBusy(true);
+            try {
+              await syncQuickMessages(true);
+              showToast("Đã đồng bộ tin nhắn nhanh với máy chủ", "success");
+            } catch (err) {
+              showToast(`Không thể đồng bộ tin nhắn nhanh: ${formatIpcError(err)}`, "error");
+            } finally {
+              setQmBusy(false);
+            }
+          }}
+        >
+          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+          Đồng bộ
+        </Button>
+      </div>
+      <SettingCard>
+        <div className="px-4 py-3">
+          {quickMessages.length === 0 ? (
+            <div className="pb-2 text-xs text-muted-foreground">
+              Chưa có tin nhắn nhanh. Gõ <code className="rounded bg-muted px-1">/từ_khóa</code>{" "}
+              trong khung soạn để chèn nhanh.
+            </div>
+          ) : (
+            quickMessages.map((item) => (
+              <div
+                key={item.id}
+                className="flex items-center justify-between gap-2 border-b border-border py-2 last:border-0"
+              >
+                {editingQmId === item.id ? (
+                  <div className="flex flex-1 items-center gap-1.5">
+                    <Input
+                      value={editingQmKw}
+                      onChange={(e) => setEditingQmKw(e.target.value)}
+                      placeholder="Từ khóa"
+                      className="w-32"
+                    />
+                    <Input
+                      value={editingQmTitle}
+                      onChange={(e) => setEditingQmTitle(e.target.value)}
+                      placeholder="Nội dung tin nhắn nhanh…"
+                    />
+                    <Button
+                      type="button"
+                      variant="default"
+                      size="icon-sm"
+                      disabled={qmBusy || !editingQmKw.trim() || !editingQmTitle.trim()}
+                      aria-label="Lưu tin nhắn nhanh"
+                      onClick={async () => {
+                        setQmBusy(true);
+                        try {
+                          const normalizedKw = editingQmKw.trim().replace(/^\/+/, "");
+                          if (!normalizedKw) return;
+                          await updateQuickMessage(item.id, {
+                            keyword: normalizedKw,
+                            title: editingQmTitle.trim(),
+                            media: { mode: "preserve_existing" },
+                          });
+                          setEditingQmId(null);
+                          showToast("Đã cập nhật tin nhắn nhanh", "success");
+                        } catch (err) {
+                          showToast(
+                            `Không thể cập nhật tin nhắn nhanh: ${formatIpcError(err)}`,
+                            "error",
+                          );
+                        } finally {
+                          setQmBusy(false);
+                        }
+                      }}
+                    >
+                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="Hủy sửa"
+                      onClick={() => setEditingQmId(null)}
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="min-w-0 flex-1 text-sm">
+                      <code className="rounded bg-muted px-1.5 py-0.5 text-xs">
+                        /{item.keyword}
+                      </code>{" "}
+                      {item.media_json ? (
+                        <Badge variant="secondary" className="mr-1 gap-1 px-1.5 py-0 text-[10px]">
+                          <ImageIcon className="h-2.5 w-2.5" aria-hidden="true" />
+                          Ảnh
+                        </Badge>
+                      ) : null}
+                      <span className="text-foreground">{item.title}</span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        disabled={qmBusy}
+                        aria-label={`Sửa tin nhắn nhanh ${item.keyword}`}
+                        onClick={() => {
+                          setEditingQmId(item.id);
+                          setEditingQmKw(item.keyword);
+                          setEditingQmTitle(item.title);
+                        }}
+                      >
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="sm"
+                        disabled={qmBusy}
+                        onClick={async () => {
+                          setQmBusy(true);
+                          try {
+                            await deleteQuickMessages([item.id]);
+                            showToast("Đã xóa tin nhắn nhanh", "success");
+                          } catch (err) {
+                            showToast(
+                              `Không thể xóa tin nhắn nhanh: ${formatIpcError(err)}`,
+                              "error",
+                            );
+                          } finally {
+                            setQmBusy(false);
+                          }
+                        }}
+                      >
+                        Xóa
+                      </Button>
+                    </div>
+                  </>
+                )}
+              </div>
+            ))
+          )}
+          <div className="mt-2 flex gap-1.5">
+            <Input
+              value={newQmKw}
+              onChange={(e) => setNewQmKw(e.target.value)}
+              placeholder="Từ khóa (vd. chao)"
+              className="w-40"
+            />
+            <Input
+              value={newQmTitle}
+              onChange={(e) => setNewQmTitle(e.target.value)}
+              placeholder="Nội dung tin nhắn nhanh…"
+            />
+            <Button
+              type="button"
+              variant="default"
+              disabled={qmBusy || !newQmKw.trim() || !newQmTitle.trim()}
+              onClick={async () => {
+                setQmBusy(true);
+                try {
+                  const normalizedKw = newQmKw.trim().replace(/^\/+/, "");
+                  if (!normalizedKw) return;
+                  await createQuickMessage({
+                    keyword: normalizedKw,
+                    title: newQmTitle.trim(),
+                    media_json: null,
+                  });
+                  setNewQmKw("");
+                  setNewQmTitle("");
+                  showToast("Đã tạo tin nhắn nhanh", "success");
+                } catch (err) {
+                  showToast(`Không thể tạo tin nhắn nhanh: ${formatIpcError(err)}`, "error");
+                } finally {
+                  setQmBusy(false);
+                }
+              }}
+            >
+              Thêm
             </Button>
           </div>
         </div>

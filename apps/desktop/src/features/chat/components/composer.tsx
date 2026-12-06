@@ -30,6 +30,7 @@ import { extractFirstUrl } from "@/shared/utils/text";
 import { matchStickerSuggestKeyword } from "@/features/chat/utils/sticker-suggest";
 import {
   useAuthStore,
+  useBusinessStore,
   useChatStore,
   useMediaCacheStore,
   usePickerCatalogStore,
@@ -45,7 +46,15 @@ import {
   type MentionCandidate,
   type PendingComposerMention,
 } from "@/features/chat/utils/composer-mentions";
+import {
+  applyQuickMessageSelection,
+  filterQuickMessageCandidates,
+  findActiveQuickMessageTrigger,
+  type ActiveQuickMessageTrigger,
+} from "@/features/chat/utils/composer-quick-messages";
+import type { QuickMessageItem } from "@/shared/types/ipc.generated";
 import { MentionSuggestionsPopup } from "./mention-suggestions-popup";
+import { QuickMessageSuggestionsPopup } from "./quick-message-suggestions-popup";
 import { CreatePollDialog } from "./create-poll-dialog";
 import { StickerPickerPopover, StickerThumb } from "./sticker-picker-popover";
 
@@ -69,6 +78,10 @@ export function Composer({ thread }: ComposerProps) {
   const [mentionTrigger, setMentionTrigger] = useState<ActiveMentionTrigger | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [dismissedTriggerStart, setDismissedTriggerStart] = useState<number | null>(null);
+  const quickMessages = useBusinessStore((s) => s.quickMessages);
+  const [qmTrigger, setQmTrigger] = useState<ActiveQuickMessageTrigger | null>(null);
+  const [qmIndex, setQmIndex] = useState(0);
+  const [dismissedQmStart, setDismissedQmStart] = useState<number | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const requestedRosterRef = useRef<Set<string>>(new Set());
   const [stickerOpen, setStickerOpen] = useState(false);
@@ -95,12 +108,26 @@ export function Composer({ thread }: ComposerProps) {
   const isMentionPopupOpen = mentionCandidates.length > 0;
   const activeMentionIndex =
     mentionCandidates.length > 0 ? Math.min(mentionIndex, mentionCandidates.length - 1) : 0;
+  const canSuggestQuickMessages =
+    (settings?.quick_messages_enabled ?? true) && quickMessages.length > 0;
+  const qmCandidates =
+    !isMentionPopupOpen &&
+    canSuggestQuickMessages &&
+    qmTrigger &&
+    dismissedQmStart !== qmTrigger.start
+      ? filterQuickMessageCandidates(quickMessages, qmTrigger.query)
+      : [];
+  const isQmPopupOpen = qmCandidates.length > 0;
+  const activeQmIndex = qmCandidates.length > 0 ? Math.min(qmIndex, qmCandidates.length - 1) : 0;
 
   useEffect(() => {
     setPendingMentions([]);
     setMentionTrigger(null);
     setMentionIndex(0);
     setDismissedTriggerStart(null);
+    setQmTrigger(null);
+    setQmIndex(0);
+    setDismissedQmStart(null);
     setCreatePollOpen(false);
   }, [thread.id]);
 
@@ -186,6 +213,9 @@ export function Composer({ thread }: ComposerProps) {
         text.trim(),
       );
       setText("");
+      setQmTrigger(null);
+      setQmIndex(0);
+      setDismissedQmStart(null);
       return;
     }
     const clean = text.trim();
@@ -196,6 +226,9 @@ export function Composer({ thread }: ComposerProps) {
     setMentionTrigger(null);
     setMentionIndex(0);
     setDismissedTriggerStart(null);
+    setQmTrigger(null);
+    setQmIndex(0);
+    setDismissedQmStart(null);
     if (replyingTo) {
       const quoted = replyingTo;
       setReplyingTo(null);
@@ -206,16 +239,39 @@ export function Composer({ thread }: ComposerProps) {
   };
 
   const syncMentionTrigger = (val: string, caret: number) => {
-    if (!canSuggestMentions) {
+    if (canSuggestMentions) {
+      const nextTrigger = findActiveMentionTrigger(val, caret);
+      setMentionTrigger(nextTrigger);
+      setMentionIndex(0);
+      if (!nextTrigger || nextTrigger.start !== dismissedTriggerStart) {
+        setDismissedTriggerStart(null);
+      }
+    } else {
       setMentionTrigger(null);
-      return;
     }
-    const nextTrigger = findActiveMentionTrigger(val, caret);
-    setMentionTrigger(nextTrigger);
-    setMentionIndex(0);
-    if (!nextTrigger || nextTrigger.start !== dismissedTriggerStart) {
-      setDismissedTriggerStart(null);
+    const nextQm = canSuggestQuickMessages ? findActiveQuickMessageTrigger(val, caret) : null;
+    setQmTrigger(nextQm);
+    setQmIndex(0);
+    if (!nextQm || nextQm.start !== dismissedQmStart) {
+      setDismissedQmStart(null);
     }
+  };
+
+  const handleSelectQuickMessage = (item: QuickMessageItem) => {
+    if (!qmTrigger) return;
+    const result = applyQuickMessageSelection(text, qmTrigger, item);
+    setPendingMentions((prev) => reconcilePendingMentions(text, result.text, prev));
+    setText(result.text);
+    setQmTrigger(null);
+    setQmIndex(0);
+    setDismissedQmStart(null);
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(result.caret, result.caret);
+      }
+    });
   };
 
   const handleSelectMention = (candidate: MentionCandidate) => {
@@ -261,6 +317,35 @@ export function Composer({ thread }: ComposerProps) {
           setDismissedTriggerStart(mentionTrigger.start);
         }
         setMentionTrigger(null);
+        return;
+      }
+    }
+
+    if (isQmPopupOpen) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setQmIndex((prev) => (prev + 1) % qmCandidates.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setQmIndex((prev) => (prev - 1 + qmCandidates.length) % qmCandidates.length);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        const chosen = qmCandidates[activeQmIndex];
+        if (chosen) {
+          e.preventDefault();
+          handleSelectQuickMessage(chosen);
+          return;
+        }
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (qmTrigger) {
+          setDismissedQmStart(qmTrigger.start);
+        }
+        setQmTrigger(null);
         return;
       }
     }
@@ -325,6 +410,9 @@ export function Composer({ thread }: ComposerProps) {
     const sent = await pickAndSendAttachment(thread.id, thread.is_group, imagesOnly, text.trim());
     if (sent) {
       setText("");
+      setQmTrigger(null);
+      setQmIndex(0);
+      setDismissedQmStart(null);
     }
   };
 
@@ -371,6 +459,13 @@ export function Composer({ thread }: ComposerProps) {
           onHoverIndex={setMentionIndex}
           onSelect={handleSelectMention}
         />
+      ) : isQmPopupOpen ? (
+        <QuickMessageSuggestionsPopup
+          candidates={qmCandidates}
+          activeIndex={activeQmIndex}
+          onHoverIndex={setQmIndex}
+          onSelect={handleSelectQuickMessage}
+        />
       ) : null}
       {composerStickerSuggestions.length > 0 && text.trim().length >= 2 ? (
         <div className="flex gap-1.5 overflow-x-auto pb-1">
@@ -388,6 +483,9 @@ export function Composer({ thread }: ComposerProps) {
                     thread.is_group,
                   );
                   setText("");
+                  setQmTrigger(null);
+                  setQmIndex(0);
+                  setDismissedQmStart(null);
                 }}
               />
             </div>

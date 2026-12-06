@@ -9,6 +9,10 @@ import type {
   AppSettings,
   AudioDeviceList,
   AutoReplyRule,
+  BusinessCommand,
+  QuickMessageCreateDraft,
+  QuickMessageUpdateDraft,
+  ServerAutoReplyDraft,
   ChatMessage,
   CoreBootstrapSnapshot,
   CoreCommand,
@@ -436,6 +440,23 @@ export const ipc = {
   getAutoreplyRules: () => call<AutoReplyRule[]>("get_autoreply_rules"),
   saveAutoreplyRules: (rules: AutoReplyRule[]) =>
     dispatchStrict({ type: "SaveAutoreplyRules", payload: { rules } }),
+  syncQuickMessages: (forceFull = false) =>
+    dispatchStrict({ type: "SyncQuickMessages", payload: { force_full: forceFull } }),
+  createQuickMessage: (draft: QuickMessageCreateDraft) =>
+    dispatchStrict({ type: "CreateQuickMessage", payload: { draft } }),
+  updateQuickMessage: (itemId: number, draft: QuickMessageUpdateDraft) =>
+    dispatchStrict({ type: "UpdateQuickMessage", payload: { item_id: itemId, draft } }),
+  deleteQuickMessages: (itemIds: number[]) =>
+    dispatchStrict({ type: "DeleteQuickMessages", payload: { item_ids: itemIds } }),
+  syncServerAutoReplyRules: () => dispatchStrict({ type: "SyncServerAutoReplyRules" }),
+  createServerAutoReplyRule: (draft: ServerAutoReplyDraft) =>
+    dispatchStrict({ type: "CreateServerAutoReplyRule", payload: { draft } }),
+  updateServerAutoReplyRule: (id: number, draft: ServerAutoReplyDraft) =>
+    dispatchStrict({ type: "UpdateServerAutoReplyRule", payload: { id, draft } }),
+  deleteServerAutoReplyRule: (id: number) =>
+    dispatchStrict({ type: "DeleteServerAutoReplyRule", payload: { id } }),
+  dispatchBusinessCommand: (cmd: BusinessCommand) =>
+    dispatchStrict({ type: "Business", payload: cmd }),
   getDevDiagnostics: () => call<DevDiagnosticsSnapshot>("get_dev_diagnostics"),
   openPathInOs: (path: string) => call<void>("open_path_in_os", { path }),
   spawnMultiProfile: (profile: string) => call<void>("spawn_multi_profile", { profile }),

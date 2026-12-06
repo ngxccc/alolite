@@ -6,4 +6,5 @@ export { SyncTab } from "./sync-tab";
 export { AppearanceTab } from "./appearance-tab";
 export { MessagesTab } from "./messages-tab";
 export { UtilitiesTab } from "./utilities-tab";
+export { BusinessTab } from "./business-tab";
 export { UpdateTab } from "./update-tab";

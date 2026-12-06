@@ -1,6 +1,7 @@
 import type React from "react";
 import { useEffect } from "react";
 import {
+  Briefcase,
   Cloud,
   Lock,
   MessageSquare,
@@ -16,10 +17,18 @@ import { Button } from "@/shared/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/shared/ui/dialog";
 import { ScrollArea } from "@/shared/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
-import { useAuthStore, useSettingsStore, useUIStore, type SettingsTab } from "@/stores";
+import { fetchBizAccount } from "@/shared/commands";
+import {
+  useAuthStore,
+  useBusinessStore,
+  useSettingsStore,
+  useUIStore,
+  type SettingsTab,
+} from "@/stores";
 import {
   AccountTab,
   AppearanceTab,
+  BusinessTab,
   CallTab,
   GeneralTab,
   MessagesTab,
@@ -43,6 +52,7 @@ const SETTINGS_TABS: {
   { id: "appearance", label: "Giao diện", icon: Palette },
   { id: "messages", label: "Tin nhắn", icon: MessageSquare },
   { id: "utilities", label: "Tiện ích", icon: Wrench },
+  { id: "business", label: "zBusiness", icon: Briefcase },
   { id: "update", label: "Cập nhật", icon: Sparkles },
 ];
 
@@ -55,6 +65,7 @@ const TAB_COMPONENTS: Record<SettingsTab, React.ComponentType<SettingsTabProps>>
   appearance: AppearanceTab,
   messages: MessagesTab,
   utilities: UtilitiesTab,
+  business: BusinessTab,
   update: UpdateTab,
 };
 
@@ -65,6 +76,13 @@ export function SettingsModal() {
   const settings = useSettingsStore((s) => s.settings);
   const updateSettings = useSettingsStore((s) => s.updateSettings);
   const refreshSavedAccounts = useAuthStore((s) => s.refreshSavedAccounts);
+  const loggedIn = useAuthStore((s) => s.loggedIn);
+  const ownUin = useAuthStore((s) => s.uin);
+  const ownBizProfile = useBusinessStore((s) => s.ownBizProfile);
+  const ownBizCheckedForUin = useBusinessStore((s) => s.ownBizCheckedForUin);
+  const markOwnBizChecked = useBusinessStore((s) => s.markOwnBizChecked);
+  const clearOwnBizChecked = useBusinessStore((s) => s.clearOwnBizChecked);
+  const isBusinessAccount = Boolean(ownBizProfile?.is_business && ownBizProfile.user_id === ownUin);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -73,9 +91,24 @@ export function SettingsModal() {
     }
   }, [settingsOpen, activeSettingsTab, refreshSavedAccounts]);
 
+  useEffect(() => {
+    if (!settingsOpen || !loggedIn || !ownUin) return;
+    if (ownBizCheckedForUin === ownUin) return;
+    markOwnBizChecked(ownUin);
+    void fetchBizAccount(ownUin).catch((err) => {
+      clearOwnBizChecked();
+      console.debug("[zBusiness] probe failed:", err);
+    });
+  }, [settingsOpen, loggedIn, ownUin, ownBizCheckedForUin, markOwnBizChecked, clearOwnBizChecked]);
+
   if (!settingsOpen || !settings) return null;
 
-  const ActiveTabContent = TAB_COMPONENTS[activeSettingsTab];
+  const effectiveTab: SettingsTab =
+    activeSettingsTab === "business" && !isBusinessAccount ? "general" : activeSettingsTab;
+  const visibleTabs = isBusinessAccount
+    ? SETTINGS_TABS
+    : SETTINGS_TABS.filter((item) => item.id !== "business");
+  const ActiveTabContent = TAB_COMPONENTS[effectiveTab];
 
   return (
     <Dialog open={settingsOpen} onOpenChange={(open) => !open && setSettingsOpen(false)}>
@@ -85,7 +118,7 @@ export function SettingsModal() {
       >
         <Tabs
           orientation="vertical"
-          value={activeSettingsTab}
+          value={effectiveTab}
           onValueChange={(value) => setSettingsOpen(true, value as SettingsTab)}
           className="w-44 shrink-0 flex-col gap-0 overflow-y-auto bg-card px-2 py-4 sm:w-48"
         >
@@ -94,7 +127,7 @@ export function SettingsModal() {
           </DialogTitle>
 
           <TabsList variant="line" className="w-full gap-0.5 p-0">
-            {SETTINGS_TABS.map((item) => {
+            {visibleTabs.map((item) => {
               const Icon = item.icon;
               return (
                 <TabsTrigger
