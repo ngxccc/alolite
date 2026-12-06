@@ -135,11 +135,12 @@ export function GroupBoardSection({ thread }: GroupBoardSectionProps) {
 
   return (
     <div className="border-b border-border">
-      <button
+      <Button
         type="button"
+        variant="ghost"
         aria-expanded={expanded}
         onClick={() => setExpanded((prev) => !prev)}
-        className="flex w-full items-center justify-between px-4 py-3 text-left transition-colors hover:bg-muted/40"
+        className="flex h-auto w-full cursor-pointer items-center justify-between rounded-none px-4 py-3 text-left transition-colors hover:bg-muted/40"
       >
         <span className="text-xs font-semibold text-foreground">Bảng tin nhóm</span>
         {expanded ? (
@@ -147,7 +148,7 @@ export function GroupBoardSection({ thread }: GroupBoardSectionProps) {
         ) : (
           <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
         )}
-      </button>
+      </Button>
 
       {expanded ? (
         <div className="flex flex-col gap-2.5 px-4 pb-3">
@@ -347,16 +348,18 @@ export function GroupBoardSection({ thread }: GroupBoardSectionProps) {
 
                       {canRsvp ? (
                         <div className="flex flex-col gap-1">
-                          <button
+                          <Button
                             type="button"
-                            className="flex items-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+                            variant="ghost"
+                            size="xs"
+                            className="h-auto w-fit justify-start gap-1.5 px-1 py-0.5 text-[11px] font-normal text-muted-foreground hover:text-foreground"
                             onClick={() => handleToggleRsvpList(rem.topic_id)}
                           >
                             <Users className="h-3 w-3" aria-hidden="true" />
                             <span className="tabular-nums">
                               Tham gia: {rem.accept_count} • Từ chối: {rem.reject_count}
                             </span>
-                          </button>
+                          </Button>
                           {expandedRsvpId === rem.topic_id && rsvp ? (
                             <div className="rounded bg-muted/40 px-2 py-1 text-[11px] text-muted-foreground tabular-nums">
                               <div>
