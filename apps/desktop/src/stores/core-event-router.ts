@@ -92,6 +92,7 @@ export function bootstrapStores(snap: CoreBootstrapSnapshot): void {
   contacts.setContactAliases(snap.contact_aliases);
   chat.setConversationLabels(snap.conversation_labels);
   useBusinessStore.getState().setQuickMessages(snap.quick_messages);
+  chat.hydrateDrafts(snap.logged_in ? snap.uin : null);
   chat.hydrateBootstrap({
     threads: snap.threads,
     infoDrawerOpen: snap.settings.info_drawer_open,
@@ -136,6 +137,7 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
         displayName: event.payload.name,
         avatar: event.payload.avatar,
       });
+      chat.hydrateDrafts(event.payload.uin);
       auth.setSavedAccounts(
         auth.savedAccounts.map((a) => ({
           ...a,
@@ -185,6 +187,7 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       );
       void auth.refreshSavedAccounts();
       resetAccountSession();
+      chat.hydrateDrafts(event.payload.uin);
       contacts.setContactAliases(event.payload.contact_aliases);
       chat.setThreads(event.payload.threads);
       chat.selectThread(null);

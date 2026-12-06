@@ -1,4 +1,11 @@
 import {
+  normalizeThreadDraft,
+  resolveDraftReplyTarget,
+  type ThreadDraft,
+  type ThreadDraftInput,
+} from "@/shared/domain/thread-drafts";
+import { readThreadDrafts, writeThreadDrafts } from "@/shared/lib/thread-drafts-storage";
+import {
   formatThreadMessagePreview,
   hasOriginalMessageContent,
   RECALLED_PLACEHOLDER,
@@ -57,6 +64,8 @@ export interface ChatStoreState {
   >;
   renderLimitByThread: Record<string, number | undefined>;
 
+  draftsByThread: Record<string, ThreadDraft | undefined>;
+  activeDraftUin: string | null;
   replyingTo: ChatMessage | null;
   forwardMsg: ChatMessage | null;
   filterStarredOnly: boolean;
@@ -79,6 +88,9 @@ export interface ChatStoreState {
   setInboxTab: (tab: InboxTab) => void;
   setSearchQuery: (query: string) => void;
 
+  hydrateDrafts: (uin: string | null) => void;
+  upsertThreadDraft: (threadId: string, draft: ThreadDraftInput) => void;
+  clearThreadDraft: (threadId: string) => void;
   setReplyingTo: (msg: ChatMessage | null) => void;
   setForwardMsg: (msg: ChatMessage | null) => void;
   toggleFilterStarredOnly: () => void;
@@ -158,6 +170,8 @@ export const useChatStore = create<ChatStoreState>()(
     localHistoryPageByThread: {},
     renderLimitByThread: {},
 
+    draftsByThread: {},
+    activeDraftUin: null,
     replyingTo: null,
     forwardMsg: null,
     filterStarredOnly: false,
@@ -206,16 +220,69 @@ export const useChatStore = create<ChatStoreState>()(
     selectThread: (threadId) =>
       set((state) => {
         state.selectedThreadId = threadId;
-        state.replyingTo = null;
         state.quoteHighlightId = null;
-        if (threadId) {
-          const target = state.threads.find((t) => t.id === threadId);
-          if (target) {
-            advanceUnreadSeenFromMessages(target);
-            syncThreadsIndex(state);
-          }
+        const target = threadId ? state.threads.find((t) => t.id === threadId) : undefined;
+        const draft = threadId ? state.draftsByThread[threadId] : undefined;
+        state.replyingTo = resolveDraftReplyTarget(target, draft);
+        if (target) {
+          advanceUnreadSeenFromMessages(target);
+          syncThreadsIndex(state);
         }
       }),
+
+    hydrateDrafts: (uin) => {
+      const cleanUin = uin?.trim() || null;
+      const loaded = cleanUin ? readThreadDrafts(cleanUin) : {};
+      set((state) => {
+        state.activeDraftUin = cleanUin;
+        state.draftsByThread = loaded;
+        if (state.selectedThreadId && !state.replyingTo) {
+          const target = state.threadsById[state.selectedThreadId];
+          state.replyingTo = resolveDraftReplyTarget(target, loaded[state.selectedThreadId]);
+        }
+      });
+    },
+
+    upsertThreadDraft: (threadId, draft) => {
+      if (!threadId) return;
+      const normalized = normalizeThreadDraft(draft);
+      if (!normalized) {
+        get().clearThreadDraft(threadId);
+        return;
+      }
+      const existing = get().draftsByThread[threadId];
+      if (
+        existing &&
+        existing.text === normalized.text &&
+        existing.replyToId === normalized.replyToId &&
+        existing.pendingMentions.length === normalized.pendingMentions.length &&
+        existing.pendingMentions.every((m, idx) => {
+          const other = normalized.pendingMentions[idx];
+          if (!other) return false;
+          return (
+            m.uid === other.uid &&
+            m.start === other.start &&
+            m.end === other.end &&
+            m.type === other.type &&
+            m.label === other.label
+          );
+        })
+      ) {
+        return;
+      }
+      set((state) => {
+        state.draftsByThread[threadId] = normalized;
+        writeThreadDrafts(state.activeDraftUin, state.draftsByThread);
+      });
+    },
+
+    clearThreadDraft: (threadId) => {
+      if (!threadId || !get().draftsByThread[threadId]) return;
+      set((state) => {
+        delete state.draftsByThread[threadId];
+        writeThreadDrafts(state.activeDraftUin, state.draftsByThread);
+      });
+    },
 
     setThreadFilter: (filter) =>
       set((state) => {
@@ -465,6 +532,16 @@ export const useChatStore = create<ChatStoreState>()(
       const targets = new Set([threadId, ...aliases]);
       set((state) => {
         state.threads = state.threads.filter((t) => !targets.has(t.id));
+        let draftsChanged = false;
+        for (const id of targets) {
+          if (state.draftsByThread[id]) {
+            delete state.draftsByThread[id];
+            draftsChanged = true;
+          }
+        }
+        if (draftsChanged) {
+          writeThreadDrafts(state.activeDraftUin, state.draftsByThread);
+        }
         syncThreadsIndex(state);
         if (state.selectedThreadId && targets.has(state.selectedThreadId)) {
           state.selectedThreadId = null;
@@ -491,6 +568,29 @@ export const useChatStore = create<ChatStoreState>()(
           if (state.replyingTo?.id === msgId) state.replyingTo = null;
           if (state.forwardMsg?.id === msgId) state.forwardMsg = null;
           if (state.quoteHighlightId === msgId) state.quoteHighlightId = null;
+        } else if (state.replyingTo?.ts === ts) {
+          state.replyingTo = null;
+        }
+        const draft = state.draftsByThread[threadId];
+        if (
+          draft?.replyToId &&
+          ((msgId && draft.replyToId === msgId) || (!msgId && draft.replyTo?.ts === ts))
+        ) {
+          const updated = normalizeThreadDraft(
+            {
+              text: draft.text,
+              replyToId: null,
+              replyTo: null,
+              pendingMentions: draft.pendingMentions,
+            },
+            draft.updatedAt,
+          );
+          if (updated) {
+            state.draftsByThread[threadId] = updated;
+          } else {
+            delete state.draftsByThread[threadId];
+          }
+          writeThreadDrafts(state.activeDraftUin, state.draftsByThread);
         }
         syncThreadsIndex(state);
       }),
@@ -523,6 +623,29 @@ export const useChatStore = create<ChatStoreState>()(
           }
         }
         if (touched) {
+          const matchesTarget = (target: ChatMessage | null | undefined) =>
+            Boolean(target && ((msgId && target.id === msgId) || (!msgId && target.ts === ts)));
+          if (state.selectedThreadId === threadId && matchesTarget(state.replyingTo)) {
+            state.replyingTo = null;
+          }
+          const draft = state.draftsByThread[threadId];
+          if (draft && (matchesTarget(draft.replyTo) || (msgId && draft.replyToId === msgId))) {
+            const updated = normalizeThreadDraft(
+              {
+                text: draft.text,
+                replyToId: null,
+                replyTo: null,
+                pendingMentions: draft.pendingMentions,
+              },
+              draft.updatedAt,
+            );
+            if (updated) {
+              state.draftsByThread[threadId] = updated;
+            } else {
+              delete state.draftsByThread[threadId];
+            }
+            writeThreadDrafts(state.activeDraftUin, state.draftsByThread);
+          }
           const newest = thread.messages.at(-1);
           if (newest) {
             thread.preview = formatThreadMessagePreview(newest, preserveRecalled);
@@ -578,6 +701,8 @@ export const useChatStore = create<ChatStoreState>()(
         historyReachedStart: {},
         localHistoryPageByThread: {},
         renderLimitByThread: {},
+        draftsByThread: {},
+        activeDraftUin: null,
         replyingTo: null,
         forwardMsg: null,
         filterStarredOnly: false,

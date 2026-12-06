@@ -324,7 +324,7 @@ export function ChatArea() {
         })}
       </ChatMessageList>
 
-      <Composer thread={thread} />
+      <Composer key={thread.id} thread={thread} />
     </main>
   );
 }

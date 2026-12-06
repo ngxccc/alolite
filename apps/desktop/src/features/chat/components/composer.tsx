@@ -145,14 +145,19 @@ export function Composer({ thread }: ComposerProps) {
   const currentUserUin = useAuthStore((s) => s.uin);
   const replyingTo = useChatStore((s) => s.replyingTo);
   const setReplyingTo = useChatStore((s) => s.setReplyingTo);
+  const upsertThreadDraft = useChatStore((s) => s.upsertThreadDraft);
+  const clearThreadDraft = useChatStore((s) => s.clearThreadDraft);
   const linkMetadataCache = useMediaCacheStore((s) => s.linkMetadataCache);
   const composerStickerSuggestions = useMediaCacheStore((s) => s.composerStickerSuggestions);
   const stickerSuggestKeywords = useMediaCacheStore((s) => s.stickerSuggestKeywords);
   const stickerSuggestMaxWords = useMediaCacheStore((s) => s.stickerSuggestMaxWords);
   const recordRecentSticker = usePickerCatalogStore((s) => s.recordRecentSticker);
   const setComposerStickerSuggestions = useMediaCacheStore((s) => s.setComposerStickerSuggestions);
-  const [text, setText] = useState("");
-  const [pendingMentions, setPendingMentions] = useState<readonly PendingComposerMention[]>([]);
+  const [initialDraft] = useState(() => useChatStore.getState().draftsByThread[thread.id]);
+  const [text, setText] = useState(() => initialDraft?.text ?? "");
+  const [pendingMentions, setPendingMentions] = useState<readonly PendingComposerMention[]>(() =>
+    initialDraft?.pendingMentions ? [...initialDraft.pendingMentions] : [],
+  );
   const [mentionTrigger, setMentionTrigger] = useState<ActiveMentionTrigger | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [dismissedTriggerStart, setDismissedTriggerStart] = useState<number | null>(null);
@@ -211,7 +216,6 @@ export function Composer({ thread }: ComposerProps) {
 
   useEffect(() => {
     selectionRef.current = { start: 0, end: 0 };
-    setPendingMentions([]);
     setMentionTrigger(null);
     setMentionIndex(0);
     setDismissedTriggerStart(null);
@@ -220,6 +224,15 @@ export function Composer({ thread }: ComposerProps) {
     setDismissedQmStart(null);
     setCreatePollOpen(false);
   }, [thread.id]);
+
+  useEffect(() => {
+    upsertThreadDraft(thread.id, {
+      text,
+      replyToId: replyingTo?.id ?? null,
+      replyTo: replyingTo,
+      pendingMentions,
+    });
+  }, [thread.id, text, pendingMentions, replyingTo, upsertThreadDraft]);
 
   useEffect(() => {
     if (!replyingTo || isSendLocked) return;
@@ -312,9 +325,11 @@ export function Composer({ thread }: ComposerProps) {
         text.trim(),
       );
       setText("");
+      setPendingMentions([]);
       setQmTrigger(null);
       setQmIndex(0);
       setDismissedQmStart(null);
+      clearThreadDraft(thread.id);
       return;
     }
     const clean = text.trim();
@@ -328,6 +343,7 @@ export function Composer({ thread }: ComposerProps) {
     setQmTrigger(null);
     setQmIndex(0);
     setDismissedQmStart(null);
+    clearThreadDraft(thread.id);
     if (replyingTo) {
       const quoted = replyingTo;
       setReplyingTo(null);
@@ -549,9 +565,11 @@ export function Composer({ thread }: ComposerProps) {
     const sent = await pickAndSendAttachment(thread.id, thread.is_group, imagesOnly, text.trim());
     if (sent) {
       setText("");
+      setPendingMentions([]);
       setQmTrigger(null);
       setQmIndex(0);
       setDismissedQmStart(null);
+      clearThreadDraft(thread.id);
     }
   };
 
@@ -622,9 +640,11 @@ export function Composer({ thread }: ComposerProps) {
                     thread.is_group,
                   );
                   setText("");
+                  setPendingMentions([]);
                   setQmTrigger(null);
                   setQmIndex(0);
                   setDismissedQmStart(null);
+                  clearThreadDraft(thread.id);
                 }}
               />
             </div>

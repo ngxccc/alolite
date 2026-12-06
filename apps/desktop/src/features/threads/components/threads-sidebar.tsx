@@ -82,6 +82,7 @@ import {
   removeRecentSearch,
   type RecentThreadSearch,
 } from "@/shared/lib/recent-searches";
+import { hasVisibleDraftIndicator } from "@/shared/domain/thread-drafts";
 import { cn } from "cn";
 import {
   useAuthStore,
@@ -129,6 +130,7 @@ function cleanSidebarPreview(raw: string): string {
 export function ThreadsSidebar() {
   const currentUin = useAuthStore((s) => s.uin);
   const threads = useChatStore((s) => s.threads);
+  const draftsByThread = useChatStore((s) => s.draftsByThread);
   const selectedThreadId = useChatStore((s) => s.selectedThreadId);
   const threadFilter = useChatStore((s) => s.threadFilter);
   const inboxTab = useChatStore((s) => s.inboxTab);
@@ -1171,6 +1173,8 @@ export function ThreadsSidebar() {
               const pinned = isThreadPinned(t, settings);
               const unread = threadUnreadCount(t);
               const hasDot = unread > 0 || t.unread.marked_unread;
+              const draft = draftsByThread[t.id];
+              const showDraft = hasVisibleDraftIndicator(draft);
               const showOnlineStatus = settings?.show_online_status ?? true;
               const isOnline =
                 !t.is_group &&
@@ -1260,16 +1264,23 @@ export function ThreadsSidebar() {
                             hasDot ? "font-medium text-foreground" : "text-muted-foreground",
                           )}
                         >
-                          {(() => {
-                            const cleaned = cleanSidebarPreview(t.preview);
-                            return t.presentation.last_outgoing &&
-                              !cleaned.startsWith("Bạn:") &&
-                              !cleaned.startsWith("You:")
-                              ? `Bạn: ${cleaned || "Hình ảnh"}`
-                              : t.is_group && t.presentation.last_sender && !cleaned.includes(":")
-                                ? `${t.presentation.last_sender}: ${cleaned}`
-                                : cleaned || "Chưa có tin nhắn";
-                          })()}
+                          {showDraft && draft ? (
+                            <>
+                              <span className="font-medium text-destructive">[Nháp]</span>{" "}
+                              {draft.text.trim()}
+                            </>
+                          ) : (
+                            (() => {
+                              const cleaned = cleanSidebarPreview(t.preview);
+                              return t.presentation.last_outgoing &&
+                                !cleaned.startsWith("Bạn:") &&
+                                !cleaned.startsWith("You:")
+                                ? `Bạn: ${cleaned || "Hình ảnh"}`
+                                : t.is_group && t.presentation.last_sender && !cleaned.includes(":")
+                                  ? `${t.presentation.last_sender}: ${cleaned}`
+                                  : cleaned || "Chưa có tin nhắn";
+                            })()
+                          )}
                         </span>
                         <span className="inline-flex shrink-0 items-center gap-1">
                           {threadLabel ? (
