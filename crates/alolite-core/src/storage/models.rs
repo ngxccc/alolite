@@ -176,6 +176,8 @@ pub struct CachedMessageWireData {
     pub reply_to_sender: Option<serde_json::Value>,
     #[serde(rename = "reply_to_text")]
     pub reply_to_text: Option<serde_json::Value>,
+    #[serde(rename = "quote")]
+    pub quote: Option<serde_json::Value>,
     #[serde(rename = "reactions")]
     pub reactions: Option<Vec<serde_json::Value>>,
     #[serde(rename = "is_pinned")]
@@ -222,15 +224,36 @@ impl CachedMessageWireData {
     }
 
     pub fn reply_to_id(&self) -> Option<String> {
-        opt_string(self.reply_to_id.as_ref())
+        opt_string(self.reply_to_id.as_ref()).or_else(|| {
+            self.quote
+                .as_ref()
+                .and_then(
+                    crate::protocol::messaging::polling::parse::QuoteWireData::from_wire_value,
+                )
+                .and_then(|q| q.message_id())
+        })
     }
 
     pub fn reply_to_sender(&self) -> Option<String> {
-        opt_string(self.reply_to_sender.as_ref())
+        opt_string(self.reply_to_sender.as_ref()).or_else(|| {
+            self.quote
+                .as_ref()
+                .and_then(
+                    crate::protocol::messaging::polling::parse::QuoteWireData::from_wire_value,
+                )
+                .and_then(|q| q.sender())
+        })
     }
 
     pub fn reply_to_text(&self) -> Option<String> {
-        opt_string(self.reply_to_text.as_ref())
+        opt_string(self.reply_to_text.as_ref()).or_else(|| {
+            self.quote
+                .as_ref()
+                .and_then(
+                    crate::protocol::messaging::polling::parse::QuoteWireData::from_wire_value,
+                )
+                .and_then(|q| q.text())
+        })
     }
 
     pub fn reactions(&self) -> Vec<String> {
@@ -800,5 +823,28 @@ mod tests {
         assert_eq!(stored_oa.msg_type, "chat.list.action");
         let hydrated_oa = stored_message_to_chat_message(stored_oa);
         assert!(hydrated_oa.is_oa());
+    }
+
+    #[test]
+    fn stored_message_hydrates_stringified_quote_metadata() {
+        let sm = StoredMessage {
+            msg_id: "m-quote-1".into(),
+            thread_id: "t-1".into(),
+            sender_id: "0".into(),
+            sender_name: "Me".into(),
+            text: "reply".into(),
+            msg_type: "webchat".into(),
+            ts: 1_700_000_000_000,
+            is_outgoing: true,
+            raw_json: serde_json::json!({
+                "quote": r#"{"globalMsgId":"m-orig","fromD":"Duy Lam","msg":"original"}"#
+            })
+            .to_string(),
+            is_recalled: false,
+        };
+        let hydrated = stored_message_to_chat_message(sm);
+        assert_eq!(hydrated.reply_to_id.as_deref(), Some("m-orig"));
+        assert_eq!(hydrated.reply_to_sender.as_deref(), Some("Duy Lam"));
+        assert_eq!(hydrated.reply_to_text.as_deref(), Some("original"));
     }
 }

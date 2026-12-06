@@ -222,9 +222,23 @@ pub struct QuoteWireData {
     pub message: Option<Value>,
     #[serde(rename = "content")]
     pub content: Option<Value>,
+    #[serde(rename = "attach")]
+    pub attach: Option<Value>,
 }
 
 impl QuoteWireData {
+    pub fn from_wire_value(raw: &Value) -> Option<Self> {
+        if raw.is_object() {
+            return Some(Self::from_value(raw));
+        }
+        let s = raw.as_str()?.trim();
+        if s.starts_with('{') && s.ends_with('}') {
+            let parsed = serde_json::from_str::<Value>(s).ok()?;
+            return parsed.is_object().then(|| Self::from_value(&parsed));
+        }
+        None
+    }
+
     pub fn message_id(&self) -> Option<String> {
         [&self.cli_msg_id, &self.global_msg_id, &self.msg_id]
             .into_iter()
@@ -244,14 +258,25 @@ impl QuoteWireData {
     }
 
     pub fn text(&self) -> Option<String> {
+        let non_empty = |s: String| (!s.trim().is_empty()).then_some(s);
         field_str(self.msg.as_ref())
-            .or_else(|| field_str(self.message.as_ref()))
-            .or_else(|| field_str(self.content.as_ref()))
+            .and_then(non_empty)
+            .or_else(|| field_str(self.message.as_ref()).and_then(non_empty))
+            .or_else(|| field_str(self.content.as_ref()).and_then(non_empty))
             .or_else(|| {
                 self.msg
                     .as_ref()
                     .or(self.content.as_ref())
                     .and_then(extract_content_text)
+                    .and_then(non_empty)
+            })
+            .or_else(|| {
+                self.attach
+                    .as_ref()
+                    .filter(|v| {
+                        !v.is_null() && v.as_str().map_or(v.is_object(), |s| !s.trim().is_empty())
+                    })
+                    .map(|_| "[Đính kèm]".to_string())
             })
     }
 }
@@ -516,7 +541,7 @@ impl ChatMessageWireData {
 
     pub fn quote(&self) -> Option<QuoteWireData> {
         let raw = self.quote.as_ref()?;
-        raw.is_object().then(|| QuoteWireData::from_value(raw))
+        QuoteWireData::from_wire_value(raw)
     }
 }
 
@@ -1139,5 +1164,40 @@ mod tests {
             parsed_zero.wire_ref.client_id,
             Some(serde_json::json!("1764996390001"))
         );
+    }
+
+    #[test]
+    fn parse_message_extracts_stringified_quote_and_attach_fallback() {
+        let stringified = serde_json::json!({
+            "msgId": "90010",
+            "cliMsgId": "1764996500001",
+            "uidFrom": "0",
+            "content": "reply text",
+            "ts": 1764996500001_i64,
+            "quote": r#"{"ownerId":"800099","cliMsgId":1764996490000,"globalMsgId":"89999","fromD":"Duy Lam","msg":"ma chua thay gi"}"#
+        });
+        let parsed = parse_chat_message(&stringified).unwrap();
+        assert_eq!(parsed.reply_to_id.as_deref(), Some("1764996490000"));
+        assert_eq!(parsed.reply_to_sender.as_deref(), Some("Duy Lam"));
+        assert_eq!(parsed.reply_to_text.as_deref(), Some("ma chua thay gi"));
+
+        let attach_only = serde_json::json!({
+            "msgId": "90011",
+            "cliMsgId": "1764996500002",
+            "uidFrom": "0",
+            "content": "reply to media",
+            "ts": 1764996500002_i64,
+            "quote": {
+                "ownerId": "800099",
+                "globalMsgId": "89998",
+                "fromD": "Duy Lam",
+                "msg": "",
+                "attach": "{\"href\":\"https://example.invalid/photo.jpg\"}"
+            }
+        });
+        let parsed_attach = parse_chat_message(&attach_only).unwrap();
+        assert_eq!(parsed_attach.reply_to_id.as_deref(), Some("89998"));
+        assert_eq!(parsed_attach.reply_to_sender.as_deref(), Some("Duy Lam"));
+        assert_eq!(parsed_attach.reply_to_text.as_deref(), Some("[Đính kèm]"));
     }
 }
