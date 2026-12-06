@@ -7,6 +7,7 @@ pub mod messages;
 pub mod models;
 pub mod outbox;
 pub mod pool;
+pub mod quick_messages;
 pub mod sync_ingest;
 pub mod thread_cache;
 pub mod threads;

@@ -5,7 +5,7 @@ use rusqlite::{params, Connection};
 
 use super::db::with_immediate_tx_on_conn;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 6;
+pub const CURRENT_SCHEMA_VERSION: i64 = 7;
 
 pub(crate) fn check_supported_schema_version(user_version: i64) -> Result<()> {
     if user_version > CURRENT_SCHEMA_VERSION {
@@ -58,6 +58,9 @@ pub(crate) fn bootstrap_and_migrate(conn: &Connection) -> Result<()> {
     }
     if user_version < 6 {
         migrate_v6(conn)?;
+    }
+    if user_version < 7 {
+        migrate_v7(conn)?;
     }
     Ok(())
 }
@@ -224,6 +227,30 @@ fn migrate_v6(conn: &Connection) -> Result<()> {
     })
 }
 
+fn migrate_v7(conn: &Connection) -> Result<()> {
+    // Supports sorted `/keyword` hydration (ADR-0016):
+    // SELECT ... FROM quick_messages ORDER BY keyword COLLATE NOCASE ASC, id ASC LIMIT ?1
+    with_immediate_tx_on_conn(conn, |conn| {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS quick_messages (
+                 id INTEGER PRIMARY KEY NOT NULL,
+                 keyword TEXT NOT NULL,
+                 title TEXT NOT NULL DEFAULT '',
+                 message_params TEXT NOT NULL DEFAULT '',
+                 msg_type INTEGER NOT NULL DEFAULT 0,
+                 media_json TEXT,
+                 raw_json TEXT NOT NULL,
+                 created_ts INTEGER NOT NULL DEFAULT 0,
+                 updated_ts INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE INDEX IF NOT EXISTS idx_quick_messages_keyword
+                 ON quick_messages(keyword COLLATE NOCASE);
+             PRAGMA user_version = 7;",
+        )?;
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 #[allow(
     clippy::unwrap_used,
@@ -373,7 +400,7 @@ mod tests {
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(ver, 6);
+        assert_eq!(ver, CURRENT_SCHEMA_VERSION);
         let archived_before: i64 = store
             .conn
             .query_row(
@@ -397,5 +424,46 @@ mod tests {
 
         store.save_archived_list_version(42).unwrap();
         assert_eq!(store.load_archived_list_version().unwrap(), 42);
+    }
+
+    #[test]
+    fn migration_v7_upgrades_v6_db_with_quick_messages_table_and_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("v6_to_v7.db");
+        let key_store = MasterKeyStore::with_backend(Arc::new(InMemoryKeyringBackend::default()));
+
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE messages (msg_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, sender_id TEXT, sender_name TEXT, text TEXT, msg_type TEXT, ts INTEGER, is_outgoing INTEGER, raw_json TEXT, text_folded TEXT NOT NULL DEFAULT '', sender_name_folded TEXT NOT NULL DEFAULT '');
+                 CREATE TABLE threads (thread_id TEXT PRIMARY KEY, name TEXT, is_group INTEGER, last_ts INTEGER, last_seen_id TEXT, unread_ids_json TEXT NOT NULL DEFAULT '[]', mention_ids_json TEXT NOT NULL DEFAULT '[]', is_marked_unread INTEGER NOT NULL DEFAULT 0, is_muted INTEGER NOT NULL DEFAULT 0, muted_until INTEGER, is_archived INTEGER NOT NULL DEFAULT 0);
+                 CREATE TABLE sync_state (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
+                 CREATE TABLE pending_mutations (entity_id TEXT NOT NULL, op_kind TEXT NOT NULL, thread_id TEXT NOT NULL, is_group INTEGER NOT NULL, payload_json TEXT NOT NULL, client_updated_at_ms INTEGER NOT NULL, attempt_count INTEGER NOT NULL DEFAULT 0, last_error TEXT, PRIMARY KEY (entity_id, op_kind));
+                 PRAGMA user_version = 6;",
+            )
+            .unwrap();
+        }
+
+        let store = MessageStore::open_with_keyring(&db_path, &key_store).unwrap();
+        let ver: i64 = store
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(ver, CURRENT_SCHEMA_VERSION);
+        let cols = table_columns(&store.conn, "quick_messages").unwrap();
+        assert!(cols.contains("id"));
+        assert!(cols.contains("keyword"));
+        assert!(cols.contains("message_params"));
+        assert!(cols.contains("media_json"));
+        assert!(cols.contains("raw_json"));
+        let idx_count: i64 = store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_quick_messages_keyword'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(idx_count, 1);
     }
 }

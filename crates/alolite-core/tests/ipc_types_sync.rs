@@ -22,8 +22,9 @@ use alolite_core::protocol::business::{
     BizAccountInfo, BizAccountProfile, BizStartPageSettings, BusinessCategory, CatalogItem,
     CatalogListPage, CatalogListQuery, CatalogMutationResult, ProductCatalogItem,
     ProductDeleteResult, ProductDraft, ProductListPage, ProductListQuery, ProductMutationResult,
-    ProductUpdateInput, ServerAutoReplyDraft, ServerAutoReplyRule, ServerAutoReplyScope,
-    ServerAutoReplySnapshot, UploadedProductPhoto,
+    ProductUpdateInput, QuickMessageCreateDraft, QuickMessageItem, QuickMessageMediaUpdate,
+    QuickMessageUpdateDraft, QuickMessagesSnapshot, ServerAutoReplyDraft, ServerAutoReplyRule,
+    ServerAutoReplyScope, ServerAutoReplySnapshot, UploadedProductPhoto,
 };
 use alolite_core::protocol::messaging::gifs::{GifCategory, GifItem};
 use alolite_core::protocol::messaging::links::{
@@ -221,6 +222,11 @@ pub fn generate_ipc_typescript() -> String {
         .register::<ProductMutationResult>()
         .register::<ProductDeleteResult>()
         .register::<UploadedProductPhoto>()
+        .register::<QuickMessageItem>()
+        .register::<QuickMessagesSnapshot>()
+        .register::<QuickMessageCreateDraft>()
+        .register::<QuickMessageMediaUpdate>()
+        .register::<QuickMessageUpdateDraft>()
         .register::<UrlSafetyVerdict>()
         .register::<UrlSafetyCheckResult>()
         .register::<AccountPrivacySettings>()

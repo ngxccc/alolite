@@ -161,6 +161,10 @@ impl CoreEngine {
                         _ = wait_cancelled(&mut root_rx) => {}
                         _ = engine.sync_conversation_labels_for_session(&s, &uin, epoch) => {}
                     }
+                    tokio::select! {
+                        _ = wait_cancelled(&mut root_rx) => {}
+                        _ = engine.sync_quick_messages_for_session(&s, &uin, epoch) => {}
+                    }
                 }
             });
         }

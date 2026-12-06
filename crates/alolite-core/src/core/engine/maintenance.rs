@@ -130,7 +130,15 @@ impl CoreEngine {
                 Vec::new()
             }
         };
-        let (mut threads, aux_res) = tokio::join!(threads_fut, aux_fut);
+        let quick_messages_fut = async {
+            if logged_in {
+                self.hydrate_quick_messages_local(&uin, start_epoch).await
+            } else {
+                crate::protocol::business::QuickMessagesSnapshot::default()
+            }
+        };
+        let (mut threads, aux_res, quick_messages) =
+            tokio::join!(threads_fut, aux_fut, quick_messages_fut);
         let (saved_accounts, custom_packs, (inline_video_supported, inline_video_reason)) =
             aux_res.unwrap_or_else(|_| (Vec::new(), Vec::new(), (true, None)));
 
@@ -202,6 +210,7 @@ impl CoreEngine {
             threads,
             contact_aliases: self.contact_aliases_snapshot(),
             conversation_labels: self.conversation_labels_snapshot(),
+            quick_messages,
             settings,
             saved_accounts,
             popular_stickers,

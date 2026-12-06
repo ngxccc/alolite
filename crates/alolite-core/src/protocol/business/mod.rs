@@ -6,6 +6,7 @@ pub mod profile;
 use anyhow::{bail, Result};
 
 use crate::protocol::messaging::attachments::is_zalo_photo_cdn_url;
+pub mod quick_message;
 
 pub use auto_reply::{
     create_server_auto_reply, delete_server_auto_reply, list_server_auto_replies,
@@ -72,3 +73,10 @@ pub(super) fn sanitize_optional_photo_url(raw: Option<&str>) -> Option<String> {
     }
     validate_zalo_photo_url(trimmed).ok()
 }
+pub use quick_message::{
+    create_quick_message, delete_quick_messages, is_item_not_found_error, list_quick_messages,
+    sort_quick_messages, update_quick_message, QuickMessageCreateDraft, QuickMessageDeleteResult,
+    QuickMessageItem, QuickMessageListResult, QuickMessageMediaUpdate, QuickMessageMutationResult,
+    QuickMessageUpdateDraft, QuickMessagesSnapshot, ERROR_CODE_ITEM_NOT_FOUND,
+    ERROR_CODE_QUOTA_EXCEEDED, QUICK_MESSAGE_TYPE_MEDIA, QUICK_MESSAGE_TYPE_TEXT,
+};

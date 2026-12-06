@@ -717,6 +717,19 @@ pub mod catalog {
     );
 }
 
+pub mod quick_message {
+    use super::{ApiDomain, CommandSpec};
+
+    pub const LIST: CommandSpec =
+        CommandSpec::new(12025, ApiDomain::QuickMessage, "/api/quickmessage/list");
+    pub const UPDATE: CommandSpec =
+        CommandSpec::new(12026, ApiDomain::QuickMessage, "/api/quickmessage/update");
+    pub const CREATE: CommandSpec =
+        CommandSpec::new(12029, ApiDomain::QuickMessage, "/api/quickmessage/create");
+    pub const DELETE: CommandSpec =
+        CommandSpec::new(12032, ApiDomain::QuickMessage, "/api/quickmessage/delete");
+}
+
 pub mod ws;
 
 #[cfg(test)]
@@ -760,6 +773,10 @@ mod tests {
         assert_eq!(lookup_command(12507), Some(cloud::GET_OLD_V2));
         assert_eq!(lookup_command(16000), Some(e2ee::MSG_SMS));
         assert_eq!(lookup_command(16100), Some(e2ee::GROUP_SMS));
+        assert_eq!(lookup_command(12025), Some(quick_message::LIST));
+        assert_eq!(lookup_command(12026), Some(quick_message::UPDATE));
+        assert_eq!(lookup_command(12029), Some(quick_message::CREATE));
+        assert_eq!(lookup_command(12032), Some(quick_message::DELETE));
         for spec in [
             message::PHOTO_ORIGINAL_SEND,
             group::PHOTO_ORIGINAL_SEND,

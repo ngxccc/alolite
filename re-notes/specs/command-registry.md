@@ -26,19 +26,21 @@ build params (JSON object)
 - **Canonical Headers**: `Origin: https://chat.zalo.me`, `Referer: https://chat.zalo.me/`.
 - **Standard Envelope**: `{ "error_code": 0, "error_message": "Successful", "data": ... }`. `crates/alolite-core/src/protocol/wire.rs` (`unwrap_data`) handles double-encoded stringified JSON inside `data`.
 
-| `error_code`   | Meaning                            | Handling in `alolite-core`                      |
-| :------------- | :--------------------------------- | :---------------------------------------------- |
-| `0`            | Success                            | Decrypt and deserialize `data`                  |
-| `114`          | Invalid parameter type             | Malformed nested JSON payload; do not retry     |
-| `161`          | Invalid or inaccessible group      | Poll create (`12080`): invalid group; no retry  |
-| `429`          | Rate limited                       | Exponential backoff with jitter                 |
-| `600` / `-102` | Session missing or expired         | Fail closed; clear session and trigger re-auth  |
-| `10002`        | Group not found (`cm/getrecentv2`) | Expected when called with a 1:1 UID             |
-| `18010`        | QR login rejected on mobile        | Discard ticket and request a fresh QR code      |
-| `18012`        | QR scanned, awaiting confirmation  | Continue `chk_wait_cfirm` polling               |
-| `18022`        | Invalid signature                  | Wrong `signkey` field set (e.g. unwanted `ref`) |
-| `18029`        | Captcha required                   | Prompt captcha via `11325` and retry `11176`    |
-| `18060`        | Invalid encryption protocol        | Request bypassed `ParamCipher v2`; do not retry |
+| `error_code`   | Meaning                            | Handling in `alolite-core`                                  |
+| :------------- | :--------------------------------- | :---------------------------------------------------------- |
+| `0`            | Success                            | Decrypt and deserialize `data`                              |
+| `114`          | Invalid parameter type             | Malformed nested JSON payload; do not retry                 |
+| `161`          | Invalid or inaccessible group      | Poll create (`12080`): invalid group; no retry              |
+| `212`          | Quick message item not found       | Update/delete (`12026`/`12032`): trigger `version=0` resync |
+| `821`          | Quick message quota exceeded       | Create (`12029`): fail closed; do not retry                 |
+| `429`          | Rate limited                       | Exponential backoff with jitter                             |
+| `600` / `-102` | Session missing or expired         | Fail closed; clear session and trigger re-auth              |
+| `10002`        | Group not found (`cm/getrecentv2`) | Expected when called with a 1:1 UID                         |
+| `18010`        | QR login rejected on mobile        | Discard ticket and request a fresh QR code                  |
+| `18012`        | QR scanned, awaiting confirmation  | Continue `chk_wait_cfirm` polling                           |
+| `18022`        | Invalid signature                  | Wrong `signkey` field set (e.g. unwanted `ref`)             |
+| `18029`        | Captcha required                   | Prompt captcha via `11325` and retry `11176`                |
+| `18060`        | Invalid encryption protocol        | Request bypassed `ParamCipher v2`; do not retry             |
 
 ---
 

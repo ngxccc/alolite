@@ -237,6 +237,7 @@ pub enum CoreEvent {
     ConversationLabelsSynced(ConversationLabelsSnapshot),
     ServerAutoReplyRulesSynced(crate::protocol::business::ServerAutoReplySnapshot),
     Business(crate::core::ipc::BusinessEvent),
+    QuickMessagesSynced(crate::protocol::business::QuickMessagesSnapshot),
     QuoteSent {
         client_message_id: String,
         thread_id: String,

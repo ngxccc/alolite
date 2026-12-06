@@ -25,16 +25,18 @@ Local filesystem persistence lives in `crates/alolite-core/src/storage/` and `cr
 
 Zalo responses use `{ error_code, error_message, data }`. Parse once, then branch:
 
-| `error_code`   | Meaning                       | Handling                                                       |
-| :------------- | :---------------------------- | :------------------------------------------------------------- |
-| `0`            | Success                       | Return typed `data`.                                           |
-| `18012`        | QR scanned, not yet confirmed | Keep long-polling; no user error.                              |
-| `18022`        | Invalid signature             | Bug: wrong `signkey` parameter set. Do not retry; log and fix. |
-| `18060`        | Invalid encryption protocol   | Bug: request bypassed `ParamCipher v2`. Do not retry.          |
-| `600` / `-102` | `zpw_sek` missing or expired  | Fail closed: clear session, restart QR login.                  |
-| `114`          | Invalid parameter type        | Bug: malformed nested JSON. Do not retry.                      |
-| `161`          | Invalid or inaccessible group | Poll create (`12080`): invalid group. Do not retry.            |
-| `429`          | Rate limited                  | Back off exponentially; show a retry hint.                     |
+| `error_code`   | Meaning                       | Handling                                                                   |
+| :------------- | :---------------------------- | :------------------------------------------------------------------------- |
+| `0`            | Success                       | Return typed `data`.                                                       |
+| `18012`        | QR scanned, not yet confirmed | Keep long-polling; no user error.                                          |
+| `18022`        | Invalid signature             | Bug: wrong `signkey` parameter set. Do not retry; log and fix.             |
+| `18060`        | Invalid encryption protocol   | Bug: request bypassed `ParamCipher v2`. Do not retry.                      |
+| `600` / `-102` | `zpw_sek` missing or expired  | Fail closed: clear session, restart QR login.                              |
+| `114`          | Invalid parameter type        | Bug: malformed nested JSON. Do not retry.                                  |
+| `161`          | Invalid or inaccessible group | Poll create (`12080`): invalid group. Do not retry.                        |
+| `212`          | Quick message item not found  | Quick message update/delete (`12026`/`12032`): trigger `version=0` resync. |
+| `821`          | Quick message quota exceeded  | Quick message create (`12029`): fail closed; do not retry.                 |
+| `429`          | Rate limited                  | Back off exponentially; show a retry hint.                                 |
 
 The canonical `error_code` table lives in `re-notes/specs/command-registry.md`. Keep both tables in sync when a new code is observed.
 

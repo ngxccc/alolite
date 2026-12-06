@@ -1,25 +1,30 @@
 # Quick Messages, zBusiness Catalog / Auto-Reply, and Link Safety (`scanURL`)
 
 Domain: business-quickmsg-safety
-Last verified: 2026-12-04
+Last verified: 2026-12-06
 Status: Reference
-Evidence tags: **[O]** Observed from Zalo PC `26.11.20` protocol handlers, **[I]** Inferred from surrounding wire structure.
+Evidence tags: **[O]** Observed from Zalo PC `26.11.20` protocol handlers, **[I]** Inferred from surrounding wire structure and cross-referenced clean-room protocol schemas.
 
 > **Clean-Room Compliance Notice (`docs/standards/compliance-and-ip.md`):** This specification documents clean-room HTTP command IDs, AES-encrypted request/response schemas, and caching invariants for Quick Messages (`#147`, `#191`), zBusiness / Product Catalog / Auto-Reply (`#147`, `#192`), and Link Safety `scanURL` (`#146`). No proprietary binaries, verbatim source extracts, bundle hashes, or user PII are included.
 
 ## 1. Quick Messages CRUD (`#147`, `#191`) **[O]**
 
-All endpoints target `zpw_service_map_v3` Quick Message domain with AES-encrypted JSON `params` in query string:
+All endpoints target `zpw_service_map_v3` `quick_message` domain (`https://quickmsg-wpa.chat.zalo.me`) with AES-encrypted JSON `params` in query string:
 
-| Command ID | Method | Path                       | Request `params` (AES-encrypted JSON)                 |
-| :--------- | :----- | :------------------------- | :---------------------------------------------------- |
-| `12025`    | `GET`  | `/api/quickmessage/list`   | `{"version": <int>, "lang": <int>, "imei": "<imei>"}` |
-| `12029`    | `GET`  | `/api/quickmessage/create` | `{"keyword", "message", "media", "type", "imei"}`     |
-| `12026`    | `GET`  | `/api/quickmessage/update` | `{"itemId", "keyword", "message", "media", "type"}`   |
-| `12032`    | `GET`  | `/api/quickmessage/delete` | `{"itemIds": [<id>, ...]}`                            |
+| Command ID | Method | Path                       | Request `params` (AES-encrypted JSON)                                                  | Response `data` **[I]**                                             |
+| :--------- | :----- | :------------------------- | :------------------------------------------------------------------------------------- | :------------------------------------------------------------------ |
+| `12025`    | `GET`  | `/api/quickmessage/list`   | `{"version": <i64>, "lang": <i32>, "imei": "<imei>"}`                                  | `{"cursor": <i64>, "version": <i64>, "items": [QuickMessage, ...]}` |
+| `12029`    | `GET`  | `/api/quickmessage/create` | `{"keyword", "message": {"title", "params"}, "type": 0\|1, "imei", "media"?}`          | `{"item": QuickMessage, "version": <i64>}`                          |
+| `12026`    | `GET`  | `/api/quickmessage/update` | `{"itemId": <i64>, "keyword", "message": {"title", "params"}, "type": 0\|1, "media"?}` | `{"item": QuickMessage, "version": <i64>}`                          |
+| `12032`    | `GET`  | `/api/quickmessage/delete` | `{"itemIds": [<i64>, ...]}`                                                            | `{"itemIds": [<i64>, ...], "version": <i64>}`                       |
 
-- **`version`**: Monotonic sync cursor (`0` on initial bootstrap).
-- **`media`**: Optional attachment descriptor payload when `type` indicates a media quick reply.
+- **`version`**: Monotonic collection sync cursor (`0` on initial/forced full pull). When `local_version > 0` and server state is unchanged, `items` may be omitted or empty with `version == local_version` (or `0`); clients must not wipe local cache on no-op sync.
+- **`lang`**: Integer language code (`0` = default).
+- **`message`**: Object payload `{"title": "<text>", "params": "" | null}` (not a bare string).
+- **`type`**: `0` for text-only quick messages, `1` for media quick messages.
+- **`media`**: Optional attachment object `{"items": [{"type": 0, "photoId": <i64>, "title": "", "width": <i64|str>, "height": <i64|str>, "previewThumb": "<url>", "rawUrl": "<url>", "thumbUrl": "<url>", "normalUrl": "<url>", "hdUrl": "<url>"}]}` (omitted or `null` for text-only items).
+- **`QuickMessage` item fields**: `id` (`i64`), `keyword` (`String`), `type` (`i32`), `createdTime` (`i64`), `lastModified` (`i64`), `message` (`{"title", "params"}`), `media` (`null` or `{"items": [...]}`).
+- **Known error codes **[I]****: `212` = target `itemId` does not exist on server; `821` = account reached maximum quick message quota.
 
 ---
 

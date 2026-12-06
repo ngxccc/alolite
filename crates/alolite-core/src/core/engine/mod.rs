@@ -16,7 +16,7 @@ use super::events::{CoreEvent, CoreEventSink, NoopEventSink};
 use crate::common::data_dir::AppPaths;
 use crate::common::keyring_store::MasterKeyStore;
 use crate::core::settings::AppSettings;
-use crate::protocol::business::ServerAutoReplySnapshot;
+use crate::protocol::business::{QuickMessagesSnapshot, ServerAutoReplySnapshot};
 use crate::protocol::messaging::links::{UrlSafetyCache, SCAN_URL_CACHE_CAPACITY};
 use crate::protocol::messaging::polling::PollState;
 use crate::protocol::messaging::{ConversationLabelsSnapshot, Thread};
@@ -36,6 +36,7 @@ mod maintenance;
 mod media;
 mod messaging;
 mod polls;
+mod quick_messages;
 mod social;
 mod store_handle;
 mod sync_pipeline;
@@ -296,6 +297,11 @@ pub struct CoreEngine {
             ),
         >,
     >,
+    // Short-critical-section mirror of SQLCipher-backed quick messages; never held across `.await`.
+    pub(super) quick_messages: StdMutex<QuickMessagesSnapshot>,
+    // Serializes quick message sync and CRUD mutations to prevent out-of-order SQLite/snapshot updates.
+    pub(super) quick_message_lock: Mutex<()>,
+    pub(super) quick_messages_syncing: AtomicBool,
     pub(super) settings: SettingsOwner,
     pub(super) media_pipeline: Arc<crate::services::media_pipeline::MediaDownloadPipeline>,
     rendered_media: Arc<media::RenderedMediaCoordinator>,
@@ -441,6 +447,9 @@ impl CoreEngineBuilder {
             server_autoreply_rules: StdMutex::new(ServerAutoReplySnapshot::default()),
             server_autoreply_lock: Mutex::new(()),
             biz_account_cache: StdMutex::new(HashMap::new()),
+            quick_messages: StdMutex::new(QuickMessagesSnapshot::default()),
+            quick_message_lock: Mutex::new(()),
+            quick_messages_syncing: AtomicBool::new(false),
             settings: SettingsOwner::new(settings, settings_path, self.persist_settings),
             media_pipeline,
             rendered_media: Arc::new(media::RenderedMediaCoordinator::new()),

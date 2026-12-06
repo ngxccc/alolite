@@ -193,6 +193,7 @@ impl CoreEngine {
         self.clear_conversation_labels();
         self.clear_server_auto_reply_rules();
         self.clear_biz_account_cache();
+        self.clear_quick_messages_cache();
     }
 
     pub(super) fn capture_auth_rpc_probe(&self) -> (Session, AuthRpcGuard) {
@@ -898,6 +899,10 @@ impl CoreEngine {
                     _ = wait_cancelled(&mut account_rx) => {}
                     _ = engine_kw.sync_conversation_labels_for_session(&s, &uin, bootstrap_epoch) => {}
                 }
+                tokio::select! {
+                    _ = wait_cancelled(&mut account_rx) => {}
+                    _ = engine_kw.sync_quick_messages_for_session(&s, &uin, bootstrap_epoch) => {}
+                }
             });
         }
     }
@@ -1051,6 +1056,12 @@ impl CoreEngine {
                 threads,
                 contact_aliases: self.contact_aliases_snapshot(),
             });
+            let hydrated_qm = self
+                .hydrate_quick_messages_local(&sync_uin, switch_epoch)
+                .await;
+            if self.store.matches_account_epoch(&sync_uin, switch_epoch) {
+                self.emit(CoreEvent::QuickMessagesSynced(hydrated_qm));
+            }
             if verified {
                 let engine = Arc::clone(self);
                 let mut account_rx = self.lifecycle.account_rx();
@@ -1062,6 +1073,14 @@ impl CoreEngine {
                     tokio::select! {
                         _ = wait_cancelled(&mut account_rx) => {}
                         _ = engine.sync_conversation_labels_for_session(
+                            &snapshot,
+                            &sync_uin,
+                            switch_epoch,
+                        ) => {}
+                    }
+                    tokio::select! {
+                        _ = wait_cancelled(&mut account_rx) => {}
+                        _ = engine.sync_quick_messages_for_session(
                             &snapshot,
                             &sync_uin,
                             switch_epoch,

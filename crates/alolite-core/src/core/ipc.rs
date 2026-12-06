@@ -58,6 +58,7 @@ pub struct CoreBootstrapSnapshot {
     pub threads: Vec<Thread>,
     pub contact_aliases: HashMap<String, String>,
     pub conversation_labels: ConversationLabelsSnapshot,
+    pub quick_messages: crate::protocol::business::QuickMessagesSnapshot,
     pub settings: AppSettings,
     pub saved_accounts: Vec<AccountProfile>,
     pub popular_stickers: Vec<StickerItem>,
@@ -263,6 +264,9 @@ pub enum CoreEventDto {
         snapshot: crate::protocol::business::ServerAutoReplySnapshot,
     },
     Business(BusinessEvent),
+    QuickMessagesSynced {
+        snapshot: crate::protocol::business::QuickMessagesSnapshot,
+    },
     QuoteSent {
         client_message_id: String,
         thread_id: String,
@@ -605,6 +609,7 @@ impl From<CoreEvent> for CoreEventDto {
                 Self::ServerAutoReplyRulesSynced { snapshot }
             }
             CoreEvent::Business(event) => Self::Business(event),
+            CoreEvent::QuickMessagesSynced(snapshot) => Self::QuickMessagesSynced { snapshot },
             CoreEvent::QuoteSent {
                 client_message_id,
                 thread_id,
@@ -1405,6 +1410,20 @@ pub enum CoreCommand {
         id: i64,
     },
     Business(BusinessCommand),
+    SyncQuickMessages {
+        #[serde(default)]
+        force_full: bool,
+    },
+    CreateQuickMessage {
+        draft: crate::protocol::business::QuickMessageCreateDraft,
+    },
+    UpdateQuickMessage {
+        item_id: i64,
+        draft: crate::protocol::business::QuickMessageUpdateDraft,
+    },
+    DeleteQuickMessages {
+        item_ids: Vec<i64>,
+    },
     StartCall {
         peer_id: String,
         peer_name: Option<String>,

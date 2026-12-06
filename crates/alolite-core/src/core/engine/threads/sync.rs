@@ -84,6 +84,16 @@ impl CoreEngine {
                 let was_offline = self.is_offline.swap(false, Ordering::AcqRel);
                 if was_offline {
                     self.ws_reconnect_gen.fetch_add(1, Ordering::AcqRel);
+                    let engine = Arc::clone(self);
+                    let sync_s = s.clone();
+                    let sync_uin = start_uin.clone();
+                    let mut account_rx = self.lifecycle.account_rx();
+                    self.lifecycle.spawn_account(async move {
+                        tokio::select! {
+                            _ = crate::core::engine::lifecycle::wait_cancelled(&mut account_rx) => {}
+                            _ = engine.sync_quick_messages_for_session(&sync_s, &sync_uin, start_epoch) => {}
+                        }
+                    });
                 }
                 was_offline
             }
@@ -326,11 +336,17 @@ impl CoreEngine {
                             if recovered_from_offline {
                                 self.ws_reconnect_gen.fetch_add(1, Ordering::AcqRel);
                                 let engine = Arc::clone(self);
+                                let sync_s = s.clone();
+                                let sync_uin = uin.clone();
                                 let mut account_rx = self.lifecycle.account_rx();
                                 self.lifecycle.spawn_account(async move {
                                     tokio::select! {
                                         _ = crate::core::engine::lifecycle::wait_cancelled(&mut account_rx) => {}
                                         _ = engine.refresh_threads(true) => {}
+                                    }
+                                    tokio::select! {
+                                        _ = crate::core::engine::lifecycle::wait_cancelled(&mut account_rx) => {}
+                                        _ = engine.sync_quick_messages_for_session(&sync_s, &sync_uin, start_epoch) => {}
                                     }
                                 });
                             }

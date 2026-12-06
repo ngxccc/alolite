@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use super::threads::prefs::ThreadPresentationPatch;
 use crate::common::data_dir::{ensure_parent_dir, write_private_atomic, AppPaths};
 use crate::common::keyring_store::MasterKeyStore;
+use crate::protocol::business::{QuickMessageItem, QuickMessagesSnapshot};
 use crate::protocol::messaging::polling::PollState;
 use crate::protocol::messaging::unread::UnreadState;
 use crate::protocol::messaging::{ChatMessage, Thread};
@@ -1710,6 +1711,82 @@ impl StoreHandle {
             })
             .await,
         );
+    }
+
+    pub(in crate::core::engine) async fn load_quick_messages_for(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+    ) -> Result<QuickMessagesSnapshot, StoreError> {
+        if !self.matches_account_epoch(expected_uin, expected_epoch) {
+            return Err(StoreError::StaleEpoch);
+        }
+        let db_path = self.db_path_for_uin(expected_uin);
+        let pool = self.pool_for(&db_path);
+        let handle = self.clone();
+        let uin_owned = expected_uin.to_string();
+        tokio::task::spawn_blocking(move || {
+            if !handle.matches_account_epoch(&uin_owned, expected_epoch) {
+                return Err(StoreError::StaleEpoch);
+            }
+            pool.read(|store| store.load_quick_messages_snapshot())
+                .map_err(StoreError::Storage)
+        })
+        .await
+        .map_err(|err| StoreError::Storage(anyhow::anyhow!(err)))?
+    }
+
+    pub(in crate::core::engine) async fn replace_quick_messages_for(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        snapshot: QuickMessagesSnapshot,
+    ) -> Result<(), StoreError> {
+        self.run_epoch_guarded(
+            expected_uin,
+            expected_epoch,
+            move |_paths, _db, pool, _tr| {
+                pool.write(|store| store.replace_quick_messages_snapshot(&snapshot))
+                    .map_err(StoreError::Storage)
+            },
+        )
+        .await
+    }
+
+    pub(in crate::core::engine) async fn upsert_quick_message_for(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        item: QuickMessageItem,
+        version: Option<i64>,
+    ) -> Result<(), StoreError> {
+        self.run_epoch_guarded(
+            expected_uin,
+            expected_epoch,
+            move |_paths, _db, pool, _tr| {
+                pool.write(|store| store.upsert_quick_message_item(&item, version))
+                    .map_err(StoreError::Storage)
+            },
+        )
+        .await
+    }
+
+    pub(in crate::core::engine) async fn delete_quick_messages_for(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        item_ids: Vec<i64>,
+        version: Option<i64>,
+    ) -> Result<(), StoreError> {
+        self.run_epoch_guarded(
+            expected_uin,
+            expected_epoch,
+            move |_paths, _db, pool, _tr| {
+                pool.write(|store| store.delete_quick_message_items(&item_ids, version))
+                    .map_err(StoreError::Storage)
+            },
+        )
+        .await
     }
 
     pub(in crate::core::engine) async fn enqueue_outbox_mutation_for(

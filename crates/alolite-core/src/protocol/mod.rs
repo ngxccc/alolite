@@ -17,8 +17,9 @@ pub use business::{
     BizAccountInfo, BizAccountProfile, BizStartPageSettings, BusinessCategory, CatalogItem,
     CatalogListPage, CatalogListQuery, CatalogMutationResult, EnterpriseProfileRecord,
     ProductCatalogItem, ProductDeleteResult, ProductDraft, ProductListPage, ProductListQuery,
-    ProductMutationResult, ProductUpdateInput, ServerAutoReplyDraft, ServerAutoReplyRule,
-    ServerAutoReplyScope, ServerAutoReplySnapshot, UploadedProductPhoto,
+    ProductMutationResult, ProductUpdateInput, QuickMessageCreateDraft, QuickMessageItem,
+    QuickMessageMediaUpdate, QuickMessageUpdateDraft, QuickMessagesSnapshot, ServerAutoReplyDraft,
+    ServerAutoReplyRule, ServerAutoReplyScope, ServerAutoReplySnapshot, UploadedProductPhoto,
 };
 pub use messaging::{
     CallOutcome, ChatMessage, CloudMessagesPage, ConversationLabel, ConversationLabelsSnapshot,
