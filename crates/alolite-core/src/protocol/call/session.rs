@@ -80,6 +80,9 @@ pub enum CallEvent {
     SetCameraEnabled {
         enabled: bool,
     },
+    SetScreenShareEnabled {
+        enabled: bool,
+    },
     TeardownComplete,
 }
 
@@ -99,6 +102,7 @@ pub enum CallEffect {
     MuteChanged(bool),
     HoldChanged(bool),
     CameraChanged(bool),
+    ScreenShareChanged(bool),
     CallFinished {
         call_id: u32,
         reason: CallEndReason,
@@ -118,6 +122,7 @@ pub struct CallSession {
     is_held: bool,
     is_video: bool,
     camera_enabled: bool,
+    screen_sharing: bool,
     zrtp_ready: bool,
     end_reason: Option<CallEndReason>,
 }
@@ -141,6 +146,7 @@ impl CallSession {
             is_held: false,
             is_video: false,
             camera_enabled: false,
+            screen_sharing: false,
             zrtp_ready: false,
             end_reason: None,
         }
@@ -189,6 +195,10 @@ impl CallSession {
 
     pub fn set_video(&mut self, is_video: bool) {
         self.is_video = is_video;
+    }
+
+    pub const fn is_screen_sharing(&self) -> bool {
+        self.screen_sharing
     }
 
     pub fn apply(&mut self, event: CallEvent) -> Result<Vec<CallEffect>> {
@@ -432,6 +442,20 @@ impl CallSession {
                 ])
             }
 
+            CallEvent::SetScreenShareEnabled { enabled } => {
+                if !matches!(self.state, CallState::Connecting | CallState::Active) {
+                    return Ok(Vec::new());
+                }
+                self.screen_sharing = enabled;
+                if enabled {
+                    self.is_video = true;
+                }
+                Ok(vec![
+                    CallEffect::ScreenShareChanged(enabled),
+                    CallEffect::SendSignal(CallSignalCode::Conf),
+                ])
+            }
+
             CallEvent::TeardownComplete => {
                 if self.state != CallState::Ending {
                     return Ok(Vec::new());
@@ -477,6 +501,7 @@ impl CallSession {
         self.is_held = false;
         self.is_video = false;
         self.camera_enabled = false;
+        self.screen_sharing = false;
         self.zrtp_ready = false;
         self.end_reason = None;
     }
@@ -715,5 +740,73 @@ mod video_lifecycle_tests {
         assert_eq!(s.state(), CallState::Idle);
         assert!(!s.is_video());
         assert!(!s.is_camera_enabled());
+    }
+
+    #[test]
+    fn screen_share_lifecycle_transitions_and_single_call_guard() {
+        let mut s = CallSession::new();
+        assert!(!s.is_screen_sharing());
+
+        // Ignored while Idle.
+        let idle = s
+            .apply(CallEvent::SetScreenShareEnabled { enabled: true })
+            .expect("idle screen share");
+        assert!(idle.is_empty());
+
+        s.apply(CallEvent::StartOutgoing {
+            call_id: 801,
+            sess_id: "sess_s1".into(),
+            peer_id: "peer_a".into(),
+            srtp_mode: 1,
+        })
+        .expect("start outgoing");
+        s.apply(CallEvent::PeerAnswered {
+            call_id: 801,
+            accepted: true,
+        })
+        .expect("peer answered");
+        s.apply(CallEvent::MediaReady { call_id: 801 })
+            .expect("media ready");
+
+        let start_eff = s
+            .apply(CallEvent::SetScreenShareEnabled { enabled: true })
+            .expect("start screen share");
+        assert_eq!(
+            start_eff,
+            vec![
+                CallEffect::ScreenShareChanged(true),
+                CallEffect::SendSignal(CallSignalCode::Conf),
+            ]
+        );
+        assert!(s.is_screen_sharing());
+        assert!(s.is_video());
+
+        // INV-7: concurrent incoming invite must be rejected as busy while sharing screen.
+        let busy = s
+            .apply(CallEvent::IncomingInvite {
+                call_id: 802,
+                sess_id: "sess_s2".into(),
+                peer_id: "peer_b".into(),
+                srtp_mode: 1,
+            })
+            .expect("busy incoming");
+        assert!(matches!(busy.as_slice(), [CallEffect::RejectBusy { .. }]));
+
+        let stop_eff = s
+            .apply(CallEvent::SetScreenShareEnabled { enabled: false })
+            .expect("stop screen share");
+        assert_eq!(
+            stop_eff,
+            vec![
+                CallEffect::ScreenShareChanged(false),
+                CallEffect::SendSignal(CallSignalCode::Conf),
+            ]
+        );
+        assert!(!s.is_screen_sharing());
+
+        s.apply(CallEvent::LocalEnd).expect("local end");
+        s.apply(CallEvent::TeardownComplete).expect("teardown");
+        assert!(!s.is_screen_sharing());
+        assert!(!s.is_video());
     }
 }
