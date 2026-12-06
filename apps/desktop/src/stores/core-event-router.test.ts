@@ -68,6 +68,7 @@ function makeSettings(): AppSettings {
     pinned_threads: [],
     muted_threads: {},
     hidden_threads: [],
+    archived_threads: [],
     thread_labels: {},
     auto_check_updates: true,
     skipped_update_version: "",
@@ -109,6 +110,7 @@ function makeThread(id: string, name: string, ts: number, msgs: ChatMessage[] = 
       pinned: false,
       muted: false,
       hidden: false,
+      archived: false,
     },
   };
 }
@@ -399,6 +401,7 @@ describe("coreEventRouter + feature domain invariants", () => {
           pinned: false,
           muted: false,
           hidden: false,
+          archived: false,
         },
       },
     ]);

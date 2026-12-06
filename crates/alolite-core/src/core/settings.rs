@@ -53,6 +53,8 @@ pub struct AppSettings {
     pub pinned_threads: Vec<String>,
     pub muted_threads: HashMap<String, i64>,
     pub hidden_threads: HashSet<String>,
+    #[serde(default)]
+    pub archived_threads: HashSet<String>,
     pub thread_labels: HashMap<String, String>,
     pub auto_check_updates: bool,
     pub skipped_update_version: String,
@@ -125,6 +127,7 @@ impl Default for AppSettings {
             pinned_threads: Vec::new(),
             muted_threads: HashMap::new(),
             hidden_threads: HashSet::new(),
+            archived_threads: HashSet::new(),
             thread_labels: HashMap::new(),
             auto_check_updates: true,
             skipped_update_version: String::new(),

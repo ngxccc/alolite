@@ -6,6 +6,8 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
+  Archive,
+  ArchiveRestore,
   BellOff,
   Check,
   CheckCheck,
@@ -60,7 +62,9 @@ import {
 import { cn } from "cn";
 import { useChatStore, useContactsStore, useSettingsStore, useUIStore } from "@/stores";
 import {
+  countUnreadByInboxTab,
   filterVisibleThreads,
+  isThreadArchived,
   isThreadHidden,
   isCloudThread,
   resolveLastValidClientMessageId,
@@ -82,6 +86,8 @@ export function ThreadsSidebar() {
   const threads = useChatStore((s) => s.threads);
   const selectedThreadId = useChatStore((s) => s.selectedThreadId);
   const threadFilter = useChatStore((s) => s.threadFilter);
+  const inboxTab = useChatStore((s) => s.inboxTab);
+  const setInboxTab = useChatStore((s) => s.setInboxTab);
   const searchQuery = useChatStore((s) => s.searchQuery);
   const conversationLabels = useChatStore((s) => s.conversationLabels);
   const selectedLabelId = useChatStore((s) => s.selectedLabelId);
@@ -91,6 +97,7 @@ export function ThreadsSidebar() {
   const setThreadFilter = useChatStore((s) => s.setThreadFilter);
   const setSearchQuery = useChatStore((s) => s.setSearchQuery);
   const togglePinThread = useSettingsStore((s) => s.togglePinThread);
+  const toggleArchiveThread = useSettingsStore((s) => s.toggleArchiveThread);
   const muteThread = useSettingsStore((s) => s.muteThread);
   const hideThread = useSettingsStore((s) => s.hideThread);
   const unhideThread = useSettingsStore((s) => s.unhideThread);
@@ -127,10 +134,19 @@ export function ThreadsSidebar() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const totalUnread = useMemo(
-    () => threads.reduce((sum, t) => sum + threadUnreadCount(t), 0),
-    [threads],
+  const showInboxTabs = Boolean(settings?.archived_chat_status) && !showHiddenThreads;
+  const activeInboxTab = showInboxTabs ? inboxTab : null;
+
+  const { priorityUnread, otherUnread } = useMemo(
+    () => countUnreadByInboxTab(threads, settings),
+    [threads, settings],
   );
+
+  const totalUnread = showInboxTabs
+    ? inboxTab === "other"
+      ? otherUnread
+      : priorityUnread
+    : priorityUnread + otherUnread;
 
   const orderedThreads = useMemo(
     () => (settings ? sortThreads(threads, settings) : threads),
@@ -157,6 +173,7 @@ export function ThreadsSidebar() {
         searchQuery,
         showHiddenThreads,
         labelThreadIds,
+        activeInboxTab,
       ),
     [
       orderedThreads,
@@ -166,6 +183,7 @@ export function ThreadsSidebar() {
       searchQuery,
       showHiddenThreads,
       labelThreadIds,
+      activeInboxTab,
     ],
   );
 
@@ -402,6 +420,24 @@ export function ThreadsSidebar() {
             </kbd>
           )}
         </div>
+
+        {showInboxTabs ? (
+          <Tabs
+            value={inboxTab}
+            onValueChange={(v) => setInboxTab(v === "other" ? "other" : "priority")}
+          >
+            <TabsList className="grid h-auto w-full grid-cols-2 p-1">
+              <TabsTrigger value="priority" className="py-1 text-xs font-medium tabular-nums">
+                {priorityUnread > 0
+                  ? `Ưu tiên (${priorityUnread > 99 ? "99+" : priorityUnread})`
+                  : "Ưu tiên"}
+              </TabsTrigger>
+              <TabsTrigger value="other" className="py-1 text-xs font-medium tabular-nums">
+                {otherUnread > 0 ? `Khác (${otherUnread > 99 ? "99+" : otherUnread})` : "Khác"}
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+        ) : null}
 
         <Tabs
           value={unreadOnly ? "unread" : "all"}
@@ -681,6 +717,24 @@ export function ThreadsSidebar() {
                         </ContextMenuItem>
                       </ContextMenuSubContent>
                     </ContextMenuSub>
+                    {!isThreadHidden(t, settings) && settings?.archived_chat_status ? (
+                      <ContextMenuItem
+                        onClick={() => {
+                          void toggleArchiveThread(t.id, t.is_group);
+                        }}
+                      >
+                        {isThreadArchived(t, settings) ? (
+                          <>
+                            <ArchiveRestore className="h-4 w-4" aria-hidden="true" /> Chuyển sang Ưu
+                            tiên
+                          </>
+                        ) : (
+                          <>
+                            <Archive className="h-4 w-4" aria-hidden="true" /> Chuyển sang Khác
+                          </>
+                        )}
+                      </ContextMenuItem>
+                    ) : null}
                     <ContextMenuItem onClick={() => toggleHide(t)}>
                       {isThreadHidden(t, settings) ? (
                         <>

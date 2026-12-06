@@ -68,6 +68,7 @@ function sampleSnapshot(overrides: Partial<CoreBootstrapSnapshot> = {}): CoreBoo
     pinned_threads: [],
     muted_threads: {},
     hidden_threads: [],
+    archived_threads: [],
     thread_labels: {},
     auto_check_updates: true,
     skipped_update_version: "",

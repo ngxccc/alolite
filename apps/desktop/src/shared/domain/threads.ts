@@ -7,14 +7,17 @@ import type {
 } from "@/shared/types/ipc.generated";
 import { matchesVnQuery, normalizeTsMs } from "@/shared/utils/text";
 
+export type InboxTab = "priority" | "other";
+
 export type ThreadPresentationSettings = Pick<
   AppSettings,
-  "pinned_threads" | "hidden_threads" | "muted_threads"
+  "pinned_threads" | "hidden_threads" | "archived_threads" | "muted_threads"
 >;
 
 export interface ThreadProjectionContext {
   readonly pinnedSet: ReadonlySet<string>;
   readonly hiddenSet: ReadonlySet<string>;
+  readonly archivedSet: ReadonlySet<string>;
   readonly settings: Pick<AppSettings, "muted_threads">;
   readonly nowUnix: number;
 }
@@ -128,6 +131,7 @@ export function createThreadProjectionContext(
   return {
     pinnedSet: new Set(settings.pinned_threads),
     hiddenSet: new Set(settings.hidden_threads),
+    archivedSet: new Set(settings.archived_threads),
     settings,
     nowUnix,
   };
@@ -137,15 +141,18 @@ function projectThreadWithSets(
   thread: Thread,
   pinnedSet: ReadonlySet<string>,
   hiddenSet: ReadonlySet<string>,
+  archivedSet: ReadonlySet<string>,
   settings: Pick<AppSettings, "muted_threads">,
   nowUnix: number,
 ): Thread {
   const nextPinned = pinnedSet.has(thread.id);
   const nextHidden = hiddenSet.has(thread.id);
+  const nextArchived = !nextHidden && archivedSet.has(thread.id);
   const muteState = resolveThreadMuteState(thread.id, settings, nowUnix);
   if (
     thread.presentation.pinned === nextPinned &&
     thread.presentation.hidden === nextHidden &&
+    thread.presentation.archived === nextArchived &&
     thread.presentation.muted === muteState.muted &&
     thread.unread.muted === muteState.muted &&
     thread.unread.muted_until === muteState.muted_until
@@ -158,6 +165,7 @@ function projectThreadWithSets(
       ...thread.presentation,
       pinned: nextPinned,
       hidden: nextHidden,
+      archived: nextArchived,
       muted: muteState.muted,
     },
     unread: {
@@ -169,7 +177,14 @@ function projectThreadWithSets(
 }
 
 export function projectThreadWithContext(thread: Thread, ctx: ThreadProjectionContext): Thread {
-  return projectThreadWithSets(thread, ctx.pinnedSet, ctx.hiddenSet, ctx.settings, ctx.nowUnix);
+  return projectThreadWithSets(
+    thread,
+    ctx.pinnedSet,
+    ctx.hiddenSet,
+    ctx.archivedSet,
+    ctx.settings,
+    ctx.nowUnix,
+  );
 }
 
 export function projectThreadWithSettings(
@@ -181,6 +196,7 @@ export function projectThreadWithSettings(
     thread,
     new Set(settings.pinned_threads),
     new Set(settings.hidden_threads),
+    new Set(settings.archived_threads),
     settings,
     nowUnix,
   );
@@ -594,6 +610,9 @@ export function mergeThreadInto(existing: Thread, incoming: Thread): Thread {
           ? incoming.presentation.admin_ids
           : existing.presentation.admin_ids,
       hidden: existing.presentation.hidden || incoming.presentation.hidden,
+      archived:
+        !(existing.presentation.hidden || incoming.presentation.hidden) &&
+        incoming.presentation.archived,
     },
   };
 }
@@ -609,6 +628,38 @@ export function isThreadHidden(
   settings: Pick<AppSettings, "hidden_threads"> | null,
 ): boolean {
   return Boolean(settings?.hidden_threads.includes(thread.id)) || thread.presentation.hidden;
+}
+
+export function isThreadArchived(
+  thread: Pick<Thread, "id" | "presentation">,
+  settings: Pick<AppSettings, "hidden_threads" | "archived_threads"> | null,
+): boolean {
+  if (isThreadHidden(thread, settings)) {
+    return false;
+  }
+  if (settings) {
+    return settings.archived_threads.includes(thread.id);
+  }
+  return thread.presentation.archived;
+}
+
+export function countUnreadByInboxTab(
+  threads: readonly Thread[],
+  settings: Pick<AppSettings, "hidden_threads" | "archived_threads"> | null,
+): { priorityUnread: number; otherUnread: number } {
+  let priorityUnread = 0;
+  let otherUnread = 0;
+  for (const t of threads) {
+    if (isThreadHidden(t, settings)) continue;
+    const count = threadUnreadCount(t);
+    if (count === 0) continue;
+    if (isThreadArchived(t, settings)) {
+      otherUnread += count;
+    } else {
+      priorityUnread += count;
+    }
+  }
+  return { priorityUnread, otherUnread };
 }
 
 export function resolveNewestSeenMessageId(thread: Pick<Thread, "messages">): string {
@@ -732,14 +783,20 @@ export function resolveLabelThreadIds(
 
 export function filterVisibleThreads(
   orderedThreads: readonly Thread[],
-  settings: Pick<AppSettings, "hidden_threads"> | null,
+  settings: Pick<
+    AppSettings,
+    "hidden_threads" | "archived_threads" | "archived_chat_status"
+  > | null,
   threadFilter: "all" | "direct" | "groups",
   unreadOnly: boolean,
   searchQuery: string,
   showHiddenThreads = false,
   labelThreadIds: ReadonlySet<string> | null = null,
+  inboxTab: InboxTab | null = null,
 ): Thread[] {
   const hiddenSet = new Set(settings?.hidden_threads ?? []);
+  const archivedSet = new Set(settings?.archived_threads ?? []);
+  const splitInbox = Boolean(settings?.archived_chat_status) && inboxTab !== null;
   const trimmedQuery = searchQuery.trim();
 
   return orderedThreads.filter((t) => {
@@ -748,6 +805,11 @@ export function filterVisibleThreads(
       return isHidden;
     }
     if (isHidden) return false;
+    if (splitInbox) {
+      const archived = settings ? archivedSet.has(t.id) : t.presentation.archived;
+      if (inboxTab === "other" && !archived) return false;
+      if (inboxTab === "priority" && archived) return false;
+    }
     if (threadFilter === "direct" && t.is_group) return false;
     if (threadFilter === "groups" && !t.is_group) return false;
     if (labelThreadIds !== null && !labelThreadIds.has(t.id)) return false;

@@ -495,6 +495,7 @@ impl CoreEngine {
                         sync_labels_from_server: outcome.has_label_sync,
                         pinned_events: outcome.pinned_events,
                         hidden_chat_events: outcome.hidden_chat_events,
+                        archived_chat_events: outcome.archived_chat_events,
                         mute_events: outcome.mute_events,
                         mute_control_timestamps_ms: outcome.mute_control_timestamps_ms,
                         sync_controls: outcome.sync_controls,

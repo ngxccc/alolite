@@ -38,6 +38,7 @@ pub struct SidebarPresentation {
     pub pinned: bool,
     pub muted: bool,
     pub hidden: bool,
+    pub archived: bool,
     pub creator_id: Option<String>,
     pub admin_ids: Vec<String>,
 }

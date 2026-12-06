@@ -34,6 +34,7 @@ function makeThread(id: string, isGroup = false, hidden = false): Thread {
       pinned: false,
       muted: false,
       hidden,
+      archived: false,
     },
     unread: {
       last_seen_id: null,
@@ -94,6 +95,7 @@ function makeSettings(overrides: Partial<AppSettings> = {}): AppSettings {
     pinned_threads: [],
     muted_threads: {},
     hidden_threads: [],
+    archived_threads: [],
     thread_labels: {},
     auto_check_updates: true,
     skipped_update_version: "",

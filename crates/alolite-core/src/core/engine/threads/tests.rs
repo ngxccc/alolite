@@ -72,6 +72,9 @@ struct StubThreadTransport {
     mute_snapshot: std::collections::HashMap<String, i64>,
     mute_snapshot_raw: Option<serde_json::Value>,
     pinned_refs: Vec<PinnedThreadRef>,
+    archived_snapshot: crate::protocol::messaging::threads::ArchivedChatSnapshot,
+    archived_update_ack: crate::protocol::messaging::threads::ArchivedChatUpdateAck,
+    archived_err: Option<&'static str>,
     manual_unreads: Vec<crate::protocol::messaging::unread::ManualUnreadMark>,
     hidden_pin_ack: ActionAck,
     reset_pin_ack: ActionAck,
@@ -94,6 +97,13 @@ impl Default for StubThreadTransport {
             mute_snapshot: std::collections::HashMap::new(),
             mute_snapshot_raw: None,
             pinned_refs: Vec::new(),
+            archived_snapshot: crate::protocol::messaging::threads::ArchivedChatSnapshot::default(),
+            archived_update_ack: crate::protocol::messaging::threads::ArchivedChatUpdateAck {
+                version: 1,
+                need_resync: false,
+                ack: ActionAck::ok(),
+            },
+            archived_err: None,
             manual_unreads: Vec::new(),
             hidden_pin_ack: ActionAck::ok(),
             reset_pin_ack: ActionAck::ok(),
@@ -222,6 +232,40 @@ impl ThreadMutationTransport for StubThreadTransport {
         &self,
     ) -> Result<Vec<crate::protocol::messaging::unread::ManualUnreadMark>> {
         Ok(self.manual_unreads.clone())
+    }
+
+    async fn get_archived_conversations(
+        &self,
+        version: i64,
+    ) -> Result<crate::protocol::messaging::threads::ArchivedChatSnapshot> {
+        self.recorded_ops
+            .lock()
+            .unwrap()
+            .push(format!("archived_list:{version}"));
+        if let Some(msg) = self.archived_err {
+            anyhow::bail!("{msg}");
+        }
+        Ok(self.archived_snapshot.clone())
+    }
+
+    async fn update_archived_conversation(
+        &self,
+        thread_id: &str,
+        _is_group: bool,
+        archive: bool,
+        version: i64,
+    ) -> Result<crate::protocol::messaging::threads::ArchivedChatUpdateAck> {
+        if let Some(cb) = &self.on_before_return {
+            cb();
+        }
+        self.recorded_ops
+            .lock()
+            .unwrap()
+            .push(format!("archive:{thread_id}:{archive}:{version}"));
+        if let Some(msg) = self.archived_err {
+            anyhow::bail!("{msg}");
+        }
+        Ok(self.archived_update_ack.clone())
     }
 }
 
@@ -1587,4 +1631,230 @@ async fn mark_thread_unread_for_rejects_stale_epoch_on_account_switch() {
         res,
         Err(crate::core::engine::store_handle::StoreError::StaleEpoch)
     ));
+}
+
+#[tokio::test]
+async fn archive_thread_with_need_resync_fetches_archived_list_and_updates_version() {
+    let (_dir, engine) = build_outbox_test_engine("archive_resync.db");
+    let epoch = engine.store.current_epoch();
+    let transport = StubThreadTransport {
+        archived_update_ack: crate::protocol::messaging::threads::ArchivedChatUpdateAck {
+            version: 5,
+            need_resync: true,
+            ack: ActionAck::ok(),
+        },
+        archived_snapshot: crate::protocol::messaging::threads::ArchivedChatSnapshot {
+            version: 6,
+            items: vec![crate::protocol::messaging::threads::ArchivedThreadRef {
+                thread_id: "peer_1".into(),
+                is_group: false,
+            }],
+        },
+        ..Default::default()
+    };
+
+    engine
+        .archive_thread_with(&transport, "peer_1", false, true)
+        .await
+        .unwrap();
+
+    let ops = transport.recorded_ops.lock().unwrap().clone();
+    assert_eq!(ops, vec!["archive:peer_1:true:0", "archived_list:0"]);
+    assert!(engine.settings().archived_threads.contains("peer_1"));
+    assert_eq!(
+        engine
+            .store
+            .load_archived_list_version_for("100", epoch)
+            .await
+            .unwrap(),
+        6
+    );
+}
+
+#[tokio::test]
+async fn archive_thread_offline_enqueues_outbox_and_replays_on_reconnect() {
+    let (_dir, engine) = build_outbox_test_engine("archive_outbox.db");
+    let epoch = engine.store.current_epoch();
+    let offline_transport = StubThreadTransport {
+        archived_err: Some("network timeout"),
+        ..Default::default()
+    };
+
+    engine
+        .archive_thread_with(&offline_transport, "peer_1", false, true)
+        .await
+        .unwrap();
+    assert!(engine.settings().archived_threads.contains("peer_1"));
+    let pending = engine
+        .store
+        .list_outbox_mutations_for("100", epoch)
+        .await
+        .unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].op, crate::storage::OutboxOp::SetArchived);
+
+    let reconnect_transport = StubThreadTransport {
+        archived_snapshot: crate::protocol::messaging::threads::ArchivedChatSnapshot {
+            version: 2,
+            items: Vec::new(),
+        },
+        archived_update_ack: crate::protocol::messaging::threads::ArchivedChatUpdateAck {
+            version: 3,
+            need_resync: false,
+            ack: ActionAck::ok(),
+        },
+        ..Default::default()
+    };
+    let report = engine
+        .reconcile_outbox_with(&reconnect_transport, "100", epoch, None)
+        .await;
+    assert_eq!(report.replayed, 1); // (INV-10)
+    assert!(engine.settings().archived_threads.contains("peer_1"));
+    assert!(engine
+        .store
+        .list_outbox_mutations_for("100", epoch)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn hidden_thread_overrides_archived_and_delete_evicts_archived() {
+    let (_dir, engine) = build_outbox_test_engine("archive_hidden_invariant.db");
+    let transport = StubThreadTransport::default();
+
+    engine
+        .archive_thread_with(&transport, "peer_1", false, true)
+        .await
+        .unwrap();
+    assert!(engine.settings().archived_threads.contains("peer_1"));
+
+    engine
+        .hide_thread_with(&transport, "peer_1", false, true)
+        .await
+        .unwrap();
+    let mut threads = vec![Thread {
+        id: "peer_1".into(),
+        name: "Peer 1".into(),
+        is_group: false,
+        ..Default::default()
+    }];
+    super::prefs::project_thread_presentation(&mut threads, &engine.settings(), "", 0);
+    assert!(threads[0].presentation.hidden);
+    assert!(!threads[0].presentation.archived);
+
+    engine
+        .hide_thread_with(&transport, "peer_1", false, false)
+        .await
+        .unwrap();
+    let mut restored = vec![Thread {
+        id: "peer_1".into(),
+        name: "Peer 1".into(),
+        is_group: false,
+        ..Default::default()
+    }];
+    super::prefs::project_thread_presentation(&mut restored, &engine.settings(), "", 0);
+    assert!(!restored[0].presentation.hidden);
+    assert!(restored[0].presentation.archived);
+
+    engine
+        .delete_thread_with(&transport, "peer_1", false, "")
+        .await
+        .unwrap();
+    assert!(!engine.settings().archived_threads.contains("peer_1"));
+}
+
+#[tokio::test]
+async fn handle_archived_chat_controls_resyncs_only_when_server_version_advances() {
+    let (_dir, engine) = build_outbox_test_engine("archive_ws_control.db");
+    let epoch = engine.store.current_epoch();
+    engine
+        .store
+        .save_archived_list_version_for("100", epoch, 10)
+        .await
+        .unwrap();
+
+    let transport = StubThreadTransport {
+        archived_snapshot: crate::protocol::messaging::threads::ArchivedChatSnapshot {
+            version: 12,
+            items: vec![crate::protocol::messaging::threads::ArchivedThreadRef {
+                thread_id: "peer_9".into(),
+                is_group: false,
+            }],
+        },
+        ..Default::default()
+    };
+
+    engine
+        .handle_archived_chat_controls_with(
+            &transport,
+            "100",
+            epoch,
+            vec![
+                crate::protocol::messaging::threads::ArchivedChatControlEvent {
+                    version: 10,
+                    items: Vec::new(),
+                    ts: 1_731_215_500_000,
+                },
+            ],
+        )
+        .await;
+    assert!(transport.recorded_ops.lock().unwrap().is_empty());
+
+    engine
+        .handle_archived_chat_controls_with(
+            &transport,
+            "100",
+            epoch,
+            vec![
+                crate::protocol::messaging::threads::ArchivedChatControlEvent {
+                    version: 12,
+                    items: Vec::new(),
+                    ts: 1_731_215_600_000,
+                },
+            ],
+        )
+        .await;
+    assert_eq!(
+        *transport.recorded_ops.lock().unwrap(),
+        vec!["archived_list:0"]
+    );
+    assert!(engine.settings().archived_threads.contains("peer_9"));
+}
+
+#[tokio::test]
+async fn outbox_reconcile_drops_converged_set_archived_without_replay() {
+    let (_dir, engine) = build_outbox_test_engine("archive_converged.db");
+    let epoch = engine.store.current_epoch();
+    let pending = crate::storage::PendingMutation::new(
+        "peer_1",
+        false,
+        crate::storage::OutboxMutationPayload::SetArchived { archived: true },
+        1_731_215_000_000,
+    );
+    engine
+        .store
+        .enqueue_outbox_mutation_for("100", epoch, pending)
+        .await
+        .unwrap();
+
+    let transport = StubThreadTransport {
+        archived_snapshot: crate::protocol::messaging::threads::ArchivedChatSnapshot {
+            version: 7,
+            items: vec![crate::protocol::messaging::threads::ArchivedThreadRef {
+                thread_id: "peer_1".into(),
+                is_group: false,
+            }],
+        },
+        ..Default::default()
+    };
+    let report = engine
+        .reconcile_outbox_with(&transport, "100", epoch, None)
+        .await;
+    assert_eq!(report.dropped_converged, 1);
+    assert_eq!(report.replayed, 0);
+    assert_eq!(
+        *transport.recorded_ops.lock().unwrap(),
+        vec!["archived_list:0"]
+    );
 }

@@ -171,6 +171,7 @@ describe("poll domain rules (QC-1, QC-2)", () => {
         pinned: false,
         muted: false,
         hidden: false,
+        archived: false,
         creator_id: "group-owner",
         admin_ids: ["group-admin"],
       },

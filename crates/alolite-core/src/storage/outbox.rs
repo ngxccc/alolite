@@ -44,6 +44,7 @@ pub enum OutboxOp {
     SetMute,
     Pin,
     MarkUnread,
+    SetArchived,
 }
 
 impl OutboxOp {
@@ -52,6 +53,7 @@ impl OutboxOp {
             Self::SetMute => "setmute",
             Self::Pin => "pin",
             Self::MarkUnread => "mark_unread",
+            Self::SetArchived => "set_archived",
         }
     }
 
@@ -60,6 +62,7 @@ impl OutboxOp {
             "setmute" => Some(Self::SetMute),
             "pin" => Some(Self::Pin),
             "mark_unread" => Some(Self::MarkUnread),
+            "set_archived" => Some(Self::SetArchived),
             _ => None,
         }
     }
@@ -71,6 +74,7 @@ pub enum OutboxMutationPayload {
     SetMute { mute: bool, duration_sec: i64 },
     Pin { pin: bool },
     MarkUnread { unread: bool },
+    SetArchived { archived: bool },
 }
 
 impl OutboxMutationPayload {
@@ -79,6 +83,7 @@ impl OutboxMutationPayload {
             Self::SetMute { .. } => OutboxOp::SetMute,
             Self::Pin { .. } => OutboxOp::Pin,
             Self::MarkUnread { .. } => OutboxOp::MarkUnread,
+            Self::SetArchived { .. } => OutboxOp::SetArchived,
         }
     }
 }

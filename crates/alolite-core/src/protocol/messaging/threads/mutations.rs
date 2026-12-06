@@ -604,6 +604,178 @@ pub async fn delete_conversation(
     }
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArchivedChatItemWireData {
+    #[serde(rename = "id")]
+    pub id: Option<Value>,
+    #[serde(rename = "type")]
+    pub thread_type: Option<Value>,
+}
+
+impl ArchivedChatItemWireData {
+    pub fn to_ref(&self) -> Option<ArchivedThreadRef> {
+        let raw_id = field_str(self.id.as_ref())?;
+        let clean = strip_group_prefix(&raw_id).trim().to_string();
+        if clean.is_empty() || clean == "0" {
+            return None;
+        }
+        let is_group = val_i64(self.thread_type.as_ref()).is_some_and(|t| t == 1);
+        Some(ArchivedThreadRef {
+            thread_id: clean,
+            is_group,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArchivedChatListWireData {
+    pub version: Option<Value>,
+    pub items: Option<Vec<Value>>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArchivedChatUpdateWireData {
+    pub version: Option<Value>,
+    #[serde(alias = "needResync", alias = "needSync")]
+    pub need_resync: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchivedThreadRef {
+    pub thread_id: String,
+    pub is_group: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ArchivedChatSnapshot {
+    pub version: i64,
+    pub items: Vec<ArchivedThreadRef>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ArchivedChatUpdateAck {
+    pub version: i64,
+    pub need_resync: bool,
+    pub ack: ActionAck,
+}
+
+impl ArchivedChatUpdateAck {
+    pub fn is_ok(&self) -> bool {
+        self.ack.is_ok()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchivedChatControlEvent {
+    pub version: i64,
+    pub items: Vec<ArchivedThreadRef>,
+    pub ts: i64,
+}
+
+fn parse_archived_items(raw_items: Option<&[Value]>) -> Vec<ArchivedThreadRef> {
+    let mut out = Vec::new();
+    for item in raw_items.unwrap_or_default() {
+        if let Some(parsed) = ArchivedChatItemWireData::from_value(item).to_ref() {
+            if !out.contains(&parsed) {
+                out.push(parsed);
+            }
+        }
+    }
+    out
+}
+
+pub fn parse_archived_chat_list_response(resp: &Value) -> Result<ArchivedChatSnapshot> {
+    ensure_ok_code(resp, "get_archived_conversations")?;
+    let data = unwrap_data(resp);
+    let wire = ArchivedChatListWireData::from_value(data);
+    let version = val_i64(wire.version.as_ref()).unwrap_or(0);
+    let items = parse_archived_items(wire.items.as_deref());
+    Ok(ArchivedChatSnapshot { version, items })
+}
+
+/// Parses `POST /api/archivedchat/update` (`12077`), accepting both `needSync` and `needResync`.
+pub fn parse_archived_chat_update_response(resp: &Value) -> ArchivedChatUpdateAck {
+    let ack = ActionAck::from_wire(resp);
+    let data = unwrap_data(resp);
+    let wire = ArchivedChatUpdateWireData::from_value(data);
+    let version = val_i64(wire.version.as_ref()).unwrap_or(0);
+    let need_resync = wire.need_resync.as_ref().is_some_and(|v| {
+        v.as_bool()
+            .or_else(|| val_i64(Some(v)).map(|n| n != 0))
+            .unwrap_or(false)
+    });
+    ArchivedChatUpdateAck {
+        version,
+        need_resync,
+        ack,
+    }
+}
+
+pub async fn get_archived_conversations(s: &Session, version: i64) -> Result<ArchivedChatSnapshot> {
+    require_login(s)?;
+    let params = json!({
+        "version": version.max(0),
+        "imei": s.imei
+    });
+    let resp = s
+        .api_get(registry::conv::ARCHIVED_LIST, Some(&params))
+        .await?;
+    parse_archived_chat_list_response(&resp)
+}
+
+pub async fn update_archived_conversation(
+    s: &Session,
+    thread_id: &str,
+    is_group: bool,
+    archive: bool,
+    version: i64,
+) -> Result<ArchivedChatUpdateAck> {
+    require_login(s)?;
+    let clean = strip_group_prefix(thread_id).trim();
+    let body = json!({
+        "ids": [{
+            "id": clean,
+            "type": if is_group { 1 } else { 0 }
+        }],
+        "version": version.max(0),
+        "actionType": if archive { 0 } else { 1 },
+        "imei": s.imei
+    });
+    let resp = s
+        .api_post(registry::conv::ARCHIVED_UPDATE, Some(&body))
+        .await?;
+    Ok(parse_archived_chat_update_response(&resp))
+}
+
+/// Extracts `act_type == "archived_chat"` (`act == "update"`) realtime control pushes.
+pub fn extract_archived_chat_controls(data_node: &Value) -> Vec<ArchivedChatControlEvent> {
+    let mut out = Vec::new();
+    for c in iter_control_items(data_node) {
+        if c.get("act_type")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            != "archived_chat"
+        {
+            continue;
+        }
+        if c.get("act").and_then(Value::as_str).unwrap_or_default() != "update" {
+            continue;
+        }
+        let d = parse_control_data(c.get("data"));
+        let version = val_i64(d.get("version")).unwrap_or(0);
+        let ts = val_i64(d.get("ts")).unwrap_or(0);
+        let items =
+            parse_archived_items(d.get("items").and_then(Value::as_array).map(Vec::as_slice));
+        if version > 0 || !items.is_empty() {
+            out.push(ArchivedChatControlEvent { version, items, ts });
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1012,5 +1184,105 @@ mod tests {
             global_msg_id: "0".into(),
         };
         assert!(!zero_global.is_valid());
+    }
+    #[test]
+    fn parse_archived_chat_list_and_update_responses_accept_need_sync_and_need_resync() {
+        let list_resp = json!({
+            "error_code": 0,
+            "data": {
+                "version": 12,
+                "items": [
+                    { "id": "1001", "type": 0 },
+                    { "id": "g2002", "type": 1 },
+                    { "id": "2002", "type": 1 },
+                    { "id": "0", "type": 0 }
+                ]
+            }
+        });
+        let snap = parse_archived_chat_list_response(&list_resp).unwrap();
+        assert_eq!(snap.version, 12);
+        assert_eq!(
+            snap.items,
+            vec![
+                ArchivedThreadRef {
+                    thread_id: "1001".into(),
+                    is_group: false,
+                },
+                ArchivedThreadRef {
+                    thread_id: "2002".into(),
+                    is_group: true,
+                },
+            ]
+        );
+
+        let update_sync = parse_archived_chat_update_response(&json!({
+            "error_code": 0,
+            "data": { "version": 13, "needSync": true }
+        }));
+        assert!(update_sync.is_ok());
+        assert_eq!(update_sync.version, 13);
+        assert!(update_sync.need_resync);
+
+        let update_resync = parse_archived_chat_update_response(&json!({
+            "error_code": 0,
+            "data": { "version": 14, "needResync": true }
+        }));
+        assert!(update_resync.is_ok());
+        assert_eq!(update_resync.version, 14);
+        assert!(update_resync.need_resync);
+
+        let update_clean = parse_archived_chat_update_response(&json!({
+            "error_code": 0,
+            "data": { "version": 15, "needResync": false }
+        }));
+        assert!(update_clean.is_ok());
+        assert!(!update_clean.need_resync);
+    }
+
+    #[test]
+    fn extract_archived_chat_controls_parses_version_and_items() {
+        let payload = json!({
+            "controls": [
+                {
+                    "content": {
+                        "act_type": "archived_chat",
+                        "act": "update",
+                        "data": {
+                            "version": 42,
+                            "ts": 1_731_215_500_000_i64,
+                            "items": [
+                                { "id": "1001", "type": 0 },
+                                { "id": "3003", "type": 1 }
+                            ]
+                        }
+                    }
+                },
+                {
+                    "content": {
+                        "act_type": "archived_chat",
+                        "act": "other",
+                        "data": { "version": 99 }
+                    }
+                }
+            ]
+        });
+        let events = extract_archived_chat_controls(&payload);
+        assert_eq!(
+            events,
+            vec![ArchivedChatControlEvent {
+                version: 42,
+                ts: 1_731_215_500_000,
+                items: vec![
+                    ArchivedThreadRef {
+                        thread_id: "1001".into(),
+                        is_group: false,
+                    },
+                    ArchivedThreadRef {
+                        thread_id: "3003".into(),
+                        is_group: true,
+                    },
+                ],
+            }]
+        );
     }
 }

@@ -145,6 +145,7 @@ describe("Domain Stores Architecture", () => {
         pinned: false,
         muted: false,
         hidden: false,
+        archived: false,
       },
       unread: {
         last_seen_id: null,
@@ -303,6 +304,7 @@ function sampleSettings(overrides: Partial<AppSettings> = {}): AppSettings {
     pinned_threads: [],
     muted_threads: {},
     hidden_threads: [],
+    archived_threads: [],
     thread_labels: {},
     auto_check_updates: true,
     skipped_update_version: "",
@@ -468,6 +470,7 @@ describe("useSettingsStore & IpcClient port", () => {
         pinned: false,
         muted: true,
         hidden: false,
+        archived: false,
       },
       unread: {
         last_seen_id: null,
@@ -533,6 +536,7 @@ describe("useSettingsStore & IpcClient port", () => {
         pinned,
         muted: false,
         hidden: false,
+        archived: false,
       },
       unread: {
         last_seen_id: null,
@@ -593,6 +597,7 @@ describe("useSettingsStore & IpcClient port", () => {
         pinned: false,
         muted: false,
         hidden: false,
+        archived: false,
         last_message_ts: 1_700_000_300_000,
         last_message_id: "m2",
         last_sender: "Me",
@@ -679,6 +684,7 @@ describe("useSettingsStore & IpcClient port", () => {
         pinned: false,
         muted: false,
         hidden: false,
+        archived: false,
       },
       unread: {
         last_seen_id: null,
@@ -781,6 +787,7 @@ describe("useSettingsStore & IpcClient port", () => {
         pinned: false,
         muted,
         hidden: false,
+        archived: false,
       },
       unread: {
         last_seen_id: null,
@@ -874,6 +881,7 @@ describe("useSettingsStore & IpcClient port", () => {
           pinned: false,
           muted: false,
           hidden: false,
+          archived: false,
         },
         unread: {
           last_seen_id: null,
@@ -920,6 +928,7 @@ describe("useSettingsStore & IpcClient port", () => {
           pinned: false,
           muted: false,
           hidden: false,
+          archived: false,
         },
         unread: {
           last_seen_id: null,
@@ -950,6 +959,7 @@ describe("useSettingsStore & IpcClient port", () => {
           pinned: false,
           muted: false,
           hidden: false,
+          archived: false,
         },
         unread: {
           last_seen_id: null,
@@ -1103,6 +1113,7 @@ describe("useChatStore mergeThreadsUpdate fast-path and batched bootstrap hydrat
       pinned,
       muted: false,
       hidden: false,
+      archived: false,
       last_message_ts: ts,
       last_message_id: `${ts}`,
       last_sender: `User ${id}`,
@@ -1126,6 +1137,7 @@ describe("useChatStore mergeThreadsUpdate fast-path and batched bootstrap hydrat
     useChatStore.getState().applyThreadSettings({
       pinned_threads: ["t1"],
       hidden_threads: [],
+      archived_threads: [],
       muted_threads: {},
     });
     useChatStore
@@ -1159,6 +1171,7 @@ describe("useChatStore mergeThreadsUpdate fast-path and batched bootstrap hydrat
     useChatStore.getState().applyThreadSettings({
       pinned_threads: ["t2"],
       hidden_threads: [],
+      archived_threads: [],
       muted_threads: {},
     });
     useChatStore.getState().hydrateBootstrap({
@@ -1190,5 +1203,31 @@ describe("useChatStore mergeThreadsUpdate fast-path and batched bootstrap hydrat
     const catalogState = usePickerCatalogStore.getState();
     expect(catalogState.popularStickers).toHaveLength(1);
     expect(catalogState.stickerPackItems[42]?.[0]?.sticker_id).toBe(9);
+  });
+});
+
+describe("useSettingsStore.toggleArchiveThread", () => {
+  it("optimistically updates archived_threads and rolls back when archiveThread rejects", async () => {
+    const calls: { threadId: string; isGroup: boolean; archived: boolean }[] = [];
+    setIpcClient({
+      ...getIpcClient(),
+      archiveThread: (threadId, isGroup, archived) => {
+        calls.push({ threadId, isGroup, archived });
+        return Promise.reject(new Error("Lỗi chuyển mục"));
+      },
+    });
+
+    useSettingsStore.getState().setSettings(
+      sampleSettings({
+        archived_chat_status: true,
+        archived_threads: [],
+      }),
+    );
+
+    await useSettingsStore.getState().toggleArchiveThread("peer-arch", false);
+    expect(calls).toEqual([{ threadId: "peer-arch", isGroup: false, archived: true }]);
+    expect(useSettingsStore.getState().settings?.archived_threads).toEqual([]);
+    expect(useUIStore.getState().toast?.kind).toBe("error");
+    expect(useUIStore.getState().toast?.message).toBe("Lỗi chuyển mục");
   });
 });

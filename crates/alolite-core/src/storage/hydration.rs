@@ -262,6 +262,7 @@ impl MessageStore {
         deduplicate_threads(threads, None);
 
         let unreads = self.load_thread_unreads().unwrap_or_default();
+        let archived_ids = self.load_archived_thread_ids().unwrap_or_default();
         let stored_threads = self.all_threads().unwrap_or_default();
         for st in stored_threads {
             if st.thread_id.is_empty() || st.thread_id == "0" {
@@ -283,6 +284,9 @@ impl MessageStore {
                 existing.is_group = existing.is_group || st.is_group;
                 merge_unread_monotonic(&mut existing.unread, &stored_unread);
                 existing.presentation.muted = existing.unread.is_muted();
+                if !existing.presentation.hidden && archived_ids.contains(&st.thread_id) {
+                    existing.presentation.archived = true;
+                }
             } else if !st.is_group
                 && st.name.contains("Cloud của tôi")
                 && threads
@@ -317,6 +321,7 @@ impl MessageStore {
                     pinned_messages: Vec::new(),
                 };
                 t.presentation.muted = muted;
+                t.presentation.archived = archived_ids.contains(&st.thread_id);
                 threads.push(t);
             }
         }

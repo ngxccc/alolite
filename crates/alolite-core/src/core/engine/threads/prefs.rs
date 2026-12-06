@@ -6,7 +6,8 @@ use subtle::ConstantTimeEq;
 use super::thread_id_aliases;
 use crate::core::settings::AppSettings;
 use crate::protocol::messaging::threads::{
-    HiddenChatControlEvent, HiddenChatSnapshot, PinnedControlEvent, PinnedThreadRef,
+    ArchivedChatControlEvent, ArchivedThreadRef, HiddenChatControlEvent, HiddenChatSnapshot,
+    PinnedControlEvent, PinnedThreadRef,
 };
 use crate::protocol::messaging::unread::MuteControlEvent;
 use crate::protocol::messaging::Thread;
@@ -20,6 +21,7 @@ pub(in crate::core::engine) struct ThreadPresentationPatch {
     pub pinned: Option<bool>,
     pub muted: Option<(bool, Option<i64>)>,
     pub hidden: Option<bool>,
+    pub archived: Option<bool>,
 }
 
 impl ThreadPresentationPatch {
@@ -30,6 +32,7 @@ impl ThreadPresentationPatch {
             pinned: Some(pinned),
             muted: None,
             hidden: None,
+            archived: None,
         }
     }
 
@@ -45,6 +48,7 @@ impl ThreadPresentationPatch {
             pinned: None,
             muted: Some((muted, muted_until)),
             hidden: None,
+            archived: None,
         }
     }
 
@@ -55,6 +59,18 @@ impl ThreadPresentationPatch {
             pinned: None,
             muted: None,
             hidden: Some(hidden),
+            archived: None,
+        }
+    }
+
+    pub fn archived(thread_id: impl Into<String>, is_group: bool, archived: bool) -> Self {
+        Self {
+            thread_id: thread_id.into(),
+            is_group,
+            pinned: None,
+            muted: None,
+            hidden: None,
+            archived: Some(archived),
         }
     }
 }
@@ -340,9 +356,11 @@ pub(in crate::core::engine) fn project_thread_presentation(
     }
     let has_prefs = !settings.pinned_threads.is_empty()
         || !settings.hidden_threads.is_empty()
+        || !settings.archived_threads.is_empty()
         || !settings.muted_threads.is_empty();
     if !has_prefs {
         for t in threads.iter_mut() {
+            t.presentation.archived = false;
             if t.unread.is_muted() {
                 t.presentation.muted = true;
             }
@@ -359,6 +377,8 @@ pub(in crate::core::engine) fn project_thread_presentation(
             if settings.hidden_threads.contains(id) {
                 t.presentation.hidden = true;
             }
+            t.presentation.archived =
+                !t.presentation.hidden && settings.archived_threads.contains(id);
             if let Some(&until) = settings.muted_threads.get(id) {
                 if until == -1 || until > now_ts {
                     t.presentation.muted = true;
@@ -380,6 +400,10 @@ pub(in crate::core::engine) fn project_thread_presentation(
         {
             t.presentation.hidden = true;
         }
+        t.presentation.archived = !t.presentation.hidden
+            && aliases
+                .iter()
+                .any(|id| settings.archived_threads.contains(id));
         if let Some(&until) = aliases.iter().find_map(|id| settings.muted_threads.get(id)) {
             if until == -1 || until > now_ts {
                 t.presentation.muted = true;
@@ -392,16 +416,58 @@ pub(in crate::core::engine) fn project_thread_presentation(
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::core::engine) struct ArchivedDiff {
+    pub next_archived: HashSet<String>,
+    pub patches: Vec<ThreadPresentationPatch>,
+}
+
+pub(in crate::core::engine) fn compute_archived_diff(
+    prev_archived: &HashSet<String>,
+    server_items: &[ArchivedThreadRef],
+    hidden_threads: &HashSet<String>,
+    known_threads: &[(String, String, bool)],
+) -> ArchivedDiff {
+    let mut server_set = HashSet::with_capacity(server_items.len());
+    let mut group_flags = HashMap::with_capacity(server_items.len());
+    for item in server_items {
+        let canonical_id = resolve_canonical_id(known_threads, &item.thread_id, item.is_group);
+        group_flags.insert(canonical_id.clone(), item.is_group);
+        server_set.insert(canonical_id);
+    }
+
+    let mut patches = Vec::new();
+    for removed in prev_archived.difference(&server_set) {
+        let is_group = is_group_id(known_threads, removed);
+        patches.push(ThreadPresentationPatch::archived(removed, is_group, false));
+    }
+    for added in server_set.difference(prev_archived) {
+        let is_group = group_flags.get(added).copied().unwrap_or(false);
+        let aliases = thread_id_aliases(added, is_group);
+        let is_hidden = aliases.iter().any(|id| hidden_threads.contains(id));
+        patches.push(ThreadPresentationPatch::archived(
+            added, is_group, !is_hidden,
+        ));
+    }
+
+    ArchivedDiff {
+        next_archived: server_set,
+        patches,
+    }
+}
+
 #[derive(Debug, Default)]
 pub(in crate::core::engine) struct SyncControlEffects {
     pub sync_hidden_snapshot: bool,
     pub sync_pinned_snapshot: bool,
+    pub sync_archived_snapshot: bool,
     pub sync_aliases_from_server: bool,
     pub sync_labels_from_server: bool,
     pub aliases: Option<HashMap<String, String>>,
     pub pinned: Option<Vec<PinnedThreadRef>>,
     pub pinned_events: Vec<PinnedControlEvent>,
     pub hidden_chat_events: Vec<HiddenChatControlEvent>,
+    pub archived_chat_events: Vec<ArchivedChatControlEvent>,
     pub mutes: Option<HashMap<String, i64>>,
     pub mute_events: Vec<MuteControlEvent>,
     pub mute_control_timestamps_ms: HashMap<String, i64>,

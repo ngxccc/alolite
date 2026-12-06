@@ -700,8 +700,9 @@ impl StoreHandle {
             return Ok(());
         }
         let has_mute_updates = patches.iter().any(|p| p.muted.is_some());
+        let has_archived_updates = patches.iter().any(|p| p.archived.is_some());
         let in_memory = self.is_in_memory();
-        if in_memory && !has_mute_updates {
+        if in_memory && !has_mute_updates && !has_archived_updates {
             return Ok(());
         }
         let uin_owned = expected_uin.to_string();
@@ -709,7 +710,7 @@ impl StoreHandle {
             expected_uin,
             expected_epoch,
             move |paths, _db_path, pool, tracker| {
-                if has_mute_updates {
+                if has_mute_updates || has_archived_updates {
                     log_store_err(
                         "apply_thread_presentation_patches",
                         pool.write(|store| {
@@ -720,6 +721,13 @@ impl StoreHandle {
                                         patch.is_group,
                                         muted,
                                         muted_until,
+                                    )?;
+                                }
+                                if let Some(archived) = patch.archived {
+                                    store.set_thread_archived(
+                                        &patch.thread_id,
+                                        patch.is_group,
+                                        archived,
                                     )?;
                                 }
                             }
@@ -763,6 +771,12 @@ impl StoreHandle {
                                     changed = true;
                                 }
                             }
+                            if let Some(a) = patch.archived {
+                                if t.presentation.archived != a {
+                                    t.presentation.archived = a;
+                                    changed = true;
+                                }
+                            }
                         }
                     }
                     if changed {
@@ -770,6 +784,39 @@ impl StoreHandle {
                     }
                 }
                 Ok(())
+            },
+        )
+        .await
+    }
+
+    pub(in crate::core::engine) async fn load_archived_list_version_for(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+    ) -> Result<i64, StoreError> {
+        self.run_epoch_guarded(
+            expected_uin,
+            expected_epoch,
+            move |_paths, _db_path, pool, _tracker| {
+                pool.read(|store| store.load_archived_list_version())
+                    .map_err(StoreError::Storage)
+            },
+        )
+        .await
+    }
+
+    pub(in crate::core::engine) async fn save_archived_list_version_for(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        version: i64,
+    ) -> Result<(), StoreError> {
+        self.run_epoch_guarded(
+            expected_uin,
+            expected_epoch,
+            move |_paths, _db_path, pool, _tracker| {
+                pool.write(|store| store.save_archived_list_version(version))
+                    .map_err(StoreError::Storage)
             },
         )
         .await

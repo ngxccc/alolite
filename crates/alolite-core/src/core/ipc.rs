@@ -1301,6 +1301,11 @@ pub enum CoreCommand {
         is_group: bool,
         hide: bool,
     },
+    ArchiveThread {
+        thread_id: String,
+        is_group: bool,
+        archived: bool,
+    },
     SetHiddenChatPin {
         pin: String,
     },

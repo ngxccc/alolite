@@ -10,7 +10,9 @@ use crate::core::engine::lifecycle::AtomicFlagGuard;
 use crate::core::engine::store_handle::StoreError;
 use crate::core::engine::CoreEngine;
 use crate::core::events::CoreEvent;
-use crate::protocol::messaging::threads::{PinnedControlEvent, PinnedThreadRef};
+use crate::protocol::messaging::threads::{
+    ArchivedChatSnapshot, PinnedControlEvent, PinnedThreadRef,
+};
 use crate::protocol::messaging::unread::{ManualUnreadMark, MuteSnapshot};
 use crate::protocol::messaging::Thread;
 use crate::protocol::session::{Session, SessionError, SessionStatus};
@@ -51,6 +53,7 @@ pub(in crate::core::engine) fn is_transient_offline_error(err: &anyhow::Error) -
 pub(in crate::core::engine) struct ReconcileServerState {
     pub mutes: Option<MuteSnapshot>,
     pub pinned: Option<Vec<PinnedThreadRef>>,
+    pub archived: Option<ArchivedChatSnapshot>,
     pub manual_unreads: Option<Vec<ManualUnreadMark>>,
     pub server_timestamps_ms: HashMap<(String, OutboxOp), i64>,
 }
@@ -120,6 +123,10 @@ pub(in crate::core::engine) enum OutboxThreadPatch {
         entity_id: String,
         unread: bool,
     },
+    Archived {
+        entity_id: String,
+        archived: bool,
+    },
 }
 
 impl OutboxReconcileReport {
@@ -147,6 +154,12 @@ impl OutboxReconcileReport {
                         if entity_id == &tid_entity =>
                     {
                         thread.unread.marked_unread = *unread;
+                    }
+                    OutboxThreadPatch::Archived {
+                        entity_id,
+                        archived,
+                    } if entity_id == &tid_entity => {
+                        thread.presentation.archived = *archived && !thread.presentation.hidden;
                     }
                     _ => {}
                 }
@@ -202,6 +215,16 @@ pub(in crate::core::engine) fn decide_outbox_action(
                 // `parse_manual_unread_marks` already normalizes groups to `g<id>` and DMs to `<id>`.
                 let server_unread = marks.iter().any(|m| m.thread_id == entry.entity_id);
                 if server_unread == *unread {
+                    return OutboxDecision::DropConverged;
+                }
+            }
+        }
+        OutboxMutationPayload::SetArchived { archived } => {
+            if let Some(snap) = &server.archived {
+                let server_archived = snap.items.iter().any(|item| {
+                    canonical_outbox_entity_id(&item.thread_id, item.is_group) == entry.entity_id
+                });
+                if server_archived == *archived {
                     return OutboxDecision::DropConverged;
                 }
             }
@@ -385,6 +408,7 @@ impl CoreEngine {
     ) -> Option<ReconcileServerState> {
         let need_mute = pending.iter().any(|p| p.op == OutboxOp::SetMute);
         let need_pin = pending.iter().any(|p| p.op == OutboxOp::Pin);
+        let need_archived = pending.iter().any(|p| p.op == OutboxOp::SetArchived);
         let need_unread = pending.iter().any(|p| p.op == OutboxOp::MarkUnread);
         let now = unix_now();
 
@@ -434,6 +458,32 @@ impl CoreEngine {
                         expected_uin,
                         expected_epoch,
                         "get_pinned_refs",
+                        &err,
+                    )
+                    .await;
+                    return None;
+                }
+            }
+        }
+
+        if need_archived && server.archived.is_none() {
+            match transport.get_archived_conversations(0).await {
+                Ok(snap) => {
+                    if !self
+                        .store
+                        .matches_account_epoch(expected_uin, expected_epoch)
+                    {
+                        return None;
+                    }
+                    self.apply_archived_snapshot(expected_uin, expected_epoch, snap.clone())
+                        .await;
+                    server.archived = Some(snap);
+                }
+                Err(err) => {
+                    self.handle_reconcile_error(
+                        expected_uin,
+                        expected_epoch,
+                        "get_archived_conversations",
                         &err,
                     )
                     .await;
@@ -492,6 +542,65 @@ impl CoreEngine {
                 transport
                     .set_unread_mark(&entry.thread_id, entry.is_group, *unread)
                     .await
+            }
+            OutboxMutationPayload::SetArchived { archived } => {
+                let local_version = match self
+                    .store
+                    .load_archived_list_version_for(expected_uin, expected_epoch)
+                    .await
+                {
+                    Ok(v) => v,
+                    Err(StoreError::StaleEpoch) => return false,
+                    Err(StoreError::Storage(err)) => {
+                        crate::logger::log_error(
+                            "core::outbox",
+                            &format!("load archived version: {err}"),
+                        );
+                        0
+                    }
+                };
+                match transport
+                    .update_archived_conversation(
+                        &entry.thread_id,
+                        entry.is_group,
+                        *archived,
+                        local_version,
+                    )
+                    .await
+                {
+                    Ok(res) => {
+                        if res.need_resync {
+                            self.sync_archived_conversations_with(
+                                transport,
+                                expected_uin,
+                                expected_epoch,
+                                true,
+                            )
+                            .await;
+                        } else if res.version > local_version {
+                            match self
+                                .store
+                                .save_archived_list_version_for(
+                                    expected_uin,
+                                    expected_epoch,
+                                    res.version,
+                                )
+                                .await
+                            {
+                                Ok(()) => {}
+                                Err(StoreError::StaleEpoch) => return false,
+                                Err(StoreError::Storage(err)) => {
+                                    crate::logger::log_error(
+                                        "core::outbox",
+                                        &format!("save archived version: {err}"),
+                                    );
+                                }
+                            }
+                        }
+                        Ok(res.ack)
+                    }
+                    Err(err) => Err(err),
+                }
             }
         };
 
@@ -762,6 +871,51 @@ impl CoreEngine {
                 Some(OutboxThreadPatch::MarkUnread {
                     entity_id: entry.entity_id.clone(),
                     unread: *unread,
+                })
+            }
+            OutboxMutationPayload::SetArchived { archived } => {
+                let is_hidden = {
+                    let settings = self.settings();
+                    aliases
+                        .iter()
+                        .any(|id| settings.hidden_threads.contains(id))
+                };
+                if let Err(StoreError::Storage(err)) = self
+                    .store
+                    .apply_thread_presentation_patches_for(
+                        expected_uin,
+                        expected_epoch,
+                        vec![ThreadPresentationPatch::archived(
+                            &canonical_id,
+                            entry.is_group,
+                            *archived && !is_hidden,
+                        )],
+                    )
+                    .await
+                {
+                    crate::logger::log_error(
+                        "core::outbox",
+                        &format!("apply replayed archived: {err}"),
+                    );
+                }
+                if !self
+                    .store
+                    .matches_account_epoch(expected_uin, expected_epoch)
+                {
+                    return None;
+                }
+                let updated = self.update_settings_with(|settings| {
+                    for alias in &aliases {
+                        settings.archived_threads.remove(alias);
+                    }
+                    if *archived {
+                        settings.archived_threads.insert(canonical_id);
+                    }
+                });
+                self.emit(CoreEvent::SettingsUpdated(updated));
+                Some(OutboxThreadPatch::Archived {
+                    entity_id: entry.entity_id.clone(),
+                    archived: *archived && !is_hidden,
                 })
             }
         }

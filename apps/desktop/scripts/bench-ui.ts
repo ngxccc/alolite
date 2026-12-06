@@ -144,6 +144,7 @@ function makeSettings(): AppSettings {
     pinned_threads: ["thread_0", "thread_1"],
     muted_threads: {},
     hidden_threads: [],
+    archived_threads: [],
     thread_labels: {},
     auto_check_updates: true,
     skipped_update_version: "",
@@ -223,6 +224,7 @@ function makeThreads(threadCount: number, msgsPerThread: number): Thread[] {
         pinned: t < 2,
         muted: false,
         hidden: false,
+        archived: false,
       },
     });
   }

@@ -5,7 +5,9 @@ import {
   canAdminDeleteMessage,
   deleteMessageFromThread,
   resolveLastValidClientMessageId,
+  countUnreadByInboxTab,
   filterVisibleThreads,
+  isThreadArchived,
   isCloudThread,
   isThreadHidden,
   isThreadMuted,
@@ -68,6 +70,7 @@ const baseSettings: AppSettings = {
   pinned_threads: ["b"],
   muted_threads: { b: -1, c: 100 },
   hidden_threads: [],
+  archived_threads: [],
   thread_labels: {},
   auto_check_updates: true,
   skipped_update_version: "",
@@ -108,6 +111,7 @@ function thread(id: string, ts: number): Thread {
       pinned: false,
       muted: false,
       hidden: false,
+      archived: false,
     },
   };
 }
@@ -435,6 +439,7 @@ describe("threads domain utils", () => {
     const prefs = {
       pinned_threads: ["b"],
       hidden_threads: ["c"],
+      archived_threads: [],
       muted_threads: { c: -1 },
     };
 
@@ -710,5 +715,95 @@ describe("threads hot-path equivalence", () => {
 
     expect(getLabelBadgeForeground("#eab308")).toBe("#0f172a");
     expect(getLabelBadgeForeground("#2563eb")).toBe("#ffffff");
+  });
+});
+
+describe("priority / other inbox tabs (archivedchat)", () => {
+  it("filters priority vs other tabs when archived_chat_status is enabled and enforces hidden > archived", () => {
+    const priorityThread: Thread = {
+      ...thread("p1", 3000),
+      name: "Khách VIP",
+      unread: { ...thread("p1", 3000).unread, unread_ids: ["m1", "m2"] },
+    };
+    const otherThread: Thread = {
+      ...thread("o1", 2500),
+      name: "Báo cáo tuần",
+      unread: { ...thread("o1", 2500).unread, unread_ids: ["m3"] },
+    };
+    const hiddenAndArchived: Thread = {
+      ...thread("ha1", 2000),
+      name: "Nhóm bí mật",
+      unread: { ...thread("ha1", 2000).unread, unread_ids: ["m4"] },
+    };
+    const all = [priorityThread, otherThread, hiddenAndArchived];
+    const enabledSettings = {
+      ...baseSettings,
+      archived_chat_status: true,
+      archived_threads: ["o1", "ha1"],
+      hidden_threads: ["ha1"],
+    };
+
+    expect(isThreadArchived(otherThread, enabledSettings)).toBe(true);
+    expect(isThreadArchived(hiddenAndArchived, enabledSettings)).toBe(false);
+    expect(isThreadArchived(hiddenAndArchived, { ...enabledSettings, hidden_threads: [] })).toBe(
+      true,
+    );
+
+    expect(
+      filterVisibleThreads(all, enabledSettings, "all", false, "", false, null, "priority").map(
+        (t) => t.id,
+      ),
+    ).toEqual(["p1"]);
+    expect(
+      filterVisibleThreads(all, enabledSettings, "all", false, "", false, null, "other").map(
+        (t) => t.id,
+      ),
+    ).toEqual(["o1"]);
+    expect(
+      filterVisibleThreads(all, enabledSettings, "all", true, "bao cao", false, null, "other").map(
+        (t) => t.id,
+      ),
+    ).toEqual(["o1"]);
+    expect(
+      filterVisibleThreads(
+        all,
+        enabledSettings,
+        "all",
+        false,
+        "",
+        false,
+        new Set(["o1"]),
+        "priority",
+      ).map((t) => t.id),
+    ).toEqual([]);
+    expect(
+      filterVisibleThreads(
+        all,
+        enabledSettings,
+        "all",
+        false,
+        "",
+        false,
+        new Set(["o1"]),
+        "other",
+      ).map((t) => t.id),
+    ).toEqual(["o1"]);
+    expect(
+      filterVisibleThreads(all, enabledSettings, "all", false, "", true, null, "other").map(
+        (t) => t.id,
+      ),
+    ).toEqual(["ha1"]);
+
+    const disabledSettings = { ...enabledSettings, archived_chat_status: false };
+    expect(
+      filterVisibleThreads(all, disabledSettings, "all", false, "", false, null, "priority").map(
+        (t) => t.id,
+      ),
+    ).toEqual(["p1", "o1"]);
+
+    expect(countUnreadByInboxTab(all, enabledSettings)).toEqual({
+      priorityUnread: 2,
+      otherUnread: 1,
+    });
   });
 });

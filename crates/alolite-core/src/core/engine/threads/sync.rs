@@ -194,10 +194,12 @@ impl CoreEngine {
                     start_epoch,
                     super::prefs::SyncControlEffects {
                         sync_hidden_snapshot: true,
+                        sync_archived_snapshot: true,
                         aliases: outcome.aliases,
                         pinned: outcome.pinned,
                         pinned_events: outcome.pinned_events,
                         hidden_chat_events: outcome.hidden_chat_events,
+                        archived_chat_events: outcome.archived_chat_events,
                         mutes: outcome.mutes,
                         mute_events: outcome.mute_events,
                         sync_controls: outcome.sync_controls,
@@ -281,6 +283,7 @@ impl CoreEngine {
                             mute_events,
                             hidden_chat_events,
                             pinned_events,
+                            archived_chat_events,
                             poll_updates,
                             sync_controls,
                             has_reset,
@@ -295,10 +298,12 @@ impl CoreEngine {
                                     super::prefs::SyncControlEffects {
                                         sync_hidden_snapshot: has_reset,
                                         sync_pinned_snapshot: has_reset,
+                                        sync_archived_snapshot: has_reset,
                                         sync_aliases_from_server: has_alias_sync,
                                         sync_labels_from_server: has_label_sync || has_reset,
                                         pinned_events,
                                         hidden_chat_events,
+                                        archived_chat_events,
                                         mute_events,
                                         sync_controls,
                                         ..Default::default()

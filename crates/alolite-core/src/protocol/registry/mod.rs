@@ -401,6 +401,10 @@ pub mod conv {
         CommandSpec::new(12160, ApiDomain::Label, "/api/convlabel/update");
     pub const LABEL_GET: CommandSpec =
         CommandSpec::new(12161, ApiDomain::Label, "/api/convlabel/get");
+    pub const ARCHIVED_LIST: CommandSpec =
+        CommandSpec::new(12076, ApiDomain::Label, "/api/archivedchat/list");
+    pub const ARCHIVED_UPDATE: CommandSpec =
+        CommandSpec::new(12077, ApiDomain::Label, "/api/archivedchat/update");
 }
 
 pub mod e2ee {

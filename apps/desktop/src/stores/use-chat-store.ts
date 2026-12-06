@@ -10,6 +10,7 @@ import {
   projectThreadsWithSettings,
   reconcileSentMessage,
   sortThreadsWithPinnedSet,
+  type InboxTab,
   type ThreadPresentationSettings,
   threadUnreadCount,
 } from "@/shared/domain/threads";
@@ -41,6 +42,7 @@ export interface ChatStoreState {
   threadsById: Record<string, Thread>;
   selectedThreadId: string | null;
   threadFilter: "all" | "direct" | "groups";
+  inboxTab: InboxTab;
   searchQuery: string;
   historyReachedStart: Record<string, boolean | undefined>;
   localHistoryPageByThread: Record<
@@ -68,6 +70,7 @@ export interface ChatStoreState {
   setThreads: (threads: Thread[]) => void;
   selectThread: (threadId: string | null) => void;
   setThreadFilter: (filter: "all" | "direct" | "groups") => void;
+  setInboxTab: (tab: InboxTab) => void;
   setSearchQuery: (query: string) => void;
 
   setReplyingTo: (msg: ChatMessage | null) => void;
@@ -142,6 +145,7 @@ export const useChatStore = create<ChatStoreState>()(
     threadsById: {},
     selectedThreadId: null,
     threadFilter: "all",
+    inboxTab: "priority",
     searchQuery: "",
     historyReachedStart: {},
     localHistoryPageByThread: {},
@@ -209,6 +213,11 @@ export const useChatStore = create<ChatStoreState>()(
     setThreadFilter: (filter) =>
       set((state) => {
         state.threadFilter = filter;
+      }),
+
+    setInboxTab: (tab) =>
+      set((state) => {
+        state.inboxTab = tab;
       }),
 
     setSearchQuery: (query) =>
@@ -499,6 +508,7 @@ export const useChatStore = create<ChatStoreState>()(
         threadsById: {},
         selectedThreadId: null,
         threadFilter: "all",
+        inboxTab: "priority",
         searchQuery: "",
         historyReachedStart: {},
         localHistoryPageByThread: {},

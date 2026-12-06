@@ -235,6 +235,35 @@ impl MessageStore {
         self.write_thread_unread(&target_id, &state)
     }
 
+    pub fn set_thread_archived(
+        &mut self,
+        thread_id: &str,
+        is_group: bool,
+        archived: bool,
+    ) -> Result<()> {
+        if thread_id.is_empty() {
+            return Ok(());
+        }
+        let target_id = self.resolve_existing_thread_id(thread_id, is_group)?;
+        self.conn.execute(
+            "UPDATE threads SET is_archived = ?2 WHERE thread_id = ?1",
+            params![target_id, i64::from(archived)],
+        )?;
+        Ok(())
+    }
+
+    pub fn load_archived_thread_ids(&self) -> Result<std::collections::HashSet<String>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT thread_id FROM threads WHERE is_archived != 0")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut out = std::collections::HashSet::new();
+        for row in rows {
+            out.insert(row?);
+        }
+        Ok(out)
+    }
+
     pub(crate) fn load_thread_unread_single(&self, thread_id: &str) -> Result<Option<UnreadState>> {
         let mut stmt = self
             .conn
@@ -278,6 +307,19 @@ impl MessageStore {
 
     pub fn save_ws_queue_state(&self, state: &WsQueueState) -> Result<()> {
         save_sync_state_json_on_conn(&self.conn, "ws_queue_state", state)
+    }
+
+    pub fn load_archived_list_version(&self) -> Result<i64> {
+        Ok(self
+            .load_sync_state_json::<i64>(
+                "archived_list_version",
+                "storage::load_archived_list_version",
+            )?
+            .unwrap_or(0))
+    }
+
+    pub fn save_archived_list_version(&self, version: i64) -> Result<()> {
+        save_sync_state_json_on_conn(&self.conn, "archived_list_version", &version.max(0))
     }
 
     pub(crate) fn find_thread_meta(

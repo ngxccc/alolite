@@ -334,6 +334,11 @@ export const ipc = {
       type: "HideThread",
       payload: { thread_id: threadId, is_group: isGroup, hide },
     }),
+  archiveThread: (threadId: string, isGroup: boolean, archived: boolean) =>
+    dispatchStrict({
+      type: "ArchiveThread",
+      payload: { thread_id: threadId, is_group: isGroup, archived },
+    }),
   setHiddenChatPin: (pin: string) =>
     dispatchStrict({
       type: "SetHiddenChatPin",

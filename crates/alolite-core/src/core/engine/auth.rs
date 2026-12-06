@@ -868,10 +868,12 @@ impl CoreEngine {
                     bootstrap_epoch,
                     super::threads::prefs::SyncControlEffects {
                         sync_hidden_snapshot: true,
+                        sync_archived_snapshot: true,
                         aliases: outcome.aliases,
                         pinned: outcome.pinned,
                         pinned_events: outcome.pinned_events,
                         hidden_chat_events: outcome.hidden_chat_events,
+                        archived_chat_events: outcome.archived_chat_events,
                         mutes: outcome.mutes,
                         mute_events: outcome.mute_events,
                         sync_controls: outcome.sync_controls,

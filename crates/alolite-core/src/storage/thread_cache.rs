@@ -90,6 +90,7 @@ pub struct ThreadPresentationPatch {
     pub pinned: Option<bool>,
     pub muted: Option<(bool, Option<i64>)>,
     pub hidden: Option<bool>,
+    pub archived: Option<bool>,
 }
 
 impl ThreadPresentationPatch {
@@ -100,6 +101,7 @@ impl ThreadPresentationPatch {
             pinned: Some(pinned),
             muted: None,
             hidden: None,
+            archived: None,
         }
     }
 
@@ -115,6 +117,7 @@ impl ThreadPresentationPatch {
             pinned: None,
             muted: Some((muted, muted_until)),
             hidden: None,
+            archived: None,
         }
     }
 
@@ -125,6 +128,18 @@ impl ThreadPresentationPatch {
             pinned: None,
             muted: None,
             hidden: Some(hidden),
+            archived: None,
+        }
+    }
+
+    pub fn archived(thread_id: impl Into<String>, is_group: bool, archived: bool) -> Self {
+        Self {
+            thread_id: thread_id.into(),
+            is_group,
+            pinned: None,
+            muted: None,
+            hidden: None,
+            archived: Some(archived),
         }
     }
 }
@@ -252,6 +267,12 @@ pub fn apply_cached_thread_presentation_patches(
                         changed = true;
                     }
                 }
+                if let Some(a) = patch.archived {
+                    if t.presentation.archived != a {
+                        t.presentation.archived = a;
+                        changed = true;
+                    }
+                }
             }
         }
         if changed {
@@ -279,6 +300,7 @@ pub fn update_cached_thread_presentation(
         pinned,
         muted,
         hidden,
+        archived: None,
     };
     apply_cached_thread_presentation_patches(paths, active_uin, &[patch]);
 }

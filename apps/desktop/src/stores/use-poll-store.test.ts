@@ -59,6 +59,7 @@ function makeGroupThread(id: string): Thread {
       pinned: false,
       muted: false,
       hidden: false,
+      archived: false,
       creator_id: "u1",
       admin_ids: [],
     },

@@ -29,6 +29,7 @@ function makeThread(
       pinned: false,
       muted: false,
       hidden: false,
+      archived: false,
     },
     unread: {
       last_seen_id: null,

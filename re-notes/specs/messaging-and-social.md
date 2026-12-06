@@ -22,7 +22,7 @@ Startup conversation population uses two distinct HTTP paths rather than a singl
 |    `10049` | `POST /api/hiddenconvers/add-remove`    | `conversation`              | Hide/unhide threads (JSON-stringified `add_threads`/`del_threads`, `imei`)     |
 |    `10050` | `GET /api/hiddenconvers/update-pin`     | `conversation`              | Set/update hidden-chat PIN (`new_pin` = lowercase MD5 hex, `imei`)             |
 |    `10051` | `GET /api/hiddenconvers/reset`          | `conversation`              | Reset/delete hidden-chat PIN (common query params only; no `params` payload)   |
-|    `12076` | `GET /api/archivedchat/list`            | `conversation`              | Archived threads                                                               |
+|    `12076` | `GET /api/archivedchat/list`            | `label`                     | Archived threads                                                               |
 |    `11137` | `GET /api/social/friend/getfriends`     | `profile` / `friend`        | Friend roster                                                                  |
 |    `11440` | `GET /api/friend/profile/multiget`      | `friend`                    | Batch friend profiles                                                          |
 |    `12506` | `GET /api/cm/getrecentv2`               | `group_cloud` (`cloud_msg`) | Recent cloud history (`Groups` & `My Cloud` only)                              |

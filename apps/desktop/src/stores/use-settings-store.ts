@@ -39,6 +39,7 @@ function extractThreadSettings(settings: AppSettings | null): ThreadPresentation
   return {
     pinned_threads: settings.pinned_threads,
     hidden_threads: settings.hidden_threads,
+    archived_threads: settings.archived_threads,
     muted_threads: settings.muted_threads,
   };
 }
@@ -49,6 +50,7 @@ function threadPresentationChanged(prev: AppSettings | null, next: AppSettings |
   return (
     !shallowEqualStringArray(prev.pinned_threads, next.pinned_threads) ||
     !shallowEqualStringArray(prev.hidden_threads, next.hidden_threads) ||
+    !shallowEqualStringArray(prev.archived_threads, next.archived_threads) ||
     !shallowEqualNumberRecord(prev.muted_threads, next.muted_threads)
   );
 }
@@ -70,9 +72,11 @@ function mergePreservingInFlightScopes(current: AppSettings, incoming: AppSettin
 
   let pinned = incoming.pinned_threads;
   let hidden = incoming.hidden_threads;
+  let archived = incoming.archived_threads;
   let muted = incoming.muted_threads;
   let pinnedCopied = false;
   let hiddenCopied = false;
+  let archivedCopied = false;
   let mutedCopied = false;
 
   for (const scope of inFlightByScope.keys()) {
@@ -105,6 +109,19 @@ function mergePreservingInFlightScopes(current: AppSettings, incoming: AppSettin
       } else if (!inCurrent && inIncoming) {
         hidden = hidden.filter((id) => id !== threadId);
       }
+    } else if (scope.startsWith("archive:")) {
+      const threadId = scope.slice(8);
+      if (!archivedCopied) {
+        archived = [...archived];
+        archivedCopied = true;
+      }
+      const inCurrent = current.archived_threads.includes(threadId);
+      const inIncoming = archived.includes(threadId);
+      if (inCurrent && !inIncoming) {
+        archived.push(threadId);
+      } else if (!inCurrent && inIncoming) {
+        archived = archived.filter((id) => id !== threadId);
+      }
     } else if (scope.startsWith("mute:")) {
       const threadId = scope.slice(5);
       if (!mutedCopied) {
@@ -122,6 +139,7 @@ function mergePreservingInFlightScopes(current: AppSettings, incoming: AppSettin
 
   if (pinnedCopied) merged.pinned_threads = pinned;
   if (hiddenCopied) merged.hidden_threads = hidden;
+  if (archivedCopied) merged.archived_threads = archived;
   if (mutedCopied) merged.muted_threads = muted;
   return merged;
 }
@@ -129,9 +147,11 @@ function mergePreservingInFlightScopes(current: AppSettings, incoming: AppSettin
 function stripUnconfirmedThreadFlags(settings: AppSettings): AppSettings {
   let pinned = settings.pinned_threads;
   let hidden = settings.hidden_threads;
+  let archived = settings.archived_threads;
   let muted = settings.muted_threads;
   let pinnedCopied = false;
   let hiddenCopied = false;
+  let archivedCopied = false;
   let mutedCopied = false;
 
   for (const scope of inFlightByScope.keys()) {
@@ -153,6 +173,15 @@ function stripUnconfirmedThreadFlags(settings: AppSettings): AppSettings {
       }
       if (wasHidden && !hidden.includes(threadId)) hidden.push(threadId);
       else if (!wasHidden) hidden = hidden.filter((id) => id !== threadId);
+    } else if (scope.startsWith("archive:")) {
+      const threadId = scope.slice(8);
+      const wasArchived = baselineByScope.get(scope) === true;
+      if (!archivedCopied) {
+        archived = [...archived];
+        archivedCopied = true;
+      }
+      if (wasArchived && !archived.includes(threadId)) archived.push(threadId);
+      else if (!wasArchived) archived = archived.filter((id) => id !== threadId);
     } else if (scope.startsWith("mute:")) {
       const threadId = scope.slice(5);
       const prevUntil = baselineByScope.get(scope) as number | undefined;
@@ -165,11 +194,12 @@ function stripUnconfirmedThreadFlags(settings: AppSettings): AppSettings {
     }
   }
 
-  if (!pinnedCopied && !hiddenCopied && !mutedCopied) return settings;
+  if (!pinnedCopied && !hiddenCopied && !archivedCopied && !mutedCopied) return settings;
   return {
     ...settings,
     pinned_threads: pinned,
     hidden_threads: hidden,
+    archived_threads: archived,
     muted_threads: muted,
   };
 }
@@ -194,6 +224,7 @@ export interface SettingsStoreState {
   ) => Promise<void>;
   hideThread: (threadId: string, isGroup: boolean) => Promise<void>;
   unhideThread: (threadId: string, isGroup: boolean) => Promise<void>;
+  toggleArchiveThread: (threadId: string, isGroup: boolean) => Promise<void>;
   syncMuteSnapshot: (mutedThreads: Record<string, number>) => void;
   applyMuteEvents: (events: MuteEventItem[]) => void;
 
@@ -389,6 +420,36 @@ export const useSettingsStore = create<SettingsStoreState>()(
             },
           }),
           () => getIpcClient().pinThread(threadId, isGroup, !wasPinned),
+        );
+      },
+
+      toggleArchiveThread: async (threadId, isGroup) => {
+        const current = get().settings;
+        if (!current) return;
+        const wasArchived = current.archived_threads.includes(threadId);
+        await runScopedMutation(
+          `archive:${threadId}`,
+          wasArchived,
+          (settings) => ({
+            next: {
+              ...settings,
+              archived_threads: wasArchived
+                ? settings.archived_threads.filter((id) => id !== threadId)
+                : [...settings.archived_threads, threadId],
+            },
+            rollback: (latest, confirmedBaseline) => {
+              const shouldBeArchived = confirmedBaseline === true;
+              return {
+                ...latest,
+                archived_threads: shouldBeArchived
+                  ? latest.archived_threads.includes(threadId)
+                    ? latest.archived_threads
+                    : [...latest.archived_threads, threadId]
+                  : latest.archived_threads.filter((id) => id !== threadId),
+              };
+            },
+          }),
+          () => getIpcClient().archiveThread(threadId, isGroup, !wasArchived),
         );
       },
 

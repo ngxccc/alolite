@@ -12,6 +12,7 @@ use crate::protocol::messaging::polling::{
     get_chat_from_polling, get_cloud_messages, get_last_msgs, snapshot_newest_numeric_ids,
     CloudMessagesPage, PollBatch, PollState,
 };
+use crate::protocol::messaging::threads::ArchivedChatControlEvent;
 use crate::protocol::messaging::threads::{
     get_pinned_refs, is_generic_thread_name, HiddenChatControlEvent, PinnedControlEvent,
     PinnedThreadRef,
@@ -134,6 +135,7 @@ pub(super) enum PollTickOutcome {
         mute_events: Vec<MuteControlEvent>,
         hidden_chat_events: Vec<HiddenChatControlEvent>,
         pinned_events: Vec<PinnedControlEvent>,
+        archived_chat_events: Vec<ArchivedChatControlEvent>,
         poll_updates: Vec<PollRealtimeUpdate>,
         sync_controls: Vec<MobileSyncControlEvent>,
         has_reset: bool,
@@ -148,6 +150,7 @@ pub(super) struct WsIngestOutcome {
     pub(super) mute_control_timestamps_ms: HashMap<String, i64>,
     pub(super) hidden_chat_events: Vec<HiddenChatControlEvent>,
     pub(super) pinned_events: Vec<PinnedControlEvent>,
+    pub(super) archived_chat_events: Vec<ArchivedChatControlEvent>,
     pub(super) poll_updates: Vec<PollRealtimeUpdate>,
     pub(super) sync_controls: Vec<MobileSyncControlEvent>,
     pub(super) has_alias_sync: bool,
@@ -165,6 +168,7 @@ pub(super) struct RefreshOutcome {
     pub(super) mute_events: Vec<MuteControlEvent>,
     pub(super) hidden_chat_events: Vec<HiddenChatControlEvent>,
     pub(super) pinned_events: Vec<PinnedControlEvent>,
+    pub(super) archived_chat_events: Vec<ArchivedChatControlEvent>,
     pub(super) sync_controls: Vec<MobileSyncControlEvent>,
     pub(super) stale_epoch: bool,
 }
@@ -333,6 +337,7 @@ impl MessageSyncPipeline {
         let mut mute_events = Vec::new();
         let mut hidden_chat_events = Vec::new();
         let mut pinned_events = Vec::new();
+        let mut archived_chat_events = Vec::new();
         let mut poll_updates = Vec::new();
 
         // Narrow cursor gate: serialize only `get_chat_from_polling` + monotonic `PollState` commit
@@ -366,6 +371,7 @@ impl MessageSyncPipeline {
                         mute_events.extend(batch.mute_events);
                         hidden_chat_events.extend(batch.hidden_chat_events);
                         pinned_events.extend(batch.pinned_events);
+                        archived_chat_events.extend(batch.archived_chat_events);
                         poll_updates.extend(batch.poll_updates);
                         if !batch.more && !batch.has_reset {
                             break;
@@ -429,6 +435,7 @@ impl MessageSyncPipeline {
                     mute_events,
                     hidden_chat_events,
                     pinned_events,
+                    archived_chat_events,
                     poll_updates,
                     sync_controls,
                     has_reset: saw_reset,
@@ -460,6 +467,7 @@ impl MessageSyncPipeline {
                 mute_control_timestamps_ms: HashMap::new(),
                 hidden_chat_events: Vec::new(),
                 pinned_events: Vec::new(),
+                archived_chat_events: Vec::new(),
                 poll_updates: Vec::new(),
                 sync_controls: Vec::new(),
                 has_alias_sync: false,
@@ -498,6 +506,7 @@ impl MessageSyncPipeline {
                             mute_control_timestamps_ms: HashMap::new(),
                             hidden_chat_events: Vec::new(),
                             pinned_events: Vec::new(),
+                            archived_chat_events: Vec::new(),
                             poll_updates: Vec::new(),
                             sync_controls: Vec::new(),
                             has_alias_sync: false,
@@ -528,6 +537,7 @@ impl MessageSyncPipeline {
                     mute_control_timestamps_ms: HashMap::new(),
                     hidden_chat_events: Vec::new(),
                     pinned_events: Vec::new(),
+                    archived_chat_events: Vec::new(),
                     poll_updates: Vec::new(),
                     sync_controls: Vec::new(),
                     has_alias_sync: false,
@@ -550,6 +560,7 @@ impl MessageSyncPipeline {
                 mute_control_timestamps_ms: HashMap::new(),
                 hidden_chat_events: Vec::new(),
                 pinned_events: Vec::new(),
+                archived_chat_events: Vec::new(),
                 poll_updates: Vec::new(),
                 sync_controls: Vec::new(),
                 has_alias_sync: false,
@@ -566,6 +577,7 @@ impl MessageSyncPipeline {
             mute_control_timestamps_ms,
             hidden_chat_events: batch.hidden_chat_events,
             pinned_events: batch.pinned_events,
+            archived_chat_events: batch.archived_chat_events,
             poll_updates: batch.poll_updates,
             sync_controls: batch.sync_controls,
             has_alias_sync: batch.has_alias_sync,
@@ -601,6 +613,7 @@ impl MessageSyncPipeline {
                 mute_events: Vec::new(),
                 hidden_chat_events: Vec::new(),
                 pinned_events: Vec::new(),
+                archived_chat_events: Vec::new(),
                 sync_controls: Vec::new(),
                 stale_epoch: true,
             };
@@ -641,6 +654,7 @@ impl MessageSyncPipeline {
         let mut mute_events = Vec::new();
         let mut hidden_chat_events = Vec::new();
         let mut pinned_events = Vec::new();
+        let mut archived_chat_events = Vec::new();
         let mut sync_controls = Vec::new();
         // Narrow cursor gate: released before slow `get_last_msgs` / `get_cloud_messages` /
         // `resolve_thread_names` catch-up so live `poll_once` ticks are never starved (INV-6).
@@ -672,6 +686,7 @@ impl MessageSyncPipeline {
                         mute_events: Vec::new(),
                         hidden_chat_events: Vec::new(),
                         pinned_events: Vec::new(),
+                        archived_chat_events: Vec::new(),
                         sync_controls: Vec::new(),
                         stale_epoch: true,
                     };
@@ -693,6 +708,7 @@ impl MessageSyncPipeline {
                         mute_events.extend(batch.mute_events);
                         hidden_chat_events.extend(batch.hidden_chat_events);
                         pinned_events.extend(batch.pinned_events);
+                        archived_chat_events.extend(batch.archived_chat_events);
                         if !batch.more && !batch.has_reset {
                             break;
                         }
@@ -845,6 +861,7 @@ impl MessageSyncPipeline {
                     mute_events: Vec::new(),
                     hidden_chat_events: Vec::new(),
                     pinned_events: Vec::new(),
+                    archived_chat_events: Vec::new(),
                     sync_controls: Vec::new(),
                     stale_epoch: true,
                 };
@@ -865,6 +882,7 @@ impl MessageSyncPipeline {
             mute_events,
             hidden_chat_events,
             pinned_events,
+            archived_chat_events,
             sync_controls,
             stale_epoch: false,
         }

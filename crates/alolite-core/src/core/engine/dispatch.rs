@@ -254,6 +254,16 @@ impl CoreEngine {
                     .await
                     .map_err(CoreErrorDto::from_error)?;
             }
+            CoreCommand::ArchiveThread {
+                thread_id,
+                is_group,
+                archived,
+            } => {
+                self.require_authenticated().await?;
+                self.archive_thread(&thread_id, is_group, archived)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
             CoreCommand::SetHiddenChatPin { pin } => {
                 self.require_authenticated().await?;
                 self.set_hidden_chat_pin(&pin).await?;

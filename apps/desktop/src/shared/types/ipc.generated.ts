@@ -96,6 +96,7 @@ export type AppSettings = {
 	pinned_threads: string[],
 	muted_threads: { [key in string]: number },
 	hidden_threads: string[],
+	archived_threads: string[],
 	thread_labels: { [key in string]: string },
 	auto_check_updates: boolean,
 	skipped_update_version: string,
@@ -339,6 +340,10 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	thread_id: string,
 	is_group: boolean,
 	hide: boolean,
+} } | { type: "ArchiveThread"; payload: {
+	thread_id: string,
+	is_group: boolean,
+	archived: boolean,
 } } | { type: "SetHiddenChatPin"; payload: {
 	pin: string,
 } } | { type: "ResetHiddenChatPin" } | { type: "VerifyHiddenChatPin"; payload: {
@@ -948,6 +953,7 @@ export type SidebarPresentation = {
 	pinned: boolean,
 	muted: boolean,
 	hidden: boolean,
+	archived: boolean,
 	creator_id?: string | null,
 	admin_ids?: string[],
 };
