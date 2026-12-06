@@ -1,4 +1,8 @@
-import type { AuthFailureReason, CoreErrorCode } from "@/shared/types/ipc.generated";
+import type {
+  AuthFailureReason,
+  CoreErrorCode,
+  PhoneSyncStage,
+} from "@/shared/types/ipc.generated";
 
 export const VI_AUTH_ERRORS: Record<AuthFailureReason, { title: string; detail: string }> = {
   rejected: {
@@ -30,20 +34,6 @@ export const VI_AUTH_ERRORS: Record<AuthFailureReason, { title: string; detail: 
     detail: "Đã xảy ra lỗi khi đăng nhập. Vui lòng thử lại.",
   },
 };
-
-export type PhoneSyncStage =
-  | "waiting_confirmation"
-  | "confirmed"
-  | "compressing"
-  | "uploading"
-  | "downloading"
-  | "decrypting"
-  | "fetching_queue"
-  | "syncing_threads"
-  | "saving_history"
-  | "completed"
-  | "rejected"
-  | "failed";
 
 export const VI_CORE_ERRORS: Record<CoreErrorCode, string> = {
   NotLoggedIn: "Bạn chưa đăng nhập.",

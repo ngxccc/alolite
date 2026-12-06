@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { VI_CORE_ERRORS } from "@/shared/i18n/vi";
 import type {
   AccountPrivacyPatch,
   AccountPrivacySettings,
@@ -16,6 +17,7 @@ import type {
   ChatMessage,
   CoreBootstrapSnapshot,
   CoreCommand,
+  CoreErrorCode,
   CoreEventDto,
   CreatePollRequest,
   DevDiagnosticsSnapshot,
@@ -63,15 +65,28 @@ export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__);
 }
 
+function isCoreErrorCode(value: unknown): value is CoreErrorCode {
+  return typeof value === "string" && Object.hasOwn(VI_CORE_ERRORS, value);
+}
+
 export function formatIpcError(err: unknown): string {
-  const raw =
-    err && typeof err === "object" && "message" in err && typeof err.message === "string"
-      ? err.message
-      : err instanceof Error
-        ? err.message
-        : String(err);
-  const stripped = raw.replace(/^server error -?\d+:\s*/i, "").trim();
-  return stripped || raw;
+  if (err && typeof err === "object") {
+    const record = err as { code?: unknown; message?: unknown };
+    const message = typeof record.message === "string" ? record.message.trim() : "";
+    if (message.length > 0) {
+      return message;
+    }
+    if (isCoreErrorCode(record.code)) {
+      return VI_CORE_ERRORS[record.code];
+    }
+    if (!(err instanceof Error)) {
+      return VI_CORE_ERRORS.Internal;
+    }
+  }
+  if (err instanceof Error) {
+    return err.message.trim() || String(err);
+  }
+  return String(err).trim();
 }
 
 // Mirrors `DeepLinkAction` in `crates/alolite-desktop/src/deep_link.rs`.
