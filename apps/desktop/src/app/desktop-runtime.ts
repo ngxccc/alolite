@@ -1,4 +1,5 @@
 import {
+  type CapturedScreenshot,
   type DeepLinkAction,
   formatIpcError,
   getIpcClient,
@@ -12,6 +13,7 @@ import {
   dispatchCoreEvent,
   handleDeepLinkAction,
   initStoreHostSync,
+  stageCapturedScreenshot,
   useUIStore,
 } from "@/stores";
 import { BootstrapEventBuffer, MAX_BOOTSTRAP_BUFFER_SIZE } from "./bootstrap-buffer";
@@ -24,6 +26,7 @@ export interface DesktopRuntimeDeps {
   bootstrapStores?: (snapshot: CoreBootstrapSnapshot) => void;
   dispatchCoreEvent?: (event: CoreEventDto) => void;
   handleDeepLinkAction?: (action: DeepLinkAction) => void;
+  stageCapturedScreenshot?: (payload: CapturedScreenshot) => boolean;
   initStoreHostSync?: () => () => void;
   checkForUpdates?: (silent: boolean) => Promise<void>;
   showErrorToast?: (message: string) => void;
@@ -42,6 +45,7 @@ export function startDesktopRuntime(deps: DesktopRuntimeDeps): () => void {
   const hydrate = deps.bootstrapStores ?? bootstrapStores;
   const dispatchEvent = deps.dispatchCoreEvent ?? dispatchCoreEvent;
   const dispatchDeepLink = deps.handleDeepLinkAction ?? handleDeepLinkAction;
+  const handleScreenshot = deps.stageCapturedScreenshot ?? stageCapturedScreenshot;
   const startHostSync = deps.initStoreHostSync ?? initStoreHostSync;
   const runUpdateCheck = deps.checkForUpdates ?? checkForUpdates;
   const showErrorToast =
@@ -59,6 +63,8 @@ export function startDesktopRuntime(deps: DesktopRuntimeDeps): () => void {
   let active = true;
   let unlistenCore: (() => void) | undefined;
   let unlistenDeepLink: (() => void) | undefined;
+  let unlistenScreenshotCaptured: (() => void) | undefined;
+  let unlistenScreenshotError: (() => void) | undefined;
   let stopHostSync: (() => void) | undefined;
 
   const isActive = () => active;
@@ -69,6 +75,10 @@ export function startDesktopRuntime(deps: DesktopRuntimeDeps): () => void {
     unlistenCore = undefined;
     unlistenDeepLink?.();
     unlistenDeepLink = undefined;
+    unlistenScreenshotCaptured?.();
+    unlistenScreenshotCaptured = undefined;
+    unlistenScreenshotError?.();
+    unlistenScreenshotError = undefined;
     stopHostSync?.();
     stopHostSync = undefined;
   };
@@ -116,11 +126,37 @@ export function startDesktopRuntime(deps: DesktopRuntimeDeps): () => void {
       unlistenDeepLink = fn;
     });
 
+  const registerScreenshotCaptured = client
+    .onScreenshotCaptured((payload) => {
+      if (isActive()) handleScreenshot(payload);
+    })
+    .then((fn) => {
+      if (!isActive()) {
+        fn();
+        return;
+      }
+      unlistenScreenshotCaptured = fn;
+    });
+
+  const registerScreenshotError = client
+    .onScreenshotError((message) => {
+      if (isActive()) showErrorToast(message);
+    })
+    .then((fn) => {
+      if (!isActive()) {
+        fn();
+        return;
+      }
+      unlistenScreenshotError = fn;
+    });
+
   void (async () => {
     try {
-      const [, , snapshot] = await Promise.all([
+      const [, , , , snapshot] = await Promise.all([
         registerCore,
         registerDeepLink,
+        registerScreenshotCaptured,
+        registerScreenshotError,
         client.bootstrapState(),
       ]);
       if (!isActive()) return;

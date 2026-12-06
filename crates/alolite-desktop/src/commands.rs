@@ -6,9 +6,10 @@ use alolite_core::services::account_manager::AccountProfile;
 use alolite_core::{
     AppSettings, CoreBootstrapSnapshot, CoreEngine, DevDiagnosticsSnapshot, ImportSummaryDto,
 };
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::notifications::NotificationController;
+use crate::screenshot::CapturedScreenshot;
 use crate::tray::TrayController;
 
 pub struct AppCoreState {
@@ -175,4 +176,11 @@ pub async fn update_two_factor_setting(
     otp: Option<String>,
 ) -> Result<alolite_core::protocol::session::TwoFactorUpdateOutcome, String> {
     state.engine.update_two_factor_setting(enabled, otp).await
+}
+
+#[tauri::command]
+pub async fn capture_region_screenshot(
+    app: AppHandle,
+) -> Result<Option<CapturedScreenshot>, String> {
+    crate::screenshot::capture_region_screenshot(&app).await
 }
