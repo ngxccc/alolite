@@ -62,6 +62,7 @@ export function stageCapturedScreenshot(payload: CapturedScreenshot): boolean {
     bytes,
     previewUrl,
   });
+  chat.setAnnotationEditorOpen(true);
   return true;
 }
 
