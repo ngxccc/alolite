@@ -498,6 +498,9 @@ fn dispatch_os_notification(
                 .hint(notify_rust::Hint::DesktopEntry(desktop_entry));
             if let Some(path) = avatar_path.as_deref().or(app_icon.as_deref()) {
                 notif.hint(notify_rust::Hint::ImagePath(path_to_file_uri(path)));
+                if let Some(img) = load_dbus_image_data(path) {
+                    notif.hint(notify_rust::Hint::ImageData(img));
+                }
             }
 
             let show_res = tokio::time::timeout(LINUX_DBUS_SHOW_TIMEOUT, notif.show_async()).await;
@@ -730,6 +733,12 @@ async fn ensure_linux_themed_app_icon_once(desktop_entry: &str) {
 }
 
 #[cfg(target_os = "linux")]
+fn load_dbus_image_data(path: &std::path::Path) -> Option<notify_rust::Image> {
+    let img = image::open(path).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    notify_rust::Image::from_rgba(w as i32, h as i32, img.into_raw()).ok()
+}
+
 async fn cached_linux_app_icon_path(dir: &std::path::Path) -> Option<std::path::PathBuf> {
     use std::path::PathBuf;
     use tokio::sync::OnceCell;

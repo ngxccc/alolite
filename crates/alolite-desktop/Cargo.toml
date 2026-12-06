@@ -40,7 +40,7 @@ arboard = { version = "3.7.0", default-features = false, features = [
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-notify-rust = "4"
+notify-rust = { version = "4", features = ["images_no_default_features"] }
 
 [dev-dependencies]
 tempfile = "3"
