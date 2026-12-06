@@ -459,6 +459,10 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	thread_id: string,
 	is_group: boolean,
 	last_msg_id: string,
+} } | { type: "SendReactSeen"; payload: {
+	thread_id: string,
+	is_group: boolean,
+	reaction_ids: string[],
 } } | { type: "PinThread"; payload: {
 	thread_id: string,
 	is_group: boolean,
@@ -1236,6 +1240,14 @@ export type UnreadPolicy = {
 	params_ext?: Value | null,
 };
 
+export type UnreadReactionState = {
+	msg_id?: string,
+	client_msg_id?: string,
+	reaction_id?: string,
+	react_icon?: string,
+	sender_name?: string | null,
+};
+
 export type UnreadState = {
 	/**  None means that no authoritative read point has been received. */
 	last_seen_id: string | null,
@@ -1244,6 +1256,8 @@ export type UnreadState = {
 	muted: boolean,
 	muted_until: number | null,
 	marked_unread: boolean,
+	last_seen_react_id: string | null,
+	unread_reaction: UnreadReactionState | null,
 };
 
 export type UpdateCheckResult = {

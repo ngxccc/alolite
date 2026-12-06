@@ -1298,6 +1298,11 @@ pub enum CoreCommand {
         is_group: bool,
         last_msg_id: String,
     },
+    SendReactSeen {
+        thread_id: String,
+        is_group: bool,
+        reaction_ids: Vec<String>,
+    },
     PinThread {
         thread_id: String,
         is_group: bool,

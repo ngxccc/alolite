@@ -43,6 +43,8 @@ function makeThread(id: string, isGroup = false, hidden = false): Thread {
       muted: false,
       muted_until: null,
       marked_unread: false,
+      last_seen_react_id: null,
+      unread_reaction: null,
     },
   };
 }

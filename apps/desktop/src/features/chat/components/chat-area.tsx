@@ -5,13 +5,21 @@ import {
 } from "@/shared/domain/polls";
 import { shouldRefreshPeerPresence } from "@/shared/domain/presence";
 import { isRecalledMessage } from "@/shared/domain/messages";
+import { ArrowUp } from "lucide-react";
+import {
+  REACTION_JUMP_AUTO_DISMISS_MS,
+  resolveUnreadReactionJumpTarget,
+  shouldShowReactionJumpButton,
+} from "@/shared/domain/reaction-jump";
 import { isCloudThread } from "@/shared/domain/threads";
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Thread } from "@/shared/types/ipc.generated";
 import { cn } from "cn";
 import { dayKey, matchesVnQuery } from "@/shared/utils/text";
-import { checkFriendStatus, loadGroupHistory } from "@/shared/commands";
+import { checkFriendStatus, loadGroupHistory, sendReactSeen } from "@/shared/commands";
+import { Button } from "@/shared/ui/button";
 import { ChatMessageList } from "@/shared/ui/chat";
+import { ReactionBadge } from "./message-reactions";
 import {
   useAuthStore,
   useChatStore,
@@ -41,6 +49,7 @@ export function ChatArea() {
   const localHistoryPageByThread = useChatStore((s) => s.localHistoryPageByThread);
   const quoteHighlightId = useChatStore((s) => s.quoteHighlightId);
   const toggleInfoDrawer = useChatStore((s) => s.toggleInfoDrawer);
+  const clearUnreadReactionLocal = useChatStore((s) => s.clearUnreadReactionLocal);
   const inChatSearchOpen = useUIStore((s) => s.inChatSearchOpen);
   const inChatSearchQuery = useUIStore((s) => s.inChatSearchQuery);
   const friendStatusByUid = useContactsStore((s) => s.friendStatusByUid);
@@ -111,6 +120,8 @@ export function ChatArea() {
     scrollRef,
     msgRefs,
     jumpToQuoted,
+    jumpToMessageById,
+    isMessageVisibleInViewport,
     handleScroll,
     stickToBottomSignal,
     newMessagesBelowCount,
@@ -120,6 +131,64 @@ export function ChatArea() {
     visibleMessages,
     quoteHighlightId,
   });
+
+  const [dismissedReactionIds, setDismissedReactionIds] = useState<Set<string>>(() => new Set());
+  const reactionJumpTarget = useMemo(
+    () => resolveUnreadReactionJumpTarget(thread, dismissedReactionIds),
+    [thread, dismissedReactionIds],
+  );
+  const [targetInViewport, setTargetInViewport] = useState(false);
+
+  const dismissReactionJump = useCallback(
+    (reactionId: string) => {
+      setDismissedReactionIds((prev) => {
+        if (prev.has(reactionId)) return prev;
+        const next = new Set(prev);
+        next.add(reactionId);
+        return next;
+      });
+      if (thread) {
+        clearUnreadReactionLocal(thread.id, reactionId);
+        void sendReactSeen(thread.id, thread.is_group, [reactionId]);
+      }
+    },
+    [thread, clearUnreadReactionLocal],
+  );
+
+  const dismissReactionJumpRef = useRef(dismissReactionJump);
+  dismissReactionJumpRef.current = dismissReactionJump;
+
+  const reactionTargetId = reactionJumpTarget?.reactionId ?? null;
+  const reactionTargetKey = reactionJumpTarget?.msgKey ?? null;
+
+  useEffect(() => {
+    if (!reactionTargetKey) {
+      setTargetInViewport(false);
+      return;
+    }
+    setTargetInViewport(isMessageVisibleInViewport(reactionTargetKey));
+  }, [reactionTargetKey, isMessageVisibleInViewport]);
+
+  const handleChatScroll = useCallback(() => {
+    handleScroll();
+    if (reactionTargetKey) {
+      setTargetInViewport(isMessageVisibleInViewport(reactionTargetKey));
+    }
+  }, [handleScroll, reactionTargetKey, isMessageVisibleInViewport]);
+
+  const showReactionJump = shouldShowReactionJumpButton({
+    hasTarget: Boolean(reactionTargetId),
+    unreadJumpVisible: newMessagesBelowCount > 0,
+    targetAlreadyVisible: targetInViewport,
+  });
+
+  useEffect(() => {
+    if (!showReactionJump || !reactionTargetId) return;
+    const timer = window.setTimeout(() => {
+      dismissReactionJumpRef.current(reactionTargetId);
+    }, REACTION_JUMP_AUTO_DISMISS_MS);
+    return () => window.clearTimeout(timer);
+  }, [showReactionJump, reactionTargetId]);
 
   if (!thread) {
     return (
@@ -164,10 +233,29 @@ export function ChatArea() {
 
       <ChatMessageList
         ref={scrollRef}
-        onScroll={handleScroll}
+        onScroll={handleChatScroll}
         stickToBottomSignal={stickToBottomSignal}
         newMessagesCount={newMessagesBelowCount}
         onScrollToBottom={clearNewMessagesBelow}
+        floatingActions={
+          showReactionJump && reactionJumpTarget ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              aria-label="Nhảy tới cảm xúc mới"
+              onClick={() => {
+                jumpToMessageById(reactionJumpTarget.msgId, reactionJumpTarget.clientMsgId);
+                dismissReactionJump(reactionJumpTarget.reactionId);
+              }}
+              className="h-8 gap-1.5 rounded-full border-border bg-popover/95 px-3 text-xs font-medium text-foreground shadow-md backdrop-blur-xs transition-all duration-150 hover:bg-popover"
+            >
+              <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+              <ReactionBadge raw={reactionJumpTarget.reactIcon} />
+              <span>Cảm xúc mới</span>
+            </Button>
+          ) : null
+        }
       >
         <ChatHistoryBanners
           thread={thread}

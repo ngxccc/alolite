@@ -58,6 +58,10 @@ impl ReadPointWireData {
         self.entry_type.as_ref().and_then(Value::as_i64) == Some(2) && self.sct.is_some()
     }
 
+    pub fn is_reaction_clear(&self) -> bool {
+        self.entry_type.as_ref().and_then(Value::as_i64) == Some(1)
+    }
+
     pub fn id_to(&self) -> Option<String> {
         field_string(self.id_to.as_ref())
     }
@@ -124,8 +128,17 @@ impl ManualUnreadRowWireData {
     }
 }
 
+/// Advances only reaction read points (`last_seen_react_id`), used for `CTRL_PUSH_CLEAR_REACT` (`613`).
+pub fn merge_reaction_read_points(threads: &mut [Thread], data: &Value) {
+    merge_read_points_inner(threads, data, true);
+}
+
 /// Ignores subchat cursors (`type == 2` with `sct` present).
 pub fn merge_read_points(threads: &mut [Thread], data: &Value) {
+    merge_read_points_inner(threads, data, false);
+}
+
+fn merge_read_points_inner(threads: &mut [Thread], data: &Value, reaction_only: bool) {
     if threads.is_empty() {
         return;
     }
@@ -175,7 +188,11 @@ pub fn merge_read_points(threads: &mut [Thread], data: &Value) {
         };
         if let Some(idx) = found_idx {
             let thread = &mut threads[idx];
-            thread.unread.advance_seen(&point);
+            if reaction_only || entry.is_reaction_clear() {
+                thread.unread.advance_seen_react(&point);
+            } else {
+                thread.unread.advance_seen(&point);
+            }
             thread.unread.fresh = true;
         }
     }
@@ -448,5 +465,70 @@ mod tests {
 
         let _ = bad_h.join().unwrap();
         assert_eq!(good_h.join().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn merge_read_points_type_1_advances_last_seen_react_id_without_changing_message_seen() {
+        let mut threads = vec![Thread {
+            id: "1001".into(),
+            is_group: false,
+            unread: crate::protocol::messaging::unread::UnreadState {
+                last_seen_id: Some("500".into()),
+                last_seen_react_id: Some("100".into()),
+                unread_reaction: Some(crate::protocol::messaging::unread::UnreadReactionState {
+                    msg_id: "499".into(),
+                    client_msg_id: String::new(),
+                    reaction_id: "150".into(),
+                    react_icon: "/-heart".into(),
+                    sender_name: Some("An".into()),
+                }),
+                ..Default::default()
+            },
+            ..Default::default()
+        }];
+        let payload = serde_json::json!({
+            "clearUnreads": [{
+                "idTo": "1001",
+                "lastMsgId": "150",
+                "isGroup": false,
+                "type": 1
+            }]
+        });
+        merge_read_points(&mut threads, &payload);
+        assert_eq!(threads[0].unread.last_seen_id.as_deref(), Some("500"));
+        assert_eq!(threads[0].unread.last_seen_react_id.as_deref(), Some("150"));
+        assert!(threads[0].unread.unread_reaction.is_none());
+    }
+
+    #[test]
+    fn merge_reaction_read_points_never_mutates_message_last_seen_id_even_without_type() {
+        let mut threads = vec![Thread {
+            id: "1001".into(),
+            is_group: false,
+            unread: crate::protocol::messaging::unread::UnreadState {
+                last_seen_id: Some("500".into()),
+                last_seen_react_id: Some("100".into()),
+                unread_reaction: Some(crate::protocol::messaging::unread::UnreadReactionState {
+                    msg_id: "499".into(),
+                    client_msg_id: String::new(),
+                    reaction_id: "150".into(),
+                    react_icon: "/-heart".into(),
+                    sender_name: Some("An".into()),
+                }),
+                ..Default::default()
+            },
+            ..Default::default()
+        }];
+        let payload = serde_json::json!({
+            "clearUnreads": [{
+                "idTo": "1001",
+                "lastMsgId": "200",
+                "isGroup": false
+            }]
+        });
+        merge_reaction_read_points(&mut threads, &payload);
+        assert_eq!(threads[0].unread.last_seen_id.as_deref(), Some("500"));
+        assert_eq!(threads[0].unread.last_seen_react_id.as_deref(), Some("200"));
+        assert!(threads[0].unread.unread_reaction.is_none());
     }
 }

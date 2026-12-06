@@ -7,6 +7,7 @@ import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import {
   advanceUnreadSeenFromMessages,
+  compareNumericIds,
   compareThreadOrder,
   createThreadProjectionContext,
   deleteMessageFromThread,
@@ -86,6 +87,7 @@ export interface ChatStoreState {
   toggleInfoDrawer: () => void;
 
   markThreadRead: (threadId: string) => void;
+  clearUnreadReactionLocal: (threadId: string, reactionId: string) => void;
   setRenderLimit: (threadId: string, limit: number) => void;
   expandRenderLimit: (threadId: string, step?: number) => void;
   setHistoryReachedStart: (threadId: string, reached: boolean) => void;
@@ -269,6 +271,32 @@ export const useChatStore = create<ChatStoreState>()(
         }
       }),
 
+    clearUnreadReactionLocal: (threadId, reactionId) =>
+      set((state) => {
+        const target = state.threads.find((t) => t.id === threadId);
+        if (!target) return;
+        const point = reactionId.trim();
+        if (point) {
+          const cur = target.unread.last_seen_react_id;
+          const cmpCur = cur ? compareNumericIds(point, cur) : null;
+          if (!cur || cmpCur === null || cmpCur >= 0) {
+            target.unread.last_seen_react_id = point;
+          }
+          const active = target.unread.unread_reaction;
+          if (active) {
+            const cmpActive = active.reaction_id
+              ? compareNumericIds(active.reaction_id, point)
+              : null;
+            if (cmpActive === null || cmpActive <= 0) {
+              target.unread.unread_reaction = null;
+            }
+          }
+        } else {
+          target.unread.unread_reaction = null;
+        }
+        syncThreadsIndex(state);
+      }),
+
     setRenderLimit: (threadId, limit) =>
       set((state) => {
         state.renderLimitByThread[threadId] = limit;
@@ -331,6 +359,8 @@ export const useChatStore = create<ChatStoreState>()(
               unread_ids: [],
               mention_ids: [],
               marked_unread: false,
+              last_seen_react_id: null,
+              unread_reaction: null,
             },
           };
         }

@@ -17,6 +17,7 @@ function messageEdgeKey(msg?: ChatMessage): string {
 
 export function useChatScroll({ thread, visibleMessages, quoteHighlightId }: UseChatScrollOptions) {
   const setQuoteHighlightId = useChatStore((s) => s.setQuoteHighlightId);
+  const setRenderLimit = useChatStore((s) => s.setRenderLimit);
   const showToast = useUIStore((s) => s.showToast);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const msgRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -107,6 +108,38 @@ export function useChatScroll({ thread, visibleMessages, quoteHighlightId }: Use
     prevLastKeyRef.current = lastKey;
   }, [thread?.id, visibleCount, firstKey, lastKey, lastIsOutgoing, quoteHighlightId]);
 
+  const scrollToMessageIndex = useCallback(
+    (idx: number) => {
+      if (!thread) return false;
+      const target = thread.messages[idx];
+      if (!target) return false;
+      const neededLimit = thread.messages.length - idx;
+      const needsExpand = neededLimit > visibleMessagesRef.current.length;
+      if (needsExpand) {
+        setRenderLimit(thread.id, neededLimit + 20);
+      }
+      const targetKey = target.id || `${target.ts}_${idx}`;
+      setQuoteHighlightId(targetKey);
+      const scrollNow = () => {
+        const node = msgRefs.current[targetKey] ?? msgRefs.current[target.id];
+        node?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+      };
+      if (needsExpand) {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(scrollNow);
+        });
+      } else {
+        requestAnimationFrame(scrollNow);
+      }
+      window.setTimeout(() => setQuoteHighlightId(null), 2200);
+      return true;
+    },
+    [thread, setQuoteHighlightId, setRenderLimit],
+  );
+
   const jumpToQuoted = (msg: ChatMessage) => {
     if (!thread) return;
     const ref = msg.reply_to_id ?? msg.reply_to_text ?? "";
@@ -115,23 +148,43 @@ export function useChatScroll({ thread, visibleMessages, quoteHighlightId }: Use
       showToast("Không tìm thấy tin nhắn gốc duy nhất trong lịch sử đang tải");
       return;
     }
-    const target = thread.messages[idx];
-    if (!target) return;
-    const targetKey = target.id || String(target.ts);
-    setQuoteHighlightId(targetKey);
-    requestAnimationFrame(() => {
-      msgRefs.current[targetKey]?.scrollIntoView({
-        behavior: "smooth",
-        block: "center",
-      });
-    });
-    window.setTimeout(() => setQuoteHighlightId(null), 2200);
+    scrollToMessageIndex(idx);
   };
+
+  const jumpToMessageById = useCallback(
+    (msgId: string, clientMsgId?: string) => {
+      if (!thread) return false;
+      const targetId = msgId.trim();
+      const targetClientId = (clientMsgId ?? "").trim();
+      const idx = thread.messages.findIndex(
+        (m) =>
+          (Boolean(targetId) && m.id === targetId) ||
+          (Boolean(targetClientId) && m.client_message_id === targetClientId),
+      );
+      if (idx < 0) {
+        showToast("Không tìm thấy tin nhắn trong lịch sử đang tải");
+        return false;
+      }
+      return scrollToMessageIndex(idx);
+    },
+    [thread, scrollToMessageIndex, showToast],
+  );
+
+  const isMessageVisibleInViewport = useCallback((msgKey: string) => {
+    const container = scrollRef.current;
+    const node = msgRefs.current[msgKey];
+    if (!container || !node) return false;
+    const containerRect = container.getBoundingClientRect();
+    const nodeRect = node.getBoundingClientRect();
+    return nodeRect.bottom >= containerRect.top && nodeRect.top <= containerRect.bottom;
+  }, []);
 
   return {
     scrollRef,
     msgRefs,
     jumpToQuoted,
+    jumpToMessageById,
+    isMessageVisibleInViewport,
     handleScroll,
     stickToBottomSignal,
     newMessagesBelowCount,

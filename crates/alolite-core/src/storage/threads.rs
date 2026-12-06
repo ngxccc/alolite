@@ -20,7 +20,7 @@ pub use super::models::CachedMessageWireData;
 use super::models::{MessageStore, StoredMessage, StoredThread};
 
 const UNREAD_STATE_COLS: &str =
-    "last_seen_id, unread_ids_json, mention_ids_json, is_marked_unread, is_muted, muted_until";
+    "last_seen_id, unread_ids_json, mention_ids_json, is_marked_unread, is_muted, muted_until, last_seen_react_id";
 
 const UPSERT_THREAD_GENERIC_SQL: &str = "INSERT INTO threads (thread_id, name, is_group, last_ts)
      VALUES (?1, ?2, ?3, ?4)
@@ -42,7 +42,8 @@ const WRITE_THREAD_UNREAD_SQL: &str = "UPDATE threads
          mention_ids_json = ?4,
          is_marked_unread = ?5,
          is_muted = ?6,
-         muted_until = ?7
+         muted_until = ?7,
+         last_seen_react_id = ?8
      WHERE thread_id = ?1";
 
 const LOAD_SYNC_STATE_SQL: &str = "SELECT value FROM sync_state WHERE key = ?1";
@@ -92,6 +93,7 @@ fn map_unread_state_row(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Res
     let marked_unread: i64 = row.get(offset + 3).unwrap_or(0);
     let muted: i64 = row.get(offset + 4).unwrap_or(0);
     let muted_until: Option<i64> = row.get(offset + 5)?;
+    let last_seen_react_id: Option<String> = row.get(offset + 6)?;
     let unread_ids: BTreeSet<String> = serde_json::from_str(&unread_json).unwrap_or_default();
     let mention_ids: BTreeSet<String> = serde_json::from_str(&mention_json).unwrap_or_default();
     Ok(UnreadState {
@@ -101,6 +103,8 @@ fn map_unread_state_row(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Res
         muted: muted != 0,
         muted_until,
         marked_unread: marked_unread != 0,
+        last_seen_react_id,
+        unread_reaction: None,
         fresh: false,
         settings_fresh: false,
     })
@@ -197,6 +201,22 @@ impl MessageStore {
         state.unread_ids.clear();
         state.mention_ids.clear();
         state.marked_unread = false;
+        self.write_thread_unread(thread_id, &state)
+    }
+
+    /// `INV-6`: `last_seen_react_id` is monotonic and never regresses to an older numeric ID.
+    pub fn mark_thread_reactions_seen(
+        &mut self,
+        thread_id: &str,
+        last_react_id: &str,
+    ) -> Result<()> {
+        if thread_id.is_empty() || last_react_id.is_empty() {
+            return Ok(());
+        }
+        let mut state = self
+            .load_thread_unread_single(thread_id)?
+            .unwrap_or_default();
+        state.advance_seen_react(last_react_id);
         self.write_thread_unread(thread_id, &state)
     }
 
@@ -371,6 +391,7 @@ fn write_thread_unread_on_conn(
         i64::from(state.marked_unread),
         i64::from(state.muted),
         state.muted_until,
+        state.last_seen_react_id,
     ])?;
     Ok(())
 }
@@ -458,6 +479,8 @@ fn persist_threads_with_sync_state<T: Serialize>(
 
 fn is_bare_default_unread(u: &UnreadState) -> bool {
     u.last_seen_id.is_none()
+        && u.last_seen_react_id.is_none()
+        && u.unread_reaction.is_none()
         && u.unread_ids.is_empty()
         && u.mention_ids.is_empty()
         && !u.marked_unread

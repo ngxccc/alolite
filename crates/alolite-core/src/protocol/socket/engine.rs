@@ -219,6 +219,10 @@ impl WsEvent {
                 | ws::GET_MSG
         )
     }
+
+    pub fn is_reaction_push(&self) -> bool {
+        matches!(self.cmd, ws::CTRL_PUSH_REACT | ws::CTRL_PUSH_CLEAR_REACT)
+    }
 }
 
 #[derive(Debug)]

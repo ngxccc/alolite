@@ -5,7 +5,7 @@ use rusqlite::{params, Connection};
 
 use super::db::with_immediate_tx_on_conn;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 8;
+pub const CURRENT_SCHEMA_VERSION: i64 = 9;
 
 pub(crate) fn check_supported_schema_version(user_version: i64) -> Result<()> {
     if user_version > CURRENT_SCHEMA_VERSION {
@@ -64,6 +64,9 @@ pub(crate) fn bootstrap_and_migrate(conn: &Connection) -> Result<()> {
     }
     if user_version < 8 {
         migrate_v8(conn)?;
+    }
+    if user_version < 9 {
+        migrate_v9(conn)?;
     }
     Ok(())
 }
@@ -269,6 +272,17 @@ fn migrate_v8(conn: &Connection) -> Result<()> {
                 OR msg_type IN ('chat.undo', 'undo', '31');
              PRAGMA user_version = 8;",
         )?;
+        Ok(())
+    })
+}
+
+fn migrate_v9(conn: &Connection) -> Result<()> {
+    let existing_cols = table_columns(conn, "threads")?;
+    with_immediate_tx_on_conn(conn, |conn| {
+        if !existing_cols.contains("last_seen_react_id") {
+            conn.execute_batch("ALTER TABLE threads ADD COLUMN last_seen_react_id TEXT;")?;
+        }
+        conn.execute_batch("PRAGMA user_version = 9;")?;
         Ok(())
     })
 }
@@ -578,5 +592,82 @@ mod tests {
             .unwrap();
         drop(store);
         assert!(MessageStore::open_with_keyring(&db_path, &key_store).is_err());
+    }
+
+    #[test]
+    fn migration_v9_adds_last_seen_react_id_and_preserves_monotonic_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("v8_to_v9.db");
+        let key_store = MasterKeyStore::with_backend(Arc::new(InMemoryKeyringBackend::default()));
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE messages (
+                    msg_id TEXT PRIMARY KEY,
+                    thread_id TEXT NOT NULL,
+                    sender_id TEXT,
+                    sender_name TEXT,
+                    text TEXT,
+                    msg_type TEXT,
+                    ts INTEGER,
+                    is_outgoing INTEGER,
+                    raw_json TEXT,
+                    text_folded TEXT NOT NULL DEFAULT '',
+                    sender_name_folded TEXT NOT NULL DEFAULT '',
+                    is_recalled INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE TABLE threads (
+                    thread_id TEXT PRIMARY KEY,
+                    name TEXT,
+                    is_group INTEGER,
+                    last_ts INTEGER,
+                    last_seen_id TEXT,
+                    unread_ids_json TEXT NOT NULL DEFAULT '[]',
+                    mention_ids_json TEXT NOT NULL DEFAULT '[]',
+                    is_marked_unread INTEGER NOT NULL DEFAULT 0,
+                    is_muted INTEGER NOT NULL DEFAULT 0,
+                    muted_until INTEGER,
+                    is_archived INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE TABLE sync_state (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
+                CREATE TABLE pending_mutations (
+                    entity_id TEXT NOT NULL,
+                    op_kind TEXT NOT NULL,
+                    thread_id TEXT NOT NULL,
+                    is_group INTEGER NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    client_updated_at_ms INTEGER NOT NULL,
+                    attempt_count INTEGER NOT NULL DEFAULT 0,
+                    last_error TEXT,
+                    PRIMARY KEY (entity_id, op_kind)
+                );
+                CREATE TABLE quick_messages (
+                    id INTEGER PRIMARY KEY NOT NULL,
+                    keyword TEXT NOT NULL,
+                    title TEXT NOT NULL DEFAULT '',
+                    message_params TEXT NOT NULL DEFAULT '',
+                    msg_type INTEGER NOT NULL DEFAULT 0,
+                    media_json TEXT,
+                    raw_json TEXT NOT NULL,
+                    created_ts INTEGER NOT NULL DEFAULT 0,
+                    updated_ts INTEGER NOT NULL DEFAULT 0
+                );
+                INSERT INTO threads (thread_id, name, is_group, last_ts) VALUES ('t_v8', 'Peer', 0, 800);
+                PRAGMA user_version = 8;",
+            )
+            .unwrap();
+        }
+
+        let mut store = MessageStore::open_with_keyring(&db_path, &key_store).unwrap();
+        let ver: i64 = store
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(ver, 9);
+
+        store.mark_thread_reactions_seen("t_v8", "500").unwrap();
+        store.mark_thread_reactions_seen("t_v8", "400").unwrap();
+        let unreads = store.load_thread_unreads().unwrap();
+        assert_eq!(unreads["t_v8"].last_seen_react_id.as_deref(), Some("500")); // (INV-6)
     }
 }

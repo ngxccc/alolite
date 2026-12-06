@@ -748,6 +748,52 @@ impl CoreEngine {
         }
     }
 
+    pub async fn send_react_seen(
+        &self,
+        thread_id: &str,
+        is_group: bool,
+        reaction_ids: Vec<String>,
+    ) {
+        let mut max_id: Option<&str> = None;
+        for id in &reaction_ids {
+            let trimmed = id.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if max_id.is_none_or(|cur| {
+                crate::protocol::messaging::unread::compare_ids(trimmed, cur)
+                    .is_some_and(|ord| ord.is_gt())
+            }) {
+                max_id = Some(trimmed);
+            }
+        }
+        if let Some(point) = max_id {
+            self.store
+                .mark_thread_reactions_seen(thread_id, point)
+                .await;
+        }
+        let s = self.session_snapshot();
+        match crate::protocol::messaging::reactions::send_react_seen(
+            &s,
+            thread_id,
+            is_group,
+            &reaction_ids,
+        )
+        .await
+        {
+            Ok(crate::protocol::messaging::reactions::ReactSeenOutcome::Ack) => {}
+            Ok(outcome) => {
+                crate::logger::log_error(
+                    "messaging",
+                    &format!("send_react_seen rejected: {outcome:?}"),
+                );
+            }
+            Err(err) => {
+                crate::logger::log_error("messaging", &format!("send_react_seen: {err}"));
+            }
+        }
+    }
+
     pub async fn send_seen(&self, thread_id: &str, is_group: bool, last_msg_id: &str) {
         self.store.mark_thread_seen(thread_id, last_msg_id).await;
         let last_seen_id = (!last_msg_id.trim().is_empty()).then(|| last_msg_id.trim().to_string());

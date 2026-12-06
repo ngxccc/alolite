@@ -7,6 +7,16 @@ use crate::protocol::messaging::model::MessageKind;
 use crate::protocol::messaging::threads::ChatMessage;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(default)]
+pub struct UnreadReactionState {
+    pub msg_id: String,
+    pub client_msg_id: String,
+    pub reaction_id: String,
+    pub react_icon: String,
+    pub sender_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub struct UnreadState {
     /// None means that no authoritative read point has been received.
     pub last_seen_id: Option<String>,
@@ -20,6 +30,10 @@ pub struct UnreadState {
     pub muted_until: Option<i64>,
     #[serde(default)]
     pub marked_unread: bool,
+    #[serde(default)]
+    pub last_seen_react_id: Option<String>,
+    #[serde(default)]
+    pub unread_reaction: Option<UnreadReactionState>,
     /// Network metadata copies may update state; ordinary history copies may not.
     #[serde(skip)]
     pub fresh: bool,
@@ -102,7 +116,51 @@ impl UnreadState {
                 }
             }
         }
+        if let Some(point) = incoming.last_seen_react_id.as_deref() {
+            self.advance_seen_react(point);
+        }
+        if let Some(candidate) = incoming.unread_reaction.clone() {
+            self.record_unread_reaction(candidate);
+        }
         *self != before
+    }
+    pub fn advance_seen_react(&mut self, point: &str) {
+        if numeric_id(point).is_none() {
+            return;
+        }
+        if self
+            .last_seen_react_id
+            .as_ref()
+            .is_none_or(|old| compare_ids(point, old).is_some_and(|v| !v.is_lt()))
+        {
+            self.last_seen_react_id = Some(point.into());
+            if let Some(candidate) = &self.unread_reaction {
+                if !compare_ids(&candidate.reaction_id, point).is_some_and(|v| v.is_gt()) {
+                    self.unread_reaction = None;
+                }
+            }
+        }
+    }
+    pub fn record_unread_reaction(&mut self, candidate: UnreadReactionState) -> bool {
+        if numeric_id(&candidate.reaction_id).is_none()
+            || (candidate.msg_id.trim().is_empty() && candidate.client_msg_id.trim().is_empty())
+        {
+            return false;
+        }
+        if let Some(seen) = self.last_seen_react_id.as_deref() {
+            if !compare_ids(&candidate.reaction_id, seen).is_some_and(|v| v.is_gt()) {
+                return false;
+            }
+        }
+        if let Some(existing) = &self.unread_reaction {
+            if !compare_ids(&candidate.reaction_id, &existing.reaction_id)
+                .is_some_and(|v| v.is_gt())
+            {
+                return false;
+            }
+        }
+        self.unread_reaction = Some(candidate);
+        true
     }
     pub fn advance_seen(&mut self, point: &str) {
         if numeric_id(point).is_none() {

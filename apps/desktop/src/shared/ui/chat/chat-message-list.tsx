@@ -10,6 +10,7 @@ export interface ChatMessageListProps extends React.HTMLAttributes<HTMLDivElemen
   stickToBottomSignal?: number;
   newMessagesCount?: number;
   onScrollToBottom?: () => void;
+  floatingActions?: React.ReactNode;
 }
 
 export const ChatMessageList = forwardRef<HTMLDivElement, ChatMessageListProps>(
@@ -22,6 +23,7 @@ export const ChatMessageList = forwardRef<HTMLDivElement, ChatMessageListProps>(
       stickToBottomSignal = 0,
       newMessagesCount = 0,
       onScrollToBottom,
+      floatingActions,
       onScroll,
       ...props
     },
@@ -105,32 +107,37 @@ export const ChatMessageList = forwardRef<HTMLDivElement, ChatMessageListProps>(
           </div>
         </div>
 
-        {showScrollToBottom ? (
-          <Button
-            onClick={scrollToBottom}
-            size={newMessagesCount > 0 ? "sm" : "icon"}
-            variant={newMessagesCount > 0 ? "default" : "outline"}
-            className={cn(
-              "absolute right-6 bottom-3 z-30 rounded-full shadow-md transition-all duration-150",
-              newMessagesCount > 0
-                ? "h-8 gap-1.5 px-3 text-xs font-medium"
-                : "h-8 w-8 border-border bg-popover/90 text-foreground backdrop-blur-xs hover:bg-popover",
-              isAtBottom ? "pointer-events-none translate-y-1 opacity-0" : "opacity-100",
-            )}
-            aria-label={
-              newMessagesCount > 0
-                ? `Cuộn xuống ${newMessagesCount} tin nhắn mới`
-                : "Cuộn xuống cuối"
-            }
-          >
-            <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
-            {newMessagesCount > 0 ? (
-              <span className="tabular-nums">
-                {newMessagesCount === 1 ? "Tin nhắn mới" : `${newMessagesCount} tin nhắn mới`}
-              </span>
-            ) : null}
-          </Button>
-        ) : null}
+        <div className="pointer-events-none absolute right-6 bottom-3 z-30 flex flex-col items-end gap-2">
+          {floatingActions ? <div className="pointer-events-auto">{floatingActions}</div> : null}
+          {showScrollToBottom ? (
+            <Button
+              onClick={scrollToBottom}
+              size={newMessagesCount > 0 ? "sm" : "icon"}
+              variant={newMessagesCount > 0 ? "default" : "outline"}
+              className={cn(
+                "rounded-full shadow-md transition-all duration-150",
+                newMessagesCount > 0
+                  ? "h-8 gap-1.5 px-3 text-xs font-medium"
+                  : "h-8 w-8 border-border bg-popover/90 text-foreground backdrop-blur-xs hover:bg-popover",
+                isAtBottom
+                  ? "pointer-events-none translate-y-1 opacity-0"
+                  : "pointer-events-auto opacity-100",
+              )}
+              aria-label={
+                newMessagesCount > 0
+                  ? `Cuộn xuống ${newMessagesCount} tin nhắn mới`
+                  : "Cuộn xuống cuối"
+              }
+            >
+              <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+              {newMessagesCount > 0 ? (
+                <span className="tabular-nums">
+                  {newMessagesCount === 1 ? "Tin nhắn mới" : `${newMessagesCount} tin nhắn mới`}
+                </span>
+              ) : null}
+            </Button>
+          ) : null}
+        </div>
       </div>
     );
   },

@@ -563,6 +563,10 @@ pub mod social {
         CommandSpec::new(12410, ApiDomain::Reaction, "/api/message/reaction");
     pub const GROUP_REACTION: CommandSpec =
         CommandSpec::new(12411, ApiDomain::Reaction, "/api/group/reaction");
+    pub const MSG_REACT_SEEN: CommandSpec =
+        CommandSpec::new(12448, ApiDomain::Reaction, "/api/message/react_seen");
+    pub const GROUP_REACT_SEEN: CommandSpec =
+        CommandSpec::new(12449, ApiDomain::Reaction, "/api/group/react_seen");
 }
 
 pub mod sticker {

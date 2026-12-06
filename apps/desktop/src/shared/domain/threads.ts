@@ -451,6 +451,33 @@ export function mergeUnreadState(
     incoming.marked_unread ||
     incoming.muted;
 
+  let lastSeenReact = existing.last_seen_react_id ?? null;
+  if (incoming.last_seen_react_id != null) {
+    if (lastSeenReact == null) {
+      lastSeenReact = incoming.last_seen_react_id;
+    } else {
+      const cmp = compareNumericIds(incoming.last_seen_react_id, lastSeenReact);
+      if (cmp != null && cmp >= 0) {
+        lastSeenReact = incoming.last_seen_react_id;
+      }
+    }
+  }
+  let unreadReaction = existing.unread_reaction ?? null;
+  if (incoming.unread_reaction != null) {
+    const incId = incoming.unread_reaction.reaction_id ?? "";
+    const curId = unreadReaction?.reaction_id ?? "";
+    const cmpCur = curId ? compareNumericIds(incId, curId) : 1;
+    if (cmpCur == null || cmpCur >= 0) {
+      unreadReaction = incoming.unread_reaction;
+    }
+  }
+  if (unreadReaction != null && lastSeenReact != null) {
+    const cmpSeen = compareNumericIds(unreadReaction.reaction_id ?? "", lastSeenReact);
+    if (cmpSeen != null && cmpSeen <= 0) {
+      unreadReaction = null;
+    }
+  }
+
   return {
     last_seen_id: lastSeen,
     unread_ids: unreadIds,
@@ -463,6 +490,8 @@ export function mergeUnreadState(
           (existing.marked_unread &&
             (lastSeen === existing.last_seen_id || incoming.last_seen_id == null))
         : false,
+    last_seen_react_id: lastSeenReact,
+    unread_reaction: unreadReaction,
   };
 }
 

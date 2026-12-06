@@ -215,6 +215,15 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.send_seen(&thread_id, is_group, &last_msg_id).await;
             }
+            CoreCommand::SendReactSeen {
+                thread_id,
+                is_group,
+                reaction_ids,
+            } => {
+                self.require_authenticated().await?;
+                self.send_react_seen(&thread_id, is_group, reaction_ids)
+                    .await;
+            }
             CoreCommand::PinThread {
                 thread_id,
                 is_group,

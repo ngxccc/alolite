@@ -213,6 +213,8 @@ function makeThreads(threadCount: number, msgsPerThread: number): Thread[] {
         muted: false,
         muted_until: null,
         marked_unread: false,
+        last_seen_react_id: null,
+        unread_reaction: null,
       },
       presentation: {
         members: isGroup ? makeMembers(15) : [],

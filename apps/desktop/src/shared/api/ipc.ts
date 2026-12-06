@@ -317,6 +317,11 @@ export const ipc = {
       type: "SendSeen",
       payload: { thread_id: threadId, is_group: isGroup, last_msg_id: lastMsgId },
     }),
+  sendReactSeen: (threadId: string, isGroup: boolean, reactionIds: string[]) =>
+    dispatch({
+      type: "SendReactSeen",
+      payload: { thread_id: threadId, is_group: isGroup, reaction_ids: reactionIds },
+    }),
   pinThread: (threadId: string, isGroup: boolean, pin: boolean) =>
     dispatchStrict({
       type: "PinThread",

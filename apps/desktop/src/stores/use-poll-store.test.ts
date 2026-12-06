@@ -47,6 +47,8 @@ function makeGroupThread(id: string): Thread {
       muted: false,
       muted_until: null,
       marked_unread: false,
+      last_seen_react_id: null,
+      unread_reaction: null,
     },
     presentation: {
       members: [],

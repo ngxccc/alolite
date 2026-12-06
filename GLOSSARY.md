@@ -47,6 +47,7 @@ This glossary keeps protocol vocabulary, UI vocabulary, and storage vocabulary a
 | **Store**                             | Local SQLite database managed by `MessageStore` (`crates/alolite-core/src/storage/`), paired with a fast-startup JSON snapshot in `storage::thread_cache`.                                                                      | "cache" (cache is non-authoritative) |
 | **Mutation outbox**                   | Per-account SQLCipher table (`pending_mutations`, schema v5+) coalescing offline `setmute`, `pin`, `mark_unread`, `set_archived`, and `set_archived` toggles by `(entity_id, op_kind)` for pull-first reconnect reconciliation. | "retry queue", "offline log"         |
 | **Priority / Other (`archivedchat`)** | Binary server-backed inbox classification (`12076`/`12077` on `ApiDomain::Label`, gated by `archived_chat_status`) separating Priority (`Ưu tiên`) from Other (`Khác`); hidden threads never surface in Other.                  | "custom folders", "3-tab archive"    |
+| **Reaction read point**               | Monotonic per-thread reaction cursor (`last_seen_react_id`, schema v7) gating unread-reaction jump candidates and synchronized via `12448`/`12449` (`react_seen`) and `CLEAR_UNREAD_TYPE.REACTION` (`type == 1`).               | "reaction badge", "emoji cursor"     |
 
 ## Product and workspace naming
 

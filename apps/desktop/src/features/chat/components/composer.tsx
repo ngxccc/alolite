@@ -366,7 +366,7 @@ export function Composer({ thread }: ComposerProps) {
     setPendingMentions((prev) => reconcilePendingMentions(text, val, prev));
     setText(val);
     syncMentionTrigger(val, caret);
-    if (settings?.show_typing_indicator && !settings.block_typing) {
+    if (!settings?.block_typing) {
       const now = Date.now();
       if (now - lastTypingAt.current > 3500 && val.trim().length > 0) {
         lastTypingAt.current = now;

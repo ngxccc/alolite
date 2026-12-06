@@ -38,6 +38,8 @@ function makeThread(
       marked_unread: options.markedUnread ?? false,
       muted: false,
       muted_until: null,
+      last_seen_react_id: null,
+      unread_reaction: null,
     },
   };
 }

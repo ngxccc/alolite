@@ -141,6 +141,14 @@ export function sendSeen(
   return getIpcClient().sendSeen(threadId, isGroup, newestNumericId);
 }
 
+export function sendReactSeen(
+  threadId: string,
+  isGroup: boolean,
+  reactionIds: string[],
+): Promise<void> {
+  return getIpcClient().sendReactSeen(threadId, isGroup, reactionIds);
+}
+
 export function markThreadUnread(
   threadId: string,
   isGroup: boolean,

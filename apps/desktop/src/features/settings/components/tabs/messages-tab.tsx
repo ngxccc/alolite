@@ -6,12 +6,6 @@ export function MessagesTab({ settings, updateSettings }: SettingsTabProps) {
     <>
       <SectionHeading>Cài đặt tin nhắn</SectionHeading>
       <SettingCard>
-        <SwitchRow
-          label="Hiển thị trạng thái đang soạn tin"
-          checked={settings.show_typing_indicator}
-          onChange={(v) => updateSettings({ show_typing_indicator: v })}
-        />
-        <RowDivider />
         <SelectRow
           label="Phím gửi tin nhắn"
           value={settings.send_message_key}

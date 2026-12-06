@@ -24,9 +24,10 @@ use crate::storage::{
     persist_threads_with_poll_state_and_policy, persist_threads_with_ws_state_and_policy,
     save_threads_cache, thread_cache::mark_cached_message_recalled,
     thread_cache::merge_threads_into_cache_with_policy, thread_cache::remove_cached_message,
-    thread_cache::remove_cached_thread, thread_cache::update_cached_thread_unread, ConvArchive,
-    ImportReport, MessageCursor, MessagePage, MessageStore, OutboxOp, PendingMutation,
-    SqliteStorePool, StoredMessage, ZlZipImportOptions, ZlZipImportReport,
+    thread_cache::remove_cached_thread, thread_cache::update_cached_thread_reactions_seen,
+    thread_cache::update_cached_thread_unread, ConvArchive, ImportReport, MessageCursor,
+    MessagePage, MessageStore, OutboxOp, PendingMutation, SqliteStorePool, StoredMessage,
+    ZlZipImportOptions, ZlZipImportReport,
 };
 
 fn log_store_err<T, E: std::fmt::Display>(op: &str, res: Result<T, E>) {
@@ -1680,6 +1681,33 @@ impl StoreHandle {
         .await
         .ok()
         .flatten()
+    }
+
+    pub async fn mark_thread_reactions_seen(&self, thread_id: &str, last_react_id: &str) {
+        if thread_id.trim().is_empty() || last_react_id.trim().is_empty() {
+            return;
+        }
+        let (_, uin, _, epoch) = self.snapshot_location();
+        let uin_owned = uin.clone();
+        let in_memory = self.is_in_memory();
+        let tid = thread_id.to_string();
+        let rid = last_react_id.to_string();
+        let res = self
+            .run_epoch_guarded(&uin, epoch, move |paths, _db_path, pool, tracker| {
+                log_store_err(
+                    "mark_thread_reactions_seen",
+                    pool.write(|store| store.mark_thread_reactions_seen(&tid, &rid)),
+                );
+                if !in_memory {
+                    update_cached_thread_reactions_seen(&paths, &uin_owned, &tid, &rid);
+                    tracker.invalidate_thread(&tid);
+                }
+                Ok(())
+            })
+            .await;
+        if let Err(StoreError::Storage(e)) = res {
+            crate::logger::log_error("core::mark_thread_reactions_seen", &e.to_string());
+        }
     }
 
     pub async fn mark_thread_seen(&self, thread_id: &str, last_msg_id: &str) {

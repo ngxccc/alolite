@@ -174,6 +174,28 @@ fn load_threads_cache_unlocked(paths: &AppPaths, active_uin: &str) -> Vec<Thread
     Vec::new()
 }
 
+pub fn update_cached_thread_reactions_seen(
+    paths: &AppPaths,
+    active_uin: &str,
+    thread_id: &str,
+    last_react_id: &str,
+) {
+    if thread_id.is_empty() || last_react_id.is_empty() {
+        return;
+    }
+    with_cache_lock(paths, active_uin, || {
+        let mut threads = load_threads_cache_unlocked(paths, active_uin);
+        if let Some(t) = threads.iter_mut().find(|t| t.id == thread_id) {
+            let prev_seen = t.unread.last_seen_react_id.clone();
+            let prev_cand = t.unread.unread_reaction.clone();
+            t.unread.advance_seen_react(last_react_id);
+            if t.unread.last_seen_react_id != prev_seen || t.unread.unread_reaction != prev_cand {
+                save_threads_cache_unlocked(paths, active_uin, &threads);
+            }
+        }
+    });
+}
+
 pub fn update_cached_thread_unread(
     paths: &AppPaths,
     active_uin: &str,

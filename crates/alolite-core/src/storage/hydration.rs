@@ -149,6 +149,18 @@ pub(crate) fn merge_unread_monotonic(target: &mut UnreadState, incoming: &Unread
         target.marked_unread = true;
         changed = true;
     }
+    if let Some(react_point) = incoming.last_seen_react_id.as_deref() {
+        let prev = target.last_seen_react_id.as_deref().map(str::to_owned);
+        target.advance_seen_react(react_point);
+        if target.last_seen_react_id != prev {
+            changed = true;
+        }
+    }
+    if let Some(candidate) = incoming.unread_reaction.clone() {
+        if target.record_unread_reaction(candidate) {
+            changed = true;
+        }
+    }
     changed
 }
 

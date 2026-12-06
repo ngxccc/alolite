@@ -480,7 +480,126 @@ impl MessageSyncPipeline {
         let epoch = expected_epoch;
         let mut temp_threads = Vec::new();
 
-        if ev.is_chat_ish() {
+        if ev.is_reaction_push() {
+            let stored_unreads = store.load_thread_unreads_for(uin).await;
+            let mut seeded = seed_threads_from_known(
+                snapshot_known_threads(known_threads),
+                &stored_unreads,
+                send2me_id,
+            );
+            let mut touched_ids = std::collections::HashSet::new();
+            if ev.cmd == crate::protocol::registry::ws::CTRL_PUSH_CLEAR_REACT {
+                let data_node = ev.payload.get("data").unwrap_or(&ev.payload);
+                crate::protocol::messaging::unread::merge_reaction_read_points(
+                    &mut seeded,
+                    data_node,
+                );
+                for t in &seeded {
+                    if t.unread.fresh {
+                        touched_ids.insert(t.id.clone());
+                    }
+                }
+            } else {
+                let data_node = ev.payload.get("data").unwrap_or(&ev.payload);
+                for react_ev in
+                    crate::protocol::messaging::reactions::parse_reaction_events(data_node)
+                {
+                    let sender = react_ev.sender_id.trim();
+                    if react_ev.r_type < 0 || sender.is_empty() || sender == "0" || sender == uin {
+                        continue;
+                    }
+                    let reaction_id = if !react_ev.event_id.trim().is_empty() {
+                        react_ev.event_id.trim().to_string()
+                    } else if react_ev.ts > 0 {
+                        react_ev.ts.to_string()
+                    } else {
+                        continue;
+                    };
+                    let react_icon = if !react_ev.emoji.trim().is_empty() {
+                        react_ev.emoji.trim().to_string()
+                    } else {
+                        crate::protocol::messaging::reactions::emoji_for_type(react_ev.r_type)
+                            .to_string()
+                    };
+                    let target_tid = react_ev.thread_id.trim();
+                    let target_bare = crate::protocol::wire::strip_group_prefix(target_tid);
+                    for t in seeded.iter_mut() {
+                        let matched = t.id == target_tid
+                            || (t.is_group
+                                && crate::protocol::wire::strip_group_prefix(&t.id) == target_bare);
+                        if !matched {
+                            continue;
+                        }
+                        let candidate = crate::protocol::messaging::unread::UnreadReactionState {
+                            msg_id: react_ev.message_id.clone(),
+                            client_msg_id: react_ev.client_message_id.clone(),
+                            reaction_id: reaction_id.clone(),
+                            react_icon: react_icon.clone(),
+                            sender_name: None,
+                        };
+                        if t.unread.record_unread_reaction(candidate) {
+                            touched_ids.insert(t.id.clone());
+                        }
+                    }
+                }
+            }
+            if !touched_ids.is_empty() {
+                temp_threads = seeded
+                    .into_iter()
+                    .filter(|t| touched_ids.contains(&t.id))
+                    .collect();
+                if let Err(StoreError::StaleEpoch) = store
+                    .persist_ws_batch_for(
+                        uin,
+                        epoch,
+                        temp_threads.clone(),
+                        ev.ws_cursor_snapshot.clone(),
+                    )
+                    .await
+                {
+                    return WsIngestOutcome {
+                        threads: Vec::new(),
+                        mute_events: Vec::new(),
+                        mute_control_timestamps_ms: HashMap::new(),
+                        hidden_chat_events: Vec::new(),
+                        pinned_events: Vec::new(),
+                        archived_chat_events: Vec::new(),
+                        poll_updates: Vec::new(),
+                        sync_controls: Vec::new(),
+                        has_alias_sync: false,
+                        has_label_sync: false,
+                        stale_epoch: true,
+                    };
+                }
+            } else if ev.ws_cursor_snapshot.is_some()
+                && !has_more
+                && matches!(
+                    store
+                        .persist_ws_batch_for(
+                            uin,
+                            epoch,
+                            Vec::new(),
+                            ev.ws_cursor_snapshot.clone(),
+                        )
+                        .await,
+                    Err(StoreError::StaleEpoch)
+                )
+            {
+                return WsIngestOutcome {
+                    threads: Vec::new(),
+                    mute_events: Vec::new(),
+                    mute_control_timestamps_ms: HashMap::new(),
+                    hidden_chat_events: Vec::new(),
+                    pinned_events: Vec::new(),
+                    archived_chat_events: Vec::new(),
+                    poll_updates: Vec::new(),
+                    sync_controls: Vec::new(),
+                    has_alias_sync: false,
+                    has_label_sync: false,
+                    stale_epoch: true,
+                };
+            }
+        } else if ev.is_chat_ish() {
             let stored_unreads = store.load_thread_unreads_for(uin).await;
             temp_threads = seed_threads_from_known(
                 snapshot_known_threads(known_threads),

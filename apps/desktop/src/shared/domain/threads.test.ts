@@ -100,6 +100,8 @@ function thread(id: string, ts: number): Thread {
       muted: false,
       muted_until: null,
       marked_unread: false,
+      last_seen_react_id: null,
+      unread_reaction: null,
     },
     presentation: {
       members: [],
@@ -178,6 +180,8 @@ describe("threads domain utils", () => {
         unread_ids: [],
         muted: false,
         marked_unread: false,
+        last_seen_react_id: null,
+        unread_reaction: null,
       },
       messages: [
         {
@@ -198,6 +202,8 @@ describe("threads domain utils", () => {
         unread_ids: [],
         muted: false,
         marked_unread: false,
+        last_seen_react_id: null,
+        unread_reaction: null,
       },
       messages: [
         {

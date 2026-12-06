@@ -619,6 +619,82 @@ pub fn apply_reaction_event(summaries: &mut Vec<ReactionSummary>, event: &Reacti
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReactSeenOutcome {
+    Ack,
+    TerminalStop(i64),
+    Retryable(i64),
+}
+
+pub fn classify_react_seen_ack(ack: &crate::protocol::wire::ActionAck) -> ReactSeenOutcome {
+    if ack.is_ok() {
+        return ReactSeenOutcome::Ack;
+    }
+    match ack.err_code().unwrap_or(-1) {
+        112 => ReactSeenOutcome::Retryable(112),
+        code => ReactSeenOutcome::TerminalStop(code),
+    }
+}
+
+pub fn build_react_seen_payload(
+    to_id: &str,
+    is_group: bool,
+    reaction_ids: &[String],
+    imei: &str,
+) -> serde_json::Value {
+    let ids: Vec<&str> = reaction_ids
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let seen_info = if is_group {
+        let clean_grid = crate::protocol::wire::strip_group_prefix(to_id);
+        serde_json::json!({
+            "groupId": clean_grid,
+            "msgIds": ids
+        })
+    } else {
+        serde_json::json!({
+            "uid": to_id.trim(),
+            "msgIds": ids
+        })
+    };
+    serde_json::json!({
+        "seenInfos": [seen_info],
+        "imei": imei
+    })
+}
+
+/// Sends `POST /api/message/react_seen` (`12448`) or `/api/group/react_seen` (`12449`).
+/// Retries once after 3000 ms on error code `112`; terminates immediately on `-69` or other errors.
+pub async fn send_react_seen(
+    s: &crate::protocol::session::Session,
+    to_id: &str,
+    is_group: bool,
+    reaction_ids: &[String],
+) -> anyhow::Result<ReactSeenOutcome> {
+    crate::protocol::wire::require_login(s)?;
+    if to_id.trim().is_empty() || reaction_ids.iter().all(|id| id.trim().is_empty()) {
+        return Ok(ReactSeenOutcome::Ack);
+    }
+    let spec = if is_group {
+        crate::protocol::registry::social::GROUP_REACT_SEEN
+    } else {
+        crate::protocol::registry::social::MSG_REACT_SEEN
+    };
+    let body = build_react_seen_payload(to_id, is_group, reaction_ids, &s.imei);
+    let dec = s.api_post(spec, Some(&body)).await?;
+    let outcome = classify_react_seen_ack(&crate::protocol::wire::ActionAck::from_wire(&dec));
+    if matches!(outcome, ReactSeenOutcome::Retryable(112)) {
+        tokio::time::sleep(std::time::Duration::from_millis(3000)).await;
+        let retry_dec = s.api_post(spec, Some(&body)).await?;
+        return Ok(classify_react_seen_ack(
+            &crate::protocol::wire::ActionAck::from_wire(&retry_dec),
+        ));
+    }
+    Ok(outcome)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1107,5 +1183,43 @@ mod failover_tests {
         let _ = bad_h.join().unwrap();
         let paths = good_h.join().unwrap();
         assert!(paths[0].starts_with("/api/message/reaction?"));
+    }
+
+    #[test]
+    fn build_react_seen_payload_and_classify_ack_codes() {
+        let dm = build_react_seen_payload("1001", false, &["9001".into()], "imei-1");
+        assert_eq!(
+            dm,
+            serde_json::json!({
+                "seenInfos": [{ "uid": "1001", "msgIds": ["9001"] }],
+                "imei": "imei-1"
+            })
+        );
+
+        let grp = build_react_seen_payload("g2002", true, &["9002".into()], "imei-1");
+        assert_eq!(
+            grp,
+            serde_json::json!({
+                "seenInfos": [{ "groupId": "2002", "msgIds": ["9002"] }],
+                "imei": "imei-1"
+            })
+        );
+
+        assert_eq!(
+            classify_react_seen_ack(&crate::protocol::wire::ActionAck::ok()),
+            ReactSeenOutcome::Ack
+        );
+        assert_eq!(
+            classify_react_seen_ack(&crate::protocol::wire::ActionAck::from_wire(
+                &serde_json::json!({"error_code": -69})
+            )),
+            ReactSeenOutcome::TerminalStop(-69)
+        );
+        assert_eq!(
+            classify_react_seen_ack(&crate::protocol::wire::ActionAck::from_wire(
+                &serde_json::json!({"error_code": 112})
+            )),
+            ReactSeenOutcome::Retryable(112)
+        );
     }
 }

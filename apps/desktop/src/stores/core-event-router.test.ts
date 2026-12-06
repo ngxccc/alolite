@@ -99,6 +99,8 @@ function makeThread(id: string, name: string, ts: number, msgs: ChatMessage[] = 
       muted: false,
       muted_until: null,
       marked_unread: false,
+      last_seen_react_id: null,
+      unread_reaction: null,
     },
     presentation: {
       members: [],
@@ -394,6 +396,8 @@ describe("coreEventRouter + feature domain invariants", () => {
           muted: false,
           muted_until: null,
           marked_unread: false,
+          last_seen_react_id: null,
+          unread_reaction: null,
         },
         presentation: {
           members: [],
@@ -939,6 +943,8 @@ describe("coreEventRouter + feature domain invariants", () => {
         muted: false,
         muted_until: null,
         marked_unread: false,
+        last_seen_react_id: null,
+        unread_reaction: null,
       };
       dispatchCoreEvent({ type: "ThreadsUpdated", payload: { threads: [incoming] } });
       expect(readCalls).toEqual(["t_active"]);
