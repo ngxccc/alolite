@@ -38,6 +38,9 @@ export type PhoneSyncStage =
   | "uploading"
   | "downloading"
   | "decrypting"
+  | "fetching_queue"
+  | "syncing_threads"
+  | "saving_history"
   | "completed"
   | "rejected"
   | "failed";
@@ -62,6 +65,9 @@ export const VI_PHONE_SYNC_STAGES: Record<PhoneSyncStage, string> = {
   uploading: "Đang tải dữ liệu lên…",
   downloading: "Đang tải gói đồng bộ…",
   decrypting: "Đang giải mã tin nhắn…",
+  fetching_queue: "Đang nhận tin nhắn hàng đợi…",
+  syncing_threads: "Đang đồng bộ hội thoại…",
+  saving_history: "Đang lưu lịch sử tin nhắn…",
   completed: "Đồng bộ hoàn tất.",
   rejected: "Bạn đã từ chối đồng bộ trên điện thoại.",
   failed: "Đồng bộ từ điện thoại thất bại.",

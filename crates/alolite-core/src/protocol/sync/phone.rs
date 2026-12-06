@@ -71,9 +71,9 @@ where
         'prompt_attempt: loop {
             sync_state.set_last_mobile_sync_status(None);
             if retried_empty_temp_key {
-                on_progress(0.15, "Đang gửi lại yêu cầu xác nhận…".to_string());
+                on_progress(0.08, "Đang gửi lại yêu cầu xác nhận…".to_string());
             } else {
-                on_progress(0.10, "Đang gửi yêu cầu tới Zalo điện thoại…".to_string());
+                on_progress(0.05, "Đang gửi yêu cầu tới Zalo điện thoại…".to_string());
             }
             match request_phone_sync_with_temp_key(s, &pub_key, &temp_key).await {
                 Ok(ack) => {
@@ -133,7 +133,7 @@ where
                         || st.contains("thành công")
                     {
                         confirmed = true;
-                        on_progress(0.40, st.clone());
+                        on_progress(0.25, st.clone());
                         break 'prompt_attempt;
                     } else if st.contains("từ chối") {
                         on_progress(1.0, st.clone());
@@ -160,7 +160,7 @@ where
                         on_progress(1.0, st.clone());
                         return Err(anyhow::anyhow!("{st}"));
                     } else {
-                        on_progress(0.20, st.clone());
+                        on_progress(0.12, st.clone());
                     }
                 }
                 tokio::time::sleep(Duration::from_millis(500)).await;
@@ -187,10 +187,10 @@ where
                         || st.contains("Không thể")
                         || st.contains("thất bại")
                     {
-                        on_progress(1.0, st.clone());
+                        on_progress(0.45, st.clone());
                         break;
                     } else {
-                        on_progress(0.70, st.clone());
+                        on_progress(0.35, st.clone());
                     }
                 }
                 tokio::time::sleep(Duration::from_millis(500)).await;
@@ -207,7 +207,14 @@ where
         }
     }
 
-    on_progress(0.22, "Đang nhận tin nhắn hàng đợi…".to_string());
+    let (queue_base, queue_span, threads_base, threads_span, cloud_base, cloud_span) =
+        if send_phone_prompt {
+            (0.48_f32, 0.10_f32, 0.60_f32, 0.15_f32, 0.75_f32, 0.20_f32)
+        } else {
+            (0.10_f32, 0.20_f32, 0.35_f32, 0.25_f32, 0.60_f32, 0.35_f32)
+        };
+
+    on_progress(queue_base, "Đang nhận tin nhắn hàng đợi…".to_string());
     for batch_idx in 0..5 {
         if sync_state.phone_cancel.load(Ordering::Relaxed) {
             #[allow(
@@ -230,7 +237,7 @@ where
         batch.merge_into(threads);
         batch.merge_read_points_into(threads);
         on_progress(
-            0.22 + (batch_idx as f32 + 1.0) * 0.04,
+            queue_base + ((batch_idx as f32 + 1.0) / 5.0) * queue_span,
             format!("Đang nhận lô hàng đợi #{}…", batch_idx + 1),
         );
         if !batch.more && !batch.has_reset {
@@ -238,7 +245,7 @@ where
         }
     }
 
-    on_progress(0.45, "Đang đồng bộ hội thoại…".to_string());
+    on_progress(threads_base, "Đang đồng bộ hội thoại…".to_string());
     if let Ok(preview_batch) = get_last_msgs(s, &[]).await {
         preview_batch.merge_into(threads);
     }
@@ -267,7 +274,7 @@ where
         if let Ok(preview_batch) = get_last_msgs(s, chunk).await {
             preview_batch.merge_into(threads);
         }
-        let frac = 0.45 + 0.25 * ((idx + 1) as f32 / total_chunks as f32);
+        let frac = threads_base + threads_span * ((idx + 1) as f32 / total_chunks as f32);
         on_progress(
             frac,
             format!("Đang đồng bộ hội thoại ({}/{total_chunks})…", idx + 1),
@@ -305,7 +312,7 @@ where
             let t = &threads[tidx];
             (t.id.clone(), t.name.clone())
         };
-        let frac = 0.70 + 0.25 * ((pos + 1) as f32 / total_cm as f32);
+        let frac = cloud_base + cloud_span * ((pos + 1) as f32 / total_cm as f32);
         on_progress(
             frac,
             format!("Đang đồng bộ: {tname} ({}/{total_cm})…", pos + 1),

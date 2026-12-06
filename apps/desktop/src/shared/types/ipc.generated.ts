@@ -1042,7 +1042,7 @@ export type PhoneLookupResult = {
 	friendship?: FriendshipStatus,
 };
 
-export type PhoneSyncStage = "waiting_confirmation" | "confirmed" | "compressing" | "uploading" | "downloading" | "decrypting" | "completed" | "rejected" | "failed";
+export type PhoneSyncStage = "waiting_confirmation" | "confirmed" | "compressing" | "uploading" | "downloading" | "decrypting" | "fetching_queue" | "syncing_threads" | "saving_history" | "completed" | "rejected" | "failed";
 
 export type PinnedPackMeta = {
 	cate_id: number,

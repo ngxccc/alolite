@@ -469,7 +469,7 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       chat.setPhoneSyncProgress({
         current: event.payload.progress,
         total: 100,
-        stage: VI_PHONE_SYNC_STAGES[event.payload.stage],
+        stage: event.payload.status.trim() || VI_PHONE_SYNC_STAGES[event.payload.stage],
       });
       return;
 
