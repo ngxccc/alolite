@@ -9,6 +9,7 @@ import {
   BarChart3,
   Baseline,
   Bold,
+  Camera,
   CornerUpLeft,
   Eraser,
   IdCard,
@@ -58,6 +59,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { extractFirstUrl } from "@/shared/utils/text";
 import { matchStickerSuggestKeyword } from "@/features/chat/utils/sticker-suggest";
 import {
+  triggerRegionScreenshot,
   useAuthStore,
   useBusinessStore,
   useChatStore,
@@ -137,6 +139,10 @@ export function Composer({ thread }: ComposerProps) {
   const setReplyingTo = useChatStore((s) => s.setReplyingTo);
   const upsertThreadDraft = useChatStore((s) => s.upsertThreadDraft);
   const clearThreadDraft = useChatStore((s) => s.clearThreadDraft);
+  const pendingUpload = useChatStore((s) => s.pendingAttachment);
+  const setPendingAttachment = useChatStore((s) => s.setPendingAttachment);
+  const clearPendingAttachment = useChatStore((s) => s.clearPendingAttachment);
+  const screenshotCapturing = useChatStore((s) => s.screenshotCapturing);
   const linkMetadataCache = useMediaCacheStore((s) => s.linkMetadataCache);
   const composerStickerSuggestions = useMediaCacheStore((s) => s.composerStickerSuggestions);
   const stickerSuggestKeywords = useMediaCacheStore((s) => s.stickerSuggestKeywords);
@@ -168,11 +174,7 @@ export function Composer({ thread }: ComposerProps) {
   const [bankCardOpen, setBankCardOpen] = useState(false);
   const [contactCardOpen, setContactCardOpen] = useState(false);
   const [dismissedLinkFor, setDismissedLinkFor] = useState("");
-  const [pendingUpload, setPendingUpload] = useState<{
-    fileName: string;
-    bytes: Uint8Array;
-    previewUrl: string;
-  } | null>(null);
+
   const lastTypingAt = useRef(0);
   const lastSuggestedKeyword = useRef("");
 
@@ -377,7 +379,7 @@ export function Composer({ thread }: ComposerProps) {
     if (pendingUpload) {
       const { fileName, bytes } = pendingUpload;
       const quoted = replyingTo;
-      setPendingUpload(null);
+      clearPendingAttachment();
       editor.commands.clearContent(true);
       setText("");
       setPendingMentions([]);
@@ -617,7 +619,7 @@ export function Composer({ thread }: ComposerProps) {
         if (file) {
           e.preventDefault();
           void file.arrayBuffer().then((ab) => {
-            setPendingUpload({
+            setPendingAttachment({
               fileName: file.name || `clipboard_${Date.now()}.png`,
               bytes: new Uint8Array(ab),
               previewUrl: URL.createObjectURL(file),
@@ -635,7 +637,7 @@ export function Composer({ thread }: ComposerProps) {
     const file = e.dataTransfer.files.item(0);
     if (!file) return;
     const buf = new Uint8Array(await file.arrayBuffer());
-    setPendingUpload({
+    setPendingAttachment({
       fileName: file.name || `drop_${Date.now()}`,
       bytes: buf,
       previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : "",
@@ -778,7 +780,7 @@ export function Composer({ thread }: ComposerProps) {
             variant="ghost"
             size="icon-sm"
             aria-label="Xóa tệp đính kèm"
-            onClick={() => setPendingUpload(null)}
+            onClick={clearPendingAttachment}
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </Button>
@@ -824,6 +826,25 @@ export function Composer({ thread }: ComposerProps) {
             }
           />
           <TooltipContent>Gửi hình ảnh</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-lg"
+                aria-label="Chụp màn hình (Ctrl+Alt+S)"
+                disabled={screenshotCapturing}
+                className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground disabled:opacity-50"
+                onClick={() => void triggerRegionScreenshot()}
+              >
+                <Camera className="size-5.5" strokeWidth={1.65} aria-hidden="true" />
+              </Button>
+            }
+          />
+          <TooltipContent>Chụp màn hình (Ctrl+Alt+S)</TooltipContent>
         </Tooltip>
 
         <Tooltip>

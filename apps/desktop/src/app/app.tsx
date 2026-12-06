@@ -27,7 +27,13 @@ import { WipeConfirmModal } from "@/features/settings/components/wipe-confirm-mo
 import { UnsafeLinkDialog } from "@/features/chat/components/unsafe-link-dialog";
 import { ActiveCallBar } from "@/features/call/components/active-call-bar";
 import { IncomingCallModal } from "@/features/call/components/incoming-call-modal";
-import { useAuthStore, useChatStore, useSettingsStore, useUIStore } from "@/stores";
+import {
+  triggerRegionScreenshot,
+  useAuthStore,
+  useChatStore,
+  useSettingsStore,
+  useUIStore,
+} from "@/stores";
 import { startDesktopRuntime } from "./desktop-runtime";
 
 const SettingsModal = lazy(() =>
@@ -124,6 +130,16 @@ export function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "b") {
         e.preventDefault();
         toggleAntiPeekingBlur();
+      } else if (
+        loggedIn &&
+        e.ctrlKey &&
+        e.altKey &&
+        !e.shiftKey &&
+        !e.metaKey &&
+        e.key.toLowerCase() === "s"
+      ) {
+        e.preventDefault();
+        void triggerRegionScreenshot();
       }
     };
     const syncWindowBlur = () => setWindowBlurred(isDocumentUnfocused());
@@ -139,7 +155,7 @@ export function App() {
       window.removeEventListener("focus", syncWindowBlur);
       document.removeEventListener("visibilitychange", syncWindowBlur);
     };
-  }, [setSettingsOpen, toggleAntiPeekingBlur, setWindowBlurred]);
+  }, [loggedIn, setSettingsOpen, toggleAntiPeekingBlur, setWindowBlurred]);
 
   useEffect(() => attachContextMenuGuard(window, import.meta.env.DEV), []);
 

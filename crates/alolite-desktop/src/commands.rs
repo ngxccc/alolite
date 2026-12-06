@@ -8,9 +8,10 @@ use alolite_core::services::account_manager::AccountProfile;
 use alolite_core::{
     AppSettings, CoreBootstrapSnapshot, CoreEngine, DevDiagnosticsSnapshot, ImportSummaryDto,
 };
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::notifications::NotificationController;
+use crate::screenshot::CapturedScreenshot;
 use crate::tray::TrayController;
 
 pub struct AppCoreState {
@@ -458,4 +459,13 @@ mod tests {
         assert!(resolve_local_asset_path("   ").is_err());
         assert!(resolve_local_asset_path("javascript:alert(1)").is_err());
     }
+}
+
+#[tauri::command]
+pub async fn capture_region_screenshot(
+    app: AppHandle,
+) -> Result<Option<CapturedScreenshot>, CoreErrorDto> {
+    crate::screenshot::capture_region_screenshot(&app)
+        .await
+        .map_err(CoreErrorDto::internal)
 }
