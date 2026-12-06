@@ -255,6 +255,13 @@ impl NotificationController {
         }
     }
 
+    pub fn is_window_hidden(&self) -> bool {
+        self.tracker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_window_hidden()
+    }
+
     pub fn on_window_hidden(&self) {
         let mut tracker = self
             .tracker

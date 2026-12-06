@@ -210,7 +210,10 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
         );
       chat.mergeThreadsUpdate(event.payload.threads);
       tryResolvePendingOpenThread();
-      if (activeId && activeHasUnread && (typeof document === "undefined" || !document.hidden)) {
+      const isWindowActivelyViewed =
+        typeof document === "undefined" ||
+        (!document.hidden && (typeof document.hasFocus !== "function" || document.hasFocus()));
+      if (activeId && activeHasUnread && isWindowActivelyViewed) {
         void getIpcClient().markThreadReadLocal(activeId);
       }
       ui.setStatusMessage(`Trực tuyến · Cập nhật ${formatClockNow()}`);

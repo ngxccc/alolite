@@ -29,6 +29,9 @@ pub async fn dispatch_command(
 
 #[tauri::command]
 pub fn mark_thread_read_local(state: State<'_, AppCoreState>, thread_id: String) {
+    if state.notifications.is_window_hidden() {
+        return;
+    }
     state.engine.mark_thread_read_local(&thread_id);
 }
 

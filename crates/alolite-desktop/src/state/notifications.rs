@@ -140,6 +140,10 @@ impl DesktopNotificationTracker {
         }
     }
 
+    pub fn is_window_hidden(&self) -> bool {
+        self.window_hidden
+    }
+
     pub fn on_window_shown(&mut self) {
         self.window_hidden = false;
         if self.active_thread_id.is_none() {
@@ -1863,8 +1867,9 @@ mod tests {
         let mut tracker = DesktopNotificationTracker::new();
         tracker.set_active_thread(Some("t1".into()));
 
+        assert!(!tracker.is_window_hidden());
         tracker.on_window_hidden();
-        tracker.on_window_hidden();
+        assert!(tracker.is_window_hidden());
         assert_eq!(tracker.active_thread_id(), None);
 
         let stale_focused = WindowFocusState {
