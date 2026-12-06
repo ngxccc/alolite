@@ -1,5 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { computeScrollAction, countAppendedMessages, isNearBottom } from "./scroll";
+import {
+  computeScrollAction,
+  countAppendedMessages,
+  isNearBottom,
+  shouldAutoStickOnResize,
+} from "./scroll";
 
 const BASE = {
   threadChanged: false,
@@ -84,5 +89,13 @@ describe("countAppendedMessages", () => {
     expect(countAppendedMessages(msgs, (m) => m.k, "m2")).toBe(2);
     expect(countAppendedMessages(msgs, (m) => m.k, "m4")).toBe(0);
     expect(countAppendedMessages(msgs, (m) => m.k, "unknown")).toBe(1);
+  });
+});
+
+describe("shouldAutoStickOnResize", () => {
+  it("sticks to bottom only when at bottom and not suspended by a programmatic jump", () => {
+    expect(shouldAutoStickOnResize({ isAtBottom: true, suspendAutoStick: false })).toBe(true);
+    expect(shouldAutoStickOnResize({ isAtBottom: true, suspendAutoStick: true })).toBe(false);
+    expect(shouldAutoStickOnResize({ isAtBottom: false, suspendAutoStick: false })).toBe(false);
   });
 });

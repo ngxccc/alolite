@@ -1,6 +1,6 @@
 import { ArrowDown } from "lucide-react";
 import { Button } from "@/shared/ui/button";
-import { isNearBottom } from "@/shared/domain/scroll";
+import { isNearBottom, shouldAutoStickOnResize } from "@/shared/domain/scroll";
 import { cn } from "cn";
 import { forwardRef, useCallback, useEffect, useRef, useState } from "react";
 
@@ -8,6 +8,7 @@ export interface ChatMessageListProps extends React.HTMLAttributes<HTMLDivElemen
   smooth?: boolean;
   showScrollToBottom?: boolean;
   stickToBottomSignal?: number;
+  suspendAutoStick?: boolean;
   newMessagesCount?: number;
   onScrollToBottom?: () => void;
   floatingActions?: React.ReactNode;
@@ -21,6 +22,7 @@ export const ChatMessageList = forwardRef<HTMLDivElement, ChatMessageListProps>(
       smooth = false,
       showScrollToBottom = true,
       stickToBottomSignal = 0,
+      suspendAutoStick = false,
       newMessagesCount = 0,
       onScrollToBottom,
       floatingActions,
@@ -32,7 +34,15 @@ export const ChatMessageList = forwardRef<HTMLDivElement, ChatMessageListProps>(
     const scrollElRef = useRef<HTMLDivElement | null>(null);
     const contentRef = useRef<HTMLDivElement | null>(null);
     const isAtBottomRef = useRef(true);
+    const suspendAutoStickRef = useRef(suspendAutoStick);
+    suspendAutoStickRef.current = suspendAutoStick;
     const [isAtBottom, setIsAtBottom] = useState(true);
+
+    useEffect(() => {
+      if (suspendAutoStick) {
+        isAtBottomRef.current = false;
+      }
+    }, [suspendAutoStick]);
 
     const setMergedRef = useCallback(
       (node: HTMLDivElement | null) => {
@@ -70,7 +80,12 @@ export const ChatMessageList = forwardRef<HTMLDivElement, ChatMessageListProps>(
       if (!content || !scroller || typeof ResizeObserver === "undefined") return;
 
       const observer = new ResizeObserver(() => {
-        if (isAtBottomRef.current) {
+        if (
+          shouldAutoStickOnResize({
+            isAtBottom: isAtBottomRef.current,
+            suspendAutoStick: suspendAutoStickRef.current,
+          })
+        ) {
           scroller.scrollTop = scroller.scrollHeight;
         }
       });

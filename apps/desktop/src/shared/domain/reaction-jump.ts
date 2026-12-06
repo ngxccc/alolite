@@ -74,7 +74,7 @@ export function resolveUnreadReactionJumpTarget(
 
   return {
     index,
-    msgKey: msg.id || `${msg.ts}_${index}`,
+    msgKey: msg.id || msg.client_message_id || `${msg.ts}_${index}`,
     msgId: msg.id || (candidate.msg_id ?? ""),
     clientMsgId: msg.client_message_id || (candidate.client_msg_id ?? ""),
     reactionId,

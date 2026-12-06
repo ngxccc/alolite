@@ -47,6 +47,13 @@ export function isNearBottom(
   return scrollHeight - scrollTop - clientHeight < thresholdPx;
 }
 
+export function shouldAutoStickOnResize(input: {
+  isAtBottom: boolean;
+  suspendAutoStick: boolean;
+}): boolean {
+  return input.isAtBottom && !input.suspendAutoStick;
+}
+
 export function countAppendedMessages<T>(
   messages: readonly T[],
   keyOf: (msg: T) => string,

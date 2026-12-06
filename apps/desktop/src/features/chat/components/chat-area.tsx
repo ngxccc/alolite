@@ -235,6 +235,7 @@ export function ChatArea() {
         ref={scrollRef}
         onScroll={handleChatScroll}
         stickToBottomSignal={stickToBottomSignal}
+        suspendAutoStick={Boolean(quoteHighlightId)}
         newMessagesCount={newMessagesBelowCount}
         onScrollToBottom={clearNewMessagesBelow}
         floatingActions={
@@ -265,7 +266,7 @@ export function ChatArea() {
         />
 
         {visibleMessages.map((msg, idx) => {
-          const msgKey = msg.id || `${msg.ts}_${idx}`;
+          const msgKey = msg.id || msg.client_message_id || `${msg.ts}_${idx}`;
           if (hiddenPollActivityKeys.has(msgKey)) return null;
 
           const dk = dayKey(msg.ts);
@@ -282,6 +283,9 @@ export function ChatArea() {
           return (
             <div
               key={msgKey}
+              ref={(el) => {
+                msgRefs.current[msgKey] = el;
+              }}
               className={cn("flex min-w-0 flex-col", isGroupedWithPrev ? "mt-0.5" : "mt-2")}
             >
               {showDivider ? <DateDivider ts={msg.ts} /> : null}
@@ -315,7 +319,9 @@ export function ChatArea() {
                         : undefined
                     }
                     setRef={(el) => {
-                      msgRefs.current[msgKey] = el;
+                      if (el) {
+                        msgRefs.current[msgKey] = el;
+                      }
                     }}
                   />
                 );

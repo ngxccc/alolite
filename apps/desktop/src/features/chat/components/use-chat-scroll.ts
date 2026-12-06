@@ -113,15 +113,19 @@ export function useChatScroll({ thread, visibleMessages, quoteHighlightId }: Use
       if (!thread) return false;
       const target = thread.messages[idx];
       if (!target) return false;
+      wasAtBottomRef.current = false;
       const neededLimit = thread.messages.length - idx;
       const needsExpand = neededLimit > visibleMessagesRef.current.length;
       if (needsExpand) {
         setRenderLimit(thread.id, neededLimit + 20);
       }
-      const targetKey = target.id || `${target.ts}_${idx}`;
+      const targetKey = target.id || target.client_message_id || `${target.ts}_${idx}`;
       setQuoteHighlightId(targetKey);
       const scrollNow = () => {
-        const node = msgRefs.current[targetKey] ?? msgRefs.current[target.id];
+        const node =
+          msgRefs.current[targetKey] ??
+          (target.id ? msgRefs.current[target.id] : undefined) ??
+          (target.client_message_id ? msgRefs.current[target.client_message_id] : undefined);
         node?.scrollIntoView({
           behavior: "smooth",
           block: "center",
