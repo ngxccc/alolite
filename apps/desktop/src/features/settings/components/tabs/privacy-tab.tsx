@@ -30,6 +30,10 @@ import type { SettingsTabProps } from "../types";
 
 export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
   const showToast = useUIStore((s) => s.showToast);
+  const antiPeekingBlur = useUIStore((s) => s.antiPeekingBlur);
+  const setAntiPeekingBlur = useUIStore((s) => s.setAntiPeekingBlur);
+  const antiPeekingAutoOnUnfocus = useUIStore((s) => s.antiPeekingAutoOnUnfocus);
+  const setAntiPeekingAutoOnUnfocus = useUIStore((s) => s.setAntiPeekingAutoOnUnfocus);
   const [pinDialogMode, setPinDialogMode] = useState<HiddenChatPinMode | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [updatingServer, setUpdatingServer] = useState(false);
@@ -291,6 +295,23 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
           checked={settings.display_on_recommend_friend}
           disabled={updatingServer}
           onChange={(v) => void applyServerPatch({ display_on_recommend_friend: v })}
+        />
+      </SettingCard>
+
+      <SectionHeading>Chống nhìn trộm</SectionHeading>
+      <SettingCard>
+        <SwitchRow
+          label="Làm mờ nội dung chống nhìn trộm"
+          desc="Làm mờ danh sách hội thoại và bong bóng tin nhắn; di chuột vào để xem rõ (Ctrl+Shift+B)."
+          checked={antiPeekingBlur}
+          onChange={setAntiPeekingBlur}
+        />
+        <RowDivider />
+        <SwitchRow
+          label="Tự động làm mờ khi rời cửa sổ"
+          desc="Tự động làm mờ nội dung khi cửa sổ AloLite mất tiêu điểm."
+          checked={antiPeekingAutoOnUnfocus}
+          onChange={setAntiPeekingAutoOnUnfocus}
         />
       </SettingCard>
 
