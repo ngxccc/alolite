@@ -232,7 +232,7 @@ export function GroupBoardSection({ thread }: GroupBoardSectionProps) {
                             className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground"
                             aria-hidden="true"
                           />
-                          <p className="text-xs break-words text-foreground">{note.title}</p>
+                          <p className="text-xs wrap-break-word text-foreground">{note.title}</p>
                         </div>
                         {canEdit ? (
                           <div className="flex shrink-0 items-center gap-0.5">
@@ -306,7 +306,7 @@ export function GroupBoardSection({ thread }: GroupBoardSectionProps) {
                             aria-hidden="true"
                           />
                           <div className="min-w-0">
-                            <p className="text-xs font-medium break-words text-foreground">
+                            <p className="text-xs font-medium wrap-break-word text-foreground">
                               {rem.title}
                             </p>
                             <p className="text-[11px] text-muted-foreground tabular-nums">
@@ -400,7 +400,7 @@ export function GroupBoardSection({ thread }: GroupBoardSectionProps) {
                         className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground"
                         aria-hidden="true"
                       />
-                      <p className="text-xs break-words text-foreground">{entry.title}</p>
+                      <p className="text-xs wrap-break-word text-foreground">{entry.title}</p>
                     </div>
                     {canManagePins ? (
                       <Button
