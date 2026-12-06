@@ -2,7 +2,11 @@ import { useEffect, useState } from "react";
 import { Button } from "@/shared/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/shared/ui/dialog";
 import { Input } from "@/shared/ui/input";
+import { Label } from "@/shared/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
+import { Switch } from "@/shared/ui/switch";
 import { Textarea } from "@/shared/ui/textarea";
+import { formatRepeatLabel } from "@/shared/domain/board";
 import type {
   BoardItemKind,
   BoardTopic,
@@ -20,10 +24,32 @@ interface BoardItemDialogProps {
   onSubmit: (request: SaveGroupTopicRequest) => Promise<void>;
 }
 
+const REPEAT_OPTIONS = [
+  { value: "none", label: "Không lặp lại" },
+  { value: "daily", label: "Hằng ngày" },
+  { value: "weekly", label: "Hằng tuần" },
+  { value: "monthly", label: "Hằng tháng" },
+] as const;
+
 function toDatetimeLocalValue(ms: number): string {
   const date = new Date(ms > 0 ? ms : Date.now() + 3_600_000);
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function repeatToSelectValue(mode: ReminderRepeatMode): string {
+  return typeof mode === "string" ? mode : `unknown:${mode.unknown}`;
+}
+
+function parseSelectRepeatValue(value: string): ReminderRepeatMode {
+  if (value === "none" || value === "daily" || value === "weekly" || value === "monthly") {
+    return value;
+  }
+  if (value.startsWith("unknown:")) {
+    const code = Number(value.slice("unknown:".length));
+    if (Number.isInteger(code)) return { unknown: code };
+  }
+  return "none";
 }
 
 export function BoardItemDialog({
@@ -104,6 +130,10 @@ export function BoardItemDialog({
       ? "Tạo nhắc hẹn nhóm"
       : "Tạo ghi chú nhóm";
 
+  const repeatSelectValue = repeatToSelectValue(repeat);
+  const unknownRepeatCode =
+    typeof repeat === "object" && "unknown" in repeat ? repeat.unknown : null;
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
@@ -134,9 +164,9 @@ export function BoardItemDialog({
           ) : null}
 
           <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-medium text-muted-foreground" htmlFor="board-item-title">
+            <Label className="text-xs text-muted-foreground" htmlFor="board-item-title">
               Nội dung
-            </label>
+            </Label>
             <Textarea
               id="board-item-title"
               rows={3}
@@ -151,12 +181,9 @@ export function BoardItemDialog({
           {kind === "reminder" ? (
             <>
               <div className="flex flex-col gap-1.5">
-                <label
-                  className="text-xs font-medium text-muted-foreground"
-                  htmlFor="board-item-time"
-                >
+                <Label className="text-xs text-muted-foreground" htmlFor="board-item-time">
                   Thời gian
-                </label>
+                </Label>
                 <Input
                   id="board-item-time"
                   type="datetime-local"
@@ -166,44 +193,60 @@ export function BoardItemDialog({
               </div>
 
               <div className="flex flex-col gap-1.5">
-                <label
-                  className="text-xs font-medium text-muted-foreground"
-                  htmlFor="board-item-repeat"
-                >
+                <Label className="text-xs text-muted-foreground" htmlFor="board-item-repeat">
                   Lặp lại
-                </label>
-                <select
-                  id="board-item-repeat"
-                  className="h-9 rounded-md border border-input bg-background px-3 text-xs text-foreground"
-                  value={typeof repeat === "string" ? repeat : "none"}
-                  onChange={(e) => setRepeat(e.target.value as ReminderRepeatMode)}
+                </Label>
+                <Select
+                  value={repeatSelectValue}
+                  onValueChange={(value) => {
+                    if (value !== null) {
+                      setRepeat(parseSelectRepeatValue(value));
+                    }
+                  }}
                 >
-                  <option value="none">Không lặp lại</option>
-                  <option value="daily">Hằng ngày</option>
-                  <option value="weekly">Hằng tuần</option>
-                  <option value="monthly">Hằng tháng</option>
-                </select>
+                  <SelectTrigger id="board-item-repeat" className="w-full text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {REPEAT_OPTIONS.map((opt) => (
+                      <SelectItem key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                    {unknownRepeatCode !== null ? (
+                      <SelectItem value={`unknown:${unknownRepeatCode}`}>
+                        {formatRepeatLabel(repeat)}
+                      </SelectItem>
+                    ) : null}
+                  </SelectContent>
+                </Select>
               </div>
 
-              <label className="flex items-center gap-2 text-xs text-foreground">
-                <input
-                  type="checkbox"
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="board-item-only-me" className="text-xs font-normal text-foreground">
+                  Chỉ mình tôi thấy nhắc hẹn này
+                </Label>
+                <Switch
+                  id="board-item-only-me"
+                  size="sm"
                   checked={onlyMe}
-                  onChange={(e) => setOnlyMe(e.target.checked)}
+                  onCheckedChange={setOnlyMe}
                 />
-                Chỉ mình tôi thấy nhắc hẹn này
-              </label>
+              </div>
             </>
           ) : null}
 
-          <label className="flex items-center gap-2 text-xs text-foreground">
-            <input
-              type="checkbox"
+          <div className="flex items-center justify-between gap-2">
+            <Label htmlFor="board-item-pin" className="text-xs font-normal text-foreground">
+              Ghim lên đầu cuộc trò chuyện
+            </Label>
+            <Switch
+              id="board-item-pin"
+              size="sm"
               checked={pinToBoard}
-              onChange={(e) => setPinToBoard(e.target.checked)}
+              onCheckedChange={setPinToBoard}
             />
-            Ghim lên đầu cuộc trò chuyện
-          </label>
+          </div>
 
           {validationError ? <p className="text-xs text-destructive">{validationError}</p> : null}
         </div>
