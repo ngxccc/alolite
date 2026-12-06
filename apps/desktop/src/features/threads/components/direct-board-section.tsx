@@ -250,11 +250,12 @@ export function DirectBoardSection({ thread }: DirectBoardSectionProps) {
 
   return (
     <div className="border-b border-border">
-      <button
+      <Button
         type="button"
+        variant="ghost"
         aria-expanded={expanded}
         onClick={() => setExpanded((prev) => !prev)}
-        className="flex w-full items-center justify-between px-4 py-3 text-left transition-colors hover:bg-muted/40"
+        className="flex h-auto w-full cursor-pointer items-center justify-between rounded-none px-4 py-3 text-left transition-colors hover:bg-muted/40"
       >
         <span className="text-xs font-semibold text-foreground">Nhắc hẹn &amp; Việc cần làm</span>
         {expanded ? (
@@ -262,7 +263,7 @@ export function DirectBoardSection({ thread }: DirectBoardSectionProps) {
         ) : (
           <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
         )}
-      </button>
+      </Button>
 
       {expanded ? (
         <div className="flex flex-col gap-2.5 px-4 pb-3">
