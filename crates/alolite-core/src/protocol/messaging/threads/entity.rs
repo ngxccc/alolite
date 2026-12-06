@@ -385,7 +385,7 @@ impl Thread {
         if !self.is_group
             || actor.is_empty()
             || actor == "0"
-            || msg.kind == crate::protocol::messaging::model::MessageKind::Recall
+            || msg.is_recalled_message()
             || msg.id.is_empty()
             || msg.id.starts_with("out_")
             || msg.id.starts_with("local_")
@@ -535,5 +535,65 @@ mod tests {
 
         thread.is_group = false;
         assert!(!thread.can_admin_delete_message_at("100", &member_msg, now));
+    }
+
+    #[test]
+    fn recall_policy_preserves_original_content_and_blocks_admin_delete() {
+        use crate::protocol::messaging::threads::{RecallPolicy, RECALLED_PLACEHOLDER};
+
+        let mut preserved = ChatMessage {
+            id: "m10".into(),
+            kind: MessageKind::Text,
+            sender_id: Some("300".into()),
+            text: "Original message".into(),
+            ts: 1_000,
+            time: "10:00".into(),
+            link_url: Some("https://example.com".into()),
+            ..Default::default()
+        };
+        let undo_pkt = ChatMessage {
+            id: "m10".into(),
+            kind: MessageKind::Recall,
+            text: RECALLED_PLACEHOLDER.into(),
+            ts: 5_000,
+            time: "10:05".into(),
+            is_recalled: true,
+            ..Default::default()
+        };
+
+        preserved.reconcile_incoming_with_policy(undo_pkt.clone(), false, RecallPolicy::Preserve);
+        assert!(preserved.is_recalled);
+        assert_eq!(preserved.text, "Original message");
+        assert_eq!(preserved.kind, MessageKind::Text);
+        assert_eq!(preserved.ts, 1_000);
+        assert_eq!(preserved.link_url.as_deref(), Some("https://example.com"));
+
+        // QC-5: Preserved recalled message with Text kind is still blocked from admin delete (INV-R4).
+        let thread = Thread {
+            id: "group_1".into(),
+            is_group: true,
+            presentation: SidebarPresentation {
+                creator_id: Some("100".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(!thread.can_admin_delete_message_at("100", &preserved, 1_500));
+
+        // Overwrite policy clears content and keeps original timestamp (INV-R2).
+        let mut overwritten = ChatMessage {
+            id: "m10".into(),
+            kind: MessageKind::Text,
+            text: "Original message".into(),
+            ts: 1_000,
+            link_url: Some("https://example.com".into()),
+            ..Default::default()
+        };
+        overwritten.reconcile_incoming_with_policy(undo_pkt, false, RecallPolicy::Overwrite);
+        assert!(overwritten.is_recalled);
+        assert_eq!(overwritten.text, RECALLED_PLACEHOLDER);
+        assert_eq!(overwritten.kind, MessageKind::Recall);
+        assert_eq!(overwritten.ts, 1_000);
+        assert!(overwritten.link_url.is_none());
     }
 }

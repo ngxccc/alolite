@@ -397,6 +397,7 @@ pub(super) mod test_support {
                     ts: 1_700_000_000_000,
                     is_outgoing: false,
                     raw_json: String::new(),
+                    is_recalled: false,
                 }],
                 rules: Mutex::new(Vec::new()),
                 send_receipt: Mutex::new(None),

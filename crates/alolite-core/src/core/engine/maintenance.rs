@@ -403,6 +403,8 @@ impl CoreEngine {
         settings.apply_privacy_blockers(&privacy);
         self.apply_call_audio_settings(&settings);
         let saved = self.update_settings_with(|current| *current = settings);
+        self.store
+            .set_preserve_recalled(saved.preserve_recalled_messages);
         self.emit(CoreEvent::SettingsUpdated(saved.clone()));
         saved
     }

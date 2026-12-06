@@ -154,6 +154,7 @@ function makeSettings(): AppSettings {
     archived_chat_status: false,
     display_on_recommend_friend: true,
     show_stranger_msg_directly: true,
+    preserve_recalled_messages: false,
   };
 }
 

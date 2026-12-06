@@ -340,6 +340,7 @@ mod tests {
                 is_outgoing: false,
                 msg_type: "text".into(),
                 raw_json: "{}".into(),
+                is_recalled: false,
             };
             store.upsert_message(&msg)?;
             Ok(())

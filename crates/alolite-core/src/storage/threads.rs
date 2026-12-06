@@ -1,3 +1,4 @@
+use crate::protocol::messaging::RecallPolicy;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::LazyLock;
 
@@ -386,7 +387,15 @@ fn save_sync_state_json_on_conn<T: Serialize>(
 }
 
 pub fn persist_threads(store: &mut MessageStore, threads: &[Thread]) -> Result<usize> {
-    persist_threads_with_poll_state(store, threads, None)
+    persist_threads_with_policy(store, threads, RecallPolicy::Overwrite)
+}
+
+pub fn persist_threads_with_policy(
+    store: &mut MessageStore,
+    threads: &[Thread],
+    policy: RecallPolicy,
+) -> Result<usize> {
+    persist_threads_with_poll_state_and_policy(store, threads, None, policy)
 }
 
 /// `INV-6`: `last_seen_id` stays monotonic and `PollState` commits in the same SQLite transaction.
@@ -395,7 +404,17 @@ pub fn persist_threads_with_poll_state(
     threads: &[Thread],
     poll_state: Option<&PollState>,
 ) -> Result<usize> {
-    persist_threads_with_sync_state(store, threads, "poll_state", poll_state)
+    persist_threads_with_poll_state_and_policy(store, threads, poll_state, RecallPolicy::Overwrite)
+}
+
+/// `INV-6`: `last_seen_id` stays monotonic and `PollState` commits in the same SQLite transaction.
+pub fn persist_threads_with_poll_state_and_policy(
+    store: &mut MessageStore,
+    threads: &[Thread],
+    poll_state: Option<&PollState>,
+    policy: RecallPolicy,
+) -> Result<usize> {
+    persist_threads_with_sync_state(store, threads, "poll_state", poll_state, policy)
 }
 
 /// `INV-6`: `last_seen_id` stays monotonic and `WsQueueState` commits in the same SQLite transaction.
@@ -404,7 +423,17 @@ pub fn persist_threads_with_ws_state(
     threads: &[Thread],
     ws_state: Option<&WsQueueState>,
 ) -> Result<usize> {
-    persist_threads_with_sync_state(store, threads, "ws_queue_state", ws_state)
+    persist_threads_with_ws_state_and_policy(store, threads, ws_state, RecallPolicy::Overwrite)
+}
+
+/// `INV-6`: `last_seen_id` stays monotonic and `WsQueueState` commits in the same SQLite transaction.
+pub fn persist_threads_with_ws_state_and_policy(
+    store: &mut MessageStore,
+    threads: &[Thread],
+    ws_state: Option<&WsQueueState>,
+    policy: RecallPolicy,
+) -> Result<usize> {
+    persist_threads_with_sync_state(store, threads, "ws_queue_state", ws_state, policy)
 }
 
 fn persist_threads_with_sync_state<T: Serialize>(
@@ -412,12 +441,13 @@ fn persist_threads_with_sync_state<T: Serialize>(
     threads: &[Thread],
     state_key: &str,
     sync_state: Option<&T>,
+    policy: RecallPolicy,
 ) -> Result<usize> {
     store.with_immediate_tx(|store| {
         let count = if threads.is_empty() {
             0
         } else {
-            persist_threads_inner(store, threads)?
+            persist_threads_inner(store, threads, policy)?
         };
         if let Some(st) = sync_state {
             save_sync_state_json_on_conn(&store.conn, state_key, st)?;
@@ -436,7 +466,11 @@ fn is_bare_default_unread(u: &UnreadState) -> bool {
         && !u.settings_fresh
 }
 
-fn persist_threads_inner(store: &mut MessageStore, threads: &[Thread]) -> Result<usize> {
+fn persist_threads_inner(
+    store: &mut MessageStore,
+    threads: &[Thread],
+    policy: RecallPolicy,
+) -> Result<usize> {
     let mut new_count = 0;
     let needs_unreads = threads.iter().any(|t| !is_bare_default_unread(&t.unread));
     let existing_unreads = if needs_unreads {
@@ -484,7 +518,7 @@ fn persist_threads_inner(store: &mut MessageStore, threads: &[Thread]) -> Result
             if sm.msg_id.is_empty() {
                 sm.msg_id = format!("{}_{}", t.id, sm.ts);
             }
-            if msg_stmts.upsert(&sm)? {
+            if msg_stmts.upsert_with_policy(&sm, policy)? {
                 new_count += 1;
             }
         }
@@ -767,6 +801,7 @@ mod tests {
                 ts: now,
                 is_outgoing: false,
                 raw_json: "{}".into(),
+                is_recalled: false,
             })
             .unwrap();
         store
@@ -780,6 +815,7 @@ mod tests {
                 ts: now,
                 is_outgoing: false,
                 raw_json: "{}".into(),
+                is_recalled: false,
             })
             .unwrap();
 

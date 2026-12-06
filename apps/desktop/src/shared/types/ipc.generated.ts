@@ -105,6 +105,7 @@ export type AppSettings = {
 	archived_chat_status: boolean,
 	display_on_recommend_friend: boolean,
 	show_stranger_msg_directly: boolean,
+	preserve_recalled_messages: boolean,
 };
 
 export type AudioDeviceInfo = {
@@ -305,6 +306,7 @@ export type ChatMessage = {
 	client_message_id?: string,
 	is_pinned?: boolean,
 	is_starred?: boolean,
+	is_recalled?: boolean,
 	link_url?: string | null,
 	link_title?: string | null,
 	link_desc?: string | null,

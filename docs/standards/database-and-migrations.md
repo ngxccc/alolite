@@ -17,7 +17,7 @@ Persistence is local SQLite encrypted at rest with bundled SQLCipher (`rusqlite`
 | Raw payloads | Keep `raw_json TEXT` for forward-compatible replay; never parse it on the hot path.                                       |
 | Foreign keys | `PRAGMA foreign_keys = ON` per connection when relations are added.                                                       |
 
-The current tables are `messages (msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json, text_folded, sender_name_folded)` with FTS5 virtual table `messages_fts`, `threads (thread_id, name, is_group, last_ts, last_seen_id, unread_ids_json, mention_ids_json, is_marked_unread, is_muted, muted_until)`, `sync_state (key, value)`, and `pending_mutations (entity_id, op_kind, thread_id, is_group, payload_json, client_updated_at_ms, attempt_count, last_error)`. Extend the schema with new tables instead of overloading existing columns.
+The current tables are `messages (msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json, text_folded, sender_name_folded, is_recalled)` with FTS5 virtual table `messages_fts`, `threads (thread_id, name, is_group, last_ts, last_seen_id, unread_ids_json, mention_ids_json, is_marked_unread, is_muted, muted_until)`, `sync_state (key, value)`, and `pending_mutations (entity_id, op_kind, thread_id, is_group, payload_json, client_updated_at_ms, attempt_count, last_error)`. Extend the schema with new tables instead of overloading existing columns.
 
 ---
 
@@ -121,7 +121,8 @@ If `user_version > CURRENT_SCHEMA_VERSION`, refuse to open or migrate the store 
 
 ## 7. Data retention and privacy
 
-- Local history is user data, so deletion must execute a real `DELETE` rather than a soft delete unless the UI exposes a restore flow.
+- Local history is user data, so deletion (`Delete for me`) must execute a real `DELETE` rather than a soft delete unless the UI exposes a restore flow.
+- Opt-in local recall preservation (`is_recalled = 1`, schema `v8`) retains prior local content only when `AppSettings::preserve_recalled_messages` is enabled; when disabled, FTS5/MCP queries MUST exclude `is_recalled = 1` rows and new recalls overwrite original content.
 - `session.json` is never stored in SQLite.
 - No raw credentials, cookies, or tokens in any column.
 - File-backed history DBs are encrypted at rest with SQLCipher and restricted to `0600` permissions on Unix.

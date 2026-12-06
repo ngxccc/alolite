@@ -5,10 +5,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::common::data_dir::AppPaths;
 use crate::protocol::messaging::model::{CallOutcome, MessageKind, WireMessageRef};
-use crate::protocol::messaging::ChatMessage;
+use crate::protocol::messaging::{ChatMessage, RECALLED_PLACEHOLDER};
 use crate::protocol::wire::{opt_string, opt_u64, WireData};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StoredMessage {
     pub msg_id: String,
     pub thread_id: String,
@@ -19,17 +19,20 @@ pub struct StoredMessage {
     pub ts: i64,
     pub is_outgoing: bool,
     pub raw_json: String,
+    #[serde(default)]
+    pub is_recalled: bool,
 }
 
 impl StoredMessage {
     pub(crate) const SELECT_COLS: &'static str =
-        "msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json";
+        "msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json, is_recalled";
 
     pub(crate) const SELECT_COLS_QUALIFIED: &'static str =
-        "m.msg_id, m.thread_id, m.sender_id, m.sender_name, m.text, m.msg_type, m.ts, m.is_outgoing, m.raw_json";
+        "m.msg_id, m.thread_id, m.sender_id, m.sender_name, m.text, m.msg_type, m.ts, m.is_outgoing, m.raw_json, m.is_recalled";
 
     pub(crate) fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
         let is_outgoing_num: i64 = row.get(7).unwrap_or(0);
+        let is_recalled_num: i64 = row.get(9).unwrap_or(0);
         Ok(Self {
             msg_id: row.get(0)?,
             thread_id: row.get(1)?,
@@ -40,6 +43,7 @@ impl StoredMessage {
             ts: row.get(6).unwrap_or(0),
             is_outgoing: is_outgoing_num != 0,
             raw_json: row.get(8).unwrap_or_default(),
+            is_recalled: is_recalled_num != 0,
         })
     }
 
@@ -310,7 +314,10 @@ fn extract_cacheable_mentions(m: &ChatMessage) -> Option<serde_json::Value> {
 impl From<&ChatMessage> for StoredMessage {
     fn from(m: &ChatMessage) -> Self {
         let mut meta = serde_json::Map::new();
-        let msg_type = if m.kind == MessageKind::Call {
+        let is_recalled = m.is_recalled_message();
+        let msg_type = if is_recalled && !m.has_original_content() {
+            "chat.undo".to_string()
+        } else if m.kind == MessageKind::Call {
             "chat.call".to_string()
         } else if let Some(sid) = m.sticker_id {
             let cid = m.sticker_cate_id.unwrap_or(0);
@@ -407,6 +414,7 @@ impl From<&ChatMessage> for StoredMessage {
             ts: m.ts,
             is_outgoing: m.is_outgoing,
             raw_json,
+            is_recalled,
         }
     }
 }
@@ -474,6 +482,9 @@ pub(crate) fn stored_message_to_chat_message(sm: StoredMessage) -> ChatMessage {
     } else {
         None
     };
+    let is_recalled = sm.is_recalled
+        || matches!(sm.msg_type.as_str(), "chat.undo" | "undo" | "31")
+        || sm.text.trim() == RECALLED_PLACEHOLDER;
     ChatMessage {
         kind: MessageKind::from_wire_name(&sm.msg_type),
         id: sm.msg_id,
@@ -496,6 +507,7 @@ pub(crate) fn stored_message_to_chat_message(sm: StoredMessage) -> ChatMessage {
         reactions,
         is_pinned,
         is_starred,
+        is_recalled,
         link_url,
         link_title,
         link_desc,
@@ -676,6 +688,7 @@ mod tests {
             ts: 1000,
             is_outgoing: false,
             raw_json: String::new(),
+            is_recalled: false,
         };
         assert_eq!(msg.client_message_id(), None);
 
@@ -701,6 +714,7 @@ mod tests {
             ts: 1000,
             is_outgoing: false,
             raw_json: r#"{"client_message_id":"cli_42","is_pinned":true}"#.into(),
+            is_recalled: false,
         };
 
         msg.set_reaction("/-heart");

@@ -401,6 +401,7 @@ impl CoreEngineBuilder {
             crate::services::media_resources::ACTIVE_JOBS,
         ));
         let store = StoreHandle::with_key_store(paths.clone(), self.db_path, uin, self.key_store);
+        store.set_preserve_recalled(settings.preserve_recalled_messages);
         let signaling = Arc::new(SessionCallSignalingTransport::new(Arc::clone(&session_arc)));
         let call_manager = Arc::new(
             CallManager::with_wiring(

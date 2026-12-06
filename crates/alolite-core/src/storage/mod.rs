@@ -29,5 +29,7 @@ pub use thread_cache::{
     ThreadPresentationPatch,
 };
 pub use threads::{
-    persist_threads, persist_threads_with_poll_state, persist_threads_with_ws_state,
+    persist_threads, persist_threads_with_policy, persist_threads_with_poll_state,
+    persist_threads_with_poll_state_and_policy, persist_threads_with_ws_state,
+    persist_threads_with_ws_state_and_policy,
 };

@@ -54,6 +54,7 @@ fn seed_history_db(db_path: &std::path::Path, key_store: &MasterKeyStore) -> Res
         ts: 1_700_000_001_000,
         is_outgoing: false,
         raw_json: String::new(),
+        is_recalled: false,
     })?;
     store.upsert_message(&StoredMessage {
         msg_id: "m_shared_2".into(),
@@ -65,6 +66,7 @@ fn seed_history_db(db_path: &std::path::Path, key_store: &MasterKeyStore) -> Res
         ts: 1_700_000_002_000,
         is_outgoing: false,
         raw_json: String::new(),
+        is_recalled: false,
     })?;
     Ok(())
 }

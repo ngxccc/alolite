@@ -25,6 +25,13 @@ export function MessagesTab({ settings, updateSettings }: SettingsTabProps) {
             { value: "cmd_enter", label: "Ctrl/Cmd + Enter để gửi" },
           ]}
         />
+        <RowDivider />
+        <SwitchRow
+          label="Giữ lại tin nhắn đã thu hồi (cục bộ)"
+          desc="Lưu lại nội dung gốc đã nhận trên máy này kèm nhãn Đã thu hồi. Chỉ áp dụng cho tin nhắn mới sau khi bật."
+          checked={settings.preserve_recalled_messages}
+          onChange={(v) => updateSettings({ preserve_recalled_messages: v })}
+        />
       </SettingCard>
     </>
   );

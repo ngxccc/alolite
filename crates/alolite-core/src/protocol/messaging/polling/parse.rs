@@ -737,6 +737,7 @@ pub(super) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
         link_desc,
         link_thumb,
         link_src,
+        is_recalled: is_undo_type,
         ..Default::default()
     })
 }

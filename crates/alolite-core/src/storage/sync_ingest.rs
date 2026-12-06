@@ -302,6 +302,7 @@ pub fn commit_conv_archives_to_store(
                     ts: r.ts,
                     is_outgoing,
                     raw_json,
+                    is_recalled: false,
                 };
                 if store.upsert_message(&sm)? {
                     imported += 1;
@@ -429,6 +430,7 @@ pub fn commit_sync_v2_messages_in_store(
                     ts: m.timestamp as i64,
                     is_outgoing,
                     raw_json,
+                    is_recalled: false,
                 };
 
                 if store.upsert_message(&sm)? {

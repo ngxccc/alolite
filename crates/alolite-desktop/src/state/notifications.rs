@@ -388,6 +388,7 @@ impl DesktopNotificationTracker {
 
 fn is_notifiable_message(msg: &ChatMessage) -> bool {
     !msg.is_outgoing
+        && !msg.is_recalled_message()
         && !matches!(
             msg.kind,
             MessageKind::Delete | MessageKind::Recall | MessageKind::System
@@ -1815,5 +1816,13 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn is_notifiable_message_rejects_preserved_recalled_text_message() {
+        let mut preserved = sample_message("m-recalled", "Original text", 1_000, false);
+        preserved.kind = MessageKind::Text;
+        preserved.is_recalled = true;
+        assert!(!is_notifiable_message(&preserved));
     }
 }

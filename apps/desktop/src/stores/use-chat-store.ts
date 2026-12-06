@@ -1,3 +1,8 @@
+import {
+  formatThreadMessagePreview,
+  hasOriginalMessageContent,
+  RECALLED_PLACEHOLDER,
+} from "@/shared/domain/messages";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import {
@@ -306,7 +311,13 @@ export const useChatStore = create<ChatStoreState>()(
       for (const incoming of updates) {
         if (!incoming.id || incoming.id === "0") continue;
         const existing = updatedById.get(incoming.id) ?? state.threadsById[incoming.id];
-        let merged = existing ? mergeThreadInto(existing, incoming) : incoming;
+        let merged = existing
+          ? mergeThreadInto(
+              existing,
+              incoming,
+              currentSettings?.preserve_recalled_messages ?? false,
+            )
+          : incoming;
         if (
           merged.id === state.selectedThreadId &&
           (merged.unread.unread_ids.length > 0 ||
@@ -442,7 +453,12 @@ export const useChatStore = create<ChatStoreState>()(
         if (idx === -1) return;
         const existing = state.threads[idx];
         if (!existing) return;
-        state.threads[idx] = deleteMessageFromThread(existing, msgId, ts);
+        state.threads[idx] = deleteMessageFromThread(
+          existing,
+          msgId,
+          ts,
+          state.threadSettings?.preserve_recalled_messages ?? false,
+        );
         if (msgId) {
           if (state.replyingTo?.id === msgId) state.replyingTo = null;
           if (state.forwardMsg?.id === msgId) state.forwardMsg = null;
@@ -455,13 +471,34 @@ export const useChatStore = create<ChatStoreState>()(
       set((state) => {
         const thread = state.threads.find((t) => t.id === threadId);
         if (!thread) return;
+        const preserveRecalled = state.threadSettings?.preserve_recalled_messages ?? false;
+        let touched = false;
         for (const m of thread.messages) {
           const matches = (msgId && m.id === msgId) || (!msgId && m.ts === ts);
           if (!matches) continue;
-          m.text = "[Tin nhắn đã thu hồi]";
-          m.sticker_id = undefined;
-          m.link_url = undefined;
-          m.link_thumb = undefined;
+          touched = true;
+          m.is_recalled = true;
+          if (!(preserveRecalled && hasOriginalMessageContent(m))) {
+            m.kind = "recall";
+            m.text = RECALLED_PLACEHOLDER;
+            m.sticker_id = undefined;
+            m.sticker_cate_id = undefined;
+            m.sticker_type = undefined;
+            m.link_url = undefined;
+            m.link_title = undefined;
+            m.link_desc = undefined;
+            m.link_thumb = undefined;
+            m.link_src = undefined;
+            m.call_outcome = undefined;
+            m.call_duration_secs = undefined;
+            m.poll_id = undefined;
+          }
+        }
+        if (touched) {
+          const newest = thread.messages.at(-1);
+          if (newest) {
+            thread.preview = formatThreadMessagePreview(newest, preserveRecalled);
+          }
         }
         syncThreadsIndex(state);
       }),

@@ -5,7 +5,7 @@ use rusqlite::{params, Connection};
 
 use super::db::with_immediate_tx_on_conn;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 7;
+pub const CURRENT_SCHEMA_VERSION: i64 = 8;
 
 pub(crate) fn check_supported_schema_version(user_version: i64) -> Result<()> {
     if user_version > CURRENT_SCHEMA_VERSION {
@@ -61,6 +61,9 @@ pub(crate) fn bootstrap_and_migrate(conn: &Connection) -> Result<()> {
     }
     if user_version < 7 {
         migrate_v7(conn)?;
+    }
+    if user_version < 8 {
+        migrate_v8(conn)?;
     }
     Ok(())
 }
@@ -246,6 +249,25 @@ fn migrate_v7(conn: &Connection) -> Result<()> {
              CREATE INDEX IF NOT EXISTS idx_quick_messages_keyword
                  ON quick_messages(keyword COLLATE NOCASE);
              PRAGMA user_version = 7;",
+        )?;
+        Ok(())
+    })
+}
+
+fn migrate_v8(conn: &Connection) -> Result<()> {
+    let existing_cols = table_columns(conn, "messages")?;
+    with_immediate_tx_on_conn(conn, |conn| {
+        if !existing_cols.contains("is_recalled") {
+            conn.execute_batch(
+                "ALTER TABLE messages ADD COLUMN is_recalled INTEGER NOT NULL DEFAULT 0;",
+            )?;
+        }
+        conn.execute_batch(
+            "UPDATE messages
+             SET is_recalled = 1
+             WHERE text = '[Tin nhắn đã thu hồi]'
+                OR msg_type IN ('chat.undo', 'undo', '31');
+             PRAGMA user_version = 8;",
         )?;
         Ok(())
     })
@@ -465,5 +487,96 @@ mod tests {
             )
             .unwrap();
         assert_eq!(idx_count, 1);
+    }
+
+    #[test]
+    fn migration_v8_backfills_legacy_recalled_stubs_and_rejects_future_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("v7_to_v8.db");
+        let key_store = MasterKeyStore::with_backend(Arc::new(InMemoryKeyringBackend::default()));
+
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE messages (
+                    msg_id TEXT PRIMARY KEY,
+                    thread_id TEXT NOT NULL,
+                    sender_id TEXT,
+                    sender_name TEXT,
+                    text TEXT,
+                    msg_type TEXT,
+                    ts INTEGER,
+                    is_outgoing INTEGER,
+                    raw_json TEXT,
+                    text_folded TEXT NOT NULL DEFAULT '',
+                    sender_name_folded TEXT NOT NULL DEFAULT ''
+                );
+                CREATE TABLE threads (
+                    thread_id TEXT PRIMARY KEY,
+                    name TEXT,
+                    is_group INTEGER,
+                    last_ts INTEGER,
+                    last_seen_id TEXT,
+                    unread_ids_json TEXT NOT NULL DEFAULT '[]',
+                    mention_ids_json TEXT NOT NULL DEFAULT '[]',
+                    is_marked_unread INTEGER NOT NULL DEFAULT 0,
+                    is_muted INTEGER NOT NULL DEFAULT 0,
+                    muted_until INTEGER,
+                    is_archived INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE TABLE sync_state (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
+                CREATE TABLE pending_mutations (
+                    entity_id TEXT NOT NULL,
+                    op_kind TEXT NOT NULL,
+                    thread_id TEXT NOT NULL,
+                    is_group INTEGER NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    client_updated_at_ms INTEGER NOT NULL,
+                    attempt_count INTEGER NOT NULL DEFAULT 0,
+                    last_error TEXT,
+                    PRIMARY KEY (entity_id, op_kind)
+                );
+                CREATE TABLE quick_messages (
+                    id INTEGER PRIMARY KEY,
+                    keyword TEXT NOT NULL,
+                    message_title TEXT NOT NULL,
+                    message_params TEXT,
+                    msg_type INTEGER NOT NULL DEFAULT 0,
+                    media_json TEXT,
+                    raw_json TEXT NOT NULL,
+                    created_ts INTEGER NOT NULL DEFAULT 0,
+                    updated_ts INTEGER NOT NULL DEFAULT 0
+                );
+                INSERT INTO messages (msg_id, thread_id, text, msg_type, ts, is_outgoing, raw_json)
+                VALUES
+                    ('m1', 't1', 'Normal', 'chat.text', 100, 0, ''),
+                    ('m2', 't1', '[Tin nhắn đã thu hồi]', 'chat.text', 200, 0, ''),
+                    ('m3', 't1', '', 'chat.undo', 300, 0, '');
+                PRAGMA user_version = 7;",
+            )
+            .unwrap();
+        }
+
+        let store = MessageStore::open_with_keyring(&db_path, &key_store).unwrap();
+        let ver: i64 = store
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(ver, CURRENT_SCHEMA_VERSION);
+
+        let msgs = store.messages_for("t1", 10).unwrap();
+        assert!(!msgs[0].is_recalled);
+        assert!(msgs[1].is_recalled);
+        assert!(msgs[2].is_recalled);
+
+        store
+            .conn
+            .execute_batch(&format!(
+                "PRAGMA user_version = {};",
+                CURRENT_SCHEMA_VERSION + 1
+            ))
+            .unwrap();
+        drop(store);
+        assert!(MessageStore::open_with_keyring(&db_path, &key_store).is_err());
     }
 }

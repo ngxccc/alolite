@@ -1,4 +1,4 @@
-import { Star } from "lucide-react";
+import { Star, Undo2 } from "lucide-react";
 import { reactMessage } from "@/shared/commands";
 import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
@@ -10,7 +10,11 @@ import {
 } from "@/shared/ui/chat";
 import { cn } from "cn";
 import { useChatStore, useSettingsStore, useUIStore } from "@/stores";
-import { classifyMessageBubble, resolveDeliveryLabel } from "@/shared/domain/messages";
+import {
+  classifyMessageBubble,
+  isPreservedRecalledMessage,
+  resolveDeliveryLabel,
+} from "@/shared/domain/messages";
 import {
   CallCardMedia,
   FileMessageMedia,
@@ -60,6 +64,9 @@ export function MessageBubble({
   onJumpToPrimaryPoll,
 }: MessageBubbleProps) {
   const downloadDir = useSettingsStore((s) => s.settings?.download_dir ?? "");
+  const preserveRecalledMessages = useSettingsStore(
+    (s) => s.settings?.preserve_recalled_messages ?? false,
+  );
   const reactToMessage = useChatStore((s) => s.reactToMessage);
   const inlineVideoSupported = useUIStore((s) => s.inlineVideoSupported);
   const inlineVideoReason = useUIStore((s) => s.inlineVideoReason);
@@ -73,7 +80,8 @@ export function MessageBubble({
     void reactMessage(thread.id, thread.is_group, msg, reaction);
   };
 
-  const bubble = classifyMessageBubble(msg);
+  const bubble = classifyMessageBubble(msg, { preserveRecalledMessages });
+  const isPreservedRecalled = isPreservedRecalledMessage(msg, preserveRecalledMessages);
   if (bubble.kind === "poll" && isPollActivityOnly) {
     return (
       <div ref={setRef}>
@@ -97,6 +105,12 @@ export function MessageBubble({
             highlighted && "ring-2 ring-primary/60",
           )}
         >
+          {isPreservedRecalled ? (
+            <div className="mb-1.5 inline-flex items-center gap-1 rounded-sm border border-border bg-muted/60 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground select-none">
+              <Undo2 className="h-3 w-3" aria-hidden="true" />
+              <span>Đã thu hồi</span>
+            </div>
+          ) : null}
           <PollCard
             key={bubble.pollId ?? "none"}
             msg={msg}
@@ -156,6 +170,7 @@ export function MessageBubble({
             isBareSticker && "border-none bg-transparent p-0 shadow-none",
             isFlushMedia && "overflow-hidden p-0",
             isRecalled && "italic opacity-70",
+            isPreservedRecalled && "border border-dashed border-border/80 opacity-90",
           )}
         >
           {!msg.is_outgoing &&
@@ -174,7 +189,7 @@ export function MessageBubble({
             </div>
           ) : null}
 
-          {msg.reply_to_text ? (
+          {!isRecalled && msg.reply_to_text ? (
             <Button
               type="button"
               variant="ghost"
@@ -245,6 +260,12 @@ export function MessageBubble({
                   : "text-muted-foreground",
               )}
             >
+              {isPreservedRecalled ? (
+                <span className="inline-flex items-center gap-1 rounded-sm bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                  <Undo2 className="h-2.5 w-2.5" aria-hidden="true" />
+                  Đã thu hồi
+                </span>
+              ) : null}
               {msg.is_starred ? <Star className="h-3 w-3 text-warning" /> : null}
               {deliveryBadge ? (
                 <span className={deliveryBadge.emphasized ? "opacity-80" : "opacity-60"}>
@@ -258,11 +279,19 @@ export function MessageBubble({
         {isBareSticker || isRecalled ? (
           <div className="flex items-center gap-1 px-1 pt-0.5 text-xs text-muted-foreground select-none">
             <span>{msg.time}</span>
+            {isPreservedRecalled ? (
+              <span className="inline-flex items-center gap-1 rounded-sm bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                <Undo2 className="h-2.5 w-2.5" aria-hidden="true" />
+                Đã thu hồi
+              </span>
+            ) : null}
             {msg.is_starred ? <Star className="h-3 w-3 text-warning" /> : null}
           </div>
         ) : null}
 
-        <MessageReactionsChip reactions={msg.reactions} isOutgoing={msg.is_outgoing} />
+        {!isRecalled ? (
+          <MessageReactionsChip reactions={msg.reactions} isOutgoing={msg.is_outgoing} />
+        ) : null}
       </div>
     </ChatBubble>
   );

@@ -456,6 +456,7 @@ fn import_message_table(
             } else {
                 serde_json::Value::Object(meta).to_string()
             },
+            is_recalled: false,
         });
     }
 

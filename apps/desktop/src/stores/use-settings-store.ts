@@ -41,6 +41,7 @@ function extractThreadSettings(settings: AppSettings | null): ThreadPresentation
     hidden_threads: settings.hidden_threads,
     archived_threads: settings.archived_threads,
     muted_threads: settings.muted_threads,
+    preserve_recalled_messages: settings.preserve_recalled_messages,
   };
 }
 
@@ -51,7 +52,8 @@ function threadPresentationChanged(prev: AppSettings | null, next: AppSettings |
     !shallowEqualStringArray(prev.pinned_threads, next.pinned_threads) ||
     !shallowEqualStringArray(prev.hidden_threads, next.hidden_threads) ||
     !shallowEqualStringArray(prev.archived_threads, next.archived_threads) ||
-    !shallowEqualNumberRecord(prev.muted_threads, next.muted_threads)
+    !shallowEqualNumberRecord(prev.muted_threads, next.muted_threads) ||
+    prev.preserve_recalled_messages !== next.preserve_recalled_messages
   );
 }
 

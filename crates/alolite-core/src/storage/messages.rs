@@ -6,15 +6,26 @@ use rusqlite::{params, CachedStatement, Connection};
 use super::models::{MessageCursor, MessagePage, MessageStore, StoredMessage, StoredThread};
 use super::threads::upsert_thread_on_conn;
 use crate::common::strip_vn_diacritics;
+use crate::protocol::messaging::{RecallPolicy, RECALLED_PLACEHOLDER};
 
-const INSERT_MESSAGE_SQL: &str = "INSERT OR IGNORE INTO messages (msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json, text_folded, sender_name_folded)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)";
+const INSERT_MESSAGE_SQL: &str = "INSERT OR IGNORE INTO messages (msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json, text_folded, sender_name_folded, is_recalled)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)";
 
 // Guard with `IS NOT` so idempotent re-upserts with identical content skip disk writes and FTS5 update triggers.
 const UPDATE_MESSAGE_SQL: &str = "UPDATE messages
      SET raw_json = ?1, msg_type = ?2, text = ?4, text_folded = ?5, sender_name = ?6, sender_name_folded = ?7
      WHERE msg_id = ?3
+       AND is_recalled = 0
        AND (raw_json IS NOT ?1 OR msg_type IS NOT ?2 OR text IS NOT ?4 OR text_folded IS NOT ?5 OR sender_name IS NOT ?6 OR sender_name_folded IS NOT ?7)";
+
+const UPDATE_MESSAGE_RECALL_PRESERVE_SQL: &str = "UPDATE messages
+     SET is_recalled = 1
+     WHERE msg_id = ?1 AND is_recalled = 0";
+
+const UPDATE_MESSAGE_RECALL_OVERWRITE_SQL: &str = "UPDATE messages
+     SET is_recalled = 1, msg_type = 'chat.undo', text = ?2, text_folded = ?3, raw_json = ''
+     WHERE msg_id = ?1
+       AND (is_recalled = 0 OR msg_type IS NOT 'chat.undo' OR text IS NOT ?2 OR text_folded IS NOT ?3 OR raw_json <> '')";
 
 const MESSAGE_COUNT_SQL: &str = "SELECT count(*) FROM messages";
 
@@ -28,6 +39,7 @@ static SEARCH_MESSAGES_SQL: LazyLock<String> = LazyLock::new(|| {
          FROM messages_fts
          JOIN messages m ON m.rowid = messages_fts.rowid
          WHERE messages_fts MATCH ?1
+           AND (?3 = 1 OR m.is_recalled = 0)
          ORDER BY m.ts DESC
          LIMIT ?2",
         StoredMessage::SELECT_COLS_QUALIFIED
@@ -70,6 +82,8 @@ static MESSAGES_PAGE_BEFORE_TS_SQL: LazyLock<String> = LazyLock::new(|| {
 pub(super) struct MessageUpsertStmts<'conn> {
     insert: CachedStatement<'conn>,
     update: CachedStatement<'conn>,
+    recall_preserve: CachedStatement<'conn>,
+    recall_overwrite: CachedStatement<'conn>,
 }
 
 impl<'conn> MessageUpsertStmts<'conn> {
@@ -77,10 +91,19 @@ impl<'conn> MessageUpsertStmts<'conn> {
         Ok(Self {
             insert: conn.prepare_cached(INSERT_MESSAGE_SQL)?,
             update: conn.prepare_cached(UPDATE_MESSAGE_SQL)?,
+            recall_preserve: conn.prepare_cached(UPDATE_MESSAGE_RECALL_PRESERVE_SQL)?,
+            recall_overwrite: conn.prepare_cached(UPDATE_MESSAGE_RECALL_OVERWRITE_SQL)?,
         })
     }
 
-    pub(super) fn upsert(&mut self, msg: &StoredMessage) -> Result<bool> {
+    pub(super) fn upsert_with_policy(
+        &mut self,
+        msg: &StoredMessage,
+        policy: RecallPolicy,
+    ) -> Result<bool> {
+        let is_recalled = msg.is_recalled
+            || matches!(msg.msg_type.as_str(), "chat.undo" | "undo" | "31")
+            || msg.text.trim() == RECALLED_PLACEHOLDER;
         let text_folded = strip_vn_diacritics(&msg.text);
         let sender_name_folded = strip_vn_diacritics(&msg.sender_name);
         let rows = self.insert.execute(params![
@@ -95,30 +118,51 @@ impl<'conn> MessageUpsertStmts<'conn> {
             msg.raw_json,
             text_folded,
             sender_name_folded,
+            i64::from(is_recalled),
         ])?;
-        if rows == 0 && !msg.raw_json.is_empty() {
-            self.update.execute(params![
-                msg.raw_json,
-                msg.msg_type,
-                msg.msg_id,
-                msg.text,
-                text_folded,
-                msg.sender_name,
-                sender_name_folded,
-            ])?;
+        if rows == 0 {
+            if is_recalled {
+                match policy {
+                    RecallPolicy::Preserve => {
+                        self.recall_preserve.execute(params![msg.msg_id])?;
+                    }
+                    RecallPolicy::Overwrite => {
+                        let placeholder_folded = strip_vn_diacritics(RECALLED_PLACEHOLDER);
+                        self.recall_overwrite.execute(params![
+                            msg.msg_id,
+                            RECALLED_PLACEHOLDER,
+                            placeholder_folded,
+                        ])?;
+                    }
+                }
+            } else if !msg.raw_json.is_empty() {
+                self.update.execute(params![
+                    msg.raw_json,
+                    msg.msg_type,
+                    msg.msg_id,
+                    msg.text,
+                    text_folded,
+                    msg.sender_name,
+                    sender_name_folded,
+                ])?;
+            }
         }
         Ok(rows > 0)
     }
 }
 
-fn upsert_messages_on_conn(conn: &Connection, msgs: &[StoredMessage]) -> Result<usize> {
+fn upsert_messages_on_conn(
+    conn: &Connection,
+    msgs: &[StoredMessage],
+    policy: RecallPolicy,
+) -> Result<usize> {
     if msgs.is_empty() {
         return Ok(0);
     }
     let mut stmts = MessageUpsertStmts::prepare(conn)?;
     let mut inserted = 0usize;
     for msg in msgs {
-        if stmts.upsert(msg)? {
+        if stmts.upsert_with_policy(msg, policy)? {
             inserted += 1;
         }
     }
@@ -129,6 +173,9 @@ impl MessageStore {
     /// Inserts a message strictly with `INSERT OR IGNORE` (`replace = false`), preserving any
     /// existing local row verbatim (`INV-4`). Returns `true` only when a new row was inserted.
     pub fn insert_message_if_absent(&mut self, msg: &StoredMessage) -> Result<bool> {
+        let is_recalled = msg.is_recalled
+            || matches!(msg.msg_type.as_str(), "chat.undo" | "undo" | "31")
+            || msg.text.trim() == RECALLED_PLACEHOLDER;
         let text_folded = strip_vn_diacritics(&msg.text);
         let sender_name_folded = strip_vn_diacritics(&msg.sender_name);
         let rows = self
@@ -146,40 +193,22 @@ impl MessageStore {
                 msg.raw_json,
                 text_folded,
                 sender_name_folded,
+                i64::from(is_recalled),
             ])?;
         Ok(rows > 0)
     }
 
     pub fn upsert_message(&mut self, msg: &StoredMessage) -> Result<bool> {
-        let text_folded = strip_vn_diacritics(&msg.text);
-        let sender_name_folded = strip_vn_diacritics(&msg.sender_name);
-        let mut insert_stmt = self.conn.prepare_cached(INSERT_MESSAGE_SQL)?;
-        let rows = insert_stmt.execute(params![
-            msg.msg_id,
-            msg.thread_id,
-            msg.sender_id,
-            msg.sender_name,
-            msg.text,
-            msg.msg_type,
-            msg.ts,
-            i64::from(msg.is_outgoing),
-            msg.raw_json,
-            text_folded,
-            sender_name_folded,
-        ])?;
-        if rows == 0 && !msg.raw_json.is_empty() {
-            let mut update_stmt = self.conn.prepare_cached(UPDATE_MESSAGE_SQL)?;
-            update_stmt.execute(params![
-                msg.raw_json,
-                msg.msg_type,
-                msg.msg_id,
-                msg.text,
-                text_folded,
-                msg.sender_name,
-                sender_name_folded,
-            ])?;
-        }
-        Ok(rows > 0)
+        self.upsert_message_with_policy(msg, RecallPolicy::Overwrite)
+    }
+
+    pub fn upsert_message_with_policy(
+        &mut self,
+        msg: &StoredMessage,
+        policy: RecallPolicy,
+    ) -> Result<bool> {
+        let mut stmts = MessageUpsertStmts::prepare(&self.conn)?;
+        stmts.upsert_with_policy(msg, policy)
     }
 
     /// Upserts a batch of messages in one `BEGIN IMMEDIATE` transaction (`INV-4`).
@@ -188,7 +217,9 @@ impl MessageStore {
         if msgs.is_empty() {
             return Ok(0);
         }
-        self.with_immediate_tx(|store| upsert_messages_on_conn(&store.conn, msgs))
+        self.with_immediate_tx(|store| {
+            upsert_messages_on_conn(&store.conn, msgs, RecallPolicy::Overwrite)
+        })
     }
 
     /// Upserts threads and messages in a single `BEGIN IMMEDIATE` transaction (`INV-4`).
@@ -205,8 +236,57 @@ impl MessageStore {
             for t in threads {
                 upsert_thread_on_conn(&store.conn, t)?;
             }
-            upsert_messages_on_conn(&store.conn, messages)
+            upsert_messages_on_conn(&store.conn, messages, RecallPolicy::Overwrite)
         })
+    }
+
+    pub fn mark_message_recalled(
+        &mut self,
+        aliases: &[String],
+        msg_id: &str,
+        ts: i64,
+        policy: RecallPolicy,
+    ) -> Result<usize> {
+        let placeholder_folded = strip_vn_diacritics(RECALLED_PLACEHOLDER);
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut updated = 0usize;
+        if !msg_id.is_empty() {
+            updated = match policy {
+                RecallPolicy::Preserve => {
+                    tx.execute(UPDATE_MESSAGE_RECALL_PRESERVE_SQL, params![msg_id])?
+                }
+                RecallPolicy::Overwrite => tx.execute(
+                    UPDATE_MESSAGE_RECALL_OVERWRITE_SQL,
+                    params![msg_id, RECALLED_PLACEHOLDER, placeholder_folded],
+                )?,
+            };
+        }
+        if updated == 0 && ts > 0 {
+            for alias in aliases.iter().filter(|a| !a.is_empty()) {
+                updated += match (policy, msg_id.is_empty()) {
+                    (RecallPolicy::Preserve, true) => tx.execute(
+                        "UPDATE messages SET is_recalled = 1 WHERE thread_id = ?1 AND ts = ?2 AND is_recalled = 0",
+                        params![alias, ts],
+                    )?,
+                    (RecallPolicy::Preserve, false) => tx.execute(
+                        "UPDATE messages SET is_recalled = 1 WHERE thread_id = ?1 AND ts = ?2 AND msg_id = '' AND is_recalled = 0",
+                        params![alias, ts],
+                    )?,
+                    (RecallPolicy::Overwrite, true) => tx.execute(
+                        "UPDATE messages SET is_recalled = 1, msg_type = 'chat.undo', text = ?3, text_folded = ?4, raw_json = '' WHERE thread_id = ?1 AND ts = ?2",
+                        params![alias, ts, RECALLED_PLACEHOLDER, placeholder_folded],
+                    )?,
+                    (RecallPolicy::Overwrite, false) => tx.execute(
+                        "UPDATE messages SET is_recalled = 1, msg_type = 'chat.undo', text = ?3, text_folded = ?4, raw_json = '' WHERE thread_id = ?1 AND ts = ?2 AND msg_id = ''",
+                        params![alias, ts, RECALLED_PLACEHOLDER, placeholder_folded],
+                    )?,
+                };
+            }
+        }
+        tx.commit()?;
+        Ok(updated)
     }
 
     pub fn message_count(&self) -> Result<usize> {
@@ -313,6 +393,15 @@ impl MessageStore {
     }
 
     pub fn search_messages(&self, query: &str, limit: usize) -> Result<Vec<StoredMessage>> {
+        self.search_messages_filtered(query, limit, true)
+    }
+
+    pub fn search_messages_filtered(
+        &self,
+        query: &str,
+        limit: usize,
+        include_recalled: bool,
+    ) -> Result<Vec<StoredMessage>> {
         if limit == 0 {
             return Ok(Vec::new());
         }
@@ -321,7 +410,10 @@ impl MessageStore {
         };
         let sql_limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let mut stmt = self.conn.prepare_cached(SEARCH_MESSAGES_SQL.as_str())?;
-        let rows = stmt.query_map(params![match_expr, sql_limit], StoredMessage::from_row)?;
+        let rows = stmt.query_map(
+            params![match_expr, sql_limit, i64::from(include_recalled)],
+            StoredMessage::from_row,
+        )?;
         let mut out = Vec::new();
         for r in rows {
             out.push(r?);
@@ -579,6 +671,7 @@ mod tests {
                     ts,
                     is_outgoing: false,
                     raw_json: String::new(),
+                    is_recalled: false,
                 })
                 .unwrap();
         }
@@ -634,6 +727,7 @@ mod tests {
                 ts: 3000,
                 is_outgoing: true,
                 raw_json: String::new(),
+                is_recalled: false,
             })
             .unwrap();
 
@@ -656,6 +750,7 @@ mod tests {
                 ts: 1000,
                 is_outgoing: false,
                 raw_json: String::new(),
+                is_recalled: false,
             })
             .unwrap();
         store
@@ -669,6 +764,7 @@ mod tests {
                 ts: 2000,
                 is_outgoing: true,
                 raw_json: String::new(),
+                is_recalled: false,
             })
             .unwrap();
 
@@ -744,6 +840,7 @@ mod tests {
                     ts,
                     is_outgoing: false,
                     raw_json: String::new(),
+                    is_recalled: false,
                 })
                 .unwrap();
         }
@@ -775,6 +872,7 @@ mod tests {
                 ts: 1000,
                 is_outgoing: false,
                 raw_json: r#"{"v":1}"#.into(),
+                is_recalled: false,
             })
             .unwrap();
         store
@@ -788,6 +886,7 @@ mod tests {
                 ts: 2000,
                 is_outgoing: false,
                 raw_json: String::new(),
+                is_recalled: false,
             })
             .unwrap();
 
@@ -803,6 +902,7 @@ mod tests {
                 ts: 1000,
                 is_outgoing: false,
                 raw_json: r#"{"v":2}"#.into(),
+                is_recalled: false,
             })
             .unwrap();
         assert!(store.search_messages("noi dung cu", 10).unwrap().is_empty());
@@ -946,6 +1046,7 @@ mod tests {
                     ts,
                     is_outgoing: false,
                     raw_json: String::new(),
+                    is_recalled: false,
                 })
                 .unwrap();
         }
@@ -961,6 +1062,7 @@ mod tests {
                 ts: 2500,
                 is_outgoing: false,
                 raw_json: String::new(),
+                is_recalled: false,
             })
             .unwrap();
 
@@ -1029,6 +1131,7 @@ mod tests {
                     ts,
                     is_outgoing: false,
                     raw_json: String::new(),
+                    is_recalled: false,
                 })
                 .unwrap();
         }
@@ -1115,6 +1218,7 @@ mod tests {
             ts: 1700000000,
             is_outgoing: false,
             raw_json: String::new(),
+            is_recalled: false,
         };
 
         assert!(store.upsert_message(&msg).unwrap());
@@ -1140,6 +1244,7 @@ mod tests {
                     ts: 1000 + i,
                     is_outgoing: false,
                     raw_json: String::new(),
+                    is_recalled: false,
                 })
                 .unwrap();
         }
@@ -1175,6 +1280,7 @@ mod tests {
                     ts,
                     is_outgoing: false,
                     raw_json: String::new(),
+                    is_recalled: false,
                 })
                 .unwrap();
         }
@@ -1226,6 +1332,7 @@ mod tests {
                 ts: 1000,
                 is_outgoing: false,
                 raw_json: String::new(),
+                is_recalled: false,
             })
             .unwrap();
 
@@ -1269,6 +1376,7 @@ mod tests {
                 ts: 1000,
                 is_outgoing: false,
                 raw_json: String::new(),
+                is_recalled: false,
             },
             StoredMessage {
                 msg_id: "bm_2".into(),
@@ -1280,6 +1388,7 @@ mod tests {
                 ts: 2000,
                 is_outgoing: false,
                 raw_json: String::new(),
+                is_recalled: false,
             },
         ];
 
@@ -1323,6 +1432,7 @@ mod tests {
                 ts: 1000,
                 is_outgoing: false,
                 raw_json: r#"{"v":1}"#.into(),
+                is_recalled: false,
             },
             StoredMessage {
                 msg_id: "ub_2".into(),
@@ -1334,6 +1444,7 @@ mod tests {
                 ts: 2000,
                 is_outgoing: true,
                 raw_json: r#"{"v":1}"#.into(),
+                is_recalled: false,
             },
         ];
 
@@ -1387,6 +1498,7 @@ mod tests {
                 ts: i * 1000,
                 is_outgoing: false,
                 raw_json: String::new(),
+                is_recalled: false,
             })
             .collect();
 
@@ -1394,5 +1506,137 @@ mod tests {
         assert!(err.to_string().contains("simulated mid-batch failure"));
         assert!(store.is_autocommit());
         assert_eq!(store.message_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn recall_overwrite_and_preserve_modes_handle_plain_text_and_resync() {
+        let mut store = MessageStore::open(":memory:").unwrap();
+        let orig_a = StoredMessage {
+            msg_id: "m_overwrite".into(),
+            thread_id: "t1".into(),
+            sender_id: "u1".into(),
+            sender_name: "Alice".into(),
+            text: "Bi mat can thu hoi".into(),
+            msg_type: "chat.text".into(),
+            ts: 1_000,
+            is_outgoing: false,
+            raw_json: String::new(),
+            is_recalled: false,
+        };
+        let orig_b = StoredMessage {
+            msg_id: "m_preserve".into(),
+            thread_id: "t1".into(),
+            sender_id: "u1".into(),
+            sender_name: "Alice".into(),
+            text: "Tin nhan giu lai cuc bo".into(),
+            msg_type: "chat.text".into(),
+            ts: 2_000,
+            is_outgoing: false,
+            raw_json: r#"{"link_url":"https://example.com/a.jpg"}"#.into(),
+            is_recalled: false,
+        };
+        assert!(store.upsert_message(&orig_a).unwrap());
+        assert!(store.upsert_message(&orig_b).unwrap());
+
+        // QC-1: Default Overwrite mode updates even plain-text rows with empty raw_json.
+        let recall_a = StoredMessage {
+            msg_id: "m_overwrite".into(),
+            thread_id: "t1".into(),
+            sender_id: "u1".into(),
+            sender_name: "Alice".into(),
+            text: RECALLED_PLACEHOLDER.into(),
+            msg_type: "chat.undo".into(),
+            ts: 1_500,
+            is_outgoing: false,
+            raw_json: String::new(),
+            is_recalled: true,
+        };
+        assert!(!store
+            .upsert_message_with_policy(&recall_a, RecallPolicy::Overwrite)
+            .unwrap());
+
+        // QC-2 & QC-3: Preserve mode retains original text, raw_json, and ts across resync (INV-4, INV-R1, INV-R2).
+        let recall_b = StoredMessage {
+            msg_id: "m_preserve".into(),
+            thread_id: "t1".into(),
+            sender_id: "u1".into(),
+            sender_name: "Alice".into(),
+            text: RECALLED_PLACEHOLDER.into(),
+            msg_type: "chat.undo".into(),
+            ts: 2_500,
+            is_outgoing: false,
+            raw_json: String::new(),
+            is_recalled: true,
+        };
+        assert!(!store
+            .upsert_message_with_policy(&recall_b, RecallPolicy::Preserve)
+            .unwrap());
+        // Re-delivering the recall stub is idempotent and preserves content.
+        assert!(!store
+            .upsert_message_with_policy(&recall_b, RecallPolicy::Preserve)
+            .unwrap());
+
+        let msgs = store.messages_for("t1", 10).unwrap();
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0].msg_id, "m_overwrite");
+        assert!(msgs[0].is_recalled);
+        assert_eq!(msgs[0].text, RECALLED_PLACEHOLDER);
+        assert_eq!(msgs[0].msg_type, "chat.undo");
+        assert_eq!(msgs[0].ts, 1_000);
+
+        assert_eq!(msgs[1].msg_id, "m_preserve");
+        assert!(msgs[1].is_recalled);
+        assert_eq!(msgs[1].text, "Tin nhan giu lai cuc bo");
+        assert_eq!(
+            msgs[1].raw_json,
+            r#"{"link_url":"https://example.com/a.jpg"}"#
+        );
+        assert_eq!(msgs[1].ts, 2_000);
+
+        // QC-4: FTS5 search gates recalled rows on include_recalled (INV-R3).
+        assert!(store
+            .search_messages_filtered("giu lai cuc bo", 10, false)
+            .unwrap()
+            .is_empty());
+        let hits = store
+            .search_messages_filtered("giu lai cuc bo", 10, true)
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].is_recalled);
+    }
+
+    #[test]
+    fn mark_message_recalled_respects_policy_for_self_recall() {
+        let mut store = MessageStore::open(":memory:").unwrap();
+        let msg = StoredMessage {
+            msg_id: "m_self".into(),
+            thread_id: "t1".into(),
+            sender_id: "0".into(),
+            sender_name: "Me".into(),
+            text: "Tu thu hoi".into(),
+            msg_type: "chat.text".into(),
+            ts: 3_000,
+            is_outgoing: true,
+            raw_json: String::new(),
+            is_recalled: false,
+        };
+        store.upsert_message(&msg).unwrap();
+
+        let updated = store
+            .mark_message_recalled(&["t1".into()], "m_self", 3_000, RecallPolicy::Preserve)
+            .unwrap();
+        assert_eq!(updated, 1);
+        let stored = &store.messages_for("t1", 10).unwrap()[0];
+        assert!(stored.is_recalled);
+        assert_eq!(stored.text, "Tu thu hoi");
+
+        // Overwrite policy replaces content with placeholder.
+        let updated_ow = store
+            .mark_message_recalled(&["t1".into()], "m_self", 3_000, RecallPolicy::Overwrite)
+            .unwrap();
+        assert_eq!(updated_ow, 1);
+        let stored_ow = &store.messages_for("t1", 10).unwrap()[0];
+        assert!(stored_ow.is_recalled);
+        assert_eq!(stored_ow.text, RECALLED_PLACEHOLDER);
     }
 }

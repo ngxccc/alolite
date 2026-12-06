@@ -487,7 +487,7 @@ pub fn build_delete_message_payload(
         if !is_group {
             anyhow::bail!("Xóa tin nhắn với quyền quản trị chỉ áp dụng cho nhóm");
         }
-        if msg.kind == crate::protocol::messaging::model::MessageKind::Recall {
+        if msg.is_recalled_message() {
             anyhow::bail!("Không thể xóa tin nhắn đã thu hồi bằng quyền quản trị");
         }
     }
@@ -1492,6 +1492,27 @@ mod tests {
             &recalled,
             MessageDeleteTarget::GroupAdmin,
             1_796_304_799_000,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn build_delete_message_payload_rejects_preserved_recalled_text_message() {
+        let preserved_recalled = ChatMessage {
+            id: "msg-99".into(),
+            kind: crate::protocol::messaging::model::MessageKind::Text,
+            text: "Original text".into(),
+            is_recalled: true,
+            ..Default::default()
+        };
+        assert!(build_delete_message_payload(
+            "100",
+            "imei-1",
+            "group_1",
+            true,
+            &preserved_recalled,
+            MessageDeleteTarget::GroupAdmin,
+            1,
         )
         .is_err());
     }

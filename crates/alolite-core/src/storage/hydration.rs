@@ -3,7 +3,7 @@ use rusqlite::params;
 
 use crate::protocol::messaging::model::MessageKind;
 use crate::protocol::messaging::threads::{
-    deduplicate_threads, is_generic_thread_name, ChatMessage, Thread,
+    deduplicate_threads, is_generic_thread_name, ChatMessage, Thread, RECALLED_PLACEHOLDER,
 };
 use crate::protocol::messaging::unread::{compare_ids, UnreadState};
 use crate::protocol::wire::strip_group_prefix;
@@ -34,14 +34,22 @@ pub(crate) fn sort_messages_by_ts(messages: &mut [ChatMessage]) {
     messages.sort_by_key(|m| normalize_ts_ms(m.ts));
 }
 
+pub(crate) fn format_message_preview(msg: &ChatMessage) -> String {
+    if msg.is_recalled_message() {
+        return RECALLED_PLACEHOLDER.to_string();
+    }
+    msg.text.replace('\n', " ")
+}
+
 pub(crate) fn sync_thread_summary(thread: &mut Thread, mode: SummarySyncMode) {
     match mode {
         SummarySyncMode::Hydrate => {
             let Some(newest) = thread.messages.last() else {
                 return;
             };
-            if !newest.text.is_empty() {
-                thread.preview = newest.text.replace('\n', " ");
+            let preview = format_message_preview(newest);
+            if !preview.is_empty() {
+                thread.preview = preview;
             }
             if !newest.time.is_empty() {
                 thread.time = newest.time.clone();
@@ -60,8 +68,9 @@ pub(crate) fn sync_thread_summary(thread: &mut Thread, mode: SummarySyncMode) {
                 return;
             };
             if normalize_ts_ms(newest.ts) >= normalize_ts_ms(thread.presentation.last_message_ts) {
-                if !newest.text.is_empty() {
-                    thread.preview = newest.text.replace('\n', " ");
+                let preview = format_message_preview(newest);
+                if !preview.is_empty() {
+                    thread.preview = preview;
                 }
                 if !newest.time.is_empty() {
                     thread.time = newest.time.clone();
@@ -79,7 +88,7 @@ pub(crate) fn sync_thread_summary(thread: &mut Thread, mode: SummarySyncMode) {
         SummarySyncMode::Rebuild => {
             sort_messages_by_ts(&mut thread.messages);
             if let Some(newest) = thread.messages.last() {
-                thread.preview = newest.text.replace('\n', " ");
+                thread.preview = format_message_preview(newest);
                 thread.time = newest.time.clone();
                 thread.presentation.last_message_ts = newest.ts;
                 thread.presentation.last_message_id = newest.id.clone();
@@ -144,6 +153,7 @@ pub(crate) fn merge_unread_monotonic(target: &mut UnreadState, incoming: &Unread
 }
 
 fn merge_hydrated_message(existing: &mut ChatMessage, cm: ChatMessage) {
+    let cm_recalled = cm.is_recalled_message();
     if existing.sender_id.is_none() && cm.sender_id.is_some() {
         existing.sender_id = cm.sender_id;
     }
@@ -197,6 +207,7 @@ fn merge_hydrated_message(existing: &mut ChatMessage, cm: ChatMessage) {
     }
     existing.is_pinned = existing.is_pinned || cm.is_pinned;
     existing.is_starred = existing.is_starred || cm.is_starred;
+    existing.is_recalled = existing.is_recalled || cm_recalled;
 }
 
 impl MessageStore {
@@ -465,6 +476,7 @@ mod tests {
                     ts,
                     is_outgoing: false,
                     raw_json: String::new(),
+                    is_recalled: false,
                 })
                 .unwrap();
         }

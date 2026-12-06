@@ -121,6 +121,7 @@ fn single_thread_hydration_reads_only_target_thread_page() {
                     ts: 1_700_000_000_000 + (m_idx as i64) * 1000,
                     is_outgoing: false,
                     raw_json: String::new(),
+                    is_recalled: false,
                 })
                 .unwrap();
         }
@@ -200,6 +201,7 @@ fn cursor_pagination_p95_under_10ms_on_100k_row_sqlcipher_pool_fixture() {
             ts,
             is_outgoing: i % 2 == 0,
             raw_json: String::new(),
+            is_recalled: false,
         });
         if batch.len() == CHUNK_SIZE {
             pool.write(|store| store.batch_upsert_threads_and_messages(&[], &batch))
@@ -221,6 +223,7 @@ fn cursor_pagination_p95_under_10ms_on_100k_row_sqlcipher_pool_fixture() {
                 ts,
                 is_outgoing: false,
                 raw_json: String::new(),
+                is_recalled: false,
             });
             if batch.len() == CHUNK_SIZE {
                 pool.write(|store| store.batch_upsert_threads_and_messages(&[], &batch))

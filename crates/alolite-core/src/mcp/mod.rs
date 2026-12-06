@@ -45,6 +45,7 @@ mod tests {
                     ts: 123456,
                     is_outgoing: false,
                     raw_json: String::new(),
+                    is_recalled: false,
                 })
                 .unwrap();
         }

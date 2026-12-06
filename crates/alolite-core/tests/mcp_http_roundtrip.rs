@@ -74,6 +74,7 @@ fn build_test_engine_with_message(dir: &Path) -> Arc<CoreEngine> {
                 ts: 1_700_000_000_000,
                 is_outgoing: false,
                 raw_json: String::new(),
+                is_recalled: false,
             })
             .unwrap();
     }

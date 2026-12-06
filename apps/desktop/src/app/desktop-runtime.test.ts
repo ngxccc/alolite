@@ -78,6 +78,7 @@ function sampleSnapshot(overrides: Partial<CoreBootstrapSnapshot> = {}): CoreBoo
     archived_chat_status: false,
     display_on_recommend_friend: true,
     show_stranger_msg_directly: true,
+    preserve_recalled_messages: false,
   };
   return {
     app_version: "0.4.1",

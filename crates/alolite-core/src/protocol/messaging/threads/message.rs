@@ -14,6 +14,25 @@ use crate::protocol::messaging::reactions::{
 };
 use crate::protocol::wire::{val_i64, WireData};
 
+pub const RECALLED_PLACEHOLDER: &str = "[Tin nhắn đã thu hồi]";
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RecallPolicy {
+    #[default]
+    Overwrite,
+    Preserve,
+}
+
+impl RecallPolicy {
+    pub const fn from_preserve(preserve: bool) -> Self {
+        if preserve {
+            Self::Preserve
+        } else {
+            Self::Overwrite
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
 pub struct ChatMessage {
     #[serde(default)]
@@ -64,6 +83,8 @@ pub struct ChatMessage {
     pub is_pinned: bool,
     #[serde(default)]
     pub is_starred: bool,
+    #[serde(default)]
+    pub is_recalled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -122,7 +143,9 @@ impl ChatMessage {
             self.poll_id,
             self.history_source.clone(),
         );
-        if incoming.kind != MessageKind::Unknown {
+        if incoming.kind != MessageKind::Unknown
+            && !(incoming.kind == MessageKind::Recall && self.kind != MessageKind::Unknown)
+        {
             self.kind = incoming.kind;
         }
         if !incoming.wire_ref.fields.is_empty() {
@@ -347,39 +370,107 @@ impl ChatMessage {
             )
     }
 
+    pub fn is_recalled_message(&self) -> bool {
+        self.is_recalled
+            || self.kind == MessageKind::Recall
+            || self.text.trim() == RECALLED_PLACEHOLDER
+    }
+
+    pub fn has_original_content(&self) -> bool {
+        let trimmed = self.text.trim();
+        (!trimmed.is_empty() && trimmed != RECALLED_PLACEHOLDER)
+            || self.sticker_id.is_some()
+            || self.link_url.is_some()
+            || self.link_thumb.is_some()
+            || self.call_outcome.is_some()
+            || self.poll_id.is_some()
+    }
+
+    pub fn apply_recall(&mut self, policy: RecallPolicy) -> bool {
+        let before = (
+            self.is_recalled,
+            self.kind,
+            self.text.clone(),
+            self.sticker_id,
+            self.link_url.clone(),
+            self.link_thumb.clone(),
+        );
+        self.is_recalled = true;
+        match policy {
+            RecallPolicy::Preserve if self.has_original_content() => {}
+            RecallPolicy::Preserve | RecallPolicy::Overwrite => {
+                self.kind = MessageKind::Recall;
+                self.text = RECALLED_PLACEHOLDER.to_string();
+                self.sticker_id = None;
+                self.sticker_cate_id = None;
+                self.sticker_type = None;
+                self.link_url = None;
+                self.link_title = None;
+                self.link_desc = None;
+                self.link_thumb = None;
+                self.link_src = None;
+                self.call_outcome = None;
+                self.call_duration_secs = None;
+                self.poll_id = None;
+            }
+        }
+        before
+            != (
+                self.is_recalled,
+                self.kind,
+                self.text.clone(),
+                self.sticker_id,
+                self.link_url.clone(),
+                self.link_thumb.clone(),
+            )
+    }
+
     pub(crate) fn reconcile_incoming(&mut self, msg: ChatMessage, overwrite_reactions: bool) {
+        self.reconcile_incoming_with_policy(msg, overwrite_reactions, RecallPolicy::Overwrite);
+    }
+
+    pub fn reconcile_incoming_with_policy(
+        &mut self,
+        msg: ChatMessage,
+        overwrite_reactions: bool,
+        policy: RecallPolicy,
+    ) {
+        let incoming_recalled = msg.is_recalled_message();
+        let was_recalled = self.is_recalled_message();
         self.merge_reaction_metadata(&msg);
         if self.id.starts_with("out_") && !msg.id.is_empty() && !msg.id.starts_with("out_") {
             self.id = msg.id.clone();
         }
-        if msg.ts > 0 && self.ts != msg.ts {
+        // Preserve original message timestamp when reconciling a later chat.undo packet (INV-R2).
+        if msg.ts > 0 && self.ts != msg.ts && !(incoming_recalled && self.ts > 0) {
             self.ts = msg.ts;
             self.time = msg.time;
         }
-        if msg.text.trim() == "[Tin nhắn đã thu hồi]" {
-            self.text = "[Tin nhắn đã thu hồi]".to_string();
-            self.sticker_id = None;
-            self.link_url = None;
-            self.link_thumb = None;
+        if incoming_recalled {
+            self.apply_recall(policy);
+        } else if was_recalled {
+            self.is_recalled = true;
         }
-        if self.sticker_id.is_none() && msg.sticker_id.is_some() {
-            self.sticker_id = msg.sticker_id;
-            self.sticker_cate_id = msg.sticker_cate_id;
-            self.sticker_type = msg.sticker_type;
-        }
-        if self.reply_to_text.is_none() && msg.reply_to_text.is_some() {
-            self.reply_to_id = msg.reply_to_id;
-            self.reply_to_sender = msg.reply_to_sender;
-            self.reply_to_text = msg.reply_to_text;
-        }
-        if self.link_url.is_none() && msg.link_url.is_some() {
-            self.link_url = msg.link_url;
-            self.link_title = msg.link_title;
-            self.link_desc = msg.link_desc;
-            self.link_thumb = msg.link_thumb;
-            self.link_src = msg.link_src;
-            if !msg.text.is_empty() {
-                self.text = msg.text;
+        if !incoming_recalled && !(self.is_recalled && policy == RecallPolicy::Overwrite) {
+            if self.sticker_id.is_none() && msg.sticker_id.is_some() {
+                self.sticker_id = msg.sticker_id;
+                self.sticker_cate_id = msg.sticker_cate_id;
+                self.sticker_type = msg.sticker_type;
+            }
+            if self.reply_to_text.is_none() && msg.reply_to_text.is_some() {
+                self.reply_to_id = msg.reply_to_id;
+                self.reply_to_sender = msg.reply_to_sender;
+                self.reply_to_text = msg.reply_to_text;
+            }
+            if self.link_url.is_none() && msg.link_url.is_some() {
+                self.link_url = msg.link_url;
+                self.link_title = msg.link_title;
+                self.link_desc = msg.link_desc;
+                self.link_thumb = msg.link_thumb;
+                self.link_src = msg.link_src;
+                if !msg.text.is_empty() {
+                    self.text = msg.text;
+                }
             }
         }
         if !msg.reactions.is_empty() && (overwrite_reactions || self.reactions.is_empty()) {

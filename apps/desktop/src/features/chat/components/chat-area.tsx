@@ -4,6 +4,7 @@ import {
   resolvePrimaryPollMessageKeys,
 } from "@/shared/domain/polls";
 import { shouldRefreshPeerPresence } from "@/shared/domain/presence";
+import { isRecalledMessage } from "@/shared/domain/messages";
 import { isCloudThread } from "@/shared/domain/threads";
 import { useEffect, useMemo, useRef } from "react";
 import type { Thread } from "@/shared/types/ipc.generated";
@@ -11,7 +12,13 @@ import { cn } from "cn";
 import { dayKey, matchesVnQuery } from "@/shared/utils/text";
 import { checkFriendStatus, loadGroupHistory } from "@/shared/commands";
 import { ChatMessageList } from "@/shared/ui/chat";
-import { useAuthStore, useChatStore, useContactsStore, useUIStore } from "@/stores";
+import {
+  useAuthStore,
+  useChatStore,
+  useContactsStore,
+  useSettingsStore,
+  useUIStore,
+} from "@/stores";
 import { Composer } from "./composer";
 import { ChatHeader } from "./chat-header";
 import { PinnedBar } from "./pinned-bar";
@@ -50,6 +57,9 @@ export function ChatArea() {
 
   const { resolveSender, resolveReplySenderName } = useSenderLookup();
   const currentUserName = useAuthStore((s) => s.displayName);
+  const preserveRecalledMessages = useSettingsStore(
+    (s) => s.settings?.preserve_recalled_messages ?? false,
+  );
   const mentionNames = useMemo(
     () => (thread ? collectThreadMentionNames(thread, currentUserName) : EMPTY_MENTION_NAMES),
     [thread, currentUserName],
@@ -62,13 +72,24 @@ export function ChatArea() {
       list = list.filter((m) => Boolean(m.is_starred));
     }
     if (inChatSearchOpen && inChatSearchQuery.trim()) {
-      list = list.filter((m) => matchesVnQuery(m.text, inChatSearchQuery));
+      list = list.filter(
+        (m) =>
+          (!isRecalledMessage(m) || preserveRecalledMessages) &&
+          matchesVnQuery(m.text, inChatSearchQuery),
+      );
     }
     if (list.length > renderLimit) {
       list = list.slice(-renderLimit);
     }
     return list;
-  }, [thread?.messages, filterStarredOnly, inChatSearchOpen, inChatSearchQuery, renderLimit]);
+  }, [
+    thread?.messages,
+    filterStarredOnly,
+    inChatSearchOpen,
+    inChatSearchQuery,
+    preserveRecalledMessages,
+    renderLimit,
+  ]);
 
   useEffect(() => {
     if (!thread) return;

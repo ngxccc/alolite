@@ -13,7 +13,7 @@ pub use entity::{sidebar_sender_id, SidebarFontStyle, SidebarMember, SidebarPres
 pub use labels::{ConversationLabel, ConversationLabelsSnapshot};
 pub(super) use merge::MessageIdentityIndex;
 pub use merge::{deduplicate_threads, merge_sent_message, merge_thread_into};
-pub use message::ChatMessage;
+pub use message::{ChatMessage, RecallPolicy, RECALLED_PLACEHOLDER};
 pub use mutations::{
     delete_conversation, extract_archived_chat_controls, extract_hidden_chat_controls,
     extract_pinned_controls, fetch_pinned_topics, get_archived_conversations,

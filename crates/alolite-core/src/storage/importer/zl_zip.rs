@@ -477,6 +477,7 @@ pub fn import_zl_zip_backup_with_keyring(
                 ts: rec.ts_ms,
                 is_outgoing,
                 raw_json,
+                is_recalled: false,
             });
     }
 
@@ -779,6 +780,7 @@ mod tests {
                     ts: 1_700_000_001_000,
                     is_outgoing: false,
                     raw_json: String::new(),
+                    is_recalled: false,
                 })
                 .unwrap();
         }

@@ -2,6 +2,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
 use super::threads::prefs::ThreadPresentationPatch;
@@ -10,7 +11,7 @@ use crate::common::keyring_store::MasterKeyStore;
 use crate::protocol::business::{QuickMessageItem, QuickMessagesSnapshot};
 use crate::protocol::messaging::polling::PollState;
 use crate::protocol::messaging::unread::UnreadState;
-use crate::protocol::messaging::{ChatMessage, Thread};
+use crate::protocol::messaging::{ChatMessage, RecallPolicy, Thread};
 use crate::protocol::socket::WsQueueState;
 use crate::protocol::sync::ParsedProtoPartition;
 use crate::protocol::wire::strip_group_prefix;
@@ -19,12 +20,13 @@ use crate::storage::{
     db_path_for_account, import_history_from_path_with_keyring as storage_import_history,
     import_zl_zip_backup_with_keyring as storage_import_zl_zip, load_threads_cache,
     outbox::DEFAULT_OUTBOX_LIST_LIMIT, persist_resolved_thread_names_in_store,
-    persist_threads as storage_persist_threads, persist_threads_with_poll_state,
-    persist_threads_with_ws_state, save_threads_cache, thread_cache::merge_threads_into_cache,
-    thread_cache::remove_cached_message, thread_cache::remove_cached_thread,
-    thread_cache::update_cached_thread_unread, ConvArchive, ImportReport, MessageCursor,
-    MessagePage, MessageStore, OutboxOp, PendingMutation, SqliteStorePool, StoredMessage,
-    ZlZipImportOptions, ZlZipImportReport,
+    persist_threads_with_policy as storage_persist_threads_with_policy,
+    persist_threads_with_poll_state_and_policy, persist_threads_with_ws_state_and_policy,
+    save_threads_cache, thread_cache::mark_cached_message_recalled,
+    thread_cache::merge_threads_into_cache_with_policy, thread_cache::remove_cached_message,
+    thread_cache::remove_cached_thread, thread_cache::update_cached_thread_unread, ConvArchive,
+    ImportReport, MessageCursor, MessagePage, MessageStore, OutboxOp, PendingMutation,
+    SqliteStorePool, StoredMessage, ZlZipImportOptions, ZlZipImportReport,
 };
 
 fn log_store_err<T, E: std::fmt::Display>(op: &str, res: Result<T, E>) {
@@ -136,6 +138,7 @@ impl CacheWriteTracker {
         uin: &str,
         epoch: u64,
         updates: &[Thread],
+        policy: RecallPolicy,
     ) -> bool {
         if updates.is_empty() {
             return false;
@@ -161,13 +164,13 @@ impl CacheWriteTracker {
             return false;
         }
         if changed_indices.len() == updates.len() {
-            merge_threads_into_cache(paths, uin, updates);
+            merge_threads_into_cache_with_policy(paths, uin, updates, policy);
         } else {
             let subset: Vec<Thread> = changed_indices
                 .iter()
                 .map(|&i| updates[i].clone())
                 .collect();
-            merge_threads_into_cache(paths, uin, &subset);
+            merge_threads_into_cache_with_policy(paths, uin, &subset, policy);
         }
         self.full_hash = None;
         for (idx, fp) in changed_indices.into_iter().zip(changed_fps) {
@@ -232,6 +235,7 @@ fn thread_cache_fingerprint(t: &Thread) -> u64 {
         msg.text.hash(&mut h);
         msg.is_outgoing.hash(&mut h);
         msg.is_pinned.hash(&mut h);
+        msg.is_recalled.hash(&mut h);
         msg.reactions.hash(&mut h);
     }
     h.finish()
@@ -262,6 +266,7 @@ pub struct StoreHandle {
     // Global lock order: write_lock -> inner -> pools -> SqliteStorePool::{readers, writer} -> CACHE_LOCK.
     write_lock: Arc<StdMutex<CacheWriteTracker>>,
     pools: Arc<StdMutex<HashMap<PathBuf, Arc<SqliteStorePool>>>>,
+    preserve_recalled: Arc<AtomicBool>,
 }
 
 fn hydrate_with_repairs(
@@ -328,7 +333,16 @@ impl StoreHandle {
             key_store,
             write_lock: Arc::new(StdMutex::new(CacheWriteTracker::default())),
             pools: Arc::new(StdMutex::new(HashMap::new())),
+            preserve_recalled: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    pub fn set_preserve_recalled(&self, preserve: bool) {
+        self.preserve_recalled.store(preserve, Ordering::Relaxed);
+    }
+
+    pub fn recall_policy(&self) -> RecallPolicy {
+        RecallPolicy::from_preserve(self.preserve_recalled.load(Ordering::Relaxed))
     }
 
     fn pool_for(&self, db_path: &Path) -> Arc<SqliteStorePool> {
@@ -626,6 +640,7 @@ impl StoreHandle {
     }
 
     pub async fn persist_threads(&self, threads_snapshot: Vec<Thread>) {
+        let policy = self.recall_policy();
         let (_, uin, _, epoch) = self.snapshot_location();
         let uin_owned = uin.clone();
         let in_memory = self.is_in_memory();
@@ -633,7 +648,9 @@ impl StoreHandle {
             .run_epoch_guarded(&uin, epoch, move |paths, _db_path, pool, tracker| {
                 log_store_err(
                     "persist_threads",
-                    pool.write(|store| storage_persist_threads(store, &threads_snapshot)),
+                    pool.write(|store| {
+                        storage_persist_threads_with_policy(store, &threads_snapshot, policy)
+                    }),
                 );
                 if !in_memory {
                     tracker.save_full_if_changed(&paths, &uin_owned, epoch, &threads_snapshot);
@@ -904,6 +921,7 @@ impl StoreHandle {
         threads_persist: Vec<Thread>,
         ps_snap: PollState,
     ) -> Result<Vec<Thread>, StoreError> {
+        let policy = self.recall_policy();
         let uin_owned = uin.to_string();
         let in_memory = self.is_in_memory();
         self.run_epoch_guarded(
@@ -913,11 +931,22 @@ impl StoreHandle {
                 log_store_err(
                     "persist_poll_batch",
                     pool.write(|store| {
-                        persist_threads_with_poll_state(store, &threads_persist, Some(&ps_snap))
+                        persist_threads_with_poll_state_and_policy(
+                            store,
+                            &threads_persist,
+                            Some(&ps_snap),
+                            policy,
+                        )
                     }),
                 );
                 if !in_memory {
-                    tracker.merge_if_changed(&paths, &uin_owned, expected_epoch, &threads_persist);
+                    tracker.merge_if_changed(
+                        &paths,
+                        &uin_owned,
+                        expected_epoch,
+                        &threads_persist,
+                        policy,
+                    );
                 }
                 Ok(threads_persist)
             },
@@ -973,6 +1002,7 @@ impl StoreHandle {
         expected_epoch: u64,
         threads_persist: Vec<Thread>,
     ) -> Result<Vec<Thread>, StoreError> {
+        let policy = self.recall_policy();
         let uin_owned = uin.to_string();
         let in_memory = self.is_in_memory();
         self.run_epoch_guarded(
@@ -981,10 +1011,18 @@ impl StoreHandle {
             move |paths, _db_path, pool, tracker| {
                 log_store_err(
                     "persist_alias_updates",
-                    pool.write(|store| storage_persist_threads(store, &threads_persist)),
+                    pool.write(|store| {
+                        storage_persist_threads_with_policy(store, &threads_persist, policy)
+                    }),
                 );
                 if !in_memory {
-                    tracker.merge_if_changed(&paths, &uin_owned, expected_epoch, &threads_persist);
+                    tracker.merge_if_changed(
+                        &paths,
+                        &uin_owned,
+                        expected_epoch,
+                        &threads_persist,
+                        policy,
+                    );
                 }
                 Ok(threads_persist)
             },
@@ -999,6 +1037,7 @@ impl StoreHandle {
         threads_persist: Vec<Thread>,
         ps_snap: Option<PollState>,
     ) -> Result<Vec<Thread>, StoreError> {
+        let policy = self.recall_policy();
         let uin_owned = uin.to_string();
         let in_memory = self.is_in_memory();
         self.run_epoch_guarded(
@@ -1006,7 +1045,12 @@ impl StoreHandle {
             expected_epoch,
             move |paths, _db_path, pool, tracker| {
                 if let Err(err) = pool.write(|store| {
-                    persist_threads_with_poll_state(store, &threads_persist, ps_snap.as_ref())
+                    persist_threads_with_poll_state_and_policy(
+                        store,
+                        &threads_persist,
+                        ps_snap.as_ref(),
+                        policy,
+                    )
                 }) {
                     crate::logger::log_error(
                         "store::persist_refresh",
@@ -1048,12 +1092,19 @@ impl StoreHandle {
         expected_epoch: u64,
         snapshot: Thread,
     ) -> Result<usize, StoreError> {
+        let policy = self.recall_policy();
         self.run_epoch_guarded(
             uin,
             expected_epoch,
             move |_paths, _db_path, pool, _tracker| {
-                pool.write(|store| storage_persist_threads(store, std::slice::from_ref(&snapshot)))
-                    .map_err(StoreError::Storage)
+                pool.write(|store| {
+                    storage_persist_threads_with_policy(
+                        store,
+                        std::slice::from_ref(&snapshot),
+                        policy,
+                    )
+                })
+                .map_err(StoreError::Storage)
             },
         )
         .await
@@ -1184,6 +1235,7 @@ impl StoreHandle {
         expected_epoch: u64,
         threads: Vec<Thread>,
     ) -> Result<(), StoreError> {
+        let policy = self.recall_policy();
         if threads.is_empty() {
             return Ok(());
         }
@@ -1198,7 +1250,7 @@ impl StoreHandle {
                     pool.write(|store| persist_resolved_thread_names_in_store(store, &threads)),
                 );
                 if !in_memory {
-                    tracker.merge_if_changed(&paths, &uin_owned, expected_epoch, &threads);
+                    tracker.merge_if_changed(&paths, &uin_owned, expected_epoch, &threads, policy);
                 }
                 Ok(())
             },
@@ -1259,6 +1311,7 @@ impl StoreHandle {
         threads_persist: Vec<Thread>,
         ws_state: Option<WsQueueState>,
     ) -> Result<Vec<Thread>, StoreError> {
+        let policy = self.recall_policy();
         let uin_owned = uin.to_string();
         let in_memory = self.is_in_memory();
         self.run_epoch_guarded(
@@ -1268,11 +1321,22 @@ impl StoreHandle {
                 log_store_err(
                     "persist_ws_batch",
                     pool.write(|store| {
-                        persist_threads_with_ws_state(store, &threads_persist, ws_state.as_ref())
+                        persist_threads_with_ws_state_and_policy(
+                            store,
+                            &threads_persist,
+                            ws_state.as_ref(),
+                            policy,
+                        )
                     }),
                 );
                 if !in_memory && !threads_persist.is_empty() {
-                    tracker.merge_if_changed(&paths, &uin_owned, expected_epoch, &threads_persist);
+                    tracker.merge_if_changed(
+                        &paths,
+                        &uin_owned,
+                        expected_epoch,
+                        &threads_persist,
+                        policy,
+                    );
                 }
                 Ok(threads_persist)
             },
@@ -1329,6 +1393,7 @@ impl StoreHandle {
         expected_epoch: u64,
         t_save: Thread,
     ) -> Result<Thread, StoreError> {
+        let policy = self.recall_policy();
         self.run_epoch_guarded(
             uin,
             expected_epoch,
@@ -1336,7 +1401,11 @@ impl StoreHandle {
                 log_store_err(
                     "persist_single_thread",
                     pool.write(|store| {
-                        storage_persist_threads(store, std::slice::from_ref(&t_save))
+                        storage_persist_threads_with_policy(
+                            store,
+                            std::slice::from_ref(&t_save),
+                            policy,
+                        )
                     }),
                 );
                 Ok(t_save)
@@ -1378,8 +1447,39 @@ impl StoreHandle {
         let db_path = self.active_db_path();
         let pool = self.pool_for(&db_path);
         let q = query.to_string();
-        tokio::task::spawn_blocking(move || pool.read(|store| store.search_messages(&q, limit)))
-            .await?
+        let include_recalled = self.preserve_recalled.load(Ordering::Relaxed);
+        tokio::task::spawn_blocking(move || {
+            pool.read(|store| store.search_messages_filtered(&q, limit, include_recalled))
+        })
+        .await?
+    }
+
+    pub async fn mark_message_recalled_for(
+        &self,
+        uin: &str,
+        expected_epoch: u64,
+        aliases: Vec<String>,
+        msg_id: String,
+        ts: i64,
+    ) -> Result<usize, StoreError> {
+        let uin_owned = uin.to_string();
+        let in_memory = self.is_in_memory();
+        let policy = self.recall_policy();
+        self.run_epoch_guarded(
+            uin,
+            expected_epoch,
+            move |paths, _db_path, pool, tracker| {
+                let updated = pool
+                    .write(|store| store.mark_message_recalled(&aliases, &msg_id, ts, policy))
+                    .map_err(StoreError::Storage)?;
+                if !in_memory {
+                    mark_cached_message_recalled(&paths, &uin_owned, &aliases, &msg_id, ts, policy);
+                    tracker.invalidate();
+                }
+                Ok(updated)
+            },
+        )
+        .await
     }
 
     pub async fn record_reaction(&self, thread_id: &str, msg_id: &str, reaction: &str) {
@@ -1394,6 +1494,9 @@ impl StoreHandle {
                     .ok()
                     .and_then(|msgs| msgs.into_iter().rev().find(|m| m.msg_id == mid));
                 if let Some(mut msg) = target {
+                    if msg.is_recalled {
+                        return Ok(());
+                    }
                     let prev_raw = msg.raw_json.clone();
                     msg.set_reaction(&react_val);
                     if msg.raw_json != prev_raw {

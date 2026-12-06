@@ -462,8 +462,7 @@ impl CoreEngine {
     }
 
     pub async fn recall_message(&self, to_id: String, is_group: bool, msg: ChatMessage) {
-        let s = self.session_snapshot();
-        let start_epoch = self.store.current_epoch();
+        let (s, start_uin, start_epoch) = self.session_rpc_context();
         let local_only =
             msg.id.is_empty() || msg.id.starts_with("out_") || msg.id.starts_with("local_");
         let res = if local_only {
@@ -471,11 +470,38 @@ impl CoreEngine {
         } else {
             recall_message(&s, &to_id, is_group, &msg).await
         };
-        if self.store.current_epoch() != start_epoch {
+        if !self.store.matches_account_epoch(&start_uin, start_epoch) {
             return;
         }
         match res {
             Ok(ack) if ack.is_ok() => {
+                let mut aliases = vec![to_id.clone()];
+                let stripped = crate::protocol::wire::strip_group_prefix(&to_id).to_string();
+                if !stripped.is_empty() && stripped != to_id {
+                    aliases.push(stripped);
+                }
+                if let Err(err) = self
+                    .store
+                    .mark_message_recalled_for(
+                        &start_uin,
+                        start_epoch,
+                        aliases,
+                        msg.id.clone(),
+                        msg.ts,
+                    )
+                    .await
+                {
+                    if matches!(err, super::store_handle::StoreError::StaleEpoch) {
+                        return;
+                    }
+                    crate::logger::log_error(
+                        "core::recall",
+                        &format!(
+                            "persist recall failed (thread_id={to_id}, msg_id={}): {err}",
+                            msg.id
+                        ),
+                    );
+                }
                 self.emit(CoreEvent::MessageRecalled {
                     thread_id: to_id,
                     msg_id: msg.id,

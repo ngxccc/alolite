@@ -28,15 +28,15 @@ This glossary keeps protocol vocabulary, UI vocabulary, and storage vocabulary a
 
 ## Chat domain
 
-| Term                 | Definition                                                                                                                                                        | Avoid                                              |
-| :------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------- |
-| **Thread**           | A 1:1 user or group conversation (`src/protocol/messaging/threads.rs`), identified by `thread_id`.                                                                | "chat", "conversation" (when the ID matters)       |
-| **Message**          | One chat entry (`ChatMessage`) with `msg_id`, `thread_id`, sender, timestamp, type, and raw JSON.                                                                 | "text"                                             |
-| **Local message ID** | Monotonic client-generated ID (`wire::next_client_message_id`) used to reconcile optimistic UI rows (`MessageIdentityIndex`) with server echoes.                  | "temp id"                                          |
-| **Recall**           | Server-side removal of a message for all participants (`messaging::send::recall_message`).                                                                        | "delete" (that is local-only)                      |
-| **Delete for me**    | Local-only removal (`messaging::send::delete_message_for_me`) mirrored into SQLite.                                                                               | "recall"                                           |
-| **ZDB4.0 / BinNet**  | Mobile Sync V1 encrypted archive container (`sync::zdb4`) and SQLite attachment/quote TLV blob (`sync::bin_net`), ingested into SQLite by `storage::sync_ingest`. | "raw backup dump"                                  |
-| **Read point**       | Monotonic watermark (`last_seen_id` in `UnreadState`) marking the newest seen message in a thread.                                                                | "read receipt" (outbound action), "unread counter" |
+| Term                 | Definition                                                                                                                                                                                              | Avoid                                              |
+| :------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------- |
+| **Thread**           | A 1:1 user or group conversation (`src/protocol/messaging/threads.rs`), identified by `thread_id`.                                                                                                      | "chat", "conversation" (when the ID matters)       |
+| **Message**          | One chat entry (`ChatMessage`) with `msg_id`, `thread_id`, sender, timestamp, type, and raw JSON.                                                                                                       | "text"                                             |
+| **Local message ID** | Monotonic client-generated ID (`wire::next_client_message_id`) used to reconcile optimistic UI rows (`MessageIdentityIndex`) with server echoes.                                                        | "temp id"                                          |
+| **Recall**           | Server-side removal of a message for all participants (`messaging::send::recall_message`); when `preserve_recalled_messages` is enabled, local prior content may be retained with `is_recalled = true`. | "delete" (that is local-only)                      |
+| **Delete for me**    | Local-only removal (`messaging::send::delete_message_for_me`) mirrored into SQLite.                                                                                                                     | "recall"                                           |
+| **ZDB4.0 / BinNet**  | Mobile Sync V1 encrypted archive container (`sync::zdb4`) and SQLite attachment/quote TLV blob (`sync::bin_net`), ingested into SQLite by `storage::sync_ingest`.                                       | "raw backup dump"                                  |
+| **Read point**       | Monotonic watermark (`last_seen_id` in `UnreadState`) marking the newest seen message in a thread.                                                                                                      | "read receipt" (outbound action), "unread counter" |
 
 ## Runtime
 

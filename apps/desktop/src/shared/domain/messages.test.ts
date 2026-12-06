@@ -2,6 +2,8 @@ import { describe, expect, it } from "bun:test";
 import type { ChatMessage } from "@/shared/types/ipc.generated";
 import {
   classifyMessageBubble,
+  formatThreadMessagePreview,
+  isPreservedRecalledMessage,
   extractThreadSharedMedia,
   formatFileSize,
   isFileMessage,
@@ -233,5 +235,52 @@ describe("chat message utils", () => {
       label: "· Đã gửi",
       emphasized: false,
     });
+  });
+});
+
+describe("preserved recalled messages", () => {
+  it("classifies preserved recalled message by original content when enabled and masks when disabled", () => {
+    const preserved = {
+      id: "m-preserved",
+      kind: "text" as const,
+      sender: "Alice",
+      text: "Noi dung goc",
+      time: "10:00",
+      is_outgoing: false,
+      ts: 1000,
+      is_recalled: true,
+    };
+    expect(isPreservedRecalledMessage(preserved, true)).toBe(true);
+    expect(classifyMessageBubble(preserved, { preserveRecalledMessages: true })).toEqual({
+      kind: "text",
+    });
+    expect(formatThreadMessagePreview(preserved, true)).toBe("[Đã thu hồi] Noi dung goc");
+
+    // Toggle OFF masks preserved recalled message back to stub.
+    expect(isPreservedRecalledMessage(preserved, false)).toBe(false);
+    expect(classifyMessageBubble(preserved, { preserveRecalledMessages: false })).toEqual({
+      kind: "recalled",
+    });
+    expect(formatThreadMessagePreview(preserved, false)).toBe("[Tin nhắn đã thu hồi]");
+  });
+
+  it("excludes preserved recalled media from InfoDrawer shared media", () => {
+    const recalledPhoto = {
+      id: "m-photo",
+      kind: "photo" as const,
+      sender: "Alice",
+      text: "[Hình ảnh]",
+      time: "10:01",
+      is_outgoing: false,
+      ts: 2000,
+      is_recalled: true,
+      link_url: "https://cdn.example/photo.jpg",
+      link_thumb: "https://cdn.example/thumb.jpg",
+      link_src: "Hình ảnh Zalo",
+    };
+    const shared = extractThreadSharedMedia([recalledPhoto]);
+    expect(shared.photos).toHaveLength(0);
+    expect(shared.files).toHaveLength(0);
+    expect(shared.links).toHaveLength(0);
   });
 });

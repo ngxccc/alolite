@@ -1,3 +1,9 @@
+import {
+  formatThreadMessagePreview,
+  hasOriginalMessageContent,
+  isRecalledMessage,
+  RECALLED_PLACEHOLDER,
+} from "@/shared/domain/messages";
 import { extractPollIdFromMessage } from "@/shared/domain/polls";
 import type {
   AppSettings,
@@ -12,13 +18,15 @@ export type InboxTab = "priority" | "other";
 export type ThreadPresentationSettings = Pick<
   AppSettings,
   "pinned_threads" | "hidden_threads" | "archived_threads" | "muted_threads"
->;
+> &
+  Partial<Pick<AppSettings, "preserve_recalled_messages">>;
 
 export interface ThreadProjectionContext {
   readonly pinnedSet: ReadonlySet<string>;
   readonly hiddenSet: ReadonlySet<string>;
   readonly archivedSet: ReadonlySet<string>;
   readonly settings: Pick<AppSettings, "muted_threads">;
+  readonly preserveRecalledMessages: boolean;
   readonly nowUnix: number;
 }
 
@@ -133,6 +141,7 @@ export function createThreadProjectionContext(
     hiddenSet: new Set(settings.hidden_threads),
     archivedSet: new Set(settings.archived_threads),
     settings,
+    preserveRecalledMessages: settings.preserve_recalled_messages ?? false,
     nowUnix,
   };
 }
@@ -144,23 +153,31 @@ function projectThreadWithSets(
   archivedSet: ReadonlySet<string>,
   settings: Pick<AppSettings, "muted_threads">,
   nowUnix: number,
+  preserveRecalledMessages = false,
 ): Thread {
   const nextPinned = pinnedSet.has(thread.id);
   const nextHidden = hiddenSet.has(thread.id);
   const nextArchived = !nextHidden && archivedSet.has(thread.id);
   const muteState = resolveThreadMuteState(thread.id, settings, nowUnix);
+  const newest = thread.messages.at(-1);
+  const nextPreview =
+    newest && isRecalledMessage(newest)
+      ? formatThreadMessagePreview(newest, preserveRecalledMessages)
+      : thread.preview;
   if (
     thread.presentation.pinned === nextPinned &&
     thread.presentation.hidden === nextHidden &&
     thread.presentation.archived === nextArchived &&
     thread.presentation.muted === muteState.muted &&
     thread.unread.muted === muteState.muted &&
-    thread.unread.muted_until === muteState.muted_until
+    thread.unread.muted_until === muteState.muted_until &&
+    thread.preview === nextPreview
   ) {
     return thread;
   }
   return {
     ...thread,
+    preview: nextPreview,
     presentation: {
       ...thread.presentation,
       pinned: nextPinned,
@@ -184,6 +201,7 @@ export function projectThreadWithContext(thread: Thread, ctx: ThreadProjectionCo
     ctx.archivedSet,
     ctx.settings,
     ctx.nowUnix,
+    ctx.preserveRecalledMessages,
   );
 }
 
@@ -199,6 +217,7 @@ export function projectThreadWithSettings(
     new Set(settings.archived_threads),
     settings,
     nowUnix,
+    settings.preserve_recalled_messages ?? false,
   );
 }
 
@@ -216,6 +235,7 @@ export function deleteMessageFromThread(
   thread: Thread,
   msgId: string | null | undefined,
   ts: number,
+  preserveRecalledMessages = false,
 ): Thread {
   const before = thread.messages.length;
   const messages = thread.messages.filter(
@@ -260,7 +280,7 @@ export function deleteMessageFromThread(
       ...thread,
       messages,
       unread,
-      preview: newest.text.replace(/\n/g, " "),
+      preview: formatThreadMessagePreview(newest, preserveRecalledMessages),
       time: newest.time,
       presentation: {
         ...thread.presentation,
@@ -449,6 +469,7 @@ export function mergeUnreadState(
 function mergeMessages(
   existingMessages: readonly ChatMessage[],
   incomingMessages: readonly ChatMessage[],
+  preserveRecalledMessages = false,
 ): ChatMessage[] {
   if (incomingMessages.length === 0) {
     return existingMessages as ChatMessage[];
@@ -506,17 +527,62 @@ function mergeMessages(
       const incNonNumeric = Boolean(m.sender) && !NUMERIC_SENDER_REGEX.test(m.sender.trim());
       const replyIncNonNumeric =
         Boolean(m.reply_to_sender) && !NUMERIC_SENDER_REGEX.test(m.reply_to_sender!.trim());
-      const resolvedKind = m.kind && m.kind !== "unknown" ? m.kind : prev.kind;
-      seen.set(key, {
-        ...prev,
-        ...m,
-        kind: resolvedKind,
-        sender: incNonNumeric ? m.sender : prev.sender || m.sender,
-        sender_id: m.sender_id ?? prev.sender_id,
-        reply_to_sender: replyIncNonNumeric
-          ? m.reply_to_sender
-          : (prev.reply_to_sender ?? m.reply_to_sender),
-      });
+      const incomingRecalled = isRecalledMessage(m);
+      const prevRecalled = isRecalledMessage(prev);
+      const isRecalled = prevRecalled || incomingRecalled;
+      if (incomingRecalled && preserveRecalledMessages && hasOriginalMessageContent(prev)) {
+        seen.set(key, {
+          ...prev,
+          is_recalled: true,
+          sender: incNonNumeric ? m.sender : prev.sender || m.sender,
+          sender_id: m.sender_id ?? prev.sender_id,
+        });
+      } else if (incomingRecalled) {
+        seen.set(key, {
+          ...prev,
+          ...m,
+          ts: prev.ts > 0 ? prev.ts : m.ts,
+          time: prev.ts > 0 ? prev.time : m.time,
+          kind: "recall",
+          text: RECALLED_PLACEHOLDER,
+          is_recalled: true,
+          sticker_id: undefined,
+          sticker_cate_id: undefined,
+          sticker_type: undefined,
+          link_url: undefined,
+          link_title: undefined,
+          link_desc: undefined,
+          link_thumb: undefined,
+          link_src: undefined,
+          call_outcome: undefined,
+          call_duration_secs: undefined,
+          poll_id: undefined,
+          sender: incNonNumeric ? m.sender : prev.sender || m.sender,
+          sender_id: m.sender_id ?? prev.sender_id,
+        });
+      } else if (prevRecalled && !preserveRecalledMessages) {
+        seen.set(key, {
+          ...prev,
+          is_recalled: true,
+          kind: "recall",
+          text: RECALLED_PLACEHOLDER,
+          sender: incNonNumeric ? m.sender : prev.sender || m.sender,
+          sender_id: m.sender_id ?? prev.sender_id,
+        });
+      } else {
+        const resolvedKind = m.kind && m.kind !== "unknown" ? m.kind : prev.kind;
+        seen.set(key, {
+          ...prev,
+          ...m,
+          kind: resolvedKind,
+          is_recalled: isRecalled,
+          sender: incNonNumeric ? m.sender : prev.sender || m.sender,
+          sender_id: m.sender_id ?? prev.sender_id,
+          reply_to_sender: replyIncNonNumeric
+            ? m.reply_to_sender
+            : (prev.reply_to_sender ?? m.reply_to_sender),
+        });
+      }
     } else {
       seen.set(key, m);
     }
@@ -542,8 +608,12 @@ function mergeMessages(
   return merged;
 }
 
-export function mergeThreadInto(existing: Thread, incoming: Thread): Thread {
-  const merged = mergeMessages(existing.messages, incoming.messages);
+export function mergeThreadInto(
+  existing: Thread,
+  incoming: Thread,
+  preserveRecalledMessages = false,
+): Thread {
+  const merged = mergeMessages(existing.messages, incoming.messages, preserveRecalledMessages);
   const newest = merged.at(-1);
   const newestTs = newest ? normalizeTsMs(newest.ts) : 0;
   const existingPresTs = normalizeTsMs(existing.presentation.last_message_ts);
@@ -551,8 +621,9 @@ export function mergeThreadInto(existing: Thread, incoming: Thread): Thread {
   const useNewestMsg = Boolean(newest && newestTs >= Math.max(existingPresTs, incomingPresTs));
   const incomingPresNewer = incomingPresTs > existingPresTs;
 
-  const nextPreview = newest?.text
-    ? newest.text.replace(/\n/g, " ")
+  const newestPreview = newest ? formatThreadMessagePreview(newest, preserveRecalledMessages) : "";
+  const nextPreview = newestPreview
+    ? newestPreview
     : incomingPresNewer && incoming.preview
       ? incoming.preview
       : existing.preview || incoming.preview;
@@ -844,7 +915,7 @@ export function canAdminDeleteMessage(
     !thread.is_group ||
     !actor ||
     actor === "0" ||
-    msg.kind === "recall" ||
+    isRecalledMessage(msg) ||
     isSyntheticMessageId(msg.id)
   ) {
     return false;

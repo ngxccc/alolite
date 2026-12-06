@@ -313,6 +313,7 @@ function sampleSettings(overrides: Partial<AppSettings> = {}): AppSettings {
     archived_chat_status: false,
     display_on_recommend_friend: true,
     show_stranger_msg_directly: true,
+    preserve_recalled_messages: false,
     ...overrides,
   };
 }
@@ -1229,5 +1230,73 @@ describe("useSettingsStore.toggleArchiveThread", () => {
     expect(useSettingsStore.getState().settings?.archived_threads).toEqual([]);
     expect(useUIStore.getState().toast?.kind).toBe("error");
     expect(useUIStore.getState().toast?.message).toBe("Lỗi chuyển mục");
+  });
+});
+
+describe("preserve_recalled_messages settings propagation", () => {
+  it("propagates preserve_recalled_messages from useSettingsStore to useChatStore and masks preview on toggle OFF", async () => {
+    const base = sampleSettings();
+    const mockIpc = {
+      saveSettings: (next: typeof base) => Promise.resolve(next),
+    };
+    setIpcClient(mockIpc as unknown as Parameters<typeof setIpcClient>[0]);
+    useSettingsStore.getState().setSettings(base);
+    useChatStore.getState().setThreads([
+      {
+        id: "t-prop",
+        name: "Alice",
+        preview: "Secret text",
+        time: "10:00",
+        avatar: null,
+        is_group: false,
+        messages: [
+          {
+            id: "m-prop",
+            kind: "text",
+            sender: "Alice",
+            text: "Secret text",
+            time: "10:00",
+            is_outgoing: false,
+            ts: 1000,
+          },
+        ],
+        pinned_messages: [],
+        unread: {
+          last_seen_id: null,
+          unread_ids: [],
+          mention_ids: [],
+          muted: false,
+          muted_until: null,
+          marked_unread: false,
+        },
+        presentation: {
+          members: [],
+          member_count: null,
+          last_message_ts: 1000,
+          last_message_id: "m-prop",
+          last_sender: "Alice",
+          last_sender_id: "u1",
+          last_outgoing: false,
+          pinned: false,
+          muted: false,
+          hidden: false,
+        },
+      },
+    ]);
+
+    await useSettingsStore.getState().updateSettings({ preserve_recalled_messages: true });
+    useChatStore.getState().recallMessageLocal("t-prop", "m-prop", 1000);
+    const preservedThread = useChatStore.getState().threadsById["t-prop"];
+    expect(preservedThread?.messages[0]?.is_recalled).toBe(true);
+    expect(preservedThread?.messages[0]?.text).toBe("Secret text");
+    expect(preservedThread?.preview).toBe("[Đã thu hồi] Secret text");
+
+    // Toggle OFF immediately masks sidebar preview (INV-R3).
+    await useSettingsStore.getState().updateSettings({ preserve_recalled_messages: false });
+    const maskedThread = useChatStore.getState().threadsById["t-prop"];
+    expect(maskedThread?.preview).toBe("[Tin nhắn đã thu hồi]");
+
+    useChatStore.getState().resetChatSession();
+    resetIpcClient();
   });
 });

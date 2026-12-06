@@ -85,6 +85,7 @@ fn parse_bin_net_tlv_and_hydrate_roundtrips_photo_sticker_and_quote() {
         ts: 1_794_000_000_000,
         is_outgoing: false,
         raw_json,
+        is_recalled: false,
     };
     assert!(store.upsert_message(&sm).expect("first insert"));
     assert!(!store.upsert_message(&sm).expect("idempotent re-insert"));

@@ -186,6 +186,7 @@ fn sample_stored_message(thread_id: &str, idx: usize, ts: i64) -> StoredMessage 
         ts,
         is_outgoing: idx.is_multiple_of(2),
         raw_json: json!({"msgId": format!("msg_{thread_id}_{idx}"), "ts": ts}).to_string(),
+        is_recalled: false,
     }
 }
 

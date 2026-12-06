@@ -80,6 +80,7 @@ const baseSettings: AppSettings = {
   archived_chat_status: false,
   display_on_recommend_friend: true,
   show_stranger_msg_directly: true,
+  preserve_recalled_messages: false,
 };
 
 function thread(id: string, ts: number): Thread {
@@ -805,5 +806,83 @@ describe("priority / other inbox tabs (archivedchat)", () => {
       priorityUnread: 2,
       otherUnread: 1,
     });
+  });
+});
+
+describe("mergeThreadInto recall preservation", () => {
+  it("preserves original content, kind, and timestamp on incoming recall when enabled", () => {
+    const original = {
+      id: "m-1",
+      kind: "text" as const,
+      sender: "Alice",
+      sender_id: "u1",
+      text: "Tin nhan truoc khi thu hoi",
+      time: "10:00",
+      is_outgoing: false,
+      ts: 1000,
+      link_url: "https://example.com",
+    };
+    const recallStub = {
+      id: "m-1",
+      kind: "recall" as const,
+      sender: "Alice",
+      sender_id: "u1",
+      text: "[Tin nhắn đã thu hồi]",
+      time: "10:05",
+      is_outgoing: false,
+      ts: 5000,
+      is_recalled: true,
+    };
+    const existing = { ...thread("t1", 1000), messages: [original] };
+    const incoming = { ...thread("t1", 5000), messages: [recallStub] };
+
+    const preserved = mergeThreadInto(existing, incoming, true);
+    expect(preserved.messages[0]?.is_recalled).toBe(true);
+    expect(preserved.messages[0]?.text).toBe("Tin nhan truoc khi thu hoi");
+    expect(preserved.messages[0]?.kind).toBe("text");
+    expect(preserved.messages[0]?.ts).toBe(1000);
+    expect(preserved.messages[0]?.link_url).toBe("https://example.com");
+    expect(preserved.preview).toBe("[Đã thu hồi] Tin nhan truoc khi thu hoi");
+
+    const overwritten = mergeThreadInto(existing, incoming, false);
+    expect(overwritten.messages[0]?.is_recalled).toBe(true);
+    expect(overwritten.messages[0]?.text).toBe("[Tin nhắn đã thu hồi]");
+    expect(overwritten.messages[0]?.kind).toBe("recall");
+    expect(overwritten.messages[0]?.ts).toBe(1000);
+    expect(overwritten.messages[0]?.link_url).toBeUndefined();
+    expect(overwritten.preview).toBe("[Tin nhắn đã thu hồi]");
+  });
+
+  it("blocks group admin delete for preserved recalled message with text kind", () => {
+    const groupThread = {
+      ...thread("group_1", 1000),
+      is_group: true,
+      presentation: {
+        members: [],
+        member_count: 2,
+        last_message_ts: 1000,
+        last_message_id: "m1",
+        last_sender: "Member",
+        last_sender_id: "u2",
+        last_outgoing: false,
+        pinned: false,
+        muted: false,
+        hidden: false,
+        creator_id: "u1",
+        admin_ids: [],
+      },
+    };
+    const preservedRecalled = {
+      id: "m1",
+      kind: "text" as const,
+      sender: "Member",
+      sender_id: "u2",
+      text: "Noi dung goc",
+      time: "10:00",
+      is_outgoing: false,
+      ts: Date.now(),
+      is_recalled: true,
+    };
+    expect(canAdminDeleteMessage(groupThread, "u1", preservedRecalled)).toBe(false);
   });
 });

@@ -309,6 +309,18 @@ pub(crate) fn merge_thread_updates_in_memory(
     threads: &mut Vec<Thread>,
     updates: &[Thread],
 ) -> bool {
+    merge_thread_updates_in_memory_with_policy(
+        threads,
+        updates,
+        crate::protocol::messaging::RecallPolicy::Overwrite,
+    )
+}
+
+pub(crate) fn merge_thread_updates_in_memory_with_policy(
+    threads: &mut Vec<Thread>,
+    updates: &[Thread],
+    policy: crate::protocol::messaging::RecallPolicy,
+) -> bool {
     let mut changed = false;
     for inc in updates {
         if inc.id.is_empty() || inc.id == "0" {
@@ -347,17 +359,24 @@ pub(crate) fn merge_thread_updates_in_memory(
                 changed = true;
             }
             let mut added_msg = false;
+            let mut recalled_msg = false;
             for m in &inc.messages {
-                if !existing
-                    .messages
-                    .iter()
-                    .any(|em| !m.id.is_empty() && em.id == m.id)
-                {
-                    existing.messages.push(m.clone());
-                    added_msg = true;
+                if !m.id.is_empty() {
+                    if let Some(em) = existing.messages.iter_mut().find(|em| em.id == m.id) {
+                        if m.is_recalled_message() {
+                            let before = (em.is_recalled, em.text.clone(), em.kind);
+                            em.reconcile_incoming_with_policy(m.clone(), false, policy);
+                            if before != (em.is_recalled, em.text.clone(), em.kind) {
+                                recalled_msg = true;
+                            }
+                        }
+                        continue;
+                    }
                 }
+                existing.messages.push(m.clone());
+                added_msg = true;
             }
-            if added_msg {
+            if added_msg || recalled_msg {
                 changed = true;
             }
             if existing.messages.is_empty() {
@@ -369,6 +388,8 @@ pub(crate) fn merge_thread_updates_in_memory(
                     existing.time = inc.time.clone();
                     changed = true;
                 }
+            } else if recalled_msg {
+                sync_thread_summary(existing, SummarySyncMode::Rebuild);
             } else if added_msg {
                 sort_messages_by_ts(&mut existing.messages);
                 sync_thread_summary(existing, SummarySyncMode::Monotonic);
@@ -387,12 +408,64 @@ pub(crate) fn merge_thread_updates_in_memory(
 }
 
 pub fn merge_threads_into_cache(paths: &AppPaths, active_uin: &str, updates: &[Thread]) {
+    merge_threads_into_cache_with_policy(
+        paths,
+        active_uin,
+        updates,
+        crate::protocol::messaging::RecallPolicy::Overwrite,
+    );
+}
+
+pub fn merge_threads_into_cache_with_policy(
+    paths: &AppPaths,
+    active_uin: &str,
+    updates: &[Thread],
+    policy: crate::protocol::messaging::RecallPolicy,
+) {
     if updates.is_empty() {
         return;
     }
     with_cache_lock(paths, active_uin, || {
         let mut threads = load_threads_cache_unlocked(paths, active_uin);
-        if merge_thread_updates_in_memory(&mut threads, updates) {
+        if merge_thread_updates_in_memory_with_policy(&mut threads, updates, policy) {
+            save_threads_cache_unlocked(paths, active_uin, &threads);
+        }
+    });
+}
+
+pub fn mark_cached_message_recalled(
+    paths: &AppPaths,
+    active_uin: &str,
+    aliases: &[String],
+    msg_id: &str,
+    ts: i64,
+    policy: crate::protocol::messaging::RecallPolicy,
+) {
+    if aliases.is_empty() && msg_id.is_empty() {
+        return;
+    }
+    with_cache_lock(paths, active_uin, || {
+        let mut threads = load_threads_cache_unlocked(paths, active_uin);
+        let mut changed = false;
+        for thread in &mut threads {
+            if !aliases.is_empty() && !aliases.iter().any(|a| a == &thread.id) {
+                continue;
+            }
+            let mut thread_changed = false;
+            for msg in &mut thread.messages {
+                let matched = (!msg_id.is_empty() && msg.id == msg_id)
+                    || (msg_id.is_empty() && ts > 0 && msg.ts == ts)
+                    || (!msg_id.is_empty() && ts > 0 && msg.id.is_empty() && msg.ts == ts);
+                if matched && msg.apply_recall(policy) {
+                    thread_changed = true;
+                }
+            }
+            if thread_changed {
+                sync_thread_summary(thread, SummarySyncMode::Rebuild);
+                changed = true;
+            }
+        }
+        if changed {
             save_threads_cache_unlocked(paths, active_uin, &threads);
         }
     });
@@ -1072,5 +1145,66 @@ mod tests {
                 "no-op cache updates must not rewrite the cache file"
             );
         }
+    }
+
+    #[test]
+    fn merge_thread_updates_with_policy_handles_preserve_and_overwrite_recalls() {
+        use crate::protocol::messaging::{MessageKind, RecallPolicy, RECALLED_PLACEHOLDER};
+
+        let make_initial = || {
+            vec![Thread {
+                id: "t1".into(),
+                name: "Alice".into(),
+                preview: "Original text".into(),
+                time: "10:00".into(),
+                messages: vec![ChatMessage {
+                    id: "m1".into(),
+                    kind: MessageKind::Text,
+                    sender: "Alice".into(),
+                    text: "Original text".into(),
+                    time: "10:00".into(),
+                    ts: 1_000,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }]
+        };
+        let recall_update = vec![Thread {
+            id: "t1".into(),
+            messages: vec![ChatMessage {
+                id: "m1".into(),
+                kind: MessageKind::Recall,
+                text: RECALLED_PLACEHOLDER.into(),
+                ts: 5_000,
+                is_recalled: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }];
+
+        let mut preserved = make_initial();
+        assert!(merge_thread_updates_in_memory_with_policy(
+            &mut preserved,
+            &recall_update,
+            RecallPolicy::Preserve,
+        ));
+        assert!(preserved[0].messages[0].is_recalled);
+        assert_eq!(preserved[0].messages[0].text, "Original text");
+        assert_eq!(preserved[0].messages[0].ts, 1_000);
+        // Repeat recall delivery is idempotent (INV-4, INV-R1).
+        assert!(!merge_thread_updates_in_memory_with_policy(
+            &mut preserved,
+            &recall_update,
+            RecallPolicy::Preserve,
+        ));
+
+        let mut overwritten = make_initial();
+        assert!(merge_thread_updates_in_memory_with_policy(
+            &mut overwritten,
+            &recall_update,
+            RecallPolicy::Overwrite,
+        ));
+        assert!(overwritten[0].messages[0].is_recalled);
+        assert_eq!(overwritten[0].messages[0].text, RECALLED_PLACEHOLDER);
     }
 }

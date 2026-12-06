@@ -219,12 +219,82 @@ export type MessageBubbleClassification =
   | { kind: "file" }
   | { kind: "text" };
 
-export function isRecalledMessage(msg: Pick<ChatMessage, "text">): boolean {
-  return msg.text.trim() === "[Tin nhắn đã thu hồi]";
+export const RECALLED_PLACEHOLDER = "[Tin nhắn đã thu hồi]";
+
+export function isRecalledMessage(
+  msg: Pick<ChatMessage, "text" | "kind" | "is_recalled">,
+): boolean {
+  return (
+    Boolean(msg.is_recalled) || msg.kind === "recall" || msg.text.trim() === RECALLED_PLACEHOLDER
+  );
 }
 
-export function classifyMessageBubble(msg: ChatMessage): MessageBubbleClassification {
-  if (isRecalledMessage(msg)) return { kind: "recalled" };
+export function hasOriginalMessageContent(
+  msg: Pick<
+    ChatMessage,
+    "text" | "sticker_id" | "link_url" | "link_thumb" | "call_outcome" | "poll_id"
+  >,
+): boolean {
+  const trimmed = msg.text.trim();
+  return (
+    (trimmed !== "" && trimmed !== RECALLED_PLACEHOLDER) ||
+    Boolean(msg.sticker_id) ||
+    Boolean(msg.link_url) ||
+    Boolean(msg.link_thumb) ||
+    Boolean(msg.call_outcome) ||
+    msg.poll_id != null
+  );
+}
+
+export function isPreservedRecalledMessage(
+  msg: Pick<
+    ChatMessage,
+    | "text"
+    | "kind"
+    | "is_recalled"
+    | "sticker_id"
+    | "link_url"
+    | "link_thumb"
+    | "call_outcome"
+    | "poll_id"
+  >,
+  preserveRecalledMessages: boolean,
+): boolean {
+  return preserveRecalledMessages && isRecalledMessage(msg) && hasOriginalMessageContent(msg);
+}
+
+export function formatThreadMessagePreview(
+  msg: Pick<
+    ChatMessage,
+    | "text"
+    | "kind"
+    | "is_recalled"
+    | "sticker_id"
+    | "link_url"
+    | "link_thumb"
+    | "call_outcome"
+    | "poll_id"
+  >,
+  preserveRecalledMessages = false,
+): string {
+  if (isRecalledMessage(msg)) {
+    if (isPreservedRecalledMessage(msg, preserveRecalledMessages)) {
+      const cleaned = msg.text.replace(/\n/g, " ").trim();
+      if (cleaned) return `[Đã thu hồi] ${cleaned}`;
+    }
+    return RECALLED_PLACEHOLDER;
+  }
+  return msg.text.replace(/\n/g, " ");
+}
+
+export function classifyMessageBubble(
+  msg: ChatMessage,
+  options?: { preserveRecalledMessages?: boolean },
+): MessageBubbleClassification {
+  const preserveRecalled = options?.preserveRecalledMessages ?? false;
+  if (isRecalledMessage(msg) && !isPreservedRecalledMessage(msg, preserveRecalled)) {
+    return { kind: "recalled" };
+  }
   if (msg.sticker_id) return { kind: "sticker" };
   const pollId = extractPollIdFromMessage(msg);
   if (msg.kind === "poll" || pollId !== null) return { kind: "poll", pollId };
@@ -257,7 +327,7 @@ export function extractThreadSharedMedia(
 
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const m = messages[i];
-    if (!m) continue;
+    if (!m || isRecalledMessage(m)) continue;
     const classified = classifyMessageBubble(m);
     if (classified.kind === "photo") {
       if (photos.length < maxPhotos) photos.push(m);

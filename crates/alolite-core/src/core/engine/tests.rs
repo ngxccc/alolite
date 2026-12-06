@@ -29,6 +29,7 @@ async fn core_engine_runs_ui_free_and_queries_sqlite_store() {
                 ts: 123_456,
                 is_outgoing: false,
                 raw_json: String::new(),
+                is_recalled: false,
             })
             .unwrap();
     }
@@ -350,6 +351,7 @@ async fn load_startup_session_and_bootstrap_snapshot_hydrate_session_and_threads
                 ts: 1_700_000_000_000,
                 is_outgoing: false,
                 raw_json: String::new(),
+                is_recalled: false,
             })
             .unwrap();
     }
@@ -890,6 +892,7 @@ async fn switch_account_isolates_threads_db_cookies_and_drops_stale_ws_events() 
                 ts: 1_700_000_000_000,
                 is_outgoing: false,
                 raw_json: String::new(),
+                is_recalled: false,
             })
             .unwrap();
     };
@@ -1877,6 +1880,7 @@ async fn bootstrap_snapshot_returns_under_one_second_when_profile_and_group_host
                 ts: 1_700_000_000_000,
                 is_outgoing: false,
                 raw_json: String::new(),
+                is_recalled: false,
             })
             .unwrap();
     }

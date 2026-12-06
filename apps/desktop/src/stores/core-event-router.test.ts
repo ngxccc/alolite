@@ -78,6 +78,7 @@ function makeSettings(): AppSettings {
     archived_chat_status: false,
     display_on_recommend_friend: true,
     show_stranger_msg_directly: true,
+    preserve_recalled_messages: false,
   };
 }
 
@@ -1251,4 +1252,33 @@ describe("coreEventRouter + feature domain invariants", () => {
     expect(useChatStore.getState().threadsById.t_mute?.presentation.muted).toBe(true);
     useChatStore.getState().resetChatSession();
   });
+});
+
+it("MessageRecalled preserves original text and updates preview when preserve_recalled_messages is enabled", () => {
+  const settings = { ...makeSettings(), preserve_recalled_messages: true };
+  useChatStore.getState().applyThreadSettings(settings);
+  useChatStore.getState().setThreads([
+    makeThread("t-preserve", "Alice", 1000, [
+      {
+        id: "m-keep",
+        kind: "text",
+        sender: "Me",
+        text: "Noi dung giu lai",
+        time: "10:00",
+        is_outgoing: true,
+        ts: 1000,
+      },
+    ]),
+  ]);
+
+  dispatchCoreEvent({
+    type: "MessageRecalled",
+    payload: { thread_id: "t-preserve", msg_id: "m-keep", ts: 1000 },
+  });
+
+  const t = useChatStore.getState().threads.find((x) => x.id === "t-preserve");
+  expect(t?.messages[0]?.is_recalled).toBe(true);
+  expect(t?.messages[0]?.text).toBe("Noi dung giu lai");
+  expect(t?.preview).toBe("[Đã thu hồi] Noi dung giu lai");
+  useChatStore.getState().resetChatSession();
 });
