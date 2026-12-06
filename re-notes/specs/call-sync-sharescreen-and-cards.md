@@ -107,12 +107,18 @@ All endpoints target `voicecall` domain via `GET` with standard common query par
 
 ### 3.2 Bank Card Schema [O, I]
 
-Bank account cards are managed in the user's saved bank list and dispatched via `sendBankCard`:
+Bank account cards are managed in the user's saved bank list and dispatched via `/api/transfer/card` (`15220`):
 
-- **Outbound Payload**:
-  - `convId`: target user ID or group ID (leading group prefix stripped).
-  - `convType`: `0` (1-1 direct conversation) or `1` (group conversation).
-  - `bankCardInfo`: `{ accountId, id, bankLogo, bankName, bankNumber, bin, holderName, createdAt, updatedAt, default, isDefault, isPublic, public }`.
+- **HTTP Wire Payload (`15220` `/api/transfer/card`)**:
+  - `binBank`: NAPAS bank BIN string.
+  - `numAccBank`: bank account number string.
+  - `nameAccBank`: account holder name string.
+  - `cliMsgId`: client message timestamp/ID (`u64` epoch ms).
+  - `tsMsg`: client timestamp (`u64` epoch ms).
+  - `destUid`: target user ID or group ID (leading group prefix stripped).
+  - `destType`: `0` (1-1 direct conversation) or `1` (group conversation).
+- **Local / UI Card Record (`bankCardInfo`)**: `{ accountId, id, bankLogo, bankName, bankNumber, bin, holderName, createdAt, updatedAt, default, isDefault, isPublic, public }`.
+- **User Contact Card Dispatch (`11199` `/api/message/forward` & `11818` `/api/group/forward`)**: Uses `msgType: 6` (`MSGTYPE_FORWARD_CONTACT`) with `msgInfo: JSON.stringify({ contactUid, qrCodeUrl, phone? })` (omitting `phone` when the user disables sharing phone number; `11774`/`11827` do not carry `phone`).
 - **Client-Side Detection (`bank-parser`)**: Parses incoming/outgoing text for `accountNumberEntity` and `bankNameEntities` with per-entity confidence `probability` to surface quick-send bank card prompts.
 - **Exact Server Wire `msgType` for Delivered Bank Cards**: Unverified at runtime [U] (likely carried via `chat.ecard` or `chat.recommended` envelope).
 
