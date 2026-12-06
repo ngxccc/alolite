@@ -73,7 +73,7 @@ export function PhotoMessageMedia({
   flush?: boolean;
   onOpenViewer: (texKey: string, fullUrl: string) => void;
 }) {
-  const { isGif, initialSrc, fallbackSrc, fullUrl } = resolvePhotoMediaUrls(msg);
+  const { isGif, isHd, initialSrc, fallbackSrc, fullUrl } = resolvePhotoMediaUrls(msg);
   const [src, setSrc] = useState(initialSrc);
   const [loadFailed, setLoadFailed] = useState(false);
   const key = `img_${msg.id || msg.ts}`;
@@ -87,9 +87,11 @@ export function PhotoMessageMedia({
     <div className="flex flex-col">
       {src && !loadFailed ? (
         <div className="relative">
-          <Badge className="absolute top-2 left-2 z-10 h-auto rounded bg-black/60 px-1.5 py-0.5 text-xs font-bold text-white">
-            {isGif ? "GIF" : "HD"}
-          </Badge>
+          {(isGif || isHd) && (
+            <Badge className="absolute top-2 left-2 z-10 h-auto rounded bg-black/60 px-1.5 py-0.5 text-xs font-bold text-white">
+              {isGif ? "GIF" : "HD"}
+            </Badge>
+          )}
           <img
             src={src}
             alt={msg.link_title ?? "Hình ảnh"}

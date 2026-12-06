@@ -347,20 +347,82 @@ export function extractThreadSharedMedia(
 export interface PhotoMediaUrls {
   rawUrl: string;
   isGif: boolean;
+  isHd: boolean;
   initialSrc: string;
   fallbackSrc: string;
   fullUrl: string;
 }
 
+function isTruthyHdValue(raw: unknown): boolean {
+  if (typeof raw === "boolean") return raw;
+  if (typeof raw === "number") return Number.isFinite(raw) && raw > 0;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim().toLowerCase();
+    if (!trimmed || trimmed === "0" || trimmed === "false" || trimmed === "null") {
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+function isPositiveSizeValue(raw: unknown): boolean {
+  if (typeof raw === "number") return Number.isFinite(raw) && raw > 0;
+  if (typeof raw === "string") {
+    const parsed = Number(raw.trim());
+    return Number.isFinite(parsed) && parsed > 0;
+  }
+  return false;
+}
+
+function hasHdMetadataInValue(value: unknown, depth = 0): boolean {
+  if (!value || depth > 4) return false;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed.startsWith("{")) return false;
+    try {
+      return hasHdMetadataInValue(JSON.parse(trimmed), depth + 1);
+    } catch {
+      return false;
+    }
+  }
+  if (typeof value !== "object" || Array.isArray(value)) return false;
+  const rec = value as Record<string, unknown>;
+  if (
+    isTruthyHdValue(rec.isHd ?? rec.is_hd ?? rec.isHD) ||
+    isTruthyHdValue(rec.hdUrl ?? rec.hd_url ?? rec.hd) ||
+    isPositiveSizeValue(rec.hdSize ?? rec.hdsize ?? rec.hd_size)
+  ) {
+    return true;
+  }
+  if (rec.params !== undefined && hasHdMetadataInValue(rec.params, depth + 1)) {
+    return true;
+  }
+  if (rec.content !== undefined && hasHdMetadataInValue(rec.content, depth + 1)) {
+    return true;
+  }
+  if (rec.meta !== undefined && hasHdMetadataInValue(rec.meta, depth + 1)) {
+    return true;
+  }
+  return false;
+}
+
+export function isHdPhotoMessage(msg: ChatMessage): boolean {
+  if (hasHdMetadataInValue(msg.wire_ref?.fields)) return true;
+  if (hasHdMetadataInValue(msg.history_source)) return true;
+  return false;
+}
+
 export function resolvePhotoMediaUrls(msg: ChatMessage): PhotoMediaUrls {
   const rawUrl = msg.link_url ?? (isGifUrl(msg.text) ? msg.text.trim() : "");
   const isGif = msg.kind === "gif" || isGifUrl(rawUrl) || isGifUrl(msg.link_title);
+  const isHd = !isGif && isHdPhotoMessage(msg);
   const initialSrc = isGif
     ? rawUrl || jxlToJpgUrl(msg.link_thumb ?? "")
     : jxlToJpgUrl(msg.link_thumb ?? rawUrl);
   const fallbackSrc = isGif ? jxlToJpgUrl(msg.link_thumb ?? "") : jxlToJpgUrl(rawUrl);
   const fullUrl = rawUrl || initialSrc;
-  return { rawUrl, isGif, initialSrc, fallbackSrc, fullUrl };
+  return { rawUrl, isGif, isHd, initialSrc, fallbackSrc, fullUrl };
 }
 
 export function resolveVideoFileName(linkTitle?: string | null): string {

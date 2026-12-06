@@ -283,4 +283,67 @@ describe("preserved recalled messages", () => {
     expect(shared.files).toHaveLength(0);
     expect(shared.links).toHaveLength(0);
   });
+
+  it("only marks photo messages as HD when wire or history metadata carries HD fields", () => {
+    const basePhoto = {
+      id: "m-std",
+      kind: "photo" as const,
+      sender: "Alice",
+      text: "[Hình ảnh]",
+      time: "13:18",
+      is_outgoing: false,
+      ts: 3000,
+      link_url: "https://f10-zpg-r.zdn.vn/jpg/std.jpg",
+      link_thumb: "https://f10-zpg-r.zdn.vn/jpg/thumb.jpg",
+    };
+
+    expect(resolvePhotoMediaUrls(basePhoto).isHd).toBe(false);
+    expect(
+      resolvePhotoMediaUrls({
+        ...basePhoto,
+        wire_ref: {
+          fields: {
+            content: { params: JSON.stringify({ width: 1080, height: 1920, hd: "", hdsize: 0 }) },
+          },
+        },
+      }).isHd,
+    ).toBe(false);
+
+    expect(
+      resolvePhotoMediaUrls({
+        ...basePhoto,
+        wire_ref: {
+          fields: {
+            content: {
+              params: JSON.stringify({
+                width: 1080,
+                height: 1920,
+                hd: "https://f10-zpg-r.zdn.vn/jpg/hd.jpg",
+              }),
+            },
+          },
+        },
+      }).isHd,
+    ).toBe(true);
+
+    expect(
+      resolvePhotoMediaUrls({
+        ...basePhoto,
+        wire_ref: {
+          fields: {
+            content: { params: JSON.stringify({ hdSize: "204800" }) },
+          },
+        },
+      }).isHd,
+    ).toBe(true);
+
+    expect(
+      resolvePhotoMediaUrls({
+        ...basePhoto,
+        kind: "gif",
+        link_url: "https://media.giphy.com/test.gif",
+        wire_ref: { fields: { hd: "https://media.giphy.com/test.gif" } },
+      }),
+    ).toMatchObject({ isGif: true, isHd: false });
+  });
 });
