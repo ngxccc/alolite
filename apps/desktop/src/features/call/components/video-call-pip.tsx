@@ -22,6 +22,20 @@ import { UserAvatar } from "@/shared/ui/user-avatar";
 import { formatCallDuration } from "@/shared/utils/text";
 import { useCallStore, useMediaCacheStore, useUIStore } from "@/stores";
 
+export function isVideoCallPipVisible(state: {
+  phase: string;
+  isPip: boolean;
+  isVideo: boolean;
+  isCameraEnabled: boolean;
+  isScreenSharing: boolean;
+}): boolean {
+  return (
+    state.phase !== "idle" &&
+    state.phase !== "incoming_ringing" &&
+    (state.isPip || state.isVideo || state.isCameraEnabled || state.isScreenSharing)
+  );
+}
+
 interface VideoCallPipProps {
   elapsedSecs: number;
 }
@@ -79,10 +93,13 @@ export function VideoCallPip({ elapsedSecs }: VideoCallPipProps) {
     }
   }, [remoteVideoFrame]);
 
-  const visible =
-    phase !== "idle" &&
-    phase !== "incoming_ringing" &&
-    (isPip || isVideo || isCameraEnabled || isScreenSharing);
+  const visible = isVideoCallPipVisible({
+    phase,
+    isPip,
+    isVideo,
+    isCameraEnabled,
+    isScreenSharing,
+  });
 
   if (!visible) {
     return null;
