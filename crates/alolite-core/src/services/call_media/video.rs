@@ -994,7 +994,12 @@ mod native_openh264 {
 
     impl OpenH264Encoder {
         pub fn new(width: u32, height: u32, bitrate_bps: u32, fps: u32) -> Result<Self> {
-            if width == 0 || height == 0 || width % 2 != 0 || height % 2 != 0 || fps == 0 {
+            if width == 0
+                || height == 0
+                || !width.is_multiple_of(2)
+                || !height.is_multiple_of(2)
+                || fps == 0
+            {
                 bail!("invalid OpenH264 encoder dimensions {width}x{height}@{fps}");
             }
             // SAFETY: width, height, bitrate_bps, and fps are validated positive/even above.
@@ -1206,7 +1211,12 @@ impl V4l2FfmpegCamera {
         if !is_valid_v4l2_device_id(device_id) {
             bail!("invalid V4L2 camera device id: {device_id}");
         }
-        if width == 0 || height == 0 || width % 2 != 0 || height % 2 != 0 || fps == 0 {
+        if width == 0
+            || height == 0
+            || !width.is_multiple_of(2)
+            || !height.is_multiple_of(2)
+            || fps == 0
+        {
             bail!("invalid camera dimensions {width}x{height}@{fps}");
         }
         let size_arg = format!("{width}x{height}");
@@ -1265,6 +1275,10 @@ impl V4l2FfmpegCamera {
                     }
                     let ts = frame_index.saturating_mul(frame_step_ms);
                     frame_index = frame_index.saturating_add(1);
+                    #[allow(
+                        clippy::let_underscore_must_use,
+                        reason = "best-effort non-blocking frame send on bounded capture channel"
+                    )]
                     let _ = tx.try_send(I420Frame {
                         width,
                         height,
@@ -1320,6 +1334,7 @@ impl CameraBackend for V4l2FfmpegCamera {
 
 pub struct VideoCallPipeline {
     camera: Box<dyn CameraBackend>,
+    screen: Option<Box<dyn super::screen::ScreenCaptureBackend>>,
     encoder: Box<dyn VideoEncoderBackend>,
     decoder: Box<dyn VideoDecoderBackend>,
     assembler: VideoAssembler,
@@ -1337,6 +1352,7 @@ impl VideoCallPipeline {
     ) -> Self {
         Self {
             camera,
+            screen: None,
             encoder,
             decoder,
             assembler: VideoAssembler::new(group),
@@ -1345,11 +1361,48 @@ impl VideoCallPipeline {
         }
     }
 
+    pub fn set_screen_capture(
+        &mut self,
+        mut screen: Option<Box<dyn super::screen::ScreenCaptureBackend>>,
+    ) {
+        if let Some(prev) = self.screen.as_mut() {
+            prev.close();
+        }
+        if let Some(next) = screen.as_mut() {
+            if let Err(err) = next.open() {
+                crate::logger::log_tag(
+                    "call::video",
+                    crate::logger::LogLevel::Warn,
+                    &format!("screen capture open failed: {err}"),
+                );
+            }
+        }
+        self.screen = screen;
+    }
+
+    pub fn capture_screen_and_packetize(&mut self, rtp_ts: u32) -> Result<Vec<VideoRtpPacket>> {
+        let Some(screen) = self.screen.as_mut() else {
+            return Ok(Vec::new());
+        };
+        let Some(frame) = screen.read_frame()? else {
+            return Ok(Vec::new());
+        };
+        self.encode_and_packetize_i420(&frame, rtp_ts)
+    }
+
     pub fn capture_and_packetize(&mut self, rtp_ts: u32) -> Result<Vec<VideoRtpPacket>> {
         let Some(frame) = self.camera.read_i420_frame()? else {
             return Ok(Vec::new());
         };
-        let Some(encoded) = self.encoder.encode_i420(&frame)? else {
+        self.encode_and_packetize_i420(&frame, rtp_ts)
+    }
+
+    fn encode_and_packetize_i420(
+        &mut self,
+        frame: &I420Frame,
+        rtp_ts: u32,
+    ) -> Result<Vec<VideoRtpPacket>> {
+        let Some(encoded) = self.encoder.encode_i420(frame)? else {
             return Ok(Vec::new());
         };
         let pt = if encoded.is_keyframe {
