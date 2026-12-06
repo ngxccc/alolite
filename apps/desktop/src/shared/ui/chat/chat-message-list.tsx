@@ -1,17 +1,15 @@
 import { ArrowDown } from "lucide-react";
 import { Button } from "@/shared/ui/button";
-import { isNearBottom, shouldAutoStickOnResize } from "@/shared/domain/scroll";
 import { cn } from "cn";
-import { forwardRef, useCallback, useEffect, useRef, useState } from "react";
+import { forwardRef } from "react";
 
 export interface ChatMessageListProps extends React.HTMLAttributes<HTMLDivElement> {
-  smooth?: boolean;
+  isAtBottom?: boolean;
   showScrollToBottom?: boolean;
-  stickToBottomSignal?: number;
-  suspendAutoStick?: boolean;
   newMessagesCount?: number;
   onScrollToBottom?: () => void;
   floatingActions?: React.ReactNode;
+  contentRef?: React.Ref<HTMLDivElement>;
 }
 
 export const ChatMessageList = forwardRef<HTMLDivElement, ChatMessageListProps>(
@@ -19,98 +17,20 @@ export const ChatMessageList = forwardRef<HTMLDivElement, ChatMessageListProps>(
     {
       className,
       children,
-      smooth = false,
+      isAtBottom = true,
       showScrollToBottom = true,
-      stickToBottomSignal = 0,
-      suspendAutoStick = false,
       newMessagesCount = 0,
       onScrollToBottom,
       floatingActions,
-      onScroll,
+      contentRef,
       ...props
     },
     ref,
   ) => {
-    const scrollElRef = useRef<HTMLDivElement | null>(null);
-    const contentRef = useRef<HTMLDivElement | null>(null);
-    const isAtBottomRef = useRef(true);
-    const suspendAutoStickRef = useRef(suspendAutoStick);
-    suspendAutoStickRef.current = suspendAutoStick;
-    const [isAtBottom, setIsAtBottom] = useState(true);
-
-    useEffect(() => {
-      if (suspendAutoStick) {
-        isAtBottomRef.current = false;
-      }
-    }, [suspendAutoStick]);
-
-    const setMergedRef = useCallback(
-      (node: HTMLDivElement | null) => {
-        scrollElRef.current = node;
-        if (typeof ref === "function") {
-          ref(node);
-        } else if (ref) {
-          ref.current = node;
-        }
-      },
-      [ref],
-    );
-
-    const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
-      onScroll?.(e);
-      const target = e.currentTarget;
-      const atBottom = isNearBottom(target.scrollHeight, target.scrollTop, target.clientHeight);
-      isAtBottomRef.current = atBottom;
-      setIsAtBottom(atBottom);
-    };
-
-    useEffect(() => {
-      if (stickToBottomSignal <= 0) return;
-      isAtBottomRef.current = true;
-      setIsAtBottom(true);
-      const scroller = scrollElRef.current;
-      if (scroller) {
-        scroller.scrollTop = scroller.scrollHeight;
-      }
-    }, [stickToBottomSignal]);
-
-    useEffect(() => {
-      const content = contentRef.current;
-      const scroller = scrollElRef.current;
-      if (!content || !scroller || typeof ResizeObserver === "undefined") return;
-
-      const observer = new ResizeObserver(() => {
-        if (
-          shouldAutoStickOnResize({
-            isAtBottom: isAtBottomRef.current,
-            suspendAutoStick: suspendAutoStickRef.current,
-          })
-        ) {
-          scroller.scrollTop = scroller.scrollHeight;
-        }
-      });
-      observer.observe(content);
-      return () => observer.disconnect();
-    }, []);
-
-    const scrollToBottom = () => {
-      const container = scrollElRef.current;
-      if (container) {
-        isAtBottomRef.current = true;
-        setIsAtBottom(true);
-        onScrollToBottom?.();
-        container.scrollTo({
-          top: container.scrollHeight,
-          behavior: smooth ? "smooth" : "auto",
-        });
-      }
-    };
-
     return (
       <div className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col">
         <div
-          ref={setMergedRef}
-          onScroll={handleScroll}
+          ref={ref}
           className={cn(
             "flex flex-1 flex-col overflow-x-hidden overflow-y-auto px-4 py-3",
             className,
@@ -126,7 +46,7 @@ export const ChatMessageList = forwardRef<HTMLDivElement, ChatMessageListProps>(
           {floatingActions ? <div className="pointer-events-auto">{floatingActions}</div> : null}
           {showScrollToBottom ? (
             <Button
-              onClick={scrollToBottom}
+              onClick={onScrollToBottom}
               size={newMessagesCount > 0 ? "sm" : "icon"}
               variant={newMessagesCount > 0 ? "default" : "outline"}
               className={cn(

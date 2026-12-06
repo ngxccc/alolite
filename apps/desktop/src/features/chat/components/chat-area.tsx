@@ -1,22 +1,13 @@
-import {
-  computePollActivityCollapseMap,
-  extractPollIdFromMessage,
-  resolvePrimaryPollMessageKeys,
-} from "@/shared/domain/polls";
+import { buildPollTimelineProjection, extractPollIdFromMessage } from "@/shared/domain/polls";
 import { shouldRefreshPeerPresence } from "@/shared/domain/presence";
-import { isRecalledMessage } from "@/shared/domain/messages";
+import { isRecalledMessage, resolveMessageDomKey } from "@/shared/domain/messages";
 import { ArrowUp } from "lucide-react";
-import {
-  REACTION_JUMP_AUTO_DISMISS_MS,
-  resolveUnreadReactionJumpTarget,
-  shouldShowReactionJumpButton,
-} from "@/shared/domain/reaction-jump";
 import { isCloudThread } from "@/shared/domain/threads";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { Thread } from "@/shared/types/ipc.generated";
 import { cn } from "cn";
 import { dayKey, matchesVnQuery } from "@/shared/utils/text";
-import { checkFriendStatus, loadGroupHistory, sendReactSeen } from "@/shared/commands";
+import { checkFriendStatus, loadGroupHistory } from "@/shared/commands";
 import { Button } from "@/shared/ui/button";
 import { ChatMessageList } from "@/shared/ui/chat";
 import { ReactionBadge } from "./message-reactions";
@@ -35,6 +26,7 @@ import { ChatHistoryBanners } from "./chat-history-banners";
 import { collectThreadMentionNames } from "@/features/chat/utils/mentions";
 import { MessageBubble } from "./message-bubble";
 import { useChatScroll } from "./use-chat-scroll";
+import { useReactionJump } from "./use-reaction-jump";
 import { useSenderLookup } from "./use-sender-lookup";
 
 const EMPTY_MENTION_NAMES: readonly string[] = [];
@@ -49,7 +41,6 @@ export function ChatArea() {
   const localHistoryPageByThread = useChatStore((s) => s.localHistoryPageByThread);
   const quoteHighlightId = useChatStore((s) => s.quoteHighlightId);
   const toggleInfoDrawer = useChatStore((s) => s.toggleInfoDrawer);
-  const clearUnreadReactionLocal = useChatStore((s) => s.clearUnreadReactionLocal);
   const inChatSearchOpen = useUIStore((s) => s.inChatSearchOpen);
   const inChatSearchQuery = useUIStore((s) => s.inChatSearchQuery);
   const friendStatusByUid = useContactsStore((s) => s.friendStatusByUid);
@@ -116,79 +107,43 @@ export function ChatArea() {
     }
   }, [thread, friendStatusByUid]);
 
+  const syncTargetInViewportRef = useRef<(() => void) | null>(null);
+
   const {
     scrollRef,
+    contentRef,
     msgRefs,
+    isAtBottom,
+    newMessagesBelowCount,
+    handleScroll,
+    scrollToBottom,
+    jumpToMessageKey,
     jumpToQuoted,
     jumpToMessageById,
     isMessageVisibleInViewport,
-    handleScroll,
-    stickToBottomSignal,
-    newMessagesBelowCount,
-    clearNewMessagesBelow,
   } = useChatScroll({
     thread,
     visibleMessages,
     quoteHighlightId,
+    onViewportLayoutChange: () => syncTargetInViewportRef.current?.(),
   });
 
-  const [dismissedReactionIds, setDismissedReactionIds] = useState<Set<string>>(() => new Set());
-  const reactionJumpTarget = useMemo(
-    () => resolveUnreadReactionJumpTarget(thread, dismissedReactionIds),
-    [thread, dismissedReactionIds],
-  );
-  const [targetInViewport, setTargetInViewport] = useState(false);
-
-  const dismissReactionJump = useCallback(
-    (reactionId: string) => {
-      setDismissedReactionIds((prev) => {
-        if (prev.has(reactionId)) return prev;
-        const next = new Set(prev);
-        next.add(reactionId);
-        return next;
-      });
-      if (thread) {
-        clearUnreadReactionLocal(thread.id, reactionId);
-        void sendReactSeen(thread.id, thread.is_group, [reactionId]);
-      }
-    },
-    [thread, clearUnreadReactionLocal],
-  );
-
-  const dismissReactionJumpRef = useRef(dismissReactionJump);
-  dismissReactionJumpRef.current = dismissReactionJump;
-
-  const reactionTargetId = reactionJumpTarget?.reactionId ?? null;
-  const reactionTargetKey = reactionJumpTarget?.msgKey ?? null;
-
-  useEffect(() => {
-    if (!reactionTargetKey) {
-      setTargetInViewport(false);
-      return;
-    }
-    setTargetInViewport(isMessageVisibleInViewport(reactionTargetKey));
-  }, [reactionTargetKey, isMessageVisibleInViewport]);
+  const { reactionJumpTarget, showReactionJump, dismissReactionJump, syncTargetInViewport } =
+    useReactionJump({
+      thread,
+      visibleMessages,
+      newMessagesBelowCount,
+      isMessageVisibleInViewport,
+    });
+  syncTargetInViewportRef.current = syncTargetInViewport;
 
   const handleChatScroll = useCallback(() => {
     handleScroll();
-    if (reactionTargetKey) {
-      setTargetInViewport(isMessageVisibleInViewport(reactionTargetKey));
-    }
-  }, [handleScroll, reactionTargetKey, isMessageVisibleInViewport]);
+    syncTargetInViewport();
+  }, [handleScroll, syncTargetInViewport]);
 
-  const showReactionJump = shouldShowReactionJumpButton({
-    hasTarget: Boolean(reactionTargetId),
-    unreadJumpVisible: newMessagesBelowCount > 0,
-    targetAlreadyVisible: targetInViewport,
-  });
-
-  useEffect(() => {
-    if (!showReactionJump || !reactionTargetId) return;
-    const timer = window.setTimeout(() => {
-      dismissReactionJumpRef.current(reactionTargetId);
-    }, REACTION_JUMP_AUTO_DISMISS_MS);
-    return () => window.clearTimeout(timer);
-  }, [showReactionJump, reactionTargetId]);
+  const { primaryPollKeys, hiddenPollActivityKeys, pollActivitySummaryByKey, pollCountByPollId } =
+    useMemo(() => buildPollTimelineProjection(visibleMessages, dayKey), [visibleMessages]);
 
   if (!thread) {
     return (
@@ -210,17 +165,6 @@ export function ChatArea() {
 
   let prevDay = "";
 
-  const primaryPollKeys = resolvePrimaryPollMessageKeys(visibleMessages);
-  const { hiddenKeys: hiddenPollActivityKeys, summaryByKey: pollActivitySummaryByKey } =
-    computePollActivityCollapseMap(visibleMessages, primaryPollKeys, dayKey);
-  const pollCountByPollId = new Map<number, number>();
-  for (const m of visibleMessages) {
-    const pid = extractPollIdFromMessage(m);
-    if (pid !== null) {
-      pollCountByPollId.set(pid, (pollCountByPollId.get(pid) ?? 0) + 1);
-    }
-  }
-
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-canvas">
       <ChatHeader thread={thread} />
@@ -233,11 +177,11 @@ export function ChatArea() {
 
       <ChatMessageList
         ref={scrollRef}
+        contentRef={contentRef}
         onScroll={handleChatScroll}
-        stickToBottomSignal={stickToBottomSignal}
-        suspendAutoStick={Boolean(quoteHighlightId)}
+        isAtBottom={isAtBottom}
         newMessagesCount={newMessagesBelowCount}
-        onScrollToBottom={clearNewMessagesBelow}
+        onScrollToBottom={() => scrollToBottom(true)}
         floatingActions={
           showReactionJump && reactionJumpTarget ? (
             <Button
@@ -266,7 +210,7 @@ export function ChatArea() {
         />
 
         {visibleMessages.map((msg, idx) => {
-          const msgKey = msg.id || msg.client_message_id || `${msg.ts}_${idx}`;
+          const msgKey = resolveMessageDomKey(msg, idx);
           if (hiddenPollActivityKeys.has(msgKey)) return null;
 
           const dk = dayKey(msg.ts);
@@ -283,9 +227,6 @@ export function ChatArea() {
           return (
             <div
               key={msgKey}
-              ref={(el) => {
-                msgRefs.current[msgKey] = el;
-              }}
               className={cn("flex min-w-0 flex-col", isGroupedWithPrev ? "mt-0.5" : "mt-2")}
             >
               {showDivider ? <DateDivider ts={msg.ts} /> : null}
@@ -311,17 +252,10 @@ export function ChatArea() {
                       msgPollId !== null ? (pollCountByPollId.get(msgPollId) ?? 1) : 1
                     }
                     onJumpToPrimaryPoll={
-                      primaryKey
-                        ? () => {
-                            const target = msgRefs.current[primaryKey];
-                            target?.scrollIntoView({ behavior: "smooth", block: "center" });
-                          }
-                        : undefined
+                      primaryKey ? () => jumpToMessageKey(primaryKey) : undefined
                     }
                     setRef={(el) => {
-                      if (el) {
-                        msgRefs.current[msgKey] = el;
-                      }
+                      msgRefs.current[msgKey] = el;
                     }}
                   />
                 );

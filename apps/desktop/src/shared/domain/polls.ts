@@ -5,6 +5,7 @@ import type {
   PollUpdateAction,
   Thread,
 } from "@/shared/types/ipc.generated";
+import { resolveMessageDomKey } from "./messages";
 import { normalizeTsMs } from "@/shared/utils/text";
 
 export const MIN_POLL_OPTIONS = 2;
@@ -154,7 +155,7 @@ export function resolvePrimaryPollMessageKeys(
     const msg = messages[idx]!;
     const pollId = extractPollIdFromMessage(msg);
     if (pollId === null) continue;
-    const msgKey = msg.id || `${msg.ts}_${idx}`;
+    const msgKey = resolveMessageDomKey(msg, idx);
     const action = extractPollMessageAction(msg);
 
     if (!primaryByPollId.has(pollId)) {
@@ -216,7 +217,7 @@ export function computePollActivityCollapseMap(
 
   for (let idx = 0; idx < messages.length; idx++) {
     const msg = messages[idx]!;
-    const msgKey = msg.id || `${msg.ts}_${idx}`;
+    const msgKey = resolveMessageDomKey(msg, idx);
     const pollId = extractPollIdFromMessage(msg);
     const primaryKey = pollId !== null ? primaryByPollId.get(pollId) : undefined;
     const isActivityOnly = Boolean(pollId !== null && primaryKey && primaryKey !== msgKey);
@@ -242,6 +243,35 @@ export function computePollActivityCollapseMap(
   flushRun();
 
   return { hiddenKeys, summaryByKey };
+}
+
+export interface PollTimelineProjection {
+  readonly primaryPollKeys: Map<number, string>;
+  readonly hiddenPollActivityKeys: Set<string>;
+  readonly pollActivitySummaryByKey: Map<string, CollapsedPollActivityInfo>;
+  readonly pollCountByPollId: Map<number, number>;
+}
+
+export function buildPollTimelineProjection(
+  messages: readonly ChatMessage[],
+  getDayKey: (ts: number) => string,
+): PollTimelineProjection {
+  const primaryPollKeys = resolvePrimaryPollMessageKeys(messages);
+  const { hiddenKeys: hiddenPollActivityKeys, summaryByKey: pollActivitySummaryByKey } =
+    computePollActivityCollapseMap(messages, primaryPollKeys, getDayKey);
+  const pollCountByPollId = new Map<number, number>();
+  for (const m of messages) {
+    const pid = extractPollIdFromMessage(m);
+    if (pid !== null) {
+      pollCountByPollId.set(pid, (pollCountByPollId.get(pid) ?? 0) + 1);
+    }
+  }
+  return {
+    primaryPollKeys,
+    hiddenPollActivityKeys,
+    pollActivitySummaryByKey,
+    pollCountByPollId,
+  };
 }
 
 export function validateCreatePollDraft(
