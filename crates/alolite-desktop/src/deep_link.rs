@@ -92,6 +92,9 @@ pub fn focus_main_window(app: &AppHandle) {
             );
         }
     }
+    if let Some(state) = app.try_state::<crate::commands::AppCoreState>() {
+        state.notifications.on_window_shown();
+    }
 }
 
 #[must_use = "returns false when the URL is not a recognized zalo:// deep link"]

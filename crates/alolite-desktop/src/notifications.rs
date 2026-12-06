@@ -255,6 +255,22 @@ impl NotificationController {
         }
     }
 
+    pub fn on_window_hidden(&self) {
+        let mut tracker = self
+            .tracker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        tracker.on_window_hidden();
+    }
+
+    pub fn on_window_shown(&self) {
+        let mut tracker = self
+            .tracker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        tracker.on_window_shown();
+    }
+
     pub fn handle_core_event(&self, event: &CoreEvent) {
         // High-frequency telemetry/media events never affect notification state.
         if matches!(
@@ -296,7 +312,11 @@ fn query_window_focus(app: &AppHandle) -> WindowFocusState {
 }
 
 fn clear_all_notifications_with(
-    #[cfg_attr(target_os = "linux", allow(unused_variables))] app: &AppHandle,
+    #[cfg_attr(
+        target_os = "linux",
+        allow(unused_variables, reason = "used on non-Linux targets")
+    )]
+    app: &AppHandle,
     targets: &Arc<Mutex<ActiveTargets>>,
     #[cfg(target_os = "linux")] linux_handles: &Arc<
         Mutex<HashMap<i32, Arc<notify_rust::NotificationHandle>>>,
@@ -343,7 +363,11 @@ fn clear_all_notifications_with(
 }
 
 fn dismiss_thread_notifications_with(
-    #[cfg_attr(target_os = "linux", allow(unused_variables))] app: &AppHandle,
+    #[cfg_attr(
+        target_os = "linux",
+        allow(unused_variables, reason = "used on non-Linux targets")
+    )]
+    app: &AppHandle,
     targets: &Arc<Mutex<ActiveTargets>>,
     #[cfg(target_os = "linux")] linux_handles: &Arc<
         Mutex<HashMap<i32, Arc<notify_rust::NotificationHandle>>>,
@@ -578,6 +602,7 @@ fn dispatch_os_notification(
                 return;
             }
 
+            let thread_id = note.target.thread_id.clone();
             let app_for_show = app.clone();
             let show_res = tauri::async_runtime::spawn_blocking(move || {
                 let builder = app_for_show
@@ -616,7 +641,9 @@ fn dispatch_os_notification(
                     logger::log_tag(
                         "notifications",
                         logger::LogLevel::Warn,
-                        &format!("failed to show OS notification: {err}"),
+                        &format!(
+                            "failed to show OS notification (id={id}, thread_id={thread_id}): {err}"
+                        ),
                     );
                 }
                 Err(err) => {
@@ -627,7 +654,9 @@ fn dispatch_os_notification(
                     logger::log_tag(
                         "notifications",
                         logger::LogLevel::Warn,
-                        &format!("notification show task panicked: {err}"),
+                        &format!(
+                            "notification show task panicked (id={id}, thread_id={thread_id}): {err}"
+                        ),
                     );
                 }
             }

@@ -73,6 +73,8 @@ pub struct DesktopNotificationTracker {
     notification_show_avatar: bool,
     policy: ThreadPolicyState,
     active_thread_id: Option<String>,
+    window_hidden: bool,
+    suspended_active_thread_id: Option<String>,
     seen_keys: HashSet<String>,
     seen_order: VecDeque<String>,
     active_incoming_call_peer: Option<String>,
@@ -92,6 +94,8 @@ impl DesktopNotificationTracker {
             notification_show_avatar: true,
             policy: ThreadPolicyState::new(),
             active_thread_id: None,
+            window_hidden: false,
+            suspended_active_thread_id: None,
             seen_keys: HashSet::new(),
             seen_order: VecDeque::new(),
             active_incoming_call_peer: None,
@@ -117,9 +121,32 @@ impl DesktopNotificationTracker {
     }
 
     pub fn set_active_thread(&mut self, thread_id: Option<String>) {
-        self.active_thread_id = thread_id
+        let next = thread_id
             .map(|id| id.trim().to_string())
             .filter(|id| !id.is_empty());
+        if self.window_hidden {
+            self.suspended_active_thread_id = next;
+            self.active_thread_id = None;
+        } else {
+            self.active_thread_id = next;
+            self.suspended_active_thread_id = None;
+        }
+    }
+
+    pub fn on_window_hidden(&mut self) {
+        self.window_hidden = true;
+        if let Some(id) = self.active_thread_id.take() {
+            self.suspended_active_thread_id = Some(id);
+        }
+    }
+
+    pub fn on_window_shown(&mut self) {
+        self.window_hidden = false;
+        if self.active_thread_id.is_none() {
+            self.active_thread_id = self.suspended_active_thread_id.take();
+        } else {
+            self.suspended_active_thread_id = None;
+        }
     }
 
     #[allow(dead_code, reason = "used by unit tests")]
@@ -161,6 +188,7 @@ impl DesktopNotificationTracker {
             CoreEvent::SettingsUpdated(settings) => {
                 self.enable_notifications = settings.enable_notifications;
                 self.play_notification_sound = settings.play_notification_sound;
+                self.notification_show_avatar = settings.notification_show_avatar;
                 Vec::new()
             }
             CoreEvent::LoggedOut
@@ -218,6 +246,7 @@ impl DesktopNotificationTracker {
 
     fn clear_session_state(&mut self) {
         self.active_thread_id = None;
+        self.suspended_active_thread_id = None;
         self.seen_keys.clear();
         self.seen_order.clear();
         self.active_incoming_call_peer = None;
@@ -234,6 +263,9 @@ impl DesktopNotificationTracker {
         }
         if self.policy.is_hidden(thread_id) || self.policy.is_muted_at(thread_id, now_unix) {
             return true;
+        }
+        if self.window_hidden {
+            return false;
         }
         focus.is_actively_focused()
             && !thread_id.is_empty()
@@ -1824,5 +1856,263 @@ mod tests {
         preserved.kind = MessageKind::Text;
         preserved.is_recalled = true;
         assert!(!is_notifiable_message(&preserved));
+    }
+
+    #[test]
+    fn window_hidden_suspends_active_thread_and_emits_despite_stale_focused_state() {
+        let mut tracker = DesktopNotificationTracker::new();
+        tracker.set_active_thread(Some("t1".into()));
+
+        tracker.on_window_hidden();
+        tracker.on_window_hidden();
+        assert_eq!(tracker.active_thread_id(), None);
+
+        let stale_focused = WindowFocusState {
+            visible: true,
+            minimized: false,
+            focused: true,
+        };
+        let t1 = sample_thread(
+            "t1",
+            "An",
+            false,
+            vec![sample_msg("1001", "An", "Chào lúc ẩn tray", false)],
+        );
+        let notes = tracker.handle_event_at(
+            &CoreEvent::WsMessagesReceived(vec![t1]),
+            stale_focused,
+            1_000,
+        );
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].target.thread_id, "t1");
+        assert_eq!(notes[0].body, "Chào lúc ẩn tray");
+    }
+
+    #[test]
+    fn window_shown_restores_suspended_active_thread_and_resumes_suppression() {
+        let mut tracker = DesktopNotificationTracker::new();
+        tracker.set_active_thread(Some("t1".into()));
+        let focused = WindowFocusState {
+            visible: true,
+            minimized: false,
+            focused: true,
+        };
+
+        tracker.on_window_hidden();
+        let m1 = sample_thread(
+            "t1",
+            "An",
+            false,
+            vec![sample_msg("1010", "An", "Tin khi ẩn", false)],
+        );
+        assert_eq!(
+            tracker
+                .handle_event_at(&CoreEvent::WsMessagesReceived(vec![m1]), focused, 1_000)
+                .len(),
+            1
+        );
+
+        tracker.on_window_shown();
+        assert_eq!(tracker.active_thread_id(), Some("t1"));
+
+        let m2 = sample_thread(
+            "t1",
+            "An",
+            false,
+            vec![sample_msg("1011", "An", "Tin sau khi mở lại", false)],
+        );
+        assert!(tracker
+            .handle_event_at(&CoreEvent::WsMessagesReceived(vec![m2]), focused, 1_001)
+            .is_empty());
+    }
+
+    #[test]
+    fn set_active_thread_while_hidden_updates_suspended_target_for_restore() {
+        let mut tracker = DesktopNotificationTracker::new();
+        tracker.set_active_thread(Some("t1".into()));
+        tracker.on_window_hidden();
+
+        tracker.set_active_thread(Some("  t2  ".into()));
+        assert_eq!(tracker.active_thread_id(), None);
+
+        tracker.on_window_shown();
+        assert_eq!(tracker.active_thread_id(), Some("t2"));
+
+        tracker.on_window_hidden();
+        tracker.set_active_thread(None);
+        assert_eq!(tracker.active_thread_id(), None);
+
+        tracker.on_window_shown();
+        assert_eq!(tracker.active_thread_id(), None);
+    }
+
+    #[test]
+    fn session_reset_while_hidden_clears_active_and_suspended_thread_ids() {
+        let stale_focused = WindowFocusState {
+            visible: true,
+            minimized: false,
+            focused: true,
+        };
+        let reset_events = [
+            CoreEvent::LoggedOut,
+            CoreEvent::AccountSwitched {
+                uin: "222".into(),
+                name: "B".into(),
+                contact_aliases: HashMap::new(),
+                avatar: None,
+                threads: Vec::new(),
+            },
+            CoreEvent::LocalDataWiped,
+            CoreEvent::SessionExpired("expired".into()),
+        ];
+
+        for (idx, reset_ev) in reset_events.iter().enumerate() {
+            let mut tracker = DesktopNotificationTracker::new();
+            tracker.set_active_thread(Some("t1".into()));
+            tracker.on_window_hidden();
+
+            let _ = tracker.handle_event_at(reset_ev, stale_focused, 1_000 + idx as i64);
+            assert_eq!(tracker.active_thread_id(), None);
+
+            tracker.set_active_thread(Some("t_new".into()));
+            assert_eq!(tracker.active_thread_id(), None);
+
+            let msg = sample_thread(
+                "t_new",
+                "An",
+                false,
+                vec![sample_msg(
+                    &format!("102{idx}"),
+                    "An",
+                    "Still hidden",
+                    false,
+                )],
+            );
+            assert_eq!(
+                tracker
+                    .handle_event_at(
+                        &CoreEvent::WsMessagesReceived(vec![msg]),
+                        stale_focused,
+                        2_000 + idx as i64
+                    )
+                    .len(),
+                1
+            );
+
+            tracker.on_window_shown();
+            assert_eq!(tracker.active_thread_id(), Some("t_new"));
+        }
+
+        for (idx, reset_ev) in reset_events.iter().enumerate() {
+            let mut tracker = DesktopNotificationTracker::new();
+            tracker.set_active_thread(Some("t1".into()));
+            tracker.on_window_hidden();
+
+            let _ = tracker.handle_event_at(reset_ev, stale_focused, 3_000 + idx as i64);
+            tracker.on_window_shown();
+            assert_eq!(tracker.active_thread_id(), None);
+        }
+    }
+
+    #[test]
+    fn settings_updated_event_toggles_notification_show_avatar() {
+        let mut tracker = DesktopNotificationTracker::new();
+        let unfocused = WindowFocusState::default();
+        assert!(tracker.show_avatar_enabled());
+
+        let disabled = AppSettings {
+            enable_notifications: true,
+            notification_show_avatar: false,
+            ..AppSettings::default()
+        };
+        let _ = tracker.handle_event_at(&CoreEvent::SettingsUpdated(disabled), unfocused, 1_000);
+        assert!(!tracker.show_avatar_enabled());
+
+        let t1 = Thread {
+            id: "u_ava_live".into(),
+            name: "Alice".into(),
+            avatar: Some("https://s120-ava-talk.zdn.vn/live.jpg".into()),
+            messages: vec![sample_msg("1030", "Alice", "No avatar", false)],
+            ..Default::default()
+        };
+        let notes =
+            tracker.handle_event_at(&CoreEvent::WsMessagesReceived(vec![t1]), unfocused, 1_001);
+        assert_eq!(notes.len(), 1);
+        assert!(!notes[0].show_avatar);
+        assert!(notes[0].avatar_url.is_none());
+
+        let enabled = AppSettings {
+            enable_notifications: true,
+            notification_show_avatar: true,
+            ..AppSettings::default()
+        };
+        let _ = tracker.handle_event_at(&CoreEvent::SettingsUpdated(enabled), unfocused, 1_002);
+        assert!(tracker.show_avatar_enabled());
+    }
+
+    #[test]
+    fn window_hidden_still_suppresses_muted_hidden_and_disabled_notifications() {
+        let mut tracker = DesktopNotificationTracker::new();
+        let mut settings = AppSettings {
+            enable_notifications: true,
+            ..AppSettings::default()
+        };
+        settings.muted_threads.insert("t_muted".into(), 2_000);
+        settings.hidden_threads.insert("t_hidden".into());
+        tracker.apply_settings_at(&settings, 1_000);
+
+        tracker.set_active_thread(Some("t_active".into()));
+        tracker.on_window_hidden();
+
+        let stale_focused = WindowFocusState {
+            visible: true,
+            minimized: false,
+            focused: true,
+        };
+
+        let muted = sample_thread(
+            "t_muted",
+            "Muted",
+            false,
+            vec![sample_msg("2001", "Muted", "Should stay muted", false)],
+        );
+        let hidden = sample_thread(
+            "t_hidden",
+            "Hidden",
+            false,
+            vec![sample_msg("2002", "Hidden", "Should stay hidden", false)],
+        );
+        assert!(tracker
+            .handle_event_at(
+                &CoreEvent::WsMessagesReceived(vec![muted, hidden]),
+                stale_focused,
+                1_500,
+            )
+            .is_empty());
+
+        let disabled = AppSettings {
+            enable_notifications: false,
+            ..settings
+        };
+        let _ =
+            tracker.handle_event_at(&CoreEvent::SettingsUpdated(disabled), stale_focused, 1_501);
+        let active_msg = sample_thread(
+            "t_active",
+            "An",
+            false,
+            vec![sample_msg(
+                "2003",
+                "An",
+                "Notifications disabled globally",
+                false,
+            )],
+        );
+        assert!(tracker
+            .handle_event_at(
+                &CoreEvent::WsMessagesReceived(vec![active_msg]),
+                stale_focused,
+                1_502,
+            )
+            .is_empty());
     }
 }

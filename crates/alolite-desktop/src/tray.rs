@@ -248,6 +248,9 @@ impl TrayController {
             reason = "best-effort tray menu label sync"
         )]
         let _ = self.toggle_item.set_text(LABEL_HIDE);
+        if let Some(state) = self.app.try_state::<AppCoreState>() {
+            state.notifications.on_window_shown();
+        }
     }
 
     pub fn hide_main_window(&self) {
@@ -263,6 +266,9 @@ impl TrayController {
             reason = "best-effort tray menu label sync"
         )]
         let _ = self.toggle_item.set_text(LABEL_SHOW);
+        if let Some(state) = self.app.try_state::<AppCoreState>() {
+            state.notifications.on_window_hidden();
+        }
     }
 
     /// Re-syncs the Show/Hide tray menu label after OS taskbar minimize/restore/focus events.
@@ -371,11 +377,17 @@ fn toggle_window_visibility(app: &AppHandle, toggle_item: &MenuItem<Wry>) {
     if is_visible && !is_minimized {
         let _ = win.hide();
         let _ = toggle_item.set_text(LABEL_SHOW);
+        if let Some(state) = app.try_state::<AppCoreState>() {
+            state.notifications.on_window_hidden();
+        }
     } else {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
         let _ = toggle_item.set_text(LABEL_HIDE);
+        if let Some(state) = app.try_state::<AppCoreState>() {
+            state.notifications.on_window_shown();
+        }
     }
 }
 

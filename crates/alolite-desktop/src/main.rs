@@ -8,6 +8,8 @@ mod notifications;
 mod state;
 mod tray;
 mod tray_host;
+#[cfg(any(windows, test))]
+mod windows_aumid;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -38,6 +40,8 @@ async fn main() -> anyhow::Result<()> {
 
     let (dump, dump_raw) = logger::parse_http_dump_flags(&args);
     let _log_guard = logger::init_desktop_logging(&args, &paths)?;
+    #[cfg(windows)]
+    windows_aumid::bind_process_aumid(windows_aumid::DEFAULT_WINDOWS_AUMID);
 
     let call_log_path = paths.call_debug_log_file();
     if logger::enable_call_log_from_env(&call_log_path) {
@@ -181,7 +185,45 @@ async fn main() -> anyhow::Result<()> {
                 let engine_for_seed = Arc::clone(&engine);
                 let tray_for_seed = tray.clone();
                 let notifications_for_seed = Arc::clone(&notifications);
+                #[cfg(windows)]
+                let app_for_aumid = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
+                    #[cfg(windows)]
+                    {
+                        let aumid = app_for_aumid.config().identifier.clone();
+                        let display_name = app_for_aumid
+                            .config()
+                            .product_name
+                            .clone()
+                            .unwrap_or_else(|| {
+                                windows_aumid::DEFAULT_WINDOWS_DISPLAY_NAME.to_string()
+                            });
+                        let cache_dir = app_for_aumid
+                            .path()
+                            .app_cache_dir()
+                            .unwrap_or_else(|_err| std::env::temp_dir());
+                        let icon_path =
+                            crate::state::notifications::ensure_notification_app_icon_file(
+                                &cache_dir,
+                            )
+                            .await
+                            .ok();
+                        if let Err(err) = tokio::task::spawn_blocking(move || {
+                            windows_aumid::ensure_aumid_registry(
+                                &aumid,
+                                &display_name,
+                                icon_path.as_deref(),
+                            );
+                        })
+                        .await
+                        {
+                            logger::log_tag(
+                                "notifications",
+                                logger::LogLevel::Warn,
+                                &format!("Windows AUMID registry setup task failed: {err}"),
+                            );
+                        }
+                    }
                     let (threads, settings) = engine_for_seed.initial_host_seed().await;
                     if let Some(ctrl) = &tray_for_seed {
                         ctrl.seed_from_snapshot_once(&threads, &settings);
@@ -300,7 +342,15 @@ async fn main() -> anyhow::Result<()> {
                     launcher_badge::clear_launcher_badge_sync(window.app_handle());
                     logger::flush_log_file();
                 }
-                WindowEvent::Focused(_) | WindowEvent::Resized(_) => {
+                WindowEvent::Focused(focused) => {
+                    if *focused {
+                        state.notifications.on_window_shown();
+                    }
+                    if let Some(tray) = &state.tray {
+                        tray.sync_visibility_label();
+                    }
+                }
+                WindowEvent::Resized(_) => {
                     if let Some(tray) = &state.tray {
                         tray.sync_visibility_label();
                     }
