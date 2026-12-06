@@ -23,10 +23,10 @@ function getInlineLinkClassName(isOutgoing: boolean): string {
 
 function getInlineCodeClassName(isOutgoing: boolean): string {
   if (isOutgoing) {
-    return "rounded bg-white/15 px-1 py-0.5 font-mono text-[0.9em]";
+    return "rounded bg-bubble-out-foreground/15 px-1 py-0.5 font-mono text-[0.9em]";
   }
 
-  return "rounded bg-black/10 px-1 py-0.5 font-mono text-[0.9em] dark:bg-white/15";
+  return "rounded bg-muted px-1 py-0.5 font-mono text-[0.9em]";
 }
 
 function renderRichTextNodes(

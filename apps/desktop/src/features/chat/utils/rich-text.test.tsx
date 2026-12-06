@@ -63,6 +63,21 @@ describe("parseRichTextNodes", () => {
       { kind: "code", text: "**không đậm** https://a.b" },
     ]);
   });
+
+  it("renders formatted URLs cleanly without leaking closing markers into href", () => {
+    expect(parseRichTextNodes("**https://example.com/a_b**")).toEqual([
+      {
+        kind: "strong",
+        children: [
+          {
+            kind: "link",
+            text: "https://example.com/a_b",
+            url: "https://example.com/a_b",
+          },
+        ],
+      },
+    ]);
+  });
 });
 
 describe("MessageText rich-text rendering", () => {

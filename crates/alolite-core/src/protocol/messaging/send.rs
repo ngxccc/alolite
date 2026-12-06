@@ -13,47 +13,143 @@ use crate::clock::now_ms;
 use crate::protocol::registry;
 use crate::protocol::session::{Session, SessionError};
 
-pub fn extract_zalo_rtf_text_properties(raw: &str) -> (String, Option<String>) {
+fn split_closing_rtf_delim<'a>(after: &'a str, delim: &str) -> Option<(&'a str, &'a str)> {
+    let mut offset = 0usize;
+    while let Some(slice) = after.get(offset..) {
+        let rel = slice.find(delim)?;
+        let idx = offset + rel;
+        if delim == "*" && after.get(idx + 1..).is_some_and(|s| s.starts_with('*')) {
+            offset = idx + 2;
+            continue;
+        }
+        if idx > 0 {
+            let inner = after.get(..idx)?;
+            let tail = after.get(idx + delim.len()..)?;
+            return Some((inner, tail));
+        }
+        offset = idx + delim.len();
+    }
+    None
+}
+
+fn split_leading_url_token(rest: &str) -> Option<(&str, &str)> {
+    if !(rest.starts_with("http://") || rest.starts_with("https://")) {
+        return None;
+    }
+    let end = rest
+        .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\''))
+        .unwrap_or(rest.len());
+    if end < 10 {
+        return None;
+    }
+    rest.split_at_checked(end)
+}
+
+pub fn extract_zalo_rtf_text_properties_with_mentions(
+    raw: &str,
+    mentions: &[OutgoingMention],
+) -> (String, Option<String>, Vec<OutgoingMention>) {
     let mut out_text = String::with_capacity(raw.len());
     let mut styles: Vec<Value> = Vec::new();
+    let mut clean_u16 = 0usize;
+    let mut raw_to_clean_u16: Vec<usize> = Vec::with_capacity(raw.len() + 1);
+
+    let push_emitted = |slice: &str, out: &mut String, cur: &mut usize, map: &mut Vec<usize>| {
+        out.push_str(slice);
+        for _ in slice.encode_utf16() {
+            map.push(*cur);
+            *cur += 1;
+        }
+    };
+    let push_stripped = |slice: &str, cur: usize, map: &mut Vec<usize>| {
+        for _ in slice.encode_utf16() {
+            map.push(cur);
+        }
+    };
 
     for (line_idx, raw_line) in raw.split('\n').enumerate() {
         if line_idx > 0 {
-            out_text.push('\n');
+            push_emitted("\n", &mut out_text, &mut clean_u16, &mut raw_to_clean_u16);
         }
         let mut line = raw_line;
         let mut line_tags: Vec<&'static str> = Vec::new();
         if let Some(rest) = line.strip_prefix("### ") {
+            push_stripped("### ", clean_u16, &mut raw_to_clean_u16);
             line = rest;
             line_tags.push("b");
             line_tags.push("f_16");
         } else if let Some(rest) = line.strip_prefix("## ") {
+            push_stripped("## ", clean_u16, &mut raw_to_clean_u16);
             line = rest;
             line_tags.push("b");
             line_tags.push("f_18");
         } else if let Some(rest) = line.strip_prefix("# ") {
+            push_stripped("# ", clean_u16, &mut raw_to_clean_u16);
             line = rest;
             line_tags.push("b");
             line_tags.push("f_18");
-        } else if let Some(rest) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) {
+        } else if let Some(rest) = line.strip_prefix("- ") {
+            push_stripped("- ", clean_u16, &mut raw_to_clean_u16);
+            line = rest;
+            line_tags.push("lst_1");
+        } else if let Some(rest) = line.strip_prefix("* ") {
+            push_stripped("* ", clean_u16, &mut raw_to_clean_u16);
             line = rest;
             line_tags.push("lst_1");
         } else if let Some(rest) = line.strip_prefix("1. ") {
+            push_stripped("1. ", clean_u16, &mut raw_to_clean_u16);
             line = rest;
             line_tags.push("lst_2");
         }
 
-        let line_start_u16 = out_text.encode_utf16().count();
+        let line_start_u16 = clean_u16;
         let mut rest = line;
         while !rest.is_empty() {
+            let prev_is_alnum = out_text
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_ascii_alphanumeric());
+            if !prev_is_alnum {
+                if let Some((url_tok, tail)) = split_leading_url_token(rest) {
+                    push_emitted(
+                        url_tok,
+                        &mut out_text,
+                        &mut clean_u16,
+                        &mut raw_to_clean_u16,
+                    );
+                    rest = tail;
+                    continue;
+                }
+            }
+
             let mut matched_span = false;
-            for (delim, st_tag) in [("`", ""), ("**", "b"), ("__", "u"), ("~~", "s"), ("*", "i")] {
+            for (delim, st_tag) in [
+                ("`", ""),
+                ("***", "b,i"),
+                ("**", "b"),
+                ("__", "u"),
+                ("~~", "s"),
+                ("*", "i"),
+            ] {
                 if let Some(after) = rest.strip_prefix(delim) {
-                    if let Some((inner, tail)) = after.split_once(delim) {
-                        if !inner.is_empty() && !inner.contains('\n') {
-                            let span_start = out_text.encode_utf16().count();
-                            let span_len = inner.encode_utf16().count();
-                            out_text.push_str(inner);
+                    if delim == "*" && after.starts_with('*') {
+                        continue;
+                    }
+                    if let Some((inner, tail)) = split_closing_rtf_delim(after, delim) {
+                        let invalid_ws = matches!(delim, "*" | "***")
+                            && (inner.starts_with(char::is_whitespace)
+                                || inner.ends_with(char::is_whitespace));
+                        if !inner.is_empty() && !inner.contains('\n') && !invalid_ws {
+                            let span_start = clean_u16;
+                            push_stripped(delim, clean_u16, &mut raw_to_clean_u16);
+                            push_emitted(
+                                inner,
+                                &mut out_text,
+                                &mut clean_u16,
+                                &mut raw_to_clean_u16,
+                            );
+                            let span_len = clean_u16.saturating_sub(span_start);
+                            push_stripped(delim, clean_u16, &mut raw_to_clean_u16);
                             if !st_tag.is_empty() && span_len > 0 {
                                 styles.push(json!({
                                     "start": span_start,
@@ -73,16 +169,19 @@ pub fn extract_zalo_rtf_text_properties(raw: &str) -> (String, Option<String>) {
             }
             let mut chars = rest.chars();
             if let Some(ch) = chars.next() {
-                out_text.push(ch);
+                let mut buf = [0u8; 4];
+                push_emitted(
+                    ch.encode_utf8(&mut buf),
+                    &mut out_text,
+                    &mut clean_u16,
+                    &mut raw_to_clean_u16,
+                );
                 rest = chars.as_str();
             } else {
                 break;
             }
         }
-        let line_len_u16 = out_text
-            .encode_utf16()
-            .count()
-            .saturating_sub(line_start_u16);
+        let line_len_u16 = clean_u16.saturating_sub(line_start_u16);
         if !line_tags.is_empty() && line_len_u16 > 0 {
             styles.push(json!({
                 "start": line_start_u16,
@@ -91,17 +190,39 @@ pub fn extract_zalo_rtf_text_properties(raw: &str) -> (String, Option<String>) {
             }));
         }
     }
+    raw_to_clean_u16.push(clean_u16);
 
     if styles.is_empty() {
-        (raw.to_string(), None)
+        (raw.to_string(), None, mentions.to_vec())
     } else {
+        let max_idx = raw_to_clean_u16.len().saturating_sub(1);
+        let remapped_mentions: Vec<OutgoingMention> = mentions
+            .iter()
+            .map(|m| {
+                let raw_start = (m.pos as usize).min(max_idx);
+                let raw_end = raw_start.saturating_add(m.len as usize).min(max_idx);
+                let new_start = raw_to_clean_u16[raw_start];
+                let new_end = raw_to_clean_u16[raw_end];
+                OutgoingMention {
+                    pos: u32::try_from(new_start).unwrap_or(m.pos),
+                    len: u32::try_from(new_end.saturating_sub(new_start)).unwrap_or(m.len),
+                    uid: m.uid.clone(),
+                    mention_type: m.mention_type,
+                }
+            })
+            .collect();
         let prop_str = json!({
             "styles": styles,
             "ver": 0,
         })
         .to_string();
-        (out_text, Some(prop_str))
+        (out_text, Some(prop_str), remapped_mentions)
     }
+}
+
+pub fn extract_zalo_rtf_text_properties(raw: &str) -> (String, Option<String>) {
+    let (clean, props, _) = extract_zalo_rtf_text_properties_with_mentions(raw, &[]);
+    (clean, props)
 }
 
 /// Incoming `rtf` rich-text payload; style `start`/`len` offsets are UTF-16 code units.
@@ -151,17 +272,33 @@ pub(super) fn format_incoming_zalo_rtf(title: &str, params_str: &str) -> String 
         return title.to_string();
     }
     let u16_units: Vec<u16> = title.encode_utf16().collect();
-    let mut spans: Vec<(usize, usize, String)> = styles
+    let mut raw_spans: Vec<(usize, usize, String)> = styles
         .iter()
         .filter_map(|s| {
             let (start, len, st) = RtfStyleWireData::from_value(s).span()?;
-            (len > 0 && start + len <= u16_units.len()).then_some((start, start + len, st))
+            let end = start.checked_add(len)?;
+            (len > 0 && end <= u16_units.len()).then_some((start, end, st))
         })
         .collect();
-    if spans.is_empty() {
+    if raw_spans.is_empty() {
         return title.to_string();
     }
-    spans.sort_by_key(|x| x.0);
+    raw_spans.sort_by_key(|x| (x.0, x.1));
+    let mut spans: Vec<(usize, usize, String)> = Vec::with_capacity(raw_spans.len());
+    for (s, e, st) in raw_spans {
+        if let Some(last) = spans.last_mut() {
+            if last.0 == s && last.1 == e {
+                if !st.is_empty() {
+                    if !last.2.is_empty() {
+                        last.2.push(',');
+                    }
+                    last.2.push_str(&st);
+                }
+                continue;
+            }
+        }
+        spans.push((s, e, st));
+    }
     let mut out = String::with_capacity(title.len() + spans.len() * 4);
     let mut cursor = 0usize;
     for (s, e, st) in spans {
@@ -273,12 +410,13 @@ pub async fn send_group_message_with_mentions(
     mentions: &[OutgoingMention],
     now: u64,
 ) -> Result<SendMessageReceipt> {
-    let Some(mention_info) = serialize_mention_info(mentions) else {
+    let (clean_text, text_props_opt, remapped_mentions) =
+        extract_zalo_rtf_text_properties_with_mentions(text, mentions);
+    let Some(mention_info) = serialize_mention_info(&remapped_mentions) else {
         return send_group_message_with_client_id(s, grid, text, now).await;
     };
     require_login(s)?;
     let clean_grid = strip_group_prefix(grid);
-    let (clean_text, text_props_opt) = extract_zalo_rtf_text_properties(text);
     let mut body = obj(&[
         ("grid", json!(clean_grid)),
         ("message", json!(clean_text)),
@@ -355,7 +493,8 @@ pub async fn send_quote_message_with_mentions(
         {
             anyhow::bail!("local quote id");
         }
-        let (clean_text, text_props_opt) = extract_zalo_rtf_text_properties(text);
+        let (clean_text, text_props_opt, remapped_mentions) =
+            extract_zalo_rtf_text_properties_with_mentions(text, mentions);
         if is_group {
             let clean_grid = strip_group_prefix(to_id);
             let mut body = obj(&[
@@ -377,9 +516,10 @@ pub async fn send_quote_message_with_mentions(
             if let (Some(tp), Some(map)) = (text_props_opt, body.as_object_mut()) {
                 map.insert("textProperties".into(), json!(tp));
             }
-            if let (Some(mention_info), Some(map)) =
-                (serialize_mention_info(mentions), body.as_object_mut())
-            {
+            if let (Some(mention_info), Some(map)) = (
+                serialize_mention_info(&remapped_mentions),
+                body.as_object_mut(),
+            ) {
                 map.insert("mentionInfo".into(), json!(mention_info));
             }
             let resp = s.api_post(registry::group::QUOTE, Some(&body)).await?;
@@ -1640,6 +1780,52 @@ mod tests {
         assert_eq!(
             styles[3],
             serde_json::json!({"start": 22, "len": 6, "st": "s"})
+        );
+    }
+
+    #[test]
+    fn extract_zalo_rtf_preserves_urls_math_combined_bold_italic_and_remaps_mentions() {
+        let raw = "***Quan trọng*** xem https://example.com/my__file__name.png và 2 * 3 * 4 @An";
+        let mention_pos = raw.find("@An").unwrap();
+        let mention_pos_u16 = raw[..mention_pos].encode_utf16().count() as u32;
+        let mentions = vec![OutgoingMention {
+            pos: mention_pos_u16,
+            len: 3,
+            uid: "u-an".into(),
+            mention_type: 0,
+        }];
+        let (clean, props_opt, remapped) =
+            extract_zalo_rtf_text_properties_with_mentions(raw, &mentions);
+        assert_eq!(
+            clean,
+            "Quan trọng xem https://example.com/my__file__name.png và 2 * 3 * 4 @An"
+        );
+        let props: serde_json::Value = serde_json::from_str(&props_opt.unwrap()).unwrap();
+        let styles = props["styles"].as_array().unwrap();
+        assert_eq!(styles.len(), 1);
+        assert_eq!(
+            styles[0],
+            serde_json::json!({"start": 0, "len": 10, "st": "b,i"})
+        );
+        let expected_mention_pos =
+            clean[..clean.find("@An").unwrap()].encode_utf16().count() as u32;
+        assert_eq!(remapped[0].pos, expected_mention_pos);
+        assert_eq!(remapped[0].len, 3);
+    }
+
+    #[test]
+    fn format_incoming_zalo_rtf_merges_same_range_spans_and_handles_overflow_safely() {
+        let params = serde_json::json!({
+            "styles": [
+                { "start": 0, "len": 4, "st": "b" },
+                { "start": 0, "len": 4, "st": "i" },
+                { "start": u64::MAX, "len": 2, "st": "u" }
+            ]
+        })
+        .to_string();
+        assert_eq!(
+            format_incoming_zalo_rtf("Test ok", &params),
+            "***Test*** ok"
         );
     }
 }

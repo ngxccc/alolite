@@ -120,7 +120,6 @@ function parseRichTextNodesInner(text: string, depth: number): RichTextNode[] {
         if (delim === "*" && (/^\s/.test(inner) || /\s$/.test(inner))) {
           continue;
         }
-        // For `**` when inner is `***...` (e.g. `***bold italic***`), keep outer `**` and parse `*...*` inside.
         nodes.push({
           kind,
           children: parseRichTextNodesInner(inner, depth + 1),

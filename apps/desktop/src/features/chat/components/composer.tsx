@@ -145,6 +145,7 @@ export function Composer({ thread }: ComposerProps) {
   const activeQmIndex = qmCandidates.length > 0 ? Math.min(qmIndex, qmCandidates.length - 1) : 0;
 
   useEffect(() => {
+    selectionRef.current = { start: 0, end: 0 };
     setPendingMentions([]);
     setMentionTrigger(null);
     setMentionIndex(0);
@@ -311,6 +312,7 @@ export function Composer({ thread }: ComposerProps) {
     const start = isFocused ? el.selectionStart : selectionRef.current.start;
     const end = isFocused ? el.selectionEnd : selectionRef.current.end;
     const result = applyComposerFormat(text, start, end, style);
+    selectionRef.current = { start: result.selectionStart, end: result.selectionEnd };
     setPendingMentions((prev) => reconcilePendingMentions(text, result.text, prev));
     setText(result.text);
     syncMentionTrigger(result.text, result.selectionEnd);
@@ -725,10 +727,10 @@ export function Composer({ thread }: ComposerProps) {
 
         {(
           [
-            { style: "bold", label: "In đậm (Ctrl+B)", Icon: Bold },
-            { style: "italic", label: "In nghiêng (Ctrl+I)", Icon: Italic },
-            { style: "underline", label: "Gạch chân (Ctrl+U)", Icon: Underline },
-            { style: "strike", label: "Gạch ngang (Ctrl+Shift+X)", Icon: Strikethrough },
+            { style: "bold", label: "In đậm (Ctrl/Cmd+B)", Icon: Bold },
+            { style: "italic", label: "In nghiêng (Ctrl/Cmd+I)", Icon: Italic },
+            { style: "underline", label: "Gạch chân (Ctrl/Cmd+U)", Icon: Underline },
+            { style: "strike", label: "Gạch ngang (Ctrl/Cmd+Shift+X)", Icon: Strikethrough },
           ] as const
         ).map(({ style, label, Icon }) => (
           <Tooltip key={style}>
