@@ -1,3 +1,4 @@
+import { DirectBoardSection } from "./direct-board-section";
 import { GroupBoardPanel } from "./group-board-panel";
 import {
   MUTE_DURATION_PRESETS,
@@ -928,6 +929,8 @@ export function InfoDrawer() {
             <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
           </Button>
         </div>
+      ) : !isCloud ? (
+        <DirectBoardSection key={thread.id} thread={thread} />
       ) : null}
 
       <div className="border-b border-border">

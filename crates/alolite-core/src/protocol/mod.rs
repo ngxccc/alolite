@@ -26,10 +26,11 @@ pub use messaging::{
     CloudMessagesPage, ContactCardPayload, ConversationLabel, ConversationLabelsSnapshot,
     CreatePollRequest, DeliveryState, ECardPayload, GroupBoardPage, GroupPinAction, InfoChatCard,
     LastMsgsBatch, LinkMetadata, ListGroupBoardRequest, LocationCard, MessageKind, MuteSnapshot,
-    OaCardItem, OaCardList, PinnedTopicEntry, PollBatch, PollDetail, PollOption,
-    PollRealtimeUpdate, PollState, PollUpdateAction, ReminderRepeatMode, ReminderResponses,
-    RichCardPayload, SaveGroupTopicRequest, StickerItem, StickerPackInfo, Thread, UnreadPolicy,
-    UpdateGroupPinsRequest, WireMessageRef,
+    OaCardItem, OaCardList, OneOnOneReminder, PersonalTodo, PersonalTodoVerifyPage,
+    PinnedTopicEntry, PollBatch, PollDetail, PollOption, PollRealtimeUpdate, PollState,
+    PollUpdateAction, ReminderRepeatMode, ReminderResponses, RichCardPayload,
+    SaveGroupTopicRequest, SaveOneOnOneReminderRequest, SavePersonalTodoRequest, StickerItem,
+    StickerPackInfo, Thread, UnreadPolicy, UpdateGroupPinsRequest, WireMessageRef,
 };
 pub use registry::{ApiDomain, CommandSpec};
 pub use session::Session;

@@ -1,3 +1,4 @@
+pub mod todos;
 pub mod topics;
 pub mod wire;
 
@@ -286,4 +287,10 @@ pub use topics::{
     parse_group_pinned_topics_response, pin_chat_message, pin_group_topic, remove_group_topic,
     reorder_group_pinned_topics, respond_to_reminder, save_group_topic, unpin_chat_message,
     unpin_group_topic, unpin_group_topic_with_type,
+};
+
+pub use todos::{
+    delete_personal_todo, list_oneone_reminders, list_personal_todos, remove_oneone_reminder,
+    save_oneone_reminder, save_personal_todo, update_personal_todo_status, OneOnOneReminder,
+    PersonalTodo, PersonalTodoVerifyPage, SaveOneOnOneReminderRequest, SavePersonalTodoRequest,
 };
