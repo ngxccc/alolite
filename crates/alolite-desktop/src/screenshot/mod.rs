@@ -1,5 +1,6 @@
 #[cfg(target_os = "linux")]
 mod linux;
+pub mod ocr;
 #[cfg(target_os = "windows")]
 mod windows;
 
