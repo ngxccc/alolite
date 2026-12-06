@@ -124,6 +124,7 @@ function cleanSidebarPreview(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return "";
   if (/^(?:content|file|ph|assets-library):\/\//i.test(trimmed)) return "Hình ảnh";
+  if (/^\[\^\d+,\d+\^\]$/.test(trimmed)) return "[Nhãn dán]";
   return stripFallbackMediaPrefix(trimmed);
 }
 
