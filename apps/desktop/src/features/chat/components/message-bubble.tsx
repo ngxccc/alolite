@@ -134,8 +134,12 @@ export function MessageBubble({
   const isRecalled = bubble.kind === "recalled";
   const isBareSticker = bubble.kind === "sticker";
   const isTextOrRich = !isBareSticker;
+  const isFlushRichCard = bubble.kind === "rich_card" && !msg.reply_to_text;
   const isFlushMedia =
-    (bubble.kind === "photo" || bubble.kind === "video" || bubble.kind === "file") &&
+    (bubble.kind === "photo" ||
+      bubble.kind === "video" ||
+      bubble.kind === "file" ||
+      bubble.kind === "rich_card") &&
     !msg.reply_to_text;
   const deliveryBadge = resolveDeliveryLabel(msg);
   const bubbleVariant = msg.is_outgoing ? "sent" : "received";
@@ -170,6 +174,7 @@ export function MessageBubble({
           className={cn(
             isBareSticker && "border-none bg-transparent p-0 shadow-none",
             isFlushMedia && "overflow-hidden p-0",
+            isFlushRichCard && "border-border bg-card text-card-foreground",
             isRecalled && "italic opacity-70",
             isPreservedRecalled && "border border-dashed border-border/80 opacity-90",
           )}
@@ -212,7 +217,7 @@ export function MessageBubble({
           ) : bubble.kind === "sticker" ? (
             <StickerMessageMedia msg={msg} />
           ) : bubble.kind === "rich_card" ? (
-            <RichCardMedia card={bubble.card} onNotify={(message: string) => showToast(message)} />
+            <RichCardMedia card={bubble.card} flush={isFlushMedia} onNotify={(message: string) => showToast(message)} />
           ) : bubble.kind === "call" ? (
             <CallCardMedia callCard={bubble.callCard} />
           ) : bubble.kind === "video" ? (
@@ -258,9 +263,11 @@ export function MessageBubble({
               timestamp={msg.time}
               className={cn(
                 isFlushMedia && "px-3 pb-2",
-                msg.is_outgoing
+                msg.is_outgoing && !isFlushRichCard
                   ? "justify-end text-bubble-out-foreground/60"
-                  : "text-muted-foreground",
+                  : msg.is_outgoing
+                    ? "justify-end text-muted-foreground"
+                    : "text-muted-foreground",
               )}
             >
               {isPreservedRecalled ? (

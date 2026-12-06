@@ -2,6 +2,7 @@ import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import { useUIStore } from "@/stores";
 import type {
   ChatMessage,
+  BankCardPayload,
   GifItem,
   MessageDeleteTarget,
   OutgoingMention,
@@ -210,6 +211,14 @@ export function sendSticker(
 
 export function sendGif(toId: string, gif: GifItem, isGroup: boolean): Promise<void> {
   return getIpcClient().sendGif(toId, gif, isGroup);
+}
+
+export function sendBankCard(
+  threadId: string,
+  isGroup: boolean,
+  bankCard: BankCardPayload,
+): Promise<void> {
+  return getIpcClient().sendBankCard(threadId, isGroup, bankCard);
 }
 
 export function downloadFile(url: string, fileName: string, downloadDir: string): Promise<void> {

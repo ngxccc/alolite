@@ -338,6 +338,15 @@ export type ChatMessage = {
 	resolved_mention_uids?: { [key in string]: string },
 };
 
+export type ContactCardPayload = {
+	user_id: string,
+	display_name: string,
+	avatar: string | null,
+	phone: string | null,
+	qr_code_url: string | null,
+	href: string | null,
+};
+
 export type ConversationLabel = {
 	id: number,
 	text: string,
@@ -1212,7 +1221,9 @@ export type RichCardPayload = {
 	kind: "oa",
 } & OaCardList | {
 	kind: "bank_card",
-} & BankCardPayload;
+} & BankCardPayload | {
+	kind: "contact_card",
+} & ContactCardPayload;
 
 export type ScanFinding = {
 	level: FindingLevel,

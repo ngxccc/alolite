@@ -7,7 +7,7 @@ import {
   type KeyboardEvent,
   useMemo,
 } from "react";
-import { BarChart3, CornerUpLeft, Image, Info, Paperclip, Send, ThumbsUp, X } from "lucide-react";
+import { BarChart3, CornerUpLeft, Image, Info, Landmark, Paperclip, Send, ThumbsUp, X } from "lucide-react";
 import {
   loadGroupHistory,
   parseLinkPreview,
@@ -54,6 +54,7 @@ import {
 } from "@/features/chat/utils/composer-quick-messages";
 import type { QuickMessageItem } from "@/shared/types/ipc.generated";
 import { MentionSuggestionsPopup } from "./mention-suggestions-popup";
+import { BankCardDialog } from "./bank-card-dialog";
 import { QuickMessageSuggestionsPopup } from "./quick-message-suggestions-popup";
 import { CreatePollDialog } from "./create-poll-dialog";
 import { StickerPickerPopover, StickerThumb } from "./sticker-picker-popover";
@@ -86,6 +87,7 @@ export function Composer({ thread }: ComposerProps) {
   const requestedRosterRef = useRef<Set<string>>(new Set());
   const [stickerOpen, setStickerOpen] = useState(false);
   const [createPollOpen, setCreatePollOpen] = useState(false);
+  const [bankCardOpen, setBankCardOpen] = useState(false);
   const [dismissedLinkFor, setDismissedLinkFor] = useState("");
   const [pendingUpload, setPendingUpload] = useState<{
     fileName: string;
@@ -602,6 +604,24 @@ export function Composer({ thread }: ComposerProps) {
           <TooltipContent>Đính kèm tập tin</TooltipContent>
         </Tooltip>
 
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-lg"
+                aria-label="Gửi thẻ ngân hàng"
+                className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-black/5 hover:text-foreground dark:hover:bg-white/5"
+                onClick={() => setBankCardOpen(true)}
+              >
+                <Landmark className="size-5.5" strokeWidth={1.65} aria-hidden="true" />
+              </Button>
+            }
+          />
+          <TooltipContent>Gửi thẻ ngân hàng</TooltipContent>
+        </Tooltip>
+
         {thread.is_group ? (
           <Tooltip>
             <TooltipTrigger
@@ -627,6 +647,7 @@ export function Composer({ thread }: ComposerProps) {
         <Textarea
           ref={textareaRef}
           rows={1}
+          aria-label={`Nhập tin nhắn tới ${thread.name || thread.id}`}
           value={text}
           onChange={(e) => handleTextChange(e.target.value, e.target.selectionStart)}
           onClick={(e) => syncMentionTrigger(text, e.currentTarget.selectionStart)}
@@ -697,6 +718,14 @@ export function Composer({ thread }: ComposerProps) {
           groupName={thread.name}
         />
       ) : null}
+
+      <BankCardDialog
+        open={bankCardOpen}
+        onOpenChange={setBankCardOpen}
+        threadId={thread.id}
+        isGroup={thread.is_group}
+        threadName={thread.name || thread.id}
+      />
     </div>
   );
 }

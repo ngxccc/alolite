@@ -1,8 +1,8 @@
 pub mod attachments;
 pub mod cards;
 pub use cards::{
-    BankCardPayload, CardActionButton, ECardPayload, InfoChatCard, LocationCard, OaCardItem,
-    OaCardList, RichCardPayload,
+    BankCardPayload, CardActionButton, ContactCardPayload, ECardPayload, InfoChatCard,
+    LocationCard, OaCardItem, OaCardList, RichCardPayload,
 };
 pub mod gifs;
 pub mod links;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { ChatMessage } from "@/shared/types/ipc.generated";
 import {
+  buildGoogleMapsUrl,
   classifyMessageBubble,
   formatThreadMessagePreview,
   isOaMessage,
@@ -389,5 +390,48 @@ describe("rich message cards and OA helpers", () => {
     expect(isSafeCardUrl("javascript:alert(1)")).toBeNull();
     expect(isSafeCardUrl("data:text/html,<script>1</script>")).toBeNull();
     expect(isSafeCardUrl("file:///etc/passwd")).toBeNull();
+  });
+
+  it("normalizes legacy cached raw-JSON contact cards and synthesizes Google Maps URLs", () => {
+    const legacyLinkCard = msg({
+      id: "cc-legacy-1",
+      text: "Duyên",
+      link_title: "Duyên",
+      link_thumb: "https://s120-ava-talk.zadn.vn/avatar.jpg",
+      link_url: "https://zalo.me/789729899",
+      link_desc: '{"phone":"","qrCodeUrl":"https:\/\/qr-talk.zdn.vn\/3\/789729899\/a5963b8e8fd866863fc9.jpg"}',
+    });
+    const classified1 = classifyMessageBubble(legacyLinkCard);
+    expect(classified1.kind).toBe("rich_card");
+    if (classified1.kind === "rich_card" && classified1.card.kind === "contact_card") {
+      expect(classified1.card.display_name).toBe("Duyên");
+      expect(classified1.card.qr_code_url).toBe(
+        "https://qr-talk.zdn.vn/3/789729899/a5963b8e8fd866863fc9.jpg",
+      );
+      expect(classified1.card.href).toBe("https://zalo.me/789729899");
+    } else {
+      throw new Error("expected contact_card");
+    }
+
+    const legacyRawText = msg({
+      id: "cc-legacy-2",
+      text: '{"qrCodeUrl":"https:\/\/qr-talk.zdn.vn\/0\/725658900\/91d573cda99340cd1982.jpg","gUid":"AD9EIQSRA65Q36CKOPDD6L84HD20DK00"}',
+    });
+    const classified2 = classifyMessageBubble(legacyRawText);
+    expect(classified2.kind).toBe("rich_card");
+    if (classified2.kind === "rich_card" && classified2.card.kind === "contact_card") {
+      expect(classified2.card.user_id).toBe("AD9EIQSRA65Q36CKOPDD6L84HD20DK00");
+      expect(classified2.card.qr_code_url).toBe(
+        "https://qr-talk.zdn.vn/0/725658900/91d573cda99340cd1982.jpg",
+      );
+    } else {
+      throw new Error("expected contact_card");
+    }
+
+    expect(buildGoogleMapsUrl(10.81878, 106.78036)).toBe(
+      "https://www.google.com/maps?q=10.818780,106.780360",
+    );
+    expect(buildGoogleMapsUrl(null, 106.78)).toBeNull();
+    expect(buildGoogleMapsUrl(Number.NaN, 106.78)).toBeNull();
   });
 });

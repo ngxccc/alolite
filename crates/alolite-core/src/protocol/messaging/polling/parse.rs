@@ -820,16 +820,17 @@ pub(crate) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
         None => (None, None, None),
     };
 
-    if content.trim().is_empty()
+    let parsed_card =
+        crate::protocol::messaging::cards::parse_rich_card(&msg_type, raw_content_val);
+
+    if parsed_card.is_none()
+        && content.trim().is_empty()
         && link_url.is_none()
         && sticker_meta.is_none()
         && link_src.is_none()
     {
         return None;
     }
-
-    let parsed_card =
-        crate::protocol::messaging::cards::parse_rich_card(&msg_type, raw_content_val);
     let (kind, rich_card, content, link_url, link_title, link_desc, link_thumb, link_src) =
         match parsed_card {
             Some((card_kind, card_payload, card_text)) => (

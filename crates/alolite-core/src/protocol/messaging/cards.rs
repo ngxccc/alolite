@@ -92,6 +92,16 @@ impl fmt::Debug for BankCardPayload {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct ContactCardPayload {
+    pub user_id: String,
+    pub display_name: String,
+    pub avatar: Option<String>,
+    pub phone: Option<String>,
+    pub qr_code_url: Option<String>,
+    pub href: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RichCardPayload {
@@ -100,6 +110,7 @@ pub enum RichCardPayload {
     InfoChat(InfoChatCard),
     Oa(OaCardList),
     BankCard(BankCardPayload),
+    ContactCard(ContactCardPayload),
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -357,9 +368,19 @@ fn parse_location_card(raw: &Value) -> (RichCardPayload, String) {
     let description = field_str(env.description.as_ref())
         .or_else(|| field_str(env.desc.as_ref()))
         .unwrap_or_default();
+    let latitude = val_f64(lp.latitude.as_ref()).or_else(|| val_f64(lp.lat.as_ref()));
+    let longitude = val_f64(lp.longitude.as_ref()).or_else(|| val_f64(lp.lo.as_ref()));
     let href = field_str(env.href.as_ref())
         .as_deref()
-        .and_then(sanitize_http_url);
+        .and_then(sanitize_http_url)
+        .or_else(|| match (latitude, longitude) {
+            (Some(lat), Some(lon))
+                if (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon) =>
+            {
+                Some(format!("https://www.google.com/maps?q={lat:.6},{lon:.6}"))
+            }
+            _ => None,
+        });
     let thumb = field_str(env.thumb.as_ref())
         .as_deref()
         .and_then(sanitize_http_url);
@@ -376,8 +397,8 @@ fn parse_location_card(raw: &Value) -> (RichCardPayload, String) {
             description,
             href,
             thumb,
-            latitude: val_f64(lp.latitude.as_ref()).or_else(|| val_f64(lp.lat.as_ref())),
-            longitude: val_f64(lp.longitude.as_ref()).or_else(|| val_f64(lp.lo.as_ref())),
+            latitude,
+            longitude,
             place_id: field_str(lp.place_id.as_ref()),
             is_user_location: val_bool(lp.is_user_location.as_ref()).unwrap_or(false),
             source_id: val_i64(lp.src_id.as_ref()).unwrap_or(0),
@@ -511,6 +532,81 @@ fn parse_oa_card_list(raw: &Value) -> (RichCardPayload, String) {
     (RichCardPayload::Oa(OaCardList { items }), fallback)
 }
 
+fn try_extract_contact_card(
+    msg_type: &str,
+    raw: &Value,
+    require_qr_url: bool,
+) -> Option<ContactCardPayload> {
+    if !raw.is_object() {
+        return None;
+    }
+    let env = CardEnvelopeWireData::from_value(raw);
+    let params = parse_bounded_params(env.params.as_ref());
+    let desc_json = parse_bounded_params(env.description.as_ref())
+        .or_else(|| parse_bounded_params(env.desc.as_ref()));
+
+    let lookup_str = |keys: &[&str]| -> Option<String> {
+        for source in [Some(raw), params.as_ref(), desc_json.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            let Some(map) = source.as_object() else {
+                continue;
+            };
+            for key in keys {
+                if let Some(val) = field_str(map.get(*key)) {
+                    let trimmed = val.trim();
+                    if !trimmed.is_empty() {
+                        return Some(trimmed.to_string());
+                    }
+                }
+            }
+        }
+        None
+    };
+
+    let qr_code_url =
+        lookup_str(&["qrCodeUrl", "qr_code_url", "qrUrl"]).and_then(|u| sanitize_http_url(&u));
+    let action = field_str(env.action.as_ref()).unwrap_or_default();
+    let is_recommended_user = action.eq_ignore_ascii_case("recommened.user")
+        || action.eq_ignore_ascii_case("recommended.user");
+    let is_explicit_contact = matches!(msg_type, "chat.contact" | "contact") || is_recommended_user;
+
+    if require_qr_url && qr_code_url.is_none() {
+        return None;
+    }
+    if !is_explicit_contact && qr_code_url.is_none() {
+        return None;
+    }
+
+    let user_id = lookup_str(&["gUid", "userId", "uid", "user_id", "id"]).unwrap_or_default();
+    let display_name = lookup_str(&["title", "displayName", "dName", "name"]).unwrap_or_default();
+    let avatar = lookup_str(&["thumb", "avatar", "avatarUrl"]).and_then(|u| sanitize_http_url(&u));
+    let phone = lookup_str(&["phone", "phoneNumber", "phone_number"]);
+    let href = lookup_str(&["href", "url"]).and_then(|u| sanitize_http_url(&u));
+
+    if user_id.is_empty() && display_name.is_empty() && qr_code_url.is_none() && phone.is_none() {
+        return None;
+    }
+
+    Some(ContactCardPayload {
+        user_id,
+        display_name,
+        avatar,
+        phone,
+        qr_code_url,
+        href,
+    })
+}
+
+fn contact_card_fallback(card: &ContactCardPayload) -> String {
+    if !card.display_name.is_empty() {
+        format!("[Danh thiếp] {}", card.display_name)
+    } else {
+        "[Danh thiếp]".to_string()
+    }
+}
+
 /// Normalize rich card wire payloads without exposing raw JSON in `ChatMessage.text`.
 pub fn parse_rich_card(
     msg_type: &str,
@@ -527,20 +623,46 @@ pub fn parse_rich_card(
             let (card, text) = parse_oa_card_list(&content);
             Some((MessageKind::Oa, card, text))
         }
+        "chat.contact" | "contact" => {
+            let contact = try_extract_contact_card(msg_type, &content, false)?;
+            let fallback = contact_card_fallback(&contact);
+            Some((
+                MessageKind::Contact,
+                RichCardPayload::ContactCard(contact),
+                fallback,
+            ))
+        }
         "chat.bank_card" | "chat.bankcard" | "chat.recommended" => {
             let env = CardEnvelopeWireData::from_value(&content);
             let params = parse_bounded_params(env.params.as_ref());
-            let bank = try_extract_bank_card(&env, &content, params.as_ref())?;
-            let fallback = format!("[Thẻ ngân hàng] {}", bank.bank_name);
+            if let Some(bank) = try_extract_bank_card(&env, &content, params.as_ref()) {
+                let fallback = format!("[Thẻ ngân hàng] {}", bank.bank_name);
+                return Some((
+                    MessageKind::BankCard,
+                    RichCardPayload::BankCard(bank),
+                    fallback,
+                ));
+            }
+            let contact = try_extract_contact_card(msg_type, &content, false)?;
+            let fallback = contact_card_fallback(&contact);
             Some((
-                MessageKind::BankCard,
-                RichCardPayload::BankCard(bank),
+                MessageKind::Contact,
+                RichCardPayload::ContactCard(contact),
                 fallback,
             ))
         }
         _ if is_info_chat_payload(msg_type, Some(&content)) => {
             let (card, text) = parse_info_chat_card(&content);
             Some((MessageKind::InfoChat, card, text))
+        }
+        "webchat" | "" => {
+            let contact = try_extract_contact_card(msg_type, &content, true)?;
+            let fallback = contact_card_fallback(&contact);
+            Some((
+                MessageKind::Contact,
+                RichCardPayload::ContactCard(contact),
+                fallback,
+            ))
         }
         _ => None,
     }
@@ -762,5 +884,74 @@ mod tests {
             .expect("parsed fallback ecard");
         assert_eq!(msg2.text, "[Thiệp]");
         assert!(msg2.link_url.is_none());
+    }
+
+    #[test]
+    fn contact_cards_and_location_auto_maps_href_parse_without_raw_json() {
+        let recommended_wire = json!({
+            "msgId": "cc-1",
+            "msgType": "chat.recommended",
+            "uidFrom": "u-2",
+            "dName": "Duyên",
+            "ts": 1700000000100i64,
+            "content": {
+                "title": "Duyên",
+                "action": "recommened.user",
+                "thumb": "https://s120-ava-talk.zadn.vn/avatar.jpg",
+                "href": "https://zalo.me/789729899",
+                "description": "{\"phone\":\"0901234567\",\"qrCodeUrl\":\"https:\\/\\/qr-talk.zdn.vn\\/3\\/789729899\\/a5963b8e8fd866863fc9.jpg\"}"
+            }
+        });
+        let msg = crate::protocol::messaging::polling::parse::parse_chat_message(&recommended_wire)
+            .expect("contact card message");
+        assert_eq!(msg.kind, MessageKind::Contact);
+        assert_eq!(msg.text, "[Danh thiếp] Duyên");
+        assert!(msg.link_url.is_none());
+        assert!(msg.link_desc.is_none());
+        let Some(RichCardPayload::ContactCard(card)) = msg.rich_card else {
+            panic!("expected contact card");
+        };
+        assert_eq!(card.display_name, "Duyên");
+        assert_eq!(card.phone.as_deref(), Some("0901234567"));
+        assert_eq!(
+            card.qr_code_url.as_deref(),
+            Some("https://qr-talk.zdn.vn/3/789729899/a5963b8e8fd866863fc9.jpg")
+        );
+
+        let raw_qr_wire = json!({
+            "msgId": "cc-2",
+            "msgType": "webchat",
+            "uidFrom": "u-3",
+            "dName": "Ngọc",
+            "ts": 1700000000200i64,
+            "content": "{\"qrCodeUrl\":\"https:\\/\\/qr-talk.zdn.vn\\/0\\/725658900\\/91d573cda99340cd1982.jpg\",\"gUid\":\"AD9EIQSRA65Q36CKOPDD6L84HD20DK00\"}"
+        });
+        let raw_msg = crate::protocol::messaging::polling::parse::parse_chat_message(&raw_qr_wire)
+            .expect("raw qr contact card");
+        assert_eq!(raw_msg.kind, MessageKind::Contact);
+        assert_eq!(raw_msg.text, "[Danh thiếp]");
+        let Some(RichCardPayload::ContactCard(raw_card)) = raw_msg.rich_card else {
+            panic!("expected raw qr contact card");
+        };
+        assert_eq!(raw_card.user_id, "AD9EIQSRA65Q36CKOPDD6L84HD20DK00");
+        assert_eq!(
+            raw_card.qr_code_url.as_deref(),
+            Some("https://qr-talk.zdn.vn/0/725658900/91d573cda99340cd1982.jpg")
+        );
+
+        let loc_without_href = json!({
+            "title": "Vị trí được chia sẻ",
+            "description": "11 Đường số 12, Phước Long",
+            "params": "{\"latitude\":10.81878,\"longitude\":106.78036}"
+        });
+        let (_, loc_payload, _) =
+            parse_rich_card("chat.location.new", Some(&loc_without_href)).expect("location");
+        let RichCardPayload::Location(loc) = loc_payload else {
+            panic!("expected location");
+        };
+        assert_eq!(
+            loc.href.as_deref(),
+            Some("https://www.google.com/maps?q=10.818780,106.780360")
+        );
     }
 }

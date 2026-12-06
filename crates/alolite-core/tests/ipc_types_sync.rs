@@ -27,8 +27,8 @@ use alolite_core::protocol::business::{
     ServerAutoReplyScope, ServerAutoReplySnapshot, UploadedProductPhoto,
 };
 use alolite_core::protocol::messaging::cards::{
-    BankCardPayload, CardActionButton, ECardPayload, InfoChatCard, LocationCard, OaCardItem,
-    OaCardList, RichCardPayload,
+    BankCardPayload, CardActionButton, ContactCardPayload, ECardPayload, InfoChatCard,
+    LocationCard, OaCardItem, OaCardList, RichCardPayload,
 };
 use alolite_core::protocol::messaging::gifs::{GifCategory, GifItem};
 use alolite_core::protocol::messaging::links::{
@@ -249,6 +249,7 @@ pub fn generate_ipc_typescript() -> String {
         .register::<OaCardItem>()
         .register::<OaCardList>()
         .register::<BankCardPayload>()
+        .register::<ContactCardPayload>()
         .register::<RichCardPayload>();
 
     let types = specta_serde::Format
