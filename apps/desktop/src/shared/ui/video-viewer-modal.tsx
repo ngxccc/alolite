@@ -189,17 +189,18 @@ function VideoViewerModalBody({
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
+        data-theme="dark"
         showCloseButton={false}
-        className="inset-0 top-0 left-0 flex h-screen max-h-screen w-screen max-w-screen translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-black/90 p-0 text-white ring-0 sm:max-w-screen"
+        className="inset-0 top-0 left-0 flex h-screen max-h-screen w-screen max-w-screen translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-canvas/95 p-0 text-foreground ring-0 sm:max-w-screen"
       >
         <div ref={containerRef} className="relative flex h-full w-full flex-col overflow-hidden">
-          <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex h-14 items-center justify-between bg-linear-to-b from-black/65 to-transparent px-5">
+          <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex h-14 items-center justify-between bg-linear-to-b from-canvas/80 to-transparent px-5">
             <div className="pointer-events-auto min-w-0">
-              <DialogTitle className="truncate text-sm font-medium text-white">
+              <DialogTitle className="truncate text-sm font-medium text-foreground">
                 {viewer.sender || viewer.title || "Video"}
               </DialogTitle>
               {viewer.time ? (
-                <div className="truncate text-xs text-zinc-400">{viewer.time}</div>
+                <div className="truncate text-xs text-muted-foreground">{viewer.time}</div>
               ) : null}
             </div>
 
@@ -211,7 +212,7 @@ function VideoViewerModalBody({
                       variant="ghost"
                       size="icon-sm"
                       aria-label="Mở bằng trình phát ngoài"
-                      className="text-zinc-300 hover:bg-zinc-700/60 hover:text-white"
+                      className="text-muted-foreground hover:bg-accent hover:text-foreground"
                       onClick={() => onOpenExternal(viewer.videoUrl)}
                     >
                       <ExternalLink className="h-4 w-4" aria-hidden="true" />
@@ -227,7 +228,7 @@ function VideoViewerModalBody({
                       variant="ghost"
                       size="icon-sm"
                       aria-label="Tải xuống"
-                      className="text-zinc-300 hover:bg-zinc-700/60 hover:text-white"
+                      className="text-muted-foreground hover:bg-accent hover:text-foreground"
                       onClick={() => onDownload(viewer.videoUrl, viewer.fileName, downloadDir)}
                     >
                       <Download className="h-4 w-4" aria-hidden="true" />
@@ -243,7 +244,7 @@ function VideoViewerModalBody({
                       variant="ghost"
                       size="icon-sm"
                       aria-label="Đóng"
-                      className="text-zinc-300 hover:bg-zinc-700/60 hover:text-white"
+                      className="text-muted-foreground hover:bg-accent hover:text-foreground"
                       onClick={onClose}
                     >
                       <X className="h-4.5 w-4.5" aria-hidden="true" />
@@ -264,8 +265,8 @@ function VideoViewerModalBody({
             className="relative flex flex-1 items-center justify-center overflow-hidden px-6 pt-14 pb-20 select-none"
           >
             {playbackError ? (
-              <div className="flex flex-col items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-900/90 px-6 py-5 text-center">
-                <p className="text-sm text-zinc-200">
+              <div className="flex flex-col items-center gap-3 rounded-xl border border-border bg-card/90 px-6 py-5 text-center">
+                <p className="text-sm text-foreground">
                   Không thể phát trực tiếp video này trong trình xem.
                 </p>
                 <div className="flex items-center gap-2">
@@ -349,7 +350,7 @@ function VideoViewerModalBody({
                     variant="ghost"
                     size="icon-sm"
                     aria-label={playing ? "Tạm dừng" : "Phát"}
-                    className="text-zinc-200 hover:bg-zinc-700/60 hover:text-white"
+                    className="text-foreground/90 hover:bg-accent hover:text-foreground"
                     onClick={togglePlay}
                   >
                     {playing ? (
@@ -364,7 +365,7 @@ function VideoViewerModalBody({
                     variant="ghost"
                     size="icon-sm"
                     aria-label={muted || volume === 0 ? "Bật âm thanh" : "Tắt âm thanh"}
-                    className="text-zinc-200 hover:bg-zinc-700/60 hover:text-white"
+                    className="text-foreground/90 hover:bg-accent hover:text-foreground"
                     onClick={toggleMute}
                   >
                     {muted || volume === 0 ? (
@@ -393,13 +394,13 @@ function VideoViewerModalBody({
                     }}
                   />
 
-                  <span className="ml-1 shrink-0 font-mono text-xs whitespace-nowrap text-zinc-200 tabular-nums">
+                  <span className="ml-1 shrink-0 font-mono text-xs whitespace-nowrap text-foreground/90 tabular-nums">
                     {formatVideoTime(currentTime)} / {formatVideoTime(duration)}
                   </span>
                 </div>
 
                 {viewer.title ? (
-                  <p className="hidden max-w-md truncate text-xs text-zinc-300 md:block">
+                  <p className="hidden max-w-md truncate text-xs text-muted-foreground md:block">
                     {viewer.title}
                   </p>
                 ) : null}
@@ -413,7 +414,7 @@ function VideoViewerModalBody({
                           variant="ghost"
                           size="sm"
                           aria-label={`Tốc độ phát ${playbackRate}x`}
-                          className="h-7 px-2 font-mono text-xs text-zinc-200 tabular-nums hover:bg-zinc-700/60 hover:text-white"
+                          className="h-7 px-2 font-mono text-xs text-foreground/90 tabular-nums hover:bg-accent hover:text-foreground"
                           onClick={cycleRate}
                         >
                           {playbackRate}x
@@ -432,7 +433,7 @@ function VideoViewerModalBody({
                             variant="ghost"
                             size="icon-sm"
                             aria-label="Hình trong hình"
-                            className="text-zinc-200 hover:bg-zinc-700/60 hover:text-white"
+                            className="text-foreground/90 hover:bg-accent hover:text-foreground"
                             onClick={togglePiP}
                           >
                             <PictureInPicture2 className="h-4 w-4" aria-hidden="true" />
@@ -451,7 +452,7 @@ function VideoViewerModalBody({
                           variant="ghost"
                           size="icon-sm"
                           aria-label={isFullscreen ? "Thoát toàn màn hình" : "Toàn màn hình"}
-                          className="text-zinc-200 hover:bg-zinc-700/60 hover:text-white"
+                          className="text-foreground/90 hover:bg-accent hover:text-foreground"
                           onClick={toggleFullscreen}
                         >
                           {isFullscreen ? (

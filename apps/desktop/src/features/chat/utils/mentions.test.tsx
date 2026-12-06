@@ -196,8 +196,8 @@ describe("MessageText renderer", () => {
 
     expect(incomingUser).not.toBe(outgoingUser);
     expect(incomingAll).not.toBe(outgoingAll);
-    expect(incomingUser).toContain("dark:");
-    expect(incomingAll).toContain("dark:");
+    expect(incomingUser).toContain("text-primary");
+    expect(incomingAll).toContain("text-primary");
     expect(incomingUser).not.toContain("bg-");
     expect(outgoingUser).not.toContain("bg-");
     expect(incomingAll).not.toContain("bg-");

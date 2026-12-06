@@ -917,9 +917,9 @@ export function Composer({ thread }: ComposerProps) {
                     size="icon-lg"
                     aria-label="Gửi Like nhanh"
                     onClick={() => void sendMessage(thread.id, "👍", thread.is_group)}
-                    className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-yellow-500 transition hover:scale-110 hover:bg-transparent active:scale-95"
+                    className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-warning transition hover:scale-110 hover:bg-transparent active:scale-95"
                   >
-                    <ThumbsUp className="size-5.5 fill-yellow-500" aria-hidden="true" />
+                    <ThumbsUp className="size-5.5 fill-warning" aria-hidden="true" />
                   </Button>
                 }
               />

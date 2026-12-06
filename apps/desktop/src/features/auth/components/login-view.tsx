@@ -115,7 +115,10 @@ export function LoginView() {
           </TabsList>
 
           <TabsContent value="qr" className="m-0 flex flex-col items-center gap-3">
-            <div className="relative flex h-60 w-60 items-center justify-center overflow-hidden rounded-2xl border border-black/10 bg-white p-3 shadow-md">
+            <div
+              data-theme="light"
+              className="relative flex h-60 w-60 items-center justify-center overflow-hidden rounded-2xl border border-border bg-canvas p-3 text-foreground shadow-md"
+            >
               {qrScannedName ? (
                 <div className="flex animate-in flex-col items-center justify-center gap-2.5 p-2 text-center duration-200 zoom-in-95 fade-in">
                   <div className="relative">
@@ -127,7 +130,7 @@ export function LoginView() {
                     />
                   </div>
                   <div>
-                    <div className="max-w-42.5 truncate text-xs font-bold text-slate-800">
+                    <div className="max-w-42.5 truncate text-xs font-bold text-foreground">
                       {qrScannedName}
                     </div>
                     <div className="mt-0.5 text-xs font-medium text-online">
@@ -140,14 +143,14 @@ export function LoginView() {
                   <div className="flex h-11 w-11 items-center justify-center rounded-full bg-destructive/15 text-destructive">
                     <AlertCircle className="h-6 w-6" />
                   </div>
-                  <div className="text-xs font-bold text-slate-800">{formattedError.title}</div>
-                  <div className="line-clamp-3 text-xs leading-relaxed text-slate-500">
+                  <div className="text-xs font-bold text-foreground">{formattedError.title}</div>
+                  <div className="line-clamp-3 text-xs leading-relaxed text-muted-foreground">
                     {formattedError.detail}
                   </div>
                   <Button
                     variant="default"
                     size="sm"
-                    className="mt-1 h-7 gap-1.5 rounded-md bg-slate-900 px-3 text-xs text-white hover:bg-slate-800"
+                    className="mt-1 h-7 gap-1.5 rounded-md px-3 text-xs"
                     onClick={startQr}
                   >
                     <RefreshCw className="h-3 w-3" /> Thử lại
@@ -161,23 +164,25 @@ export function LoginView() {
                 />
               ) : qrLoading ? (
                 <div className="flex flex-col items-center justify-center gap-2.5 text-center">
-                  <div className="relative flex h-14 w-14 items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-100">
-                    <Loader2 className="h-6 w-6 animate-spin text-slate-700" aria-hidden="true" />
+                  <div className="relative flex h-14 w-14 items-center justify-center rounded-xl border-2 border-dashed border-input bg-muted">
+                    <Loader2 className="h-6 w-6 animate-spin text-foreground" aria-hidden="true" />
                   </div>
-                  <div className="text-xs font-medium text-slate-600">Đang tạo mã QR bảo mật…</div>
+                  <div className="text-xs font-medium text-muted-foreground">
+                    Đang tạo mã QR bảo mật…
+                  </div>
                 </div>
               ) : (
                 <div className="flex flex-col items-center justify-center gap-2.5 p-3 text-center">
-                  <div className="flex h-14 w-14 items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-100 text-slate-700">
+                  <div className="flex h-14 w-14 items-center justify-center rounded-xl border-2 border-dashed border-input bg-muted text-foreground">
                     <QrCode className="h-6 w-6" aria-hidden="true" />
                   </div>
-                  <div className="text-xs font-medium text-slate-600">
+                  <div className="text-xs font-medium text-muted-foreground">
                     Bấm để tạo mã QR đăng nhập
                   </div>
                   <Button
                     variant="default"
                     size="sm"
-                    className="mt-0.5 h-7 gap-1.5 rounded-md bg-slate-900 px-3 text-xs text-white hover:bg-slate-800"
+                    className="mt-0.5 h-7 gap-1.5 rounded-md px-3 text-xs"
                     onClick={startQr}
                   >
                     <QrCode className="h-3 w-3" /> Tạo mã QR

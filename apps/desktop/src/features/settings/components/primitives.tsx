@@ -167,33 +167,39 @@ export function SettingsSubView({
 export function ThemeThumbnail({ mode }: { mode: "light" | "dark" | "system" }) {
   if (mode === "light") {
     return (
-      <div className="relative h-18 w-full overflow-hidden rounded border border-[#e4e4e7] bg-[#fafafa]">
-        <div className="absolute inset-y-0 left-0 w-[30%] border-r border-[#e4e4e7] bg-white" />
-        <div className="absolute right-3 bottom-3 h-3 w-[45%] rounded-sm bg-[#18181b]" />
-        <div className="absolute bottom-7 left-[32%] h-3 w-[40%] rounded-sm border border-[#e4e4e7] bg-white" />
-        <div className="absolute inset-x-0 top-0 h-3.5 border-b border-[#e4e4e7] bg-white" />
+      <div
+        data-theme="light"
+        className="relative h-18 w-full overflow-hidden rounded border border-border bg-sidebar"
+      >
+        <div className="absolute inset-y-0 left-0 w-[30%] border-r border-border bg-canvas" />
+        <div className="absolute right-3 bottom-3 h-3 w-[45%] rounded-sm bg-bubble-out" />
+        <div className="absolute bottom-7 left-[32%] h-3 w-[40%] rounded-sm border border-bubble-in-border bg-bubble-in" />
+        <div className="absolute inset-x-0 top-0 h-3.5 border-b border-border bg-canvas" />
       </div>
     );
   }
   if (mode === "dark") {
     return (
-      <div className="relative h-18 w-full overflow-hidden rounded border border-[#27272a] bg-[#09090b]">
-        <div className="absolute inset-y-0 left-0 w-[30%] border-r border-[#27272a] bg-[#09090b]" />
-        <div className="absolute right-3 bottom-3 h-3 w-[45%] rounded-sm bg-[#27272a]" />
-        <div className="absolute bottom-7 left-[32%] h-3 w-[40%] rounded-sm bg-[#18181b]" />
-        <div className="absolute inset-x-0 top-0 h-3.5 border-b border-[#27272a] bg-[#09090b]" />
+      <div
+        data-theme="dark"
+        className="relative h-18 w-full overflow-hidden rounded border border-border bg-canvas"
+      >
+        <div className="absolute inset-y-0 left-0 w-[30%] border-r border-border bg-sidebar" />
+        <div className="absolute right-3 bottom-3 h-3 w-[45%] rounded-sm bg-bubble-out" />
+        <div className="absolute bottom-7 left-[32%] h-3 w-[40%] rounded-sm border border-bubble-in-border bg-bubble-in" />
+        <div className="absolute inset-x-0 top-0 h-3.5 border-b border-border bg-canvas" />
       </div>
     );
   }
   return (
     <div className="relative h-18 w-full overflow-hidden rounded border border-border">
-      <div className="absolute inset-y-0 left-0 w-1/2 bg-[#09090b]">
-        <div className="absolute inset-y-0 left-0 w-[35%] border-r border-[#27272a] bg-[#09090b]" />
-        <div className="absolute inset-x-0 top-0 h-3.5 border-b border-[#27272a] bg-[#09090b]" />
+      <div data-theme="dark" className="absolute inset-y-0 left-0 w-1/2 bg-canvas">
+        <div className="absolute inset-y-0 left-0 w-[35%] border-r border-border bg-sidebar" />
+        <div className="absolute inset-x-0 top-0 h-3.5 border-b border-border bg-canvas" />
       </div>
-      <div className="absolute inset-y-0 right-0 w-1/2 bg-[#fafafa]">
-        <div className="absolute inset-x-0 top-0 h-3.5 border-b border-[#e4e4e7] bg-white" />
-        <div className="absolute right-2 bottom-3 h-2.5 w-[55%] rounded-sm bg-[#18181b]" />
+      <div data-theme="light" className="absolute inset-y-0 right-0 w-1/2 bg-sidebar">
+        <div className="absolute inset-x-0 top-0 h-3.5 border-b border-border bg-canvas" />
+        <div className="absolute right-2 bottom-3 h-2.5 w-[55%] rounded-sm bg-bubble-out" />
       </div>
     </div>
   );

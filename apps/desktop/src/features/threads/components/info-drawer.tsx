@@ -92,7 +92,7 @@ function SectionHeader({
       variant="ghost"
       aria-expanded={expanded}
       onClick={onToggle}
-      className="flex h-auto w-full cursor-pointer items-center justify-between rounded-none px-4 py-2.5 text-left hover:bg-accent/50"
+      className="flex h-auto w-full cursor-pointer items-center justify-between rounded-none px-4 py-2.5 text-left hover:bg-accent/60"
     >
       <span className="text-xs font-semibold text-foreground">{label}</span>
       <div className="flex items-center gap-1.5 text-muted-foreground">
@@ -649,7 +649,7 @@ export function InfoDrawer() {
             type="button"
             variant="ghost"
             onClick={() => setInfoDrawerView("members")}
-            className="flex h-auto w-full cursor-pointer items-center justify-between rounded-none px-4 py-3 text-left hover:bg-accent/50"
+            className="flex h-auto w-full cursor-pointer items-center justify-between rounded-none px-4 py-3 text-left hover:bg-accent/60"
           >
             <span className="flex items-center gap-2.5">
               <Users className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />

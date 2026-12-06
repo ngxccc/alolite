@@ -161,16 +161,17 @@ function ImageViewerModalBody({
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
+        data-theme="dark"
         showCloseButton={false}
-        className="inset-0 top-0 left-0 flex h-screen max-h-screen w-screen max-w-screen translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-black/90 p-0 text-white ring-0 sm:max-w-screen"
+        className="inset-0 top-0 left-0 flex h-screen max-h-screen w-screen max-w-screen translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-canvas/95 p-0 text-foreground ring-0 sm:max-w-screen"
       >
-        <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex h-14 items-center justify-between bg-linear-to-b from-black/60 to-transparent px-5">
+        <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex h-14 items-center justify-between bg-linear-to-b from-canvas/80 to-transparent px-5">
           <div className="pointer-events-auto min-w-0">
-            <DialogTitle className="truncate text-sm font-medium text-white">
+            <DialogTitle className="truncate text-sm font-medium text-foreground">
               {viewer.sender || viewer.title || "Hình ảnh"}
             </DialogTitle>
             {viewer.time ? (
-              <div className="truncate text-xs text-zinc-400">{viewer.time}</div>
+              <div className="truncate text-xs text-muted-foreground">{viewer.time}</div>
             ) : null}
           </div>
 
@@ -182,7 +183,7 @@ function ImageViewerModalBody({
                     variant="ghost"
                     size="icon-sm"
                     aria-label="Thu nhỏ"
-                    className="text-zinc-300 hover:bg-zinc-700/60 hover:text-white"
+                    className="text-muted-foreground hover:bg-accent hover:text-foreground"
                     onClick={() => applyZoom(zoom - 0.25)}
                   >
                     <ZoomOut className="h-4 w-4" aria-hidden="true" />
@@ -192,7 +193,7 @@ function ImageViewerModalBody({
               <TooltipContent>Thu nhỏ</TooltipContent>
             </Tooltip>
             {zoom !== 1 ? (
-              <span className="min-w-11 text-center font-mono text-xs text-zinc-300 tabular-nums">
+              <span className="min-w-11 text-center font-mono text-xs text-muted-foreground tabular-nums">
                 {Math.round(zoom * 100)}%
               </span>
             ) : null}
@@ -203,7 +204,7 @@ function ImageViewerModalBody({
                     variant="ghost"
                     size="icon-sm"
                     aria-label="Phóng to"
-                    className="text-zinc-300 hover:bg-zinc-700/60 hover:text-white"
+                    className="text-muted-foreground hover:bg-accent hover:text-foreground"
                     onClick={() => applyZoom(zoom + 0.25)}
                   >
                     <ZoomIn className="h-4 w-4" aria-hidden="true" />
@@ -220,7 +221,7 @@ function ImageViewerModalBody({
                       variant="ghost"
                       size="icon-sm"
                       aria-label="Đặt lại"
-                      className="text-zinc-300 hover:bg-zinc-700/60 hover:text-white"
+                      className="text-muted-foreground hover:bg-accent hover:text-foreground"
                       onClick={resetView}
                     >
                       <RotateCcw className="h-4 w-4" aria-hidden="true" />
@@ -239,7 +240,7 @@ function ImageViewerModalBody({
                       size="icon-sm"
                       aria-label="Sao chép ảnh"
                       disabled={copying}
-                      className="text-zinc-300 hover:bg-zinc-700/60 hover:text-white"
+                      className="text-muted-foreground hover:bg-accent hover:text-foreground"
                       onClick={() => void handleCopy()}
                     >
                       {copied ? (
@@ -261,7 +262,7 @@ function ImageViewerModalBody({
                       variant="ghost"
                       size="icon-sm"
                       aria-label="Tải xuống"
-                      className="text-zinc-300 hover:bg-zinc-700/60 hover:text-white"
+                      className="text-muted-foreground hover:bg-accent hover:text-foreground"
                       onClick={() =>
                         onDownload(viewer.fullUrl, viewer.title || "zalo_image.jpg", downloadDir)
                       }
@@ -281,7 +282,7 @@ function ImageViewerModalBody({
                     size="icon-sm"
                     onClick={onClose}
                     aria-label="Đóng"
-                    className="text-zinc-300 hover:bg-zinc-700/60 hover:text-white"
+                    className="text-muted-foreground hover:bg-accent hover:text-foreground"
                   >
                     <X className="h-4.5 w-4.5" aria-hidden="true" />
                   </Button>
@@ -323,13 +324,15 @@ function ImageViewerModalBody({
               )}
             />
           ) : (
-            <span className="text-xs text-zinc-400">Đang tải ảnh độ phân giải cao…</span>
+            <span className="text-xs text-muted-foreground">Đang tải ảnh độ phân giải cao…</span>
           )}
         </div>
 
         {viewer.title ? (
-          <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex justify-center bg-linear-to-t from-black/70 to-transparent px-6 py-4">
-            <p className="max-w-2xl truncate text-center text-sm text-zinc-200">{viewer.title}</p>
+          <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex justify-center bg-linear-to-t from-canvas/85 to-transparent px-6 py-4">
+            <p className="max-w-2xl truncate text-center text-sm text-foreground/90">
+              {viewer.title}
+            </p>
           </div>
         ) : null}
       </DialogContent>

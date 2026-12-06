@@ -10,7 +10,7 @@ export function getMentionClassName(isOutgoing: boolean, isAll: boolean): string
     return `${weight} text-bubble-out-foreground underline decoration-bubble-out-foreground/70 underline-offset-2`;
   }
 
-  return `${weight} text-blue-600 dark:text-blue-400`;
+  return `${weight} text-primary`;
 }
 
 function getInlineLinkClassName(isOutgoing: boolean): string {
