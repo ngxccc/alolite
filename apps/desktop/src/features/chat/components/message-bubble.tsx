@@ -200,7 +200,7 @@ export function MessageBubble({
               type="button"
               variant="ghost"
               onClick={() => jumpToQuoted(msg)}
-              className="mb-2 flex h-auto w-full items-stretch justify-start gap-2 rounded-md border border-border bg-background px-2.5 py-1.5 text-left text-xs font-normal whitespace-normal hover:bg-accent/50"
+              className="mb-2 flex h-auto w-full items-stretch justify-start gap-2 rounded-md border border-border bg-background px-2.5 py-1.5 text-left text-xs font-normal whitespace-normal hover:bg-background/80 dark:hover:bg-background/75"
             >
               <div className="w-0.5 shrink-0 rounded-full bg-primary" />
               <div className="flex min-w-0 flex-col">

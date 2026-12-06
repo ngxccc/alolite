@@ -214,6 +214,15 @@ export function Composer({ thread }: ComposerProps) {
   }, [thread.id]);
 
   useEffect(() => {
+    if (!replyingTo || isSendLocked) return;
+    // Defer with rAF so Base UI ContextMenu close-focus restoration does not steal focus back.
+    const frameId = requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [replyingTo, isSendLocked]);
+
+  useEffect(() => {
     if (
       canSuggestMentions &&
       mentionTrigger &&

@@ -330,7 +330,13 @@ export function reconcileSentMessage(thread: Thread, msg: ChatMessage): Thread {
     if (incomingIsSyntheticPoll && existing.id && !existing.id.startsWith("poll_")) {
       return thread;
     }
-    messages[existingIdx] = { ...existing, ...msg };
+    messages[existingIdx] = {
+      ...existing,
+      ...msg,
+      reply_to_id: msg.reply_to_id ?? existing.reply_to_id,
+      reply_to_sender: msg.reply_to_sender ?? existing.reply_to_sender,
+      reply_to_text: msg.reply_to_text ?? existing.reply_to_text,
+    };
   } else {
     messages.push(msg);
   }
@@ -619,9 +625,11 @@ function mergeMessages(
           is_recalled: isRecalled,
           sender: incNonNumeric ? m.sender : prev.sender || m.sender,
           sender_id: m.sender_id ?? prev.sender_id,
+          reply_to_id: m.reply_to_id ?? prev.reply_to_id,
           reply_to_sender: replyIncNonNumeric
             ? m.reply_to_sender
             : (prev.reply_to_sender ?? m.reply_to_sender),
+          reply_to_text: m.reply_to_text ?? prev.reply_to_text,
         });
       }
     } else {

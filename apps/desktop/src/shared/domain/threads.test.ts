@@ -429,6 +429,49 @@ describe("threads domain utils", () => {
     expect(merged.presentation.last_sender).toBe("Nguyen Van A");
   });
 
+  it("preserves reply_to_id and reply_to_text when incoming update has null or omitted quote fields", () => {
+    const existing: Thread = {
+      ...thread("g_1", 1000),
+      is_group: true,
+      messages: [
+        {
+          id: "m1",
+          client_message_id: "c1",
+          sender: "Tôi",
+          reply_to_id: "q1",
+          reply_to_sender: "Duy Lam",
+          reply_to_text: "mà chưa thấy gì",
+          text: "chắc tối mới tb",
+          time: "16:39",
+          is_outgoing: true,
+          ts: 1000,
+        },
+      ],
+    };
+    const incoming: Thread = {
+      ...thread("g_1", 1000),
+      is_group: true,
+      messages: [
+        {
+          id: "m1",
+          client_message_id: "c1",
+          sender: "Tôi",
+          reply_to_id: null,
+          reply_to_sender: null,
+          reply_to_text: null,
+          text: "chắc tối mới tb",
+          time: "16:39",
+          is_outgoing: true,
+          ts: 1000,
+        },
+      ],
+    };
+    const merged = mergeThreadInto(existing, incoming);
+    expect(merged.messages[0]?.reply_to_id).toBe("q1");
+    expect(merged.messages[0]?.reply_to_sender).toBe("Duy Lam");
+    expect(merged.messages[0]?.reply_to_text).toBe("mà chưa thấy gì");
+  });
+
   it("resolves mute state for indefinite, active future, expired, and absent entries", () => {
     const prefs = { muted_threads: { indef: -1, active: 500, expired: 100 } };
     expect(resolveThreadMuteState("indef", prefs, 200)).toEqual({ muted: true, muted_until: null });
