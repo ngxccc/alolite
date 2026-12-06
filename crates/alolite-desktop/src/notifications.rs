@@ -296,7 +296,11 @@ fn query_window_focus(app: &AppHandle) -> WindowFocusState {
 }
 
 fn clear_all_notifications_with(
-    #[cfg_attr(target_os = "linux", allow(unused_variables))] app: &AppHandle,
+    #[cfg_attr(
+        target_os = "linux",
+        allow(unused_variables, reason = "used on non-Linux notification backends")
+    )]
+    app: &AppHandle,
     targets: &Arc<Mutex<ActiveTargets>>,
     #[cfg(target_os = "linux")] linux_handles: &Arc<
         Mutex<HashMap<i32, Arc<notify_rust::NotificationHandle>>>,
@@ -343,7 +347,11 @@ fn clear_all_notifications_with(
 }
 
 fn dismiss_thread_notifications_with(
-    #[cfg_attr(target_os = "linux", allow(unused_variables))] app: &AppHandle,
+    #[cfg_attr(
+        target_os = "linux",
+        allow(unused_variables, reason = "used on non-Linux notification backends")
+    )]
+    app: &AppHandle,
     targets: &Arc<Mutex<ActiveTargets>>,
     #[cfg(target_os = "linux")] linux_handles: &Arc<
         Mutex<HashMap<i32, Arc<notify_rust::NotificationHandle>>>,

@@ -570,6 +570,14 @@ impl CallManager {
                         drop(g);
                         self.emit_snapshot(None);
                     }
+                    CallEffect::ScreenShareChanged(enabled) => {
+                        let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(ref handle) = g.media_handle {
+                            handle.send_cmd(MediaLoopCmd::SetScreenShareEnabled(enabled));
+                        }
+                        drop(g);
+                        self.emit_snapshot(None);
+                    }
                     CallEffect::CallFinished { reason, .. } => {
                         finished_reason = Some(reason);
                     }

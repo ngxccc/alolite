@@ -402,9 +402,18 @@ pub enum CoreEventDto {
         is_incoming: bool,
         is_muted: bool,
         is_held: bool,
+        is_video: bool,
+        is_camera_enabled: bool,
+        is_screen_sharing: bool,
         peer_muted: bool,
         started_at_ms: Option<i64>,
         end_reason: Option<String>,
+    },
+    CallVideoFrame {
+        is_local: bool,
+        width: u32,
+        height: u32,
+        rgba_b64: String,
     },
     CallAudioLevels {
         mic_level: u8,
@@ -813,6 +822,17 @@ impl From<CoreEvent> for CoreEventDto {
                 threads,
                 contact_aliases,
             },
+            CoreEvent::CallVideoFrame {
+                is_local,
+                width,
+                height,
+                rgba_b64,
+            } => Self::CallVideoFrame {
+                is_local,
+                width,
+                height,
+                rgba_b64,
+            },
             CoreEvent::CallStateChanged {
                 phase,
                 call_id,
@@ -822,6 +842,9 @@ impl From<CoreEvent> for CoreEventDto {
                 is_incoming,
                 is_muted,
                 is_held,
+                is_video,
+                is_camera_enabled,
+                is_screen_sharing,
                 peer_muted,
                 started_at_ms,
                 end_reason,
@@ -834,6 +857,9 @@ impl From<CoreEvent> for CoreEventDto {
                 is_incoming,
                 is_muted,
                 is_held,
+                is_video,
+                is_camera_enabled,
+                is_screen_sharing,
                 peer_muted,
                 started_at_ms,
                 end_reason,
@@ -1429,6 +1455,11 @@ pub enum CoreCommand {
         peer_name: Option<String>,
         peer_avatar: Option<String>,
     },
+    StartVideoCall {
+        peer_id: String,
+        peer_name: Option<String>,
+        peer_avatar: Option<String>,
+    },
     AnswerCall {
         accept: bool,
     },
@@ -1438,6 +1469,12 @@ pub enum CoreCommand {
     },
     SetCallHeld {
         held: bool,
+    },
+    SetCallCameraEnabled {
+        enabled: bool,
+    },
+    SetCallScreenShareEnabled {
+        enabled: bool,
     },
     SetCallDevices {
         mic_id: Option<String>,
