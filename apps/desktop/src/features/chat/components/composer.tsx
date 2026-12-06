@@ -7,7 +7,17 @@ import {
   type KeyboardEvent,
   useMemo,
 } from "react";
-import { BarChart3, CornerUpLeft, Image, Info, Paperclip, Send, ThumbsUp, X } from "lucide-react";
+import {
+  BarChart3,
+  Camera,
+  CornerUpLeft,
+  Image,
+  Info,
+  Paperclip,
+  Send,
+  ThumbsUp,
+  X,
+} from "lucide-react";
 import {
   loadGroupHistory,
   parseLinkPreview,
@@ -29,6 +39,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { extractFirstUrl } from "@/shared/utils/text";
 import { matchStickerSuggestKeyword } from "@/features/chat/utils/sticker-suggest";
 import {
+  isThreadSendLocked,
+  triggerRegionScreenshot,
   useAuthStore,
   useBusinessStore,
   useChatStore,
@@ -67,6 +79,10 @@ export function Composer({ thread }: ComposerProps) {
   const currentUserUin = useAuthStore((s) => s.uin);
   const replyingTo = useChatStore((s) => s.replyingTo);
   const setReplyingTo = useChatStore((s) => s.setReplyingTo);
+  const pendingUpload = useChatStore((s) => s.pendingAttachment);
+  const setPendingAttachment = useChatStore((s) => s.setPendingAttachment);
+  const clearPendingAttachment = useChatStore((s) => s.clearPendingAttachment);
+  const screenshotCapturing = useChatStore((s) => s.screenshotCapturing);
   const linkMetadataCache = useMediaCacheStore((s) => s.linkMetadataCache);
   const composerStickerSuggestions = useMediaCacheStore((s) => s.composerStickerSuggestions);
   const stickerSuggestKeywords = useMediaCacheStore((s) => s.stickerSuggestKeywords);
@@ -87,19 +103,11 @@ export function Composer({ thread }: ComposerProps) {
   const [stickerOpen, setStickerOpen] = useState(false);
   const [createPollOpen, setCreatePollOpen] = useState(false);
   const [dismissedLinkFor, setDismissedLinkFor] = useState("");
-  const [pendingUpload, setPendingUpload] = useState<{
-    fileName: string;
-    bytes: Uint8Array;
-    previewUrl: string;
-  } | null>(null);
+
   const lastTypingAt = useRef(0);
   const lastSuggestedKeyword = useRef("");
 
-  const isSendLocked =
-    thread.is_group &&
-    (thread.preview === "Only owner/admins can send messages" ||
-      thread.preview === "Chỉ trưởng/phó nhóm mới được gửi tin nhắn" ||
-      ("is_locked" in thread && Boolean(thread.is_locked)));
+  const isSendLocked = isThreadSendLocked(thread);
   const canSuggestMentions = thread.is_group && (settings?.suggest_mentions ?? true);
   const mentionCandidates =
     canSuggestMentions && mentionTrigger && dismissedTriggerStart !== mentionTrigger.start
@@ -204,7 +212,7 @@ export function Composer({ thread }: ComposerProps) {
   const sendNow = async () => {
     if (pendingUpload) {
       const { fileName, bytes } = pendingUpload;
-      setPendingUpload(null);
+      clearPendingAttachment();
       await sendAttachmentBytes(
         thread.id,
         thread.is_group,
@@ -383,7 +391,7 @@ export function Composer({ thread }: ComposerProps) {
         if (file) {
           e.preventDefault();
           const buf = new Uint8Array(await file.arrayBuffer());
-          setPendingUpload({
+          setPendingAttachment({
             fileName: file.name || `clipboard_${Date.now()}.png`,
             bytes: buf,
             previewUrl: URL.createObjectURL(file),
@@ -399,7 +407,7 @@ export function Composer({ thread }: ComposerProps) {
     const file = e.dataTransfer.files.item(0);
     if (!file) return;
     const buf = new Uint8Array(await file.arrayBuffer());
-    setPendingUpload({
+    setPendingAttachment({
       fileName: file.name || `drop_${Date.now()}`,
       bytes: buf,
       previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : "",
@@ -537,7 +545,7 @@ export function Composer({ thread }: ComposerProps) {
             ) : null}
             <span className="text-xs font-semibold text-foreground">{pendingUpload.fileName}</span>
           </div>
-          <Button variant="ghost" size="icon-sm" onClick={() => setPendingUpload(null)}>
+          <Button variant="ghost" size="icon-sm" onClick={clearPendingAttachment}>
             <X className="h-3.5 w-3.5" />
           </Button>
         </div>
@@ -582,6 +590,25 @@ export function Composer({ thread }: ComposerProps) {
             }
           />
           <TooltipContent>Gửi hình ảnh</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-lg"
+                aria-label="Chụp màn hình (Ctrl+Alt+S)"
+                disabled={screenshotCapturing}
+                className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-black/5 hover:text-foreground disabled:opacity-50 dark:hover:bg-white/5"
+                onClick={() => void triggerRegionScreenshot()}
+              >
+                <Camera className="size-5.5" strokeWidth={1.65} aria-hidden="true" />
+              </Button>
+            }
+          />
+          <TooltipContent>Chụp màn hình (Ctrl+Alt+S)</TooltipContent>
         </Tooltip>
 
         <Tooltip>

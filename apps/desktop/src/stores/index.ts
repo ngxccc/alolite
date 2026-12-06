@@ -13,3 +13,4 @@ export * from "./session-reset";
 export * from "./core-event-router";
 export * from "./deep-link";
 export * from "./host-sync";
+export * from "./screenshot";

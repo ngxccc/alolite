@@ -5,6 +5,7 @@ mod deep_link;
 mod events;
 mod launcher_badge;
 mod notifications;
+mod screenshot;
 mod state;
 mod tray;
 mod tray_host;
@@ -17,6 +18,7 @@ use alolite_core::{data_dir, logger, CoreEngine};
 use commands::AppCoreState;
 use deep_link::PendingDeepLinkState;
 use events::TauriEventSink;
+use screenshot::ScreenshotState;
 use state::tray::{parse_profile_arg, parse_start_hidden_flag};
 use tauri::{Manager, RunEvent, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
@@ -88,6 +90,7 @@ async fn main() -> anyhow::Result<()> {
     let app = builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(
@@ -97,6 +100,7 @@ async fn main() -> anyhow::Result<()> {
                 .build(),
         )
         .manage(PendingDeepLinkState::default())
+        .manage(ScreenshotState::default())
         .setup(move |app| {
             let tray = match TrayController::new(app.handle(), profile_name, !start_hidden) {
                 Ok(ctrl) => Some(ctrl),
@@ -196,6 +200,8 @@ async fn main() -> anyhow::Result<()> {
                 tray: tray.clone(),
                 notifications,
             });
+
+            screenshot::register_global_shortcut(app.handle());
 
             #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
             if !has_custom_profile {
@@ -330,6 +336,7 @@ async fn main() -> anyhow::Result<()> {
             commands::fetch_account_settings,
             commands::update_account_privacy_setting,
             commands::update_two_factor_setting,
+            commands::capture_region_screenshot,
         ])
         .build(tauri::generate_context!())
         .map_err(|e| anyhow::anyhow!("Không thể khởi chạy AloLite Tauri: {e}"))?;

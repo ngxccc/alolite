@@ -1,5 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { type DeepLinkAction, getIpcClient, type IpcClient } from "@/shared/api/ipc";
+import {
+  type CapturedScreenshot,
+  type DeepLinkAction,
+  getIpcClient,
+  type IpcClient,
+} from "@/shared/api/ipc";
 import type {
   AppSettings,
   CoreBootstrapSnapshot,
@@ -117,8 +122,13 @@ describe("startDesktopRuntime", () => {
     const bootDeferred = deferred<CoreBootstrapSnapshot>();
     let emitCore: ((ev: CoreEventDto) => void) | undefined;
     let emitDeepLink: ((action: DeepLinkAction) => void) | undefined;
+    let emitScreenshotCaptured: ((payload: CapturedScreenshot) => void) | undefined;
+    let emitScreenshotError: ((message: string) => void) | undefined;
     let unlistenCoreCalls = 0;
     let unlistenDeepLinkCalls = 0;
+    let unlistenScreenshotCapturedCalls = 0;
+    let unlistenScreenshotErrorCalls = 0;
+    const screenshotErrors: string[] = [];
     let stopHostSyncCalls = 0;
     const errorHandlers: (((msg: string) => void) | null)[] = [];
     const updateChecks: boolean[] = [];
@@ -136,6 +146,18 @@ describe("startDesktopRuntime", () => {
         emitDeepLink = cb;
         return Promise.resolve(() => {
           unlistenDeepLinkCalls += 1;
+        });
+      },
+      onScreenshotCaptured: (cb) => {
+        emitScreenshotCaptured = cb;
+        return Promise.resolve(() => {
+          unlistenScreenshotCapturedCalls += 1;
+        });
+      },
+      onScreenshotError: (cb) => {
+        emitScreenshotError = cb;
+        return Promise.resolve(() => {
+          unlistenScreenshotErrorCalls += 1;
         });
       },
       bootstrapState: () => bootDeferred.promise,
@@ -169,6 +191,13 @@ describe("startDesktopRuntime", () => {
       handleDeepLinkAction: (action) => {
         if (action.kind === "open_thread") timeline.push(`dl:${action.thread_id}`);
       },
+      stageCapturedScreenshot: (payload) => {
+        timeline.push(`shot:${payload.file_name}`);
+        return true;
+      },
+      showErrorToast: (msg) => {
+        screenshotErrors.push(msg);
+      },
       checkForUpdates: (silent) => {
         updateChecks.push(silent);
         return Promise.resolve();
@@ -199,11 +228,16 @@ describe("startDesktopRuntime", () => {
 
     emitCore?.(statusEvent("after-boot"));
     emitDeepLink?.({ kind: "open_thread", thread_id: "after_boot_dl", is_group: true });
-    expect(timeline.slice(-2)).toEqual(["core:after-boot", "dl:after_boot_dl"]);
+    emitScreenshotCaptured?.({ file_name: "shot.png", bytes_base64: "AA==" });
+    emitScreenshotError?.("capture failed");
+    expect(timeline.slice(-3)).toEqual(["core:after-boot", "dl:after_boot_dl", "shot:shot.png"]);
+    expect(screenshotErrors).toEqual(["capture failed"]);
 
     dispose();
     expect(unlistenCoreCalls).toBe(1);
     expect(unlistenDeepLinkCalls).toBe(1);
+    expect(unlistenScreenshotCapturedCalls).toBe(1);
+    expect(unlistenScreenshotErrorCalls).toBe(1);
     expect(stopHostSyncCalls).toBe(1);
     expect(errorHandlers.at(-1)).toBeNull();
   });
@@ -226,6 +260,8 @@ describe("startDesktopRuntime", () => {
         emitDeepLink = cb;
         return Promise.resolve(noop);
       },
+      onScreenshotCaptured: () => Promise.resolve(noop),
+      onScreenshotError: () => Promise.resolve(noop),
       bootstrapState: () => bootDeferred.promise,
       takePendingDeepLink: () => Promise.resolve(null),
     };
@@ -270,8 +306,12 @@ describe("startDesktopRuntime", () => {
     const bootDeferred = deferred<CoreBootstrapSnapshot>();
     const coreListenDeferred = deferred<() => void>();
     const dlListenDeferred = deferred<() => void>();
+    const shotListenDeferred = deferred<() => void>();
+    const shotErrListenDeferred = deferred<() => void>();
     let unlistenCoreCalls = 0;
     let unlistenDlCalls = 0;
+    let unlistenShotCalls = 0;
+    let unlistenShotErrCalls = 0;
     let takePendingCalls = 0;
     const bootErrors: string[] = [];
 
@@ -280,6 +320,8 @@ describe("startDesktopRuntime", () => {
       isTauriRuntime: () => true,
       onCoreEvent: () => coreListenDeferred.promise,
       onDeepLink: () => dlListenDeferred.promise,
+      onScreenshotCaptured: () => shotListenDeferred.promise,
+      onScreenshotError: () => shotErrListenDeferred.promise,
       bootstrapState: () => bootDeferred.promise,
       takePendingDeepLink: () => {
         takePendingCalls += 1;
@@ -300,6 +342,12 @@ describe("startDesktopRuntime", () => {
     dlListenDeferred.resolve(() => {
       unlistenDlCalls += 1;
     });
+    shotListenDeferred.resolve(() => {
+      unlistenShotCalls += 1;
+    });
+    shotErrListenDeferred.resolve(() => {
+      unlistenShotErrCalls += 1;
+    });
     await Promise.resolve();
 
     bootDeferred.reject(new Error("Core init failed"));
@@ -309,6 +357,8 @@ describe("startDesktopRuntime", () => {
     expect(takePendingCalls).toBe(0);
     expect(unlistenCoreCalls).toBe(1);
     expect(unlistenDlCalls).toBe(1);
+    expect(unlistenShotCalls).toBe(1);
+    expect(unlistenShotErrCalls).toBe(1);
 
     dispose();
     expect(unlistenCoreCalls).toBe(1);

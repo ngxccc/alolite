@@ -28,6 +28,18 @@ type MuteEventItem = Extract<
   { type: "MuteEventsReceived" }
 >["payload"]["events"][number];
 
+export interface PendingAttachment {
+  fileName: string;
+  bytes: Uint8Array;
+  previewUrl: string;
+}
+
+function revokeBlobUrl(url: string | undefined): void {
+  if (url?.startsWith("blob:")) {
+    URL.revokeObjectURL(url);
+  }
+}
+
 export interface ChatBootstrapPayload {
   threads: Thread[];
   infoDrawerOpen: boolean;
@@ -53,6 +65,8 @@ export interface ChatStoreState {
 
   replyingTo: ChatMessage | null;
   forwardMsg: ChatMessage | null;
+  pendingAttachment: PendingAttachment | null;
+  screenshotCapturing: boolean;
   filterStarredOnly: boolean;
   quoteHighlightId: string | null;
   infoDrawerOpen: boolean;
@@ -75,6 +89,9 @@ export interface ChatStoreState {
 
   setReplyingTo: (msg: ChatMessage | null) => void;
   setForwardMsg: (msg: ChatMessage | null) => void;
+  setPendingAttachment: (attachment: PendingAttachment | null) => void;
+  clearPendingAttachment: () => void;
+  setScreenshotCapturing: (capturing: boolean) => void;
   toggleFilterStarredOnly: () => void;
   setQuoteHighlightId: (id: string | null) => void;
   setInfoDrawerOpen: (open: boolean) => void;
@@ -153,6 +170,8 @@ export const useChatStore = create<ChatStoreState>()(
 
     replyingTo: null,
     forwardMsg: null,
+    pendingAttachment: null,
+    screenshotCapturing: false,
     filterStarredOnly: false,
     quoteHighlightId: null,
     infoDrawerOpen: false,
@@ -196,11 +215,19 @@ export const useChatStore = create<ChatStoreState>()(
       });
     },
 
-    selectThread: (threadId) =>
+    selectThread: (threadId) => {
+      const prevState = get();
+      if (prevState.selectedThreadId !== threadId && prevState.pendingAttachment) {
+        revokeBlobUrl(prevState.pendingAttachment.previewUrl);
+      }
       set((state) => {
+        const changed = state.selectedThreadId !== threadId;
         state.selectedThreadId = threadId;
         state.replyingTo = null;
         state.quoteHighlightId = null;
+        if (changed) {
+          state.pendingAttachment = null;
+        }
         if (threadId) {
           const target = state.threads.find((t) => t.id === threadId);
           if (target) {
@@ -208,7 +235,8 @@ export const useChatStore = create<ChatStoreState>()(
             syncThreadsIndex(state);
           }
         }
-      }),
+      });
+    },
 
     setThreadFilter: (filter) =>
       set((state) => {
@@ -233,6 +261,27 @@ export const useChatStore = create<ChatStoreState>()(
     setForwardMsg: (msg) =>
       set((state) => {
         state.forwardMsg = msg;
+      }),
+
+    setPendingAttachment: (attachment) => {
+      const prev = get().pendingAttachment;
+      if (prev && prev.previewUrl !== attachment?.previewUrl) {
+        revokeBlobUrl(prev.previewUrl);
+      }
+      set({ pendingAttachment: attachment });
+    },
+
+    clearPendingAttachment: () => {
+      const prev = get().pendingAttachment;
+      if (prev) {
+        revokeBlobUrl(prev.previewUrl);
+      }
+      set({ pendingAttachment: null });
+    },
+
+    setScreenshotCapturing: (capturing) =>
+      set((state) => {
+        state.screenshotCapturing = capturing;
       }),
 
     toggleFilterStarredOnly: () =>
@@ -424,6 +473,14 @@ export const useChatStore = create<ChatStoreState>()(
 
     removeThreadLocal: (threadId, aliases = []) => {
       const targets = new Set([threadId, ...aliases]);
+      const prevState = get();
+      if (
+        prevState.selectedThreadId &&
+        targets.has(prevState.selectedThreadId) &&
+        prevState.pendingAttachment
+      ) {
+        revokeBlobUrl(prevState.pendingAttachment.previewUrl);
+      }
       set((state) => {
         state.threads = state.threads.filter((t) => !targets.has(t.id));
         syncThreadsIndex(state);
@@ -432,6 +489,7 @@ export const useChatStore = create<ChatStoreState>()(
           state.infoDrawerOpen = false;
           state.replyingTo = null;
           state.forwardMsg = null;
+          state.pendingAttachment = null;
         }
       });
     },
@@ -501,7 +559,11 @@ export const useChatStore = create<ChatStoreState>()(
       });
     },
 
-    resetChatSession: () =>
+    resetChatSession: () => {
+      const prev = get().pendingAttachment;
+      if (prev) {
+        revokeBlobUrl(prev.previewUrl);
+      }
       set({
         threads: [],
         threadSettings: null,
@@ -515,6 +577,8 @@ export const useChatStore = create<ChatStoreState>()(
         renderLimitByThread: {},
         replyingTo: null,
         forwardMsg: null,
+        pendingAttachment: null,
+        screenshotCapturing: false,
         filterStarredOnly: false,
         quoteHighlightId: null,
         infoDrawerOpen: false,
@@ -525,7 +589,8 @@ export const useChatStore = create<ChatStoreState>()(
         isSyncing: false,
         phoneSyncRunning: false,
         phoneSyncProgress: null,
-      }),
+      });
+    },
 
     setPinnedPacks: (packs) =>
       set((state) => {
