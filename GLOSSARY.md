@@ -77,6 +77,16 @@ This glossary keeps protocol vocabulary, UI vocabulary, and storage vocabulary a
 | **NetEq Buffer**     | Adaptive jitter buffer decoding 20/40/60 ms Opus packets into a 1920-sample scratch buffer and draining 20 ms (`320`-sample) ticks via `carry_pcm`.   | "ring buffer", "audio queue"  |
 | **Network Handover** | P2P-to-Relay failover sequence (`0x7f kind=5 subCmd=2` + `REQ_FORWARD subCmd=2` + `CHANGE_ADDRESS cmd=14`) triggered on local IPv4 route change.      | "reconnect", "ICE restart"    |
 
+## Business and catalog domain
+
+| Term                   | Definition                                                                                                                                                         | Avoid                              |
+| :--------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------- |
+| **zBusiness account**  | Commercial Zalo account tier with a business profile (`bizPkg`, category, description, address, website, email) and access to catalogs and server-side auto-reply. | "business user", "pro account"     |
+| **Catalog**            | Named collection of product items owned by a zBusiness account, optionally carrying a cover photo and a relative storefront path under `catalog.zalo.me`.          | "shop", "category", "folder"       |
+| **Product item**       | Single catalog entry containing a name, string-formatted price, currency unit, description, and up to five uploaded product photo URLs.                            | "listing", "SKU", "good"           |
+| **Product photo**      | Image asset uploaded to the file service and referenced by its returned CDN URL inside a product item or catalog cover.                                            | "attachment", "product image blob" |
+| **Enterprise profile** | Organization-level account profile record retrieved in batches for enterprise-tier accounts, distinct from a personal zBusiness profile.                           | "company bizacc", "org user"       |
+
 ## Invariants
 
 Domain invariants are tagged `INV-N` here and referenced verbatim from code and tests.

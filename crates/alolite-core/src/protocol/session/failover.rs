@@ -179,4 +179,26 @@ impl Session {
             .ok_or_else(|| anyhow::anyhow!("unknown Zalo HTTP commandId: {command_id}"))?;
         self.api_post(spec, params).await
     }
+
+    /// Execute an authenticated multipart `POST` with AES-encrypted `params` in the query string (`INV-1`, `INV-2`).
+    pub async fn api_post_multipart(
+        &self,
+        spec: crate::protocol::registry::CommandSpec,
+        params: Option<&Value>,
+        field_name: &str,
+        file_name: &str,
+        mime_type: &str,
+        file_bytes: &[u8],
+    ) -> Result<Value> {
+        let pq = spec.query_path(self, params)?;
+        let resp = self
+            .request_with_candidates(spec.domain.service_key(), &pq, |url| async move {
+                self.post_multipart(&url, field_name, file_name, mime_type, file_bytes)
+                    .await
+            })
+            .await?;
+        let decrypted = self.maybe_decrypt(resp, self.session_key_bytes()).await;
+        crate::protocol::wire::check_envelope_error(&decrypted)?;
+        Ok(decrypted)
+    }
 }

@@ -103,6 +103,33 @@ pub fn error_text(msg: &str) -> &str {
     }
 }
 
+/// Fails with a typed [`SessionError`] if either the outer or nested `data` envelope has a non-zero `error_code`.
+pub fn check_envelope_error(resp: &Value) -> Result<()> {
+    let outer = ErrorEnvelopeWireData::parse(resp);
+    if let Some(code) = outer.code_opt() {
+        if code != 0 {
+            return Err(crate::protocol::session::SessionError::new(
+                code,
+                error_text(outer.message()),
+            )
+            .into());
+        }
+    }
+    if let Some(inner_val) = resp.get("data") {
+        let inner = ErrorEnvelopeWireData::parse(inner_val);
+        if let Some(code) = inner.code_opt() {
+            if code != 0 {
+                return Err(crate::protocol::session::SessionError::new(
+                    code,
+                    error_text(inner.message()),
+                )
+                .into());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Never-failing wire deserialization; malformed payloads degrade to `Default`.
 pub trait WireData: Sized + Default + serde::de::DeserializeOwned {
     fn from_value(v: &Value) -> Self {

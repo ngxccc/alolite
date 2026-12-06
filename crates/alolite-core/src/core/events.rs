@@ -236,6 +236,7 @@ pub enum CoreEvent {
     ContactAliasesSynced(HashMap<String, String>),
     ConversationLabelsSynced(ConversationLabelsSnapshot),
     ServerAutoReplyRulesSynced(crate::protocol::business::ServerAutoReplySnapshot),
+    Business(crate::core::ipc::BusinessEvent),
     QuoteSent {
         client_message_id: String,
         thread_id: String,

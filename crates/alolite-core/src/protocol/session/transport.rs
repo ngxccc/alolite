@@ -128,11 +128,29 @@ impl Session {
         mime_type: &str,
         file_bytes: &[u8],
     ) -> Result<Value> {
+        let safe_url = self.logged_url(url);
+        if self.privacy.is_url_blocked(url) {
+            crate::logger::log_request(
+                "POST(multipart)",
+                &safe_url,
+                Some(200),
+                0,
+                &format!("[{field_name}: ({} bytes)]", file_bytes.len()),
+                Some(r#"{"error_code":0,"error_message":"Blocked by Privacy Guard","data":{}}"#),
+                None,
+            );
+            return Ok(serde_json::json!({
+                "error_code": 0,
+                "error_message": "Blocked by Privacy Guard",
+                "data": {}
+            }));
+        }
+
         let boundary = format!(
             "----WebKitFormBoundary{}",
             crate::param_cipher::random_hex(16)
         );
-        let safe_name = file_name.replace(['"', '\r', '\n'], "_");
+        let safe_name = file_name.replace(['"', '\r', '\n', '/', '\\'], "_");
         let head = format!(
             "--{boundary}\r\nContent-Disposition: form-data; name=\"{field_name}\"; filename=\"{safe_name}\"\r\nContent-Type: {mime_type}\r\n\r\n"
         );
@@ -152,25 +170,50 @@ impl Session {
                 format!("multipart/form-data; boundary={boundary}"),
             );
         if let Some(sek) = &self.zpw_sek {
-            if !sek.is_empty() {
+            if !sek.is_empty() && crate::endpoints::is_zalo_cookie_host(url) {
                 rb = rb
                     .header("zpw_sek", sek)
                     .header("Origin", crate::endpoints::CHAT_ORIGIN)
                     .header("Referer", crate::endpoints::CHAT_REFERER);
             }
         }
-        let resp = rb.body(body).send().await?;
+        let resp = match rb.body(body).send().await {
+            Ok(r) => r,
+            Err(e) => {
+                let latency_ms = start.elapsed().as_millis();
+                crate::logger::log_request(
+                    "POST(multipart)",
+                    &safe_url,
+                    None,
+                    latency_ms,
+                    &format!("[{field_name}: {safe_name} ({} bytes)]", file_bytes.len()),
+                    None,
+                    Some(&e.to_string()),
+                );
+                return Err(e.into());
+            }
+        };
         let latency_ms = start.elapsed().as_millis();
         let status = resp.status();
+        if let Some(sek) = super::cookies::extract_set_cookie_sek(resp.headers()) {
+            if self.zpw_sek.as_deref() != Some(sek.as_str()) {
+                self.seed_wildcard_cookie("zpw_sek", &sek);
+            }
+            self.stash_server_zpw_sek(sek);
+        }
         let text = resp.text().await?;
-        let safe_url = self.logged_url(url);
+        let preview = if crate::logger::should_log_http_requests() {
+            Some(self.format_dev_response_preview(&text))
+        } else {
+            None
+        };
         crate::logger::log_request(
             "POST(multipart)",
             &safe_url,
             Some(status.as_u16()),
             latency_ms,
             &format!("[{field_name}: {safe_name} ({} bytes)]", file_bytes.len()),
-            Some(&text),
+            preview.as_deref(),
             if status.is_success() {
                 None
             } else {
@@ -178,7 +221,7 @@ impl Session {
             },
         );
         if !status.is_success() {
-            bail!("HTTP {status} from {url}: {}", truncate(&text, 300));
+            bail!("HTTP {status} from {safe_url}: {}", truncate(&text, 300));
         }
         if text.trim().is_empty() {
             return Ok(serde_json::json!({ "error_code": 0, "data": null }));

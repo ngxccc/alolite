@@ -13,12 +13,17 @@ use std::path::Path;
 use alolite_core::common::logger::{FindingLevel, LogEntry, ScanFinding};
 use alolite_core::core::events::CallPhase;
 use alolite_core::core::ipc::{
-    CoreBootstrapSnapshot, CoreCommand, CoreErrorCode, CoreErrorDto, CoreEventDto, DevCryptoInfo,
-    DevDiagnosticsSnapshot, ImportSummaryDto, PinnedPackMeta,
+    BusinessCommand, BusinessEvent, CoreBootstrapSnapshot, CoreCommand, CoreErrorCode,
+    CoreErrorDto, CoreEventDto, DevCryptoInfo, DevDiagnosticsSnapshot, ImportSummaryDto,
+    PinnedPackMeta,
 };
 use alolite_core::core::settings::AppSettings;
 use alolite_core::protocol::business::{
-    ServerAutoReplyDraft, ServerAutoReplyRule, ServerAutoReplyScope, ServerAutoReplySnapshot,
+    BizAccountInfo, BizAccountProfile, BizStartPageSettings, BusinessCategory, CatalogItem,
+    CatalogListPage, CatalogListQuery, CatalogMutationResult, ProductCatalogItem,
+    ProductDeleteResult, ProductDraft, ProductListPage, ProductListQuery, ProductMutationResult,
+    ProductUpdateInput, ServerAutoReplyDraft, ServerAutoReplyRule, ServerAutoReplyScope,
+    ServerAutoReplySnapshot, UploadedProductPhoto,
 };
 use alolite_core::protocol::messaging::gifs::{GifCategory, GifItem};
 use alolite_core::protocol::messaging::links::{
@@ -198,6 +203,24 @@ pub fn generate_ipc_typescript() -> String {
         .register::<ServerAutoReplyRule>()
         .register::<ServerAutoReplyDraft>()
         .register::<ServerAutoReplySnapshot>()
+        .register::<BusinessCommand>()
+        .register::<BusinessEvent>()
+        .register::<BusinessCategory>()
+        .register::<BizAccountInfo>()
+        .register::<BizStartPageSettings>()
+        .register::<BizAccountProfile>()
+        .register::<CatalogItem>()
+        .register::<CatalogListQuery>()
+        .register::<CatalogListPage>()
+        .register::<CatalogMutationResult>()
+        .register::<ProductCatalogItem>()
+        .register::<ProductListQuery>()
+        .register::<ProductListPage>()
+        .register::<ProductDraft>()
+        .register::<ProductUpdateInput>()
+        .register::<ProductMutationResult>()
+        .register::<ProductDeleteResult>()
+        .register::<UploadedProductPhoto>()
         .register::<UrlSafetyVerdict>()
         .register::<UrlSafetyCheckResult>()
         .register::<AccountPrivacySettings>()

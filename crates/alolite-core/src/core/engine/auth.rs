@@ -192,6 +192,7 @@ impl CoreEngine {
         self.clear_contact_aliases();
         self.clear_conversation_labels();
         self.clear_server_auto_reply_rules();
+        self.clear_biz_account_cache();
     }
 
     pub(super) fn capture_auth_rpc_probe(&self) -> (Session, AuthRpcGuard) {

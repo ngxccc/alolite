@@ -14,7 +14,11 @@ pub mod wire;
 
 pub use auth::{QrConfirmResult, QrLogin, QrScannedProfile};
 pub use business::{
-    ServerAutoReplyDraft, ServerAutoReplyRule, ServerAutoReplyScope, ServerAutoReplySnapshot,
+    BizAccountInfo, BizAccountProfile, BizStartPageSettings, BusinessCategory, CatalogItem,
+    CatalogListPage, CatalogListQuery, CatalogMutationResult, EnterpriseProfileRecord,
+    ProductCatalogItem, ProductDeleteResult, ProductDraft, ProductListPage, ProductListQuery,
+    ProductMutationResult, ProductUpdateInput, ServerAutoReplyDraft, ServerAutoReplyRule,
+    ServerAutoReplyScope, ServerAutoReplySnapshot, UploadedProductPhoto,
 };
 pub use messaging::{
     CallOutcome, ChatMessage, CloudMessagesPage, ConversationLabel, ConversationLabelsSnapshot,

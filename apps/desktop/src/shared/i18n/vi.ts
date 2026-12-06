@@ -45,6 +45,7 @@ export type PhoneSyncStage =
 export const VI_CORE_ERRORS: Record<CoreErrorCode, string> = {
   NotLoggedIn: "Bạn chưa đăng nhập.",
   CallAlreadyActive: "Đang có cuộc gọi khác.",
+  BusinessAccountRequired: "Tính năng này yêu cầu tài khoản zBusiness.",
   InvalidInput: "Dữ liệu đầu vào không hợp lệ.",
   NotFound: "Không tìm thấy dữ liệu.",
   RateLimited: "Thao tác quá nhanh, vui lòng thử lại sau.",

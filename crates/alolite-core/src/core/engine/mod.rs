@@ -286,6 +286,15 @@ pub struct CoreEngine {
     pub(super) server_autoreply_rules: StdMutex<ServerAutoReplySnapshot>,
     // Serializes server auto-reply CRUD mutations to prevent out-of-order snapshot updates.
     pub(super) server_autoreply_lock: Mutex<()>,
+    pub(super) biz_account_cache: StdMutex<
+        HashMap<
+            String,
+            (
+                crate::protocol::business::BizAccountProfile,
+                std::time::Instant,
+            ),
+        >,
+    >,
     pub(super) settings: SettingsOwner,
     pub(super) media_pipeline: Arc<crate::services::media_pipeline::MediaDownloadPipeline>,
     rendered_media: Arc<media::RenderedMediaCoordinator>,
@@ -429,6 +438,7 @@ impl CoreEngineBuilder {
             label_sync_lock: Mutex::new(()),
             server_autoreply_rules: StdMutex::new(ServerAutoReplySnapshot::default()),
             server_autoreply_lock: Mutex::new(()),
+            biz_account_cache: StdMutex::new(HashMap::new()),
             settings: SettingsOwner::new(settings, settings_path, self.persist_settings),
             media_pipeline,
             rendered_media: Arc::new(media::RenderedMediaCoordinator::new()),

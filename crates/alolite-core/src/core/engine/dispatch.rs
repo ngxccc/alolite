@@ -398,6 +398,12 @@ impl CoreEngine {
                     .await
                     .map_err(CoreErrorDto::from_error)?;
             }
+            CoreCommand::Business(biz_cmd) => {
+                self.require_authenticated().await?;
+                self.dispatch_business_command(biz_cmd)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
             CoreCommand::StartCall {
                 peer_id,
                 peer_name,

@@ -262,6 +262,7 @@ pub enum CoreEventDto {
     ServerAutoReplyRulesSynced {
         snapshot: crate::protocol::business::ServerAutoReplySnapshot,
     },
+    Business(BusinessEvent),
     QuoteSent {
         client_message_id: String,
         thread_id: String,
@@ -603,6 +604,7 @@ impl From<CoreEvent> for CoreEventDto {
             CoreEvent::ServerAutoReplyRulesSynced(snapshot) => {
                 Self::ServerAutoReplyRulesSynced { snapshot }
             }
+            CoreEvent::Business(event) => Self::Business(event),
             CoreEvent::QuoteSent {
                 client_message_id,
                 thread_id,
@@ -1007,6 +1009,7 @@ impl UpdateDownloadPhase {
 pub enum CoreErrorCode {
     NotLoggedIn,
     CallAlreadyActive,
+    BusinessAccountRequired,
     InvalidInput,
     NotFound,
     RateLimited,
@@ -1046,13 +1049,23 @@ impl CoreErrorCode {
             || lower.contains("broken pipe")
         {
             Some(Self::Network)
+        } else if lower.contains("zbusiness")
+            || lower.contains("business account")
+            || lower.contains("not a business")
+            || lower.contains("tài khoản business")
+            || lower.contains("chưa kích hoạt business")
+        {
+            Some(Self::BusinessAccountRequired)
         } else if lower.contains("not found") || lower.contains("không tìm thấy") {
             Some(Self::NotFound)
         } else if lower.contains("invalid") || lower.contains("không hợp lệ") {
             Some(Self::InvalidInput)
         } else if lower.contains("storage") || lower.contains("db") || lower.contains("sqlite") {
             Some(Self::Storage)
-        } else if lower.contains("protocol") || lower.contains("parse") || lower.contains("decode")
+        } else if lower.contains("protocol")
+            || lower.contains("giao thức")
+            || lower.contains("parse")
+            || lower.contains("decode")
         {
             Some(Self::Protocol)
         } else {
@@ -1386,6 +1399,7 @@ pub enum CoreCommand {
     DeleteServerAutoReplyRule {
         id: i64,
     },
+    Business(BusinessCommand),
     StartCall {
         peer_id: String,
         peer_name: Option<String>,
@@ -1448,5 +1462,109 @@ pub enum CoreCommand {
     },
     LockPoll {
         poll_id: i64,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(tag = "type", content = "payload")]
+pub enum BusinessCommand {
+    GetBizAccount {
+        request_id: String,
+        friend_id: String,
+    },
+    RegisterCatalog {
+        request_id: String,
+        enable: bool,
+    },
+    ListCatalogs {
+        request_id: String,
+        query: crate::protocol::business::CatalogListQuery,
+    },
+    CreateCatalog {
+        request_id: String,
+        catalog_name: String,
+        catalog_photo: Option<String>,
+    },
+    UpdateCatalog {
+        request_id: String,
+        catalog_id: String,
+        catalog_name: String,
+        catalog_photo: Option<String>,
+    },
+    DeleteCatalog {
+        request_id: String,
+        catalog_id: String,
+    },
+    ListProducts {
+        request_id: String,
+        query: crate::protocol::business::ProductListQuery,
+    },
+    ViewProduct {
+        request_id: String,
+        product_id: String,
+    },
+    CreateProduct {
+        request_id: String,
+        draft: crate::protocol::business::ProductDraft,
+    },
+    UpdateProduct {
+        request_id: String,
+        input: crate::protocol::business::ProductUpdateInput,
+    },
+    DeleteProducts {
+        request_id: String,
+        catalog_id: String,
+        product_ids: Vec<String>,
+    },
+    UploadProductPhoto {
+        request_id: String,
+        path: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(tag = "type", content = "payload")]
+pub enum BusinessEvent {
+    BizAccountLoaded {
+        request_id: String,
+        profile: crate::protocol::business::BizAccountProfile,
+    },
+    CatalogRegistered {
+        request_id: String,
+        enable: bool,
+    },
+    CatalogsLoaded {
+        request_id: String,
+        page: crate::protocol::business::CatalogListPage,
+    },
+    CatalogMutated {
+        request_id: String,
+        result: crate::protocol::business::CatalogMutationResult,
+    },
+    CatalogDeleted {
+        request_id: String,
+        catalog_id: String,
+    },
+    ProductsLoaded {
+        request_id: String,
+        catalog_id: String,
+        page: crate::protocol::business::ProductListPage,
+    },
+    ProductLoaded {
+        request_id: String,
+        item: crate::protocol::business::ProductCatalogItem,
+    },
+    ProductMutated {
+        request_id: String,
+        result: crate::protocol::business::ProductMutationResult,
+    },
+    ProductsDeleted {
+        request_id: String,
+        catalog_id: String,
+        result: crate::protocol::business::ProductDeleteResult,
+    },
+    ProductPhotoUploaded {
+        request_id: String,
+        photo: crate::protocol::business::UploadedProductPhoto,
     },
 }

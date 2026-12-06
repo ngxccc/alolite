@@ -669,6 +669,50 @@ pub mod auto_reply {
         CommandSpec::new(12051, ApiDomain::AutoReply, "/api/autoreply/delete");
 }
 
+pub mod business_profile {
+    use super::{ApiDomain, CommandSpec};
+
+    pub const GET_BIZACC: CommandSpec =
+        CommandSpec::new(12074, ApiDomain::Profile, "/api/social/friend/get-bizacc");
+    pub const ENTERPRISE_PROFILES: CommandSpec =
+        CommandSpec::new(12193, ApiDomain::Profile, "/api/enterprise/profiles");
+}
+
+pub mod catalog {
+    use super::{ApiDomain, CommandSpec};
+
+    pub const REGISTER: CommandSpec = CommandSpec::new(
+        12031,
+        ApiDomain::Catalog,
+        "/api/prodcatalog/catalog/register",
+    );
+    pub const UPLOAD_PHOTO: CommandSpec =
+        CommandSpec::new(12036, ApiDomain::File, "/api/product/upload/photo");
+    pub const LIST: CommandSpec =
+        CommandSpec::new(12038, ApiDomain::Catalog, "/api/prodcatalog/catalog/list");
+    pub const PRODUCT_LIST: CommandSpec =
+        CommandSpec::new(12039, ApiDomain::Catalog, "/api/prodcatalog/product/list");
+    pub const PRODUCT_CREATE: CommandSpec =
+        CommandSpec::new(12040, ApiDomain::Catalog, "/api/prodcatalog/product/create");
+    pub const PRODUCT_UPDATE: CommandSpec =
+        CommandSpec::new(12041, ApiDomain::Catalog, "/api/prodcatalog/product/update");
+    pub const PRODUCT_DELETE: CommandSpec =
+        CommandSpec::new(12042, ApiDomain::Catalog, "/api/prodcatalog/product/delete");
+    pub const PRODUCT_VIEW: CommandSpec =
+        CommandSpec::new(12057, ApiDomain::Catalog, "/api/prodcatalog/product/view");
+    pub const CREATE: CommandSpec =
+        CommandSpec::new(12073, ApiDomain::Catalog, "/api/prodcatalog/catalog/create");
+    pub const UPDATE: CommandSpec =
+        CommandSpec::new(12078, ApiDomain::Catalog, "/api/prodcatalog/catalog/update");
+    pub const DELETE: CommandSpec =
+        CommandSpec::new(12079, ApiDomain::Catalog, "/api/prodcatalog/catalog/delete");
+    pub const PRODUCT_MDELETE: CommandSpec = CommandSpec::new(
+        12127,
+        ApiDomain::Catalog,
+        "/api/prodcatalog/product/mdelete",
+    );
+}
+
 pub mod ws;
 
 #[cfg(test)]
@@ -736,6 +780,24 @@ mod tests {
             group_poll::VOTE,
             group_poll::SHARE,
             group_poll::END,
+            auto_reply::LIST,
+            auto_reply::CREATE,
+            auto_reply::UPDATE,
+            auto_reply::DELETE,
+            business_profile::GET_BIZACC,
+            business_profile::ENTERPRISE_PROFILES,
+            catalog::REGISTER,
+            catalog::UPLOAD_PHOTO,
+            catalog::LIST,
+            catalog::PRODUCT_LIST,
+            catalog::PRODUCT_CREATE,
+            catalog::PRODUCT_UPDATE,
+            catalog::PRODUCT_DELETE,
+            catalog::PRODUCT_VIEW,
+            catalog::CREATE,
+            catalog::UPDATE,
+            catalog::DELETE,
+            catalog::PRODUCT_MDELETE,
         ] {
             assert_eq!(lookup_command(spec.id), Some(spec));
         }

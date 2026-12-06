@@ -27,31 +27,37 @@ All endpoints target `zpw_service_map_v3` Quick Message domain with AES-encrypte
 
 ### 2.1 zBusiness & Enterprise Profile Lookup
 
-| Command ID | Method | Domain    | Path                            | Request `params` (AES-encrypted JSON) | Semantics                                              |
-| :--------- | :----- | :-------- | :------------------------------ | :------------------------------------ | :----------------------------------------------------- |
-| `12074`    | `POST` | `profile` | `/api/social/friend/get-bizacc` | `{"fid": "<uid>"}`                    | Fetch business account metadata (`bizPkg` / `bizInfo`) |
-| `12193`    | `POST` | `profile` | `/api/enterprise/profiles`      | `{"uids": ["<uid>", ...]}`            | Batch fetch enterprise organization profile records    |
+Both endpoints send `params=<URL-encoded AES JSON>` in the `POST` form body (`application/x-www-form-urlencoded`):
 
-### 2.2 Product & Catalog Management (`catalog` Domain)
+| Command ID | Method | Domain    | Path                            | Request `params` (AES-encrypted JSON) | Semantics                                                              |
+| :--------- | :----- | :-------- | :------------------------------ | :------------------------------------ | :--------------------------------------------------------------------- |
+| `12074`    | `POST` | `profile` | `/api/social/friend/get-bizacc` | `{"fid": "<uid>"}`                    | Fetch business account metadata (`biz`, `setting_start_page`, `pkgId`) |
+| `12193`    | `POST` | `profile` | `/api/enterprise/profiles`      | `{"uids": ["<uid>", ...]}`            | Batch fetch enterprise organization profile records                    |
 
-All endpoints use `POST` with `params=<URL-encoded AES JSON>`:
+- **`12074` response `data` fields**: `pkgId` (integer package tier; `0` when non-business), optional `biz` (`desc`, `cate` enum `0..14`, `addr`, `website`, `email`), optional `setting_start_page` (`enable_biz_label`, `enable_cate`, `enable_add`, `cta_profile`, `cta_catalog` relative storefront path).
 
-| Command ID | Method | Path                                | Request `params` (AES-encrypted JSON)                                                                                    |
-| :--------- | :----- | :---------------------------------- | :----------------------------------------------------------------------------------------------------------------------- |
-| `12031`    | `POST` | `/api/prodcatalog/catalog/register` | `{"enable": 0\|1}` (toggle catalog feature)                                                                              |
-| `12038`    | `POST` | `/api/prodcatalog/catalog/list`     | List catalogs for account (`limit`, `page`, `version_catalog`) **[I]**                                                   |
-| `12073`    | `POST` | `/api/prodcatalog/catalog/create`   | Create catalog (`catalog_name`, `catalog_photo`) **[I]**                                                                 |
-| `12078`    | `POST` | `/api/prodcatalog/catalog/update`   | Update catalog (`catalog_id`, `catalog_name`, `catalog_photo`) **[I]**                                                   |
-| `12079`    | `POST` | `/api/prodcatalog/catalog/delete`   | Delete catalog (`catalog_id`) **[I]**                                                                                    |
-| `12039`    | `POST` | `/api/prodcatalog/product/list`     | List products in a catalog (`catalog_id`, `limit`, `page`, `version_catalog`) **[I]**                                    |
-| `12057`    | `POST` | `/api/prodcatalog/product/view`     | `{"product_id": "<id>"}` (fetch single product)                                                                          |
-| `12040`    | `POST` | `/api/prodcatalog/product/create`   | `{"create_time", "product_name", "price", "description", "product_photos", "catalog_id", "currency_unit"}`               |
-| `12041`    | `POST` | `/api/prodcatalog/product/update`   | `{"product_id", "product_name", "price", "description", "product_photos", "catalog_id", "currency_unit", "create_time"}` |
-| `12042`    | `POST` | `/api/prodcatalog/product/delete`   | Delete single product (`product_id`, `catalog_id`) **[I]**                                                               |
-| `12127`    | `POST` | `/api/prodcatalog/product/mdelete`  | Batch delete multiple products (`product_ids`, `catalog_id`) **[I]**                                                     |
+### 2.2 Product & Catalog Management (`catalog` & `file` Domains)
 
-- **Catalog item fields**: `id` -> `catalog_id`, `name` -> `catalog_name`, `created_time`, `version` -> `version_catalog`, `ownerId`, `isDefault`, `catalog_photo`, `totalProduct`.
-- **Product fields**: `price` is serialized as string (`""` if unset); `product_photos` is an array of uploaded photo URLs; `currency_unit` defaults to client currency config; catalog count is capped by `limit_total_catalog_create`.
+All `catalog` domain endpoints send `params=<URL-encoded AES JSON>` in the `POST` form body (`application/x-www-form-urlencoded`). Product photo upload (`12036`) targets the `file` domain with `params=<URL-encoded AES JSON>` in the query string and a `multipart/form-data` body carrying part `chunkContent` (`application/octet-stream`):
+
+| Command ID | Method | Domain    | Path                                | Request `params` (AES-encrypted JSON)                                                                                    |
+| :--------- | :----- | :-------- | :---------------------------------- | :----------------------------------------------------------------------------------------------------------------------- |
+| `12031`    | `POST` | `catalog` | `/api/prodcatalog/catalog/register` | `{"enable": 0\|1}` (toggle catalog feature; response `data` is empty ack)                                                |
+| `12038`    | `POST` | `catalog` | `/api/prodcatalog/catalog/list`     | `{"version_list_catalog": <int>, "limit": <int>, "last_product_id": <int>, "page": <int>}`                               |
+| `12073`    | `POST` | `catalog` | `/api/prodcatalog/catalog/create`   | `{"catalog_name": "<name>", "catalog_photo": "<url-or-empty>"}`                                                          |
+| `12078`    | `POST` | `catalog` | `/api/prodcatalog/catalog/update`   | `{"catalog_id": "<id>", "catalog_name": "<name>", "catalog_photo": "<url-or-empty>"}`                                    |
+| `12079`    | `POST` | `catalog` | `/api/prodcatalog/catalog/delete`   | `{"catalog_id": "<id>"}` (response `data` is empty ack)                                                                  |
+| `12039`    | `POST` | `catalog` | `/api/prodcatalog/product/list`     | `{"catalog_id": "<id>", "limit": <int>, "version_catalog": <int>, "last_product_id": <id-or--1>, "page": <int>}`         |
+| `12057`    | `POST` | `catalog` | `/api/prodcatalog/product/view`     | `{"product_id": "<id>"}` (fetch single product)                                                                          |
+| `12040`    | `POST` | `catalog` | `/api/prodcatalog/product/create`   | `{"create_time", "product_name", "price", "description", "product_photos", "catalog_id", "currency_unit"}`               |
+| `12041`    | `POST` | `catalog` | `/api/prodcatalog/product/update`   | `{"product_id", "product_name", "price", "description", "product_photos", "catalog_id", "currency_unit", "create_time"}` |
+| `12042`    | `POST` | `catalog` | `/api/prodcatalog/product/delete`   | `{"product_id": "<id>", "catalog_id": "<id>"}` **[I]**                                                                   |
+| `12127`    | `POST` | `catalog` | `/api/prodcatalog/product/mdelete`  | `{"product_ids": ["<id>", ...], "catalog_id": "<id>"}` (single or batch delete)                                          |
+| `12036`    | `POST` | `file`    | `/api/product/upload/photo`         | Query `params`: `{"totalChunk": 1, "fileName", "clientId", "totalSize", "imei", "chunkId": 1, "toid", "featureId": 1}`   |
+
+- **Catalog item fields**: `id`, `name`, `version`, `ownerId`, `isDefault`, `path` (relative storefront path under `https://catalog.zalo.me/`), `catalogPhoto` / `catalog_photo`, `totalProduct`, `created_time`. List response `data`: `{"items": [...], "version": <int>, "has_more": 0|1}`. Create/update response `data`: `{"item": {...}, "version_ls_catalog": <int>, "version_catalog": <int>}`.
+- **Product fields**: `product_id`, `catalog_id`, `owner_id`, `product_name`, `price` (string, `""` if unset), `currency_unit` (defaults to `"₫"`), `description`, `product_photos` (up to 5 uploaded CDN URLs), `path`, `create_time`. List response `data`: `{"items": [...], "version": <int>, "has_more": 0|1}`. Create/update response `data`: `{"item": {...}, "version_ls_catalog": <int>, "version_catalog": <int>}`. Batch delete (`12127`) response `data`: `{"item": [<deleted_id>, ...], "version_ls_catalog": <int>, "version_catalog": <int>}`.
+- **Product photo upload (`12036`) response `data`**: `{"photoId", "normalUrl", "hdUrl", "thumbUrl", "finished", "clientFileId", "chunkId"}`.
 
 ### 2.3 Auto-Reply Rules (`auto_reply` Domain)
 

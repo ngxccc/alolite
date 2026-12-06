@@ -133,6 +133,108 @@ export type AutoReplyRule = {
 	scope?: string,
 };
 
+export type BizAccountInfo = {
+	description: string | null,
+	category: BusinessCategory,
+	address: string,
+	website: string,
+	email: string,
+};
+
+export type BizAccountProfile = {
+	user_id: string,
+	pkg_id: number,
+	is_business: boolean,
+	biz: BizAccountInfo | null,
+	setting_start_page: BizStartPageSettings | null,
+};
+
+export type BizStartPageSettings = {
+	enable_biz_label: boolean,
+	enable_category: boolean,
+	enable_address: boolean,
+	cta_profile: number,
+	cta_catalog: string | null,
+};
+
+export type BusinessCategory = "Other" | "RealEstate" | "TechnologyAndDevices" | "TravelAndHospitality" | "EducationAndTraining" | "ShoppingAndRetail" | "CosmeticsAndBeauty" | "RestaurantAndCafe" | "AutoAndMotorbike" | "FashionAndApparel" | "FoodAndBeverage" | "MediaAndEntertainment" | "InternalCommunications" | "Transportation" | "Telecommunications";
+
+export type BusinessCommand = { type: "GetBizAccount"; payload: {
+	request_id: string,
+	friend_id: string,
+} } | { type: "RegisterCatalog"; payload: {
+	request_id: string,
+	enable: boolean,
+} } | { type: "ListCatalogs"; payload: {
+	request_id: string,
+	query: CatalogListQuery,
+} } | { type: "CreateCatalog"; payload: {
+	request_id: string,
+	catalog_name: string,
+	catalog_photo: string | null,
+} } | { type: "UpdateCatalog"; payload: {
+	request_id: string,
+	catalog_id: string,
+	catalog_name: string,
+	catalog_photo: string | null,
+} } | { type: "DeleteCatalog"; payload: {
+	request_id: string,
+	catalog_id: string,
+} } | { type: "ListProducts"; payload: {
+	request_id: string,
+	query: ProductListQuery,
+} } | { type: "ViewProduct"; payload: {
+	request_id: string,
+	product_id: string,
+} } | { type: "CreateProduct"; payload: {
+	request_id: string,
+	draft: ProductDraft,
+} } | { type: "UpdateProduct"; payload: {
+	request_id: string,
+	input: ProductUpdateInput,
+} } | { type: "DeleteProducts"; payload: {
+	request_id: string,
+	catalog_id: string,
+	product_ids: string[],
+} } | { type: "UploadProductPhoto"; payload: {
+	request_id: string,
+	path: string,
+} };
+
+export type BusinessEvent = { type: "BizAccountLoaded"; payload: {
+	request_id: string,
+	profile: BizAccountProfile,
+} } | { type: "CatalogRegistered"; payload: {
+	request_id: string,
+	enable: boolean,
+} } | { type: "CatalogsLoaded"; payload: {
+	request_id: string,
+	page: CatalogListPage,
+} } | { type: "CatalogMutated"; payload: {
+	request_id: string,
+	result: CatalogMutationResult,
+} } | { type: "CatalogDeleted"; payload: {
+	request_id: string,
+	catalog_id: string,
+} } | { type: "ProductsLoaded"; payload: {
+	request_id: string,
+	catalog_id: string,
+	page: ProductListPage,
+} } | { type: "ProductLoaded"; payload: {
+	request_id: string,
+	item: ProductCatalogItem,
+} } | { type: "ProductMutated"; payload: {
+	request_id: string,
+	result: ProductMutationResult,
+} } | { type: "ProductsDeleted"; payload: {
+	request_id: string,
+	catalog_id: string,
+	result: ProductDeleteResult,
+} } | { type: "ProductPhotoUploaded"; payload: {
+	request_id: string,
+	photo: UploadedProductPhoto,
+} };
+
 export type CallOutcome = "completed" | "missed" | "rejected" | "cancelled";
 
 /**  Single active 1-1 ZRTC audio call lifecycle phase (`INV-7`). */
@@ -142,6 +244,37 @@ export type CaptchaChallenge = {
 	token: string,
 	captcha_img: string,
 	expiration_time: number,
+};
+
+export type CatalogItem = {
+	id: string,
+	name: string,
+	version: number,
+	owner_id: string,
+	is_default: boolean,
+	path: string | null,
+	catalog_photo: string | null,
+	total_product: number,
+	created_time: number,
+};
+
+export type CatalogListPage = {
+	items: CatalogItem[],
+	version: number,
+	has_more: boolean,
+};
+
+export type CatalogListQuery = {
+	limit: number,
+	page: number,
+	last_product_id: number,
+	version_list_catalog: number,
+};
+
+export type CatalogMutationResult = {
+	item: CatalogItem,
+	version_ls_catalog: number,
+	version_catalog: number,
 };
 
 export type ChatMessage = {
@@ -399,7 +532,7 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	draft: ServerAutoReplyDraft,
 } } | { type: "DeleteServerAutoReplyRule"; payload: {
 	id: number,
-} } | { type: "StartCall"; payload: {
+} } | { type: "Business"; payload: BusinessCommand } | { type: "StartCall"; payload: {
 	peer_id: string,
 	peer_name: string | null,
 	peer_avatar: string | null,
@@ -446,7 +579,7 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	poll_id: number,
 } };
 
-export type CoreErrorCode = "NotLoggedIn" | "CallAlreadyActive" | "InvalidInput" | "NotFound" | "RateLimited" | "Network" | "Protocol" | "Storage" | "Internal";
+export type CoreErrorCode = "NotLoggedIn" | "CallAlreadyActive" | "BusinessAccountRequired" | "InvalidInput" | "NotFound" | "RateLimited" | "Network" | "Protocol" | "Storage" | "Internal";
 
 export type CoreErrorDto = {
 	code: CoreErrorCode,
@@ -560,7 +693,7 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	snapshot: ConversationLabelsSnapshot,
 } } | { type: "ServerAutoReplyRulesSynced"; payload: {
 	snapshot: ServerAutoReplySnapshot,
-} } | { type: "QuoteSent"; payload: {
+} } | { type: "Business"; payload: BusinessEvent } | { type: "QuoteSent"; payload: {
 	client_message_id: string,
 	thread_id: string,
 	text: string,
@@ -851,6 +984,65 @@ export type PollRealtimeUpdate = {
 
 export type PollUpdateAction = "created" | "voted" | "option_added" | "ended" | "updated";
 
+export type ProductCatalogItem = {
+	product_id: string,
+	catalog_id: string,
+	owner_id: string,
+	product_name: string,
+	price: string,
+	currency_unit: string,
+	description: string,
+	product_photos: string[],
+	path: string | null,
+	create_time: number,
+};
+
+export type ProductDeleteResult = {
+	deleted_ids: string[],
+	version_ls_catalog: number,
+	version_catalog: number,
+};
+
+export type ProductDraft = {
+	catalog_id: string,
+	product_name: string,
+	price: string,
+	description: string,
+	currency_unit: string | null,
+	product_photos: string[],
+};
+
+export type ProductListPage = {
+	items: ProductCatalogItem[],
+	version: number,
+	has_more: boolean,
+};
+
+export type ProductListQuery = {
+	catalog_id: string,
+	limit: number,
+	page: number,
+	version_catalog: number,
+	last_product_id: string | null,
+};
+
+export type ProductMutationResult = {
+	item: ProductCatalogItem,
+	version_ls_catalog: number,
+	version_catalog: number,
+};
+
+export type ProductUpdateInput = {
+	catalog_id: string,
+	product_id: string,
+	product_name: string,
+	price: string,
+	description: string,
+	currency_unit: string | null,
+	product_photos: string[],
+	create_time: number,
+};
+
 export type ReactionEvent = {
 	message_id?: string,
 	client_message_id?: string,
@@ -1018,6 +1210,16 @@ export type UpdateCheckResult = {
 };
 
 export type UpdateDownloadPhase = "Idle" | "Downloading" | "Completed" | "Failed";
+
+export type UploadedProductPhoto = {
+	photo_id: string,
+	normal_url: string,
+	hd_url: string,
+	thumb_url: string,
+	finished: boolean,
+	client_file_id: number,
+	chunk_id: number,
+};
 
 export type UrlSafetyCheckResult = {
 	url: string,

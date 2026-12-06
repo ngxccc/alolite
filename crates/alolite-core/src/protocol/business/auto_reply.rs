@@ -3,10 +3,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::protocol::registry;
-use crate::protocol::session::{Session, SessionError};
+use crate::protocol::session::Session;
 use crate::protocol::wire::{
-    error_text, field_str, obj, require_login, unwrap_data, val_i64, ErrorEnvelopeWireData,
-    WireData,
+    check_envelope_error, field_str, obj, require_login, unwrap_data, val_i64, WireData,
 };
 
 const DEFAULT_CLI_LANG: &str = "vi";
@@ -303,24 +302,6 @@ fn parse_string_list(v: Option<&Value>) -> Vec<String> {
         .collect()
 }
 
-fn check_envelope_error(resp: &Value) -> Result<()> {
-    let outer = ErrorEnvelopeWireData::parse(resp);
-    if let Some(code) = outer.code_opt() {
-        if code != 0 {
-            return Err(SessionError::new(code, error_text(outer.message())).into());
-        }
-    }
-    if let Some(inner_val) = resp.get("data") {
-        let inner = ErrorEnvelopeWireData::parse(inner_val);
-        if let Some(code) = inner.code_opt() {
-            if code != 0 {
-                return Err(SessionError::new(code, error_text(inner.message())).into());
-            }
-        }
-    }
-    Ok(())
-}
-
 fn parse_rule_value(v: &Value) -> Option<ServerAutoReplyRule> {
     let wire = ServerAutoReplyRuleWireData::from_value(v);
     let id = val_i64(wire.id.as_ref()).filter(|&n| n > 0)?;
@@ -549,6 +530,7 @@ mod tests {
     use super::*;
     use crate::common::data_dir::AppPaths;
     use crate::protocol::session::LoginInfo;
+    use crate::protocol::session::SessionError;
 
     const TEST_KEY: &[u8] = b"1234567890123456";
 
