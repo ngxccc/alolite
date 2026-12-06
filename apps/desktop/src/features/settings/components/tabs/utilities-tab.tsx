@@ -22,21 +22,13 @@ import { useBusinessStore, useSettingsStore, useUIStore } from "@/stores";
 import type { AutoReplyRule, QuickMessageItem } from "@/shared/types/ipc.generated";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/shared/ui/dialog";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
 import { Switch } from "@/shared/ui/switch";
 import { Textarea } from "@/shared/ui/textarea";
 import { cn } from "cn";
-import { RowDivider, SectionHeading, SettingCard, SwitchRow } from "../primitives";
+import { RowDivider, SectionHeading, SettingCard, SettingsSubView, SwitchRow } from "../primitives";
 import type { SettingsTabProps } from "../types";
 
 const MATCH_MODE_OPTIONS = [
@@ -66,16 +58,18 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
   const saveAutoreplyRules = useSettingsStore((s) => s.saveAutoreplyRules);
   const quickMessages = useBusinessStore((s) => s.quickMessages);
 
-  // Quick message dialog state
-  const [qmDialogOpen, setQmDialogOpen] = useState(false);
+  const [activeSubView, setActiveSubView] = useState<
+    "quick-message" | "auto-reply" | "new-profile" | null
+  >(null);
+
+  // Quick message form state
   const [editingQm, setEditingQm] = useState<QuickMessageItem | null>(null);
   const [qmKw, setQmKw] = useState("");
   const [qmTitle, setQmTitle] = useState("");
   const [qmBusy, setQmBusy] = useState(false);
   const [qmSyncing, setQmSyncing] = useState(false);
 
-  // Local auto-reply dialog state
-  const [ruleDialogOpen, setRuleDialogOpen] = useState(false);
+  // Local auto-reply form state
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
   const [ruleKw, setRuleKw] = useState("");
   const [ruleReply, setRuleReply] = useState("");
@@ -83,8 +77,7 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
   const [ruleScope, setRuleScope] = useState("direct");
   const [ruleBusy, setRuleBusy] = useState(false);
 
-  // Multi-profile dialog state
-  const [profileDialogOpen, setProfileDialogOpen] = useState(false);
+  // Multi-profile form state
   const [profileNameDraft, setProfileNameDraft] = useState("");
 
   // Diagnostics state
@@ -99,14 +92,14 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
     setEditingQm(null);
     setQmKw("");
     setQmTitle("");
-    setQmDialogOpen(true);
+    setActiveSubView("quick-message");
   };
 
   const openEditQuickMessage = (item: QuickMessageItem) => {
     setEditingQm(item);
     setQmKw(item.keyword);
     setQmTitle(item.title);
-    setQmDialogOpen(true);
+    setActiveSubView("quick-message");
   };
 
   const handleSyncQuickMessages = async () => {
@@ -145,7 +138,7 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
         });
         showToast("Đã tạo tin nhắn nhanh", "success");
       }
-      setQmDialogOpen(false);
+      setActiveSubView(null);
       setEditingQm(null);
     } catch (err) {
       showToast(
@@ -163,7 +156,7 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
     setRuleReply("");
     setRuleMatchMode("contains");
     setRuleScope("direct");
-    setRuleDialogOpen(true);
+    setActiveSubView("auto-reply");
   };
 
   const openEditAutoReply = (rule: AutoReplyRule) => {
@@ -172,7 +165,7 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
     setRuleReply(rule.reply_text);
     setRuleMatchMode(rule.match_mode || "contains");
     setRuleScope(rule.scope || "direct");
-    setRuleDialogOpen(true);
+    setActiveSubView("auto-reply");
   };
 
   const handleSubmitAutoReply = async (e: React.FormEvent) => {
@@ -209,7 +202,7 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
         ];
       }
       await saveAutoreplyRules(next);
-      setRuleDialogOpen(false);
+      setActiveSubView(null);
       setEditingRuleId(null);
       showToast(
         editingRuleId ? "Đã cập nhật quy tắc tự động trả lời" : "Đã thêm quy tắc tự động trả lời",
@@ -221,6 +214,199 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
   };
 
   const normalizedQmKwValid = Boolean(qmKw.trim().replace(/^\/+/, ""));
+
+  if (activeSubView === "quick-message") {
+    return (
+      <SettingsSubView
+        title={editingQm ? "Sửa tin nhắn nhanh" : "Thêm tin nhắn nhanh"}
+        description={
+          <>
+            Gõ <code className="rounded bg-muted px-1">/từ_khóa</code> trong khung chat để chèn
+            nhanh nội dung này.
+          </>
+        }
+        backLabel="Tiện ích"
+        onBack={() => {
+          setActiveSubView(null);
+          setEditingQm(null);
+        }}
+      >
+        <form onSubmit={(e) => void handleSubmitQuickMessage(e)} className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="qm-keyword">Từ khóa</Label>
+            <Input
+              id="qm-keyword"
+              autoFocus
+              value={qmKw}
+              onChange={(e) => setQmKw(e.target.value)}
+              placeholder="vd. chao"
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="qm-title">Nội dung tin nhắn</Label>
+            <Textarea
+              id="qm-title"
+              rows={4}
+              value={qmTitle}
+              onChange={(e) => setQmTitle(e.target.value)}
+              placeholder="Nhập nội dung tin nhắn nhanh…"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={qmBusy}
+              onClick={() => {
+                setActiveSubView(null);
+                setEditingQm(null);
+              }}
+            >
+              Hủy
+            </Button>
+            <Button type="submit" disabled={qmBusy || !normalizedQmKwValid || !qmTitle.trim()}>
+              {editingQm ? "Lưu thay đổi" : "Tạo tin nhắn nhanh"}
+            </Button>
+          </div>
+        </form>
+      </SettingsSubView>
+    );
+  }
+
+  if (activeSubView === "auto-reply") {
+    return (
+      <SettingsSubView
+        title={editingRuleId ? "Sửa quy tắc tự động trả lời" : "Thêm quy tắc tự động trả lời"}
+        description="Quy tắc chạy cục bộ khi AloLite đang mở và nhận tin nhắn khớp điều kiện."
+        backLabel="Tiện ích"
+        onBack={() => {
+          setActiveSubView(null);
+          setEditingRuleId(null);
+        }}
+      >
+        <form onSubmit={(e) => void handleSubmitAutoReply(e)} className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="autoreply-keyword">Từ khóa kích hoạt</Label>
+            <Input
+              id="autoreply-keyword"
+              autoFocus
+              value={ruleKw}
+              onChange={(e) => setRuleKw(e.target.value)}
+              placeholder="vd. /ping hoặc báo giá"
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="autoreply-reply">Nội dung trả lời</Label>
+            <Textarea
+              id="autoreply-reply"
+              rows={4}
+              value={ruleReply}
+              onChange={(e) => setRuleReply(e.target.value)}
+              placeholder="Nhập nội dung sẽ tự động gửi lại…"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="autoreply-match-mode">Cách khớp</Label>
+              <Select
+                value={ruleMatchMode}
+                items={MATCH_MODE_OPTIONS}
+                onValueChange={(v) => v && setRuleMatchMode(v)}
+              >
+                <SelectTrigger id="autoreply-match-mode" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {MATCH_MODE_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="autoreply-scope">Phạm vi áp dụng</Label>
+              <Select
+                value={ruleScope}
+                items={SCOPE_OPTIONS}
+                onValueChange={(v) => v && setRuleScope(v)}
+              >
+                <SelectTrigger id="autoreply-scope" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {SCOPE_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={ruleBusy}
+              onClick={() => {
+                setActiveSubView(null);
+                setEditingRuleId(null);
+              }}
+            >
+              Hủy
+            </Button>
+            <Button type="submit" disabled={ruleBusy || !ruleKw.trim() || !ruleReply.trim()}>
+              {editingRuleId ? "Lưu thay đổi" : "Thêm quy tắc"}
+            </Button>
+          </div>
+        </form>
+      </SettingsSubView>
+    );
+  }
+
+  if (activeSubView === "new-profile") {
+    return (
+      <SettingsSubView
+        title="Mở Profile mới"
+        description="Nhập tên hồ sơ để mở cửa sổ AloLite tách biệt dữ liệu đăng nhập."
+        backLabel="Tiện ích"
+        onBack={() => setActiveSubView(null)}
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const trimmed = profileNameDraft.trim();
+            if (!trimmed) return;
+            updateSettings({ multi_profile_name: trimmed });
+            setActiveSubView(null);
+            void spawnMultiProfile(trimmed);
+          }}
+          className="flex flex-col gap-3"
+        >
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="multi-profile-name">Tên profile</Label>
+            <Input
+              id="multi-profile-name"
+              autoFocus
+              value={profileNameDraft}
+              onChange={(e) => setProfileNameDraft(e.target.value)}
+              placeholder="vd. acc2"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setActiveSubView(null)}>
+              Hủy
+            </Button>
+            <Button type="submit" disabled={!profileNameDraft.trim()}>
+              Mở cửa sổ
+            </Button>
+          </div>
+        </form>
+      </SettingsSubView>
+    );
+  }
 
   return (
     <>
@@ -413,7 +599,7 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
             size="sm"
             onClick={() => {
               setProfileNameDraft(settings.multi_profile_name);
-              setProfileDialogOpen(true);
+              setActiveSubView("new-profile");
             }}
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -500,182 +686,6 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
           ) : null}
         </div>
       </SettingCard>
-
-      <Dialog open={qmDialogOpen} onOpenChange={setQmDialogOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>{editingQm ? "Sửa tin nhắn nhanh" : "Thêm tin nhắn nhanh"}</DialogTitle>
-            <DialogDescription>
-              Gõ <code className="rounded bg-muted px-1">/từ_khóa</code> trong khung chat để chèn
-              nhanh nội dung này.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={(e) => void handleSubmitQuickMessage(e)} className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="qm-keyword">Từ khóa</Label>
-              <Input
-                id="qm-keyword"
-                autoFocus
-                value={qmKw}
-                onChange={(e) => setQmKw(e.target.value)}
-                placeholder="vd. chao"
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="qm-title">Nội dung tin nhắn</Label>
-              <Textarea
-                id="qm-title"
-                rows={3}
-                value={qmTitle}
-                onChange={(e) => setQmTitle(e.target.value)}
-                placeholder="Nhập nội dung tin nhắn nhanh…"
-              />
-            </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={qmBusy}
-                onClick={() => setQmDialogOpen(false)}
-              >
-                Hủy
-              </Button>
-              <Button type="submit" disabled={qmBusy || !normalizedQmKwValid || !qmTitle.trim()}>
-                {editingQm ? "Lưu thay đổi" : "Tạo tin nhắn nhanh"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={ruleDialogOpen} onOpenChange={setRuleDialogOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>
-              {editingRuleId ? "Sửa quy tắc tự động trả lời" : "Thêm quy tắc tự động trả lời"}
-            </DialogTitle>
-            <DialogDescription>
-              Quy tắc chạy cục bộ khi AloLite đang mở và nhận tin nhắn khớp điều kiện.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={(e) => void handleSubmitAutoReply(e)} className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="autoreply-keyword">Từ khóa kích hoạt</Label>
-              <Input
-                id="autoreply-keyword"
-                autoFocus
-                value={ruleKw}
-                onChange={(e) => setRuleKw(e.target.value)}
-                placeholder="vd. /ping hoặc báo giá"
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="autoreply-reply">Nội dung trả lời</Label>
-              <Textarea
-                id="autoreply-reply"
-                rows={3}
-                value={ruleReply}
-                onChange={(e) => setRuleReply(e.target.value)}
-                placeholder="Nhập nội dung sẽ tự động gửi lại…"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="autoreply-match-mode">Cách khớp</Label>
-                <Select
-                  value={ruleMatchMode}
-                  items={MATCH_MODE_OPTIONS}
-                  onValueChange={(v) => v && setRuleMatchMode(v)}
-                >
-                  <SelectTrigger id="autoreply-match-mode" className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {MATCH_MODE_OPTIONS.map((opt) => (
-                      <SelectItem key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="autoreply-scope">Phạm vi áp dụng</Label>
-                <Select
-                  value={ruleScope}
-                  items={SCOPE_OPTIONS}
-                  onValueChange={(v) => v && setRuleScope(v)}
-                >
-                  <SelectTrigger id="autoreply-scope" className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {SCOPE_OPTIONS.map((opt) => (
-                      <SelectItem key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={ruleBusy}
-                onClick={() => setRuleDialogOpen(false)}
-              >
-                Hủy
-              </Button>
-              <Button type="submit" disabled={ruleBusy || !ruleKw.trim() || !ruleReply.trim()}>
-                {editingRuleId ? "Lưu thay đổi" : "Thêm quy tắc"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={profileDialogOpen} onOpenChange={setProfileDialogOpen}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Mở Profile mới</DialogTitle>
-            <DialogDescription>
-              Nhập tên hồ sơ để mở cửa sổ AloLite tách biệt dữ liệu đăng nhập.
-            </DialogDescription>
-          </DialogHeader>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const trimmed = profileNameDraft.trim();
-              if (!trimmed) return;
-              updateSettings({ multi_profile_name: trimmed });
-              setProfileDialogOpen(false);
-              void spawnMultiProfile(trimmed);
-            }}
-            className="flex flex-col gap-3"
-          >
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="multi-profile-name">Tên profile</Label>
-              <Input
-                id="multi-profile-name"
-                autoFocus
-                value={profileNameDraft}
-                onChange={(e) => setProfileNameDraft(e.target.value)}
-                placeholder="vd. acc2"
-              />
-            </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setProfileDialogOpen(false)}>
-                Hủy
-              </Button>
-              <Button type="submit" disabled={!profileNameDraft.trim()}>
-                Mở cửa sổ
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
     </>
   );
 }

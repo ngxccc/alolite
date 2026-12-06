@@ -16,21 +16,13 @@ import {
 } from "@/shared/commands";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/shared/ui/dialog";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { Switch } from "@/shared/ui/switch";
 import { Textarea } from "@/shared/ui/textarea";
 import { useAuthStore, useBusinessStore, useUIStore } from "@/stores";
 import { cn } from "cn";
-import { SectionHeading, SettingCard } from "../primitives";
+import { SectionHeading, SettingCard, SettingsSubView } from "../primitives";
 import type { ProductCatalogItem, ServerAutoReplyRule } from "@/shared/types/ipc.generated";
 import type { SettingsTabProps } from "../types";
 
@@ -52,19 +44,19 @@ export function BusinessTab(_props: SettingsTabProps) {
 
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [activeSubView, setActiveSubView] = useState<"catalog" | "product" | "server-rule" | null>(
+    null,
+  );
 
-  // Catalog dialog state
-  const [catalogDialogOpen, setCatalogDialogOpen] = useState(false);
+  // Catalog form state
   const [newCatalogName, setNewCatalogName] = useState("");
 
-  // Product dialog state
-  const [productDialogOpen, setProductDialogOpen] = useState(false);
+  // Product form state
   const [newProductName, setNewProductName] = useState("");
   const [newProductPrice, setNewProductPrice] = useState("");
   const [newProductDesc, setNewProductDesc] = useState("");
 
-  // Server auto-reply dialog state
-  const [serverRuleDialogOpen, setServerRuleDialogOpen] = useState(false);
+  // Server auto-reply form state
   const [editingServerRule, setEditingServerRule] = useState<ServerAutoReplyRule | null>(null);
   const [serverRuleContent, setServerRuleContent] = useState("");
 
@@ -107,7 +99,7 @@ export function BusinessTab(_props: SettingsTabProps) {
     try {
       await createCatalog(name);
       setNewCatalogName("");
-      setCatalogDialogOpen(false);
+      setActiveSubView(null);
       showToast("Đã tạo danh mục mới", "success");
     } catch (err) {
       showToast(`Không thể tạo danh mục: ${formatIpcError(err)}`, "error");
@@ -132,7 +124,7 @@ export function BusinessTab(_props: SettingsTabProps) {
       setNewProductName("");
       setNewProductPrice("");
       setNewProductDesc("");
-      setProductDialogOpen(false);
+      setActiveSubView(null);
       showToast("Đã thêm sản phẩm", "success");
     } catch (err) {
       showToast(`Không thể thêm sản phẩm: ${formatIpcError(err)}`, "error");
@@ -144,13 +136,13 @@ export function BusinessTab(_props: SettingsTabProps) {
   const openCreateServerRule = () => {
     setEditingServerRule(null);
     setServerRuleContent("");
-    setServerRuleDialogOpen(true);
+    setActiveSubView("server-rule");
   };
 
   const openEditServerRule = (rule: ServerAutoReplyRule) => {
     setEditingServerRule(rule);
     setServerRuleContent(rule.content);
-    setServerRuleDialogOpen(true);
+    setActiveSubView("server-rule");
   };
 
   const handleSubmitServerAutoReply = async (e: React.FormEvent) => {
@@ -182,7 +174,7 @@ export function BusinessTab(_props: SettingsTabProps) {
         });
         showToast("Đã tạo quy tắc trả lời tự động", "success");
       }
-      setServerRuleDialogOpen(false);
+      setActiveSubView(null);
       setEditingServerRule(null);
       setServerRuleContent("");
     } catch (err) {
@@ -194,6 +186,143 @@ export function BusinessTab(_props: SettingsTabProps) {
       setBusy(false);
     }
   };
+
+  if (activeSubView === "catalog") {
+    return (
+      <SettingsSubView
+        title="Tạo danh mục sản phẩm"
+        description="Nhập tên danh mục mới cho cửa hàng zBusiness."
+        backLabel="zBusiness"
+        onBack={() => setActiveSubView(null)}
+      >
+        <form onSubmit={(e) => void handleCreateCatalog(e)} className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="biz-catalog-name">Tên danh mục</Label>
+            <Input
+              id="biz-catalog-name"
+              autoFocus
+              value={newCatalogName}
+              onChange={(e) => setNewCatalogName(e.target.value)}
+              placeholder="vd. Sản phẩm nổi bật"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => setActiveSubView(null)}
+            >
+              Hủy
+            </Button>
+            <Button type="submit" disabled={busy || !newCatalogName.trim()}>
+              Tạo danh mục
+            </Button>
+          </div>
+        </form>
+      </SettingsSubView>
+    );
+  }
+
+  if (activeSubView === "product") {
+    return (
+      <SettingsSubView
+        title="Thêm sản phẩm"
+        description="Thêm sản phẩm mới vào danh mục đang chọn trên zBusiness."
+        backLabel="zBusiness"
+        onBack={() => setActiveSubView(null)}
+      >
+        <form onSubmit={(e) => void handleCreateProduct(e)} className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="biz-product-name">Tên sản phẩm</Label>
+            <Input
+              id="biz-product-name"
+              autoFocus
+              value={newProductName}
+              onChange={(e) => setNewProductName(e.target.value)}
+              placeholder="Nhập tên sản phẩm…"
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="biz-product-price">Giá bán</Label>
+            <Input
+              id="biz-product-price"
+              value={newProductPrice}
+              onChange={(e) => setNewProductPrice(e.target.value)}
+              placeholder="vd. 150000 (để trống nếu Liên hệ)"
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="biz-product-desc">Mô tả ngắn</Label>
+            <Textarea
+              id="biz-product-desc"
+              rows={4}
+              value={newProductDesc}
+              onChange={(e) => setNewProductDesc(e.target.value)}
+              placeholder="Thông tin ngắn gọn về sản phẩm…"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => setActiveSubView(null)}
+            >
+              Hủy
+            </Button>
+            <Button type="submit" disabled={busy || !newProductName.trim()}>
+              Thêm sản phẩm
+            </Button>
+          </div>
+        </form>
+      </SettingsSubView>
+    );
+  }
+
+  if (activeSubView === "server-rule") {
+    return (
+      <SettingsSubView
+        title={editingServerRule ? "Sửa quy tắc trả lời tự động" : "Thêm quy tắc trả lời tự động"}
+        description="Tin nhắn sẽ được máy chủ Zalo Business tự động gửi lại cho khách hàng."
+        backLabel="zBusiness"
+        onBack={() => {
+          setActiveSubView(null);
+          setEditingServerRule(null);
+        }}
+      >
+        <form onSubmit={(e) => void handleSubmitServerAutoReply(e)} className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="biz-autoreply-content">Nội dung trả lời</Label>
+            <Textarea
+              id="biz-autoreply-content"
+              autoFocus
+              rows={4}
+              value={serverRuleContent}
+              onChange={(e) => setServerRuleContent(e.target.value)}
+              placeholder="Nhập nội dung trả lời tự động…"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                setActiveSubView(null);
+                setEditingServerRule(null);
+              }}
+            >
+              Hủy
+            </Button>
+            <Button type="submit" disabled={busy || !serverRuleContent.trim()}>
+              {editingServerRule ? "Lưu thay đổi" : "Thêm quy tắc"}
+            </Button>
+          </div>
+        </form>
+      </SettingsSubView>
+    );
+  }
 
   return (
     <>
@@ -254,7 +383,7 @@ export function BusinessTab(_props: SettingsTabProps) {
             disabled={busy}
             onClick={() => {
               setNewCatalogName("");
-              setCatalogDialogOpen(true);
+              setActiveSubView("catalog");
             }}
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -323,7 +452,7 @@ export function BusinessTab(_props: SettingsTabProps) {
                   setNewProductName("");
                   setNewProductPrice("");
                   setNewProductDesc("");
-                  setProductDialogOpen(true);
+                  setActiveSubView("product");
                 }}
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -473,137 +602,6 @@ export function BusinessTab(_props: SettingsTabProps) {
           </div>
         )}
       </SettingCard>
-
-      <Dialog open={catalogDialogOpen} onOpenChange={setCatalogDialogOpen}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Tạo danh mục sản phẩm</DialogTitle>
-            <DialogDescription>Nhập tên danh mục mới cho cửa hàng zBusiness.</DialogDescription>
-          </DialogHeader>
-          <form onSubmit={(e) => void handleCreateCatalog(e)} className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="biz-catalog-name">Tên danh mục</Label>
-              <Input
-                id="biz-catalog-name"
-                autoFocus
-                value={newCatalogName}
-                onChange={(e) => setNewCatalogName(e.target.value)}
-                placeholder="vd. Sản phẩm nổi bật"
-              />
-            </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={busy}
-                onClick={() => setCatalogDialogOpen(false)}
-              >
-                Hủy
-              </Button>
-              <Button type="submit" disabled={busy || !newCatalogName.trim()}>
-                Tạo danh mục
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={productDialogOpen} onOpenChange={setProductDialogOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Thêm sản phẩm</DialogTitle>
-            <DialogDescription>
-              Thêm sản phẩm mới vào danh mục đang chọn trên zBusiness.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={(e) => void handleCreateProduct(e)} className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="biz-product-name">Tên sản phẩm</Label>
-              <Input
-                id="biz-product-name"
-                autoFocus
-                value={newProductName}
-                onChange={(e) => setNewProductName(e.target.value)}
-                placeholder="Nhập tên sản phẩm…"
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="biz-product-price">Giá bán</Label>
-              <Input
-                id="biz-product-price"
-                value={newProductPrice}
-                onChange={(e) => setNewProductPrice(e.target.value)}
-                placeholder="vd. 150000 (để trống nếu Liên hệ)"
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="biz-product-desc">Mô tả ngắn</Label>
-              <Textarea
-                id="biz-product-desc"
-                rows={3}
-                value={newProductDesc}
-                onChange={(e) => setNewProductDesc(e.target.value)}
-                placeholder="Thông tin ngắn gọn về sản phẩm…"
-              />
-            </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={busy}
-                onClick={() => setProductDialogOpen(false)}
-              >
-                Hủy
-              </Button>
-              <Button type="submit" disabled={busy || !newProductName.trim()}>
-                Thêm sản phẩm
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={serverRuleDialogOpen} onOpenChange={setServerRuleDialogOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>
-              {editingServerRule ? "Sửa quy tắc trả lời tự động" : "Thêm quy tắc trả lời tự động"}
-            </DialogTitle>
-            <DialogDescription>
-              Tin nhắn sẽ được máy chủ Zalo Business tự động gửi lại cho khách hàng.
-            </DialogDescription>
-          </DialogHeader>
-          <form
-            onSubmit={(e) => void handleSubmitServerAutoReply(e)}
-            className="flex flex-col gap-3"
-          >
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="biz-autoreply-content">Nội dung trả lời</Label>
-              <Textarea
-                id="biz-autoreply-content"
-                autoFocus
-                rows={3}
-                value={serverRuleContent}
-                onChange={(e) => setServerRuleContent(e.target.value)}
-                placeholder="Nhập nội dung trả lời tự động…"
-              />
-            </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={busy}
-                onClick={() => setServerRuleDialogOpen(false)}
-              >
-                Hủy
-              </Button>
-              <Button type="submit" disabled={busy || !serverRuleContent.trim()}>
-                {editingServerRule ? "Lưu thay đổi" : "Thêm quy tắc"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
     </>
   );
 }

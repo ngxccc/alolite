@@ -1,4 +1,7 @@
 import type React from "react";
+import { useEffect, useRef } from "react";
+import { ArrowLeft } from "lucide-react";
+import { Button } from "@/shared/ui/button";
 import { Card } from "@/shared/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
 import { Separator } from "@/shared/ui/separator";
@@ -96,6 +99,69 @@ export function SettingCard({
 
 export function RowDivider() {
   return <Separator className="mx-4 w-auto" />;
+}
+
+export function SettingsSubView({
+  title,
+  description,
+  backLabel = "Quay lại",
+  onBack,
+  children,
+}: {
+  title: string;
+  description?: React.ReactNode;
+  backLabel?: string;
+  onBack: () => void;
+  children: React.ReactNode;
+}) {
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    rootRef.current?.closest('[data-slot="scroll-area-viewport"]')?.scrollTo({ top: 0 });
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (
+        document.querySelector(
+          '[data-slot="select-content"][data-open], [role="listbox"][data-open], [role="menu"][data-open]',
+        )
+      ) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      onBack();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [onBack]);
+
+  return (
+    <div ref={rootRef} className="flex flex-col gap-4">
+      <div className="flex flex-col gap-2 pr-8">
+        <div className="flex items-center">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={onBack}
+            className="-ml-2 h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{backLabel}</span>
+          </Button>
+        </div>
+        <div>
+          <h2 className="text-base font-semibold tracking-tight text-foreground">{title}</h2>
+          {description ? <p className="mt-1 text-xs text-muted-foreground">{description}</p> : null}
+        </div>
+      </div>
+
+      <SettingCard className="p-4">{children}</SettingCard>
+    </div>
+  );
 }
 
 export function ThemeThumbnail({ mode }: { mode: "light" | "dark" | "system" }) {
