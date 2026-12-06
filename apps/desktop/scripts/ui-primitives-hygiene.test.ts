@@ -40,6 +40,15 @@ const FORBIDDEN_NESTED_IN_LABEL = new Set([
 const FORBIDDEN_CLICKABLE_NON_INTERACTIVE = new Set(["div", "img", "span"]);
 
 const FORBIDDEN_TOKEN_BYPASSES: readonly { pattern: RegExp; label: string }[] = [
+  {
+    pattern:
+      /\b(?:bg|text|border|ring|fill|stroke|from|to|via)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}\b/,
+    label: "raw Tailwind palette color (use semantic tokens from globals.css)",
+  },
+  {
+    pattern: /\b(?:bg|text|border|ring|fill|stroke)-\[#[0-9a-fA-F]{3,8}\b/,
+    label: "arbitrary hex color utility (use semantic tokens from globals.css)",
+  },
   { pattern: /\bbg-red-600\b/, label: "raw bg-red-600 (use bg-destructive)" },
   { pattern: /\bhover:bg-white\//, label: "raw hover:bg-white/* (use hover:bg-accent)" },
   { pattern: /text-\[hsl\(var\(/, label: "invalid hsl(var(...)) hex wrapper" },
@@ -400,8 +409,10 @@ describe("Desktop UI Primitives Hygiene", () => {
         "transition-all at line 1",
       ]);
       expect(
-        evaluateTokenHygiene(`className="bg-red-600 hover:bg-white/5 text-[hsl(var(--online))]"`),
-      ).toHaveLength(3);
+        evaluateTokenHygiene(
+          `className="bg-red-600 bg-[#fafafa] hover:bg-white/5 text-[hsl(var(--online))]"`,
+        ),
+      ).toHaveLength(5);
       expect(evaluateIconButtonA11y("sample.tsx", `<Button size="icon-sm"><X /></Button>`)).toEqual(
         ['icon Button (size="icon-sm") missing aria-label at line 1'],
       );
