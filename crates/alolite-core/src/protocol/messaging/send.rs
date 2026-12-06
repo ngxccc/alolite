@@ -459,14 +459,62 @@ pub async fn forward_message_with_client_id(
     }
 }
 
+pub async fn send_contact_card(
+    s: &Session,
+    conv_id: &str,
+    is_group: bool,
+    contact_id: &str,
+    qr_code_url: Option<&str>,
+    phone: Option<&str>,
+) -> Result<(SendMessageReceipt, String)> {
+    let clean_contact = contact_id.trim();
+    let mut resolved_qr = qr_code_url
+        .and_then(crate::protocol::messaging::cards::sanitize_http_url)
+        .unwrap_or_default();
+    if resolved_qr.is_empty() && !clean_contact.is_empty() {
+        let qr_req = json!({ "fids": [clean_contact] });
+        if let Ok(qr_resp) = s
+            .api_post(
+                crate::protocol::registry::social::FRIEND_MGET_QR,
+                Some(&qr_req),
+            )
+            .await
+        {
+            if let Some(qr_map) = crate::protocol::wire::unwrap_data(&qr_resp).as_object() {
+                if let Some(url) = qr_map
+                    .get(clean_contact)
+                    .and_then(|v| v.as_str())
+                    .and_then(crate::protocol::messaging::cards::sanitize_http_url)
+                {
+                    resolved_qr = url;
+                }
+            }
+        }
+    }
+    let client_id = crate::protocol::wire::next_client_message_id();
+    let (spec, params) = crate::protocol::messaging::cards::build_send_contact_card_payload(
+        conv_id,
+        is_group,
+        clean_contact,
+        &resolved_qr,
+        phone,
+        &s.imei,
+        client_id,
+    )?;
+    let resp = s.api_post(spec, Some(&params)).await?;
+    Ok((SendMessageReceipt::from_wire(&resp), resolved_qr))
+}
+
 pub async fn send_bank_card(
     s: &Session,
     conv_id: &str,
     is_group: bool,
     card: &crate::protocol::messaging::cards::BankCardPayload,
 ) -> Result<SendMessageReceipt> {
-    let params =
-        crate::protocol::messaging::cards::build_send_bank_card_payload(conv_id, is_group, card)?;
+    let msg_id = crate::protocol::wire::next_client_message_id();
+    let params = crate::protocol::messaging::cards::build_send_bank_card_payload(
+        conv_id, is_group, card, msg_id, msg_id,
+    )?;
     let resp = s
         .api_post(crate::protocol::registry::transfer::CARD, Some(&params))
         .await?;

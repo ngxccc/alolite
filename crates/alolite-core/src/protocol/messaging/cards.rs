@@ -668,42 +668,84 @@ pub fn parse_rich_card(
     }
 }
 
+pub fn build_send_contact_card_payload(
+    conv_id: &str,
+    is_group: bool,
+    contact_id: &str,
+    qr_code_url: &str,
+    phone: Option<&str>,
+    imei: &str,
+    client_id: u64,
+) -> Result<(crate::protocol::registry::CommandSpec, Value)> {
+    const MSGTYPE_FORWARD_CONTACT: u8 = 6;
+    let clean_conv = strip_group_prefix(conv_id.trim());
+    if clean_conv.is_empty() {
+        bail!("ID hội thoại không hợp lệ");
+    }
+    let clean_contact = contact_id.trim();
+    if clean_contact.is_empty() {
+        bail!("ID danh thiếp không hợp lệ");
+    }
+    let clean_qr = sanitize_http_url(qr_code_url).unwrap_or_default();
+    let mut msg_info = serde_json::Map::new();
+    msg_info.insert("contactUid".to_string(), json!(clean_contact));
+    msg_info.insert("qrCodeUrl".to_string(), json!(clean_qr));
+    if let Some(clean_phone) = phone.map(str::trim).filter(|p| !p.is_empty()) {
+        msg_info.insert("phone".to_string(), json!(clean_phone));
+    }
+    let msg_info_str = Value::Object(msg_info).to_string();
+
+    if is_group {
+        Ok((
+            crate::protocol::registry::group::FORWARD,
+            obj(&[
+                ("grid", json!(clean_conv)),
+                ("visibility", json!(0)),
+                ("ttl", json!(0)),
+                ("msgType", json!(MSGTYPE_FORWARD_CONTACT)),
+                ("clientId", json!(client_id)),
+                ("msgInfo", json!(msg_info_str)),
+            ]),
+        ))
+    } else {
+        Ok((
+            crate::protocol::registry::message::FORWARD,
+            obj(&[
+                ("toId", json!(clean_conv)),
+                ("imei", json!(imei.trim())),
+                ("ttl", json!(0)),
+                ("msgType", json!(MSGTYPE_FORWARD_CONTACT)),
+                ("clientId", json!(client_id)),
+                ("msgInfo", json!(msg_info_str)),
+            ]),
+        ))
+    }
+}
+
 pub fn build_send_bank_card_payload(
     conv_id: &str,
     is_group: bool,
     card: &BankCardPayload,
+    cli_msg_id: u64,
+    ts_msg: u64,
 ) -> Result<Value> {
     let clean_conv = strip_group_prefix(conv_id.trim());
     if clean_conv.is_empty() {
         bail!("ID hội thoại không hợp lệ");
     }
-    let bank_name = card.bank_name.trim();
     let bank_number = card.bank_number.trim();
-    if bank_name.is_empty() || bank_number.is_empty() {
+    let bin = card.bin.trim();
+    if bin.is_empty() || bank_number.is_empty() {
         bail!("Thông tin thẻ ngân hàng không hợp lệ");
     }
-    let bank_logo = card
-        .bank_logo
-        .as_deref()
-        .and_then(sanitize_http_url)
-        .unwrap_or_default();
-    let bank_info = obj(&[
-        ("accountId", json!(card.account_id.trim())),
-        ("id", json!(card.id.trim())),
-        ("bankLogo", json!(bank_logo)),
-        ("bankName", json!(bank_name)),
-        ("bankNumber", json!(bank_number)),
-        ("bin", json!(card.bin.trim())),
-        ("holderName", json!(card.holder_name.trim())),
-        ("default", json!(card.is_default)),
-        ("isDefault", json!(card.is_default)),
-        ("public", json!(card.is_public)),
-        ("isPublic", json!(card.is_public)),
-    ]);
     Ok(obj(&[
-        ("convId", json!(clean_conv)),
-        ("convType", json!(if is_group { 1 } else { 0 })),
-        ("bankCardInfo", bank_info),
+        ("binBank", json!(bin)),
+        ("numAccBank", json!(bank_number)),
+        ("nameAccBank", json!(card.holder_name.trim())),
+        ("cliMsgId", json!(cli_msg_id)),
+        ("tsMsg", json!(ts_msg)),
+        ("destUid", json!(clean_conv)),
+        ("destType", json!(if is_group { 1 } else { 0 })),
     ]))
 }
 
@@ -824,15 +866,65 @@ mod tests {
         assert!(debug_str.contains("******6789"));
 
         let payload =
-            build_send_bank_card_payload("group_998877", true, &card).expect("group payload");
-        assert_eq!(payload["convId"], "998877");
-        assert_eq!(payload["convType"], 1);
-        assert_eq!(payload["bankCardInfo"]["bankNumber"], "0123456789");
-        assert_eq!(payload["bankCardInfo"]["bin"], "970436");
+            build_send_bank_card_payload("group_998877", true, &card, 1700000000111, 1700000000111)
+                .expect("group payload");
+        assert_eq!(payload["destUid"], "998877");
+        assert_eq!(payload["destType"], 1);
+        assert_eq!(payload["numAccBank"], "0123456789");
+        assert_eq!(payload["binBank"], "970436");
+        assert_eq!(payload["nameAccBank"], "NGUYEN VAN A");
+        assert_eq!(payload["cliMsgId"], 1700000000111u64);
+        assert_eq!(payload["tsMsg"], 1700000000111u64);
 
-        let direct = build_send_bank_card_payload("112233", false, &card).expect("direct payload");
-        assert_eq!(direct["convType"], 0);
-        assert!(build_send_bank_card_payload("", false, &card).is_err());
+        let direct =
+            build_send_bank_card_payload("112233", false, &card, 1700000000222, 1700000000222)
+                .expect("direct payload");
+        assert_eq!(direct["destUid"], "112233");
+        assert_eq!(direct["destType"], 0);
+        assert!(build_send_bank_card_payload("", false, &card, 1, 1).is_err());
+
+        let (direct_spec, direct_contact) = build_send_contact_card_payload(
+            "112233",
+            false,
+            "445566",
+            "https://qr.example/u/445566.png",
+            Some("+84369958053"),
+            "imei-1",
+            1700000000333,
+        )
+        .expect("direct contact payload");
+        assert_eq!(direct_spec, crate::protocol::registry::message::FORWARD);
+        assert_eq!(direct_contact["toId"], "112233");
+        assert_eq!(direct_contact["msgType"], 6);
+        assert_eq!(direct_contact["clientId"], 1700000000333u64);
+        let direct_info: Value =
+            serde_json::from_str(direct_contact["msgInfo"].as_str().expect("msgInfo str"))
+                .expect("msgInfo json");
+        assert_eq!(direct_info["contactUid"], "445566");
+        assert_eq!(direct_info["qrCodeUrl"], "https://qr.example/u/445566.png");
+        assert_eq!(direct_info["phone"], "+84369958053");
+
+        let (group_spec, group_contact) = build_send_contact_card_payload(
+            "group_998877",
+            true,
+            "445566",
+            "",
+            None,
+            "imei-1",
+            1700000000444,
+        )
+        .expect("group contact payload");
+        assert_eq!(group_spec, crate::protocol::registry::group::FORWARD);
+        assert_eq!(group_contact["grid"], "998877");
+        assert_eq!(group_contact["msgType"], 6);
+        let group_info: Value =
+            serde_json::from_str(group_contact["msgInfo"].as_str().expect("msgInfo str"))
+                .expect("msgInfo json");
+        assert_eq!(group_info["contactUid"], "445566");
+        assert!(group_info.get("phone").is_none());
+        assert!(
+            build_send_contact_card_payload("112233", false, "", "", None, "imei-1", 1).is_err()
+        );
 
         let incoming = json!({
             "bankCardInfo": {

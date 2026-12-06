@@ -320,6 +320,7 @@ pub mod group {
     pub const UPDATE_INFO: CommandSpec =
         CommandSpec::new(11188, ApiDomain::Group, "/api/group/updateinfo");
     pub const LEAVE: CommandSpec = CommandSpec::new(11189, ApiDomain::Group, "/api/group/leave");
+    pub const FORWARD: CommandSpec = CommandSpec::new(11818, ApiDomain::File, "/api/group/forward");
     pub const SHARE_FILE: CommandSpec =
         CommandSpec::new(11190, ApiDomain::File, "/api/group/sharefile");
     pub const UNDO_MSG: CommandSpec =
@@ -335,6 +336,8 @@ pub mod group {
         CommandSpec::new(11240, ApiDomain::Group, "/api/group/history");
     pub const PHOTO_ORIGINAL_SEND: CommandSpec =
         CommandSpec::new(11826, ApiDomain::File, "/api/group/photo_original/send");
+    pub const CONTACT: CommandSpec =
+        CommandSpec::new(11827, ApiDomain::Group, "/api/group/contact");
     pub const DELETE_MSG: CommandSpec =
         CommandSpec::new(11834, ApiDomain::Group, "/api/group/deletemsg");
     pub const DELETE_CONVER: CommandSpec =
@@ -531,6 +534,8 @@ pub mod social {
         CommandSpec::new(10004, ApiDomain::Friend, "/api/friend/search/by-user-name");
     pub const FRIEND_PROFILE_GET: CommandSpec =
         CommandSpec::new(11420, ApiDomain::Friend, "/api/friend/profile/get");
+    pub const FRIEND_MGET_QR: CommandSpec =
+        CommandSpec::new(12128, ApiDomain::Friend, "/api/friend/mget-qr");
     pub const FRIEND_SEND_REQ: CommandSpec =
         CommandSpec::new(11424, ApiDomain::Friend, "/api/friend/sendreq");
     pub const FRIEND_ACCEPT: CommandSpec =
