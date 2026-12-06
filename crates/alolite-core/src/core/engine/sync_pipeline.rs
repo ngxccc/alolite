@@ -533,6 +533,7 @@ impl MessageSyncPipeline {
                         if !matched {
                             continue;
                         }
+                        let mut resolved_msg_id = react_ev.message_id.clone();
                         match store
                             .apply_incoming_reaction_for(
                                 uin,
@@ -546,6 +547,9 @@ impl MessageSyncPipeline {
                             .await
                         {
                             Ok(Some(updated_msg)) => {
+                                if resolved_msg_id.trim().is_empty() && !updated_msg.id.is_empty() {
+                                    resolved_msg_id = updated_msg.id.clone();
+                                }
                                 if let Some(existing) =
                                     t.messages.iter_mut().find(|m| m.id == updated_msg.id)
                                 {
@@ -574,7 +578,14 @@ impl MessageSyncPipeline {
                             Err(StoreError::Storage(_)) => {}
                         }
 
-                        if !is_live_push
+                        let ev_ts_secs = if react_ev.ts > 10_000_000_000 {
+                            react_ev.ts / 1000
+                        } else {
+                            react_ev.ts
+                        };
+                        let is_recent_pull =
+                            ev_ts_secs > 0 && now_unix.saturating_sub(ev_ts_secs) <= 300;
+                        if (!is_live_push && !is_recent_pull)
                             || remove
                             || sender.is_empty()
                             || sender == "0"
@@ -582,15 +593,23 @@ impl MessageSyncPipeline {
                         {
                             continue;
                         }
-                        let reaction_id = if !react_ev.event_id.trim().is_empty() {
+                        let is_valid_numeric_id = |s: &str| {
+                            let trimmed = s.trim();
+                            !trimmed.is_empty()
+                                && trimmed != "0"
+                                && trimmed.bytes().all(|b| b.is_ascii_digit())
+                        };
+                        let reaction_id = if is_valid_numeric_id(&react_ev.event_id) {
                             react_ev.event_id.trim().to_string()
+                        } else if is_valid_numeric_id(&react_ev.client_event_id) {
+                            react_ev.client_event_id.trim().to_string()
                         } else if react_ev.ts > 0 {
                             react_ev.ts.to_string()
                         } else {
                             continue;
                         };
                         let candidate = crate::protocol::messaging::unread::UnreadReactionState {
-                            msg_id: react_ev.message_id.clone(),
+                            msg_id: resolved_msg_id,
                             client_msg_id: react_ev.client_message_id.clone(),
                             reaction_id,
                             react_icon: react_icon.clone(),

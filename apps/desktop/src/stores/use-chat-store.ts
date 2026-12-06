@@ -359,8 +359,6 @@ export const useChatStore = create<ChatStoreState>()(
               unread_ids: [],
               mention_ids: [],
               marked_unread: false,
-              last_seen_react_id: null,
-              unread_reaction: null,
             },
           };
         }

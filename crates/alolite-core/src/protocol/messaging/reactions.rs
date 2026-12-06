@@ -348,6 +348,8 @@ pub struct ReactionEventWireData {
     pub msg_key: Option<Value>,
     #[serde(rename = "idTo")]
     pub id_to: Option<Value>,
+    #[serde(rename = "actionId")]
+    pub action_id: Option<Value>,
     #[serde(rename = "msgId")]
     pub msg_id: Option<Value>,
     #[serde(rename = "cliMsgId")]
@@ -585,7 +587,14 @@ pub fn parse_reaction_events(value: &Value) -> Vec<ReactionEvent> {
                 client_message_id,
                 thread_id: thread_id.clone(),
                 sender_id: sender_id.clone(),
-                event_id: id(wire.msg_id.as_ref()),
+                event_id: {
+                    let mid = id(wire.msg_id.as_ref());
+                    if !mid.is_empty() && mid != "0" {
+                        mid
+                    } else {
+                        id(wire.action_id.as_ref())
+                    }
+                },
                 client_event_id: id(wire.cli_msg_id.as_ref()),
                 r_type,
                 emoji: content
