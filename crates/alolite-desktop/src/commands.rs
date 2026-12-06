@@ -9,6 +9,7 @@ use alolite_core::{
 use tauri::{AppHandle, State};
 
 use crate::notifications::NotificationController;
+use crate::screenshot::ocr::OcrResult;
 use crate::screenshot::CapturedScreenshot;
 use crate::tray::TrayController;
 
@@ -183,4 +184,9 @@ pub async fn capture_region_screenshot(
     app: AppHandle,
 ) -> Result<Option<CapturedScreenshot>, String> {
     crate::screenshot::capture_region_screenshot(&app).await
+}
+
+#[tauri::command]
+pub async fn extract_text_from_image(bytes_base64: String) -> Result<OcrResult, String> {
+    crate::screenshot::ocr::extract_text_from_base64_png(&bytes_base64).await
 }

@@ -46,6 +46,12 @@ export interface CapturedScreenshot {
   bytes_base64: string;
 }
 
+// Mirrors `OcrResult` in `crates/alolite-desktop/src/screenshot/ocr.rs`.
+export interface OcrResult {
+  text: string;
+  engine: string;
+}
+
 // Mirrors `DeepLinkAction` in `crates/alolite-desktop/src/deep_link.rs`.
 export type DeepLinkAction =
   | { kind: "focus_only" }
@@ -121,6 +127,8 @@ export const ipc = {
   },
   captureRegionScreenshot: (): Promise<CapturedScreenshot | null> =>
     call<CapturedScreenshot | null>("capture_region_screenshot"),
+  extractTextFromImage: (bytesBase64: string): Promise<OcrResult> =>
+    call<OcrResult>("extract_text_from_image", { bytesBase64 }),
 
   bootstrapState: () => call<CoreBootstrapSnapshot>("bootstrap_state"),
   requestQr: () => dispatch({ type: "RequestQr" }),
