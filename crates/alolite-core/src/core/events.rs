@@ -136,6 +136,12 @@ pub enum CoreEvent {
     ThreadsUpdated(Vec<Thread>),
     /// Live incoming messages received over WebSocket (desktop notification trigger only).
     WsMessagesReceived(Vec<Thread>),
+    TypingStatusReceived {
+        thread_id: String,
+        sender_id: String,
+        is_group: bool,
+        is_typing: bool,
+    },
     /// Host-internal read/unread state change emitted on `send_seen`, `mark_thread_unread`,
     /// or `mark_thread_read_local` so desktop tray and notification trackers stay in sync.
     ThreadReadStateChanged {

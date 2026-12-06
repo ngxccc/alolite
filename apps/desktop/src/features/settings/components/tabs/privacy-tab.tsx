@@ -165,6 +165,14 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
           checked={settings.block_delivered}
           onChange={(v) => updateSettings({ block_delivered: v })}
         />
+
+        <RowDivider />
+        <SwitchRow
+          label="Hiển thị người khác đang soạn tin"
+          desc="Hiển thị trạng thái khi đối phương hoặc thành viên nhóm đang nhập tin nhắn."
+          checked={settings.show_typing_indicator}
+          onChange={(v) => updateSettings({ show_typing_indicator: v })}
+        />
         <RowDivider />
         <SelectRow
           label="Cho phép nhắn tin từ"

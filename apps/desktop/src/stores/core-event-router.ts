@@ -203,6 +203,18 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
     }
 
+    case "TypingStatusReceived": {
+      if (!auth.loggedIn) return;
+      const showTyping = useSettingsStore.getState().settings?.show_typing_indicator ?? true;
+      if (!showTyping) return;
+      chat.setTypingStatus(
+        event.payload.thread_id,
+        event.payload.sender_id,
+        event.payload.is_typing,
+      );
+      return;
+    }
+
     case "ThreadsUpdated": {
       if (!auth.loggedIn || event.payload.threads.length === 0) return;
       const activeId = chat.selectedThreadId;
