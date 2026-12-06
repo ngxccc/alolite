@@ -275,6 +275,9 @@ impl Domains {
             if canonical == "sticker" {
                 push_unique_host(&mut list, crate::endpoints::STICKER_LEGACY_HOST);
             }
+            if canonical == "file" {
+                push_unique_host(&mut list, crate::endpoints::FILE_FALLBACK_HOST);
+            }
             if canonical == "friend" {
                 push_unique_host(&mut list, &self.profile);
             }
@@ -428,5 +431,18 @@ mod tests {
             Some("https://quickmessage.chat.zalo.me")
         );
         assert!(list.iter().all(|h| !h.contains("quickmsg-wpa")));
+    }
+
+    #[test]
+    fn file_candidates_include_fallback_host_when_primary_fails() {
+        let domains = Domains::default();
+        let list = domains.candidates("file");
+        assert_eq!(
+            list,
+            vec![
+                "https://tt-files-wpa.chat.zalo.me",
+                "https://tt-files-wpa.zaloapp.com",
+            ]
+        );
     }
 }
