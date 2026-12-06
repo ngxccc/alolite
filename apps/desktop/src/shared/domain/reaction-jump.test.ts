@@ -80,6 +80,19 @@ describe("unread-reaction jump target resolution (QC-3)", () => {
     );
     expect(byClient?.index).toBe(1);
     expect(byClient?.msgKey).toBe("200");
+
+    const byClientOnly = resolveUnreadReactionJumpTarget(
+      makeThread([makeMessage("", 3000, { client_message_id: "cli_300" })], {
+        unread_reaction: {
+          msg_id: "",
+          client_msg_id: "cli_300",
+          reaction_id: "95",
+          react_icon: "/-heart",
+          sender_name: null,
+        },
+      }),
+    );
+    expect(byClientOnly?.msgKey).toBe("cli_300");
   });
 
   it("returns null when reaction is seen, dismissed, or target message was recalled/deleted", () => {

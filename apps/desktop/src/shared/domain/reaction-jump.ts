@@ -1,4 +1,5 @@
 import type { ChatMessage, Thread, UnreadReactionState } from "@/shared/types/ipc.generated";
+import { resolveMessageDomKey } from "@/shared/domain/messages";
 import { compareNumericIds } from "@/shared/domain/threads";
 
 export const REACTION_JUMP_AUTO_DISMISS_MS = 10_000;
@@ -74,7 +75,7 @@ export function resolveUnreadReactionJumpTarget(
 
   return {
     index,
-    msgKey: msg.id || msg.client_message_id || `${msg.ts}_${index}`,
+    msgKey: resolveMessageDomKey(msg, index),
     msgId: msg.id || (candidate.msg_id ?? ""),
     clientMsgId: msg.client_message_id || (candidate.client_msg_id ?? ""),
     reactionId,

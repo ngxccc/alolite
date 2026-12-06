@@ -2,6 +2,13 @@ import type { CallOutcome, ChatMessage, StickerItem } from "@/shared/types/ipc.g
 import { formatCallDuration, jxlToJpgUrl } from "@/shared/utils/text";
 import { extractPollIdFromMessage } from "./polls";
 
+export function resolveMessageDomKey(
+  msg: Pick<ChatMessage, "id" | "client_message_id" | "ts">,
+  fallbackIndex = 0,
+): string {
+  return msg.id || msg.client_message_id || `${msg.ts}_${fallbackIndex}`;
+}
+
 export function stickerCacheKey(stickerId: number, cateId = 0): string {
   return `stk_${cateId}_${stickerId}`;
 }
