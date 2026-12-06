@@ -840,6 +840,33 @@ pub mod friend_board {
     );
 }
 
+pub mod personal_board {
+    use super::{ApiDomain, CommandSpec};
+
+    pub const TODO_CREATE: CommandSpec =
+        CommandSpec::new(12413, ApiDomain::Board, "/api/board/personal/todo/create");
+    pub const TODO_UPDATE: CommandSpec =
+        CommandSpec::new(12414, ApiDomain::Board, "/api/board/personal/todo/update");
+    pub const TODO_DELETE: CommandSpec =
+        CommandSpec::new(12415, ApiDomain::Board, "/api/board/personal/delete");
+    pub const TODO_LIST: CommandSpec =
+        CommandSpec::new(12416, ApiDomain::Board, "/api/board/personal/list");
+    pub const TODO_GET: CommandSpec =
+        CommandSpec::new(12417, ApiDomain::Board, "/api/board/personal/get");
+    pub const TODO_STATUS: CommandSpec =
+        CommandSpec::new(12418, ApiDomain::Board, "/api/board/personal/todo/status");
+    pub const ONEONE_CREATE: CommandSpec =
+        CommandSpec::new(12429, ApiDomain::GroupBoard, "/api/board/oneone/create");
+    pub const ONEONE_UPDATE: CommandSpec =
+        CommandSpec::new(12430, ApiDomain::GroupBoard, "/api/board/oneone/update");
+    pub const ONEONE_REMOVE: CommandSpec =
+        CommandSpec::new(12431, ApiDomain::GroupBoard, "/api/board/oneone/remove");
+    pub const ONEONE_LIST: CommandSpec =
+        CommandSpec::new(12432, ApiDomain::GroupBoard, "/api/board/oneone/list");
+    pub const TODO_VERIFY: CommandSpec =
+        CommandSpec::new(12603, ApiDomain::Board, "/api/board/personal/todo/verify");
+}
+
 pub mod ws;
 
 #[cfg(test)]
@@ -946,6 +973,17 @@ mod tests {
             friend_board::CREATE,
             friend_board::REORDER,
             friend_board::MULTI_UNPIN,
+            personal_board::TODO_CREATE,
+            personal_board::TODO_UPDATE,
+            personal_board::TODO_DELETE,
+            personal_board::TODO_LIST,
+            personal_board::TODO_GET,
+            personal_board::TODO_STATUS,
+            personal_board::ONEONE_CREATE,
+            personal_board::ONEONE_UPDATE,
+            personal_board::ONEONE_REMOVE,
+            personal_board::ONEONE_LIST,
+            personal_board::TODO_VERIFY,
         ] {
             assert_eq!(lookup_command(spec.id), Some(spec));
         }

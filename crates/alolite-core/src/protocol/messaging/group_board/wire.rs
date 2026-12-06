@@ -454,7 +454,7 @@ pub(crate) struct ReminderResponsesWireData {
     pub reject_member: Option<Vec<Value>>,
 }
 
-fn decode_params_object(raw_params: Option<&Value>) -> (Value, Option<String>) {
+pub(super) fn decode_params_object(raw_params: Option<&Value>) -> (Value, Option<String>) {
     match raw_params {
         Some(Value::String(s)) => {
             let trimmed = s.trim();

@@ -3,17 +3,25 @@ use std::sync::Arc;
 use crate::core::events::CoreEvent;
 use crate::core::ipc::CoreErrorDto;
 use crate::protocol::messaging::group_board::{
+    delete_personal_todo as proto_delete_personal_todo,
     fetch_group_pinned_topics as proto_fetch_group_pinned_topics,
     list_group_board as proto_list_group_board, list_group_reminders as proto_list_group_reminders,
+    list_oneone_reminders as proto_list_oneone_reminders,
+    list_personal_todos as proto_list_personal_todos,
     list_reminder_responses as proto_list_reminder_responses,
     multi_unpin_group_topics as proto_multi_unpin_group_topics,
     pin_chat_message as proto_pin_chat_message, pin_group_topic as proto_pin_group_topic,
     remove_group_topic as proto_remove_group_topic,
+    remove_oneone_reminder as proto_remove_oneone_reminder,
     reorder_group_pinned_topics as proto_reorder_group_pinned_topics,
     respond_to_reminder as proto_respond_to_reminder, save_group_topic as proto_save_group_topic,
+    save_oneone_reminder as proto_save_oneone_reminder,
+    save_personal_todo as proto_save_personal_todo,
     unpin_chat_message as proto_unpin_chat_message,
-    unpin_group_topic_with_type as proto_unpin_group_topic_with_type, BoardTopic, GroupBoardPage,
-    GroupPinAction, ListGroupBoardRequest, ReminderResponses, SaveGroupTopicRequest,
+    unpin_group_topic_with_type as proto_unpin_group_topic_with_type,
+    update_personal_todo_status as proto_update_personal_todo_status, BoardTopic, GroupBoardPage,
+    GroupPinAction, ListGroupBoardRequest, OneOnOneReminder, PersonalTodo, PersonalTodoVerifyPage,
+    ReminderResponses, SaveGroupTopicRequest, SaveOneOnOneReminderRequest, SavePersonalTodoRequest,
     UpdateGroupPinsRequest,
 };
 use crate::protocol::messaging::threads::{fetch_pinned_topics, ChatMessage, Thread};
@@ -22,7 +30,9 @@ use crate::protocol::wire::strip_group_prefix;
 
 use super::CoreEngine;
 
-const BOARD_EXPIRY_NOTICE: &str = "Phiên đăng nhập Zalo đã hết hạn khi thao tác bảng tin nhóm.";
+const BOARD_EXPIRY_NOTICE: &str =
+    "Phiên đăng nhập Zalo đã hết hạn khi thao tác bảng tin hoặc nhắc hẹn.";
+const PERSONAL_TODOS_SCOPE: &str = "personal_todos";
 
 pub(crate) fn apply_pinned_messages_to_thread(thread: &mut Thread, pinned: Vec<ChatMessage>) {
     for msg in &mut thread.messages {
@@ -534,6 +544,281 @@ impl CoreEngine {
                 .await),
         }
     }
+
+    pub async fn list_oneone_reminders(
+        self: &Arc<Self>,
+        thread_id: String,
+    ) -> Result<Vec<OneOnOneReminder>, CoreErrorDto> {
+        let scope_id = Some(thread_id.clone());
+        if thread_id.trim().is_empty() {
+            return Err(self.emit_board_invalid_input(
+                "list_oneone_reminders",
+                scope_id,
+                "Mã hội thoại 1:1 không hợp lệ",
+            ));
+        }
+        let (s, start_uin, start_epoch) = self.session_rpc_context();
+        match proto_list_oneone_reminders(&s, &thread_id, 1, 20).await {
+            Ok(reminders) => {
+                if self.store.matches_account_epoch(&start_uin, start_epoch) {
+                    self.emit(CoreEvent::OneOnOneRemindersLoaded {
+                        thread_id,
+                        reminders: reminders.clone(),
+                    });
+                }
+                Ok(reminders)
+            }
+            Err(err) => Err(self
+                .handle_board_rpc_error(
+                    "list_oneone_reminders",
+                    scope_id,
+                    &start_uin,
+                    start_epoch,
+                    &err,
+                )
+                .await),
+        }
+    }
+
+    async fn refresh_oneone_reminders(
+        self: &Arc<Self>,
+        s: &crate::protocol::Session,
+        thread_id: String,
+        start_uin: &str,
+        start_epoch: u64,
+    ) {
+        if !self.store.matches_account_epoch(start_uin, start_epoch) {
+            return;
+        }
+        match proto_list_oneone_reminders(s, &thread_id, 1, 20).await {
+            Ok(reminders) => {
+                if self.store.matches_account_epoch(start_uin, start_epoch) {
+                    self.emit(CoreEvent::OneOnOneRemindersLoaded {
+                        thread_id,
+                        reminders,
+                    });
+                }
+            }
+            Err(err) => {
+                crate::logger::log_error("core::oneone_reminders::refresh", &err.to_string());
+            }
+        }
+    }
+
+    async fn refresh_personal_todos(
+        self: &Arc<Self>,
+        s: &crate::protocol::Session,
+        start_uin: &str,
+        start_epoch: u64,
+    ) {
+        if !self.store.matches_account_epoch(start_uin, start_epoch) {
+            return;
+        }
+        match proto_list_personal_todos(s).await {
+            Ok(page) => {
+                if self.store.matches_account_epoch(start_uin, start_epoch) {
+                    self.emit(CoreEvent::PersonalTodosLoaded {
+                        todos: page.todos,
+                        scroll_id: page.scroll_id,
+                    });
+                }
+            }
+            Err(err) => {
+                crate::logger::log_error("core::personal_todos::refresh", &err.to_string());
+            }
+        }
+    }
+
+    pub async fn save_oneone_reminder(
+        self: &Arc<Self>,
+        request: SaveOneOnOneReminderRequest,
+    ) -> Result<OneOnOneReminder, CoreErrorDto> {
+        let scope_id = Some(request.thread_id.clone());
+        if let Err(err) = request.validate() {
+            return Err(self.emit_board_invalid_input(
+                "save_oneone_reminder",
+                scope_id,
+                err.to_string(),
+            ));
+        }
+        let (s, start_uin, start_epoch) = self.session_rpc_context();
+        match proto_save_oneone_reminder(&s, &request).await {
+            Ok(reminder) => {
+                self.refresh_oneone_reminders(&s, request.thread_id, &start_uin, start_epoch)
+                    .await;
+                Ok(reminder)
+            }
+            Err(err) => Err(self
+                .handle_board_rpc_error(
+                    "save_oneone_reminder",
+                    scope_id,
+                    &start_uin,
+                    start_epoch,
+                    &err,
+                )
+                .await),
+        }
+    }
+
+    pub async fn remove_oneone_reminder(
+        self: &Arc<Self>,
+        thread_id: String,
+        reminder_id: String,
+    ) -> Result<(), CoreErrorDto> {
+        let scope_id = Some(thread_id.clone());
+        if thread_id.trim().is_empty() || reminder_id.trim().is_empty() {
+            return Err(self.emit_board_invalid_input(
+                "remove_oneone_reminder",
+                scope_id,
+                "Mã hội thoại hoặc mã nhắc hẹn không hợp lệ",
+            ));
+        }
+        let (s, start_uin, start_epoch) = self.session_rpc_context();
+        match proto_remove_oneone_reminder(&s, &thread_id, &reminder_id).await {
+            Ok(()) => {
+                self.refresh_oneone_reminders(&s, thread_id, &start_uin, start_epoch)
+                    .await;
+                Ok(())
+            }
+            Err(err) => Err(self
+                .handle_board_rpc_error(
+                    "remove_oneone_reminder",
+                    scope_id,
+                    &start_uin,
+                    start_epoch,
+                    &err,
+                )
+                .await),
+        }
+    }
+
+    pub async fn list_personal_todos(
+        self: &Arc<Self>,
+    ) -> Result<PersonalTodoVerifyPage, CoreErrorDto> {
+        let scope_id = Some(PERSONAL_TODOS_SCOPE.to_string());
+        let (s, start_uin, start_epoch) = self.session_rpc_context();
+        match proto_list_personal_todos(&s).await {
+            Ok(page) => {
+                if self.store.matches_account_epoch(&start_uin, start_epoch) {
+                    self.emit(CoreEvent::PersonalTodosLoaded {
+                        todos: page.todos.clone(),
+                        scroll_id: page.scroll_id.clone(),
+                    });
+                }
+                Ok(page)
+            }
+            Err(err) => Err(self
+                .handle_board_rpc_error(
+                    "list_personal_todos",
+                    scope_id,
+                    &start_uin,
+                    start_epoch,
+                    &err,
+                )
+                .await),
+        }
+    }
+
+    pub async fn save_personal_todo(
+        self: &Arc<Self>,
+        request: SavePersonalTodoRequest,
+    ) -> Result<PersonalTodo, CoreErrorDto> {
+        let scope_id = Some(PERSONAL_TODOS_SCOPE.to_string());
+        if let Err(err) = request.validate() {
+            return Err(self.emit_board_invalid_input(
+                "save_personal_todo",
+                scope_id,
+                err.to_string(),
+            ));
+        }
+        let (s, start_uin, start_epoch) = self.session_rpc_context();
+        match proto_save_personal_todo(&s, &request).await {
+            Ok(todo) => {
+                self.refresh_personal_todos(&s, &start_uin, start_epoch)
+                    .await;
+                Ok(todo)
+            }
+            Err(err) => Err(self
+                .handle_board_rpc_error(
+                    "save_personal_todo",
+                    scope_id,
+                    &start_uin,
+                    start_epoch,
+                    &err,
+                )
+                .await),
+        }
+    }
+
+    pub async fn update_personal_todo_status(
+        self: &Arc<Self>,
+        task_id: String,
+        status: i32,
+    ) -> Result<(), CoreErrorDto> {
+        let scope_id = Some(PERSONAL_TODOS_SCOPE.to_string());
+        if task_id.trim().is_empty() {
+            return Err(self.emit_board_invalid_input(
+                "update_personal_todo_status",
+                scope_id,
+                "Mã việc cần làm không hợp lệ",
+            ));
+        }
+        if !matches!(status, 0 | 1) {
+            return Err(self.emit_board_invalid_input(
+                "update_personal_todo_status",
+                scope_id,
+                "Trạng thái việc cần làm không hợp lệ",
+            ));
+        }
+        let (s, start_uin, start_epoch) = self.session_rpc_context();
+        match proto_update_personal_todo_status(&s, &task_id, status).await {
+            Ok(()) => {
+                self.refresh_personal_todos(&s, &start_uin, start_epoch)
+                    .await;
+                Ok(())
+            }
+            Err(err) => Err(self
+                .handle_board_rpc_error(
+                    "update_personal_todo_status",
+                    scope_id,
+                    &start_uin,
+                    start_epoch,
+                    &err,
+                )
+                .await),
+        }
+    }
+
+    pub async fn delete_personal_todo(
+        self: &Arc<Self>,
+        task_id: String,
+    ) -> Result<(), CoreErrorDto> {
+        let scope_id = Some(PERSONAL_TODOS_SCOPE.to_string());
+        if task_id.trim().is_empty() {
+            return Err(self.emit_board_invalid_input(
+                "delete_personal_todo",
+                scope_id,
+                "Mã việc cần làm không hợp lệ",
+            ));
+        }
+        let (s, start_uin, start_epoch) = self.session_rpc_context();
+        match proto_delete_personal_todo(&s, &task_id).await {
+            Ok(()) => {
+                self.refresh_personal_todos(&s, &start_uin, start_epoch)
+                    .await;
+                Ok(())
+            }
+            Err(err) => Err(self
+                .handle_board_rpc_error(
+                    "delete_personal_todo",
+                    scope_id,
+                    &start_uin,
+                    start_epoch,
+                    &err,
+                )
+                .await),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -625,6 +910,61 @@ mod tests {
         let (engine, _) = build_engine();
         let err = engine
             .list_reminder_responses("  ".to_string())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, CoreErrorCode::InvalidInput);
+    }
+
+    #[tokio::test]
+    async fn board_save_oneone_reminder_rejects_invalid_start_time() {
+        let (engine, _) = build_engine();
+        let err = engine
+            .save_oneone_reminder(SaveOneOnOneReminderRequest {
+                thread_id: "user-2".to_string(),
+                title: "Nhắc hẹn".to_string(),
+                start_time: 0,
+                ..Default::default()
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, CoreErrorCode::InvalidInput);
+    }
+
+    #[tokio::test]
+    async fn board_save_personal_todo_rejects_empty_content() {
+        let (engine, _) = build_engine();
+        let err = engine
+            .save_personal_todo(SavePersonalTodoRequest {
+                content: "   ".to_string(),
+                ..Default::default()
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, CoreErrorCode::InvalidInput);
+    }
+
+    #[tokio::test]
+    async fn board_update_personal_todo_status_rejects_invalid_status() {
+        let (engine, sink) = build_engine();
+        let err = engine
+            .update_personal_todo_status("todo-1".to_string(), 5)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, CoreErrorCode::InvalidInput);
+        let events = sink.events.lock().unwrap();
+        assert!(events.iter().any(|ev| matches!(
+            ev,
+            CoreEvent::BoardActionFailed { action, scope_id, .. }
+                if action == "update_personal_todo_status"
+                    && scope_id.as_deref() == Some(PERSONAL_TODOS_SCOPE)
+        )));
+    }
+
+    #[tokio::test]
+    async fn board_remove_oneone_reminder_rejects_empty_ids() {
+        let (engine, _) = build_engine();
+        let err = engine
+            .remove_oneone_reminder("peer-1".to_string(), "  ".to_string())
             .await
             .unwrap_err();
         assert_eq!(err.code, CoreErrorCode::InvalidInput);

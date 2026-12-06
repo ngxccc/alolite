@@ -4,10 +4,12 @@ import type {
   ChatMessage,
   ListGroupBoardRequest,
   SaveGroupTopicRequest,
+  SaveOneOnOneReminderRequest,
+  SavePersonalTodoRequest,
   UpdateGroupPinsRequest,
 } from "@/shared/types/ipc.generated";
 import { useUIStore } from "@/stores";
-import { useBoardStore } from "@/stores/use-board-store";
+import { PERSONAL_TODOS_SCOPE, useBoardStore } from "@/stores/use-board-store";
 
 const inFlightBoardLoads = new Set<string>();
 let boardSessionEpoch = 0;
@@ -162,6 +164,105 @@ export async function unpinMessage(
   } finally {
     if (epoch === boardSessionEpoch) {
       useBoardStore.getState().setPending(threadId, false);
+    }
+  }
+}
+
+export { PERSONAL_TODOS_SCOPE };
+
+export async function fetchOneOnOneRemindersOnce(
+  threadId: string,
+  options: { force?: boolean } = {},
+): Promise<void> {
+  const key = `oneone_reminders:${threadId}`;
+  if (!threadId.trim() || (!options.force && inFlightBoardLoads.has(key))) return;
+  const epoch = boardSessionEpoch;
+  inFlightBoardLoads.add(key);
+  useBoardStore.getState().setLoading(threadId, true);
+  try {
+    await getIpcClient().listOneOnOneReminders(threadId);
+  } catch {
+  } finally {
+    if (epoch === boardSessionEpoch) {
+      inFlightBoardLoads.delete(key);
+      useBoardStore.getState().setLoading(threadId, false);
+    }
+  }
+}
+
+export async function saveOneOnOneReminder(request: SaveOneOnOneReminderRequest): Promise<void> {
+  const epoch = boardSessionEpoch;
+  useBoardStore.getState().setPending(request.thread_id, true);
+  try {
+    await getIpcClient().saveOneOnOneReminder(request);
+  } finally {
+    if (epoch === boardSessionEpoch) {
+      useBoardStore.getState().setPending(request.thread_id, false);
+    }
+  }
+}
+
+export async function removeOneOnOneReminder(threadId: string, reminderId: string): Promise<void> {
+  const epoch = boardSessionEpoch;
+  useBoardStore.getState().setPending(threadId, true);
+  try {
+    await getIpcClient().removeOneOnOneReminder(threadId, reminderId);
+  } finally {
+    if (epoch === boardSessionEpoch) {
+      useBoardStore.getState().setPending(threadId, false);
+    }
+  }
+}
+
+export async function fetchPersonalTodosOnce(options: { force?: boolean } = {}): Promise<void> {
+  const key = "personal_todos";
+  if (!options.force && inFlightBoardLoads.has(key)) return;
+  const epoch = boardSessionEpoch;
+  inFlightBoardLoads.add(key);
+  useBoardStore.getState().setLoading(PERSONAL_TODOS_SCOPE, true);
+  try {
+    await getIpcClient().listPersonalTodos();
+  } catch {
+  } finally {
+    if (epoch === boardSessionEpoch) {
+      inFlightBoardLoads.delete(key);
+      useBoardStore.getState().setLoading(PERSONAL_TODOS_SCOPE, false);
+    }
+  }
+}
+
+export async function savePersonalTodo(request: SavePersonalTodoRequest): Promise<void> {
+  const epoch = boardSessionEpoch;
+  useBoardStore.getState().setPending(PERSONAL_TODOS_SCOPE, true);
+  try {
+    await getIpcClient().savePersonalTodo(request);
+  } finally {
+    if (epoch === boardSessionEpoch) {
+      useBoardStore.getState().setPending(PERSONAL_TODOS_SCOPE, false);
+    }
+  }
+}
+
+export async function updatePersonalTodoStatus(taskId: string, status: number): Promise<void> {
+  const epoch = boardSessionEpoch;
+  useBoardStore.getState().setPending(PERSONAL_TODOS_SCOPE, true);
+  try {
+    await getIpcClient().updatePersonalTodoStatus(taskId, status);
+  } finally {
+    if (epoch === boardSessionEpoch) {
+      useBoardStore.getState().setPending(PERSONAL_TODOS_SCOPE, false);
+    }
+  }
+}
+
+export async function deletePersonalTodo(taskId: string): Promise<void> {
+  const epoch = boardSessionEpoch;
+  useBoardStore.getState().setPending(PERSONAL_TODOS_SCOPE, true);
+  try {
+    await getIpcClient().deletePersonalTodo(taskId);
+  } finally {
+    if (epoch === boardSessionEpoch) {
+      useBoardStore.getState().setPending(PERSONAL_TODOS_SCOPE, false);
     }
   }
 }

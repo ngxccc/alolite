@@ -1,5 +1,6 @@
 use crate::protocol::{
-    BoardTopic, ListGroupBoardRequest, PinnedTopicEntry, ReminderResponses, SaveGroupTopicRequest,
+    BoardTopic, ListGroupBoardRequest, OneOnOneReminder, PersonalTodo, PinnedTopicEntry,
+    ReminderResponses, SaveGroupTopicRequest, SaveOneOnOneReminderRequest, SavePersonalTodoRequest,
     UpdateGroupPinsRequest,
 };
 use std::collections::HashMap;
@@ -474,6 +475,14 @@ pub enum CoreEventDto {
     },
     ReminderResponsesLoaded {
         responses: ReminderResponses,
+    },
+    OneOnOneRemindersLoaded {
+        thread_id: String,
+        reminders: Vec<OneOnOneReminder>,
+    },
+    PersonalTodosLoaded {
+        todos: Vec<PersonalTodo>,
+        scroll_id: String,
     },
     BoardActionFailed {
         action: String,
@@ -959,6 +968,16 @@ impl From<CoreEvent> for CoreEventDto {
             },
             CoreEvent::ReminderResponsesLoaded { responses } => {
                 Self::ReminderResponsesLoaded { responses }
+            }
+            CoreEvent::OneOnOneRemindersLoaded {
+                thread_id,
+                reminders,
+            } => Self::OneOnOneRemindersLoaded {
+                thread_id,
+                reminders,
+            },
+            CoreEvent::PersonalTodosLoaded { todos, scroll_id } => {
+                Self::PersonalTodosLoaded { todos, scroll_id }
             }
             CoreEvent::BoardActionFailed {
                 action,
@@ -1710,6 +1729,27 @@ pub enum CoreCommand {
         thread_id: String,
         is_group: bool,
         msg: ChatMessage,
+    },
+    ListOneOnOneReminders {
+        thread_id: String,
+    },
+    SaveOneOnOneReminder {
+        request: SaveOneOnOneReminderRequest,
+    },
+    RemoveOneOnOneReminder {
+        thread_id: String,
+        reminder_id: String,
+    },
+    ListPersonalTodos,
+    SavePersonalTodo {
+        request: SavePersonalTodoRequest,
+    },
+    UpdatePersonalTodoStatus {
+        task_id: String,
+        status: i32,
+    },
+    DeletePersonalTodo {
+        task_id: String,
     },
 }
 
