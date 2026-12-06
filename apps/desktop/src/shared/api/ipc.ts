@@ -38,10 +38,14 @@ export function isTauriRuntime(): boolean {
 }
 
 export function formatIpcError(err: unknown): string {
-  if (err && typeof err === "object" && "message" in err && typeof err.message === "string") {
-    return err.message;
-  }
-  return err instanceof Error ? err.message : String(err);
+  const raw =
+    err && typeof err === "object" && "message" in err && typeof err.message === "string"
+      ? err.message
+      : err instanceof Error
+        ? err.message
+        : String(err);
+  const stripped = raw.replace(/^server error -?\d+:\s*/i, "").trim();
+  return stripped || raw;
 }
 
 // Mirrors `DeepLinkAction` in `crates/alolite-desktop/src/deep_link.rs`.

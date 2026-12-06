@@ -64,9 +64,23 @@ export function SelectRow({
   );
 }
 
-export function SectionHeading({ children }: { children: React.ReactNode }) {
+export function SectionHeading({
+  children,
+  description,
+  action,
+}: {
+  children: React.ReactNode;
+  description?: string;
+  action?: React.ReactNode;
+}) {
   return (
-    <div className="mt-4 mb-2 text-base font-medium text-foreground first:mt-0">{children}</div>
+    <div className="mt-5 mb-2 flex items-end justify-between gap-3 first:mt-0">
+      <div className="min-w-0">
+        <div className="text-sm font-semibold tracking-tight text-foreground">{children}</div>
+        {description ? <p className="mt-0.5 text-xs text-muted-foreground">{description}</p> : null}
+      </div>
+      {action ? <div className="shrink-0">{action}</div> : null}
+    </div>
   );
 }
 

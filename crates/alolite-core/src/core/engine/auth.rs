@@ -194,6 +194,7 @@ impl CoreEngine {
         self.clear_server_auto_reply_rules();
         self.clear_biz_account_cache();
         self.clear_quick_messages_cache();
+        self.clear_autoreply_seen();
     }
 
     pub(super) fn capture_auth_rpc_probe(&self) -> (Session, AuthRpcGuard) {

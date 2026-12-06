@@ -8,7 +8,7 @@ import {
   Palette,
   Phone,
   Settings,
-  Sparkles,
+  ArrowDownToLine,
   User,
   Wrench,
   X,
@@ -53,7 +53,7 @@ const SETTINGS_TABS: {
   { id: "messages", label: "Tin nhắn", icon: MessageSquare },
   { id: "utilities", label: "Tiện ích", icon: Wrench },
   { id: "business", label: "zBusiness", icon: Briefcase },
-  { id: "update", label: "Cập nhật", icon: Sparkles },
+  { id: "update", label: "Cập nhật", icon: ArrowDownToLine },
 ];
 
 const TAB_COMPONENTS: Record<SettingsTab, React.ComponentType<SettingsTabProps>> = {

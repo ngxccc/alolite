@@ -1,4 +1,4 @@
-import { Image as ImageIcon, Zap } from "lucide-react";
+import { Image as ImageIcon } from "lucide-react";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { ScrollArea } from "@/shared/ui/scroll-area";
@@ -44,27 +44,22 @@ export function QuickMessageSuggestionsPopup({
                   onSelect(item);
                 }}
                 className={cn(
-                  "flex h-auto w-full cursor-pointer items-center justify-start gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm font-normal",
+                  "flex h-auto w-full cursor-pointer items-center justify-start gap-2.5 rounded-md px-2.5 py-2 text-left text-sm font-normal",
                   isActive && "bg-accent text-accent-foreground",
                 )}
               >
-                <div className="flex h-6.5 w-6.5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-                  <Zap className="h-3.5 w-3.5" aria-hidden="true" />
-                </div>
-                <div className="flex min-w-0 flex-1 flex-col">
-                  <div className="flex items-center gap-1.5">
-                    <code className="rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-foreground">
-                      /{item.keyword}
-                    </code>
-                    {hasMedia ? (
-                      <Badge variant="secondary" className="gap-1 px-1.5 py-0 text-[10px]">
-                        <ImageIcon className="h-2.5 w-2.5" aria-hidden="true" />
-                        Ảnh
-                      </Badge>
-                    ) : null}
-                  </div>
-                  <span className="truncate text-xs text-muted-foreground">{item.title}</span>
-                </div>
+                <code className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-xs font-medium text-foreground">
+                  /{item.keyword}
+                </code>
+                {hasMedia ? (
+                  <Badge variant="secondary" className="shrink-0 gap-1 px-1.5 py-0 text-[10px]">
+                    <ImageIcon className="h-2.5 w-2.5" aria-hidden="true" />
+                    Ảnh
+                  </Badge>
+                ) : null}
+                <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+                  {item.title}
+                </span>
               </Button>
             );
           })}

@@ -774,6 +774,13 @@ impl CoreEngine {
         }
     }
 
+    pub(super) fn clear_autoreply_seen(&self) {
+        self.autoreply_seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+
     pub(super) async fn dispatch_autoreplies(&self, s: &Session, threads: &[Thread]) {
         let rules = self.autoreply_rules();
         if !rules.iter().any(|r| r.enabled) {
@@ -785,6 +792,15 @@ impl CoreEngine {
                     continue;
                 }
                 if let Some(matched) = match_autoreply_rule(&rules, &m.text, t.is_group) {
+                    let keys = autoreply_dedup_keys(&t.id, m);
+                    let claimed = self
+                        .autoreply_seen
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .claim(&keys);
+                    if !claimed {
+                        continue;
+                    }
                     let reply_text = matched.reply_text;
                     let client_id = next_client_message_id();
                     let res = if t.is_group {
@@ -792,8 +808,8 @@ impl CoreEngine {
                     } else {
                         send_message_with_client_id(s, &t.id, &reply_text, client_id).await
                     };
-                    if let Ok(receipt) = res {
-                        if receipt.is_ok() {
+                    match res {
+                        Ok(receipt) if receipt.is_ok() => {
                             self.emit(CoreEvent::MessageSent {
                                 client_message_id: client_id.to_string(),
                                 thread_id: t.id.clone(),
@@ -801,9 +817,192 @@ impl CoreEngine {
                                 msg_id: receipt.msg_id,
                             });
                         }
+                        Ok(receipt) => {
+                            crate::logger::log_error(
+                                "autoreply",
+                                &format!(
+                                    "send failed for thread={} code={} msg={}",
+                                    t.id,
+                                    receipt.error_code.unwrap_or(-1),
+                                    receipt.error_message.as_deref().unwrap_or("")
+                                ),
+                            );
+                        }
+                        Err(err) => {
+                            crate::logger::log_error(
+                                "autoreply",
+                                &format!("send failed for thread={}: {err}", t.id),
+                            );
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+const AUTOREPLY_SEEN_CAPACITY: usize = 1024;
+
+#[derive(Debug)]
+pub(super) struct AutoreplySeenCache {
+    capacity: usize,
+    set: std::collections::HashSet<String>,
+    order: std::collections::VecDeque<String>,
+}
+
+impl Default for AutoreplySeenCache {
+    fn default() -> Self {
+        Self::with_capacity(AUTOREPLY_SEEN_CAPACITY)
+    }
+}
+
+impl AutoreplySeenCache {
+    pub(super) fn with_capacity(capacity: usize) -> Self {
+        Self {
+            capacity: capacity.max(1),
+            set: std::collections::HashSet::new(),
+            order: std::collections::VecDeque::new(),
+        }
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.set.clear();
+        self.order.clear();
+    }
+
+    /// Atomically checks whether any key was already processed and records all keys if new.
+    /// Returns `true` when the caller should send the auto-reply, `false` if duplicate.
+    pub(super) fn claim(&mut self, keys: &[String]) -> bool {
+        if keys.is_empty() {
+            return false;
+        }
+        let already_seen = keys.iter().any(|k| self.set.contains(k));
+        for key in keys {
+            if self.set.insert(key.clone()) {
+                self.order.push_back(key.clone());
+            }
+        }
+        while self.order.len() > self.capacity {
+            if let Some(evicted) = self.order.pop_front() {
+                self.set.remove(&evicted);
+            }
+        }
+        !already_seen
+    }
+}
+
+fn wire_id_as_string(val: Option<&serde_json::Value>) -> Option<String> {
+    match val? {
+        serde_json::Value::String(s) => {
+            let trimmed = s.trim();
+            (!trimmed.is_empty() && trimmed != "0").then(|| trimmed.to_string())
+        }
+        serde_json::Value::Number(n) => {
+            let s = n.to_string();
+            (s != "0").then_some(s)
+        }
+        _ => None,
+    }
+}
+
+fn autoreply_dedup_keys(
+    thread_id: &str,
+    msg: &crate::protocol::messaging::ChatMessage,
+) -> Vec<String> {
+    let mut keys = Vec::with_capacity(3);
+    let primary_id = msg.id.trim();
+    if !primary_id.is_empty() && primary_id != "0" {
+        keys.push(format!("{thread_id}:id:{primary_id}"));
+    }
+    if let Some(server_id) = wire_id_as_string(msg.wire_ref.server_id.as_ref()) {
+        let key = format!("{thread_id}:id:{server_id}");
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    if let Some(client_id) = wire_id_as_string(msg.wire_ref.client_id.as_ref()) {
+        let key = format!("{thread_id}:cid:{client_id}");
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    if keys.is_empty() {
+        keys.push(format!(
+            "{thread_id}:ts:{}:{}:{}",
+            msg.ts,
+            msg.sender_id.as_deref().unwrap_or(""),
+            msg.text
+        ));
+    }
+    keys
+}
+
+#[cfg(test)]
+mod autoreply_dedup_tests {
+    use super::*;
+    use crate::protocol::messaging::{ChatMessage, WireMessageRef};
+    use serde_json::json;
+
+    #[test]
+    fn dedup_rejects_duplicate_ws_and_poll_delivery() {
+        let mut cache = AutoreplySeenCache::default();
+        let ws_msg = ChatMessage {
+            id: "msg-100".into(),
+            text: "/ping".into(),
+            ts: 1_700_000_000_000,
+            wire_ref: WireMessageRef {
+                server_id: Some(json!("msg-100")),
+                client_id: Some(json!("cli-999")),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let poll_msg = ChatMessage {
+            id: "msg-100".into(),
+            text: "/ping".into(),
+            ts: 1_700_000_000_000,
+            wire_ref: WireMessageRef {
+                server_id: Some(json!("msg-100")),
+                client_id: None,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let cli_only_msg = ChatMessage {
+            id: String::new(),
+            text: "/ping".into(),
+            ts: 1_700_000_000_000,
+            wire_ref: WireMessageRef {
+                server_id: None,
+                client_id: Some(json!("cli-999")),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        assert!(cache.claim(&autoreply_dedup_keys("t1", &ws_msg)));
+        assert!(!cache.claim(&autoreply_dedup_keys("t1", &poll_msg)));
+        assert!(!cache.claim(&autoreply_dedup_keys("t1", &cli_only_msg)));
+        // Same message id in a different thread is distinct.
+        assert!(cache.claim(&autoreply_dedup_keys("t2", &poll_msg)));
+
+        // Partial key match must still record newly observed alias keys for later deliveries.
+        let mut alias_cache = AutoreplySeenCache::default();
+        assert!(alias_cache.claim(&autoreply_dedup_keys("t3", &cli_only_msg)));
+        assert!(!alias_cache.claim(&autoreply_dedup_keys("t3", &ws_msg)));
+        assert!(!alias_cache.claim(&autoreply_dedup_keys("t3", &poll_msg)));
+    }
+
+    #[test]
+    fn dedup_evicts_oldest_entries_when_over_capacity_and_clears_on_reset() {
+        let mut cache = AutoreplySeenCache::with_capacity(2);
+        assert!(cache.claim(&["t1:id:1".into()]));
+        assert!(cache.claim(&["t1:id:2".into()]));
+        assert!(cache.claim(&["t1:id:3".into()]));
+        // Entry 1 was evicted, entry 3 remains seen.
+        assert!(!cache.claim(&["t1:id:3".into()]));
+        assert!(cache.claim(&["t1:id:1".into()]));
+        cache.clear();
+        assert!(cache.claim(&["t1:id:1".into()]));
     }
 }

@@ -215,23 +215,34 @@ fn parse_optional_media_json(raw: Option<&str>) -> Result<Option<Value>> {
     Ok(Some(val))
 }
 
+fn extract_localized_error_message(obj: &Value) -> Option<&str> {
+    let localized = obj.get("error_message_localized")?.as_object()?;
+    for lang in ["vi", "en"] {
+        if let Some(msg) = localized
+            .get(lang)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(msg);
+        }
+    }
+    None
+}
+
 fn check_quick_message_error(resp: &Value, default_msg: &str) -> Result<()> {
     let outer = ErrorEnvelopeWireData::parse(resp);
     if let Some(code) = val_i64(outer.error_code.as_ref()).filter(|&c| c != 0) {
-        return Err(quick_message_session_error(
-            code,
-            outer.error_message.as_ref().and_then(Value::as_str),
-            default_msg,
-        ));
+        let msg = extract_localized_error_message(resp)
+            .or_else(|| outer.error_message.as_ref().and_then(Value::as_str));
+        return Err(quick_message_session_error(code, msg, default_msg));
     }
     if let Some(data) = resp.get("data").filter(|v| v.is_object()) {
         let inner = ErrorEnvelopeWireData::parse(data);
         if let Some(code) = val_i64(inner.error_code.as_ref()).filter(|&c| c != 0) {
-            return Err(quick_message_session_error(
-                code,
-                inner.error_message.as_ref().and_then(Value::as_str),
-                default_msg,
-            ));
+            let msg = extract_localized_error_message(data)
+                .or_else(|| inner.error_message.as_ref().and_then(Value::as_str));
+            return Err(quick_message_session_error(code, msg, default_msg));
         }
     }
     Ok(())
@@ -929,6 +940,28 @@ mod tests {
         let missing_err = json!({ "error_code": 0, "data": { "error_code": 212 } });
         let err = parse_delete_response(&missing_err, &[77]).expect_err("212 must fail");
         assert!(is_item_not_found_error(&err));
+    }
+
+    #[test]
+    fn parse_errors_prefer_localized_vi_for_live_821_response() {
+        let live_821 = json!({
+            "data": {
+                "data": null,
+                "error_code": 821,
+                "error_message": "Item size not support",
+                "error_message_localized": {
+                    "en": "Maximum 1 quick message(s) exceeded",
+                    "vi": "Đã tạo tối đa 1 tin nhắn nhanh"
+                }
+            },
+            "error_code": 0,
+            "error_message": "Successful."
+        });
+        let err = parse_mutation_response(&live_821, None, "k", "t", None, 0, "fallback")
+            .expect_err("live 821 must fail");
+        let se = err.downcast_ref::<SessionError>().expect("SessionError");
+        assert_eq!(se.code, ERROR_CODE_QUOTA_EXCEEDED);
+        assert_eq!(se.message, "Đã tạo tối đa 1 tin nhắn nhanh");
     }
 
     #[tokio::test]

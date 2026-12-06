@@ -276,6 +276,9 @@ pub struct CoreEngine {
     pub(super) autoreply_rules: Arc<StdMutex<AutoReplyRuleSet>>,
     // Serializes disk writes to autoreply_rules.json across concurrent mutations.
     pub(super) autoreply_io_lock: Mutex<()>,
+    // Bounded deduplication cache of incoming message keys already handled by local auto-reply;
+    // prevents duplicate replies when WebSocket push and HTTP polling deliver the same message.
+    autoreply_seen: StdMutex<background::AutoreplySeenCache>,
     // Short-critical-section cache of GIF category id -> name for search fallback when server returns 212.
     pub(super) gif_category_names: StdMutex<HashMap<u64, String>>,
     pub(super) contact_aliases: StdMutex<HashMap<String, String>>,
@@ -438,6 +441,7 @@ impl CoreEngineBuilder {
             sync_state: Arc::new(SyncState::default()),
             autoreply_rules: Arc::new(StdMutex::new(autoreply_rules)),
             autoreply_io_lock: Mutex::new(()),
+            autoreply_seen: StdMutex::new(background::AutoreplySeenCache::default()),
             gif_category_names: StdMutex::new(HashMap::new()),
             contact_aliases: StdMutex::new(HashMap::new()),
             url_safety_cache: StdMutex::new(UrlSafetyCache::new(SCAN_URL_CACHE_CAPACITY)),
