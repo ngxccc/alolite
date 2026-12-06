@@ -40,6 +40,12 @@ export function formatIpcError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+// Mirrors `CapturedScreenshot` in `crates/alolite-desktop/src/screenshot/mod.rs`.
+export interface CapturedScreenshot {
+  file_name: string;
+  bytes_base64: string;
+}
+
 // Mirrors `DeepLinkAction` in `crates/alolite-desktop/src/deep_link.rs`.
 export type DeepLinkAction =
   | { kind: "focus_only" }
@@ -101,6 +107,20 @@ export const ipc = {
       : Promise.resolve(null),
   setActiveThread: (threadId: string | null): Promise<void> =>
     isTauriRuntime() ? call<void>("set_active_thread", { threadId }) : Promise.resolve(),
+  onScreenshotCaptured(handler: (payload: CapturedScreenshot) => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return Promise.reject(new Error("Ứng dụng cần chạy bên trong cửa sổ Tauri AloLite."));
+    }
+    return listen<CapturedScreenshot>("screenshot-captured", (ev) => handler(ev.payload));
+  },
+  onScreenshotError(handler: (message: string) => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return Promise.reject(new Error("Ứng dụng cần chạy bên trong cửa sổ Tauri AloLite."));
+    }
+    return listen<string>("screenshot-error", (ev) => handler(ev.payload));
+  },
+  captureRegionScreenshot: (): Promise<CapturedScreenshot | null> =>
+    call<CapturedScreenshot | null>("capture_region_screenshot"),
 
   bootstrapState: () => call<CoreBootstrapSnapshot>("bootstrap_state"),
   requestQr: () => dispatch({ type: "RequestQr" }),

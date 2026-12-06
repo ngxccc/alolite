@@ -1,5 +1,11 @@
-import { getIpcClient } from "@/shared/api/ipc";
+import { getIpcClient, type CapturedScreenshot } from "@/shared/api/ipc";
 import type { ImportSummaryDto } from "@/shared/types/ipc.generated";
+
+export type { CapturedScreenshot };
+
+export function captureRegionScreenshot(): Promise<CapturedScreenshot | null> {
+  return getIpcClient().captureRegionScreenshot();
+}
 
 export function exportCustomStickersTemplate(): Promise<string> {
   return getIpcClient().exportCustomStickersTemplate();
