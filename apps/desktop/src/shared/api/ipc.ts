@@ -18,6 +18,9 @@ import type {
   CoreCommand,
   CoreEventDto,
   CreatePollRequest,
+  ListGroupBoardRequest,
+  SaveGroupTopicRequest,
+  UpdateGroupPinsRequest,
   DevDiagnosticsSnapshot,
   GifItem,
   ImportSummaryDto,
@@ -229,6 +232,18 @@ export const ipc = {
   sharePoll: (pollId: number) =>
     dispatchStrict({ type: "SharePoll", payload: { poll_id: pollId } }),
   lockPoll: (pollId: number) => dispatchStrict({ type: "LockPoll", payload: { poll_id: pollId } }),
+  listGroupBoard: (request: ListGroupBoardRequest) =>
+    dispatchStrict({ type: "ListGroupBoard", payload: { request } }),
+  listGroupReminders: (request: ListGroupBoardRequest) =>
+    dispatchStrict({ type: "ListGroupReminders", payload: { request } }),
+  saveGroupTopic: (request: SaveGroupTopicRequest) =>
+    dispatchStrict({ type: "SaveGroupTopic", payload: { request } }),
+  removeGroupTopic: (groupId: string, topicId: string) =>
+    dispatchStrict({ type: "RemoveGroupTopic", payload: { group_id: groupId, topic_id: topicId } }),
+  updateGroupPins: (request: UpdateGroupPinsRequest) =>
+    dispatchStrict({ type: "UpdateGroupPins", payload: { request } }),
+  listReminderResponses: (eventId: string) =>
+    dispatchStrict({ type: "ListReminderResponses", payload: { event_id: eventId } }),
   sendSticker: (
     toId: string,
     stickerId: number,
