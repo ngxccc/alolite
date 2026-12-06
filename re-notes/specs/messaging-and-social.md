@@ -49,6 +49,15 @@ Standard response envelope: `{"error_code": 0, "error_message": "...", "data": .
 - **Phone Profile Lookup (`GET /api/friend/profile/get`, `commandId: 11420`, `friend`)**:
   - Request: `{ "phone": "+84901234567", "imei": "<imei>" }`
   - Response `data`: `{ "userId": "...", "displayName": "...", "zaloName": "...", "phoneNumber": "+84901234567", "avatar": "https://...", "status": "...", "isFriend": 0|1 }`.
+- **Full-Resolution Profile Avatar (`GET /api/social/profile/avatar`, `commandId: 11860`, `profile`)**:
+  - Request: `{ "fid": "<uid>", "imei": "<imei>" }`
+  - Response `data`: `{ "full_avatar": "https://...", "bk_full_avatar": "https://..." }`.
+- **Profile Extra / Feed Photos & Mutual Groups (`GET /api/social/profile/extra`, `commandId: 11864`, `profile`)**:
+  - Request: `{ "profile_id": "<uid>", "imei": "<imei>" }` (skip when `<uid>` is `"0"` or self UIN).
+  - Response `data`: `{ "photos": ["https://...", ...], "photoMetas": [...], "groupIds": ["<gid>", ...] }`.
+- **Update Self Profile (`POST /api/social/profile/update`, `commandId: 12075`, `profile`) & Bio (`POST /api/social/profile/status`, `commandId: 11291`, `profile`)**:
+  - Profile update request: `{ "profile": "{\"name\":\"...\",\"dob\":\"YYYY-MM-DD\",\"gender\":0|1}", "biz": "{\"desc\":...,\"cate\":...,\"addr\":...,\"website\":...,\"email\":...}", "language": "vi" }`. Preserve `biz` when updating a Business Account so its category is not cleared.
+  - Bio update request: `{ "status": "<bio>" }`.
 - **1:1 Text Message (`POST /api/message/sms`, `commandId: 11151`, `chat`)**:
   - Request: `{ "toid": "<uid>", "message": "...", "clientId": 1731215400123, "imei": "<imei>" }`
   - Response `data`: `{ "msgId": "<server_id>" }` (numeric or string coerced to string).

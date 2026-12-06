@@ -110,7 +110,7 @@ export function CallAudioControls({
                 onMicPctChange(next);
               }}
             />
-            <span className="w-9 text-right font-mono text-[11px] text-muted-foreground tabular-nums">
+            <span className="w-9 text-right text-[11px] text-muted-foreground tabular-nums">
               {displayedMicPct}%
             </span>
           </div>
@@ -121,7 +121,7 @@ export function CallAudioControls({
               aria-label="Mức thu micro"
               className="flex-1 **:data-[slot=progress-indicator]:bg-online **:data-[slot=progress-track]:h-1.5"
             />
-            <span className="w-9 text-right font-mono text-[10px] text-muted-foreground tabular-nums">
+            <span className="w-9 text-right text-[10px] text-muted-foreground tabular-nums">
               {micLevel}%
             </span>
           </div>
@@ -182,7 +182,7 @@ export function CallAudioControls({
                 onSpeakerPctChange(next);
               }}
             />
-            <span className="w-9 text-right font-mono text-[11px] text-muted-foreground tabular-nums">
+            <span className="w-9 text-right text-[11px] text-muted-foreground tabular-nums">
               {displayedSpkPct}%
             </span>
           </div>
@@ -194,7 +194,7 @@ export function CallAudioControls({
                 aria-label="Mức phát loa"
                 className="flex-1 **:data-[slot=progress-indicator]:bg-online **:data-[slot=progress-track]:h-1.5"
               />
-              <span className="w-9 text-right font-mono text-[10px] text-muted-foreground tabular-nums">
+              <span className="w-9 text-right text-[10px] text-muted-foreground tabular-nums">
                 {speakerLevel}%
               </span>
             </div>

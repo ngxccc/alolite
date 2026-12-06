@@ -394,7 +394,7 @@ function VideoViewerModalBody({
                     }}
                   />
 
-                  <span className="ml-1 shrink-0 font-mono text-xs whitespace-nowrap text-foreground/90 tabular-nums">
+                  <span className="ml-1 shrink-0 text-xs whitespace-nowrap text-foreground/90 tabular-nums">
                     {formatVideoTime(currentTime)} / {formatVideoTime(duration)}
                   </span>
                 </div>
@@ -414,7 +414,7 @@ function VideoViewerModalBody({
                           variant="ghost"
                           size="sm"
                           aria-label={`Tốc độ phát ${playbackRate}x`}
-                          className="h-7 px-2 font-mono text-xs text-foreground/90 tabular-nums hover:bg-accent hover:text-foreground"
+                          className="h-7 px-2 text-xs text-foreground/90 tabular-nums hover:bg-accent hover:text-foreground"
                           onClick={cycleRate}
                         >
                           {playbackRate}x

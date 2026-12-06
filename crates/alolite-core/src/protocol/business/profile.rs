@@ -71,6 +71,26 @@ impl BusinessCategory {
             Self::Telecommunications => 14,
         }
     }
+
+    pub fn label_vi(self) -> &'static str {
+        match self {
+            Self::Other => "",
+            Self::RealEstate => "Bất động sản",
+            Self::TechnologyAndDevices => "Công nghệ & Thiết bị",
+            Self::TravelAndHospitality => "Du lịch & Lưu trú",
+            Self::EducationAndTraining => "Giáo dục & Đào tạo",
+            Self::ShoppingAndRetail => "Mua sắm & Bán lẻ",
+            Self::CosmeticsAndBeauty => "Mỹ phẩm & Làm đẹp",
+            Self::RestaurantAndCafe => "Nhà hàng & Quán ăn",
+            Self::AutoAndMotorbike => "Ô tô & Xe máy",
+            Self::FashionAndApparel => "Thời trang & May mặc",
+            Self::FoodAndBeverage => "Thực phẩm & Đồ uống",
+            Self::MediaAndEntertainment => "Truyền thông & Giải trí",
+            Self::InternalCommunications => "Truyền thông nội bộ",
+            Self::Transportation => "Vận tải",
+            Self::Telecommunications => "Viễn thông",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]

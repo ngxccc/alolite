@@ -34,6 +34,32 @@ export function undoFriend(userId: string, userName: string): Promise<void> {
   return getIpcClient().undoFriend(userId, userName);
 }
 
+export type { UserProfileDetail } from "@/shared/api/ipc";
+
+export function fetchUserProfile(userId: string) {
+  return getIpcClient().fetchUserProfile(userId);
+}
+
+export function updateMyProfile(name: string, gender: number, dob: string, status?: string) {
+  return getIpcClient().updateMyProfile(name, gender, dob, status);
+}
+
+export function blockUser(userId: string) {
+  return getIpcClient().blockUser(userId);
+}
+
+export function unblockUser(userId: string) {
+  return getIpcClient().unblockUser(userId);
+}
+
+export function removeFriend(userId: string) {
+  return getIpcClient().removeFriend(userId);
+}
+
+export function reportUser(userId: string, reason: number, content?: string) {
+  return getIpcClient().reportUser(userId, reason, content);
+}
+
 export function setContactAlias(friendId: string, alias: string): Promise<void> {
   return getIpcClient().setContactAlias(friendId, alias);
 }

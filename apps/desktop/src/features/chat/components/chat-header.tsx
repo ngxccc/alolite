@@ -53,6 +53,7 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
   const setInfoDrawerOpen = useChatStore((s) => s.setInfoDrawerOpen);
   const toggleInfoDrawer = useChatStore((s) => s.toggleInfoDrawer);
   const setInfoDrawerView = useUIStore((s) => s.setInfoDrawerView);
+  const setProfileModalUser = useUIStore((s) => s.setProfileModalUser);
   const conversationLabels = useChatStore((s) => s.conversationLabels);
   const threadLabel = buildThreadLabelMap(conversationLabels).get(thread.id) ?? null;
   const memberCount = threadMemberCount(thread);
@@ -92,8 +93,24 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
           <Button
             type="button"
             variant="ghost"
-            onClick={toggleInfoDrawer}
-            aria-label={thread.is_group ? "Thông tin nhóm" : "Thông tin hội thoại"}
+            onClick={() => {
+              if (!thread.is_group && !isCloudThread(thread)) {
+                setProfileModalUser({
+                  userId: thread.id,
+                  name: thread.name,
+                  avatar: thread.avatar ?? undefined,
+                });
+              } else {
+                toggleInfoDrawer();
+              }
+            }}
+            aria-label={
+              thread.is_group
+                ? "Thông tin nhóm"
+                : isCloudThread(thread)
+                  ? "Thông tin hội thoại"
+                  : "Thông tin tài khoản"
+            }
             className="h-auto shrink-0 rounded-full p-0 hover:bg-transparent"
           >
             <UserAvatar

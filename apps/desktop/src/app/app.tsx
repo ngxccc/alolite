@@ -20,7 +20,7 @@ import { ThreadsSidebar } from "@/features/threads/components/threads-sidebar";
 import { InfoDrawer } from "@/features/threads/components/info-drawer";
 import { ChatArea } from "@/features/chat/components/chat-area";
 import { ContactsView } from "@/features/contacts/components/contacts-view";
-import { PhoneLookupModal } from "@/features/contacts/components/phone-lookup-modal";
+import { UserProfileModal } from "@/features/contacts/components/user-profile-modal";
 import { PhoneSyncBar } from "@/features/sync/components/phone-sync-bar";
 import { WipeConfirmModal } from "@/features/settings/components/wipe-confirm-modal";
 import { UnsafeLinkDialog } from "@/features/chat/components/unsafe-link-dialog";
@@ -196,7 +196,7 @@ export function App() {
         {hasForwardMsg ? <ForwardModal /> : null}
         {devToolsOpen ? <DevToolsModal /> : null}
       </Suspense>
-      <PhoneLookupModal />
+      <UserProfileModal />
       <WipeConfirmModal />
       <UnsafeLinkDialog />
       <IncomingCallModal />

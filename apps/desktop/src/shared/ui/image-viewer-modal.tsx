@@ -193,7 +193,7 @@ function ImageViewerModalBody({
               <TooltipContent>Thu nhỏ</TooltipContent>
             </Tooltip>
             {zoom !== 1 ? (
-              <span className="min-w-11 text-center font-mono text-xs text-muted-foreground tabular-nums">
+              <span className="min-w-11 text-center text-xs text-muted-foreground tabular-nums">
                 {Math.round(zoom * 100)}%
               </span>
             ) : null}

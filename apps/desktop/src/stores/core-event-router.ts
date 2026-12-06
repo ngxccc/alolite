@@ -545,7 +545,11 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
         ) {
           navigateToThreadIfAllowed(existingThread);
         } else {
-          ui.setPhoneLookupOpen(true);
+          ui.setProfileModalUser({
+            userId: profile.user_id,
+            name: profile.display_name || profile.zalo_name,
+            avatar: profile.avatar,
+          });
         }
       }
       return;
@@ -554,7 +558,7 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
     case "PhoneLookupFailed":
       contacts.setPhoneLookupError(event.payload.error);
       if (consumePendingDeepLinkPhoneLookup()) {
-        ui.setPhoneLookupOpen(true);
+        ui.showToast(event.payload.error, "error");
       }
       return;
 

@@ -692,13 +692,22 @@ pub(crate) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
         if link_thumb.is_none() {
             link_thumb = link_url.clone();
         }
+        let is_raw_uri = |value: &str| {
+            let trimmed = value.trim();
+            trimmed.starts_with("http://")
+                || trimmed.starts_with("https://")
+                || trimmed.starts_with("content://")
+                || trimmed.starts_with("file://")
+                || trimmed.starts_with("ph://")
+                || trimmed.starts_with("assets-library://")
+        };
         let trimmed_c = content.trim();
-        let is_raw_url_content =
-            trimmed_c.starts_with("http://") || trimmed_c.starts_with("https://");
-        if trimmed_c.is_empty() || is_raw_url_content {
-            if let Some(cap) = link_desc.as_deref().map(str::trim).filter(|d| {
-                !d.is_empty() && !d.starts_with("http://") && !d.starts_with("https://")
-            }) {
+        if trimmed_c.is_empty() || is_raw_uri(trimmed_c) {
+            if let Some(cap) = link_desc
+                .as_deref()
+                .map(str::trim)
+                .filter(|d| !d.is_empty() && !is_raw_uri(d))
+            {
                 content = format!("[Hình ảnh] {cap}");
             } else {
                 content = "[Hình ảnh]".to_string();

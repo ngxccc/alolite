@@ -1009,7 +1009,10 @@ impl MessageSyncPipeline {
                 let mutes = mute_snap.authoritative.then(|| mute_snap.mutes.clone());
                 (mutes, Some(mute_snap))
             }
-            Err(_) => (None, None),
+            Err(e) => {
+                crate::logger::log_error("core::get_mute_snapshot", &e.to_string());
+                (None, None)
+            }
         };
         let pinned = match transport.get_pinned_refs().await {
             Ok(pinned_refs) => {

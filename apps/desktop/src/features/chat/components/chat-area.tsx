@@ -24,6 +24,7 @@ import { PinnedBar } from "./pinned-bar";
 import { DateDivider } from "./date-divider";
 import { ChatHistoryBanners } from "./chat-history-banners";
 import { collectThreadMentionNames } from "@/features/chat/utils/mentions";
+import { buildChatTimelineEntries } from "@/features/chat/utils/photo-albums";
 import { MessageBubble } from "./message-bubble";
 import { useChatScroll } from "./use-chat-scroll";
 import { useReactionJump } from "./use-reaction-jump";
@@ -148,6 +149,16 @@ export function ChatArea() {
 
   const { primaryPollKeys, hiddenPollActivityKeys, pollActivitySummaryByKey, pollCountByPollId } =
     useMemo(() => buildPollTimelineProjection(visibleMessages, dayKey), [visibleMessages]);
+  const timelineEntries = useMemo(
+    () =>
+      buildChatTimelineEntries(
+        visibleMessages,
+        hiddenPollActivityKeys,
+        resolveMessageDomKey,
+        dayKey,
+      ),
+    [visibleMessages, hiddenPollActivityKeys],
+  );
 
   if (!thread) {
     return (
@@ -166,8 +177,6 @@ export function ChatArea() {
   const canShowMoreLocal = totalCount > renderLimit;
   const localHistoryPage = localHistoryPageByThread[thread.id];
   const reachedStart = Boolean(historyReachedStart[thread.id]);
-
-  let prevDay = "";
 
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-canvas">
@@ -237,17 +246,39 @@ export function ChatArea() {
           </div>
         ) : null}
 
-        {visibleMessages.map((msg, idx) => {
-          const msgKey = resolveMessageDomKey(msg, idx);
-          if (hiddenPollActivityKeys.has(msgKey)) return null;
+        {timelineEntries.map((entry) => {
+          if (entry.kind === "album") {
+            const first = entry.items[0];
+            if (!first) return null;
+            const highlighted = entry.items.some((item) => item.msgKey === quoteHighlightId);
+            const senderInfo = !first.msg.is_outgoing ? resolveSender(first.msg, thread) : null;
+            return (
+              <div
+                key={entry.key}
+                className={cn("flex min-w-0 flex-col", entry.isGroupedWithPrev ? "mt-0.5" : "mt-2")}
+              >
+                {entry.showDivider ? <DateDivider ts={first.msg.ts} /> : null}
+                <MessageBubble
+                  msg={first.msg}
+                  albumItems={entry.items}
+                  thread={thread}
+                  isGroupedWithPrev={entry.isGroupedWithPrev}
+                  highlighted={highlighted}
+                  senderInfo={senderInfo}
+                  mentionNames={mentionNames}
+                  jumpToQuoted={jumpToQuoted}
+                  resolveReplySenderName={resolveReplySenderName}
+                  setRef={(el) => {
+                    for (const item of entry.items) {
+                      msgRefs.current[item.msgKey] = el;
+                    }
+                  }}
+                />
+              </div>
+            );
+          }
 
-          const dk = dayKey(msg.ts);
-          const showDivider = Boolean(dk && dk !== prevDay);
-          if (dk) prevDay = dk;
-
-          const prevMsg = !showDivider && idx > 0 ? visibleMessages.at(idx - 1) : undefined;
-          const isGroupedWithPrev =
-            prevMsg?.is_outgoing === msg.is_outgoing && prevMsg.sender === msg.sender;
+          const { msg, msgKey, showDivider, isGroupedWithPrev } = entry;
           const pollSummary = pollActivitySummaryByKey.get(msgKey);
           const highlighted = quoteHighlightId === msgKey;
           const senderInfo = !msg.is_outgoing ? resolveSender(msg, thread) : null;

@@ -15,6 +15,7 @@ import {
   resolveDeliveryLabel,
   resolvePhotoMediaUrls,
   resolveVideoFileName,
+  shouldHideMediaCaption,
   stickerThumbnailUrl,
 } from "./messages";
 
@@ -98,6 +99,15 @@ describe("chat message utils", () => {
     );
     expect(cancelled?.isMissedOrFailed).toBe(true);
     expect(cancelled?.outcome).toBe("cancelled");
+
+    const englishIncoming = parseCallCard(msg({ text: "Incoming call", is_outgoing: false }));
+    expect(englishIncoming?.title).toBe("Cuộc gọi thoại đến");
+    expect(englishIncoming?.isMissedOrFailed).toBe(false);
+
+    const englishMissed = parseCallCard(msg({ text: "Missed call", is_outgoing: false }));
+    expect(englishMissed?.title).toBe("Bạn đã bỏ lỡ");
+    expect(englishMissed?.isMissedOrFailed).toBe(true);
+    expect(englishMissed?.outcome).toBe("missed");
   });
 
   it("classifies photo vs sticker vs file attachments cleanly", () => {
@@ -108,6 +118,15 @@ describe("chat message utils", () => {
         msg({
           link_url: "https://cdn.example/a.pdf",
           link_src: "Tập tin Zalo",
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      shouldHideMediaCaption(
+        msg({
+          text: "content://media/external/images/media/1000001052",
+          link_url: "https://cdn.example/photo.jpg",
+          link_src: "Hình ảnh Zalo",
         }),
       ),
     ).toBe(true);

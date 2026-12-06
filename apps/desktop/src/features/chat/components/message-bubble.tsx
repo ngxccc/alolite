@@ -10,20 +10,26 @@ import {
   ChatBubbleTimestamp,
 } from "@/shared/ui/chat";
 import { cn } from "cn";
-import { useChatStore, useSettingsStore, useUIStore } from "@/stores";
+import { useCallStore, useChatStore, useSettingsStore, useUIStore } from "@/stores";
+import { isCloudThread } from "@/shared/domain/threads";
 import {
   classifyMessageBubble,
   isPreservedRecalledMessage,
   resolveDeliveryLabel,
+  resolvePhotoMediaUrls,
+  shouldHideMediaCaption,
+  stripFallbackMediaPrefix,
 } from "@/shared/domain/messages";
 import {
   CallCardMedia,
   FileMessageMedia,
   LinkPreviewCard,
+  PhotoAlbumGrid,
   PhotoMessageMedia,
   StickerMessageMedia,
   VideoMessageMedia,
 } from "./message-media";
+import type { TimelineMessageItem } from "@/features/chat/utils/photo-albums";
 import { ContextMenu, ContextMenuTrigger } from "@/shared/ui/context-menu";
 import { MessageReactionsChip } from "./message-reactions";
 import { MessageContextMenu } from "./message-actions";
@@ -34,6 +40,7 @@ import type { ResolvedSender } from "./use-sender-lookup";
 interface MessageBubbleProps {
   msg: ChatMessage;
   thread: Thread;
+  albumItems?: readonly TimelineMessageItem[];
   isGroupedWithPrev: boolean;
   highlighted: boolean;
   senderInfo: ResolvedSender | null;
@@ -51,6 +58,7 @@ interface MessageBubbleProps {
 export function MessageBubble({
   msg,
   thread,
+  albumItems,
   isGroupedWithPrev,
   highlighted,
   senderInfo,
@@ -75,11 +83,23 @@ export function MessageBubble({
   const setImageViewerState = useUIStore((s) => s.setImageViewerState);
   const setVideoViewerState = useUIStore((s) => s.setVideoViewerState);
   const setStatusMessage = useUIStore((s) => s.setStatusMessage);
+  const startCall = useCallStore((s) => s.startCall);
+  const canCallBack = !thread.is_group && !isCloudThread(thread);
 
-  const handleReaction = (reaction: string) => {
-    reactToMessage(thread.id, msg.id, msg.ts, reaction, false);
+  const isAlbum = Boolean(albumItems && albumItems.length >= 2);
+  const lastAlbumMsg = isAlbum ? (albumItems?.[albumItems.length - 1]?.msg ?? msg) : msg;
+  const displayTime = lastAlbumMsg.time;
+  const mergedAlbumReactions = isAlbum
+    ? (albumItems ?? []).flatMap((item) => item.msg.reactions ?? [])
+    : (msg.reactions ?? []);
+
+  const handleReactionFor = (targetMsg: ChatMessage, reaction: string) => {
+    reactToMessage(thread.id, targetMsg.id, targetMsg.ts, reaction, false);
     setStatusMessage("Đã thả cảm xúc");
-    void reactMessage(thread.id, thread.is_group, msg, reaction);
+    void reactMessage(thread.id, thread.is_group, targetMsg, reaction);
+  };
+  const handleReaction = (reaction: string) => {
+    handleReactionFor(msg, reaction);
   };
 
   const bubble = classifyMessageBubble(msg, { preserveRecalledMessages });
@@ -134,7 +154,10 @@ export function MessageBubble({
   }
   const isRecalled = bubble.kind === "recalled";
   const isBareSticker = bubble.kind === "sticker";
-  const isTextOrRich = !isBareSticker;
+  const isGifPhoto = bubble.kind === "photo" && !isAlbum && resolvePhotoMediaUrls(msg).isGif;
+  const isBareGif = isGifPhoto && shouldHideMediaCaption(msg) && !msg.reply_to_text;
+  const isBareMedia = isBareSticker || isBareGif;
+  const isTextOrRich = !isBareMedia;
   const isFlushRichCard = bubble.kind === "rich_card" && !msg.reply_to_text;
   const isFlushMedia =
     (bubble.kind === "photo" ||
@@ -142,6 +165,27 @@ export function MessageBubble({
       bubble.kind === "file" ||
       bubble.kind === "rich_card") &&
     !msg.reply_to_text;
+  const isExternalGroupSenderLabel =
+    !msg.is_outgoing &&
+    thread.is_group &&
+    !isGroupedWithPrev &&
+    Boolean(senderInfo) &&
+    !isRecalled &&
+    (isFlushMedia || isBareMedia);
+  const handleOpenSenderProfile = () => {
+    if (!senderInfo?.id) return;
+    useUIStore.getState().setProfileModalUser({
+      userId: senderInfo.id,
+      name: senderInfo.name,
+      avatar: senderInfo.avatar ?? undefined,
+    });
+  };
+  const isFloatingMediaTimestamp =
+    isAlbum ||
+    ((bubble.kind === "photo" || bubble.kind === "video") &&
+      shouldHideMediaCaption(msg) &&
+      !isGifPhoto);
+  const isInlineTextTimestamp = bubble.kind === "text" && !msg.link_url?.trim();
   const deliveryBadge = resolveDeliveryLabel(msg);
   const bubbleVariant = msg.is_outgoing ? "sent" : "received";
 
@@ -153,12 +197,22 @@ export function MessageBubble({
     >
       {!msg.is_outgoing && senderInfo ? (
         !isGroupedWithPrev ? (
-          <ChatBubbleAvatar
-            id={senderInfo.id}
-            name={senderInfo.name}
-            avatarUrl={senderInfo.avatar}
-            size={32}
-          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`Xem thông tin ${senderInfo.name}`}
+            onClick={handleOpenSenderProfile}
+            className="mt-0.5 h-8 w-8 shrink-0 cursor-pointer rounded-full p-0 hover:bg-transparent hover:opacity-85"
+          >
+            <ChatBubbleAvatar
+              id={senderInfo.id}
+              name={senderInfo.name}
+              avatarUrl={senderInfo.avatar}
+              size={32}
+              className="mt-0"
+            />
+          </Button>
         ) : (
           <div className="w-8 shrink-0" />
         )
@@ -170,10 +224,15 @@ export function MessageBubble({
           msg.is_outgoing ? "items-end" : "items-start",
         )}
       >
+        {isExternalGroupSenderLabel && senderInfo ? (
+          <div className="mb-1 px-0.5 text-xs font-medium text-muted-foreground select-none">
+            {senderInfo.name}
+          </div>
+        ) : null}
         <ChatBubbleMessage
           variant={bubbleVariant}
           className={cn(
-            isBareSticker && "border-none bg-transparent p-0 shadow-none",
+            isBareMedia && "border-none bg-transparent p-0 shadow-none",
             isFlushMedia && "overflow-hidden p-0",
             isFlushRichCard && "border-border bg-card text-card-foreground",
             isRecalled && "italic opacity-70",
@@ -185,13 +244,9 @@ export function MessageBubble({
           !isGroupedWithPrev &&
           senderInfo &&
           isTextOrRich &&
-          !isRecalled ? (
-            <div
-              className={cn(
-                "text-xs font-semibold text-foreground select-none",
-                isFlushMedia ? "px-3 pt-2 pb-1" : "mb-1",
-              )}
-            >
+          !isRecalled &&
+          !isExternalGroupSenderLabel ? (
+            <div className="mb-1 text-xs font-semibold text-foreground select-none">
               {senderInfo.name}
             </div>
           ) : null}
@@ -224,7 +279,14 @@ export function MessageBubble({
               onNotify={(message: string) => showToast(message)}
             />
           ) : bubble.kind === "call" ? (
-            <CallCardMedia callCard={bubble.callCard} />
+            <CallCardMedia
+              callCard={bubble.callCard}
+              onCallBack={
+                canCallBack
+                  ? () => void startCall(thread.id, thread.name || null, thread.avatar ?? null)
+                  : undefined
+              }
+            />
           ) : bubble.kind === "video" ? (
             <VideoMessageMedia
               msg={msg}
@@ -245,6 +307,29 @@ export function MessageBubble({
               }
               onNotify={(message) => showToast(message)}
             />
+          ) : isAlbum && albumItems ? (
+            <PhotoAlbumGrid
+              items={albumItems}
+              onOpenViewer={(itemMsg, texKey, fullUrl) =>
+                setImageViewerState({
+                  texKey,
+                  fullUrl,
+                  title: itemMsg.link_title ?? "Hình ảnh",
+                  sender: senderInfo?.name ?? itemMsg.sender,
+                  time: itemMsg.time,
+                })
+              }
+              wrapCell={(itemMsg, cellNode) => (
+                <ContextMenu key={itemMsg.id || itemMsg.ts}>
+                  <ContextMenuTrigger render={cellNode as React.ReactElement} />
+                  <MessageContextMenu
+                    msg={itemMsg}
+                    thread={thread}
+                    onSelectReaction={(emoji) => handleReactionFor(itemMsg, emoji)}
+                  />
+                </ContextMenu>
+              )}
+            />
           ) : bubble.kind === "photo" ? (
             <PhotoMessageMedia
               msg={msg}
@@ -262,27 +347,66 @@ export function MessageBubble({
             />
           ) : bubble.kind === "file" ? (
             <FileMessageMedia msg={msg} downloadDir={downloadDir} flush={isFlushMedia} />
-          ) : (
-            <div className="min-w-0">
+          ) : isInlineTextTimestamp && isTextOrRich && !isRecalled ? (
+            <div className="flow-root min-w-0">
               <MessageText
                 msg={msg}
                 mentionNames={mentionNames}
+                as="span"
                 className="wrap-anywhere select-text"
               />
+              <ChatBubbleTimestamp
+                timestamp={msg.time}
+                className={cn(
+                  "float-right mt-1 ml-2.5 inline-flex translate-y-0.5",
+                  msg.is_outgoing ? "text-bubble-out-foreground/80" : "text-muted-foreground",
+                )}
+              >
+                {isPreservedRecalled ? (
+                  <span className="inline-flex items-center gap-1 rounded-sm bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                    <Undo2 className="h-2.5 w-2.5" aria-hidden="true" />
+                    Đã thu hồi
+                  </span>
+                ) : null}
+                {msg.is_starred ? <Star className="h-3 w-3 text-warning" /> : null}
+                {deliveryBadge ? (
+                  <span className={deliveryBadge.emphasized ? "opacity-80" : "opacity-60"}>
+                    {deliveryBadge.label}
+                  </span>
+                ) : null}
+              </ChatBubbleTimestamp>
+            </div>
+          ) : (
+            <div className="min-w-0">
+              {!(
+                msg.link_url?.trim() &&
+                stripFallbackMediaPrefix(msg.text).trim() === msg.link_url.trim()
+              ) ? (
+                <MessageText
+                  msg={msg}
+                  mentionNames={mentionNames}
+                  className="wrap-anywhere select-text"
+                />
+              ) : null}
               <LinkPreviewCard msg={msg} />
             </div>
           )}
 
-          {isTextOrRich && !isRecalled ? (
+          {isTextOrRich && !isRecalled && !isInlineTextTimestamp ? (
             <ChatBubbleTimestamp
-              timestamp={msg.time}
+              data-theme={isFloatingMediaTimestamp ? "dark" : undefined}
+              timestamp={displayTime}
               className={cn(
-                isFlushMedia && "px-3 pb-2",
-                msg.is_outgoing && !isFlushRichCard
-                  ? "justify-end text-bubble-out-foreground/80"
-                  : msg.is_outgoing
-                    ? "justify-end text-muted-foreground"
-                    : "text-muted-foreground",
+                isFloatingMediaTimestamp
+                  ? "pointer-events-none absolute right-2 bottom-2 z-10 mt-0 rounded-full bg-canvas/75 px-2 py-0.5 text-[11px] text-foreground backdrop-blur-xs"
+                  : cn(
+                      isFlushMedia && "px-3 pb-2",
+                      msg.is_outgoing && !isFlushRichCard
+                        ? "justify-end text-bubble-out-foreground/80"
+                        : msg.is_outgoing
+                          ? "justify-end text-muted-foreground"
+                          : "text-muted-foreground",
+                    ),
               )}
             >
               {isPreservedRecalled ? (
@@ -301,7 +425,7 @@ export function MessageBubble({
           ) : null}
         </ChatBubbleMessage>
 
-        {isBareSticker || isRecalled ? (
+        {isBareMedia || isRecalled ? (
           <div className="flex items-center gap-1 px-1 pt-0.5 text-xs text-muted-foreground select-none">
             <span>{msg.time}</span>
             {isPreservedRecalled ? (
@@ -311,17 +435,22 @@ export function MessageBubble({
               </span>
             ) : null}
             {msg.is_starred ? <Star className="h-3 w-3 text-warning" /> : null}
+            {isBareGif && deliveryBadge ? (
+              <span className={deliveryBadge.emphasized ? "opacity-80" : "opacity-60"}>
+                {deliveryBadge.label}
+              </span>
+            ) : null}
           </div>
         ) : null}
 
         {!isRecalled ? (
-          <MessageReactionsChip reactions={msg.reactions} isOutgoing={msg.is_outgoing} />
+          <MessageReactionsChip reactions={mergedAlbumReactions} isOutgoing={msg.is_outgoing} />
         ) : null}
       </div>
     </ChatBubble>
   );
 
-  if (isRecalled) return bubbleContent;
+  if (isRecalled || isAlbum) return bubbleContent;
 
   return (
     <ContextMenu>

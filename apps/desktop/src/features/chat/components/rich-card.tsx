@@ -10,7 +10,7 @@ import {
   UserRound,
 } from "lucide-react";
 
-import { checkFriendStatus, formatIpcError, lookupPhone, openExternalUrl } from "@/shared/commands";
+import { formatIpcError, lookupPhone, openExternalUrl } from "@/shared/commands";
 import { buildGoogleMapsUrl, isSafeCardUrl } from "@/shared/domain/messages";
 import type {
   BankCardPayload,
@@ -236,42 +236,25 @@ function ContactCardView({
   const handleOpenProfile = () => {
     const cleanPhone = card.phone?.trim() ?? "";
     const cleanUid = card.user_id.trim();
+    if (cleanUid) {
+      useUIStore.getState().setProfileModalUser({
+        userId: cleanUid,
+        name: displayName,
+        avatar: candidateAvatar ?? threadAvatar ?? undefined,
+      });
+      return;
+    }
     if (cleanPhone) {
       const ui = useUIStore.getState();
       const contacts = useContactsStore.getState();
-      ui.setPhoneLookupOpen(true);
+      ui.setActiveSection("chat");
+      ui.requestSidebarSearchFocus();
+      useChatStore.getState().setSearchQuery(cleanPhone);
       contacts.setPhoneLookupError(null);
       contacts.setPhoneLookupLoading(true);
       void lookupPhone(cleanPhone).catch((err) => {
         useContactsStore.getState().setPhoneLookupError(formatIpcError(err));
       });
-      return;
-    }
-    if (cleanUid) {
-      const chat = useChatStore.getState();
-      if (chat.threadsById[cleanUid]) {
-        const ui = useUIStore.getState();
-        ui.setActiveSection("chat");
-        ui.setInChatSearchOpen(false);
-        chat.selectThread(cleanUid);
-        chat.setInfoDrawerOpen(true);
-        return;
-      }
-      const contacts = useContactsStore.getState();
-      const ui = useUIStore.getState();
-      contacts.setPhoneLookupError(null);
-      contacts.setPhoneLookupLoading(false);
-      contacts.setPhoneLookupResult({
-        user_id: cleanUid,
-        display_name: displayName,
-        zalo_name: displayName,
-        avatar: candidateAvatar ?? threadAvatar ?? "",
-        phone: "",
-        status: "",
-        friendship: undefined,
-      });
-      ui.setPhoneLookupOpen(true);
-      void checkFriendStatus(cleanUid);
       return;
     }
     if (externalProfileHref) {

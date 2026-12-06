@@ -142,7 +142,20 @@ pub async fn update_recent_searches(
     let head = ErrorEnvelopeWireData::parse(&resp);
     let code = head.code();
     if code == 160 || code == 266 {
-        return fetch_recent_searches(s, 0).await;
+        let latest = fetch_recent_searches(s, 0).await?;
+        let retry_params = build_recent_search_update_params(items, latest.version, &s.imei);
+        let retry_resp = s
+            .api_post(registry::recent_search::UPDATE, Some(&retry_params))
+            .await?;
+        let retry_head = ErrorEnvelopeWireData::parse(&retry_resp);
+        if retry_head.code() != 0 {
+            bail!(
+                "recentsearch/update retry error {}: {}",
+                retry_head.code(),
+                retry_head.message()
+            );
+        }
+        return Ok(parse_recent_search_response(&retry_resp, latest.version));
     }
     if code != 0 {
         bail!("recentsearch/update error {}: {}", code, head.message());

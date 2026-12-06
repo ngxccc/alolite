@@ -48,7 +48,7 @@ export function QuickMessageSuggestionsPopup({
                   isActive && "bg-accent text-accent-foreground",
                 )}
               >
-                <code className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-xs font-medium text-foreground">
+                <code className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-foreground">
                   /{item.keyword}
                 </code>
                 {hasMedia ? (

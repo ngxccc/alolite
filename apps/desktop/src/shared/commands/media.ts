@@ -43,3 +43,7 @@ export function fetchGifsByCategory(cateId: number, offset = 0, limit = 24): Pro
 export function parseLinkPreview(url: string): Promise<void> {
   return getIpcClient().parseLinkPreview(url);
 }
+
+export function fetchMediaImage(key: string, url: string): Promise<boolean> {
+  return getIpcClient().fetchMediaImage(key, url);
+}

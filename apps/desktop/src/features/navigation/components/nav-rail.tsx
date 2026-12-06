@@ -57,7 +57,7 @@ function RailBtn({
         render={
           <Button
             type="button"
-            variant={active ? "default" : "ghost"}
+            variant="ghost"
             size="icon"
             onClick={onClick}
             aria-label={label}
@@ -65,8 +65,8 @@ function RailBtn({
             className={cn(
               "relative flex h-10 w-10 cursor-pointer items-center justify-center rounded-md transition-colors duration-150 select-none",
               active
-                ? "bg-primary text-primary-foreground shadow-sm"
-                : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+                ? "bg-accent text-foreground"
+                : "text-muted-foreground hover:bg-accent/70 hover:text-foreground",
             )}
           />
         }
@@ -104,21 +104,21 @@ function SettingsMenu({ isDark }: { isDark: boolean }) {
               render={
                 <Button
                   type="button"
-                  variant={open ? "default" : "ghost"}
+                  variant="ghost"
                   size="icon"
                   aria-label="Cài đặt"
                   className={cn(
                     "relative flex h-10 w-10 cursor-pointer items-center justify-center rounded-md transition-colors duration-150 select-none",
                     open
-                      ? "bg-primary text-primary-foreground shadow-sm"
-                      : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+                      ? "bg-accent text-foreground"
+                      : "text-muted-foreground hover:bg-accent/70 hover:text-foreground",
                   )}
                 />
               }
             />
           }
         >
-          <Settings className="h-5 w-5" />
+          <Settings className="h-5 w-5" strokeWidth={open ? 2.25 : 1.75} />
         </TooltipTrigger>
         <TooltipContent side="right">Cài đặt</TooltipContent>
       </Tooltip>
@@ -186,6 +186,7 @@ export function NavRail() {
   const activeSection = useUIStore((s) => s.activeSection);
   const setActiveSection = useUIStore((s) => s.setActiveSection);
   const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);
+  const setProfileModalUser = useUIStore((s) => s.setProfileModalUser);
   const setInChatSearchOpen = useUIStore((s) => s.setInChatSearchOpen);
   const setThreadsSidebarOpen = useUIStore((s) => s.setThreadsSidebarOpen);
   const toggleThreadsSidebar = useUIStore((s) => s.toggleThreadsSidebar);
@@ -221,7 +222,17 @@ export function NavRail() {
                 variant="ghost"
                 size="icon"
                 aria-label={displayName || "Tài khoản"}
-                onClick={() => setSettingsOpen(true, "account")}
+                onClick={() => {
+                  if (uin) {
+                    setProfileModalUser({
+                      userId: uin,
+                      name: displayName || "Tài khoản",
+                      avatar: avatar || undefined,
+                    });
+                  } else {
+                    setSettingsOpen(true, "account");
+                  }
+                }}
                 className="relative h-auto w-auto cursor-pointer rounded-full p-0 ring-1 ring-border transition-shadow hover:bg-transparent hover:ring-ring"
               />
             }

@@ -467,7 +467,7 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
             {quickMessages.map((item) => (
               <div key={item.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
                 <div className="flex min-w-0 flex-1 items-baseline gap-2 text-sm">
-                  <code className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                  <code className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs text-foreground">
                     /{item.keyword}
                   </code>
                   {item.media_json ? (
@@ -550,7 +550,7 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
                   />
                   <div className={cn("min-w-0 flex-1", !rule.enabled && "opacity-55")}>
                     <div className="flex items-baseline gap-2 text-sm">
-                      <code className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                      <code className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs text-foreground">
                         {rule.keyword}
                       </code>
                       <span className="truncate text-foreground">{rule.reply_text}</span>
@@ -614,7 +614,7 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
           <div className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
             <span className="text-muted-foreground">
               Profile gần nhất:{" "}
-              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+              <code className="rounded bg-muted px-1.5 py-0.5 text-xs text-foreground">
                 {settings.multi_profile_name.trim()}
               </code>
             </span>

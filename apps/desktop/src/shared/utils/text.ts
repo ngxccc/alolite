@@ -202,3 +202,54 @@ export function formatCallDuration(totalSeconds: number): string {
   const secs = safe % 60;
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
+
+export function findVnMatchRanges(text: string, query: string): [number, number][] {
+  const foldedQuery = foldVnSearch(query.trim());
+  if (!foldedQuery || !text) return [];
+
+  const charStarts: number[] = [];
+  let foldedText = "";
+  let utf16Index = 0;
+  for (const ch of text) {
+    const foldedCh = DIACRITIC_MAP[ch.toLowerCase()] ?? ch.toLowerCase();
+    for (const _part of foldedCh) {
+      charStarts.push(utf16Index);
+    }
+    foldedText += foldedCh;
+    utf16Index += ch.length;
+  }
+  charStarts.push(utf16Index);
+
+  const ranges: [number, number][] = [];
+  let pos = 0;
+  while (pos <= foldedText.length - foldedQuery.length) {
+    const found = foldedText.indexOf(foldedQuery, pos);
+    if (found === -1) break;
+    const start = charStarts[found] ?? 0;
+    const end = charStarts[found + foldedQuery.length] ?? text.length;
+    if (end > start) {
+      ranges.push([start, end]);
+    }
+    pos = found + foldedQuery.length;
+  }
+  return ranges;
+}
+
+export function buildSearchSnippet(text: string, query: string, contextBefore = 24): string {
+  const ranges = findVnMatchRanges(text, query);
+  const first = ranges[0];
+  if (!first || first[0] <= contextBefore + 10) return text;
+  return `…${text.slice(first[0] - contextBefore)}`;
+}
+
+export function scoreVnMatch(haystack: string, query: string): number {
+  const foldedQuery = foldVnSearch(query.trim());
+  if (!foldedQuery) return 0;
+  const foldedHaystack = foldVnSearch(haystack);
+  const idx = foldedHaystack.indexOf(foldedQuery);
+  if (idx === -1) return 0;
+  if (idx === 0) return 3;
+  const prev = foldedHaystack[idx - 1] ?? "";
+  if (/[\s.,\-_/()[\]]/.test(prev)) return 2;
+  return 1;
+}

@@ -128,7 +128,8 @@ export function handleDeepLinkAction(action: DeepLinkAction): void {
   contacts.setPhoneLookupLoading(true);
   void lookupPhone(action.phone).catch((err) => {
     pendingDeepLinkPhone = null;
-    contacts.setPhoneLookupError(formatIpcError(err));
-    ui.setPhoneLookupOpen(true);
+    const msg = formatIpcError(err);
+    contacts.setPhoneLookupError(msg);
+    ui.showToast(msg, "error");
   });
 }

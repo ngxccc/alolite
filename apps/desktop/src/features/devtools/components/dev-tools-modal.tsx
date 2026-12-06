@@ -96,7 +96,7 @@ export function DevToolsModal() {
                     <Badge variant={e.is_error ? "destructive" : "online"}>
                       {e.status ?? "ERR"}
                     </Badge>
-                    <span className="flex-1 truncate font-mono text-xs">
+                    <span className="flex-1 truncate text-xs">
                       {e.method} {e.url}
                     </span>
                     <span className="text-xs text-muted-foreground tabular-nums">
@@ -112,7 +112,7 @@ export function DevToolsModal() {
                 <div className="flex min-w-0 flex-col gap-2 pr-2">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
-                      <div className="cursor-text font-mono font-bold break-all text-foreground select-text">
+                      <div className="cursor-text font-bold break-all text-foreground select-text">
                         {selectedLog.method} {selectedLog.url}
                       </div>
                       <div className="mt-0.5 text-muted-foreground tabular-nums">
@@ -140,7 +140,7 @@ export function DevToolsModal() {
                       Lỗi: {selectedLog.error_msg}
                     </div>
                   ) : null}
-                  <pre className="cursor-text overflow-x-auto rounded-lg border border-border bg-muted p-3 font-mono text-xs break-all whitespace-pre-wrap select-text">
+                  <pre className="cursor-text overflow-x-auto rounded-lg border border-border bg-muted p-3 text-xs break-all whitespace-pre-wrap select-text">
                     {selectedLog.decrypted_preview ?? selectedLog.payload_preview}
                   </pre>
                 </div>
@@ -185,7 +185,7 @@ export function DevToolsModal() {
                 ].map(([label, val]) => (
                   <div key={String(label)} className="flex items-center justify-between py-2.5">
                     <span className="text-muted-foreground">{label}</span>
-                    <code className="cursor-text rounded bg-muted px-2 py-0.5 font-mono text-foreground select-text">
+                    <code className="cursor-text rounded bg-muted px-2 py-0.5 text-foreground select-text">
                       {val}
                     </code>
                   </div>

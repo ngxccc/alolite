@@ -35,7 +35,7 @@ export function UnsafeLinkDialog() {
             {isInvalidScheme
               ? "Liên kết này không sử dụng giao thức HTTP/HTTPS an toàn và đã bị chặn để bảo vệ thiết bị của bạn:"
               : "Zalo đã đánh dấu liên kết này có thể chứa mã độc hoặc nội dung lừa đảo. Bạn có chắc muốn tiếp tục truy cập không?"}
-            <code className="mt-2 block max-h-24 overflow-y-auto rounded bg-muted px-2 py-1.5 font-mono text-xs break-all text-foreground">
+            <code className="mt-2 block max-h-24 overflow-y-auto rounded bg-muted px-2 py-1.5 text-xs break-all text-foreground">
               {prompt.url}
             </code>
           </AlertDialogDescription>

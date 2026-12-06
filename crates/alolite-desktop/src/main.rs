@@ -337,6 +337,13 @@ fn main() -> anyhow::Result<()> {
             commands::update_two_factor_setting,
             commands::fetch_recent_searches,
             commands::update_recent_searches,
+            commands::fetch_user_profile,
+            commands::update_my_profile,
+            commands::fetch_media_image,
+            commands::block_user,
+            commands::unblock_user,
+            commands::remove_friend,
+            commands::report_user,
             commands::copy_image_to_clipboard,
         ])
         .build(tauri::generate_context!())

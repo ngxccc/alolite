@@ -280,12 +280,16 @@ impl RenderedMediaCoordinator {
 
 impl CoreEngine {
     pub async fn fetch_sticker_image(&self, key: String, url: String) {
+        let _ = self.fetch_media_image(key, url).await;
+    }
+
+    pub async fn fetch_media_image(&self, key: String, url: String) -> bool {
         if let Some(cached_path) = self.rendered_media.lookup_verified(&key) {
             self.emit(CoreEvent::StickerImageReady {
                 key,
                 path: cached_path,
             });
-            return;
+            return true;
         }
 
         let in_flight_guard = match self.rendered_media.acquire_in_flight(&key) {
@@ -294,11 +298,11 @@ impl CoreEngine {
                 // Coalesce concurrent requests for the same key; leader emits StickerImageReady
                 // before signalling completion so waiters observe the committed cache file.
                 loop {
-                    if rx.borrow().is_some() {
-                        return;
+                    if let Some(val) = rx.borrow().as_ref() {
+                        return val.is_some();
                     }
                     if rx.changed().await.is_err() {
-                        return;
+                        return false;
                     }
                 }
             }
@@ -311,7 +315,7 @@ impl CoreEngine {
                 path: cached_path.clone(),
             });
             in_flight_guard.finish(Some(cached_path));
-            return;
+            return true;
         }
 
         let cache_dir = self.paths.rendered_media_cache_dir();
@@ -365,7 +369,7 @@ impl CoreEngine {
                 path: path_str.clone(),
             });
             in_flight_guard.finish(Some(path_str));
-            return;
+            return true;
         }
 
         let fetch_url = jxl_to_jpg_url(&url);
@@ -402,7 +406,7 @@ impl CoreEngine {
 
         let Some(bytes) = bytes_opt else {
             in_flight_guard.finish(None);
-            return;
+            return false;
         };
 
         let key_for_render = key.clone();
@@ -488,9 +492,11 @@ impl CoreEngine {
                     path: path_str.clone(),
                 });
                 in_flight_guard.finish(Some(path_str));
+                true
             }
             Ok(None) => {
                 in_flight_guard.finish(None);
+                false
             }
             Err(err) => {
                 crate::logger::log_error(
@@ -498,6 +504,7 @@ impl CoreEngine {
                     &format!("media render task failed: {err}"),
                 );
                 in_flight_guard.finish(None);
+                false
             }
         }
     }

@@ -49,6 +49,7 @@ const FORBIDDEN_TOKEN_BYPASSES: readonly { pattern: RegExp; label: string }[] = 
     pattern: /\b(?:bg|text|border|ring|fill|stroke)-\[#[0-9a-fA-F]{3,8}\b/,
     label: "arbitrary hex color utility (use semantic tokens from globals.css)",
   },
+  { pattern: /\bfont-mono\b/, label: "font-mono (use default UI sans font with tabular-nums)" },
   { pattern: /\bbg-red-600\b/, label: "raw bg-red-600 (use bg-destructive)" },
   { pattern: /\bhover:bg-white\//, label: "raw hover:bg-white/* (use hover:bg-accent)" },
   { pattern: /text-\[hsl\(var\(/, label: "invalid hsl(var(...)) hex wrapper" },
@@ -410,9 +411,9 @@ describe("Desktop UI Primitives Hygiene", () => {
       ]);
       expect(
         evaluateTokenHygiene(
-          `className="bg-red-600 bg-[#fafafa] hover:bg-white/5 text-[hsl(var(--online))]"`,
+          `className="bg-red-600 bg-[#fafafa] font-mono hover:bg-white/5 text-[hsl(var(--online))]"`,
         ),
-      ).toHaveLength(5);
+      ).toHaveLength(6);
       expect(evaluateIconButtonA11y("sample.tsx", `<Button size="icon-sm"><X /></Button>`)).toEqual(
         ['icon Button (size="icon-sm") missing aria-label at line 1'],
       );

@@ -1848,7 +1848,51 @@ impl CoreEngine {
             }
         }
         if !effects.mute_events.is_empty() {
-            self.emit(CoreEvent::MuteEventsReceived(effects.mute_events));
+            let normalized_events: Vec<_> = effects
+                .mute_events
+                .into_iter()
+                .map(|mut ev| {
+                    ev.thread_id = self.canonical_thread_id(&ev.thread_id, ev.is_group);
+                    ev
+                })
+                .collect();
+            let patches: Vec<_> = normalized_events
+                .iter()
+                .map(|ev| {
+                    super::prefs::ThreadPresentationPatch::muted(
+                        &ev.thread_id,
+                        ev.is_group,
+                        ev.muted,
+                        ev.muted_until,
+                    )
+                })
+                .collect();
+            if let Some(updated) = self.settings.update_if_changed(|settings| {
+                let mut changed = false;
+                for ev in &normalized_events {
+                    if ev.muted {
+                        if let Some(until) = ev.settings_until {
+                            if settings.muted_threads.get(&ev.thread_id) != Some(&until) {
+                                settings.muted_threads.insert(ev.thread_id.clone(), until);
+                                changed = true;
+                            }
+                        }
+                    } else if settings.muted_threads.remove(&ev.thread_id).is_some() {
+                        changed = true;
+                    }
+                }
+                changed
+            }) {
+                self.emit(CoreEvent::SettingsUpdated(updated));
+            }
+            if let Err(err) = self
+                .store
+                .apply_thread_presentation_patches_for(expected_uin, expected_epoch, patches)
+                .await
+            {
+                crate::logger::log_error("core::apply_mute_events", &err.to_string());
+            }
+            self.emit(CoreEvent::MuteEventsReceived(normalized_events));
         }
         for sync_ev in effects.sync_controls {
             if !self

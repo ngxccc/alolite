@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Forward, Search } from "lucide-react";
 import { forwardMessage } from "@/shared/commands";
+import { stripFallbackMediaPrefix } from "@/shared/domain/messages";
 import type { ChatMessage } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
 import { UserAvatar } from "@/shared/ui/user-avatar";
@@ -22,19 +23,21 @@ function ForwardModalBody({ forwardMsg }: { forwardMsg: ChatMessage }) {
   const showToast = useUIStore((s) => s.showToast);
   const [filter, setFilter] = useState("");
 
-  const preview = forwardMsg.sticker_id ? "[Nhãn dán]" : forwardMsg.text.slice(0, 80);
+  const preview = forwardMsg.sticker_id
+    ? "[Nhãn dán]"
+    : stripFallbackMediaPrefix(forwardMsg.text).slice(0, 80);
   const candidates = threads.filter((t) => matchesVnQuery(t.name, filter));
 
   return (
     <Dialog open onOpenChange={(open) => !open && setForwardMsg(null)}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-w-md overflow-hidden">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base font-semibold">
             <Forward className="h-4.5 w-4.5 text-primary" /> Chuyển tiếp tin nhắn
           </DialogTitle>
         </DialogHeader>
 
-        <div className="flex flex-col gap-3 p-4">
+        <div className="flex min-w-0 flex-col gap-3 p-4">
           <div className="truncate rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">
             Nội dung: {preview}
           </div>

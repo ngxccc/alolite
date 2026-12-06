@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode, useMemo } from "react";
 import { openSafeExternalUrl } from "@/shared/commands";
+import { stripFallbackMediaPrefix } from "@/shared/domain/messages";
 import type { ChatMessage } from "@/shared/types/ipc.generated";
 import { parseMessageMentions } from "@/features/chat/utils/mentions";
 import { parseRichTextNodes, type RichTextNode } from "@/features/chat/utils/rich-text";
@@ -23,10 +24,10 @@ function getInlineLinkClassName(isOutgoing: boolean): string {
 
 function getInlineCodeClassName(isOutgoing: boolean): string {
   if (isOutgoing) {
-    return "rounded bg-bubble-out-foreground/15 px-1 py-0.5 font-mono text-[0.9em]";
+    return "rounded bg-bubble-out-foreground/15 px-1 py-0.5 text-[0.9em]";
   }
 
-  return "rounded bg-muted px-1 py-0.5 font-mono text-[0.9em]";
+  return "rounded bg-muted px-1 py-0.5 text-[0.9em]";
 }
 
 function renderRichTextNodes(
@@ -113,7 +114,15 @@ interface MessageTextProps {
 }
 
 export function MessageText({ msg, mentionNames, className, as = "div" }: MessageTextProps) {
-  const segments = useMemo(() => parseMessageMentions(msg, mentionNames), [msg, mentionNames]);
+  const segments = useMemo(() => {
+    const raw = parseMessageMentions(msg, mentionNames);
+    const first = raw[0];
+    if (first?.kind !== "text") return raw;
+    const stripped = stripFallbackMediaPrefix(first.text);
+    if (stripped === first.text) return raw;
+    if (stripped.length === 0) return raw.slice(1);
+    return [{ ...first, text: stripped }, ...raw.slice(1)];
+  }, [msg, mentionNames]);
   const linkClassName = getInlineLinkClassName(msg.is_outgoing);
   const codeClassName = getInlineCodeClassName(msg.is_outgoing);
   const content = segments.map((segment, index) => {

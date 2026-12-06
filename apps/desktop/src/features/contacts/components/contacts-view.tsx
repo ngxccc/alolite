@@ -78,9 +78,10 @@ export function ContactsView() {
   const setContactsSearchQuery = useContactsStore((s) => s.setContactsSearchQuery);
   const threads = useChatStore((s) => s.threads);
   const selectThread = useChatStore((s) => s.selectThread);
-  const setPhoneLookupOpen = useUIStore((s) => s.setPhoneLookupOpen);
+  const requestSidebarSearchFocus = useUIStore((s) => s.requestSidebarSearchFocus);
   const setActiveSection = useUIStore((s) => s.setActiveSection);
   const setInChatSearchOpen = useUIStore((s) => s.setInChatSearchOpen);
+  const setProfileModalUser = useUIStore((s) => s.setProfileModalUser);
   const settings = useSettingsStore((s) => s.settings);
 
   const [pendingThreadId, setPendingThreadId] = useState<string | null>(null);
@@ -140,39 +141,6 @@ export function ContactsView() {
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
       <aside className="flex h-full w-75 shrink-0 flex-col border-r border-border bg-sidebar">
-        <div className="flex h-16 shrink-0 items-center gap-1.5 px-3">
-          <div className="relative flex flex-1 items-center">
-            <Search
-              className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <Input
-              aria-label="Tìm kiếm danh bạ"
-              value={contactsSearchQuery}
-              onChange={(e) => setContactsSearchQuery(e.target.value)}
-              placeholder="Tìm kiếm danh bạ…"
-              className="h-8 rounded-[5px] bg-canvas pr-2.5 pl-8 text-sm"
-            />
-          </div>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Thêm bạn"
-                  onClick={() => setPhoneLookupOpen(true)}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
-                >
-                  <UserPlus className="h-5 w-5" aria-hidden="true" />
-                </Button>
-              }
-            />
-            <TooltipContent>Thêm bạn</TooltipContent>
-          </Tooltip>
-        </div>
-
         <Tabs
           orientation="vertical"
           value={sub}
@@ -180,7 +148,7 @@ export function ContactsView() {
             setContactsSubTab(value as ContactsSubTab);
             setUserSortKey(null);
           }}
-          className="flex-col px-2 py-1"
+          className="flex-col px-2 py-3"
         >
           <TabsList variant="line" className="w-full gap-0.5 p-0">
             {CONTACT_TABS.map((tab) => {
@@ -207,19 +175,54 @@ export function ContactsView() {
       </aside>
 
       <main className="flex min-w-0 flex-1 flex-col bg-canvas">
-        <header className="flex h-16 shrink-0 items-center gap-2.5 border-b border-border bg-background px-4">
-          {headerIcon}
-          <span className="text-base font-medium text-foreground">{TAB_HEADER[sub]}</span>
+        <header className="flex h-16 shrink-0 items-center justify-between gap-2.5 border-b border-border bg-background px-4">
+          <div className="flex items-center gap-2.5">
+            {headerIcon}
+            <span className="text-base font-medium text-foreground">{TAB_HEADER[sub]}</span>
+          </div>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Thêm bạn"
+                  onClick={() => {
+                    setActiveSection("chat");
+                    requestSidebarSearchFocus();
+                  }}
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
+                >
+                  <UserPlus className="h-5 w-5" aria-hidden="true" />
+                </Button>
+              }
+            />
+            <TooltipContent>Thêm bạn</TooltipContent>
+          </Tooltip>
         </header>
 
         <ScrollArea className="min-h-0 flex-1">
           <div className="px-4 py-3">
             {sub === "friend_requests" ? (
-              <FriendRequestsPanel items={filteredRequests} />
+              <FriendRequestsPanel
+                items={filteredRequests}
+                searchQuery={contactsSearchQuery}
+                onSearchChange={setContactsSearchQuery}
+                onOpenProfile={(req) =>
+                  setProfileModalUser({
+                    userId: req.user_id,
+                    name: req.display_name || req.zalo_name || req.user_id,
+                    avatar: req.avatar || undefined,
+                  })
+                }
+              />
             ) : (
               <ContactListPanel
                 sub={sub}
                 items={sorted}
+                searchQuery={contactsSearchQuery}
+                onSearchChange={setContactsSearchQuery}
                 sortKey={sortKey}
                 onSort={setUserSortKey}
                 onSelectThread={openThread}
@@ -263,6 +266,8 @@ export function ContactsView() {
 interface ContactListPanelProps {
   sub: ContactsSubTab;
   items: Thread[];
+  searchQuery: string;
+  onSearchChange: (q: string) => void;
   sortKey: SortKey;
   onSort: (k: SortKey) => void;
   friendStatusMap: Record<string, string | undefined>;
@@ -273,6 +278,8 @@ interface ContactListPanelProps {
 function ContactListPanel({
   sub,
   items,
+  searchQuery,
+  onSearchChange,
   sortKey,
   onSort,
   friendStatusMap,
@@ -306,7 +313,20 @@ function ContactListPanel({
       </div>
 
       <div className="rounded-lg bg-card">
-        <div className="flex items-center justify-end gap-2 px-3 py-2.5">
+        <div className="flex items-center justify-between gap-2 px-3 py-2.5">
+          <div className="relative flex max-w-xs flex-1 items-center">
+            <Search
+              className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
+              aria-label={isGroups ? "Tìm kiếm nhóm và cộng đồng" : "Tìm kiếm bạn bè"}
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder={isGroups ? "Tìm kiếm nhóm…" : "Tìm bạn…"}
+              className="h-8 rounded-[5px] bg-canvas pr-2.5 pl-8 text-sm"
+            />
+          </div>
           <Select
             value={sortKey}
             items={
@@ -446,17 +466,40 @@ function GroupRow({ thread, onSelectThread }: RowProps) {
 
 interface FriendRequestsPanelProps {
   items: IncomingFriendRequest[];
+  searchQuery: string;
+  onSearchChange: (q: string) => void;
+  onOpenProfile: (req: IncomingFriendRequest) => void;
 }
 
-function FriendRequestsPanel({ items }: FriendRequestsPanelProps) {
+function FriendRequestsPanel({
+  items,
+  searchQuery,
+  onSearchChange,
+  onOpenProfile,
+}: FriendRequestsPanelProps) {
   const incoming = items.filter((r) => r.recomm_type === 2);
   const outgoing = items.filter((r) => r.recomm_type === 3);
   const recommendations = items.filter((r) => r.recomm_type === 1);
 
   return (
     <>
-      <div className="mb-3 text-sm font-medium text-foreground">
-        Yêu cầu nhận được ({incoming.length})
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="text-sm font-medium text-foreground">
+          Yêu cầu nhận được ({incoming.length})
+        </div>
+        <div className="relative flex w-64 max-w-full items-center">
+          <Search
+            className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <Input
+            aria-label="Tìm kiếm lời mời kết bạn"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder="Tìm theo tên…"
+            className="h-8 rounded-[5px] bg-card pr-2.5 pl-8 text-sm"
+          />
+        </div>
       </div>
       {incoming.length === 0 ? (
         <div className="rounded-lg bg-card px-4 py-8 text-center text-sm text-muted-foreground">
@@ -465,7 +508,12 @@ function FriendRequestsPanel({ items }: FriendRequestsPanelProps) {
       ) : (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">
           {incoming.map((r) => (
-            <FriendRequestCard key={r.user_id} request={r} kind="incoming" />
+            <FriendRequestCard
+              key={r.user_id}
+              request={r}
+              kind="incoming"
+              onOpenProfile={onOpenProfile}
+            />
           ))}
         </div>
       )}
@@ -477,7 +525,12 @@ function FriendRequestsPanel({ items }: FriendRequestsPanelProps) {
           </div>
           <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">
             {outgoing.map((r) => (
-              <FriendRequestCard key={r.user_id} request={r} kind="outgoing" />
+              <FriendRequestCard
+                key={r.user_id}
+                request={r}
+                kind="outgoing"
+                onOpenProfile={onOpenProfile}
+              />
             ))}
           </div>
         </>
@@ -490,7 +543,12 @@ function FriendRequestsPanel({ items }: FriendRequestsPanelProps) {
           </div>
           <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">
             {recommendations.map((r) => (
-              <FriendRequestCard key={r.user_id} request={r} kind="recommendation" />
+              <FriendRequestCard
+                key={r.user_id}
+                request={r}
+                kind="recommendation"
+                onOpenProfile={onOpenProfile}
+              />
             ))}
           </div>
         </>
@@ -502,6 +560,7 @@ function FriendRequestsPanel({ items }: FriendRequestsPanelProps) {
 interface FriendRequestCardProps {
   request: IncomingFriendRequest;
   kind: "incoming" | "outgoing" | "recommendation";
+  onOpenProfile: (req: IncomingFriendRequest) => void;
 }
 
 function formatRequestTime(
@@ -515,7 +574,7 @@ function formatRequestTime(
   return new Date(ms).toLocaleDateString("vi-VN");
 }
 
-function FriendRequestCard({ request, kind }: FriendRequestCardProps) {
+function FriendRequestCard({ request, kind, onOpenProfile }: FriendRequestCardProps) {
   const displayName = request.display_name || request.zalo_name || request.user_id;
   const timeLabel = formatRequestTime(request.created_at, kind);
   const message =
@@ -528,7 +587,13 @@ function FriendRequestCard({ request, kind }: FriendRequestCardProps) {
 
   return (
     <Card className="w-full gap-0 p-3">
-      <div className="mb-2 flex items-start gap-3">
+      <Button
+        type="button"
+        variant="ghost"
+        aria-label={`Xem thông tin tài khoản ${displayName}`}
+        onClick={() => onOpenProfile(request)}
+        className="mb-2 flex h-auto w-full items-start justify-start gap-3 rounded-md p-1 text-left font-normal hover:bg-accent/60"
+      >
         <UserAvatar
           id={request.user_id}
           name={displayName}
@@ -537,10 +602,10 @@ function FriendRequestCard({ request, kind }: FriendRequestCardProps) {
           size={40}
         />
         <div className="min-w-0 flex-1">
-          <div className="text-base font-medium text-foreground">{displayName}</div>
+          <div className="truncate text-base font-medium text-foreground">{displayName}</div>
           <div className="text-sm text-muted-foreground">{timeLabel}</div>
         </div>
-      </div>
+      </Button>
 
       <div className="mb-3 min-h-15 rounded-md border border-border bg-canvas px-3 py-2 text-sm text-muted-foreground">
         {message}

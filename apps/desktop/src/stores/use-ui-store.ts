@@ -7,6 +7,7 @@ import type {
   InfoDrawerMediaTab,
   InfoDrawerView,
   NavSection,
+  ProfileModalTarget,
   SettingsTab,
   UnsafeUrlPromptState,
   VideoViewerState,
@@ -27,7 +28,8 @@ export interface UIState {
   activeSettingsTab: SettingsTab;
   devToolsOpen: boolean;
   phoneSyncOpen: boolean;
-  phoneLookupOpen: boolean;
+  profileModalUser: ProfileModalTarget | null;
+  sidebarSearchFocusSeq: number;
   wipeConfirmOpen: boolean;
   imageViewerState: ImageViewerState | null;
   videoViewerState: VideoViewerState | null;
@@ -64,7 +66,8 @@ export interface UIState {
   setActiveSettingsTab: (tab: SettingsTab) => void;
   setDevToolsOpen: (open: boolean) => void;
   setPhoneSyncOpen: (open: boolean) => void;
-  setPhoneLookupOpen: (open: boolean) => void;
+  setProfileModalUser: (target: ProfileModalTarget | null) => void;
+  requestSidebarSearchFocus: () => void;
   setWipeConfirmOpen: (open: boolean) => void;
   setImageViewerState: (viewer: ImageViewerState | null) => void;
   setVideoViewerState: (viewer: VideoViewerState | null) => void;
@@ -112,7 +115,8 @@ export const useUIStore = create<UIState>()(
     activeSettingsTab: "general",
     devToolsOpen: false,
     phoneSyncOpen: false,
-    phoneLookupOpen: false,
+    profileModalUser: null,
+    sidebarSearchFocusSeq: 0,
     wipeConfirmOpen: false,
     imageViewerState: null,
     videoViewerState: null,
@@ -180,9 +184,14 @@ export const useUIStore = create<UIState>()(
         state.phoneSyncOpen = open;
       }),
 
-    setPhoneLookupOpen: (open) =>
+    setProfileModalUser: (target) =>
       set((state) => {
-        state.phoneLookupOpen = open;
+        state.profileModalUser = target;
+      }),
+
+    requestSidebarSearchFocus: () =>
+      set((state) => {
+        state.sidebarSearchFocusSeq += 1;
       }),
 
     setWipeConfirmOpen: (open) =>

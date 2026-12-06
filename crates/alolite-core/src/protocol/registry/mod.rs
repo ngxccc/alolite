@@ -538,6 +538,14 @@ pub mod social {
         CommandSpec::new(12128, ApiDomain::Friend, "/api/friend/mget-qr");
     pub const FRIEND_SEND_REQ: CommandSpec =
         CommandSpec::new(11424, ApiDomain::Friend, "/api/friend/sendreq");
+    pub const FRIEND_BLOCK: CommandSpec =
+        CommandSpec::new(11422, ApiDomain::Friend, "/api/friend/block");
+    pub const FRIEND_REMOVE: CommandSpec =
+        CommandSpec::new(11423, ApiDomain::Friend, "/api/friend/remove");
+    pub const FRIEND_UNBLOCK: CommandSpec =
+        CommandSpec::new(11433, ApiDomain::Friend, "/api/friend/unblock");
+    pub const REPORT_USER_ABUSE: CommandSpec =
+        CommandSpec::new(15295, ApiDomain::Profile, "/api/report/abuse-v2");
     pub const FRIEND_ACCEPT: CommandSpec =
         CommandSpec::new(11427, ApiDomain::Friend, "/api/friend/accept");
     pub const FRIEND_REJECT: CommandSpec =
@@ -556,6 +564,14 @@ pub mod social {
         CommandSpec::new(12030, ApiDomain::Profile, "/api/social/group/members");
     pub const PROFILE_LAST_ONLINE: CommandSpec =
         CommandSpec::new(12090, ApiDomain::Profile, "/api/social/profile/lastOnline");
+    pub const PROFILE_FULL_AVATAR: CommandSpec =
+        CommandSpec::new(11860, ApiDomain::Profile, "/api/social/profile/avatar");
+    pub const PROFILE_EXTRA: CommandSpec =
+        CommandSpec::new(11864, ApiDomain::Profile, "/api/social/profile/extra");
+    pub const PROFILE_UPDATE: CommandSpec =
+        CommandSpec::new(12075, ApiDomain::Profile, "/api/social/profile/update");
+    pub const PROFILE_STATUS: CommandSpec =
+        CommandSpec::new(11291, ApiDomain::Profile, "/api/social/profile/status");
     pub const ALIAS_LIST: CommandSpec =
         CommandSpec::new(12200, ApiDomain::Alias, "/api/alias/list");
     pub const ALIAS_UPDATE: CommandSpec =

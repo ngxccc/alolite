@@ -31,7 +31,7 @@ export function resetAccountSession(options: ResetAccountSessionOptions = {}): v
   useSettingsStore.getState().resetAccountSettings();
 
   const ui = useUIStore.getState();
-  ui.setPhoneLookupOpen(false);
+  ui.setProfileModalUser(null);
   ui.setInChatSearchOpen(false);
   ui.setInChatSearchQuery("");
   ui.setImageViewerState(null);

@@ -104,7 +104,7 @@ function renderComposerPreviewNodes(nodes: RichTextNode[], keyPrefix: string): R
         );
       case "code":
         return (
-          <code key={key} className="rounded bg-muted px-1 py-0.5 font-mono text-[0.9em]">
+          <code key={key} className="rounded bg-muted px-1 py-0.5 text-[0.9em]">
             {node.text}
           </code>
         );

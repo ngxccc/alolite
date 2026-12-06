@@ -83,7 +83,7 @@ export function LoginView() {
             <div>
               <div className="flex items-center gap-1.5 leading-none">
                 <span className="text-lg font-bold tracking-tight text-foreground">AloLite</span>
-                <Badge variant="secondary" className="px-1.5 py-0.5 font-mono text-xs">
+                <Badge variant="secondary" className="px-1.5 py-0.5 text-xs">
                   v{appVersion}
                 </Badge>
               </div>
@@ -349,7 +349,7 @@ export function LoginView() {
                       <div className="truncate text-sm font-semibold text-foreground group-hover:text-primary">
                         {acc.display_name || "Tài khoản Zalo"}
                       </div>
-                      <div className="font-mono text-xs text-muted-foreground">UIN: {acc.uin}</div>
+                      <div className="text-xs text-muted-foreground">UIN: {acc.uin}</div>
                     </div>
                   </div>
                   <Badge variant="outline" className="text-xs opacity-70 group-hover:opacity-100">

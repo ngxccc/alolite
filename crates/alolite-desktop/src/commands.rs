@@ -233,6 +233,62 @@ fn resolve_local_asset_path(raw: &str) -> Result<Option<PathBuf>, String> {
 }
 
 #[tauri::command]
+pub async fn fetch_user_profile(
+    state: State<'_, AppCoreState>,
+    user_id: String,
+) -> Result<alolite_core::protocol::social::friends::UserProfileDetail, String> {
+    state.engine.fetch_user_profile(user_id).await
+}
+
+#[tauri::command]
+pub async fn update_my_profile(
+    state: State<'_, AppCoreState>,
+    name: String,
+    gender: i64,
+    dob: String,
+    status: Option<String>,
+) -> Result<(), String> {
+    state
+        .engine
+        .update_my_profile(name, gender, dob, status)
+        .await
+}
+
+#[tauri::command]
+pub async fn fetch_media_image(
+    state: State<'_, AppCoreState>,
+    key: String,
+    url: String,
+) -> Result<bool, String> {
+    Ok(state.engine.fetch_media_image(key, url).await)
+}
+
+#[tauri::command]
+pub async fn block_user(state: State<'_, AppCoreState>, user_id: String) -> Result<(), String> {
+    state.engine.block_user(user_id).await
+}
+
+#[tauri::command]
+pub async fn unblock_user(state: State<'_, AppCoreState>, user_id: String) -> Result<(), String> {
+    state.engine.unblock_user(user_id).await
+}
+
+#[tauri::command]
+pub async fn remove_friend(state: State<'_, AppCoreState>, user_id: String) -> Result<(), String> {
+    state.engine.remove_friend(user_id).await
+}
+
+#[tauri::command]
+pub async fn report_user(
+    state: State<'_, AppCoreState>,
+    user_id: String,
+    reason: i64,
+    content: Option<String>,
+) -> Result<(), String> {
+    state.engine.report_user(user_id, reason, content).await
+}
+
+#[tauri::command]
 pub async fn copy_image_to_clipboard(url: String) -> Result<(), String> {
     let bytes = match resolve_local_asset_path(&url)? {
         Some(path) => tokio::fs::read(&path)

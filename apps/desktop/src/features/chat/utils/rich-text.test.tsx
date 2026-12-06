@@ -104,4 +104,45 @@ describe("MessageText rich-text rendering", () => {
     expect(html).toContain("&lt;script&gt;x&lt;/script&gt;");
     expect(html).not.toContain("<script>");
   });
+
+  it("strips leading [Link] and media fallback prefixes while preserving mentions", () => {
+    const linkHtml = renderToStaticMarkup(
+      <MessageText
+        msg={sampleMessage({
+          text: "[Link] https://www.facebook.com/share/1Dms6THbxL/",
+        })}
+      />,
+    );
+
+    expect(linkHtml).not.toContain("[Link]");
+    expect(linkHtml).toContain("https://www.facebook.com/share/1Dms6THbxL/");
+
+    const mentionHtml = renderToStaticMarkup(
+      <MessageText
+        msg={sampleMessage({
+          text: "[Link] @All cán bộ các lớp",
+          wire_ref: {
+            fields: {
+              mentions: [{ uid: "-1", pos: 7, len: 4 }],
+            },
+          },
+        })}
+      />,
+    );
+
+    expect(mentionHtml).not.toContain("[Link]");
+    expect(mentionHtml).toContain('data-mention="all"');
+    expect(mentionHtml).toContain(">@All</span>");
+
+    const photoHtml = renderToStaticMarkup(
+      <MessageText
+        msg={sampleMessage({
+          text: "[Photo] Thông báo Cuộc thi",
+        })}
+      />,
+    );
+
+    expect(photoHtml).not.toContain("[Photo]");
+    expect(photoHtml).toContain("Thông báo Cuộc thi");
+  });
 });

@@ -35,6 +35,30 @@ declare global {
   }
 }
 
+export interface UserProfileDetail {
+  user_id: string;
+  display_name: string;
+  zalo_name: string;
+  avatar: string;
+  full_avatar: string;
+  feed_photos: string[];
+  cover: string;
+  gender: number;
+  sdob: string;
+  status: string;
+  biz_pkg_id: number;
+  biz_desc: string;
+  biz_cate: string;
+  biz_addr: string;
+  biz_website: string;
+  biz_email: string;
+  is_online: boolean;
+  last_online_label: string;
+  phone_number: string;
+  is_friend: boolean;
+  is_blocked: boolean;
+}
+
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__);
 }
@@ -394,7 +418,7 @@ export const ipc = {
     }),
   lookupPhone: (phone: string) => dispatchStrict({ type: "LookupPhone", payload: { phone } }),
   addFriend: (userId: string, userName: string) =>
-    dispatch({
+    dispatchStrict({
       type: "AddFriend",
       payload: { user_id: userId, user_name: userName },
     }),
@@ -450,6 +474,15 @@ export const ipc = {
     call<RecentSearchState>("fetch_recent_searches", { version }),
   updateRecentSearches: (items: RecentSearchEntry[], version: number) =>
     call<RecentSearchState>("update_recent_searches", { items, version }),
+  fetchUserProfile: (userId: string) => call<UserProfileDetail>("fetch_user_profile", { userId }),
+  updateMyProfile: (name: string, gender: number, dob: string, status?: string) =>
+    call<void>("update_my_profile", { name, gender, dob, status }),
+  fetchMediaImage: (key: string, url: string) => call<boolean>("fetch_media_image", { key, url }),
+  blockUser: (userId: string) => call<void>("block_user", { userId }),
+  unblockUser: (userId: string) => call<void>("unblock_user", { userId }),
+  removeFriend: (userId: string) => call<void>("remove_friend", { userId }),
+  reportUser: (userId: string, reason: number, content?: string) =>
+    call<void>("report_user", { userId, reason, content }),
   importLocalHistory: (path: string) => call<ImportSummaryDto>("import_local_history", { path }),
   autoDetectImportHistory: () => call<ImportSummaryDto>("auto_detect_import_history"),
   checkForUpdates: (silent: boolean) => dispatch({ type: "CheckForUpdates", payload: { silent } }),

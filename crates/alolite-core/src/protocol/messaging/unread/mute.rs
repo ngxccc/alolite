@@ -34,18 +34,26 @@ impl MuteEntryWireData {
     }
 
     pub fn mute_mode(&self) -> Option<i64> {
-        self.mute_mode.as_ref().and_then(Value::as_i64)
+        crate::protocol::wire::val_i64(self.mute_mode.as_ref())
     }
 
     pub fn duration(&self) -> Option<i64> {
-        self.duration.as_ref().and_then(Value::as_i64)
+        crate::protocol::wire::val_i64(self.duration.as_ref())
     }
 
     pub fn start_time(&self) -> Option<i64> {
-        self.start_time
-            .as_ref()
-            .and_then(Value::as_i64)
-            .or_else(|| self.system_time.as_ref().and_then(Value::as_i64))
+        crate::protocol::wire::val_i64(self.start_time.as_ref())
+            .or_else(|| crate::protocol::wire::val_i64(self.system_time.as_ref()))
+    }
+
+    pub fn start_time_sec(&self) -> Option<i64> {
+        self.start_time().map(|ts| {
+            if ts > 1_000_000_000_000 {
+                ts / 1000
+            } else {
+                ts
+            }
+        })
     }
 }
 
@@ -91,8 +99,9 @@ pub fn merge_mute_metadata(threads: &mut [Thread], data: &Value) {
     let mut decoded = None;
     let payload = unwrap_mute_payload(data, &mut decoded);
     let wire = MuteSnapshotWireData::from_value(payload);
-    let (Some(peers), Some(groups)) = (wire.peers(), wire.groups()) else {
-        return;
+    let (peers, groups) = match (wire.peers(), wire.groups()) {
+        (None, None) => return,
+        (p, g) => (p.unwrap_or_default(), g.unwrap_or_default()),
     };
     for thread in threads {
         let entries = if thread.is_group { &groups } else { &peers };
@@ -106,11 +115,8 @@ pub fn merge_mute_metadata(threads: &mut [Thread], data: &Value) {
                 .is_some_and(|id| id.trim_start_matches('g') == clean_tid)
         });
         let mode = entry.and_then(|e| e.mute_mode());
-        if mode.is_some_and(|m| m != 0 && m != 1) {
-            continue;
-        }
         let duration = entry.and_then(|e| e.duration());
-        let start = entry.and_then(|e| e.start_time());
+        let start = entry.and_then(|e| e.start_time_sec());
         let until = start.zip(duration).and_then(|(start, duration)| {
             if duration >= 0 {
                 start.checked_add(duration)
@@ -119,7 +125,8 @@ pub fn merge_mute_metadata(threads: &mut [Thread], data: &Value) {
             }
         });
         let is_muted_mode = match mode {
-            Some(m) => m == 1,
+            Some(0) => false,
+            Some(_) => duration.is_none_or(|d| d != 0),
             None => entry.is_some() && duration.is_some_and(|d| d != 0),
         };
         thread.unread.muted = is_muted_mode;
@@ -138,8 +145,9 @@ pub fn extract_mute_map(
     let mut decoded = None;
     let payload = unwrap_mute_payload(data, &mut decoded);
     let wire = MuteSnapshotWireData::from_value(payload);
-    let (Some(peers), Some(groups)) = (wire.peers(), wire.groups()) else {
-        return None;
+    let (peers, groups) = match (wire.peers(), wire.groups()) {
+        (None, None) => return None,
+        (p, g) => (p.unwrap_or_default(), g.unwrap_or_default()),
     };
     let mut map = std::collections::HashMap::new();
     for (entries, is_group) in [(&peers, false), (&groups, true)] {
@@ -148,14 +156,14 @@ pub fn extract_mute_map(
                 continue;
             };
             let mode = entry.mute_mode().unwrap_or(1);
-            if mode != 1 {
+            if mode == 0 {
                 continue;
             }
             let duration = entry.duration().unwrap_or(-1);
             if duration == 0 {
                 continue;
             }
-            let start = entry.start_time().unwrap_or(now_unix);
+            let start = entry.start_time_sec().unwrap_or(now_unix);
             let until = if duration < 0 {
                 -1
             } else {
@@ -184,8 +192,9 @@ pub fn extract_mute_timestamps_ms(data: &Value) -> std::collections::HashMap<Str
     let mut decoded = None;
     let payload = unwrap_mute_payload(data, &mut decoded);
     let wire = MuteSnapshotWireData::from_value(payload);
-    let (Some(peers), Some(groups)) = (wire.peers(), wire.groups()) else {
-        return std::collections::HashMap::new();
+    let (peers, groups) = match (wire.peers(), wire.groups()) {
+        (None, None) => return std::collections::HashMap::new(),
+        (p, g) => (p.unwrap_or_default(), g.unwrap_or_default()),
     };
     let mut out = std::collections::HashMap::new();
     for (entries, is_group) in [(&peers, false), (&groups, true)] {
@@ -368,11 +377,11 @@ pub fn extract_mute_controls(data_node: &Value, now_unix: i64) -> Vec<MuteContro
                 .unwrap_or(now_unix);
 
         let is_set = match act {
-            "set" => mute_mode == 1 && duration != 0,
+            "set" => mute_mode != 0 && duration != 0,
             "unset" => false,
             _ => {
                 d.get("action").and_then(Value::as_i64).unwrap_or(1) == 1
-                    && mute_mode == 1
+                    && mute_mode != 0
                     && duration != 0
             }
         };
@@ -710,5 +719,26 @@ mod tests {
         });
         let ctrl_ts = extract_mute_control_timestamps_ms(&ctrl_payload);
         assert_eq!(ctrl_ts.get("101"), Some(&1_700_000_200_000));
+    }
+
+    #[test]
+    fn extract_mute_map_accepts_partial_group_only_payload_and_string_fields() {
+        let now = 1_700_000_100_i64;
+        let payload = serde_json::json!({
+            "error_code": 0,
+            "data": {
+                "groupChatEntries": [
+                    {
+                        "id": 998877,
+                        "muteMode": "2",
+                        "duration": "3600",
+                        "startTime": "1700000000000"
+                    }
+                ]
+            }
+        });
+        let snap = MuteSnapshot::from_wire(payload, now);
+        assert!(snap.authoritative);
+        assert_eq!(snap.mutes.get("g998877"), Some(&(1_700_000_000 + 3600)));
     }
 }

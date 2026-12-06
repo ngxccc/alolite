@@ -121,7 +121,7 @@ describe("deep-link action routing", () => {
     useContactsStore.getState().resetContacts();
     useSettingsStore.getState().setSettings(makeSettings());
     useUIStore.getState().clearToast();
-    useUIStore.getState().setPhoneLookupOpen(false);
+    useUIStore.getState().setProfileModalUser(null);
     useUIStore.getState().setActiveSection("contacts");
   });
 
@@ -245,12 +245,12 @@ describe("deep-link action routing", () => {
     });
     expect(useUIStore.getState().activeSection).toBe("chat");
     expect(useChatStore.getState().selectedThreadId).toBe("2001");
-    expect(useUIStore.getState().phoneLookupOpen).toBe(false);
+    expect(useUIStore.getState().profileModalUser).toBeNull();
 
-    // PhoneLookupFailed from deep link opens modal with error
+    // PhoneLookupFailed from deep link shows toast error
     handleDeepLinkAction({ kind: "lookup_phone", phone: "0988888888" });
     dispatchCoreEvent({ type: "PhoneLookupFailed", payload: { error: "Không tìm thấy" } });
-    expect(useUIStore.getState().phoneLookupOpen).toBe(true);
+    expect(useUIStore.getState().toast?.message).toBe("Không tìm thấy");
     expect(useContactsStore.getState().phoneLookupError).toBe("Không tìm thấy");
   });
 
@@ -276,7 +276,7 @@ describe("deep-link action routing", () => {
         },
       },
     });
-    expect(useUIStore.getState().phoneLookupOpen).toBe(false);
+    expect(useUIStore.getState().profileModalUser).toBeNull();
   });
 
   it("returns null / rejects cleanly outside Tauri runtime", async () => {
@@ -304,7 +304,7 @@ describe("deep-link action routing", () => {
 
     expect(useContactsStore.getState().phoneLookupLoading).toBe(false);
     expect(useContactsStore.getState().phoneLookupError).toBe("Chưa đăng nhập");
-    expect(useUIStore.getState().phoneLookupOpen).toBe(true);
+    expect(useUIStore.getState().toast?.message).toBe("Chưa đăng nhập");
     expect(consumePendingDeepLinkPhoneLookup("0912345678")).toBe(false);
   });
 });

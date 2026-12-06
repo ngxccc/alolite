@@ -12,8 +12,11 @@ import {
   Check,
   CheckCheck,
   ChevronDown,
+  ChevronRight,
   Eye,
   EyeOff,
+  FileText,
+  Loader2,
   MailCheck,
   MailOpen,
   MoreHorizontal,
@@ -105,8 +108,23 @@ import {
   threadMemberCount,
   threadUnreadCount,
 } from "@/shared/domain/threads";
+import {
+  isFileMessage,
+  resolveMessageDomKey,
+  stripFallbackMediaPrefix,
+} from "@/shared/domain/messages";
+import { buildSearchSnippet, matchesVnQuery, scoreVnMatch } from "@/shared/utils/text";
+import { HighlightedText } from "@/shared/ui/highlighted-text";
 
 const ESTIMATE_THREAD_ROW_SIZE = () => 58;
+type SidebarSearchTab = "all" | "contacts" | "messages" | "files";
+
+function cleanSidebarPreview(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (/^(?:content|file|ph|assets-library):\/\//i.test(trimmed)) return "Hình ảnh";
+  return stripFallbackMediaPrefix(trimmed);
+}
 
 export function ThreadsSidebar() {
   const currentUin = useAuthStore((s) => s.uin);
@@ -121,6 +139,7 @@ export function ThreadsSidebar() {
   const setSelectedLabelId = useChatStore((s) => s.setSelectedLabelId);
   const settings = useSettingsStore((s) => s.settings);
   const selectThread = useChatStore((s) => s.selectThread);
+  const setQuoteHighlightId = useChatStore((s) => s.setQuoteHighlightId);
   const setThreadFilter = useChatStore((s) => s.setThreadFilter);
   const setSearchQuery = useChatStore((s) => s.setSearchQuery);
   const togglePinThread = useSettingsStore((s) => s.togglePinThread);
@@ -128,11 +147,16 @@ export function ThreadsSidebar() {
   const muteThread = useSettingsStore((s) => s.muteThread);
   const hideThread = useSettingsStore((s) => s.hideThread);
   const unhideThread = useSettingsStore((s) => s.unhideThread);
-  const setPhoneLookupOpen = useUIStore((s) => s.setPhoneLookupOpen);
+  const setProfileModalUser = useUIStore((s) => s.setProfileModalUser);
+  const sidebarSearchFocusSeq = useUIStore((s) => s.sidebarSearchFocusSeq);
   const setActiveSection = useUIStore((s) => s.setActiveSection);
   const setInChatSearchOpen = useUIStore((s) => s.setInChatSearchOpen);
   const threadsSidebarOpen = useUIStore((s) => s.threadsSidebarOpen);
   const showToast = useUIStore((s) => s.showToast);
+  const phoneLookupResult = useContactsStore((s) => s.phoneLookupResult);
+  const phoneLookupLoading = useContactsStore((s) => s.phoneLookupLoading);
+  const phoneLookupError = useContactsStore((s) => s.phoneLookupError);
+  const setPhoneLookupResult = useContactsStore((s) => s.setPhoneLookupResult);
   const setPhoneLookupLoading = useContactsStore((s) => s.setPhoneLookupLoading);
   const setPhoneLookupError = useContactsStore((s) => s.setPhoneLookupError);
   const userOnlineMap = useContactsStore((s) => s.userOnlineMap);
@@ -141,6 +165,7 @@ export function ThreadsSidebar() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [searchActive, setSearchActive] = useState(false);
+  const [searchTab, setSearchTab] = useState<SidebarSearchTab>("all");
   const searchStorageKey = recentThreadSearchKey(currentUin);
   const [recentSearches, setRecentSearches] = useState<RecentThreadSearch[]>(() =>
     loadRecentSearches<RecentThreadSearch>(searchStorageKey),
@@ -170,27 +195,30 @@ export function ThreadsSidebar() {
         recentSearchVersionRef.current = res.version;
       })
       .catch((err) => {
-        console.debug("[recent_search] update failed:", err);
+        console.warn("[recent_search] update failed:", err);
       });
   }, []);
 
   useEffect(() => {
-    if (!searchActive) return;
+    if (!currentUin && !searchActive) return;
     let cancelled = false;
     void fetchRecentSearches(recentSearchVersionRef.current)
       .then((res) => {
         if (cancelled) return;
         recentSearchVersionRef.current = res.version;
-        if (res.items.length === 0) return;
-        const threadById = new Map(useChatStore.getState().threads.map((t) => [t.id, t]));
+        const allThreads = useChatStore.getState().threads;
+        const exactById = new Map(allThreads.map((t) => [t.id, t]));
+        const cleanById = new Map(allThreads.map((t) => [t.id.replace(/^(?:group_|g)/i, ""), t]));
         const cachedById = new Map(
           loadRecentSearches<RecentThreadSearch>(searchStorageKey).map((item) => [item.id, item]),
         );
         const merged: RecentThreadSearch[] = res.items.slice(0, 10).map((entry) => {
-          const live = threadById.get(entry.thread_id);
-          const cached = cachedById.get(entry.thread_id);
+          const clean = entry.thread_id.replace(/^(?:group_|g)/i, "");
+          const live = exactById.get(entry.thread_id) ?? cleanById.get(clean);
+          const cached =
+            cachedById.get(entry.thread_id) ?? (live ? cachedById.get(live.id) : undefined);
           return {
-            id: entry.thread_id,
+            id: live?.id ?? entry.thread_id,
             name: live?.name ?? cached?.name ?? entry.thread_id,
             avatar: live?.avatar ?? cached?.avatar ?? "",
             is_group: live?.is_group ?? entry.is_group,
@@ -204,18 +232,121 @@ export function ThreadsSidebar() {
         }
       })
       .catch((err) => {
-        console.debug("[recent_search] list failed:", err);
+        console.warn("[recent_search] list failed:", err);
       });
     return () => {
       cancelled = true;
     };
-  }, [searchActive, searchStorageKey]);
+  }, [currentUin, searchActive, searchStorageKey]);
 
   const closeSearch = useCallback(() => {
     setSearchQuery("");
     setSearchActive(false);
+    setSearchTab("all");
+    setPhoneLookupResult(null);
+    setPhoneLookupError(null);
+    setPhoneLookupLoading(false);
     searchInputRef.current?.blur();
-  }, [setSearchQuery]);
+  }, [setPhoneLookupError, setPhoneLookupLoading, setPhoneLookupResult, setSearchQuery]);
+
+  useEffect(() => {
+    if (sidebarSearchFocusSeq === 0) return;
+    setSearchActive(true);
+    const id = window.setTimeout(() => {
+      searchInputRef.current?.focus();
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [sidebarSearchFocusSeq]);
+
+  const trimmedSearch = searchQuery.trim();
+  const phoneSearchDigits = trimmedSearch.replace(/\D/g, "");
+  const isPhoneSearchQuery = phoneSearchDigits.length >= 8 && !/[a-zA-ZÀ-ỹ]/.test(trimmedSearch);
+
+  const searchResults = useMemo(() => {
+    if (!searchActive || !trimmedSearch) {
+      return {
+        contacts: [] as { thread: Thread; score: number; matchedMemberName?: string }[],
+        messages: [] as { thread: Thread; msg: Thread["messages"][number]; msgKey: string }[],
+        files: [] as { thread: Thread; msg: Thread["messages"][number]; msgKey: string }[],
+      };
+    }
+    const contacts: { thread: Thread; score: number; matchedMemberName?: string }[] = [];
+    for (const t of threads) {
+      const nameScore = scoreVnMatch(t.name, trimmedSearch);
+      if (nameScore > 0) {
+        contacts.push({ thread: t, score: nameScore });
+        continue;
+      }
+      if (t.is_group && t.presentation.members.length > 0) {
+        let bestMember: { name: string; score: number } | null = null;
+        for (const m of t.presentation.members) {
+          const mScore = scoreVnMatch(m.name, trimmedSearch);
+          if (mScore > 0 && (!bestMember || mScore > bestMember.score)) {
+            bestMember = { name: m.name, score: mScore };
+          }
+        }
+        if (bestMember) {
+          contacts.push({
+            thread: t,
+            score: bestMember.score * 0.25,
+            matchedMemberName: bestMember.name,
+          });
+        }
+      }
+    }
+    contacts.sort(
+      (a, b) =>
+        b.score - a.score ||
+        b.thread.presentation.last_message_ts - a.thread.presentation.last_message_ts,
+    );
+
+    const messages: { thread: Thread; msg: Thread["messages"][number]; msgKey: string }[] = [];
+    const files: { thread: Thread; msg: Thread["messages"][number]; msgKey: string }[] = [];
+    for (const t of threads) {
+      for (let i = 0; i < t.messages.length; i += 1) {
+        const m = t.messages[i];
+        if (!m) continue;
+        const msgKey = resolveMessageDomKey(m, i);
+        if (isFileMessage(m)) {
+          const title = m.link_title || stripFallbackMediaPrefix(m.text);
+          if (matchesVnQuery(title, trimmedSearch)) {
+            files.push({ thread: t, msg: m, msgKey });
+          }
+        } else {
+          const cleaned = stripFallbackMediaPrefix(m.text);
+          if (cleaned && matchesVnQuery(cleaned, trimmedSearch)) {
+            messages.push({ thread: t, msg: m, msgKey });
+          }
+        }
+      }
+    }
+    messages.sort((a, b) => b.msg.ts - a.msg.ts);
+    files.sort((a, b) => b.msg.ts - a.msg.ts);
+    return { contacts, messages, files };
+  }, [searchActive, threads, trimmedSearch]);
+
+  useEffect(() => {
+    if (!isPhoneSearchQuery) {
+      setPhoneLookupResult(null);
+      setPhoneLookupError(null);
+      setPhoneLookupLoading(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setPhoneLookupError(null);
+      setPhoneLookupLoading(true);
+      void lookupPhone(trimmedSearch).catch((err) => {
+        setPhoneLookupError(formatIpcError(err));
+      });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [
+    isPhoneSearchQuery,
+    setPhoneLookupError,
+    setPhoneLookupLoading,
+    setPhoneLookupResult,
+    trimmedSearch,
+  ]);
 
   const isMac =
     typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/i.test(navigator.platform);
@@ -301,12 +432,10 @@ export function ThreadsSidebar() {
   });
   const handleSearchKeyDown = (key: string) => {
     if (key !== "Enter") return;
-    const digits = searchQuery.replace(/\D/g, "");
-    if (digits.length >= 8) {
-      setPhoneLookupOpen(true);
+    if (isPhoneSearchQuery) {
       setPhoneLookupError(null);
       setPhoneLookupLoading(true);
-      void lookupPhone(searchQuery.trim()).catch((err) => {
+      void lookupPhone(trimmedSearch).catch((err) => {
         setPhoneLookupError(formatIpcError(err));
       });
     }
@@ -371,7 +500,7 @@ export function ThreadsSidebar() {
                 }
                 handleSearchKeyDown(e.key);
               }}
-              placeholder="Tìm kiếm"
+              placeholder={searchActive ? "Tìm kiếm hoặc nhập SĐT…" : "Tìm kiếm"}
               // hygiene-allow: parent-focus-within
               className="h-full w-full border-0 bg-transparent py-1 pr-0 pl-0.5 text-sm leading-normal text-foreground shadow-none placeholder:text-muted-foreground focus-visible:ring-0 dark:bg-transparent"
             />
@@ -398,7 +527,7 @@ export function ThreadsSidebar() {
                 <TooltipContent>Xóa tìm kiếm</TooltipContent>
               </Tooltip>
             ) : !searchActive ? (
-              <kbd className="shrink-0 rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+              <kbd className="shrink-0 rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                 {shortcutLabel}
               </kbd>
             ) : null}
@@ -423,7 +552,10 @@ export function ThreadsSidebar() {
                     variant="ghost"
                     size="icon-sm"
                     aria-label="Thêm bạn"
-                    onClick={() => setPhoneLookupOpen(true)}
+                    onClick={() => {
+                      setSearchActive(true);
+                      window.setTimeout(() => searchInputRef.current?.focus(), 0);
+                    }}
                     className="h-8 w-8 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
                   >
                     <UserPlus className="h-4.5 w-4.5" aria-hidden="true" />
@@ -435,7 +567,39 @@ export function ThreadsSidebar() {
           )}
         </div>
 
-        {!searchActive ? (
+        {searchActive && trimmedSearch ? (
+          <Tabs value={searchTab} onValueChange={(v) => setSearchTab(v as SidebarSearchTab)}>
+            <TabsList
+              variant="line"
+              className="h-auto w-full justify-start gap-3 border-b border-border p-0"
+            >
+              <TabsTrigger
+                value="all"
+                className="flex-none rounded-none px-0.5 py-1.5 text-xs font-medium after:bg-primary group-data-[orientation=horizontal]/tabs:after:bottom-0"
+              >
+                Tất cả
+              </TabsTrigger>
+              <TabsTrigger
+                value="contacts"
+                className="flex-none rounded-none px-0.5 py-1.5 text-xs font-medium after:bg-primary group-data-[orientation=horizontal]/tabs:after:bottom-0"
+              >
+                Liên hệ
+              </TabsTrigger>
+              <TabsTrigger
+                value="messages"
+                className="flex-none rounded-none px-0.5 py-1.5 text-xs font-medium after:bg-primary group-data-[orientation=horizontal]/tabs:after:bottom-0"
+              >
+                Tin nhắn
+              </TabsTrigger>
+              <TabsTrigger
+                value="files"
+                className="flex-none rounded-none px-0.5 py-1.5 text-xs font-medium after:bg-primary group-data-[orientation=horizontal]/tabs:after:bottom-0"
+              >
+                File
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+        ) : !searchActive ? (
           <>
             {showInboxTabs ? (
               <Tabs
@@ -722,36 +886,282 @@ export function ThreadsSidebar() {
               </div>
             )}
           </div>
-        ) : visibleThreads.length === 0 ? (
-          <div className="flex flex-col items-center gap-2 p-6 text-center text-sm text-muted-foreground">
-            <span>
-              {threads.length === 0
-                ? isSyncing
-                  ? "Đang đồng bộ danh sách hội thoại…"
-                  : "Chưa có hội thoại nào"
-                : "Không có hội thoại phù hợp"}
-            </span>
-            {threads.length > 0 &&
-            (searchQuery.trim() ||
-              unreadOnly ||
-              selectedLabelId !== null ||
-              threadFilter !== "all") ? (
+        ) : null}
+
+        {searchActive && isPhoneSearchQuery ? (
+          <div className="mb-1 border-b border-border px-2 pb-2">
+            <div className="px-2 py-1 text-xs font-semibold text-muted-foreground">
+              Tìm theo số điện thoại
+            </div>
+            {phoneLookupLoading ? (
+              <div className="flex items-center gap-2 px-2 py-2.5 text-xs text-muted-foreground">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                <span>Đang tra cứu tài khoản…</span>
+              </div>
+            ) : phoneLookupError ? (
+              <div className="px-2 py-2 text-xs text-muted-foreground">{phoneLookupError}</div>
+            ) : phoneLookupResult ? (
               <Button
                 type="button"
-                variant="outline"
-                size="xs"
-                onClick={() => {
-                  setSearchQuery("");
-                  setUnreadOnly(false);
-                  setSelectedLabelId(null);
-                  setThreadFilter("all");
-                }}
+                variant="ghost"
+                onClick={() =>
+                  setProfileModalUser({
+                    userId: phoneLookupResult.user_id,
+                    name: phoneLookupResult.display_name || phoneLookupResult.zalo_name,
+                    avatar: phoneLookupResult.avatar,
+                  })
+                }
+                className="flex h-auto w-full items-center justify-between gap-2.5 rounded-md px-2.5 py-2 text-left font-normal"
               >
-                Xóa bộ lọc
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <UserAvatar
+                    id={phoneLookupResult.user_id}
+                    name={phoneLookupResult.display_name || phoneLookupResult.zalo_name}
+                    avatarUrl={phoneLookupResult.avatar}
+                    size={36}
+                  />
+                  <span className="flex min-w-0 flex-col">
+                    <span className="truncate text-sm font-medium text-foreground">
+                      {phoneLookupResult.display_name || phoneLookupResult.zalo_name}
+                    </span>
+                    <span className="truncate text-xs text-muted-foreground tabular-nums">
+                      {phoneLookupResult.phone || trimmedSearch}
+                    </span>
+                  </span>
+                </span>
+                <ChevronRight
+                  className="h-4 w-4 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
               </Button>
             ) : null}
           </div>
-        ) : (
+        ) : null}
+
+        {searchActive && trimmedSearch ? (
+          <div className="flex flex-col gap-3 px-2 py-2">
+            {(searchTab === "all" || searchTab === "contacts") &&
+            searchResults.contacts.length > 0 ? (
+              <div className="flex flex-col gap-0.5">
+                <div className="px-2 pb-1 text-xs font-semibold text-muted-foreground">
+                  Liên hệ ({searchResults.contacts.length})
+                </div>
+                {(searchTab === "all"
+                  ? searchResults.contacts.slice(0, 5)
+                  : searchResults.contacts
+                ).map(({ thread: t, matchedMemberName }) => (
+                  <Button
+                    key={t.id}
+                    type="button"
+                    variant="ghost"
+                    onClick={() => {
+                      setActiveSection("chat");
+                      setInChatSearchOpen(false);
+                      selectThread(t.id);
+                      const next = recordRecentSearch<RecentThreadSearch>(
+                        searchStorageKey,
+                        { id: t.id, name: t.name, avatar: t.avatar ?? "", is_group: t.is_group },
+                        (entry) => entry.id,
+                      );
+                      setRecentSearches(next);
+                      syncRecentSearchesToServer(next);
+                      closeSearch();
+                    }}
+                    className="flex h-auto items-center justify-start gap-2.5 px-2.5 py-2 text-left font-normal"
+                  >
+                    <UserAvatar
+                      id={t.id}
+                      name={t.name}
+                      avatarUrl={t.avatar}
+                      isGroup={t.is_group}
+                      size={34}
+                    />
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate text-sm font-medium text-foreground">
+                        <HighlightedText text={t.name || t.id} query={trimmedSearch} />
+                      </span>
+                      {matchedMemberName ? (
+                        <span className="truncate text-xs text-muted-foreground">
+                          Thành viên:{" "}
+                          <HighlightedText text={matchedMemberName} query={trimmedSearch} />
+                        </span>
+                      ) : null}
+                    </span>
+                  </Button>
+                ))}
+                {searchTab === "all" && searchResults.contacts.length > 5 ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="xs"
+                    onClick={() => setSearchTab("contacts")}
+                    className="mx-2 mt-1 h-7 text-xs"
+                  >
+                    Xem tất cả liên hệ
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+
+            {(searchTab === "all" || searchTab === "messages") &&
+            searchResults.messages.length > 0 ? (
+              <div className="flex flex-col gap-0.5 border-t border-border pt-2">
+                <div className="px-2 pb-1 text-xs font-semibold text-muted-foreground">
+                  Tin nhắn ({searchResults.messages.length})
+                </div>
+                {(searchTab === "all"
+                  ? searchResults.messages.slice(0, 5)
+                  : searchResults.messages.slice(0, 50)
+                ).map(({ thread: t, msg: m, msgKey }) => (
+                  <Button
+                    key={`${t.id}_${msgKey}`}
+                    type="button"
+                    variant="ghost"
+                    onClick={() => {
+                      setActiveSection("chat");
+                      setInChatSearchOpen(false);
+                      selectThread(t.id);
+                      setQuoteHighlightId(msgKey);
+                      closeSearch();
+                    }}
+                    className="flex h-auto items-center justify-start gap-2.5 px-2.5 py-2 text-left font-normal"
+                  >
+                    <UserAvatar
+                      id={t.id}
+                      name={t.name}
+                      avatarUrl={t.avatar}
+                      isGroup={t.is_group}
+                      size={34}
+                    />
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="truncate text-xs font-semibold text-foreground">
+                          {t.name || t.id}
+                        </span>
+                        <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+                          {m.time}
+                        </span>
+                      </span>
+                      <span className="truncate text-xs text-muted-foreground">
+                        <HighlightedText
+                          text={buildSearchSnippet(cleanSidebarPreview(m.text), trimmedSearch)}
+                          query={trimmedSearch}
+                        />
+                      </span>
+                    </span>
+                  </Button>
+                ))}
+                {searchTab === "all" && searchResults.messages.length > 5 ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="xs"
+                    onClick={() => setSearchTab("messages")}
+                    className="mx-2 mt-1 h-7 text-xs"
+                  >
+                    Xem tất cả tin nhắn
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+
+            {(searchTab === "all" || searchTab === "files") && searchResults.files.length > 0 ? (
+              <div className="flex flex-col gap-0.5 border-t border-border pt-2">
+                <div className="px-2 pb-1 text-xs font-semibold text-muted-foreground">
+                  File ({searchResults.files.length})
+                </div>
+                {(searchTab === "all"
+                  ? searchResults.files.slice(0, 5)
+                  : searchResults.files.slice(0, 50)
+                ).map(({ thread: t, msg: m, msgKey }) => (
+                  <Button
+                    key={`file_${t.id}_${msgKey}`}
+                    type="button"
+                    variant="ghost"
+                    onClick={() => {
+                      setActiveSection("chat");
+                      setInChatSearchOpen(false);
+                      selectThread(t.id);
+                      setQuoteHighlightId(msgKey);
+                      closeSearch();
+                    }}
+                    className="flex h-auto items-center justify-start gap-2.5 px-2.5 py-2 text-left font-normal"
+                  >
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                      <FileText className="h-4 w-4" aria-hidden="true" />
+                    </span>
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate text-xs font-medium text-foreground">
+                        <HighlightedText
+                          text={m.link_title || cleanSidebarPreview(m.text)}
+                          query={trimmedSearch}
+                        />
+                      </span>
+                      <span className="truncate text-[11px] text-muted-foreground">
+                        {t.name || t.id} · {m.time}
+                      </span>
+                    </span>
+                  </Button>
+                ))}
+                {searchTab === "all" && searchResults.files.length > 5 ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="xs"
+                    onClick={() => setSearchTab("files")}
+                    className="mx-2 mt-1 h-7 text-xs"
+                  >
+                    Xem tất cả file
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+
+            {!isPhoneSearchQuery &&
+            ((searchTab === "all" &&
+              searchResults.contacts.length === 0 &&
+              searchResults.messages.length === 0 &&
+              searchResults.files.length === 0) ||
+              (searchTab === "contacts" && searchResults.contacts.length === 0) ||
+              (searchTab === "messages" && searchResults.messages.length === 0) ||
+              (searchTab === "files" && searchResults.files.length === 0)) ? (
+              <div className="px-2 py-8 text-center text-xs text-muted-foreground">
+                Không tìm thấy kết quả phù hợp
+              </div>
+            ) : null}
+          </div>
+        ) : !(searchActive && !searchQuery.trim()) && visibleThreads.length === 0 ? (
+          isPhoneSearchQuery ? null : (
+            <div className="flex flex-col items-center gap-2 p-6 text-center text-sm text-muted-foreground">
+              <span>
+                {threads.length === 0
+                  ? isSyncing
+                    ? "Đang đồng bộ danh sách hội thoại…"
+                    : "Chưa có hội thoại nào"
+                  : "Không có hội thoại phù hợp"}
+              </span>
+              {threads.length > 0 &&
+              (searchQuery.trim() ||
+                unreadOnly ||
+                selectedLabelId !== null ||
+                threadFilter !== "all") ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setUnreadOnly(false);
+                    setSelectedLabelId(null);
+                    setThreadFilter("all");
+                  }}
+                >
+                  Xóa bộ lọc
+                </Button>
+              ) : null}
+            </div>
+          )
+        ) : !(searchActive && !searchQuery.trim()) ? (
           <div style={{ height: virtualizer.getTotalSize() }} className="relative w-full">
             {virtualizer.getVirtualItems().map((vRow) => {
               const t = visibleThreads.at(vRow.index);
@@ -850,13 +1260,16 @@ export function ThreadsSidebar() {
                             hasDot ? "font-medium text-foreground" : "text-muted-foreground",
                           )}
                         >
-                          {t.presentation.last_outgoing &&
-                          !t.preview.startsWith("Bạn:") &&
-                          !t.preview.startsWith("You:")
-                            ? `Bạn: ${t.preview || "Hình ảnh"}`
-                            : t.is_group && t.presentation.last_sender && !t.preview.includes(":")
-                              ? `${t.presentation.last_sender}: ${t.preview}`
-                              : t.preview || "Chưa có tin nhắn"}
+                          {(() => {
+                            const cleaned = cleanSidebarPreview(t.preview);
+                            return t.presentation.last_outgoing &&
+                              !cleaned.startsWith("Bạn:") &&
+                              !cleaned.startsWith("You:")
+                              ? `Bạn: ${cleaned || "Hình ảnh"}`
+                              : t.is_group && t.presentation.last_sender && !cleaned.includes(":")
+                                ? `${t.presentation.last_sender}: ${cleaned}`
+                                : cleaned || "Chưa có tin nhắn";
+                          })()}
                         </span>
                         <span className="inline-flex shrink-0 items-center gap-1">
                           {threadLabel ? (
@@ -880,7 +1293,14 @@ export function ThreadsSidebar() {
                             <BellOff className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
                           ) : null}
                           {unread > 0 ? (
-                            <Badge className="h-4 min-w-4 border-transparent bg-destructive px-1 text-[10px] leading-none font-semibold text-destructive-foreground tabular-nums">
+                            <Badge
+                              className={cn(
+                                "h-4 min-w-4 border-transparent px-1 text-[10px] leading-none font-semibold tabular-nums",
+                                muted
+                                  ? "bg-muted text-muted-foreground"
+                                  : "bg-destructive text-destructive-foreground",
+                              )}
+                            >
                               {unread > 99 ? "99+" : unread}
                             </Badge>
                           ) : t.unread.marked_unread ? (
@@ -1036,7 +1456,7 @@ export function ThreadsSidebar() {
               );
             })}
           </div>
-        )}
+        ) : null}
       </div>
       <AlertDialog
         open={pendingDeleteThread !== null}

@@ -1,12 +1,112 @@
 use super::CoreEngine;
 use crate::core::events::CoreEvent;
 use crate::protocol::social::friends::{
-    accept_friend_request, check_friendship_status, dismiss_friend_recommendation,
-    find_user_by_phone, get_incoming_friend_requests, get_user_online_status,
-    reject_friend_request, send_friend_request, undo_friend_request, FriendshipStatus,
+    accept_friend_request, block_user, check_friendship_status, dismiss_friend_recommendation,
+    find_user_by_phone, get_incoming_friend_requests, get_user_online_status, get_user_profile,
+    reject_friend_request, remove_friend, report_user, send_friend_request, unblock_user,
+    undo_friend_request, FriendshipStatus, UserProfileDetail,
 };
 
 impl CoreEngine {
+    pub async fn fetch_user_profile(&self, user_id: String) -> Result<UserProfileDetail, String> {
+        let s = self.session_snapshot();
+        get_user_profile(&s, &user_id)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    pub async fn update_my_profile(
+        &self,
+        name: String,
+        gender: i64,
+        dob: String,
+        status: Option<String>,
+    ) -> Result<(), String> {
+        let s = self.session_snapshot();
+        let ack = crate::protocol::social::friends::update_my_profile(
+            &s,
+            &name,
+            gender,
+            &dob,
+            status.as_deref(),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        let code = ack.error_code.unwrap_or(0);
+        if code == 0 {
+            Ok(())
+        } else {
+            let msg = ack
+                .error_message
+                .as_deref()
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("Cập nhật thông tin thất bại (mã {code})"));
+            Err(msg)
+        }
+    }
+
+    pub async fn block_user(&self, user_id: String) -> Result<(), String> {
+        let s = self.session_snapshot();
+        let ack = block_user(&s, &user_id).await.map_err(|e| e.to_string())?;
+        if !ack.is_ok() {
+            return Err(ack
+                .error_message
+                .unwrap_or_else(|| "Không thể chặn người dùng".into()));
+        }
+        Ok(())
+    }
+
+    pub async fn unblock_user(&self, user_id: String) -> Result<(), String> {
+        let s = self.session_snapshot();
+        let ack = unblock_user(&s, &user_id)
+            .await
+            .map_err(|e| e.to_string())?;
+        if !ack.is_ok() {
+            return Err(ack
+                .error_message
+                .unwrap_or_else(|| "Không thể bỏ chặn".into()));
+        }
+        Ok(())
+    }
+
+    pub async fn remove_friend(&self, user_id: String) -> Result<(), String> {
+        let s = self.session_snapshot();
+        let ack = remove_friend(&s, &user_id)
+            .await
+            .map_err(|e| e.to_string())?;
+        if !ack.is_ok() {
+            return Err(ack
+                .error_message
+                .unwrap_or_else(|| "Không thể xóa kết bạn".into()));
+        }
+        self.emit(CoreEvent::FriendStatusChecked {
+            user_id,
+            status: FriendshipStatus::Stranger,
+            online: None,
+        });
+        Ok(())
+    }
+
+    pub async fn report_user(
+        &self,
+        user_id: String,
+        reason: i64,
+        content: Option<String>,
+    ) -> Result<(), String> {
+        let s = self.session_snapshot();
+        let ack = report_user(&s, &user_id, reason, content.as_deref())
+            .await
+            .map_err(|e| e.to_string())?;
+        if !ack.is_ok() {
+            return Err(ack
+                .error_message
+                .unwrap_or_else(|| "Không thể gửi báo cáo".into()));
+        }
+        Ok(())
+    }
+
     pub async fn check_friend_status(&self, user_id: String) {
         let s = self.session_snapshot();
         let show_online_status = self.settings().show_online_status;

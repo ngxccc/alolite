@@ -1,5 +1,5 @@
 import { useUIStore } from "@/stores";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Download,
   ExternalLink,
@@ -59,6 +59,83 @@ export function StickerMessageMedia({ msg }: { msg: ChatMessage }) {
       size={128}
       className="transition-transform select-none"
     />
+  );
+}
+
+function PhotoAlbumCell({
+  msg,
+  onOpenViewer,
+  wrapCell,
+}: {
+  msg: ChatMessage;
+  onOpenViewer: (texKey: string, fullUrl: string) => void;
+  wrapCell?: (msg: ChatMessage, node: ReactNode) => ReactNode;
+}) {
+  const { initialSrc, fallbackSrc, fullUrl } = resolvePhotoMediaUrls(msg);
+  const [src, setSrc] = useState(initialSrc);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const key = `img_${msg.id || msg.ts}`;
+
+  useEffect(() => {
+    setSrc(initialSrc);
+    setLoadFailed(false);
+  }, [initialSrc]);
+
+  const cellButton = (
+    <Button
+      type="button"
+      variant="ghost"
+      aria-label={msg.link_title ? `Xem ảnh: ${msg.link_title}` : "Xem ảnh phóng to"}
+      onClick={() => onOpenViewer(key, fullUrl)}
+      className="relative aspect-square h-full w-full cursor-zoom-in overflow-hidden rounded-none bg-muted p-0 hover:bg-transparent"
+    >
+      {src && !loadFailed ? (
+        <img
+          src={src}
+          alt={msg.link_title ?? "Hình ảnh"}
+          loading="lazy"
+          decoding="async"
+          onError={() => {
+            if (fallbackSrc && fallbackSrc !== src) {
+              setSrc(fallbackSrc);
+            } else {
+              setLoadFailed(true);
+            }
+          }}
+          className="h-full w-full object-cover transition-transform duration-150 hover:scale-[1.02]"
+        />
+      ) : (
+        <span className="flex h-full w-full items-center justify-center text-muted-foreground">
+          <ImageOff className="size-5" aria-hidden="true" />
+        </span>
+      )}
+    </Button>
+  );
+
+  return wrapCell ? wrapCell(msg, cellButton) : cellButton;
+}
+
+export function PhotoAlbumGrid({
+  items,
+  onOpenViewer,
+  wrapCell,
+}: {
+  items: readonly { msg: ChatMessage; msgKey: string }[];
+  onOpenViewer: (msg: ChatMessage, texKey: string, fullUrl: string) => void;
+  wrapCell?: (msg: ChatMessage, node: ReactNode) => ReactNode;
+}) {
+  const colsClass = items.length === 2 || items.length === 4 ? "grid-cols-2" : "grid-cols-3";
+  return (
+    <div className={cn("grid w-72 gap-0.5 sm:w-80", colsClass)}>
+      {items.map((item) => (
+        <PhotoAlbumCell
+          key={item.msgKey}
+          msg={item.msg}
+          onOpenViewer={(texKey, fullUrl) => onOpenViewer(item.msg, texKey, fullUrl)}
+          wrapCell={wrapCell}
+        />
+      ))}
+    </div>
   );
 }
 
@@ -330,11 +407,28 @@ export function FileMessageMedia({
   );
 }
 
+function resolveLinkHostname(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./i, "");
+  } catch {
+    return rawUrl;
+  }
+}
+
 export function LinkPreviewCard({ msg }: { msg: ChatMessage }) {
   const linkUrl = msg.link_url?.trim() ?? "";
   const sourceKey = `msg:${msg.id || msg.ts}`;
   const isScanning = useUIStore((s) => Boolean(linkUrl && s.scanningExternalUrl === sourceKey));
   if (!linkUrl) return null;
+
+  const hostname = resolveLinkHostname(linkUrl);
+  const rawTitle = msg.link_title?.trim() ?? "";
+  const rawDesc = msg.link_desc?.trim() ?? "";
+  const isTitleRawUrl = !rawTitle || /^https?:\/\//i.test(rawTitle) || rawTitle === linkUrl;
+  const displayTitle = !isTitleRawUrl ? rawTitle : rawDesc || hostname;
+  const displayDesc = !isTitleRawUrl ? rawDesc : "";
+  const displaySource = msg.link_src?.trim() || hostname;
+
   return (
     <Button
       type="button"
@@ -342,52 +436,47 @@ export function LinkPreviewCard({ msg }: { msg: ChatMessage }) {
       disabled={isScanning}
       aria-busy={isScanning}
       onClick={() => void openSafeExternalUrl(linkUrl, sourceKey)}
-      className="mt-2 block h-auto w-full max-w-90 rounded-[6px] border border-border/60 bg-card p-2.5 text-left font-normal whitespace-normal text-card-foreground transition-colors hover:border-border hover:bg-accent/50"
+      className="mt-2 flex h-auto w-full max-w-85 flex-col items-stretch overflow-hidden rounded-lg border border-border bg-card p-0 text-left font-normal whitespace-normal text-card-foreground transition-colors hover:bg-accent/50"
     >
       {msg.link_thumb ? (
         <img
           src={msg.link_thumb}
-          alt={msg.link_title ?? ""}
+          alt={displayTitle}
           loading="lazy"
-          className="mb-2 w-full rounded-lg object-cover"
-          style={{ maxHeight: 140 }}
+          className="h-36 w-full border-b border-border/60 object-cover"
         />
       ) : null}
-      <div className="flex items-start gap-1.5">
-        {!msg.link_thumb ? (
-          isScanning ? (
-            <Loader2
-              className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-primary"
-              aria-hidden="true"
-            />
-          ) : (
-            <ExternalLink className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
-          )
-        ) : null}
-        <div className="min-w-0">
-          <div className="truncate text-sm font-semibold text-foreground">
-            {msg.link_title ?? linkUrl}
+      <div className="flex min-w-0 flex-col gap-1 p-2.5">
+        <div className="line-clamp-2 text-sm leading-snug font-semibold text-foreground">
+          {displayTitle}
+        </div>
+        {displayDesc ? (
+          <div className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+            {displayDesc}
           </div>
-          {msg.link_desc ? (
-            <div className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{msg.link_desc}</div>
-          ) : null}
+        ) : null}
+        <div className="flex items-center gap-1.5 pt-0.5 text-xs text-primary">
           {isScanning ? (
-            <div className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
-              {msg.link_thumb ? (
-                <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
-              ) : null}
-              <span>Đang kiểm tra an toàn liên kết…</span>
-            </div>
-          ) : msg.link_src ? (
-            <div className="mt-1 truncate text-xs text-primary">{msg.link_src}</div>
-          ) : null}
+            <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
+          ) : (
+            <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+          )}
+          <span className="truncate">
+            {isScanning ? "Đang kiểm tra an toàn liên kết…" : displaySource}
+          </span>
         </div>
       </div>
     </Button>
   );
 }
 
-export function CallCardMedia({ callCard }: { callCard: CallCardMeta }) {
+export function CallCardMedia({
+  callCard,
+  onCallBack,
+}: {
+  callCard: CallCardMeta;
+  onCallBack?: (isVideo: boolean) => void;
+}) {
   const renderIcon = () => {
     if (callCard.isVideo) {
       return <Video className="h-4.5 w-4.5" aria-hidden="true" />;
@@ -409,32 +498,57 @@ export function CallCardMedia({ callCard }: { callCard: CallCardMeta }) {
   };
 
   return (
-    <div className="flex min-w-50 items-center gap-2.5">
-      <div
-        className={cn(
-          "grid h-9 w-9 shrink-0 place-items-center rounded-full",
-          callCard.isOutgoing
-            ? callCard.isMissedOrFailed
-              ? "bg-card text-destructive"
-              : "bg-bubble-out-foreground/15 text-bubble-out-foreground"
-            : callCard.isMissedOrFailed
-              ? "bg-destructive/15 text-destructive"
-              : "bg-online/15 text-online",
-        )}
-      >
-        {renderIcon()}
-      </div>
-      <div>
-        <div className="text-sm font-bold">{callCard.title}</div>
+    <div className="flex min-w-52 flex-col gap-2">
+      <div className="flex items-center gap-2.5">
         <div
           className={cn(
-            "text-xs tabular-nums",
-            callCard.isOutgoing ? "text-bubble-out-foreground/85" : "text-muted-foreground",
+            "grid h-9 w-9 shrink-0 place-items-center rounded-full",
+            callCard.isOutgoing
+              ? callCard.isMissedOrFailed
+                ? "bg-card text-destructive"
+                : "bg-bubble-out-foreground/15 text-bubble-out-foreground"
+              : callCard.isMissedOrFailed
+                ? "bg-destructive/15 text-destructive"
+                : "bg-online/15 text-online",
           )}
         >
-          {callCard.subtitle}
+          {renderIcon()}
+        </div>
+        <div className="min-w-0">
+          <div
+            className={cn(
+              "text-sm font-semibold",
+              !callCard.isOutgoing && callCard.isMissedOrFailed && "text-destructive",
+            )}
+          >
+            {callCard.title}
+          </div>
+          <div
+            className={cn(
+              "text-xs tabular-nums",
+              callCard.isOutgoing ? "text-bubble-out-foreground/85" : "text-muted-foreground",
+            )}
+          >
+            {callCard.subtitle}
+          </div>
         </div>
       </div>
+      {onCallBack ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          onClick={() => onCallBack(callCard.isVideo)}
+          className={cn(
+            "h-7 w-full rounded-md border-t pt-1 text-xs font-semibold",
+            callCard.isOutgoing
+              ? "border-bubble-out-foreground/20 text-bubble-out-foreground hover:bg-bubble-out-foreground/10 hover:text-bubble-out-foreground"
+              : "border-border text-primary hover:bg-accent hover:text-primary",
+          )}
+        >
+          Gọi lại
+        </Button>
+      ) : null}
     </div>
   );
 }

@@ -22,6 +22,7 @@ allow = [
   "CC0-1.0",
   "Unlicense",
   "CDLA-Permissive-2.0",
+  "BSL-1.0",
 ]
 exceptions = [{ allow = ["blessing", "WTFPL"], crate = "sqlcipher-src" }]
 [licenses.private]

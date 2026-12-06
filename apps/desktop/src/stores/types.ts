@@ -39,3 +39,9 @@ export interface UnsafeUrlPromptState {
   url: string;
   verdict: "unsafe" | "invalid_scheme";
 }
+
+export interface ProfileModalTarget {
+  userId: string;
+  name: string;
+  avatar?: string;
+}
