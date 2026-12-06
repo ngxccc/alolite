@@ -1,4 +1,4 @@
-import { Star, Undo2 } from "lucide-react";
+import { Check, Star, Undo2 } from "lucide-react";
 import { RichCardMedia } from "./rich-card";
 import { reactMessage } from "@/shared/commands";
 import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
@@ -39,6 +39,7 @@ import type { ResolvedSender } from "./use-sender-lookup";
 
 interface MessageBubbleProps {
   msg: ChatMessage;
+  msgKey: string;
   thread: Thread;
   albumItems?: readonly TimelineMessageItem[];
   isGroupedWithPrev: boolean;
@@ -57,6 +58,7 @@ interface MessageBubbleProps {
 
 export function MessageBubble({
   msg,
+  msgKey,
   thread,
   albumItems,
   isGroupedWithPrev,
@@ -77,6 +79,9 @@ export function MessageBubble({
     (s) => s.settings?.preserve_recalled_messages ?? true,
   );
   const reactToMessage = useChatStore((s) => s.reactToMessage);
+  const selectionMode = useChatStore((s) => s.selectionMode);
+  const isSelected = useChatStore((s) => s.selectedMsgKeys.includes(msgKey));
+  const toggleMsgSelection = useChatStore((s) => s.toggleMsgSelection);
   const inlineVideoSupported = useUIStore((s) => s.inlineVideoSupported);
   const inlineVideoReason = useUIStore((s) => s.inlineVideoReason);
   const showToast = useUIStore((s) => s.showToast);
@@ -145,11 +150,49 @@ export function MessageBubble({
         <MessageReactionsChip reactions={msg.reactions} isOutgoing={false} />
       </div>
     );
-    return (
+    const renderedPoll = (
       <ContextMenu>
         <ContextMenuTrigger render={centeredPoll} />
-        <MessageContextMenu msg={msg} thread={thread} onSelectReaction={handleReaction} />
+        <MessageContextMenu
+          msg={msg}
+          msgKey={msgKey}
+          thread={thread}
+          onSelectReaction={handleReaction}
+        />
       </ContextMenu>
+    );
+    if (!selectionMode) return renderedPoll;
+    return (
+      <div
+        role="checkbox"
+        aria-checked={isSelected}
+        aria-label={isSelected ? "Bỏ chọn bình chọn" : "Chọn bình chọn"}
+        tabIndex={0}
+        onClick={() => toggleMsgSelection(msgKey)}
+        onKeyDown={(e) => {
+          if (e.key === " " || e.key === "Enter") {
+            e.preventDefault();
+            toggleMsgSelection(msgKey);
+          }
+        }}
+        className={cn(
+          "flex w-full cursor-pointer items-start gap-2.5 rounded-lg px-1.5 py-1 transition-colors",
+          isSelected ? "bg-primary/10" : "hover:bg-accent/40",
+        )}
+      >
+        <span
+          aria-hidden="true"
+          className={cn(
+            "mt-3 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors",
+            isSelected
+              ? "border-primary bg-primary text-primary-foreground"
+              : "border-muted-foreground/40 bg-background",
+          )}
+        >
+          {isSelected ? <Check className="h-3 w-3" /> : null}
+        </span>
+        <div className="pointer-events-none flex min-w-0 flex-1 flex-col">{renderedPoll}</div>
+      </div>
     );
   }
   const isRecalled = bubble.kind === "recalled";
@@ -450,12 +493,55 @@ export function MessageBubble({
     </ChatBubble>
   );
 
-  if (isRecalled || isAlbum) return bubbleContent;
-
-  return (
+  const renderedBubble =
+    isRecalled || isAlbum ? (
+      bubbleContent
+    ) : (
     <ContextMenu>
       <ContextMenuTrigger render={bubbleContent} />
-      <MessageContextMenu msg={msg} thread={thread} onSelectReaction={handleReaction} />
+      <MessageContextMenu
+        msg={msg}
+        msgKey={msgKey}
+        thread={thread}
+        onSelectReaction={handleReaction}
+      />
     </ContextMenu>
+  );
+
+  if (!selectionMode) {
+    return renderedBubble;
+  }
+
+  return (
+    <div
+      role="checkbox"
+      aria-checked={isSelected}
+      aria-label={isSelected ? "Bỏ chọn tin nhắn" : "Chọn tin nhắn"}
+      tabIndex={0}
+      onClick={() => toggleMsgSelection(msgKey)}
+      onKeyDown={(e) => {
+        if (e.key === " " || e.key === "Enter") {
+          e.preventDefault();
+          toggleMsgSelection(msgKey);
+        }
+      }}
+      className={cn(
+        "flex w-full cursor-pointer items-start gap-2.5 rounded-lg px-1.5 py-1 transition-colors",
+        isSelected ? "bg-primary/10" : "hover:bg-accent/40",
+      )}
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          "mt-1.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors",
+          isSelected
+            ? "border-primary bg-primary text-primary-foreground"
+            : "border-muted-foreground/40 bg-background",
+        )}
+      >
+        {isSelected ? <Check className="h-3 w-3" /> : null}
+      </span>
+      <div className="pointer-events-none flex min-w-0 flex-1 flex-col">{renderedBubble}</div>
+    </div>
   );
 }

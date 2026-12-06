@@ -13,27 +13,41 @@ import { useChatStore, useUIStore } from "@/stores";
 
 export function ForwardModal() {
   const forwardMsg = useChatStore((s) => s.forwardMsg);
-  if (!forwardMsg) return null;
-  return <ForwardModalBody forwardMsg={forwardMsg} />;
+  const forwardBatch = useChatStore((s) => s.forwardBatch);
+  if (!forwardMsg && forwardBatch.length === 0) return null;
+  const items = forwardBatch.length > 0 ? forwardBatch : forwardMsg ? [forwardMsg] : [];
+  return <ForwardModalBody items={items} isBatch={forwardBatch.length > 0} />;
 }
 
-function ForwardModalBody({ forwardMsg }: { forwardMsg: ChatMessage }) {
+function ForwardModalBody({ items, isBatch }: { items: ChatMessage[]; isBatch: boolean }) {
   const setForwardMsg = useChatStore((s) => s.setForwardMsg);
+  const setForwardBatch = useChatStore((s) => s.setForwardBatch);
+  const clearSelectionMode = useChatStore((s) => s.clearSelectionMode);
   const threads = useChatStore((s) => s.threads);
   const showToast = useUIStore((s) => s.showToast);
   const [filter, setFilter] = useState("");
 
-  const preview = forwardMsg.sticker_id
-    ? "[Nhãn dán]"
-    : stripFallbackMediaPrefix(forwardMsg.text).slice(0, 80);
+  const first = items[0];
+  const preview =
+    items.length > 1
+      ? `${items.length} tin nhắn đã chọn`
+      : first?.sticker_id
+        ? "[Nhãn dán]"
+        : stripFallbackMediaPrefix(first?.text ?? "").slice(0, 80);
   const candidates = threads.filter((t) => matchesVnQuery(t.name, filter));
 
+  const closeModal = () => {
+    setForwardMsg(null);
+    setForwardBatch([]);
+  };
+
   return (
-    <Dialog open onOpenChange={(open) => !open && setForwardMsg(null)}>
+    <Dialog open onOpenChange={(open) => !open && closeModal()}>
       <DialogContent className="max-w-md overflow-hidden">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base font-semibold">
-            <Forward className="h-4.5 w-4.5 text-primary" /> Chuyển tiếp tin nhắn
+            <Forward className="h-4.5 w-4.5 text-primary" />{" "}
+            {items.length > 1 ? `Chuyển tiếp ${items.length} tin nhắn` : "Chuyển tiếp tin nhắn"}
           </DialogTitle>
         </DialogHeader>
 
@@ -67,9 +81,31 @@ function ForwardModalBody({ forwardMsg }: { forwardMsg: ChatMessage }) {
                   type="button"
                   variant="ghost"
                   onClick={() => {
-                    void forwardMessage(t.id, t.is_group, forwardMsg);
-                    setForwardMsg(null);
-                    showToast(`Đang chuyển tiếp tới ${t.name}`);
+                    void (async () => {
+                      let failed = 0;
+                      for (const item of items) {
+                        try {
+                          await forwardMessage(t.id, t.is_group, item);
+                        } catch {
+                          failed += 1;
+                        }
+                      }
+                      if (failed > 0) {
+                        showToast(
+                          `Không thể chuyển tiếp ${failed}/${items.length} tin nhắn`,
+                          "error",
+                        );
+                      }
+                    })();
+                    closeModal();
+                    if (isBatch) {
+                      clearSelectionMode();
+                    }
+                    showToast(
+                      items.length > 1
+                        ? `Đang chuyển tiếp ${items.length} tin nhắn tới ${t.name}`
+                        : `Đang chuyển tiếp tới ${t.name}`,
+                    );
                   }}
                   className="flex h-auto cursor-pointer items-center justify-start gap-3 rounded-md px-2.5 py-2 text-left text-sm font-medium transition hover:bg-accent hover:text-accent-foreground"
                 >
