@@ -35,6 +35,8 @@ export function resetAccountSession(options: ResetAccountSessionOptions = {}): v
   ui.setInChatSearchOpen(false);
   ui.setInChatSearchQuery("");
   ui.setImageViewerState(null);
+  ui.setVideoViewerState(null);
+  ui.setInfoDrawerView("main", "photos");
   ui.setPhoneSyncOpen(false);
   ui.setWipeConfirmOpen(false);
   if (options.closeSettings ?? true) {

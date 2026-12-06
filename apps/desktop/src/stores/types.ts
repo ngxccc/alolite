@@ -23,6 +23,18 @@ export interface ImageViewerState {
   time: string;
 }
 
+export interface VideoViewerState {
+  videoUrl: string;
+  posterUrl?: string;
+  fileName: string;
+  title: string;
+  sender: string;
+  time: string;
+}
+
+export type InfoDrawerView = "main" | "members" | "media";
+export type InfoDrawerMediaTab = "photos" | "files" | "links";
+
 export interface UnsafeUrlPromptState {
   url: string;
   verdict: "unsafe" | "invalid_scheme";

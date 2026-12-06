@@ -1,11 +1,17 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { toast as sonnerToast } from "sonner";
-import { copyImageToClipboard, downloadFile, formatIpcError } from "@/shared/commands";
+import {
+  copyImageToClipboard,
+  downloadFile,
+  formatIpcError,
+  openExternalUrl,
+} from "@/shared/commands";
 import { attachContextMenuGuard } from "@/shared/lib/context-menu-guard";
 import { WifiOff } from "lucide-react";
 import { Button } from "@/shared/ui/button";
 import { Card } from "@/shared/ui/card";
 import { ImageViewerModal } from "@/shared/ui/image-viewer-modal";
+import { VideoViewerModal } from "@/shared/ui/video-viewer-modal";
 import { Toaster } from "@/shared/ui/sonner";
 import { TooltipProvider } from "@/shared/ui/tooltip";
 import { LoginView } from "@/features/auth/components/login-view";
@@ -57,6 +63,8 @@ export function App() {
   const activeSection = useUIStore((s) => s.activeSection);
   const imageViewer = useUIStore((s) => s.imageViewerState);
   const setImageViewerState = useUIStore((s) => s.setImageViewerState);
+  const videoViewer = useUIStore((s) => s.videoViewerState);
+  const setVideoViewerState = useUIStore((s) => s.setVideoViewerState);
   const hasForwardMsg = useChatStore((s) => s.forwardMsg !== null);
   const bootstrapped = useAuthStore((s) => s.bootstrapped);
   const loggedIn = useAuthStore((s) => s.loggedIn);
@@ -208,6 +216,13 @@ export function App() {
           }
         }}
         onClose={() => setImageViewerState(null)}
+      />
+      <VideoViewerModal
+        viewer={videoViewer}
+        downloadDir={downloadDir}
+        onDownload={(url, fileName, dir) => void downloadFile(url, fileName, dir)}
+        onOpenExternal={(url) => void openExternalUrl(url)}
+        onClose={() => setVideoViewerState(null)}
       />
 
       <Toaster

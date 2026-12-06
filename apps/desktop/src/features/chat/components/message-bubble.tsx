@@ -73,6 +73,7 @@ export function MessageBubble({
   const inlineVideoReason = useUIStore((s) => s.inlineVideoReason);
   const showToast = useUIStore((s) => s.showToast);
   const setImageViewerState = useUIStore((s) => s.setImageViewerState);
+  const setVideoViewerState = useUIStore((s) => s.setVideoViewerState);
   const setStatusMessage = useUIStore((s) => s.setStatusMessage);
 
   const handleReaction = (reaction: string) => {
@@ -232,6 +233,16 @@ export function MessageBubble({
               flush={isFlushMedia}
               inlineVideoSupported={inlineVideoSupported}
               inlineVideoReason={inlineVideoReason}
+              onOpenVideo={(videoUrl, posterUrl, fileName) =>
+                setVideoViewerState({
+                  videoUrl,
+                  posterUrl,
+                  fileName,
+                  title: msg.link_title ?? "",
+                  sender: senderInfo?.name ?? msg.sender,
+                  time: msg.time,
+                })
+              }
               onNotify={(message) => showToast(message)}
             />
           ) : bubble.kind === "photo" ? (

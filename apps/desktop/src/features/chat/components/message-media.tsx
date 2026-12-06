@@ -177,6 +177,7 @@ export function VideoMessageMedia({
   flush = false,
   inlineVideoSupported,
   inlineVideoReason,
+  onOpenVideo,
   onNotify,
 }: {
   msg: ChatMessage;
@@ -185,10 +186,9 @@ export function VideoMessageMedia({
   flush?: boolean;
   inlineVideoSupported: boolean;
   inlineVideoReason: string | null;
+  onOpenVideo: (videoUrl: string, posterUrl: string | undefined, fileName: string) => void;
   onNotify: (message: string) => void;
 }) {
-  const [playing, setPlaying] = useState(false);
-  const [playbackError, setPlaybackError] = useState(false);
   const [blockedClick, setBlockedClick] = useState(false);
   const [posterFailed, setPosterFailed] = useState(false);
   const videoUrl = msg.link_url ?? "";
@@ -196,8 +196,6 @@ export function VideoMessageMedia({
   const fileName = resolveVideoFileName(msg.link_title);
 
   useEffect(() => {
-    setPlaying(false);
-    setPlaybackError(false);
     setBlockedClick(false);
     setPosterFailed(false);
   }, [videoUrl, posterUrl]);
@@ -208,25 +206,7 @@ export function VideoMessageMedia({
 
   return (
     <div className={cn("flex flex-col", !flush && "gap-1.5")}>
-      {videoUrl && inlineVideoSupported && playing && !playbackError ? (
-        <video
-          src={videoUrl}
-          poster={posterUrl}
-          controls
-          autoPlay
-          preload="auto"
-          onError={(e) => {
-            const err = e.currentTarget.error;
-            console.error("Video playback error:", err?.code, err?.message, videoUrl);
-            setPlaybackError(true);
-            onNotify("Không thể phát trực tiếp video này — hãy thử mở ngoài hoặc tải về.");
-          }}
-          className={cn(
-            "max-h-75 max-w-85 bg-black/90 object-contain",
-            flush ? "w-full" : "rounded-[6px]",
-          )}
-        />
-      ) : videoUrl ? (
+      {videoUrl ? (
         <Button
           type="button"
           variant="ghost"
@@ -238,10 +218,8 @@ export function VideoMessageMedia({
                 setBlockedClick(true);
                 onNotify(unsupportedMessage);
               }
-            } else if (playbackError) {
-              void openExternalUrl(videoUrl);
             } else {
-              setPlaying(true);
+              onOpenVideo(videoUrl, posterUrl, fileName);
             }
           }}
           className={cn(
@@ -249,9 +227,6 @@ export function VideoMessageMedia({
             flush ? "w-full rounded-none border-0" : "rounded-[6px] border border-border",
           )}
         >
-          <Badge className="absolute top-2 left-2 z-10 h-auto rounded bg-black/60 px-1.5 py-0.5 text-xs font-bold text-white">
-            HD
-          </Badge>
           {posterUrl && !posterFailed ? (
             <img
               src={posterUrl}
@@ -267,10 +242,10 @@ export function VideoMessageMedia({
               <Play className="h-5 w-5 fill-white text-white" />
             </div>
           </div>
-          {!inlineVideoSupported || playbackError ? (
+          {!inlineVideoSupported ? (
             <div className="absolute right-0 bottom-2 left-0 flex justify-center">
               <span className="rounded bg-black/60 px-2 py-0.5 text-xs text-white/80">
-                {playbackError ? "Nhấn để mở ngoài" : "Nhấn để xem"}
+                Nhấn để xem
               </span>
             </div>
           ) : null}

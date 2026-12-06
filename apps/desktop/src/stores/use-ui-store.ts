@@ -2,7 +2,15 @@ import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { getIpcClient } from "@/shared/api/ipc";
 import type { DevDiagnosticsSnapshot, UpdateCheckResult } from "@/shared/types/ipc.generated";
-import type { ImageViewerState, NavSection, SettingsTab, UnsafeUrlPromptState } from "./types";
+import type {
+  ImageViewerState,
+  InfoDrawerMediaTab,
+  InfoDrawerView,
+  NavSection,
+  SettingsTab,
+  UnsafeUrlPromptState,
+  VideoViewerState,
+} from "./types";
 
 let toastSeq = 1;
 
@@ -22,6 +30,9 @@ export interface UIState {
   phoneLookupOpen: boolean;
   wipeConfirmOpen: boolean;
   imageViewerState: ImageViewerState | null;
+  videoViewerState: VideoViewerState | null;
+  infoDrawerView: InfoDrawerView;
+  infoDrawerMediaTab: InfoDrawerMediaTab;
   unsafeUrlPrompt: UnsafeUrlPromptState | null;
   scanningExternalUrl: string | null;
 
@@ -56,6 +67,8 @@ export interface UIState {
   setPhoneLookupOpen: (open: boolean) => void;
   setWipeConfirmOpen: (open: boolean) => void;
   setImageViewerState: (viewer: ImageViewerState | null) => void;
+  setVideoViewerState: (viewer: VideoViewerState | null) => void;
+  setInfoDrawerView: (view: InfoDrawerView, mediaTab?: InfoDrawerMediaTab) => void;
   setUnsafeUrlPrompt: (prompt: UnsafeUrlPromptState | null) => void;
   setScanningExternalUrl: (url: string | null) => void;
 
@@ -102,6 +115,9 @@ export const useUIStore = create<UIState>()(
     phoneLookupOpen: false,
     wipeConfirmOpen: false,
     imageViewerState: null,
+    videoViewerState: null,
+    infoDrawerView: "main",
+    infoDrawerMediaTab: "photos",
     unsafeUrlPrompt: null,
     scanningExternalUrl: null,
 
@@ -177,6 +193,19 @@ export const useUIStore = create<UIState>()(
     setImageViewerState: (viewer) =>
       set((state) => {
         state.imageViewerState = viewer;
+      }),
+
+    setVideoViewerState: (viewer) =>
+      set((state) => {
+        state.videoViewerState = viewer;
+      }),
+
+    setInfoDrawerView: (view, mediaTab) =>
+      set((state) => {
+        state.infoDrawerView = view;
+        if (mediaTab) {
+          state.infoDrawerMediaTab = mediaTab;
+        }
       }),
 
     setUnsafeUrlPrompt: (prompt) =>
