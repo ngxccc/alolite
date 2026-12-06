@@ -1820,7 +1820,7 @@ mod tests {
 
     #[test]
     fn is_notifiable_message_rejects_preserved_recalled_text_message() {
-        let mut preserved = sample_message("m-recalled", "Original text", 1_000, false);
+        let mut preserved = sample_msg("m-recalled", "Alice", "Original text", false);
         preserved.kind = MessageKind::Text;
         preserved.is_recalled = true;
         assert!(!is_notifiable_message(&preserved));
