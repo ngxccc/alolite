@@ -1,3 +1,4 @@
+use crate::protocol::{BoardTopic, PinnedTopicEntry, ReminderResponses};
 use std::collections::HashMap;
 
 use serde::Serialize;
@@ -399,6 +400,25 @@ pub enum CoreEvent {
         error: String,
         reason: Option<crate::common::error::CoreErrorReason>,
         params: Option<std::collections::BTreeMap<String, String>>,
+    },
+    GroupBoardLoaded {
+        thread_id: String,
+        topics: Vec<BoardTopic>,
+        pinned_topics: Vec<PinnedTopicEntry>,
+        board_version: i64,
+        total_count: u32,
+    },
+    GroupRemindersLoaded {
+        thread_id: String,
+        reminders: Vec<BoardTopic>,
+    },
+    ReminderResponsesLoaded {
+        responses: ReminderResponses,
+    },
+    BoardActionFailed {
+        action: String,
+        scope_id: Option<String>,
+        error: String,
     },
 }
 
