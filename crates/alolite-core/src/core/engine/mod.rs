@@ -28,6 +28,7 @@ use store_handle::StoreHandle;
 
 mod auth;
 mod background;
+mod board;
 mod business;
 pub mod call;
 mod dispatch;

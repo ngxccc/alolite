@@ -158,6 +158,30 @@ export type BizStartPageSettings = {
 	cta_catalog: string | null,
 };
 
+export type BoardItemKind = "note" | "reminder" | "pinned_message" | "poll" | { unknown: number };
+
+export type BoardTopic = {
+	topic_id: string,
+	group_id: string,
+	kind: BoardItemKind,
+	title: string,
+	creator_id: string,
+	editor_id: string,
+	color: number,
+	emoji: string,
+	start_time: number,
+	duration: number,
+	repeat: ReminderRepeatMode,
+	is_pinned: boolean,
+	only_me: boolean,
+	created_at: number,
+	updated_at: number,
+	accept_count: number,
+	reject_count: number,
+	my_response: number,
+	raw_params_json: string | null,
+};
+
 export type BusinessCategory = "Other" | "RealEstate" | "TechnologyAndDevices" | "TravelAndHospitality" | "EducationAndTraining" | "ShoppingAndRetail" | "CosmeticsAndBeauty" | "RestaurantAndCafe" | "AutoAndMotorbike" | "FashionAndApparel" | "FoodAndBeverage" | "MediaAndEntertainment" | "InternalCommunications" | "Transportation" | "Telecommunications";
 
 export type BusinessCommand = { type: "GetBizAccount"; payload: {
@@ -592,6 +616,19 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	poll_id: number,
 } } | { type: "LockPoll"; payload: {
 	poll_id: number,
+} } | { type: "ListGroupBoard"; payload: {
+	request: ListGroupBoardRequest,
+} } | { type: "ListGroupReminders"; payload: {
+	request: ListGroupBoardRequest,
+} } | { type: "SaveGroupTopic"; payload: {
+	request: SaveGroupTopicRequest,
+} } | { type: "RemoveGroupTopic"; payload: {
+	group_id: string,
+	topic_id: string,
+} } | { type: "UpdateGroupPins"; payload: {
+	request: UpdateGroupPinsRequest,
+} } | { type: "ListReminderResponses"; payload: {
+	event_id: string,
 } };
 
 export type CoreErrorCode = "NotLoggedIn" | "CallAlreadyActive" | "BusinessAccountRequired" | "InvalidInput" | "NotFound" | "RateLimited" | "Network" | "Protocol" | "Storage" | "Internal";
@@ -842,6 +879,21 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	action: string,
 	poll_id: number | null,
 	error: string,
+} } | { type: "GroupBoardLoaded"; payload: {
+	thread_id: string,
+	topics: BoardTopic[],
+	pinned_topics: PinnedTopicEntry[],
+	board_version: number,
+	total_count: number,
+} } | { type: "GroupRemindersLoaded"; payload: {
+	thread_id: string,
+	reminders: BoardTopic[],
+} } | { type: "ReminderResponsesLoaded"; payload: {
+	responses: ReminderResponses,
+} } | { type: "BoardActionFailed"; payload: {
+	action: string,
+	scope_id: string | null,
+	error: string,
 } };
 
 export type CreatePollRequest = {
@@ -891,6 +943,15 @@ export type GifItem = {
 	height: number,
 };
 
+export type GroupBoardPage = {
+	topics: BoardTopic[],
+	pinned_topics: PinnedTopicEntry[],
+	board_version: number,
+	total_count: number,
+};
+
+export type GroupPinAction = { op: "pin"; topic_id: string; topic_type: number } | { op: "unpin"; topic_id: string; board_version: number } | { op: "multi_unpin"; topic_ids: string[]; board_version: number } | { op: "reorder"; topic_ids: string[]; board_version: number };
+
 export type ImportSummaryDto = {
 	threads_imported: number,
 	messages_imported: number,
@@ -914,6 +975,13 @@ export type LinkMetadata = {
 	desc: string,
 	thumb: string,
 	src: string,
+};
+
+export type ListGroupBoardRequest = {
+	group_id: string,
+	board_type?: number,
+	page?: number,
+	count?: number,
 };
 
 export type LogEntry = {
@@ -964,6 +1032,16 @@ export type PinnedPackMeta = {
 	cate_id: number,
 	name: string,
 	items: StickerItem[],
+};
+
+export type PinnedTopicEntry = {
+	topic_id: string,
+	kind: BoardItemKind,
+	title: string,
+	creator_id: string,
+	order: number,
+	created_at: number,
+	raw_params_json: string | null,
 };
 
 export type PollDetail = {
@@ -1131,6 +1209,29 @@ export type ReactionVersion = {
 	snapshot_baseline?: boolean,
 };
 
+export type ReminderRepeatMode = "none" | "daily" | "weekly" | "monthly" | { unknown: number };
+
+export type ReminderResponses = {
+	event_id: string,
+	accept_members: string[],
+	reject_members: string[],
+};
+
+export type SaveGroupTopicRequest = {
+	group_id: string,
+	topic_id?: string | null,
+	kind: BoardItemKind,
+	title: string,
+	color?: number | null,
+	emoji?: string | null,
+	start_time?: number | null,
+	duration?: number | null,
+	repeat?: ReminderRepeatMode,
+	pin_to_board?: boolean,
+	only_me?: boolean,
+	raw_params_json?: string | null,
+};
+
 export type ScanFinding = {
 	level: FindingLevel,
 	title: string,
@@ -1259,6 +1360,11 @@ export type UpdateCheckResult = {
 };
 
 export type UpdateDownloadPhase = "Idle" | "Downloading" | "Completed" | "Failed";
+
+export type UpdateGroupPinsRequest = {
+	group_id: string,
+	action: GroupPinAction,
+};
 
 export type UploadedProductPhoto = {
 	photo_id: string,

@@ -1,3 +1,7 @@
+use crate::protocol::{
+    BoardTopic, ListGroupBoardRequest, PinnedTopicEntry, ReminderResponses, SaveGroupTopicRequest,
+    UpdateGroupPinsRequest,
+};
 use std::collections::HashMap;
 
 use base64::Engine as _;
@@ -435,6 +439,25 @@ pub enum CoreEventDto {
         poll_id: Option<i64>,
         error: String,
     },
+    GroupBoardLoaded {
+        thread_id: String,
+        topics: Vec<BoardTopic>,
+        pinned_topics: Vec<PinnedTopicEntry>,
+        board_version: i64,
+        total_count: u32,
+    },
+    GroupRemindersLoaded {
+        thread_id: String,
+        reminders: Vec<BoardTopic>,
+    },
+    ReminderResponsesLoaded {
+        responses: ReminderResponses,
+    },
+    BoardActionFailed {
+        action: String,
+        scope_id: Option<String>,
+        error: String,
+    },
 }
 
 impl From<CoreEvent> for CoreEventDto {
@@ -862,6 +885,38 @@ impl From<CoreEvent> for CoreEventDto {
             } => Self::PollActionFailed {
                 action,
                 poll_id,
+                error,
+            },
+            CoreEvent::GroupBoardLoaded {
+                thread_id,
+                topics,
+                pinned_topics,
+                board_version,
+                total_count,
+            } => Self::GroupBoardLoaded {
+                thread_id,
+                topics,
+                pinned_topics,
+                board_version,
+                total_count,
+            },
+            CoreEvent::GroupRemindersLoaded {
+                thread_id,
+                reminders,
+            } => Self::GroupRemindersLoaded {
+                thread_id,
+                reminders,
+            },
+            CoreEvent::ReminderResponsesLoaded { responses } => {
+                Self::ReminderResponsesLoaded { responses }
+            }
+            CoreEvent::BoardActionFailed {
+                action,
+                scope_id,
+                error,
+            } => Self::BoardActionFailed {
+                action,
+                scope_id,
                 error,
             },
         }
@@ -1486,6 +1541,25 @@ pub enum CoreCommand {
     },
     LockPoll {
         poll_id: i64,
+    },
+    ListGroupBoard {
+        request: ListGroupBoardRequest,
+    },
+    ListGroupReminders {
+        request: ListGroupBoardRequest,
+    },
+    SaveGroupTopic {
+        request: SaveGroupTopicRequest,
+    },
+    RemoveGroupTopic {
+        group_id: String,
+        topic_id: String,
+    },
+    UpdateGroupPins {
+        request: UpdateGroupPinsRequest,
+    },
+    ListReminderResponses {
+        event_id: String,
     },
 }
 

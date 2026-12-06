@@ -251,23 +251,14 @@ pub async fn fetch_pinned_topics(
     is_group: bool,
 ) -> Result<Vec<ChatMessage>> {
     require_login(s)?;
-    let (cmd_id, body) = if is_group {
-        let clean_gid = strip_group_prefix(thread_id);
-        (
-            12001,
-            obj(&[
-                ("groupId", json!(clean_gid)),
-                ("boardVersion", json!(0)),
-                ("imei", json!(s.imei)),
-            ]),
-        )
-    } else {
-        (
-            12065,
-            obj(&[("conversationId", json!(thread_id)), ("version", json!(0))]),
-        )
-    };
-    let resp = s.api_get_id(cmd_id, Some(&body)).await?;
+    if is_group {
+        let (_, _, raw_items) =
+            crate::protocol::messaging::group_board::fetch_group_pinned_topics(s, thread_id, 0)
+                .await?;
+        return Ok(raw_items.iter().filter_map(parse_pin_topic_item).collect());
+    }
+    let body = obj(&[("conversationId", json!(thread_id)), ("version", json!(0))]);
+    let resp = s.api_get_id(12065, Some(&body)).await?;
     let data = unwrap_data(&resp);
     let arr = data
         .get("items")

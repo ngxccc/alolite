@@ -1,3 +1,4 @@
+import { GroupBoardSection } from "./group-board-section";
 import {
   MUTE_DURATION_PRESETS,
   computeMuteUntilSec,
@@ -395,6 +396,8 @@ export function InfoDrawer() {
           ) : null}
         </div>
       ) : null}
+
+      {thread.is_group ? <GroupBoardSection thread={thread} /> : null}
 
       <Tabs defaultValue="photos" className="flex flex-1 flex-col">
         <div className="border-b border-border p-3">

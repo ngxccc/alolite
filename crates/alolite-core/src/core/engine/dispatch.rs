@@ -534,6 +534,30 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.lock_poll(poll_id).await?;
             }
+            CoreCommand::ListGroupBoard { request } => {
+                self.require_authenticated().await?;
+                let _ = self.list_group_board(request).await?;
+            }
+            CoreCommand::ListGroupReminders { request } => {
+                self.require_authenticated().await?;
+                let _ = self.list_group_reminders(request).await?;
+            }
+            CoreCommand::SaveGroupTopic { request } => {
+                self.require_authenticated().await?;
+                let _ = self.save_group_topic(request).await?;
+            }
+            CoreCommand::RemoveGroupTopic { group_id, topic_id } => {
+                self.require_authenticated().await?;
+                self.remove_group_topic(group_id, topic_id).await?;
+            }
+            CoreCommand::UpdateGroupPins { request } => {
+                self.require_authenticated().await?;
+                self.update_group_pins(request).await?;
+            }
+            CoreCommand::ListReminderResponses { event_id } => {
+                self.require_authenticated().await?;
+                let _ = self.list_reminder_responses(event_id).await?;
+            }
         }
         Ok(())
     }

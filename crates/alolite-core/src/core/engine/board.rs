@@ -1,0 +1,473 @@
+use std::sync::Arc;
+
+use crate::core::events::CoreEvent;
+use crate::core::ipc::CoreErrorDto;
+use crate::protocol::messaging::group_board::{
+    list_group_board as proto_list_group_board, list_group_reminders as proto_list_group_reminders,
+    list_reminder_responses as proto_list_reminder_responses,
+    multi_unpin_group_topics as proto_multi_unpin_group_topics,
+    pin_group_topic as proto_pin_group_topic, remove_group_topic as proto_remove_group_topic,
+    reorder_group_pinned_topics as proto_reorder_group_pinned_topics,
+    save_group_topic as proto_save_group_topic, unpin_group_topic as proto_unpin_group_topic,
+    BoardTopic, GroupBoardPage, GroupPinAction, ListGroupBoardRequest, ReminderResponses,
+    SaveGroupTopicRequest, UpdateGroupPinsRequest,
+};
+use crate::protocol::messaging::threads::fetch_pinned_topics;
+use crate::protocol::session::Session;
+use crate::protocol::wire::strip_group_prefix;
+
+use super::CoreEngine;
+
+const BOARD_EXPIRY_NOTICE: &str = "Phiên đăng nhập Zalo đã hết hạn khi thao tác bảng tin nhóm.";
+
+impl CoreEngine {
+    fn emit_board_invalid_input(
+        &self,
+        action: &str,
+        scope_id: Option<String>,
+        msg: impl Into<String>,
+    ) -> CoreErrorDto {
+        let error = msg.into();
+        self.emit(CoreEvent::BoardActionFailed {
+            action: action.into(),
+            scope_id,
+            error: error.clone(),
+        });
+        CoreErrorDto::invalid_input(error)
+    }
+
+    async fn handle_board_rpc_error(
+        self: &Arc<Self>,
+        action: &str,
+        scope_id: Option<String>,
+        start_uin: &str,
+        start_epoch: u64,
+        err: &anyhow::Error,
+    ) -> CoreErrorDto {
+        let err_s = err.to_string();
+        crate::logger::log_error(&format!("core::{action}"), &err_s);
+        if self.store.matches_account_epoch(start_uin, start_epoch) {
+            self.emit(CoreEvent::BoardActionFailed {
+                action: action.into(),
+                scope_id,
+                error: err_s.clone(),
+            });
+            // Best-effort session expiry transition; error is already returned to caller.
+            let _ = self
+                .handle_rpc_expiry_if_needed(start_uin, start_epoch, err, BOARD_EXPIRY_NOTICE)
+                .await;
+        }
+        CoreErrorDto::from_error(&err_s)
+    }
+
+    async fn refresh_group_board_and_pins(
+        self: &Arc<Self>,
+        s: &Session,
+        start_uin: &str,
+        start_epoch: u64,
+        group_id: &str,
+        sync_thread_pins: bool,
+    ) {
+        if !self.store.matches_account_epoch(start_uin, start_epoch) {
+            return;
+        }
+        let req = ListGroupBoardRequest {
+            group_id: group_id.to_string(),
+            board_type: 0,
+            page: 1,
+            count: 20,
+        };
+        match proto_list_group_board(s, &req).await {
+            Ok(page) => {
+                if self.store.matches_account_epoch(start_uin, start_epoch) {
+                    self.emit(CoreEvent::GroupBoardLoaded {
+                        thread_id: group_id.to_string(),
+                        topics: page.topics,
+                        pinned_topics: page.pinned_topics,
+                        board_version: page.board_version,
+                        total_count: page.total_count,
+                    });
+                }
+            }
+            Err(err) => {
+                crate::logger::log_error("core::group_board::refresh", &err.to_string());
+            }
+        }
+        if sync_thread_pins {
+            self.sync_group_thread_pinned_messages(s, start_uin, start_epoch, group_id)
+                .await;
+        }
+    }
+
+    async fn sync_group_thread_pinned_messages(
+        &self,
+        s: &Session,
+        start_uin: &str,
+        start_epoch: u64,
+        group_id: &str,
+    ) {
+        if !self.store.matches_account_epoch(start_uin, start_epoch) {
+            return;
+        }
+        let pinned = match fetch_pinned_topics(s, group_id, true).await {
+            Ok(p) => p,
+            Err(err) => {
+                crate::logger::log_error("core::group_board::sync_pins", &err.to_string());
+                return;
+            }
+        };
+        let clean_gid = strip_group_prefix(group_id.trim());
+        let threads = self.store.load_cached_threads_for(start_uin).await;
+        let Some(mut thread) = threads
+            .into_iter()
+            .find(|t| t.id == group_id || strip_group_prefix(&t.id) == clean_gid)
+        else {
+            return;
+        };
+        thread.pinned_messages = pinned;
+        if !self.store.matches_account_epoch(start_uin, start_epoch) {
+            return;
+        }
+        match self
+            .store
+            .persist_single_thread_for(start_uin, start_epoch, thread)
+            .await
+        {
+            Ok(updated) => {
+                if self.store.matches_account_epoch(start_uin, start_epoch) {
+                    self.emit(CoreEvent::ThreadsUpdated(vec![updated]));
+                }
+            }
+            Err(err) => {
+                crate::logger::log_error("core::group_board::persist_pins", &err.to_string());
+            }
+        }
+    }
+
+    pub async fn list_group_board(
+        self: &Arc<Self>,
+        request: ListGroupBoardRequest,
+    ) -> Result<GroupBoardPage, CoreErrorDto> {
+        let scope_id = Some(request.group_id.clone());
+        if let Err(err) = request.validate() {
+            return Err(self.emit_board_invalid_input(
+                "list_group_board",
+                scope_id,
+                err.to_string(),
+            ));
+        }
+
+        let (s, start_uin, start_epoch) = self.session_rpc_context();
+        match proto_list_group_board(&s, &request).await {
+            Ok(page) => {
+                if self.store.matches_account_epoch(&start_uin, start_epoch) {
+                    self.emit(CoreEvent::GroupBoardLoaded {
+                        thread_id: request.group_id,
+                        topics: page.topics.clone(),
+                        pinned_topics: page.pinned_topics.clone(),
+                        board_version: page.board_version,
+                        total_count: page.total_count,
+                    });
+                }
+                Ok(page)
+            }
+            Err(err) => Err(self
+                .handle_board_rpc_error("list_group_board", scope_id, &start_uin, start_epoch, &err)
+                .await),
+        }
+    }
+
+    pub async fn list_group_reminders(
+        self: &Arc<Self>,
+        request: ListGroupBoardRequest,
+    ) -> Result<Vec<BoardTopic>, CoreErrorDto> {
+        let scope_id = Some(request.group_id.clone());
+        if let Err(err) = request.validate() {
+            return Err(self.emit_board_invalid_input(
+                "list_group_reminders",
+                scope_id,
+                err.to_string(),
+            ));
+        }
+
+        let (s, start_uin, start_epoch) = self.session_rpc_context();
+        match proto_list_group_reminders(&s, &request).await {
+            Ok(reminders) => {
+                if self.store.matches_account_epoch(&start_uin, start_epoch) {
+                    self.emit(CoreEvent::GroupRemindersLoaded {
+                        thread_id: request.group_id,
+                        reminders: reminders.clone(),
+                    });
+                }
+                Ok(reminders)
+            }
+            Err(err) => Err(self
+                .handle_board_rpc_error(
+                    "list_group_reminders",
+                    scope_id,
+                    &start_uin,
+                    start_epoch,
+                    &err,
+                )
+                .await),
+        }
+    }
+
+    pub async fn save_group_topic(
+        self: &Arc<Self>,
+        request: SaveGroupTopicRequest,
+    ) -> Result<BoardTopic, CoreErrorDto> {
+        let scope_id = Some(request.group_id.clone());
+        if let Err(err) = request.validate() {
+            return Err(self.emit_board_invalid_input(
+                "save_group_topic",
+                scope_id,
+                err.to_string(),
+            ));
+        }
+
+        let (s, start_uin, start_epoch) = self.session_rpc_context();
+        match proto_save_group_topic(&s, &request).await {
+            Ok(topic) => {
+                self.refresh_group_board_and_pins(
+                    &s,
+                    &start_uin,
+                    start_epoch,
+                    &request.group_id,
+                    request.pin_to_board || request.topic_id.is_some(),
+                )
+                .await;
+                Ok(topic)
+            }
+            Err(err) => Err(self
+                .handle_board_rpc_error("save_group_topic", scope_id, &start_uin, start_epoch, &err)
+                .await),
+        }
+    }
+
+    pub async fn remove_group_topic(
+        self: &Arc<Self>,
+        group_id: String,
+        topic_id: String,
+    ) -> Result<(), CoreErrorDto> {
+        let scope_id = Some(group_id.clone());
+        if strip_group_prefix(group_id.trim()).is_empty() || topic_id.trim().is_empty() {
+            return Err(self.emit_board_invalid_input(
+                "remove_group_topic",
+                scope_id,
+                "Mã nhóm hoặc mã mục bảng tin không hợp lệ",
+            ));
+        }
+
+        let (s, start_uin, start_epoch) = self.session_rpc_context();
+        match proto_remove_group_topic(&s, &group_id, &topic_id).await {
+            Ok(()) => {
+                self.refresh_group_board_and_pins(&s, &start_uin, start_epoch, &group_id, true)
+                    .await;
+                Ok(())
+            }
+            Err(err) => Err(self
+                .handle_board_rpc_error(
+                    "remove_group_topic",
+                    scope_id,
+                    &start_uin,
+                    start_epoch,
+                    &err,
+                )
+                .await),
+        }
+    }
+
+    pub async fn update_group_pins(
+        self: &Arc<Self>,
+        request: UpdateGroupPinsRequest,
+    ) -> Result<(), CoreErrorDto> {
+        let scope_id = Some(request.group_id.clone());
+        if let Err(err) = request.validate() {
+            return Err(self.emit_board_invalid_input(
+                "update_group_pins",
+                scope_id,
+                err.to_string(),
+            ));
+        }
+
+        let (s, start_uin, start_epoch) = self.session_rpc_context();
+        let rpc_result = match &request.action {
+            GroupPinAction::Pin {
+                topic_id,
+                topic_type,
+            } => proto_pin_group_topic(&s, &request.group_id, topic_id, *topic_type).await,
+            GroupPinAction::Unpin {
+                topic_id,
+                board_version,
+            } => proto_unpin_group_topic(&s, &request.group_id, topic_id, *board_version).await,
+            GroupPinAction::MultiUnpin {
+                topic_ids,
+                board_version,
+            } => {
+                proto_multi_unpin_group_topics(&s, &request.group_id, topic_ids, *board_version)
+                    .await
+            }
+            GroupPinAction::Reorder {
+                topic_ids,
+                board_version,
+            } => {
+                proto_reorder_group_pinned_topics(&s, &request.group_id, topic_ids, *board_version)
+                    .await
+            }
+        };
+
+        match rpc_result {
+            Ok(()) => {
+                self.refresh_group_board_and_pins(
+                    &s,
+                    &start_uin,
+                    start_epoch,
+                    &request.group_id,
+                    true,
+                )
+                .await;
+                Ok(())
+            }
+            Err(err) => Err(self
+                .handle_board_rpc_error(
+                    "update_group_pins",
+                    scope_id,
+                    &start_uin,
+                    start_epoch,
+                    &err,
+                )
+                .await),
+        }
+    }
+
+    pub async fn list_reminder_responses(
+        self: &Arc<Self>,
+        event_id: String,
+    ) -> Result<ReminderResponses, CoreErrorDto> {
+        let scope_id = Some(event_id.clone());
+        if event_id.trim().is_empty() {
+            return Err(self.emit_board_invalid_input(
+                "list_reminder_responses",
+                scope_id,
+                "Mã nhắc hẹn không hợp lệ",
+            ));
+        }
+
+        let (s, start_uin, start_epoch) = self.session_rpc_context();
+        match proto_list_reminder_responses(&s, &event_id).await {
+            Ok(responses) => {
+                if self.store.matches_account_epoch(&start_uin, start_epoch) {
+                    self.emit(CoreEvent::ReminderResponsesLoaded {
+                        responses: responses.clone(),
+                    });
+                }
+                Ok(responses)
+            }
+            Err(err) => Err(self
+                .handle_board_rpc_error(
+                    "list_reminder_responses",
+                    scope_id,
+                    &start_uin,
+                    start_epoch,
+                    &err,
+                )
+                .await),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::events::{CoreEvent, CoreEventSink};
+    use crate::core::ipc::CoreErrorCode;
+    use crate::protocol::messaging::group_board::BoardItemKind;
+    use std::sync::Mutex;
+
+    struct RecordingSink {
+        events: Mutex<Vec<CoreEvent>>,
+    }
+
+    impl RecordingSink {
+        fn new() -> Self {
+            Self {
+                events: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl CoreEventSink for RecordingSink {
+        fn emit(&self, event: CoreEvent) {
+            self.events.lock().unwrap().push(event);
+        }
+    }
+
+    fn build_engine() -> (Arc<CoreEngine>, Arc<RecordingSink>) {
+        let session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+        )
+        .unwrap();
+        let sink = Arc::new(RecordingSink::new());
+        let engine = CoreEngine::builder(session)
+            .db_path(":memory:")
+            .sink(sink.clone())
+            .call_audio_mode(crate::core::CallAudioMode::Null)
+            .persist_settings(false)
+            .build();
+        (engine, sink)
+    }
+
+    #[tokio::test]
+    async fn board_save_rejects_empty_title_and_emits_action_failed() {
+        let (engine, sink) = build_engine();
+        let err = engine
+            .save_group_topic(SaveGroupTopicRequest {
+                group_id: "g123".to_string(),
+                kind: BoardItemKind::Note,
+                title: "   ".to_string(),
+                ..Default::default()
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, CoreErrorCode::InvalidInput);
+        let events = sink.events.lock().unwrap();
+        assert!(events.iter().any(|ev| matches!(
+            ev,
+            CoreEvent::BoardActionFailed { action, .. } if action == "save_group_topic"
+        )));
+    }
+
+    #[tokio::test]
+    async fn board_update_pins_rejects_empty_topic_list() {
+        let (engine, sink) = build_engine();
+        let err = engine
+            .update_group_pins(UpdateGroupPinsRequest {
+                group_id: "g123".to_string(),
+                action: GroupPinAction::Reorder {
+                    topic_ids: vec![],
+                    board_version: 1,
+                },
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, CoreErrorCode::InvalidInput);
+        let events = sink.events.lock().unwrap();
+        assert!(events.iter().any(|ev| matches!(
+            ev,
+            CoreEvent::BoardActionFailed { action, .. } if action == "update_group_pins"
+        )));
+    }
+
+    #[tokio::test]
+    async fn board_list_reminder_responses_rejects_empty_event_id() {
+        let (engine, _) = build_engine();
+        let err = engine
+            .list_reminder_responses("  ".to_string())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, CoreErrorCode::InvalidInput);
+    }
+}

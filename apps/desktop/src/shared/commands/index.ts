@@ -6,3 +6,4 @@ export * from "./contacts";
 export * from "./media";
 export * from "./polls";
 export * from "./system";
+export * from "./board";

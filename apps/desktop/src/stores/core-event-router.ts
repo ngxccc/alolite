@@ -1,3 +1,4 @@
+import { formatBoardErrorMessage } from "@/shared/domain/board";
 import { formatPollErrorMessage } from "@/shared/domain/polls";
 import { resolveGroupThread } from "@/shared/domain/threads";
 import { getIpcClient } from "@/shared/api/ipc";
@@ -23,6 +24,7 @@ import { useContactsStore } from "./use-contacts-store";
 import { useMediaCacheStore } from "./use-media-cache-store";
 import { fetchPollDetailOnce } from "@/shared/commands/polls";
 import { usePickerCatalogStore } from "./use-picker-catalog-store";
+import { useBoardStore } from "./use-board-store";
 import { usePollStore } from "./use-poll-store";
 import { useSettingsStore } from "./use-settings-store";
 import { type UIState, useUIStore } from "./use-ui-store";
@@ -636,6 +638,31 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       if (event.payload.action !== "create_poll") {
         ui.showToast(friendly, "error");
       }
+      return;
+    }
+
+    case "GroupBoardLoaded": {
+      const { thread_id, topics, pinned_topics, board_version, total_count } = event.payload;
+      useBoardStore
+        .getState()
+        .setGroupBoardLoaded(thread_id, topics, pinned_topics, board_version, total_count);
+      return;
+    }
+
+    case "GroupRemindersLoaded":
+      useBoardStore
+        .getState()
+        .mergeGroupReminders(event.payload.thread_id, event.payload.reminders);
+      return;
+
+    case "ReminderResponsesLoaded":
+      useBoardStore.getState().setReminderResponses(event.payload.responses);
+      return;
+
+    case "BoardActionFailed": {
+      const friendly = formatBoardErrorMessage(event.payload.error);
+      useBoardStore.getState().recordActionFailure(event.payload.scope_id, friendly);
+      ui.showToast(friendly, "error");
       return;
     }
   }
