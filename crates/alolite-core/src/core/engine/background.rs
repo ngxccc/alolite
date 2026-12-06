@@ -797,7 +797,7 @@ impl CoreEngine {
                         .autoreply_seen
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .claim(&keys);
+                        .claim_live(&keys, m.ts);
                     if !claimed {
                         continue;
                     }
@@ -846,32 +846,43 @@ const AUTOREPLY_SEEN_CAPACITY: usize = 1024;
 #[derive(Debug)]
 pub(super) struct AutoreplySeenCache {
     capacity: usize,
+    started_at_ms: i64,
     set: std::collections::HashSet<String>,
     order: std::collections::VecDeque<String>,
 }
 
 impl Default for AutoreplySeenCache {
     fn default() -> Self {
-        Self::with_capacity(AUTOREPLY_SEEN_CAPACITY)
+        Self::with_capacity_and_start(AUTOREPLY_SEEN_CAPACITY, crate::clock::now_ms() as i64)
     }
 }
 
 impl AutoreplySeenCache {
-    pub(super) fn with_capacity(capacity: usize) -> Self {
+    pub(super) fn with_capacity_and_start(capacity: usize, started_at_ms: i64) -> Self {
         Self {
             capacity: capacity.max(1),
+            started_at_ms,
             set: std::collections::HashSet::new(),
             order: std::collections::VecDeque::new(),
         }
     }
 
     pub(super) fn clear(&mut self) {
+        self.started_at_ms = crate::clock::now_ms() as i64;
         self.set.clear();
         self.order.clear();
     }
 
-    /// Atomically checks whether any key was already processed and records all keys if new.
-    /// Returns `true` when the caller should send the auto-reply, `false` if duplicate.
+    /// Atomically rejects pre-startup/historical messages and duplicates, recording all keys when live.
+    /// Returns `true` only when the caller should send the auto-reply.
+    pub(super) fn claim_live(&mut self, keys: &[String], msg_ts: i64) -> bool {
+        let ts_ms = crate::clock::normalize_ts_ms(msg_ts);
+        if ts_ms <= 0 || ts_ms < self.started_at_ms {
+            return false;
+        }
+        self.claim(keys)
+    }
+
     pub(super) fn claim(&mut self, keys: &[String]) -> bool {
         if keys.is_empty() {
             return false;
@@ -995,7 +1006,7 @@ mod autoreply_dedup_tests {
 
     #[test]
     fn dedup_evicts_oldest_entries_when_over_capacity_and_clears_on_reset() {
-        let mut cache = AutoreplySeenCache::with_capacity(2);
+        let mut cache = AutoreplySeenCache::with_capacity_and_start(2, 1_700_000_000_000);
         assert!(cache.claim(&["t1:id:1".into()]));
         assert!(cache.claim(&["t1:id:2".into()]));
         assert!(cache.claim(&["t1:id:3".into()]));
@@ -1004,5 +1015,18 @@ mod autoreply_dedup_tests {
         assert!(cache.claim(&["t1:id:1".into()]));
         cache.clear();
         assert!(cache.claim(&["t1:id:1".into()]));
+    }
+
+    #[test]
+    fn dedup_skips_pre_startup_and_missing_ts_messages_on_reopen() {
+        let started_at_ms = 1_700_000_100_000;
+        let mut cache = AutoreplySeenCache::with_capacity_and_start(16, started_at_ms);
+        // Old message replayed after app restart must not trigger auto-reply again.
+        assert!(!cache.claim_live(&["t1:id:old-ms".into()], started_at_ms - 1));
+        assert!(!cache.claim_live(&["t1:id:old-sec".into()], 1_700_000_050));
+        assert!(!cache.claim_live(&["t1:id:zero".into()], 0));
+        // Live message arriving at or after startup triggers once, then deduplicates.
+        assert!(cache.claim_live(&["t1:id:live".into()], started_at_ms));
+        assert!(!cache.claim_live(&["t1:id:live".into()], started_at_ms));
     }
 }
