@@ -69,7 +69,7 @@ export function StickerPickerPopover({
             aria-label="Gửi nhãn dán và biểu tượng cảm xúc"
             title="Nhãn dán, Emoji & GIF"
             className={cn(
-              "flex h-10 w-10 cursor-pointer items-center justify-center rounded-md transition-colors duration-150 hover:bg-black/5 hover:text-foreground dark:hover:bg-white/5",
+              "flex h-10 w-10 cursor-pointer items-center justify-center rounded-md transition-colors duration-150 hover:bg-accent hover:text-foreground",
               open ? "text-primary" : "text-muted-foreground",
             )}
           />
@@ -110,13 +110,13 @@ export function StickerPickerPopover({
               <TabsList variant="line" className="h-10 w-full justify-start gap-2 rounded-none p-0">
                 <TabsTrigger
                   value="store"
-                  className="h-10 flex-1 rounded-none text-xs font-semibold tracking-wide uppercase after:bottom-0 after:bg-primary data-active:text-primary"
+                  className="h-10 flex-1 rounded-none text-xs font-semibold after:bottom-0 after:bg-primary data-active:text-primary"
                 >
                   Kho nhãn dán
                 </TabsTrigger>
                 <TabsTrigger
                   value="manage"
-                  className="h-10 flex-1 rounded-none text-xs font-semibold tracking-wide uppercase after:bottom-0 after:bg-primary data-active:text-primary"
+                  className="h-10 flex-1 rounded-none text-xs font-semibold after:bottom-0 after:bg-primary data-active:text-primary"
                 >
                   Quản lý
                 </TabsTrigger>
@@ -137,19 +137,19 @@ export function StickerPickerPopover({
               <TabsList variant="line" className="h-10 w-full justify-start rounded-none p-0">
                 <TabsTrigger
                   value="sticker"
-                  className="h-10 flex-1 rounded-none text-xs font-semibold tracking-wide uppercase after:bottom-0 after:bg-primary data-active:text-primary"
+                  className="h-10 flex-1 rounded-none text-xs font-semibold after:bottom-0 after:bg-primary data-active:text-primary"
                 >
                   Nhãn dán
                 </TabsTrigger>
                 <TabsTrigger
                   value="emoji"
-                  className="h-10 flex-1 rounded-none text-xs font-semibold tracking-wide uppercase after:bottom-0 after:bg-primary data-active:text-primary"
+                  className="h-10 flex-1 rounded-none text-xs font-semibold after:bottom-0 after:bg-primary data-active:text-primary"
                 >
                   Emoji
                 </TabsTrigger>
                 <TabsTrigger
                   value="gif"
-                  className="h-10 flex-1 rounded-none text-xs font-semibold tracking-wide uppercase after:bottom-0 after:bg-primary data-active:text-primary"
+                  className="h-10 flex-1 rounded-none text-xs font-semibold after:bottom-0 after:bg-primary data-active:text-primary"
                 >
                   GIF
                 </TabsTrigger>

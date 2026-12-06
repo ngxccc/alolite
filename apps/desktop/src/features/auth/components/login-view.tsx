@@ -9,7 +9,6 @@ import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { loginPassword, refreshCaptcha, requestQr, switchAccount } from "@/shared/commands";
-import { TooltipProvider } from "@/shared/ui/tooltip";
 import { useAuthStore, useUIStore } from "@/stores";
 
 function formatAuthErrorMessage(error: string): { title: string; detail: string } {
@@ -66,301 +65,297 @@ export function LoginView() {
   const formattedError = loginError ? formatAuthErrorMessage(loginError) : null;
 
   return (
-    <TooltipProvider delay={250}>
-      <div className="flex h-full min-h-screen w-full items-center justify-center bg-canvas p-6 selection:bg-primary/20">
-        <Card className="flex w-full max-w-110 flex-col gap-5 rounded-2xl border border-border/80 bg-card/95 p-7 shadow-2xl ring-0 backdrop-blur-md">
-          <div className="flex items-center justify-between border-b border-border/60 pb-4">
-            <div className="flex items-center gap-3">
-              {appLogoDataUrl ? (
-                <img
-                  src={appLogoDataUrl}
-                  alt="AloLite"
-                  className="h-10 w-10 rounded-xl object-contain shadow-xs"
-                />
-              ) : (
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary text-base font-bold text-primary-foreground shadow-xs">
-                  A
-                </div>
-              )}
-              <div>
-                <div className="flex items-center gap-1.5 leading-none">
-                  <span className="text-lg font-bold tracking-tight text-foreground">AloLite</span>
-                  <Badge variant="secondary" className="px-1.5 py-0.5 font-mono text-xs">
-                    v{appVersion}
-                  </Badge>
-                </div>
-                <div className="mt-1 text-sm text-muted-foreground">Đăng nhập tài khoản Zalo</div>
+    <div className="flex h-full min-h-screen w-full items-center justify-center bg-canvas p-6 selection:bg-primary/20">
+      <Card className="flex w-full max-w-110 flex-col gap-5 rounded-2xl border border-border/80 bg-card/95 p-7 shadow-2xl ring-0 backdrop-blur-md">
+        <div className="flex items-center justify-between border-b border-border/60 pb-4">
+          <div className="flex items-center gap-3">
+            {appLogoDataUrl ? (
+              <img
+                src={appLogoDataUrl}
+                alt="AloLite"
+                className="h-10 w-10 rounded-xl object-contain shadow-xs"
+              />
+            ) : (
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary text-base font-bold text-primary-foreground shadow-xs">
+                A
               </div>
+            )}
+            <div>
+              <div className="flex items-center gap-1.5 leading-none">
+                <span className="text-lg font-bold tracking-tight text-foreground">AloLite</span>
+                <Badge variant="secondary" className="px-1.5 py-0.5 font-mono text-xs">
+                  v{appVersion}
+                </Badge>
+              </div>
+              <div className="mt-1 text-sm text-muted-foreground">Đăng nhập tài khoản Zalo</div>
             </div>
           </div>
+        </div>
 
-          <Tabs
-            value={tab}
-            onValueChange={(v) => {
-              setTab(v as "qr" | "password");
-              // Switching tabs must stay offline: the QR ticket is created only by the
-              // explicit buttons below, because the webview focuses the first trigger on
-              // mount and would otherwise fire `onValueChange` without any user action.
-              if (loginError) {
-                setLoginProgress(false, "");
-              }
-            }}
-            className="flex flex-col gap-4"
-          >
-            <TabsList className="grid h-10 w-full grid-cols-2 rounded-lg bg-muted p-1">
-              <TabsTrigger value="qr" className="h-8 gap-1.5 text-sm font-medium">
-                <QrCode className="h-4 w-4" /> Quét mã QR
-              </TabsTrigger>
-              <TabsTrigger value="password" className="h-8 gap-1.5 text-sm font-medium">
-                <KeyRound className="h-4 w-4" /> Mật khẩu
-              </TabsTrigger>
-            </TabsList>
+        <Tabs
+          value={tab}
+          onValueChange={(v) => {
+            setTab(v as "qr" | "password");
+            // Switching tabs must stay offline: the QR ticket is created only by the
+            // explicit buttons below, because the webview focuses the first trigger on
+            // mount and would otherwise fire `onValueChange` without any user action.
+            if (loginError) {
+              setLoginProgress(false, "");
+            }
+          }}
+          className="flex flex-col gap-4"
+        >
+          <TabsList className="grid h-10 w-full grid-cols-2 rounded-lg bg-muted p-1">
+            <TabsTrigger value="qr" className="h-8 gap-1.5 text-sm font-medium">
+              <QrCode className="h-4 w-4" /> Quét mã QR
+            </TabsTrigger>
+            <TabsTrigger value="password" className="h-8 gap-1.5 text-sm font-medium">
+              <KeyRound className="h-4 w-4" /> Mật khẩu
+            </TabsTrigger>
+          </TabsList>
 
-            <TabsContent value="qr" className="m-0 flex flex-col items-center gap-3">
-              <div className="relative flex h-60 w-60 items-center justify-center overflow-hidden rounded-2xl border border-black/10 bg-white p-3 shadow-md">
-                {qrScannedName ? (
-                  <div className="flex animate-in flex-col items-center justify-center gap-2.5 p-2 text-center duration-200 zoom-in-95 fade-in">
-                    <div className="relative">
-                      <UserAvatar
-                        id="qr-scanned"
-                        name={qrScannedName}
-                        avatarUrl={qrScannedAvatar}
-                        size={64}
-                      />
+          <TabsContent value="qr" className="m-0 flex flex-col items-center gap-3">
+            <div className="relative flex h-60 w-60 items-center justify-center overflow-hidden rounded-2xl border border-black/10 bg-white p-3 shadow-md">
+              {qrScannedName ? (
+                <div className="flex animate-in flex-col items-center justify-center gap-2.5 p-2 text-center duration-200 zoom-in-95 fade-in">
+                  <div className="relative">
+                    <UserAvatar
+                      id="qr-scanned"
+                      name={qrScannedName}
+                      avatarUrl={qrScannedAvatar}
+                      size={64}
+                    />
+                  </div>
+                  <div>
+                    <div className="max-w-42.5 truncate text-xs font-bold text-slate-800">
+                      {qrScannedName}
                     </div>
-                    <div>
-                      <div className="max-w-42.5 truncate text-xs font-bold text-slate-800">
-                        {qrScannedName}
-                      </div>
-                      <div className="mt-0.5 text-xs font-medium text-online">
-                        Đã quét mã thành công
-                      </div>
+                    <div className="mt-0.5 text-xs font-medium text-online">
+                      Đã quét mã thành công
                     </div>
                   </div>
-                ) : hasQrError && formattedError ? (
-                  <div className="flex animate-in flex-col items-center justify-center gap-2 p-3 text-center duration-150 fade-in">
-                    <div className="flex h-11 w-11 items-center justify-center rounded-full bg-destructive/15 text-destructive">
-                      <AlertCircle className="h-6 w-6" />
-                    </div>
-                    <div className="text-xs font-bold text-slate-800">{formattedError.title}</div>
-                    <div className="line-clamp-3 text-xs leading-relaxed text-slate-500">
-                      {formattedError.detail}
-                    </div>
-                    <Button
-                      variant="default"
-                      size="sm"
-                      className="mt-1 h-7 gap-1.5 rounded-md bg-slate-900 px-3 text-xs text-white hover:bg-slate-800"
-                      onClick={startQr}
-                    >
-                      <RefreshCw className="h-3 w-3" /> Thử lại
-                    </Button>
+                </div>
+              ) : hasQrError && formattedError ? (
+                <div className="flex animate-in flex-col items-center justify-center gap-2 p-3 text-center duration-150 fade-in">
+                  <div className="flex h-11 w-11 items-center justify-center rounded-full bg-destructive/15 text-destructive">
+                    <AlertCircle className="h-6 w-6" />
                   </div>
-                ) : qrDataUrl ? (
-                  <img
-                    src={qrDataUrl}
-                    alt="Zalo QR"
-                    className="h-full w-full object-contain select-none [image-rendering:pixelated]"
-                  />
-                ) : qrLoading ? (
-                  <div className="flex flex-col items-center justify-center gap-2.5 text-center">
-                    <div className="relative flex h-14 w-14 items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-100">
-                      <Loader2 className="h-6 w-6 animate-spin text-slate-700" aria-hidden="true" />
-                    </div>
-                    <div className="text-xs font-medium text-slate-600">
-                      Đang tạo mã QR bảo mật…
-                    </div>
+                  <div className="text-xs font-bold text-slate-800">{formattedError.title}</div>
+                  <div className="line-clamp-3 text-xs leading-relaxed text-slate-500">
+                    {formattedError.detail}
                   </div>
-                ) : (
-                  <div className="flex flex-col items-center justify-center gap-2.5 p-3 text-center">
-                    <div className="flex h-14 w-14 items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-100 text-slate-700">
-                      <QrCode className="h-6 w-6" aria-hidden="true" />
-                    </div>
-                    <div className="text-xs font-medium text-slate-600">
-                      Bấm để tạo mã QR đăng nhập
-                    </div>
-                    <Button
-                      variant="default"
-                      size="sm"
-                      className="mt-0.5 h-7 gap-1.5 rounded-md bg-slate-900 px-3 text-xs text-white hover:bg-slate-800"
-                      onClick={startQr}
-                    >
-                      <QrCode className="h-3 w-3" /> Tạo mã QR
-                    </Button>
+                  <Button
+                    variant="default"
+                    size="sm"
+                    className="mt-1 h-7 gap-1.5 rounded-md bg-slate-900 px-3 text-xs text-white hover:bg-slate-800"
+                    onClick={startQr}
+                  >
+                    <RefreshCw className="h-3 w-3" /> Thử lại
+                  </Button>
+                </div>
+              ) : qrDataUrl ? (
+                <img
+                  src={qrDataUrl}
+                  alt="Zalo QR"
+                  className="h-full w-full object-contain select-none [image-rendering:pixelated]"
+                />
+              ) : qrLoading ? (
+                <div className="flex flex-col items-center justify-center gap-2.5 text-center">
+                  <div className="relative flex h-14 w-14 items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-100">
+                    <Loader2 className="h-6 w-6 animate-spin text-slate-700" aria-hidden="true" />
                   </div>
-                )}
+                  <div className="text-xs font-medium text-slate-600">Đang tạo mã QR bảo mật…</div>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center justify-center gap-2.5 p-3 text-center">
+                  <div className="flex h-14 w-14 items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-100 text-slate-700">
+                    <QrCode className="h-6 w-6" aria-hidden="true" />
+                  </div>
+                  <div className="text-xs font-medium text-slate-600">
+                    Bấm để tạo mã QR đăng nhập
+                  </div>
+                  <Button
+                    variant="default"
+                    size="sm"
+                    className="mt-0.5 h-7 gap-1.5 rounded-md bg-slate-900 px-3 text-xs text-white hover:bg-slate-800"
+                    onClick={startQr}
+                  >
+                    <QrCode className="h-3 w-3" /> Tạo mã QR
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            {qrScannedName ? (
+              <div className="flex items-center gap-1.5 text-center text-xs font-medium text-foreground">
+                <span>Hãy bấm &quot;Đăng nhập&quot; trên điện thoại của bạn</span>
+              </div>
+            ) : !hasQrError ? (
+              <div className="flex flex-col items-center gap-1 text-center">
+                <div className="text-xs text-muted-foreground">
+                  {qrDataUrl
+                    ? "Mở ứng dụng Zalo trên điện thoại để quét mã"
+                    : "Mã QR chỉ được tạo khi bạn yêu cầu"}
+                </div>
+                {qrDataUrl ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                    onClick={startQr}
+                  >
+                    <RefreshCw className="h-3 w-3" /> Làm mới mã
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+          </TabsContent>
+
+          <TabsContent value="password" className="m-0">
+            <form onSubmit={handlePasswordLogin} className="flex flex-col gap-3.5">
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="phone-input">Số điện thoại</Label>
+                <Input
+                  id="phone-input"
+                  type="tel"
+                  autoComplete="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="09xxxxxxxx"
+                  autoFocus
+                  disabled={loginInProgress}
+                  className="h-10 text-sm"
+                />
               </div>
 
-              {qrScannedName ? (
-                <div className="flex items-center gap-1.5 text-center text-xs font-medium text-foreground">
-                  <span>Hãy bấm &quot;Đăng nhập&quot; trên điện thoại của bạn</span>
-                </div>
-              ) : !hasQrError ? (
-                <div className="flex flex-col items-center gap-1 text-center">
-                  <div className="text-xs text-muted-foreground">
-                    {qrDataUrl
-                      ? "Mở ứng dụng Zalo trên điện thoại để quét mã"
-                      : "Mã QR chỉ được tạo khi bạn yêu cầu"}
-                  </div>
-                  {qrDataUrl ? (
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="password-input">Mật khẩu</Label>
+                <Input
+                  id="password-input"
+                  type="password"
+                  autoComplete="current-password"
+                  value={pass}
+                  onChange={(e) => setPass(e.target.value)}
+                  placeholder="••••••••"
+                  disabled={loginInProgress}
+                  className="h-10 text-sm"
+                />
+              </div>
+              {captchaImg ? (
+                <div className="flex flex-col gap-2 rounded-lg border border-border/80 bg-muted/30 p-3">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="captcha-input">Mã xác thực</Label>
                     <Button
+                      type="button"
                       variant="ghost"
                       size="sm"
-                      className="h-6 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-                      onClick={startQr}
+                      className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                      onClick={() => void refreshCaptcha()}
+                      disabled={loginInProgress}
+                      title="Đổi mã khác"
                     >
-                      <RefreshCw className="h-3 w-3" /> Làm mới mã
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      <span>Đổi mã</span>
                     </Button>
-                  ) : null}
+                  </div>
+
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-11 w-40 shrink-0 items-center justify-center overflow-hidden rounded border border-border bg-white p-0.5 shadow-xs">
+                      <img
+                        src={`data:image/jpeg;base64,${captchaImg}`}
+                        alt="Mã xác thực"
+                        className="h-full w-full object-contain select-none"
+                      />
+                    </div>
+                    <Input
+                      id="captcha-input"
+                      type="text"
+                      value={captchaCode}
+                      onChange={(e) => setCaptchaCode(e.target.value)}
+                      placeholder="Nhập mã"
+                      autoFocus
+                      autoComplete="off"
+                      autoCorrect="off"
+                      autoCapitalize="off"
+                      spellCheck={false}
+                      disabled={loginInProgress}
+                      maxLength={8}
+                      className="h-11 text-center text-base font-medium tracking-wider"
+                    />
+                  </div>
                 </div>
               ) : null}
-            </TabsContent>
 
-            <TabsContent value="password" className="m-0">
-              <form onSubmit={handlePasswordLogin} className="flex flex-col gap-3.5">
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="phone-input">Số điện thoại</Label>
-                  <Input
-                    id="phone-input"
-                    type="tel"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="09xxxxxxxx"
-                    autoFocus
-                    disabled={loginInProgress}
-                    className="h-10 text-sm"
-                  />
-                </div>
+              {loginError && tab === "password" && formattedError ? (
+                <Alert variant="destructive" className="border-destructive/30 bg-destructive/10">
+                  <AlertCircle className="h-4.5 w-4.5" />
+                  <AlertTitle>{formattedError.title}</AlertTitle>
+                  <AlertDescription className="text-xs">{formattedError.detail}</AlertDescription>
+                </Alert>
+              ) : null}
 
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="password-input">Mật khẩu</Label>
-                  <Input
-                    id="password-input"
-                    type="password"
-                    value={pass}
-                    onChange={(e) => setPass(e.target.value)}
-                    placeholder="••••••••"
-                    disabled={loginInProgress}
-                    className="h-10 text-sm"
-                  />
-                </div>
-                {captchaImg ? (
-                  <div className="flex flex-col gap-2 rounded-lg border border-border/80 bg-muted/30 p-3">
-                    <div className="flex items-center justify-between">
-                      <Label htmlFor="captcha-input">Mã xác thực</Label>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-                        onClick={() => void refreshCaptcha()}
-                        disabled={loginInProgress}
-                        title="Đổi mã khác"
-                      >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                        <span>Đổi mã</span>
-                      </Button>
-                    </div>
+              <Button
+                type="submit"
+                variant="default"
+                className="mt-1 h-10 w-full gap-2 text-sm font-semibold"
+                disabled={
+                  loginInProgress ||
+                  !phone.trim() ||
+                  !pass ||
+                  (Boolean(captchaToken) && !captchaCode.trim())
+                }
+              >
+                {loginInProgress ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Đang xác thực tài khoản…</span>
+                  </>
+                ) : (
+                  "Đăng nhập"
+                )}
+              </Button>
+            </form>
+          </TabsContent>
+        </Tabs>
 
-                    <div className="flex items-center gap-2.5">
-                      <div className="flex h-11 w-40 shrink-0 items-center justify-center overflow-hidden rounded border border-border bg-white p-0.5 shadow-xs">
-                        <img
-                          src={`data:image/jpeg;base64,${captchaImg}`}
-                          alt="Mã xác thực"
-                          className="h-full w-full object-contain select-none"
-                        />
+        {savedAccounts.length > 0 ? (
+          <div className="border-t border-border/60 pt-3.5">
+            <div className="mb-2 text-xs font-semibold text-muted-foreground">
+              Tài khoản đã lưu trên máy
+            </div>
+            <div className="flex max-h-37.5 flex-col gap-2 overflow-y-auto pr-0.5">
+              {savedAccounts.map((acc) => (
+                <Button
+                  key={acc.uin}
+                  type="button"
+                  variant="ghost"
+                  onClick={() => void switchAccount(acc.uin)}
+                  className="group flex h-auto w-full cursor-pointer items-center justify-between rounded-xl border border-border/50 bg-secondary/40 p-2.5 text-left transition hover:border-primary/50 hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <UserAvatar
+                      id={acc.uin}
+                      name={acc.display_name}
+                      avatarUrl={acc.avatar}
+                      size={32}
+                      className="border border-border/60"
+                    />
+                    <div className="min-w-0 truncate">
+                      <div className="truncate text-sm font-semibold text-foreground group-hover:text-primary">
+                        {acc.display_name || "Tài khoản Zalo"}
                       </div>
-                      <Input
-                        id="captcha-input"
-                        type="text"
-                        value={captchaCode}
-                        onChange={(e) => setCaptchaCode(e.target.value)}
-                        placeholder="Nhập mã"
-                        autoFocus
-                        autoComplete="off"
-                        autoCorrect="off"
-                        autoCapitalize="off"
-                        spellCheck={false}
-                        disabled={loginInProgress}
-                        maxLength={8}
-                        className="h-11 text-center text-base font-medium tracking-wider"
-                      />
+                      <div className="font-mono text-xs text-muted-foreground">UIN: {acc.uin}</div>
                     </div>
                   </div>
-                ) : null}
-
-                {loginError && tab === "password" && formattedError ? (
-                  <Alert variant="destructive" className="border-destructive/30 bg-destructive/10">
-                    <AlertCircle className="h-4.5 w-4.5" />
-                    <AlertTitle>{formattedError.title}</AlertTitle>
-                    <AlertDescription className="text-xs">{formattedError.detail}</AlertDescription>
-                  </Alert>
-                ) : null}
-
-                <Button
-                  type="submit"
-                  variant="default"
-                  className="mt-1 h-10 w-full gap-2 text-sm font-semibold"
-                  disabled={
-                    loginInProgress ||
-                    !phone.trim() ||
-                    !pass ||
-                    (Boolean(captchaToken) && !captchaCode.trim())
-                  }
-                >
-                  {loginInProgress ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>Đang xác thực tài khoản…</span>
-                    </>
-                  ) : (
-                    "Đăng nhập"
-                  )}
+                  <Badge variant="outline" className="text-xs opacity-70 group-hover:opacity-100">
+                    Chuyển
+                  </Badge>
                 </Button>
-              </form>
-            </TabsContent>
-          </Tabs>
-
-          {savedAccounts.length > 0 ? (
-            <div className="border-t border-border/60 pt-3.5">
-              <div className="mb-2 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                Tài khoản đã lưu trên máy
-              </div>
-              <div className="flex max-h-37.5 flex-col gap-2 overflow-y-auto pr-0.5">
-                {savedAccounts.map((acc) => (
-                  <Button
-                    key={acc.uin}
-                    type="button"
-                    variant="ghost"
-                    onClick={() => void switchAccount(acc.uin)}
-                    className="group flex h-auto w-full cursor-pointer items-center justify-between rounded-xl border border-border/50 bg-secondary/40 p-2.5 text-left transition hover:border-primary/50 hover:bg-accent/40 focus:ring-2 focus:ring-ring focus:outline-none"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <UserAvatar
-                        id={acc.uin}
-                        name={acc.display_name}
-                        avatarUrl={acc.avatar}
-                        size={32}
-                        className="border border-border/60"
-                      />
-                      <div className="min-w-0 truncate">
-                        <div className="truncate text-sm font-semibold text-foreground group-hover:text-primary">
-                          {acc.display_name || "Tài khoản Zalo"}
-                        </div>
-                        <div className="font-mono text-xs text-muted-foreground">
-                          UIN: {acc.uin}
-                        </div>
-                      </div>
-                    </div>
-                    <Badge variant="outline" className="text-xs opacity-70 group-hover:opacity-100">
-                      Chuyển
-                    </Badge>
-                  </Button>
-                ))}
-              </div>
+              ))}
             </div>
-          ) : null}
-        </Card>
-      </div>
-    </TooltipProvider>
+          </div>
+        ) : null}
+      </Card>
+    </div>
   );
 }

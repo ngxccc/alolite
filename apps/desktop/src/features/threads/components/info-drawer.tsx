@@ -32,6 +32,16 @@ import {
 } from "@/shared/commands";
 import { ContactAliasDialog } from "@/shared/ui/contact-alias-dialog";
 import { UserAvatar } from "@/shared/ui/user-avatar";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/shared/ui/alert-dialog";
 import { Button } from "@/shared/ui/button";
 import {
   DropdownMenu,
@@ -75,6 +85,7 @@ function SectionHeader({
     <Button
       type="button"
       variant="ghost"
+      aria-expanded={expanded}
       onClick={onToggle}
       className="flex h-auto w-full cursor-pointer items-center justify-between rounded-none px-4 py-2.5 text-left hover:bg-accent/50"
     >
@@ -146,11 +157,13 @@ export function InfoDrawer() {
 
   const [membersExpanded, setMembersExpanded] = useState(true);
   const [aliasDialogOpen, setAliasDialogOpen] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
   const threadId = thread?.id;
   useEffect(() => {
     setAliasDialogOpen(false);
-  }, [threadId]);
+    setDeleteConfirmOpen(false);
+  }, [threadId, infoDrawerOpen]);
 
   if (!infoDrawerOpen || !thread) return null;
 
@@ -511,18 +524,40 @@ export function InfoDrawer() {
           type="button"
           variant="ghost"
           className="flex h-auto w-full cursor-pointer items-center justify-center gap-2 rounded-none py-3 text-xs font-medium text-destructive hover:bg-destructive/5 hover:text-destructive"
-          onClick={() => {
-            void deleteThreadWithFeedback(
-              thread.id,
-              thread.is_group,
-              resolveLastValidClientMessageId(thread),
-            );
-          }}
+          onClick={() => setDeleteConfirmOpen(true)}
         >
-          <Trash2 className="h-3.5 w-3.5" />
+          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
           Xóa cuộc trò chuyện
         </Button>
       </div>
+      <AlertDialog open={deleteConfirmOpen} onOpenChange={setDeleteConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Xóa cuộc trò chuyện?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Bạn có chắc muốn xóa cuộc trò chuyện với{" "}
+              <span className="font-medium text-foreground">{thread.name || thread.id}</span>? Hành
+              động này không thể hoàn tác.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Hủy</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                setDeleteConfirmOpen(false);
+                void deleteThreadWithFeedback(
+                  thread.id,
+                  thread.is_group,
+                  resolveLastValidClientMessageId(thread),
+                );
+              }}
+            >
+              Xóa cuộc trò chuyện
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {!thread.is_group && !isCloud && friendStatus !== "Stranger" && (
         <ContactAliasDialog
           key={thread.id}

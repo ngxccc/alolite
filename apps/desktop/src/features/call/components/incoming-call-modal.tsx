@@ -102,7 +102,7 @@ export function IncomingCallModal() {
             type="button"
             variant="default"
             disabled={!voiceCallSupported}
-            className="gap-2 bg-online text-primary-foreground hover:bg-online/90"
+            className="gap-2 bg-online text-online-foreground hover:bg-online/90"
             onClick={() => void handleAnswer(true)}
           >
             <Phone className="h-4 w-4" aria-hidden="true" />

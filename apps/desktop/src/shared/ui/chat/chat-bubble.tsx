@@ -167,7 +167,7 @@ export const ChatBubbleActionWrapper = forwardRef<HTMLDivElement, ChatBubbleActi
         "z-20 shrink-0 items-center gap-0.5 self-center rounded-lg border border-border bg-popover p-0.5 shadow-md transition-opacity duration-150 select-none",
         forceVisible
           ? "flex opacity-100"
-          : "hidden opacity-0 group-hover:flex group-hover:opacity-100",
+          : "hidden opacity-0 group-focus-within:flex group-focus-within:opacity-100 group-hover:flex group-hover:opacity-100",
         className,
       )}
       {...props}

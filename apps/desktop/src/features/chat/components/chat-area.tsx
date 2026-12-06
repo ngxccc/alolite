@@ -36,6 +36,7 @@ export function ChatArea() {
     s.selectedThreadId ? s.threadsById[s.selectedThreadId] : undefined,
   );
   const filterStarredOnly = useChatStore((s) => s.filterStarredOnly);
+  const toggleFilterStarredOnly = useChatStore((s) => s.toggleFilterStarredOnly);
   const renderLimitByThread = useChatStore((s) => s.renderLimitByThread);
   const historyReachedStart = useChatStore((s) => s.historyReachedStart);
   const localHistoryPageByThread = useChatStore((s) => s.localHistoryPageByThread);
@@ -43,6 +44,8 @@ export function ChatArea() {
   const toggleInfoDrawer = useChatStore((s) => s.toggleInfoDrawer);
   const inChatSearchOpen = useUIStore((s) => s.inChatSearchOpen);
   const inChatSearchQuery = useUIStore((s) => s.inChatSearchQuery);
+  const setInChatSearchQuery = useUIStore((s) => s.setInChatSearchQuery);
+  const setInChatSearchOpen = useUIStore((s) => s.setInChatSearchOpen);
   const friendStatusByUid = useContactsStore((s) => s.friendStatusByUid);
   const hydratedThreadIdsRef = useRef<Set<string>>(new Set());
   const lastPresenceCheckAtRef = useRef<Map<string, number>>(new Map());
@@ -194,7 +197,7 @@ export function ChatArea() {
                 jumpToMessageById(reactionJumpTarget.msgId, reactionJumpTarget.clientMsgId);
                 dismissReactionJump(reactionJumpTarget.reactionId);
               }}
-              className="h-8 gap-1.5 rounded-full border-border bg-popover/95 px-3 text-xs font-medium text-foreground shadow-md backdrop-blur-xs transition-all duration-150 hover:bg-popover"
+              className="h-8 gap-1.5 rounded-full border-border bg-popover/95 px-3 text-xs font-medium text-foreground shadow-md backdrop-blur-xs transition-colors duration-150 hover:bg-popover"
             >
               <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
               <ReactionBadge raw={reactionJumpTarget.reactIcon} />
@@ -209,6 +212,30 @@ export function ChatArea() {
           localHistoryPage={localHistoryPage}
           reachedStart={reachedStart}
         />
+
+        {visibleMessages.length === 0 ? (
+          <div className="my-auto flex flex-col items-center justify-center gap-2 py-12 text-center text-sm text-muted-foreground">
+            <span>
+              {filterStarredOnly || (inChatSearchOpen && inChatSearchQuery.trim())
+                ? "Không có tin nhắn nào khớp bộ lọc hiện tại"
+                : "Chưa có tin nhắn nào trong cuộc trò chuyện này"}
+            </span>
+            {filterStarredOnly || (inChatSearchOpen && inChatSearchQuery.trim()) ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => {
+                  if (filterStarredOnly) toggleFilterStarredOnly();
+                  setInChatSearchQuery("");
+                  setInChatSearchOpen(false);
+                }}
+              >
+                Xóa bộ lọc
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
 
         {visibleMessages.map((msg, idx) => {
           const msgKey = resolveMessageDomKey(msg, idx);

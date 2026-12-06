@@ -100,7 +100,6 @@ export function ContactsView() {
     selectThread(threadId);
   };
 
-  const [localSearch, setLocalSearch] = useState("");
   const [userSortKey, setUserSortKey] = useState<SortKey | null>(null);
 
   const sortKey: SortKey = userSortKey ?? (sub === "groups" ? "recent" : "name_asc");
@@ -115,7 +114,7 @@ export function ContactsView() {
     return !t.is_group && !isCloudThread(t) && friendStatusMap[t.id] !== "IncomingPending";
   });
 
-  const searchQuery = (localSearch || contactsSearchQuery).trim();
+  const searchQuery = contactsSearchQuery.trim();
   const searched = searchQuery
     ? rawItems.filter((t) => matchesVnQuery(t.name, searchQuery))
     : rawItems;
@@ -140,7 +139,7 @@ export function ContactsView() {
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
-      <aside className="flex h-full w-86.25 shrink-0 flex-col border-r border-border bg-background">
+      <aside className="flex h-full w-75 shrink-0 flex-col border-r border-border bg-sidebar">
         <div className="flex h-16 shrink-0 items-center gap-1.5 px-3">
           <div className="relative flex flex-1 items-center">
             <Search
@@ -148,9 +147,10 @@ export function ContactsView() {
               aria-hidden="true"
             />
             <Input
+              aria-label="Tìm kiếm danh bạ"
               value={contactsSearchQuery}
               onChange={(e) => setContactsSearchQuery(e.target.value)}
-              placeholder="Tìm kiếm"
+              placeholder="Tìm kiếm danh bạ…"
               className="h-8 rounded-[5px] bg-canvas pr-2.5 pl-8 text-sm"
             />
           </div>
@@ -178,7 +178,6 @@ export function ContactsView() {
           value={sub}
           onValueChange={(value) => {
             setContactsSubTab(value as ContactsSubTab);
-            setLocalSearch("");
             setUserSortKey(null);
           }}
           className="flex-col px-2 py-1"
@@ -208,7 +207,7 @@ export function ContactsView() {
       </aside>
 
       <main className="flex min-w-0 flex-1 flex-col bg-canvas">
-        <header className="flex h-13 shrink-0 items-center gap-2.5 border-b border-border bg-background px-4">
+        <header className="flex h-16 shrink-0 items-center gap-2.5 border-b border-border bg-background px-4">
           {headerIcon}
           <span className="text-base font-medium text-foreground">{TAB_HEADER[sub]}</span>
         </header>
@@ -221,8 +220,6 @@ export function ContactsView() {
               <ContactListPanel
                 sub={sub}
                 items={sorted}
-                localSearch={localSearch}
-                onSearch={setLocalSearch}
                 sortKey={sortKey}
                 onSort={setUserSortKey}
                 onSelectThread={openThread}
@@ -266,8 +263,6 @@ export function ContactsView() {
 interface ContactListPanelProps {
   sub: ContactsSubTab;
   items: Thread[];
-  localSearch: string;
-  onSearch: (q: string) => void;
   sortKey: SortKey;
   onSort: (k: SortKey) => void;
   friendStatusMap: Record<string, string | undefined>;
@@ -278,8 +273,6 @@ interface ContactListPanelProps {
 function ContactListPanel({
   sub,
   items,
-  localSearch,
-  onSearch,
   sortKey,
   onSort,
   friendStatusMap,
@@ -313,19 +306,7 @@ function ContactListPanel({
       </div>
 
       <div className="rounded-lg bg-card">
-        <div className="flex items-center gap-2 px-3 py-2.5">
-          <div className="relative flex flex-1 items-center">
-            <Search
-              className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <Input
-              value={localSearch}
-              onChange={(e) => onSearch(e.target.value)}
-              placeholder={isGroups ? "Tìm kiếm..." : "Tìm bạn"}
-              className="h-8 rounded-[5px] bg-canvas pr-2.5 pl-8 text-sm"
-            />
-          </div>
+        <div className="flex items-center justify-end gap-2 px-3 py-2.5">
           <Select
             value={sortKey}
             items={

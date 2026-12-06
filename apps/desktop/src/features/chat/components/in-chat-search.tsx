@@ -21,8 +21,15 @@ export function InChatSearch({ isOpen, query, onOpen, onClose, onQueryChange }: 
         />
         <Input
           autoFocus
+          aria-label="Tìm trong cuộc trò chuyện"
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              onClose();
+            }
+          }}
           placeholder="Tìm trong cuộc trò chuyện…"
           className="h-8 pr-8 pl-8 text-sm"
         />

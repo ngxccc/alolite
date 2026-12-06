@@ -44,3 +44,11 @@ Migrate `apps/desktop/` UI components to a single-stack shadcn/ui Base UI (`@bas
 - **Single-stack component swap vs. dual-stack incremental migration.** Accept updating all `asChild` call sites in one coordinated migration instead of running `@radix-ui/*` and `@base-ui/react` simultaneously to avoid competing portal or focus-trap stacks and double bundle weight.
 - **Demand-driven registry audit vs. full shadcn dump.** Install only components with concrete feature demand (`Select`, `AlertDialog`, `Card`, `Textarea`, `Label`) instead of adding all ~50+ registry components to avoid unused dependencies (`recharts`, `react-day-picker`, `embla-carousel-react`) and unnecessary `oxlint` or `tsc` overhead.
 - **Offline `@fontsource-variable/inter` vs. system font fallback.** Accept ~300 KB local font asset overhead to guarantee consistent Vietnamese `Inter` and `tabular-nums` rendering across Linux distributions without CDN requests.
+
+## Amendment (2026-12-06, decider: ngxccc)
+
+Keep the 3-layer Zinc chrome (`--rail`, `--sidebar`, `--canvas`, `--card`, `--muted`, `--border`) and offline `@fontsource-variable/inter` typography unchanged, while introducing a restrained AloLite Cobalt brand accent exclusively for primary actions, focus rings, and outgoing message bubbles, plus an accessible `--online-foreground` token:
+
+- **Light mode:** `--primary: #0f52ba` / `--primary-foreground: #ffffff` (7.51:1), `--ring: #0f52ba`, `--bubble-out: #0f52ba` / `--bubble-out-foreground: #ffffff`, `--online: #15803d` / `--online-foreground: #ffffff` (5.14:1).
+- **Dark mode:** `--primary: #60a5fa` / `--primary-foreground: #09090b` (7.51:1, and >=5.6:1 for `text-primary` on all dark Zinc surfaces), `--ring: #60a5fa`, `--bubble-out: #1d4ed8` / `--bubble-out-foreground: #ffffff` (6.70:1), `--online: #22c55e` / `--online-foreground: #052e16` (8.2:1).
+- Feature components must continue referencing semantic tokens (`bg-primary`, `bg-bubble-out`, `bg-online`, `text-online-foreground`) and never hardcode hex colors.

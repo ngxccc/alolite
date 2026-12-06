@@ -202,6 +202,14 @@ export function Composer({ thread }: ComposerProps) {
   const activeQmIndex = qmCandidates.length > 0 ? Math.min(qmIndex, qmCandidates.length - 1) : 0;
 
   useEffect(() => {
+    const previewUrl = pendingUpload?.previewUrl;
+    if (!previewUrl) return;
+    return () => {
+      URL.revokeObjectURL(previewUrl);
+    };
+  }, [pendingUpload?.previewUrl]);
+
+  useEffect(() => {
     selectionRef.current = { start: 0, end: 0 };
     setPendingMentions([]);
     setMentionTrigger(null);
@@ -567,7 +575,7 @@ export function Composer({ thread }: ComposerProps) {
 
   if (isSendLocked) {
     return (
-      <Alert className="flex h-14 shrink-0 items-center justify-center rounded-none border-0 border-t border-border bg-sidebar px-4 text-muted-foreground dark:border-[rgba(255,255,255,0.1)]">
+      <Alert className="flex h-14 shrink-0 items-center justify-center rounded-none border-0 border-t border-border bg-sidebar px-4 text-muted-foreground">
         <Info className="h-4.5 w-4.5 shrink-0" aria-hidden="true" />
         <AlertDescription className="text-muted-foreground">
           Chỉ <span className="font-semibold text-primary">trưởng/phó nhóm</span> mới được gửi tin
@@ -581,7 +589,7 @@ export function Composer({ thread }: ComposerProps) {
     <div
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => void handleDrop(e)}
-      className="relative flex shrink-0 flex-col border-t border-border bg-sidebar px-4 py-1.5 dark:border-[rgba(255,255,255,0.1)]"
+      className="relative flex shrink-0 flex-col border-t border-border bg-sidebar px-4 py-1.5"
     >
       {isMentionPopupOpen ? (
         <MentionSuggestionsPopup
@@ -634,8 +642,13 @@ export function Composer({ thread }: ComposerProps) {
               {linkPreview?.desc ?? firstUrl}
             </div>
           </div>
-          <Button variant="ghost" size="icon-sm" onClick={() => setDismissedLinkFor(firstUrl)}>
-            <X className="h-3.5 w-3.5" />
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Đóng xem trước liên kết"
+            onClick={() => setDismissedLinkFor(firstUrl)}
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
           </Button>
         </div>
       ) : null}
@@ -650,8 +663,13 @@ export function Composer({ thread }: ComposerProps) {
               <div className="truncate text-muted-foreground">{replyingTo.text}</div>
             </div>
           </div>
-          <Button variant="ghost" size="icon-sm" onClick={() => setReplyingTo(null)}>
-            <X className="h-3.5 w-3.5" />
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Hủy trả lời"
+            onClick={() => setReplyingTo(null)}
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
           </Button>
         </div>
       ) : null}
@@ -668,8 +686,13 @@ export function Composer({ thread }: ComposerProps) {
             ) : null}
             <span className="text-xs font-semibold text-foreground">{pendingUpload.fileName}</span>
           </div>
-          <Button variant="ghost" size="icon-sm" onClick={() => setPendingUpload(null)}>
-            <X className="h-3.5 w-3.5" />
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Xóa tệp đính kèm"
+            onClick={() => setPendingUpload(null)}
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
           </Button>
         </div>
       ) : null}
@@ -705,7 +728,7 @@ export function Composer({ thread }: ComposerProps) {
                 variant="ghost"
                 size="icon-lg"
                 aria-label="Gửi hình ảnh"
-                className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-black/5 hover:text-foreground dark:hover:bg-white/5"
+                className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground"
                 onClick={() => void pickAndUpload(true)}
               >
                 <Image className="size-5.5" strokeWidth={1.65} aria-hidden="true" />
@@ -723,7 +746,7 @@ export function Composer({ thread }: ComposerProps) {
                 variant="ghost"
                 size="icon-lg"
                 aria-label="Đính kèm tập tin"
-                className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-black/5 hover:text-foreground dark:hover:bg-white/5"
+                className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground"
                 onClick={() => void pickAndUpload(false)}
               >
                 <Paperclip className="size-5.5" strokeWidth={1.65} aria-hidden="true" />
@@ -741,7 +764,7 @@ export function Composer({ thread }: ComposerProps) {
                 variant="ghost"
                 size="icon-lg"
                 aria-label="Gửi danh thiếp"
-                className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-black/5 hover:text-foreground dark:hover:bg-white/5"
+                className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground"
                 onClick={() => setContactCardOpen(true)}
               >
                 <IdCard className="size-5.5" strokeWidth={1.65} aria-hidden="true" />
@@ -759,7 +782,7 @@ export function Composer({ thread }: ComposerProps) {
                 variant="ghost"
                 size="icon-lg"
                 aria-label="Gửi thẻ ngân hàng"
-                className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-black/5 hover:text-foreground dark:hover:bg-white/5"
+                className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground"
                 onClick={() => setBankCardOpen(true)}
               >
                 <Landmark className="size-5.5" strokeWidth={1.65} aria-hidden="true" />
@@ -778,7 +801,7 @@ export function Composer({ thread }: ComposerProps) {
                   variant="ghost"
                   size="icon-lg"
                   aria-label="Tạo bình chọn"
-                  className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-black/5 hover:text-foreground dark:hover:bg-white/5"
+                  className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground"
                   onClick={() => setCreatePollOpen(true)}
                 >
                   <BarChart3 className="size-5.5" strokeWidth={1.65} aria-hidden="true" />
@@ -807,7 +830,7 @@ export function Composer({ thread }: ComposerProps) {
                   variant="ghost"
                   size="icon-sm"
                   aria-label={label}
-                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-black/5 hover:text-foreground dark:hover:bg-white/5"
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground"
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => applyFormat(style)}
                 >
@@ -831,11 +854,11 @@ export function Composer({ thread }: ComposerProps) {
         </div>
       ) : null}
 
-      <div className="flex items-center gap-2 pt-0.5">
+      <div className="flex items-center gap-2 rounded-md pt-0.5 focus-within:ring-1 focus-within:ring-ring">
         <Textarea
           ref={textareaRef}
-          rows={1}
           aria-label={`Nhập tin nhắn tới ${thread.name || thread.id}`}
+          rows={1}
           value={text}
           onChange={(e) => {
             syncSelection(e.currentTarget);
@@ -863,6 +886,7 @@ export function Composer({ thread }: ComposerProps) {
               ? `@, Nhập tin nhắn tới ${thread.name || thread.id}`
               : `Nhập tin nhắn tới ${thread.name || thread.id}`
           }
+          // hygiene-allow: parent-focus-within
           className="max-h-28 min-h-9.5 flex-1 resize-none border-0 bg-transparent px-2 py-1.5 text-base text-foreground shadow-none select-text placeholder:text-muted-foreground/60 focus-visible:ring-0 dark:bg-transparent"
         />
         <div className="flex shrink-0 items-center gap-1 pr-1">

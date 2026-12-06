@@ -79,6 +79,7 @@ export function MessageContextMenu({ msg, thread, onSelectReaction }: MessageCon
                   type="button"
                   variant="ghost"
                   size="icon-sm"
+                  aria-label={`Thả cảm xúc ${r.label}`}
                   title={r.label}
                   onClick={() => onSelectReaction(r.emoji)}
                   className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-transform hover:scale-120 hover:bg-accent"
@@ -90,6 +91,7 @@ export function MessageContextMenu({ msg, thread, onSelectReaction }: MessageCon
                 type="button"
                 variant="ghost"
                 size="icon-sm"
+                aria-label="Thêm biểu tượng cảm xúc"
                 title="Thêm biểu tượng cảm xúc"
                 onClick={(e) => {
                   e.preventDefault();
@@ -109,6 +111,7 @@ export function MessageContextMenu({ msg, thread, onSelectReaction }: MessageCon
                   type="button"
                   variant="ghost"
                   size="icon-xs"
+                  aria-label="Thu gọn"
                   title="Thu gọn"
                   onClick={(e) => {
                     e.preventDefault();
@@ -127,6 +130,7 @@ export function MessageContextMenu({ msg, thread, onSelectReaction }: MessageCon
                     type="button"
                     variant="ghost"
                     size="icon-sm"
+                    aria-label={`Thả cảm xúc ${em}`}
                     onClick={() => onSelectReaction(em)}
                     className="flex h-7 w-7 cursor-pointer items-center justify-center rounded text-base transition-transform hover:scale-120 hover:bg-accent"
                   >
@@ -141,6 +145,7 @@ export function MessageContextMenu({ msg, thread, onSelectReaction }: MessageCon
                     type="button"
                     variant="ghost"
                     size="icon-xs"
+                    aria-label={`Danh mục ${catName}`}
                     title={catName}
                     onClick={(e) => {
                       e.preventDefault();
@@ -165,6 +170,7 @@ export function MessageContextMenu({ msg, thread, onSelectReaction }: MessageCon
                     type="button"
                     variant="ghost"
                     size="icon-sm"
+                    aria-label={`Thả cảm xúc ${em}`}
                     onClick={() => onSelectReaction(em)}
                     className="flex h-7 w-7 cursor-pointer items-center justify-center rounded text-base transition-transform hover:scale-120 hover:bg-accent"
                   >

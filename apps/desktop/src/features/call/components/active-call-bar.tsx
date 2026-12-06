@@ -245,7 +245,7 @@ export function ActiveCallBar() {
       role="region"
       aria-label="Thanh cuộc gọi đang hoạt động"
       title={_directionHint}
-      className="fixed top-3 left-1/2 z-40 flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-xl border border-border bg-card px-4 py-2.5 shadow-xl"
+      className="flex w-full shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-4 py-2"
     >
       <div className="flex min-w-0 items-center gap-2.5">
         <UserAvatar

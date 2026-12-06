@@ -21,7 +21,7 @@ export function PhoneSyncModal() {
 
   return (
     <Dialog open={phoneSyncOpen} onOpenChange={(open) => !open && setPhoneSyncOpen(false)}>
-      <DialogContent className="w-120 max-w-120 rounded-lg p-0">
+      <DialogContent className="w-full max-w-[min(calc(100%-2rem),30rem)] rounded-lg p-0">
         <div className="border-b border-border px-5 py-4">
           <DialogTitle className="text-base font-medium text-foreground">
             Đồng bộ tin nhắn từ điện thoại
@@ -49,7 +49,7 @@ export function PhoneSyncModal() {
                 (phoneSyncProgress?.current ?? 0) >= 0.4 ||
                 /đã xác nhận|đang nén|đang tải|đang giải mã|hoàn tất/i.test(progressStatus)
                   ? "mt-1 text-muted-foreground"
-                  : "mt-1 font-medium text-[hsl(var(--online,142_71%_45%))]"
+                  : "mt-1 font-medium text-online"
               }
             >
               3. Xác thực bằng FaceID / Vân tay / Mã PIN trên điện thoại.

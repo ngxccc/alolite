@@ -37,7 +37,7 @@ export function PhoneSyncBar() {
       role="status"
       aria-live="polite"
       aria-label="Tiến trình đồng bộ tin nhắn từ điện thoại"
-      className="fixed bottom-3 left-18 z-40 w-70 rounded-lg border border-border bg-card px-3 py-2.5 shadow-lg"
+      className="flex w-full shrink-0 flex-col gap-1.5 border-t border-border bg-card px-4 py-2"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground">
@@ -91,10 +91,10 @@ export function PhoneSyncBar() {
       <Progress
         value={percent}
         aria-label="Tiến trình đồng bộ tin nhắn"
-        className="mt-2 **:data-[slot=progress-track]:h-1.5"
+        className="**:data-[slot=progress-track]:h-1.5"
       />
 
-      <div className="mt-1.5 truncate text-[11px] text-muted-foreground" title={stage}>
+      <div className="truncate text-[11px] text-muted-foreground" title={stage}>
         {stage}
       </div>
     </div>

@@ -7,7 +7,7 @@ import { parseRichTextNodes, type RichTextNode } from "@/features/chat/utils/ric
 export function getMentionClassName(isOutgoing: boolean, isAll: boolean): string {
   const weight = isAll ? "font-semibold" : "font-medium";
   if (isOutgoing) {
-    return `${weight} text-blue-400`;
+    return `${weight} text-bubble-out-foreground underline decoration-bubble-out-foreground/70 underline-offset-2`;
   }
 
   return `${weight} text-blue-600 dark:text-blue-400`;
@@ -15,7 +15,7 @@ export function getMentionClassName(isOutgoing: boolean, isAll: boolean): string
 
 function getInlineLinkClassName(isOutgoing: boolean): string {
   if (isOutgoing) {
-    return "underline underline-offset-2 text-blue-300 hover:text-blue-200 cursor-pointer";
+    return "underline underline-offset-2 text-bubble-out-foreground hover:text-bubble-out-foreground/85 cursor-pointer";
   }
 
   return "underline underline-offset-2 text-primary hover:opacity-80 cursor-pointer";

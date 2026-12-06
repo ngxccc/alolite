@@ -2,6 +2,8 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { toast as sonnerToast } from "sonner";
 import { downloadFile } from "@/shared/commands";
 import { attachContextMenuGuard } from "@/shared/lib/context-menu-guard";
+import { WifiOff } from "lucide-react";
+import { Button } from "@/shared/ui/button";
 import { Card } from "@/shared/ui/card";
 import { ImageViewerModal } from "@/shared/ui/image-viewer-modal";
 import { Toaster } from "@/shared/ui/sonner";
@@ -59,6 +61,10 @@ export function App() {
   const bootstrapped = useAuthStore((s) => s.bootstrapped);
   const loggedIn = useAuthStore((s) => s.loggedIn);
   const [bootError, setBootError] = useState<string | null>(null);
+  const [bootAttempt, setBootAttempt] = useState(0);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator === "undefined" ? true : navigator.onLine,
+  );
 
   useEffect(() => {
     const resolved =
@@ -74,7 +80,18 @@ export function App() {
     document.documentElement.setAttribute("data-font-size", fontSize);
   }, [fontSize]);
 
-  useEffect(() => startDesktopRuntime({ onBootError: setBootError }), []);
+  useEffect(() => startDesktopRuntime({ onBootError: setBootError }), [bootAttempt]);
+
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, []);
 
   useEffect(() => {
     if (!toast) return;
@@ -107,6 +124,18 @@ export function App() {
         <Card className="flex w-full max-w-md flex-col gap-3 rounded-xl p-6 shadow-xl">
           <div className="text-base font-bold text-foreground">AloLite</div>
           <div className="text-xs text-destructive">{bootError}</div>
+          <div className="flex justify-end pt-1">
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                setBootError(null);
+                setBootAttempt((n) => n + 1);
+              }}
+            >
+              Thử lại
+            </Button>
+          </div>
         </Card>
       </div>
     );
@@ -125,17 +154,31 @@ export function App() {
       {!loggedIn ? (
         <LoginView />
       ) : (
-        <div className="flex h-full w-full overflow-hidden bg-background text-foreground">
-          <NavRail />
-          {activeSection === "contacts" ? (
-            <ContactsView />
-          ) : (
-            <>
-              <ThreadsSidebar />
-              <ChatArea />
-              <InfoDrawer />
-            </>
-          )}
+        <div className="flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
+          {!isOnline ? (
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex shrink-0 items-center justify-center gap-2 border-b border-border bg-muted px-4 py-1.5 text-xs font-medium text-foreground"
+            >
+              <WifiOff className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
+              <span>Không có kết nối mạng. Đang chờ kết nối lại…</span>
+            </div>
+          ) : null}
+          <ActiveCallBar />
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            <NavRail />
+            {activeSection === "contacts" ? (
+              <ContactsView />
+            ) : (
+              <>
+                <ThreadsSidebar />
+                <ChatArea />
+                <InfoDrawer />
+              </>
+            )}
+          </div>
+          <PhoneSyncBar />
         </div>
       )}
 
@@ -146,10 +189,8 @@ export function App() {
         {devToolsOpen ? <DevToolsModal /> : null}
       </Suspense>
       <PhoneLookupModal />
-      <PhoneSyncBar />
       <WipeConfirmModal />
       <UnsafeLinkDialog />
-      <ActiveCallBar />
       <IncomingCallModal />
       <ImageViewerModal
         viewer={imageViewer}

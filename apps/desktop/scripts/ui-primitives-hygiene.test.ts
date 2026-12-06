@@ -6,6 +6,7 @@ import ts from "typescript";
 const DESKTOP_ROOT = path.resolve(import.meta.dir, "..");
 const SRC_ROOT = "src";
 const SHARED_UI_PREFIX = "src/shared/ui/";
+const FEATURES_PREFIX = "src/features/";
 
 const FORBIDDEN_RAW_ELEMENTS = new Set([
   "table",
@@ -36,6 +37,15 @@ const FORBIDDEN_NESTED_IN_LABEL = new Set([
   "Link",
 ]);
 
+const FORBIDDEN_CLICKABLE_NON_INTERACTIVE = new Set(["div", "img", "span"]);
+
+const FORBIDDEN_TOKEN_BYPASSES: readonly { pattern: RegExp; label: string }[] = [
+  { pattern: /\bbg-red-600\b/, label: "raw bg-red-600 (use bg-destructive)" },
+  { pattern: /\bhover:bg-white\//, label: "raw hover:bg-white/* (use hover:bg-accent)" },
+  { pattern: /text-\[hsl\(var\(/, label: "invalid hsl(var(...)) hex wrapper" },
+  { pattern: /dark:border-\[rgba\(/, label: "raw dark:border-[rgba(...)] (use border-border)" },
+];
+
 function collectSourceFiles(rootDir: string): string[] {
   const results: string[] = [];
   if (!fs.existsSync(rootDir)) return results;
@@ -57,10 +67,32 @@ function parseSourceFile(filePath: string, sourceText: string): ts.SourceFile {
   return ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true, scriptKind);
 }
 
-function hasHtmlForAttribute(attributes: ts.JsxAttributes): boolean {
+function hasJsxAttribute(attributes: ts.JsxAttributes, name: string): boolean {
   return attributes.properties.some(
-    (attr) => ts.isJsxAttribute(attr) && ts.isIdentifier(attr.name) && attr.name.text === "htmlFor",
+    (attr) => ts.isJsxAttribute(attr) && ts.isIdentifier(attr.name) && attr.name.text === name,
   );
+}
+
+function getJsxStringAttribute(attributes: ts.JsxAttributes, name: string): string | null {
+  for (const attr of attributes.properties) {
+    if (ts.isJsxAttribute(attr) && ts.isIdentifier(attr.name) && attr.name.text === name) {
+      if (attr.initializer && ts.isStringLiteral(attr.initializer)) {
+        return attr.initializer.text;
+      }
+    }
+  }
+  return null;
+}
+
+function hasPrecedingAllowance(sourceText: string, lineNumber: number, marker: string): boolean {
+  const lines = sourceText.split(/\r?\n/);
+  const start = Math.max(0, lineNumber - 3);
+  for (let i = start; i < lineNumber; i++) {
+    if (lines[i]?.includes(marker)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function containsNestedDisallowedTag(
@@ -100,7 +132,7 @@ export function evaluateUiLabelHygiene(filePath: string, sourceText: string): st
       const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
       if (tagName === "label") {
         violations.push(`raw label element at line ${line}`);
-      } else if (tagName === "Label" && !hasHtmlForAttribute(node.attributes)) {
+      } else if (tagName === "Label" && !hasJsxAttribute(node.attributes, "htmlFor")) {
         violations.push(`Label missing htmlFor at line ${line}`);
       }
     } else if (ts.isJsxElement(node)) {
@@ -111,7 +143,7 @@ export function evaluateUiLabelHygiene(filePath: string, sourceText: string): st
       if (tagName === "label") {
         violations.push(`raw label element at line ${line}`);
       } else if (tagName === "Label") {
-        if (!hasHtmlForAttribute(opening.attributes)) {
+        if (!hasJsxAttribute(opening.attributes, "htmlFor")) {
           violations.push(`Label missing htmlFor at line ${line}`);
         }
         const nestedViolation = containsNestedDisallowedTag(node, line, sourceFile);
@@ -182,6 +214,120 @@ export function evaluateDomMountTestHygiene(relativePath: string, sourceText: st
   return violations;
 }
 
+export function evaluateFocusRingHygiene(sourceText: string): string[] {
+  const violations: string[] = [];
+  const lines = sourceText.split(/\r?\n/);
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    const lineNum = i + 1;
+    if (
+      /\bfocus-visible:outline-none\b/.test(line) &&
+      !/\bfocus-visible:ring-(?!0\b)/.test(line) &&
+      !hasPrecedingAllowance(sourceText, lineNum, "hygiene-allow: parent-focus-within")
+    ) {
+      violations.push(`focus-visible:outline-none without replacement ring at line ${lineNum}`);
+    }
+    if (
+      /\bfocus-visible:ring-0\b/.test(line) &&
+      !hasPrecedingAllowance(sourceText, lineNum, "hygiene-allow: parent-focus-within")
+    ) {
+      violations.push(
+        `focus-visible:ring-0 without parent-focus-within allowance at line ${lineNum}`,
+      );
+    }
+  }
+
+  return violations;
+}
+
+export function evaluateMotionHygiene(sourceText: string): string[] {
+  const violations: string[] = [];
+  const lines = sourceText.split(/\r?\n/);
+
+  for (let i = 0; i < lines.length; i++) {
+    if (/\btransition-all\b/.test(lines[i] ?? "")) {
+      violations.push(`transition-all at line ${i + 1}`);
+    }
+  }
+
+  return violations;
+}
+
+export function evaluateTokenHygiene(sourceText: string): string[] {
+  const violations: string[] = [];
+  const lines = sourceText.split(/\r?\n/);
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    for (const rule of FORBIDDEN_TOKEN_BYPASSES) {
+      if (rule.pattern.test(line)) {
+        violations.push(`${rule.label} at line ${i + 1}`);
+      }
+    }
+  }
+
+  return violations;
+}
+
+export function evaluateIconButtonA11y(filePath: string, sourceText: string): string[] {
+  const sourceFile = parseSourceFile(filePath, sourceText);
+  const violations: string[] = [];
+
+  function checkElement(opening: ts.JsxOpeningLikeElement, fullText: string): void {
+    if (opening.tagName.getText(sourceFile) !== "Button") return;
+    const size = getJsxStringAttribute(opening.attributes, "size");
+    if (!size || !size.startsWith("icon")) return;
+    const hasName =
+      hasJsxAttribute(opening.attributes, "aria-label") ||
+      hasJsxAttribute(opening.attributes, "aria-labelledby") ||
+      fullText.includes("sr-only");
+    if (!hasName) {
+      const line = sourceFile.getLineAndCharacterOfPosition(opening.getStart(sourceFile)).line + 1;
+      violations.push(`icon Button (size="${size}") missing aria-label at line ${line}`);
+    }
+  }
+
+  function visit(node: ts.Node): void {
+    if (ts.isJsxSelfClosingElement(node)) {
+      checkElement(node, node.getText(sourceFile));
+    } else if (ts.isJsxElement(node)) {
+      checkElement(node.openingElement, node.getText(sourceFile));
+    }
+    ts.forEachChild(node, visit);
+  }
+
+  visit(sourceFile);
+  return violations;
+}
+
+export function evaluateClickableSemantics(filePath: string, sourceText: string): string[] {
+  const sourceFile = parseSourceFile(filePath, sourceText);
+  const violations: string[] = [];
+
+  function visit(node: ts.Node): void {
+    if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) {
+      const tagName = node.tagName.getText(sourceFile);
+      if (
+        FORBIDDEN_CLICKABLE_NON_INTERACTIVE.has(tagName) &&
+        hasJsxAttribute(node.attributes, "onClick") &&
+        !hasJsxAttribute(node.attributes, "role")
+      ) {
+        const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
+        if (!hasPrecedingAllowance(sourceText, line, "hygiene-allow: focus-delegate")) {
+          violations.push(
+            `clickable <${tagName} onClick> without semantic control at line ${line}`,
+          );
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+
+  visit(sourceFile);
+  return violations;
+}
+
 function toPosixRelative(file: string): string {
   return path.relative(DESKTOP_ROOT, file).split(path.sep).join("/");
 }
@@ -242,6 +388,41 @@ describe("Desktop UI Primitives Hygiene", () => {
     });
   });
 
+  describe("unslop regression evaluators", () => {
+    it("rejects stripped focus rings, transition-all, token bypasses, unlabeled icon buttons, and clickable divs", () => {
+      expect(evaluateFocusRingHygiene(`className="focus-visible:outline-none"`)).toHaveLength(1);
+      expect(
+        evaluateFocusRingHygiene(
+          `// hygiene-allow: parent-focus-within\nclassName="focus-visible:ring-0"`,
+        ),
+      ).toEqual([]);
+      expect(evaluateMotionHygiene(`className="transition-all duration-150"`)).toEqual([
+        "transition-all at line 1",
+      ]);
+      expect(
+        evaluateTokenHygiene(`className="bg-red-600 hover:bg-white/5 text-[hsl(var(--online))]"`),
+      ).toHaveLength(3);
+      expect(evaluateIconButtonA11y("sample.tsx", `<Button size="icon-sm"><X /></Button>`)).toEqual(
+        ['icon Button (size="icon-sm") missing aria-label at line 1'],
+      );
+      expect(
+        evaluateIconButtonA11y(
+          "sample.tsx",
+          `<Button size="icon-sm" aria-label="Đóng"><X /></Button>`,
+        ),
+      ).toEqual([]);
+      expect(
+        evaluateClickableSemantics(
+          "sample.tsx",
+          `<div onClick={open}>Row</div><img onClick={zoom} />`,
+        ),
+      ).toEqual([
+        "clickable <div onClick> without semantic control at line 1",
+        "clickable <img onClick> without semantic control at line 1",
+      ]);
+    });
+  });
+
   describe("desktop UI sources", () => {
     it("rejects raw label tags and nested wrapper Labels across feature sources", () => {
       const violations: string[] = [];
@@ -283,6 +464,26 @@ describe("Desktop UI Primitives Hygiene", () => {
         const fileViolations = evaluateDomMountTestHygiene(rel, fs.readFileSync(file, "utf8"));
         for (const violation of fileViolations) {
           violations.push(`${rel}: ${violation}`);
+        }
+      }
+
+      expect(violations).toEqual([]);
+    });
+
+    it("rejects stripped focus rings, transition-all, token bypasses, unlabeled icon buttons, and clickable divs", () => {
+      const violations: string[] = [];
+
+      for (const file of collectSourceFiles(path.join(DESKTOP_ROOT, SRC_ROOT))) {
+        const rel = toPosixRelative(file);
+        if (rel.endsWith(".test.ts") || rel.endsWith(".test.tsx")) continue;
+        const text = fs.readFileSync(file, "utf8");
+
+        for (const v of evaluateFocusRingHygiene(text)) violations.push(`${rel}: ${v}`);
+        for (const v of evaluateMotionHygiene(text)) violations.push(`${rel}: ${v}`);
+        for (const v of evaluateTokenHygiene(text)) violations.push(`${rel}: ${v}`);
+        if (rel.startsWith(FEATURES_PREFIX)) {
+          for (const v of evaluateIconButtonA11y(file, text)) violations.push(`${rel}: ${v}`);
+          for (const v of evaluateClickableSemantics(file, text)) violations.push(`${rel}: ${v}`);
         }
       }
 

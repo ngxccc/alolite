@@ -26,6 +26,16 @@ import {
   X,
 } from "lucide-react";
 import type { Thread } from "@/shared/types/ipc.generated";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/shared/ui/alert-dialog";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { HiddenChatPinDialog } from "@/shared/ui/hidden-chat-pin-dialog";
@@ -116,7 +126,9 @@ export function ThreadsSidebar() {
   const [showHiddenThreads, setShowHiddenThreads] = useState(false);
   const [revealPinDialogOpen, setRevealPinDialogOpen] = useState(false);
   const [pinDialogThread, setPinDialogThread] = useState<Thread | null>(null);
+  const isSyncing = useChatStore((s) => s.isSyncing);
   const [labelManagerOpen, setLabelManagerOpen] = useState(false);
+  const [pendingDeleteThread, setPendingDeleteThread] = useState<Thread | null>(null);
 
   const isMac =
     typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/i.test(navigator.platform);
@@ -375,6 +387,7 @@ export function ThreadsSidebar() {
           </div>
         </div>
 
+        {/* hygiene-allow: focus-delegate */}
         <div
           onClick={() => searchInputRef.current?.focus()}
           className="flex h-9 cursor-text items-center gap-2 rounded-md border border-input bg-background px-3 focus-within:ring-1 focus-within:ring-ring"
@@ -383,6 +396,7 @@ export function ThreadsSidebar() {
           <Input
             ref={searchInputRef}
             type="text"
+            aria-label="Tìm kiếm hội thoại"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -394,6 +408,7 @@ export function ThreadsSidebar() {
               handleSearchKeyDown(e.key);
             }}
             placeholder="Tìm hội thoại..."
+            // hygiene-allow: parent-focus-within
             className="h-full w-full border-0 bg-transparent py-1 pr-0 pl-0.5 text-sm leading-normal text-foreground shadow-none placeholder:text-muted-foreground focus-visible:ring-0 dark:bg-transparent"
           />
           {searchQuery ? (
@@ -496,8 +511,33 @@ export function ThreadsSidebar() {
 
       <div ref={listRef} className="flex-1 overflow-y-auto py-1">
         {visibleThreads.length === 0 ? (
-          <div className="p-6 text-center text-sm text-muted-foreground">
-            Không có hội thoại phù hợp
+          <div className="flex flex-col items-center gap-2 p-6 text-center text-sm text-muted-foreground">
+            <span>
+              {threads.length === 0
+                ? isSyncing
+                  ? "Đang đồng bộ danh sách hội thoại…"
+                  : "Chưa có hội thoại nào"
+                : "Không có hội thoại phù hợp"}
+            </span>
+            {threads.length > 0 &&
+            (searchQuery.trim() ||
+              unreadOnly ||
+              selectedLabelId !== null ||
+              threadFilter !== "all") ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => {
+                  setSearchQuery("");
+                  setUnreadOnly(false);
+                  setSelectedLabelId(null);
+                  setThreadFilter("all");
+                }}
+              >
+                Xóa bộ lọc
+              </Button>
+            ) : null}
           </div>
         ) : (
           <div style={{ height: virtualizer.getTotalSize() }} className="relative w-full">
@@ -521,7 +561,10 @@ export function ThreadsSidebar() {
                 <ContextMenu key={t.id}>
                   <ContextMenuTrigger
                     render={
-                      <div
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        aria-current={selected ? "true" : undefined}
                         style={{
                           height: vRow.size,
                           transform: `translateY(${vRow.start}px)`,
@@ -538,13 +581,15 @@ export function ThreadsSidebar() {
                           }
                         }}
                         className={cn(
-                          "absolute inset-x-2 top-0 flex cursor-pointer items-center gap-3 rounded-md px-2.5 transition-colors select-none",
-                          selected ? "bg-muted text-foreground" : "hover:bg-muted/60",
+                          "absolute inset-x-2 top-0 flex w-[calc(100%-1rem)] cursor-pointer items-center justify-start gap-3 rounded-md px-2.5 text-left font-normal transition-colors select-none",
+                          selected
+                            ? "bg-muted text-foreground hover:bg-muted"
+                            : "hover:bg-muted/60",
                         )}
                       />
                     }
                   >
-                    <div className="relative shrink-0">
+                    <span className="relative inline-flex shrink-0">
                       <UserAvatar
                         id={t.id}
                         name={t.name}
@@ -556,9 +601,9 @@ export function ThreadsSidebar() {
                       {isOnline ? (
                         <span className="absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full bg-online ring-2 ring-sidebar" />
                       ) : null}
-                    </div>
-                    <div className="flex min-w-0 flex-1 flex-col">
-                      <div className="flex items-center justify-between gap-2">
+                    </span>
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="flex items-center justify-between gap-2">
                         <span
                           className={cn(
                             "truncate text-sm text-foreground",
@@ -570,8 +615,8 @@ export function ThreadsSidebar() {
                         <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
                           {t.time}
                         </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-2">
+                      </span>
+                      <span className="flex items-center justify-between gap-2">
                         <span
                           className={cn(
                             "truncate text-xs",
@@ -581,12 +626,12 @@ export function ThreadsSidebar() {
                           {t.presentation.last_outgoing &&
                           !t.preview.startsWith("Bạn:") &&
                           !t.preview.startsWith("You:")
-                            ? `You: ${t.preview || "Hình ảnh"}`
+                            ? `Bạn: ${t.preview || "Hình ảnh"}`
                             : t.is_group && t.presentation.last_sender && !t.preview.includes(":")
                               ? `${t.presentation.last_sender}: ${t.preview}`
                               : t.preview || "Chưa có tin nhắn"}
                         </span>
-                        <div className="inline-flex shrink-0 items-center gap-1">
+                        <span className="inline-flex shrink-0 items-center gap-1">
                           {threadLabel ? (
                             <span
                               className="inline-flex max-w-20 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] leading-none font-medium"
@@ -601,18 +646,24 @@ export function ThreadsSidebar() {
                               <span className="truncate">{threadLabel.text}</span>
                             </span>
                           ) : null}
-                          {pinned ? <Pin className="h-3 w-3 text-muted-foreground" /> : null}
-                          {muted ? <BellOff className="h-3 w-3 text-muted-foreground" /> : null}
+                          {pinned ? (
+                            <Pin className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
+                          ) : null}
+                          {muted ? (
+                            <BellOff className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
+                          ) : null}
                           {unread > 0 ? (
-                            <Badge className="h-4 min-w-4 border-transparent bg-red-600 px-1 text-[10px] leading-none font-semibold text-white tabular-nums">
+                            <Badge className="h-4 min-w-4 border-transparent bg-destructive px-1 text-[10px] leading-none font-semibold text-destructive-foreground tabular-nums">
                               {unread > 99 ? "99+" : unread}
                             </Badge>
                           ) : t.unread.marked_unread ? (
-                            <span className="h-2 w-2 rounded-full bg-red-600" />
+                            <span className="h-2 w-2 rounded-full bg-destructive">
+                              <span className="sr-only">Chưa đọc</span>
+                            </span>
                           ) : null}
-                        </div>
-                      </div>
-                    </div>
+                        </span>
+                      </span>
+                    </span>
                   </ContextMenuTrigger>
 
                   <ContextMenuContent>
@@ -749,15 +800,9 @@ export function ThreadsSidebar() {
                     <ContextMenuSeparator />
                     <ContextMenuItem
                       variant="destructive"
-                      onClick={() => {
-                        void deleteThreadWithFeedback(
-                          t.id,
-                          t.is_group,
-                          resolveLastValidClientMessageId(t),
-                        );
-                      }}
+                      onClick={() => setPendingDeleteThread(t)}
                     >
-                      <Trash2 className="h-4 w-4" /> Xóa hội thoại
+                      <Trash2 className="h-4 w-4" aria-hidden="true" /> Xóa hội thoại
                     </ContextMenuItem>
                   </ContextMenuContent>
                 </ContextMenu>
@@ -766,6 +811,43 @@ export function ThreadsSidebar() {
           </div>
         )}
       </div>
+      <AlertDialog
+        open={pendingDeleteThread !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingDeleteThread(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Xóa hội thoại?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Bạn có chắc muốn xóa cuộc trò chuyện với{" "}
+              <span className="font-medium text-foreground">
+                {pendingDeleteThread?.name || pendingDeleteThread?.id}
+              </span>
+              ? Hành động này không thể hoàn tác.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Hủy</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                if (!pendingDeleteThread) return;
+                const target = pendingDeleteThread;
+                setPendingDeleteThread(null);
+                void deleteThreadWithFeedback(
+                  target.id,
+                  target.is_group,
+                  resolveLastValidClientMessageId(target),
+                );
+              }}
+            >
+              Xóa hội thoại
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <LabelManagerDialog
         open={labelManagerOpen}
         onOpenChange={setLabelManagerOpen}

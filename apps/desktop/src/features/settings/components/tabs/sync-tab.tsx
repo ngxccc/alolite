@@ -1,6 +1,6 @@
 import { isCloudThread } from "@/shared/domain/threads";
 import { useState } from "react";
-import { RefreshCw, Trash2 } from "lucide-react";
+import { Monitor, RefreshCw, Smartphone, Trash2 } from "lucide-react";
 import {
   autoDetectImportHistory,
   cancelCloudSync,
@@ -29,43 +29,20 @@ export function SyncTab() {
       <Card className="mb-4 flex flex-col items-center justify-center gap-0 rounded-lg py-8 ring-0">
         <div className="mb-3 flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-border">
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              className="text-primary"
-            >
-              <rect x="5" y="2" width="14" height="20" rx="2" />
-              <line x1="12" y1="18" x2="12" y2="18.01" strokeWidth="2" strokeLinecap="round" />
-            </svg>
+            <Smartphone className="h-5 w-5 text-primary" aria-hidden="true" />
           </div>
-          <div className="flex gap-1">
+          <div className="flex gap-1" aria-hidden="true">
             <div className="h-1.5 w-1.5 rounded-full bg-primary/40" />
             <div className="h-1.5 w-1.5 rounded-full bg-primary/60" />
             <div className="h-1.5 w-1.5 rounded-full bg-primary" />
           </div>
           <div className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-primary bg-primary/10">
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              className="text-primary"
-            >
-              <rect x="2" y="3" width="20" height="14" rx="2" />
-              <line x1="8" y1="21" x2="16" y2="21" strokeWidth="2" strokeLinecap="round" />
-              <line x1="12" y1="17" x2="12" y2="21" strokeWidth="2" strokeLinecap="round" />
-            </svg>
+            <Monitor className="h-5 w-5 text-primary" aria-hidden="true" />
           </div>
         </div>
         <div className="text-sm font-medium text-foreground">Đồng bộ tin nhắn</div>
         <div className="mt-1 text-xs text-muted-foreground">
-          Đồng bộ tin nhắn từ điện thoại sang Zalo PC
+          Đồng bộ tin nhắn từ điện thoại sang AloLite
         </div>
       </Card>
 
@@ -107,6 +84,7 @@ export function SyncTab() {
         <div className="px-4 py-3">
           <div className="mb-2 flex gap-1.5">
             <Input
+              aria-label="Đường dẫn file hoặc thư mục sao lưu Zalo"
               value={migratePath}
               onChange={(e) => setMigratePath(e.target.value)}
               placeholder="Đường dẫn file hoặc thư mục Zalo…"

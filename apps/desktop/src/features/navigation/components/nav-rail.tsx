@@ -73,7 +73,7 @@ function RailBtn({
       >
         {children}
         {badge != null && badge > 0 && (
-          <Badge className="absolute -top-1 -right-1 h-4 min-w-4 border-transparent bg-red-600 px-1 text-[10px] leading-none font-semibold text-white tabular-nums ring-2 ring-rail">
+          <Badge className="absolute -top-1 -right-1 h-4 min-w-4 border-transparent bg-destructive px-1 text-[10px] leading-none font-semibold text-destructive-foreground tabular-nums ring-2 ring-rail">
             {badge > 99 ? "99+" : badge}
           </Badge>
         )}
@@ -108,7 +108,7 @@ function SettingsMenu({ isDark }: { isDark: boolean }) {
                   size="icon"
                   aria-label="Cài đặt"
                   className={cn(
-                    "relative flex h-10 w-10 cursor-pointer items-center justify-center rounded-md transition-colors duration-150 select-none focus-visible:outline-none",
+                    "relative flex h-10 w-10 cursor-pointer items-center justify-center rounded-md transition-colors duration-150 select-none",
                     open
                       ? "bg-primary text-primary-foreground shadow-sm"
                       : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
@@ -220,8 +220,9 @@ export function NavRail() {
                 type="button"
                 variant="ghost"
                 size="icon"
+                aria-label={displayName || "Tài khoản"}
                 onClick={() => setSettingsOpen(true, "account")}
-                className="relative h-auto w-auto cursor-pointer rounded-full p-0 ring-1 ring-border transition hover:bg-transparent hover:ring-ring focus-visible:outline-none"
+                className="relative h-auto w-auto cursor-pointer rounded-full p-0 ring-1 ring-border transition-shadow hover:bg-transparent hover:ring-ring"
               />
             }
           >

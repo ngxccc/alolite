@@ -47,10 +47,12 @@ export const ChatMessageList = forwardRef<HTMLDivElement, ChatMessageListProps>(
           {showScrollToBottom ? (
             <Button
               onClick={onScrollToBottom}
+              tabIndex={isAtBottom ? -1 : undefined}
+              aria-hidden={isAtBottom}
               size={newMessagesCount > 0 ? "sm" : "icon"}
               variant={newMessagesCount > 0 ? "default" : "outline"}
               className={cn(
-                "rounded-full shadow-md transition-all duration-150",
+                "rounded-full shadow-md transition-[opacity,transform] duration-150",
                 newMessagesCount > 0
                   ? "h-8 gap-1.5 px-3 text-xs font-medium"
                   : "h-8 w-8 border-border bg-popover/90 text-foreground backdrop-blur-xs hover:bg-popover",

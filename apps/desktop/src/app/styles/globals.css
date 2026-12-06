@@ -42,8 +42,8 @@
   --card-foreground: #09090b;
   --popover: #ffffff;
   --popover-foreground: #09090b;
-  --primary: #18181b;
-  --primary-foreground: #fafafa;
+  --primary: #0f52ba;
+  --primary-foreground: #ffffff;
   --secondary: #f4f4f5;
   --secondary-foreground: #18181b;
   --muted: #f4f4f5;
@@ -54,15 +54,16 @@
   --destructive-foreground: #fafafa;
   --border: #e4e4e7;
   --input: #e4e4e7;
-  --ring: #18181b;
+  --ring: #0f52ba;
 
   --bubble-in: #f4f4f5;
   --bubble-in-foreground: #09090b;
   --bubble-in-border: #e4e4e7;
-  --bubble-out: #18181b;
-  --bubble-out-foreground: #fafafa;
-  --bubble-out-border: #18181b;
-  --online: #16a34a;
+  --bubble-out: #0f52ba;
+  --bubble-out-foreground: #ffffff;
+  --bubble-out-border: #0f52ba;
+  --online: #15803d;
+  --online-foreground: #ffffff;
   --warning: #f59e0b;
 }
 
@@ -82,8 +83,8 @@
   --card-foreground: #fafafa;
   --popover: #18181b;
   --popover-foreground: #fafafa;
-  --primary: #fafafa;
-  --primary-foreground: #18181b;
+  --primary: #60a5fa;
+  --primary-foreground: #09090b;
   --secondary: #27272a;
   --secondary-foreground: #fafafa;
   --muted: #27272a;
@@ -94,15 +95,16 @@
   --destructive-foreground: #450a0a;
   --border: #27272a;
   --input: #27272a;
-  --ring: #d4d4d8;
+  --ring: #60a5fa;
 
   --bubble-in: #18181b;
   --bubble-in-foreground: #fafafa;
   --bubble-in-border: #27272a;
-  --bubble-out: #27272a;
-  --bubble-out-foreground: #fafafa;
-  --bubble-out-border: #3f3f46;
+  --bubble-out: #1d4ed8;
+  --bubble-out-foreground: #ffffff;
+  --bubble-out-border: #2563eb;
   --online: #22c55e;
+  --online-foreground: #052e16;
   --warning: #fbbf24;
 }
 
@@ -120,8 +122,8 @@
     --card-foreground: #fafafa;
     --popover: #18181b;
     --popover-foreground: #fafafa;
-    --primary: #fafafa;
-    --primary-foreground: #18181b;
+    --primary: #60a5fa;
+    --primary-foreground: #09090b;
     --secondary: #27272a;
     --secondary-foreground: #fafafa;
     --muted: #27272a;
@@ -132,14 +134,15 @@
     --destructive-foreground: #450a0a;
     --border: #27272a;
     --input: #27272a;
-    --ring: #d4d4d8;
+    --ring: #60a5fa;
     --bubble-in: #18181b;
     --bubble-in-foreground: #fafafa;
     --bubble-in-border: #27272a;
-    --bubble-out: #27272a;
-    --bubble-out-foreground: #fafafa;
-    --bubble-out-border: #3f3f46;
+    --bubble-out: #1d4ed8;
+    --bubble-out-foreground: #ffffff;
+    --bubble-out-border: #2563eb;
     --online: #22c55e;
+    --online-foreground: #052e16;
     --warning: #fbbf24;
   }
 }
@@ -180,6 +183,7 @@
   --color-bubble-out-foreground: var(--bubble-out-foreground);
   --color-bubble-out-border: var(--bubble-out-border);
   --color-online: var(--online);
+  --color-online-foreground: var(--online-foreground);
   --color-warning: var(--warning);
 
   --radius-sm: calc(var(--radius) - 4px);

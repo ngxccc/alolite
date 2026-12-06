@@ -3,7 +3,7 @@ import { Download, RotateCcw, X, ZoomIn, ZoomOut } from "lucide-react";
 import { jxlToJpgUrl } from "@/shared/utils/text";
 import { cn } from "cn";
 import { Button } from "./button";
-import { Dialog, DialogContent } from "./dialog";
+import { Dialog, DialogContent, DialogTitle } from "./dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip";
 import { useMediaUrl, type ImageViewerState } from "@/stores";
 
@@ -138,7 +138,9 @@ function ImageViewerModalBody({
       >
         <div className="flex h-14 shrink-0 items-center justify-between border-b border-border bg-sidebar px-4">
           <div className="min-w-0">
-            <div className="truncate text-sm font-semibold">{viewer.title || "Hình ảnh"}</div>
+            <DialogTitle className="truncate text-sm font-semibold">
+              {viewer.title || "Hình ảnh"}
+            </DialogTitle>
             <div className="truncate text-xs text-muted-foreground">
               {viewer.sender} · {viewer.time}
             </div>

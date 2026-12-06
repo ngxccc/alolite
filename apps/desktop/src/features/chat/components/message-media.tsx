@@ -92,24 +92,34 @@ export function PhotoMessageMedia({
               {isGif ? "GIF" : "HD"}
             </Badge>
           )}
-          <img
-            src={src}
-            alt={msg.link_title ?? "Hình ảnh"}
-            loading="lazy"
-            decoding="async"
-            onError={() => {
-              if (fallbackSrc && fallbackSrc !== src) {
-                setSrc(fallbackSrc);
-              } else {
-                setLoadFailed(true);
-              }
-            }}
+          <Button
+            type="button"
+            variant="ghost"
+            aria-label={msg.link_title ? `Xem ảnh: ${msg.link_title}` : "Xem ảnh phóng to"}
             onClick={() => onOpenViewer(key, fullUrl)}
             className={cn(
-              "max-h-80 max-w-120 min-w-20 cursor-zoom-in object-contain",
-              flush ? "w-full" : "rounded-[6px]",
+              "block h-auto w-auto cursor-zoom-in p-0 hover:bg-transparent",
+              flush ? "w-full rounded-none" : "rounded-[6px]",
             )}
-          />
+          >
+            <img
+              src={src}
+              alt={msg.link_title ?? "Hình ảnh"}
+              loading="lazy"
+              decoding="async"
+              onError={() => {
+                if (fallbackSrc && fallbackSrc !== src) {
+                  setSrc(fallbackSrc);
+                } else {
+                  setLoadFailed(true);
+                }
+              }}
+              className={cn(
+                "max-h-80 min-h-24 max-w-120 min-w-20 object-contain",
+                flush ? "w-full" : "rounded-[6px]",
+              )}
+            />
+          </Button>
         </div>
       ) : (
         <div
@@ -332,6 +342,7 @@ export function FileMessageMedia({
       <Button
         variant="ghost"
         size="icon-sm"
+        aria-label="Tải xuống"
         title="Tải xuống"
         className={cn("h-7 w-7 shrink-0", !flush && "text-foreground")}
         onClick={() =>
@@ -356,7 +367,7 @@ export function LinkPreviewCard({ msg }: { msg: ChatMessage }) {
       disabled={isScanning}
       aria-busy={isScanning}
       onClick={() => void openSafeExternalUrl(linkUrl, sourceKey)}
-      className="mt-2 block h-auto w-full max-w-90 rounded-[6px] border border-border/60 bg-background/50 p-2.5 text-left font-normal whitespace-normal transition-colors hover:border-border hover:bg-background/80 dark:hover:bg-background/80"
+      className="mt-2 block h-auto w-full max-w-90 rounded-[6px] border border-border/60 bg-card p-2.5 text-left font-normal whitespace-normal text-card-foreground transition-colors hover:border-border hover:bg-accent/50"
     >
       {msg.link_thumb ? (
         <img
@@ -427,16 +438,27 @@ export function CallCardMedia({ callCard }: { callCard: CallCardMeta }) {
       <div
         className={cn(
           "grid h-9 w-9 shrink-0 place-items-center rounded-full",
-          callCard.isMissedOrFailed
-            ? "bg-destructive/15 text-destructive"
-            : "bg-online/15 text-online",
+          callCard.isOutgoing
+            ? callCard.isMissedOrFailed
+              ? "bg-card text-destructive"
+              : "bg-bubble-out-foreground/15 text-bubble-out-foreground"
+            : callCard.isMissedOrFailed
+              ? "bg-destructive/15 text-destructive"
+              : "bg-online/15 text-online",
         )}
       >
         {renderIcon()}
       </div>
       <div>
         <div className="text-sm font-bold">{callCard.title}</div>
-        <div className="text-xs text-muted-foreground tabular-nums">{callCard.subtitle}</div>
+        <div
+          className={cn(
+            "text-xs tabular-nums",
+            callCard.isOutgoing ? "text-bubble-out-foreground/85" : "text-muted-foreground",
+          )}
+        >
+          {callCard.subtitle}
+        </div>
       </div>
     </div>
   );

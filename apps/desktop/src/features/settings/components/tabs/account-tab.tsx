@@ -95,6 +95,7 @@ export function AccountTab() {
                       <Button
                         variant="destructive"
                         size="icon-sm"
+                        aria-label={`Xóa tài khoản ${acc.display_name || acc.uin}`}
                         onClick={() => void removeSavedAccount(acc.uin)}
                       >
                         <Trash2 className="h-3.5 w-3.5" />

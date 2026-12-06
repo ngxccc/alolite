@@ -268,7 +268,7 @@ export function MessageBubble({
               className={cn(
                 isFlushMedia && "px-3 pb-2",
                 msg.is_outgoing && !isFlushRichCard
-                  ? "justify-end text-bubble-out-foreground/60"
+                  ? "justify-end text-bubble-out-foreground/80"
                   : msg.is_outgoing
                     ? "justify-end text-muted-foreground"
                     : "text-muted-foreground",

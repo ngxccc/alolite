@@ -8,6 +8,16 @@ import {
 } from "@/shared/commands";
 import { DEFAULT_LABEL_COLOR, getLabelBadgeForeground } from "@/shared/domain/threads";
 import type { ConversationLabel } from "@/shared/types/ipc.generated";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/shared/ui/alert-dialog";
 import { Button } from "@/shared/ui/button";
 import {
   Dialog,
@@ -43,6 +53,7 @@ export function LabelManagerDialog({ open, onOpenChange, labels }: LabelManagerD
   const [nameInput, setNameInput] = useState("");
   const [colorInput, setColorInput] = useState<string>(LABEL_COLOR_PRESETS[0]);
   const [busy, setBusy] = useState(false);
+  const [pendingDeleteLabel, setPendingDeleteLabel] = useState<ConversationLabel | null>(null);
 
   useEffect(() => {
     if (!open) {
@@ -50,6 +61,7 @@ export function LabelManagerDialog({ open, onOpenChange, labels }: LabelManagerD
       setNameInput("");
       setColorInput(LABEL_COLOR_PRESETS[0]);
       setBusy(false);
+      setPendingDeleteLabel(null);
       return;
     }
     void syncConversationLabels().catch(() => {
@@ -115,6 +127,7 @@ export function LabelManagerDialog({ open, onOpenChange, labels }: LabelManagerD
         <div className="flex flex-col gap-3">
           <div className="flex items-center gap-2">
             <Input
+              aria-label={editingId !== null ? "Sửa tên thẻ phân loại" : "Tên thẻ phân loại mới"}
               value={nameInput}
               onChange={(e) => setNameInput(e.target.value)}
               onKeyDown={(e) => {
@@ -229,7 +242,7 @@ export function LabelManagerDialog({ open, onOpenChange, labels }: LabelManagerD
                       variant="ghost"
                       size="icon-xs"
                       aria-label={`Xóa thẻ ${label.text}`}
-                      onClick={() => void handleDelete(label.id)}
+                      onClick={() => setPendingDeleteLabel(label)}
                       disabled={busy}
                       className="text-destructive hover:text-destructive"
                     >
@@ -242,6 +255,36 @@ export function LabelManagerDialog({ open, onOpenChange, labels }: LabelManagerD
           </div>
         </div>
       </DialogContent>
+      <AlertDialog
+        open={pendingDeleteLabel !== null}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setPendingDeleteLabel(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Xóa thẻ phân loại?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Bạn có chắc muốn xóa thẻ{" "}
+              <span className="font-medium text-foreground">{pendingDeleteLabel?.text}</span>?
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Hủy</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                if (!pendingDeleteLabel) return;
+                const targetId = pendingDeleteLabel.id;
+                setPendingDeleteLabel(null);
+                void handleDelete(targetId);
+              }}
+            >
+              Xóa thẻ
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Dialog>
   );
 }

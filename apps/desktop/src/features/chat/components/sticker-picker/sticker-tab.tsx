@@ -239,6 +239,7 @@ function StickerModeView({
             aria-hidden="true"
           />
           <Input
+            aria-label="Tìm nhãn dán"
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
             onKeyDown={(e) => {
@@ -452,6 +453,7 @@ function StickerStoreView({
             aria-hidden="true"
           />
           <Input
+            aria-label="Tìm bộ nhãn dán"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Tìm bộ nhãn dán…"

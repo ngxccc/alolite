@@ -113,6 +113,7 @@ export function ReactionPickerContent({ onSelectReaction }: ReactionPickerConten
             key={r.key}
             variant="ghost"
             size="icon-sm"
+            aria-label={`Thả cảm xúc ${r.label}`}
             title={r.label}
             className="h-8 w-8 text-base transition-transform hover:scale-125"
             onClick={() => onSelectReaction(r.emoji)}
@@ -123,6 +124,7 @@ export function ReactionPickerContent({ onSelectReaction }: ReactionPickerConten
         <Button
           variant="ghost"
           size="icon-sm"
+          aria-label="Thêm biểu tượng cảm xúc"
           title="Thêm biểu tượng cảm xúc"
           className="h-8 w-8 text-muted-foreground hover:text-foreground"
           onClick={(e) => {
@@ -146,6 +148,7 @@ export function ReactionPickerContent({ onSelectReaction }: ReactionPickerConten
         <Button
           variant="ghost"
           size="icon-sm"
+          aria-label="Thu gọn"
           className="h-6 w-6 text-muted-foreground"
           title="Thu gọn"
           onClick={() => setShowAll(false)}
@@ -161,6 +164,7 @@ export function ReactionPickerContent({ onSelectReaction }: ReactionPickerConten
             type="button"
             variant="ghost"
             size="icon-sm"
+            aria-label={`Thả cảm xúc ${em}`}
             className="flex h-7 w-7 cursor-pointer items-center justify-center rounded text-base transition-transform hover:scale-120 hover:bg-accent"
             onClick={() => onSelectReaction(em)}
           >
@@ -176,6 +180,7 @@ export function ReactionPickerContent({ onSelectReaction }: ReactionPickerConten
             type="button"
             variant="ghost"
             size="icon-xs"
+            aria-label={`Danh mục ${catName}`}
             title={catName}
             className={cn(
               "flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded text-sm transition-colors",
@@ -197,6 +202,7 @@ export function ReactionPickerContent({ onSelectReaction }: ReactionPickerConten
             type="button"
             variant="ghost"
             size="icon-sm"
+            aria-label={`Thả cảm xúc ${em}`}
             className="flex h-7 w-7 cursor-pointer items-center justify-center rounded text-base transition-transform hover:scale-120 hover:bg-accent"
             onClick={() => onSelectReaction(em)}
           >

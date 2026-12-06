@@ -133,7 +133,7 @@ export function SettingsModal() {
                 <TabsTrigger
                   key={item.id}
                   value={item.id}
-                  className="h-9 flex-none gap-2.5 rounded-md px-2.5 text-sm font-normal text-foreground after:hidden hover:bg-white/5 data-active:bg-accent data-active:text-foreground"
+                  className="h-9 flex-none gap-2.5 rounded-md px-2.5 text-sm font-normal text-foreground after:hidden hover:bg-accent/60 data-active:bg-accent data-active:text-foreground"
                 >
                   <Icon className="h-4.5 w-4.5 shrink-0 text-muted-foreground" />
                   <span className="truncate">{item.label}</span>
@@ -148,10 +148,11 @@ export function SettingsModal() {
             type="button"
             variant="ghost"
             size="icon-xs"
+            aria-label="Đóng cài đặt"
             onClick={() => setSettingsOpen(false)}
-            className="absolute top-3 right-3 z-10 inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-white/8 hover:text-foreground"
+            className="absolute top-3 right-3 z-10 inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
           >
-            <X className="h-4.5 w-4.5" />
+            <X className="h-4.5 w-4.5" aria-hidden="true" />
           </Button>
 
           <ScrollArea className="min-h-0 flex-1">

@@ -77,6 +77,8 @@ export function PhoneLookupModal() {
               (+84)
             </div>
             <Input
+              type="tel"
+              aria-label="Số điện thoại"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               placeholder="Số điện thoại"
@@ -171,7 +173,6 @@ export function PhoneLookupModal() {
             <Button
               type="submit"
               form="phone-lookup-form"
-              onClick={startLookup}
               disabled={phoneLookupLoading}
               className="h-9 rounded-[6px] px-6 text-sm font-medium"
             >

@@ -42,6 +42,7 @@ function ForwardModalBody({ forwardMsg }: { forwardMsg: ChatMessage }) {
           <div className="relative flex items-center">
             <Search className="pointer-events-none absolute left-3 h-4 w-4 text-muted-foreground" />
             <Input
+              aria-label="Tìm hội thoại để chuyển tiếp"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               placeholder="Tìm hội thoại…"
@@ -52,6 +53,11 @@ function ForwardModalBody({ forwardMsg }: { forwardMsg: ChatMessage }) {
 
           <ScrollArea className="max-h-72 **:data-[slot=scroll-area-viewport]:max-h-72">
             <div className="flex flex-col gap-0.5">
+              {candidates.length === 0 ? (
+                <div className="py-6 text-center text-sm text-muted-foreground">
+                  Không tìm thấy hội thoại phù hợp
+                </div>
+              ) : null}
               {candidates.map((t) => (
                 <Button
                   key={t.id}

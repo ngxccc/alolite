@@ -387,7 +387,7 @@ export function PollCard({
                 aria-hidden="true"
                 style={{ width: `${percent}%` }}
                 className={cn(
-                  "pointer-events-none absolute inset-y-0 left-0 transition-all",
+                  "pointer-events-none absolute inset-y-0 left-0 transition-[width]",
                   isSelected ? "bg-primary/20" : "bg-muted/70",
                 )}
               />
