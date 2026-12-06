@@ -786,6 +786,37 @@ pub mod recent_search {
         CommandSpec::new(12126, ApiDomain::RecentSearch, "/api/recentsearch/update");
 }
 
+pub mod group_board {
+    use super::{ApiDomain, CommandSpec};
+
+    pub const PIN_LIST: CommandSpec =
+        CommandSpec::new(12001, ApiDomain::GroupBoard, "/api/board/pin/list");
+    pub const PIN_UPDATE: CommandSpec =
+        CommandSpec::new(12002, ApiDomain::GroupBoard, "/api/board/pin/update");
+    pub const PIN_V2: CommandSpec =
+        CommandSpec::new(12004, ApiDomain::GroupBoard, "/api/board/pinv2");
+    pub const UNPIN_V2: CommandSpec =
+        CommandSpec::new(12005, ApiDomain::GroupBoard, "/api/board/unpinv2");
+    pub const TOPIC_CREATE_V2: CommandSpec =
+        CommandSpec::new(12007, ApiDomain::GroupBoard, "/api/board/topic/createv2");
+    pub const TOPIC_UPDATE_V2: CommandSpec =
+        CommandSpec::new(12008, ApiDomain::GroupBoard, "/api/board/topic/updatev2");
+    pub const MULTI_UNPIN: CommandSpec =
+        CommandSpec::new(12010, ApiDomain::GroupBoard, "/api/board/multi_unpin");
+    pub const LIST_RESPONSE_EVENT: CommandSpec = CommandSpec::new(
+        12086,
+        ApiDomain::GroupBoard,
+        "/api/board/topic/listResponseEvent",
+    );
+    pub const GET_REMINDER: CommandSpec =
+        CommandSpec::new(12088, ApiDomain::GroupBoard, "/api/board/topic/getReminder");
+    pub const LIST: CommandSpec = CommandSpec::new(12140, ApiDomain::GroupBoard, "/api/board/list");
+    pub const TOPIC_REMOVE: CommandSpec =
+        CommandSpec::new(12143, ApiDomain::GroupBoard, "/api/board/topic/remove");
+    pub const LIST_REMINDER: CommandSpec =
+        CommandSpec::new(12425, ApiDomain::GroupBoard, "/api/board/listReminder");
+}
+
 pub mod ws;
 
 #[cfg(test)]
@@ -876,6 +907,18 @@ mod tests {
             catalog::DELETE,
             catalog::PRODUCT_MDELETE,
             transfer::CARD,
+            group_board::PIN_LIST,
+            group_board::PIN_UPDATE,
+            group_board::PIN_V2,
+            group_board::UNPIN_V2,
+            group_board::TOPIC_CREATE_V2,
+            group_board::TOPIC_UPDATE_V2,
+            group_board::MULTI_UNPIN,
+            group_board::LIST_RESPONSE_EVENT,
+            group_board::GET_REMINDER,
+            group_board::LIST,
+            group_board::TOPIC_REMOVE,
+            group_board::LIST_REMINDER,
         ] {
             assert_eq!(lookup_command(spec.id), Some(spec));
         }

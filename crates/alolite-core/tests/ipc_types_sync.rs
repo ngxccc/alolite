@@ -6,6 +6,12 @@
 )]
 
 use std::borrow::Cow;
+
+use alolite_core::protocol::messaging::group_board::{
+    BoardItemKind, BoardTopic, GroupBoardPage, GroupPinAction, ListGroupBoardRequest,
+    PinnedTopicEntry, ReminderRepeatMode, ReminderResponses, SaveGroupTopicRequest,
+    UpdateGroupPinsRequest,
+};
 use std::error::Error;
 use std::fs;
 use std::path::Path;
@@ -251,7 +257,17 @@ pub fn generate_ipc_typescript() -> String {
         .register::<OaCardList>()
         .register::<BankCardPayload>()
         .register::<ContactCardPayload>()
-        .register::<RichCardPayload>();
+        .register::<RichCardPayload>()
+        .register::<BoardItemKind>()
+        .register::<ReminderRepeatMode>()
+        .register::<BoardTopic>()
+        .register::<PinnedTopicEntry>()
+        .register::<GroupBoardPage>()
+        .register::<ReminderResponses>()
+        .register::<ListGroupBoardRequest>()
+        .register::<SaveGroupTopicRequest>()
+        .register::<GroupPinAction>()
+        .register::<UpdateGroupPinsRequest>();
 
     let types = specta_serde::Format
         .map_types(&types)

@@ -1,3 +1,4 @@
+import { GroupBoardSection } from "./group-board-section";
 import {
   MUTE_DURATION_PRESETS,
   computeMuteUntilSec,
@@ -903,6 +904,8 @@ export function InfoDrawer() {
           </Button>
         </div>
       ) : null}
+
+      {thread.is_group ? <GroupBoardSection thread={thread} /> : null}
 
       <div className="border-b border-border">
         <SectionHeader
