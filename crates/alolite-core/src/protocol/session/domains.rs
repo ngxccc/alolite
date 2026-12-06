@@ -418,4 +418,15 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn quick_message_candidates_use_verified_host() {
+        let domains = Domains::default();
+        let list = domains.candidates("quick_message");
+        assert_eq!(
+            list.first().map(String::as_str),
+            Some("https://quickmessage.chat.zalo.me")
+        );
+        assert!(list.iter().all(|h| !h.contains("quickmsg-wpa")));
+    }
 }

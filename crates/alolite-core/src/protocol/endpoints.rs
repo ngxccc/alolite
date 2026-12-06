@@ -13,6 +13,7 @@ pub const SERVICE_MAP_V3: &[(&str, &str)] = &[
     ("zcloud", "https://zcld.chat.zalo.me"),
     ("file", "https://tt-files-wpa.chat.zalo.me"),
     ("voice_call", "https://voicecall-wpa.chat.zalo.me"),
+    ("quick_message", "https://quickmessage.chat.zalo.me"),
 ];
 
 pub const CONVERS_CTL: &str = "https://p5-ctl-chat.zaloapp.com";
@@ -65,7 +66,7 @@ pub const EXTENDED_FALLBACK_MAP: &[(&str, &str)] = &[
         "media_store_send2me",
         "https://tt-mediastore-wpa.chat.zalo.me",
     ),
-    ("quick_message", "https://quickmsg-wpa.chat.zalo.me"),
+    ("quick_message", "https://quickmessage.chat.zalo.me"),
     ("auto_reply", "https://autoreply-wpa.chat.zalo.me"),
     ("recent_search", "https://tt-convers-wpa.chat.zalo.me"),
     ("catalog", "https://catalog-wpa.chat.zalo.me"),
