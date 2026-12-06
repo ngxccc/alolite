@@ -469,3 +469,12 @@ pub async fn capture_region_screenshot(
         .await
         .map_err(CoreErrorDto::internal)
 }
+
+#[tauri::command]
+pub fn set_screenshot_silent_save(
+    state: State<'_, crate::screenshot::ScreenshotState>,
+    enabled: bool,
+) -> Result<(), CoreErrorDto> {
+    state.set_silent_save(enabled);
+    Ok(())
+}

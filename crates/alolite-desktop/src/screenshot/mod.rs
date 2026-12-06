@@ -4,6 +4,7 @@ mod linux;
 mod windows;
 
 use std::io::Cursor;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -13,8 +14,11 @@ use image::ImageFormat;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+#[cfg(not(target_os = "linux"))]
+use tauri_plugin_notification::NotificationExt;
 
 pub const SCREENSHOT_CAPTURED_EVENT: &str = "screenshot-captured";
+pub const SCREENSHOT_SAVED_EVENT: &str = "screenshot-saved";
 pub const SCREENSHOT_ERROR_EVENT: &str = "screenshot-error";
 
 pub const MAX_SCREENSHOT_BYTES: usize = 20 * 1024 * 1024;
@@ -31,6 +35,7 @@ pub struct CapturedScreenshot {
 #[derive(Default)]
 pub struct ScreenshotState {
     in_flight: AtomicBool,
+    silent_save: AtomicBool,
 }
 
 pub struct CaptureGuard<'a> {
@@ -51,6 +56,14 @@ impl ScreenshotState {
             .map(|_| CaptureGuard {
                 flag: &self.in_flight,
             })
+    }
+
+    pub fn set_silent_save(&self, enabled: bool) {
+        self.silent_save.store(enabled, Ordering::Release);
+    }
+
+    pub fn is_silent_save(&self) -> bool {
+        self.silent_save.load(Ordering::Acquire)
     }
 
     #[cfg(test)]
@@ -96,9 +109,7 @@ fn generate_screenshot_file_name() -> String {
     format!("screenshot_{millis}.png")
 }
 
-pub async fn capture_region_screenshot(
-    app: &AppHandle,
-) -> Result<Option<CapturedScreenshot>, String> {
+pub async fn capture_region_png_bytes(app: &AppHandle) -> Result<Option<Vec<u8>>, String> {
     let state = app.state::<ScreenshotState>();
     let Some(_guard) = state.try_acquire() else {
         logger::log_tag(
@@ -112,6 +123,18 @@ pub async fn capture_region_screenshot(
     let raw_bytes = capture_platform_png().await?;
     match raw_bytes {
         None => Ok(None),
+        Some(bytes) => {
+            validate_png_bytes(&bytes)?;
+            Ok(Some(bytes))
+        }
+    }
+}
+
+pub async fn capture_region_screenshot(
+    app: &AppHandle,
+) -> Result<Option<CapturedScreenshot>, String> {
+    match capture_region_png_bytes(app).await? {
+        None => Ok(None),
         Some(bytes) => validate_and_encode_png(&bytes).map(Some),
     }
 }
@@ -123,9 +146,115 @@ pub fn has_screenshot_flag(args: &[String]) -> bool {
     })
 }
 
+pub fn has_screenshot_save_flag(args: &[String]) -> bool {
+    let has_direct_save = args.iter().any(|arg| {
+        let trimmed = arg.trim();
+        trimmed == "--screenshot-save" || trimmed.eq_ignore_ascii_case("alolite://screenshot-save")
+    });
+    if has_direct_save {
+        return true;
+    }
+    has_screenshot_flag(args) && args.iter().any(|arg| arg.trim() == "--save")
+}
+
+fn resolve_screenshot_save_dir(app: &AppHandle) -> PathBuf {
+    if let Ok(pictures) = app.path().picture_dir() {
+        return pictures.join("AloLite");
+    }
+    if let Ok(downloads) = app.path().download_dir() {
+        return downloads;
+    }
+    std::env::temp_dir()
+}
+
+async fn save_png_to_disk(app: &AppHandle, bytes: &[u8]) -> Result<PathBuf, String> {
+    let dir = resolve_screenshot_save_dir(app);
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|err| format!("Không thể tạo thư mục lưu ảnh chụp: {err}"))?;
+    let path = dir.join(generate_screenshot_file_name());
+    tokio::fs::write(&path, bytes)
+        .await
+        .map_err(|err| format!("Không thể lưu ảnh chụp màn hình: {err}"))?;
+    Ok(path)
+}
+
+fn notify_screenshot_saved(app: &AppHandle, path: &Path) {
+    let body = path.display().to_string();
+    #[cfg(target_os = "linux")]
+    {
+        let _ = app;
+        if let Err(err) = notify_rust::Notification::new()
+            .appname("AloLite")
+            .summary("Đã lưu ảnh chụp màn hình")
+            .body(&body)
+            .show()
+        {
+            logger::log_tag(
+                "screenshot",
+                logger::LogLevel::Warn,
+                &format!("failed to show screenshot-saved notification: {err}"),
+            );
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        if let Err(err) = app
+            .notification()
+            .builder()
+            .title("Đã lưu ảnh chụp màn hình")
+            .body(body)
+            .show()
+        {
+            logger::log_tag(
+                "screenshot",
+                logger::LogLevel::Warn,
+                &format!("failed to show screenshot-saved notification: {err}"),
+            );
+        }
+    }
+}
+
 pub fn spawn_global_capture(app: &AppHandle) {
+    spawn_global_capture_with_options(app, false);
+}
+
+pub fn spawn_global_capture_with_options(app: &AppHandle, force_silent_save: bool) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
+        let silent_save = force_silent_save || handle.state::<ScreenshotState>().is_silent_save();
+        if silent_save {
+            match capture_region_png_bytes(&handle).await {
+                Ok(Some(bytes)) => match save_png_to_disk(&handle, &bytes).await {
+                    Ok(saved_path) => {
+                        notify_screenshot_saved(&handle, &saved_path);
+                        let path_str = saved_path.display().to_string();
+                        if let Err(emit_err) = handle.emit(SCREENSHOT_SAVED_EVENT, path_str) {
+                            logger::log_tag(
+                                "screenshot",
+                                logger::LogLevel::Warn,
+                                &format!("failed to emit screenshot-saved: {emit_err}"),
+                            );
+                        }
+                    }
+                    Err(err_msg) => {
+                        logger::log_tag("screenshot", logger::LogLevel::Warn, &err_msg);
+                        let _ = handle.emit(SCREENSHOT_ERROR_EVENT, err_msg);
+                    }
+                },
+                Ok(None) => {}
+                Err(err_msg) => {
+                    logger::log_tag(
+                        "screenshot",
+                        logger::LogLevel::Warn,
+                        &format!("silent screenshot capture failed: {err_msg}"),
+                    );
+                    let _ = handle.emit(SCREENSHOT_ERROR_EVENT, err_msg);
+                }
+            }
+            return;
+        }
+
         match capture_region_screenshot(&handle).await {
             Ok(Some(captured)) => {
                 crate::deep_link::focus_main_window(&handle);
@@ -210,6 +339,9 @@ mod tests {
     fn screenshot_state_rejects_concurrent_capture_and_releases_on_drop() {
         let state = ScreenshotState::default();
         assert!(!state.is_in_flight());
+        assert!(!state.is_silent_save());
+        state.set_silent_save(true);
+        assert!(state.is_silent_save());
         {
             let guard = state.try_acquire();
             assert!(guard.is_some());
@@ -252,7 +384,7 @@ mod tests {
     }
 
     #[test]
-    fn has_screenshot_flag_detects_cli_flag_and_uri() {
+    fn has_screenshot_flag_and_save_flag_detect_cli_flags_and_uris() {
         assert!(has_screenshot_flag(&[
             "alolite".to_string(),
             "--screenshot".to_string()
@@ -261,6 +393,23 @@ mod tests {
         assert!(!has_screenshot_flag(&[
             "alolite".to_string(),
             "--start-hidden".to_string()
+        ]));
+
+        assert!(has_screenshot_save_flag(&[
+            "alolite".to_string(),
+            "--screenshot-save".to_string()
+        ]));
+        assert!(has_screenshot_save_flag(&[
+            "alolite".to_string(),
+            "--screenshot".to_string(),
+            "--save".to_string()
+        ]));
+        assert!(has_screenshot_save_flag(&[
+            "alolite://screenshot-save".to_string()
+        ]));
+        assert!(!has_screenshot_save_flag(&[
+            "alolite".to_string(),
+            "--screenshot".to_string()
         ]));
     }
 }

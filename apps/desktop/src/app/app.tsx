@@ -27,7 +27,9 @@ import { WipeConfirmModal } from "@/features/settings/components/wipe-confirm-mo
 import { UnsafeLinkDialog } from "@/features/chat/components/unsafe-link-dialog";
 import { ActiveCallBar } from "@/features/call/components/active-call-bar";
 import { IncomingCallModal } from "@/features/call/components/incoming-call-modal";
+import { AnnotationEditorModal } from "@/features/chat/components/annotation-editor-modal";
 import {
+  canAttachScreenshotToChat,
   triggerRegionScreenshot,
   useAuthStore,
   useChatStore,
@@ -75,6 +77,11 @@ export function App() {
   const videoViewer = useUIStore((s) => s.videoViewerState);
   const setVideoViewerState = useUIStore((s) => s.setVideoViewerState);
   const hasForwardMsg = useChatStore((s) => s.forwardMsg !== null || s.forwardBatch.length > 0);
+  const selectedThreadId = useChatStore((s) => s.selectedThreadId);
+  const pendingAttachment = useChatStore((s) => s.pendingAttachment);
+  const annotationEditorOpen = useChatStore((s) => s.annotationEditorOpen);
+  const setPendingAttachment = useChatStore((s) => s.setPendingAttachment);
+  const setAnnotationEditorOpen = useChatStore((s) => s.setAnnotationEditorOpen);
   const bootstrapped = useAuthStore((s) => s.bootstrapped);
   const loggedIn = useAuthStore((s) => s.loggedIn);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -233,6 +240,21 @@ export function App() {
       <WipeConfirmModal />
       <UnsafeLinkDialog />
       <IncomingCallModal />
+      {annotationEditorOpen &&
+      pendingAttachment &&
+      pendingAttachment.previewUrl &&
+      (!loggedIn || !selectedThreadId || activeSection !== "chat") ? (
+        <AnnotationEditorModal
+          open={annotationEditorOpen}
+          attachment={pendingAttachment}
+          canAttachToChat={canAttachScreenshotToChat()}
+          onConfirm={(next) => {
+            setPendingAttachment(next);
+            setAnnotationEditorOpen(false);
+          }}
+          onClose={() => setAnnotationEditorOpen(false)}
+        />
+      ) : null}
       <ImageViewerModal
         viewer={imageViewer}
         downloadDir={downloadDir}

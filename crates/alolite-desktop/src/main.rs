@@ -91,7 +91,9 @@ fn main() -> anyhow::Result<()> {
     let mut builder = tauri::Builder::default();
     if !has_custom_profile {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            if screenshot::has_screenshot_flag(&argv) {
+            if screenshot::has_screenshot_save_flag(&argv) {
+                screenshot::spawn_global_capture_with_options(app, true);
+            } else if screenshot::has_screenshot_flag(&argv) {
                 screenshot::spawn_global_capture(app);
             } else {
                 deep_link::focus_main_window(app);
@@ -406,6 +408,7 @@ fn main() -> anyhow::Result<()> {
             commands::report_user,
             commands::copy_image_to_clipboard,
             commands::capture_region_screenshot,
+            commands::set_screenshot_silent_save,
         ])
         .build(tauri::generate_context!())
         .map_err(|e| anyhow::anyhow!("Không thể khởi chạy AloLite Tauri: {e}"))?;

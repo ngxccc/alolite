@@ -65,6 +65,7 @@ export function startDesktopRuntime(deps: DesktopRuntimeDeps): () => void {
   let unlistenDeepLink: (() => void) | undefined;
   let unlistenScreenshotCaptured: (() => void) | undefined;
   let unlistenScreenshotError: (() => void) | undefined;
+  let unlistenScreenshotSaved: (() => void) | undefined;
   let stopHostSync: (() => void) | undefined;
 
   const isActive = () => active;
@@ -79,6 +80,8 @@ export function startDesktopRuntime(deps: DesktopRuntimeDeps): () => void {
     unlistenScreenshotCaptured = undefined;
     unlistenScreenshotError?.();
     unlistenScreenshotError = undefined;
+    unlistenScreenshotSaved?.();
+    unlistenScreenshotSaved = undefined;
     stopHostSync?.();
     stopHostSync = undefined;
   };
@@ -150,13 +153,30 @@ export function startDesktopRuntime(deps: DesktopRuntimeDeps): () => void {
       unlistenScreenshotError = fn;
     });
 
+  const registerScreenshotSaved = client
+    .onScreenshotSaved((savedPath) => {
+      if (isActive()) {
+        useUIStore.getState().showToast(`Đã lưu ảnh chụp: ${savedPath}`, "success");
+      }
+    })
+    .then((fn) => {
+      if (!isActive()) {
+        fn();
+        return;
+      }
+      unlistenScreenshotSaved = fn;
+    });
+
+  void client.setScreenshotSilentSave(useUIStore.getState().screenshotSilentSave);
+
   void (async () => {
     try {
-      const [, , , , snapshot] = await Promise.all([
+      const [, , , , , snapshot] = await Promise.all([
         registerCore,
         registerDeepLink,
         registerScreenshotCaptured,
         registerScreenshotError,
+        registerScreenshotSaved,
         client.bootstrapState(),
       ]);
       if (!isActive()) return;
