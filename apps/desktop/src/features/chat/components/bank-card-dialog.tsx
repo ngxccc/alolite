@@ -61,7 +61,7 @@ function loadSavedCards(): BankCardPayload[] {
     if (!Array.isArray(parsed)) return [];
     const normalized: BankCardPayload[] = [];
     for (let i = 0; i < parsed.length; i += 1) {
-      const item = parsed[i];
+      const item: unknown = parsed[i];
       if (!item || typeof item !== "object") continue;
       const rec = item as Partial<BankCardPayload>;
       const bankName = typeof rec.bank_name === "string" ? rec.bank_name.trim() : "";
@@ -188,7 +188,7 @@ export function BankCardDialog({
       return null;
     }
     const cleanHolder = holderName.trim().toUpperCase();
-    const id = `bank-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const id = `bank-${crypto.randomUUID()}`;
     return {
       account_id: id,
       id,

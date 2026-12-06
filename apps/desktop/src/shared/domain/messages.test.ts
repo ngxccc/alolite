@@ -399,7 +399,7 @@ describe("rich message cards and OA helpers", () => {
       link_title: "Duyên",
       link_thumb: "https://s120-ava-talk.zadn.vn/avatar.jpg",
       link_url: "https://zalo.me/789729899",
-      link_desc: '{"phone":"","qrCodeUrl":"https:\/\/qr-talk.zdn.vn\/3\/789729899\/a5963b8e8fd866863fc9.jpg"}',
+      link_desc: '{"phone":"","qrCodeUrl":"https:\\/\\/qr-talk.zdn.vn\\/3\\/789729899\\/a5963b8e8fd866863fc9.jpg"}',
     });
     const classified1 = classifyMessageBubble(legacyLinkCard);
     expect(classified1.kind).toBe("rich_card");
@@ -415,7 +415,7 @@ describe("rich message cards and OA helpers", () => {
 
     const legacyRawText = msg({
       id: "cc-legacy-2",
-      text: '{"qrCodeUrl":"https:\/\/qr-talk.zdn.vn\/0\/725658900\/91d573cda99340cd1982.jpg","gUid":"AD9EIQSRA65Q36CKOPDD6L84HD20DK00"}',
+      text: '{"qrCodeUrl":"https:\\/\\/qr-talk.zdn.vn\\/0\\/725658900\\/91d573cda99340cd1982.jpg","gUid":"AD9EIQSRA65Q36CKOPDD6L84HD20DK00"}',
     });
     const classified2 = classifyMessageBubble(legacyRawText);
     expect(classified2.kind).toBe("rich_card");
