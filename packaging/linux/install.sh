@@ -32,3 +32,11 @@ fi
 
 echo "Đã cài đặt thành công AloLite tại $BIN_DIR/{alolite-mcp,alolite-desktop}"
 echo "Chạy ứng dụng bằng lệnh: alolite-desktop (hoặc mở từ menu ứng dụng)."
+
+if command -v gst-inspect-1.0 >/dev/null 2>&1; then
+    if ! gst-inspect-1.0 qtdemux >/dev/null 2>&1 || ! gst-inspect-1.0 avdec_h264 >/dev/null 2>&1; then
+        echo "Lưu ý: Thiếu GStreamer H.264/MP4 plugins (gstreamer1.0-plugins-good, gstreamer1.0-libav) để phát video trực tiếp."
+    fi
+else
+    echo "Lưu ý: Cần cài GStreamer (gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-libav) để phát video trực tiếp."
+fi
