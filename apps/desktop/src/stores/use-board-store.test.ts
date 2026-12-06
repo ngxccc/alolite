@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { BoardTopic, PinnedTopicEntry } from "@/shared/types/ipc.generated";
+import type {
+  BoardTopic,
+  OneOnOneReminder,
+  PersonalTodo,
+  PinnedTopicEntry,
+} from "@/shared/types/ipc.generated";
 import { useBoardStore } from "./use-board-store";
 
 const sampleNote: BoardTopic = {
@@ -34,6 +39,35 @@ const samplePin: PinnedTopicEntry = {
   raw_params_json: null,
 };
 
+const sampleOneOnOne: OneOnOneReminder = {
+  reminder_id: "rem-1",
+  thread_id: "peer-1",
+  creator_id: "user-1",
+  title: "Gọi điện trao đổi",
+  color: -16245706,
+  emoji: "",
+  start_time: 1_760_000_000_000,
+  end_time: -1,
+  repeat: "weekly",
+  created_at: 1000,
+  updated_at: 1000,
+  raw_object_data_json: null,
+};
+
+const sampleTodo: PersonalTodo = {
+  todo_id: "todo-1",
+  creator_id: "user-1",
+  content: "Gửi báo giá",
+  description: "Trước 17h",
+  due_date: 1_760_000_000_000,
+  status: 0,
+  assignees: [],
+  watchers: [],
+  to_uid: "peer-1",
+  updated_at: 1000,
+  raw_extra_json: null,
+};
+
 describe("useBoardStore", () => {
   beforeEach(() => {
     useBoardStore.getState().resetBoard();
@@ -62,5 +96,26 @@ describe("useBoardStore", () => {
     useBoardStore.getState().resetBoard();
     expect(useBoardStore.getState().groupBoardByThread).toEqual({});
     expect(useBoardStore.getState().lastErrorByScope).toEqual({});
+  });
+
+  test("stores 1:1 reminders and personal todos and resets cleanly", () => {
+    const store = useBoardStore.getState();
+    store.setLoading("peer-1", true);
+    store.setOneOnOneRemindersLoaded("peer-1", [sampleOneOnOne]);
+    store.setPersonalTodosLoaded([sampleTodo], "scroll-9");
+
+    const next = useBoardStore.getState();
+    expect(next.oneOnOneRemindersByThread["peer-1"]?.reminders).toHaveLength(1);
+    expect(next.oneOnOneRemindersByThread["peer-1"]?.loaded).toBe(true);
+    expect(next.personalTodos).toHaveLength(1);
+    expect(next.personalTodosLoaded).toBe(true);
+    expect(next.personalTodosScrollId).toBe("scroll-9");
+    expect(next.loadingByScope["peer-1"]).toBeUndefined();
+
+    useBoardStore.getState().resetBoard();
+    expect(useBoardStore.getState().oneOnOneRemindersByThread).toEqual({});
+    expect(useBoardStore.getState().personalTodos).toEqual([]);
+    expect(useBoardStore.getState().personalTodosLoaded).toBe(false);
+    expect(useBoardStore.getState().personalTodosScrollId).toBe("");
   });
 });

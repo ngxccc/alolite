@@ -1,4 +1,6 @@
-use crate::protocol::{BoardTopic, PinnedTopicEntry, ReminderResponses};
+use crate::protocol::{
+    BoardTopic, OneOnOneReminder, PersonalTodo, PinnedTopicEntry, ReminderResponses,
+};
 use std::collections::HashMap;
 
 use serde::Serialize;
@@ -390,6 +392,14 @@ pub enum CoreEvent {
     },
     ReminderResponsesLoaded {
         responses: ReminderResponses,
+    },
+    OneOnOneRemindersLoaded {
+        thread_id: String,
+        reminders: Vec<OneOnOneReminder>,
+    },
+    PersonalTodosLoaded {
+        todos: Vec<PersonalTodo>,
+        scroll_id: String,
     },
     BoardActionFailed {
         action: String,

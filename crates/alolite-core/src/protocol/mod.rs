@@ -25,9 +25,10 @@ pub use messaging::{
     BoardItemKind, BoardTopic, CallOutcome, ChatMessage, CloudMessagesPage, ConversationLabel,
     ConversationLabelsSnapshot, CreatePollRequest, DeliveryState, GroupBoardPage, GroupPinAction,
     LastMsgsBatch, LinkMetadata, ListGroupBoardRequest, MessageKind, MuteSnapshot,
-    PinnedTopicEntry, PollBatch, PollDetail, PollOption, PollRealtimeUpdate, PollState,
-    PollUpdateAction, ReminderRepeatMode, ReminderResponses, SaveGroupTopicRequest, StickerItem,
-    StickerPackInfo, Thread, UnreadPolicy, UpdateGroupPinsRequest, WireMessageRef,
+    OneOnOneReminder, PersonalTodo, PersonalTodoVerifyPage, PinnedTopicEntry, PollBatch,
+    PollDetail, PollOption, PollRealtimeUpdate, PollState, PollUpdateAction, ReminderRepeatMode,
+    ReminderResponses, SaveGroupTopicRequest, SaveOneOnOneReminderRequest, SavePersonalTodoRequest,
+    StickerItem, StickerPackInfo, Thread, UnreadPolicy, UpdateGroupPinsRequest, WireMessageRef,
 };
 pub use registry::{ApiDomain, CommandSpec};
 pub use session::Session;

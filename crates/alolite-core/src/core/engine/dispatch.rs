@@ -558,6 +558,37 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 let _ = self.list_reminder_responses(event_id).await?;
             }
+            CoreCommand::ListOneOnOneReminders { thread_id } => {
+                self.require_authenticated().await?;
+                let _ = self.list_oneone_reminders(thread_id).await?;
+            }
+            CoreCommand::SaveOneOnOneReminder { request } => {
+                self.require_authenticated().await?;
+                let _ = self.save_oneone_reminder(request).await?;
+            }
+            CoreCommand::RemoveOneOnOneReminder {
+                thread_id,
+                reminder_id,
+            } => {
+                self.require_authenticated().await?;
+                self.remove_oneone_reminder(thread_id, reminder_id).await?;
+            }
+            CoreCommand::ListPersonalTodos => {
+                self.require_authenticated().await?;
+                let _ = self.list_personal_todos().await?;
+            }
+            CoreCommand::SavePersonalTodo { request } => {
+                self.require_authenticated().await?;
+                let _ = self.save_personal_todo(request).await?;
+            }
+            CoreCommand::UpdatePersonalTodoStatus { task_id, status } => {
+                self.require_authenticated().await?;
+                self.update_personal_todo_status(task_id, status).await?;
+            }
+            CoreCommand::DeletePersonalTodo { task_id } => {
+                self.require_authenticated().await?;
+                self.delete_personal_todo(task_id).await?;
+            }
         }
         Ok(())
     }
