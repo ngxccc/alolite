@@ -104,6 +104,7 @@ export function Composer({ thread }: ComposerProps) {
   const [qmIndex, setQmIndex] = useState(0);
   const [dismissedQmStart, setDismissedQmStart] = useState<number | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const selectionRef = useRef<{ start: number; end: number }>({ start: 0, end: 0 });
   const requestedRosterRef = useRef<Set<string>>(new Set());
   const [stickerOpen, setStickerOpen] = useState(false);
   const [createPollOpen, setCreatePollOpen] = useState(false);
@@ -297,10 +298,18 @@ export function Composer({ thread }: ComposerProps) {
     });
   };
 
+  const syncSelection = (el: HTMLTextAreaElement) => {
+    selectionRef.current = {
+      start: el.selectionStart,
+      end: el.selectionEnd,
+    };
+  };
+
   const applyFormat = (style: ComposerFormatStyle) => {
     const el = textareaRef.current;
-    const start = el?.selectionStart ?? text.length;
-    const end = el?.selectionEnd ?? text.length;
+    const isFocused = el !== null && document.activeElement === el;
+    const start = isFocused ? el.selectionStart : selectionRef.current.start;
+    const end = isFocused ? el.selectionEnd : selectionRef.current.end;
     const result = applyComposerFormat(text, start, end, style);
     setPendingMentions((prev) => reconcilePendingMentions(text, result.text, prev));
     setText(result.text);
@@ -731,6 +740,7 @@ export function Composer({ thread }: ComposerProps) {
                   size="icon-sm"
                   aria-label={label}
                   className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-black/5 hover:text-foreground dark:hover:bg-white/5"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => applyFormat(style)}
                 >
                   <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
@@ -748,8 +758,15 @@ export function Composer({ thread }: ComposerProps) {
           rows={1}
           aria-label={`Nhập tin nhắn tới ${thread.name || thread.id}`}
           value={text}
-          onChange={(e) => handleTextChange(e.target.value, e.target.selectionStart)}
-          onClick={(e) => syncMentionTrigger(text, e.currentTarget.selectionStart)}
+          onChange={(e) => {
+            syncSelection(e.currentTarget);
+            handleTextChange(e.target.value, e.target.selectionStart);
+          }}
+          onSelect={(e) => syncSelection(e.currentTarget)}
+          onClick={(e) => {
+            syncSelection(e.currentTarget);
+            syncMentionTrigger(text, e.currentTarget.selectionStart);
+          }}
           onKeyUp={(e) => {
             if (
               e.key === "ArrowLeft" ||
