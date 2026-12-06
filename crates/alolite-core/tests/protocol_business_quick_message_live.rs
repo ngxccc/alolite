@@ -1,10 +1,10 @@
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
-    reason = "Ignored live QC smoke test"
+    reason = "Manual live QC smoke test"
 )]
 
-use alolite_core::common::data_dir::AppPaths;
+use alolite_core::common::data_dir;
 use alolite_core::protocol::business::{
     create_quick_message, delete_quick_messages, list_quick_messages, update_quick_message,
     QuickMessageCreateDraft, QuickMessageListResult,
@@ -12,53 +12,69 @@ use alolite_core::protocol::business::{
 use alolite_core::protocol::session::Session;
 
 fn load_live_session() -> Session {
-    let paths = AppPaths::default();
-    let mut session = Session::new(paths, false, false).expect("init session");
+    let paths = data_dir::initialize(&[]).expect("resolve AloLite data directory");
+    let session_path = match std::env::var("ALOLITE_QC_UIN") {
+        Ok(uin) if !uin.trim().is_empty() => paths.account_session_file(uin.trim()),
+        _ => paths.session_file(),
+    };
+    let mut session = Session::new(paths.clone(), false, false).expect("init session");
+    session.load_or_init_device_identity(paths.device_file());
     session
-        .load_saved()
-        .expect("saved desktop session must exist for live QC");
+        .load_from_file(&session_path)
+        .expect("load saved session (log in via AloLite desktop first)");
+    assert!(
+        session.login.is_some() && session.has_live_credentials(),
+        "saved session is not logged in"
+    );
     session
 }
 
 #[tokio::test]
-#[ignore = "requires live Zalo session in local AppPaths"]
+#[ignore = "live Zalo quick message smoke test; run explicitly with --ignored"]
 async fn live_quick_message_list_smoke() {
     let session = load_live_session();
     let res = list_quick_messages(&session, 0, None)
         .await
-        .expect("list_quick_messages must succeed");
+        .expect("12025 /api/quickmessage/list failed");
     assert!(matches!(res, QuickMessageListResult::FullSnapshot(_)));
 }
 
 #[tokio::test]
-#[ignore = "requires live Zalo session and ALOLITE_QC_ALLOW_MUTATION=1"]
+#[ignore = "live Zalo quick message CRUD smoke test; requires ALOLITE_QC_ALLOW_MUTATION=1"]
 async fn live_quick_message_crud_roundtrip() {
-    if std::env::var("ALOLITE_QC_ALLOW_MUTATION").as_deref() != Ok("1") {
-        return;
-    }
+    assert_eq!(
+        std::env::var("ALOLITE_QC_ALLOW_MUTATION").as_deref(),
+        Ok("1"),
+        "set ALOLITE_QC_ALLOW_MUTATION=1 to permit live create/update/delete on your account"
+    );
+
     let session = load_live_session();
     let created = create_quick_message(
         &session,
         &QuickMessageCreateDraft {
             keyword: "alolite_qc_tmp".into(),
-            title: "AloLite QC temporary quick message".into(),
+            title: "[AloLite QC] Temporary quick message".into(),
             media_json: None,
         },
     )
     .await
-    .expect("create quick message");
+    .expect("12029 create failed");
 
     let update_res = update_quick_message(
         &session,
         created.item.id,
         "alolite_qc_tmp",
-        "AloLite QC updated",
+        "[AloLite QC] Updated temporary quick message",
         None,
         None,
     )
     .await;
 
+    // Always clean up the temporary QC item even if the update step fails.
     let delete_res = delete_quick_messages(&session, &[created.item.id]).await;
-    update_res.expect("update quick message");
-    delete_res.expect("delete quick message");
+
+    let updated = update_res.expect("12026 update failed");
+    assert_eq!(updated.item.id, created.item.id);
+    let deleted = delete_res.expect("12032 delete failed");
+    assert!(deleted.item_ids.contains(&created.item.id));
 }
