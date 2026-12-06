@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { toast as sonnerToast } from "sonner";
-import { downloadFile } from "@/shared/commands";
+import { copyImageToClipboard, downloadFile, formatIpcError } from "@/shared/commands";
 import { attachContextMenuGuard } from "@/shared/lib/context-menu-guard";
 import { WifiOff } from "lucide-react";
 import { Button } from "@/shared/ui/button";
@@ -196,6 +196,17 @@ export function App() {
         viewer={imageViewer}
         downloadDir={downloadDir}
         onDownload={(url, fileName, dir) => void downloadFile(url, fileName, dir)}
+        onCopyImage={async (url) => {
+          try {
+            await copyImageToClipboard(url);
+            useUIStore.getState().showToast("Đã sao chép ảnh vào clipboard", "success");
+          } catch (err) {
+            useUIStore
+              .getState()
+              .showToast(`Không thể sao chép ảnh: ${formatIpcError(err)}`, "error");
+            throw err;
+          }
+        }}
         onClose={() => setImageViewerState(null)}
       />
 

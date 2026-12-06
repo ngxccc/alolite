@@ -445,6 +445,7 @@ export const ipc = {
       type: "DownloadFile",
       payload: { url, file_name: fileName, download_dir: downloadDir },
     }),
+  copyImageToClipboard: (url: string) => call<void>("copy_image_to_clipboard", { url }),
   importLocalHistory: (path: string) => call<ImportSummaryDto>("import_local_history", { path }),
   autoDetectImportHistory: () => call<ImportSummaryDto>("auto_detect_import_history"),
   checkForUpdates: (silent: boolean) => dispatch({ type: "CheckForUpdates", payload: { silent } }),

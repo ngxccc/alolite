@@ -1,5 +1,7 @@
+use std::borrow::Cow;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use alolite_core::core::ipc::{CoreCommand, CoreErrorDto};
 use alolite_core::services::account_manager::AccountProfile;
@@ -175,4 +177,113 @@ pub async fn update_two_factor_setting(
     otp: Option<String>,
 ) -> Result<alolite_core::protocol::session::TwoFactorUpdateOutcome, String> {
     state.engine.update_two_factor_setting(enabled, otp).await
+}
+
+static CLIPBOARD_HANDLE: OnceLock<Mutex<Option<arboard::Clipboard>>> = OnceLock::new();
+
+fn resolve_local_asset_path(raw: &str) -> Result<Option<PathBuf>, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Đường dẫn ảnh trống.".to_string());
+    }
+    let Ok(parsed) = url::Url::parse(trimmed) else {
+        return Ok(Some(PathBuf::from(trimmed)));
+    };
+    match parsed.scheme() {
+        "file" => parsed
+            .to_file_path()
+            .map(Some)
+            .map_err(|()| "Đường dẫn tệp ảnh không hợp lệ.".to_string()),
+        "asset" => {
+            let p = PathBuf::from(parsed.path());
+            Ok(Some(p))
+        }
+        "http" | "https" if parsed.host_str() == Some("asset.localhost") => {
+            let decoded = parsed
+                .path_segments()
+                .map(|segs| segs.collect::<Vec<_>>().join("/"))
+                .unwrap_or_default();
+            let path = if decoded.starts_with('/') {
+                PathBuf::from(decoded)
+            } else {
+                PathBuf::from(format!("/{decoded}"))
+            };
+            Ok(Some(path))
+        }
+        "http" | "https" => Ok(None),
+        other => Err(format!("Không hỗ trợ nguồn ảnh '{other}:'.")),
+    }
+}
+
+#[tauri::command]
+pub async fn copy_image_to_clipboard(url: String) -> Result<(), String> {
+    let bytes = match resolve_local_asset_path(&url)? {
+        Some(path) => tokio::fs::read(&path)
+            .await
+            .map_err(|e| format!("Không thể đọc tệp ảnh: {e}"))?,
+        None => {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(15))
+                .build()
+                .map_err(|e| format!("Không thể khởi tạo HTTP client: {e}"))?;
+            let resp = client
+                .get(url.trim())
+                .send()
+                .await
+                .map_err(|e| format!("Không thể tải ảnh để sao chép: {e}"))?;
+            if !resp.status().is_success() {
+                return Err(format!("Máy chủ trả về mã lỗi {}", resp.status()));
+            }
+            resp.bytes()
+                .await
+                .map_err(|e| format!("Không thể đọc dữ liệu ảnh: {e}"))?
+                .to_vec()
+        }
+    };
+
+    tokio::task::spawn_blocking(move || {
+        let img = image::load_from_memory(&bytes)
+            .map_err(|e| format!("Không thể giải mã hình ảnh: {e}"))?;
+        let rgba = img.to_rgba8();
+        let (width, height) = rgba.dimensions();
+        let lock = CLIPBOARD_HANDLE.get_or_init(|| Mutex::new(None));
+        let mut guard = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.is_none() {
+            let cb = arboard::Clipboard::new()
+                .map_err(|e| format!("Không thể mở clipboard hệ thống: {e}"))?;
+            *guard = Some(cb);
+        }
+        let cb = guard
+            .as_mut()
+            .ok_or_else(|| "Không thể truy cập clipboard.".to_string())?;
+        cb.set_image(arboard::ImageData {
+            width: width as usize,
+            height: height as usize,
+            bytes: Cow::Owned(rgba.into_raw()),
+        })
+        .map_err(|e| format!("Không thể sao chép ảnh vào clipboard: {e}"))
+    })
+    .await
+    .map_err(|e| format!("Lỗi tác vụ sao chép ảnh: {e}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_local_asset_path;
+
+    #[test]
+    fn resolve_local_asset_path_handles_remote_and_local_urls() {
+        assert_eq!(
+            resolve_local_asset_path("https://example.com/a.jpg").unwrap(),
+            None
+        );
+        assert_eq!(
+            resolve_local_asset_path("asset://localhost/tmp/photo.png").unwrap(),
+            Some(std::path::PathBuf::from("/tmp/photo.png"))
+        );
+        assert!(resolve_local_asset_path("   ").is_err());
+        assert!(resolve_local_asset_path("javascript:alert(1)").is_err());
+    }
 }

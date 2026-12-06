@@ -234,6 +234,10 @@ export function downloadFile(url: string, fileName: string, downloadDir: string)
   return getIpcClient().downloadFile(url, fileName, downloadDir);
 }
 
+export function copyImageToClipboard(url: string): Promise<void> {
+  return getIpcClient().copyImageToClipboard(url);
+}
+
 export function openExternalUrl(url: string): Promise<void> {
   return getIpcClient().openExternalUrl(url);
 }

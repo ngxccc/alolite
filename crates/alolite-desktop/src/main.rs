@@ -335,6 +335,7 @@ fn main() -> anyhow::Result<()> {
             commands::fetch_account_settings,
             commands::update_account_privacy_setting,
             commands::update_two_factor_setting,
+            commands::copy_image_to_clipboard,
         ])
         .build(tauri::generate_context!())
         .map_err(|e| anyhow::anyhow!("Không thể khởi chạy AloLite Tauri: {e}"))?;
