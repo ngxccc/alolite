@@ -7,7 +7,17 @@ import {
   type KeyboardEvent,
   useMemo,
 } from "react";
-import { BarChart3, CornerUpLeft, Image, Info, Landmark, Paperclip, Send, ThumbsUp, X } from "lucide-react";
+import {
+  BarChart3,
+  CornerUpLeft,
+  Image,
+  Info,
+  Landmark,
+  Paperclip,
+  Send,
+  ThumbsUp,
+  X,
+} from "lucide-react";
 import {
   loadGroupHistory,
   parseLinkPreview,

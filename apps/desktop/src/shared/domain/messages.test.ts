@@ -379,7 +379,15 @@ describe("rich message cards and OA helpers", () => {
       text: "OA Promo",
       rich_card: {
         kind: "oa",
-        items: [{ title: "OA Promo", description: "", thumb: null, href: "https://oa.zalo.me/1", action_id: null }],
+        items: [
+          {
+            title: "OA Promo",
+            description: "",
+            thumb: null,
+            href: "https://oa.zalo.me/1",
+            action_id: null,
+          },
+        ],
       },
     });
     expect(classifyMessageBubble(oaMsg).kind).toBe("rich_card");
@@ -399,7 +407,8 @@ describe("rich message cards and OA helpers", () => {
       link_title: "Duyên",
       link_thumb: "https://s120-ava-talk.zadn.vn/avatar.jpg",
       link_url: "https://zalo.me/789729899",
-      link_desc: '{"phone":"","qrCodeUrl":"https:\\/\\/qr-talk.zdn.vn\\/3\\/789729899\\/a5963b8e8fd866863fc9.jpg"}',
+      link_desc:
+        '{"phone":"","qrCodeUrl":"https:\\/\\/qr-talk.zdn.vn\\/3\\/789729899\\/a5963b8e8fd866863fc9.jpg"}',
     });
     const classified1 = classifyMessageBubble(legacyLinkCard);
     expect(classified1.kind).toBe("rich_card");

@@ -235,9 +235,7 @@ export type MessageBubbleClassification =
 
 export const RECALLED_PLACEHOLDER = "[Tin nhắn đã thu hồi]";
 
-export function isOaMessage(
-  msg: Pick<ChatMessage, "kind" | "rich_card" | "wire_ref">,
-): boolean {
+export function isOaMessage(msg: Pick<ChatMessage, "kind" | "rich_card" | "wire_ref">): boolean {
   if (msg.kind === "oa") return true;
   if (msg.rich_card?.kind === "oa") return true;
   const orig = msg.wire_ref?.original_type;

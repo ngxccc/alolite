@@ -217,7 +217,11 @@ export function MessageBubble({
           ) : bubble.kind === "sticker" ? (
             <StickerMessageMedia msg={msg} />
           ) : bubble.kind === "rich_card" ? (
-            <RichCardMedia card={bubble.card} flush={isFlushMedia} onNotify={(message: string) => showToast(message)} />
+            <RichCardMedia
+              card={bubble.card}
+              flush={isFlushMedia}
+              onNotify={(message: string) => showToast(message)}
+            />
           ) : bubble.kind === "call" ? (
             <CallCardMedia callCard={bubble.callCard} />
           ) : bubble.kind === "video" ? (

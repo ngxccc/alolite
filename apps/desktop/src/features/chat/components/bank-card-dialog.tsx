@@ -27,7 +27,11 @@ interface BankCatalogEntry {
 const VIETNAM_BANKS: readonly BankCatalogEntry[] = [
   { shortName: "ABBank", fullName: "Ngân hàng TMCP An Bình", bin: "970425" },
   { shortName: "ACB", fullName: "Ngân hàng TMCP Á Châu", bin: "970416" },
-  { shortName: "Agribank", fullName: "Ngân hàng Nông nghiệp và Phát triển Nông thôn", bin: "970405" },
+  {
+    shortName: "Agribank",
+    fullName: "Ngân hàng Nông nghiệp và Phát triển Nông thôn",
+    bin: "970405",
+  },
   { shortName: "BIDV", fullName: "Ngân hàng TMCP Đầu tư và Phát triển Việt Nam", bin: "970418" },
   { shortName: "Cake by VPBank", fullName: "Ngân hàng số Cake by VPBank", bin: "546034" },
   { shortName: "Eximbank", fullName: "Ngân hàng TMCP Xuất Nhập khẩu Việt Nam", bin: "970431" },
@@ -68,9 +72,12 @@ function loadSavedCards(): BankCardPayload[] {
       const bankNumber = typeof rec.bank_number === "string" ? rec.bank_number.trim() : "";
       if (!bankName || !BANK_ACCOUNT_RE.test(bankNumber)) continue;
       const id =
-        typeof rec.id === "string" && rec.id.trim() ? rec.id.trim() : `bank-saved-${i}-${bankNumber}`;
+        typeof rec.id === "string" && rec.id.trim()
+          ? rec.id.trim()
+          : `bank-saved-${i}-${bankNumber}`;
       normalized.push({
-        account_id: typeof rec.account_id === "string" && rec.account_id.trim() ? rec.account_id.trim() : id,
+        account_id:
+          typeof rec.account_id === "string" && rec.account_id.trim() ? rec.account_id.trim() : id,
         id,
         bank_logo: typeof rec.bank_logo === "string" ? rec.bank_logo : null,
         bank_name: bankName,
@@ -257,7 +264,10 @@ export function BankCardDialog({
         </DialogHeader>
 
         {error ? (
-          <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
+          <p
+            role="alert"
+            className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive"
+          >
             {error}
           </p>
         ) : null}
@@ -323,7 +333,10 @@ export function BankCardDialog({
                             onClick={() => handleDeleteCard(card.id)}
                             disabled={Boolean(sendingId)}
                           >
-                            <Trash2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                            <Trash2
+                              className="h-3.5 w-3.5 text-muted-foreground"
+                              aria-hidden="true"
+                            />
                           </Button>
                           <Button
                             type="button"

@@ -47,10 +47,7 @@ function openSafeLink(url: string | null | undefined) {
 }
 
 function initialsFromName(name: string): string {
-  const parts = name
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
+  const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "";
   if (parts.length === 1) return (parts[0] ?? "").slice(0, 2).toUpperCase();
   return `${parts[0]?.[0] ?? ""}${parts[parts.length - 1]?.[0] ?? ""}`.toUpperCase();
@@ -213,7 +210,8 @@ function ContactCardView({
   const [failedQrUrl, setFailedQrUrl] = useState<string | null>(null);
   const candidateAvatar = isSafeCardUrl(card.avatar);
   const candidateQr = isSafeCardUrl(card.qr_code_url);
-  const safeAvatar = candidateAvatar && candidateAvatar !== failedAvatarUrl ? candidateAvatar : null;
+  const safeAvatar =
+    candidateAvatar && candidateAvatar !== failedAvatarUrl ? candidateAvatar : null;
   const safeQr = candidateQr && candidateQr !== failedQrUrl ? candidateQr : null;
   const safeHref = isSafeCardUrl(card.href);
   const displayName = card.display_name.trim() || "Danh thiếp Zalo";
@@ -233,7 +231,9 @@ function ContactCardView({
             />
           ) : (
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-muted text-xs font-semibold text-foreground">
-              {initials || <UserRound className="h-4.5 w-4.5 text-muted-foreground" aria-hidden="true" />}
+              {initials || (
+                <UserRound className="h-4.5 w-4.5 text-muted-foreground" aria-hidden="true" />
+              )}
             </div>
           )}
           <div className="min-w-0 flex-1">
@@ -259,7 +259,12 @@ function ContactCardView({
       </div>
 
       {card.phone || safeHref || card.user_id ? (
-        <div className={cn("flex items-center divide-x divide-border border-t border-border/70", flush && "border-b border-border/70")}>
+        <div
+          className={cn(
+            "flex items-center divide-x divide-border border-t border-border/70",
+            flush && "border-b border-border/70",
+          )}
+        >
           {card.phone ? (
             <Button
               type="button"
@@ -381,7 +386,12 @@ function OaCardListView({
 }) {
   if (card.items.length === 0) {
     return (
-      <div className={cn("flex items-center gap-1.5 text-xs text-muted-foreground", flush && "px-3 py-2.5")}>
+      <div
+        className={cn(
+          "flex items-center gap-1.5 text-xs text-muted-foreground",
+          flush && "px-3 py-2.5",
+        )}
+      >
         <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
         <span>Tin nhắn Official Account</span>
       </div>
@@ -482,9 +492,7 @@ function buildVietQrUrl(bin: string, bankNumber: string, holderName: string): st
   const cleanBin = bin.trim();
   const cleanNum = bankNumber.trim();
   if (!NAPAS_BIN_RE.test(cleanBin) || !BANK_ACCOUNT_RE.test(cleanNum)) return null;
-  const query = holderName.trim()
-    ? `?accountName=${encodeURIComponent(holderName.trim())}`
-    : "";
+  const query = holderName.trim() ? `?accountName=${encodeURIComponent(holderName.trim())}` : "";
   return `https://img.vietqr.io/image/${cleanBin}-${cleanNum}-compact2.png${query}`;
 }
 
