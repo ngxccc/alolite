@@ -1,4 +1,6 @@
 import {
+  Fragment,
+  type ReactNode,
   useEffect,
   useRef,
   useState,
@@ -72,9 +74,12 @@ import {
   type ActiveQuickMessageTrigger,
 } from "@/features/chat/utils/composer-quick-messages";
 import type { QuickMessageItem } from "@/shared/types/ipc.generated";
-import { hasRichTextFormatting } from "@/features/chat/utils/rich-text";
+import {
+  hasRichTextFormatting,
+  parseRichTextNodes,
+  type RichTextNode,
+} from "@/features/chat/utils/rich-text";
 import { MentionSuggestionsPopup } from "./mention-suggestions-popup";
-import { MessageText } from "./message-text";
 import { BankCardDialog } from "./bank-card-dialog";
 import { ContactCardDialog } from "./contact-card-dialog";
 import { QuickMessageSuggestionsPopup } from "./quick-message-suggestions-popup";
@@ -83,6 +88,56 @@ import { StickerPickerPopover, StickerThumb } from "./sticker-picker-popover";
 
 interface ComposerProps {
   thread: Thread;
+}
+
+function renderComposerPreviewNodes(nodes: RichTextNode[], keyPrefix: string): ReactNode[] {
+  return nodes.map((node, idx) => {
+    const key = `${keyPrefix}-${idx}`;
+    switch (node.kind) {
+      case "text":
+        return <Fragment key={key}>{node.text}</Fragment>;
+      case "link":
+        return (
+          <span key={key} className="text-primary underline underline-offset-2">
+            {node.text}
+          </span>
+        );
+      case "code":
+        return (
+          <code key={key} className="rounded bg-muted px-1 py-0.5 font-mono text-[0.9em]">
+            {node.text}
+          </code>
+        );
+      case "strong":
+        return (
+          <strong key={key} className="font-bold">
+            {renderComposerPreviewNodes(node.children, key)}
+          </strong>
+        );
+      case "em":
+        return (
+          <em key={key} className="italic">
+            {renderComposerPreviewNodes(node.children, key)}
+          </em>
+        );
+      case "underline":
+        return (
+          <u key={key} className="underline underline-offset-2">
+            {renderComposerPreviewNodes(node.children, key)}
+          </u>
+        );
+      case "strike":
+        return (
+          <s key={key} className="line-through">
+            {renderComposerPreviewNodes(node.children, key)}
+          </s>
+        );
+      default: {
+        const exhaustive: never = node;
+        return exhaustive;
+      }
+    }
+  });
 }
 
 export function Composer({ thread }: ComposerProps) {
@@ -761,10 +816,9 @@ export function Composer({ thread }: ComposerProps) {
           <span className="shrink-0 text-[11px] font-medium text-muted-foreground select-none">
             Xem trước
           </span>
-          <MessageText
-            msg={{ text, is_outgoing: false }}
-            className="min-w-0 flex-1 wrap-anywhere whitespace-pre-wrap"
-          />
+          <div className="min-w-0 flex-1 wrap-anywhere whitespace-pre-wrap">
+            {renderComposerPreviewNodes(parseRichTextNodes(text), "preview")}
+          </div>
         </div>
       ) : null}
 
