@@ -645,6 +645,42 @@ pub async fn ensure_notification_app_icon_file(
     Ok(path)
 }
 
+/// Ensures `xdg_data_home/icons/hicolor/256x256/apps/<icon_name>.png` exists for Linux D-Bus
+/// notification daemons (such as Quickshell/Qt) that resolve `app_icon` via the XDG icon theme.
+#[cfg(any(target_os = "linux", test))]
+pub async fn ensure_linux_hicolor_app_icon(
+    xdg_data_home: &std::path::Path,
+    icon_name: &str,
+) -> std::io::Result<std::path::PathBuf> {
+    let trimmed = icon_name.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid linux hicolor icon name",
+        ));
+    }
+    let path = xdg_data_home
+        .join("icons")
+        .join("hicolor")
+        .join("256x256")
+        .join("apps")
+        .join(format!("{trimmed}.png"));
+    let up_to_date = tokio::fs::metadata(&path)
+        .await
+        .is_ok_and(|meta| meta.is_file() && meta.len() == NOTIFICATION_APP_ICON_BYTES.len() as u64);
+    if !up_to_date {
+        if let Some(parent) = path.parent() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+        tokio::fs::write(&path, NOTIFICATION_APP_ICON_BYTES).await?;
+    }
+    Ok(path)
+}
+
 #[must_use]
 pub fn cached_notification_avatar_path(
     dir: &std::path::Path,
@@ -1546,6 +1582,21 @@ mod tests {
             .max()
             .unwrap_or(0);
         assert!(peak > 1_000, "chime should have audible non-zero amplitude");
+    }
+
+    #[tokio::test]
+    async fn ensure_linux_hicolor_app_icon_writes_valid_png_and_rejects_invalid_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = ensure_linux_hicolor_app_icon(dir.path(), "alolite")
+            .await
+            .unwrap();
+        assert!(path.ends_with("icons/hicolor/256x256/apps/alolite.png"));
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(bytes, NOTIFICATION_APP_ICON_BYTES);
+        assert!(ensure_linux_hicolor_app_icon(dir.path(), "../evil")
+            .await
+            .is_err());
+        assert!(ensure_linux_hicolor_app_icon(dir.path(), "").await.is_err());
     }
 
     #[tokio::test]

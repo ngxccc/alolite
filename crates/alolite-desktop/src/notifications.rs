@@ -485,18 +485,18 @@ fn dispatch_os_notification(
 
             let escaped_body =
                 crate::state::notifications::escape_freedesktop_notification_markup(&note.body);
+            let desktop_entry = linux_desktop_entry_name();
+            ensure_linux_themed_app_icon_once(&desktop_entry).await;
+
             let mut notif = notify_rust::Notification::new();
             notif
                 .appname("AloLite")
                 .summary(&note.title)
                 .body(&escaped_body)
+                .icon(&desktop_entry)
                 .action("default", "Mở")
-                .hint(notify_rust::Hint::DesktopEntry(linux_desktop_entry_name()));
-            if let Some(path) = app_icon.as_deref() {
-                let uri = path_to_file_uri(path);
-                notif.icon(&uri);
-            }
-            if let Some(path) = avatar_path.as_deref() {
+                .hint(notify_rust::Hint::DesktopEntry(desktop_entry));
+            if let Some(path) = avatar_path.as_deref().or(app_icon.as_deref()) {
                 notif.hint(notify_rust::Hint::ImagePath(path_to_file_uri(path)));
             }
 
@@ -690,6 +690,43 @@ fn path_to_file_uri(path: &std::path::Path) -> String {
     url::Url::from_file_path(path)
         .map(String::from)
         .unwrap_or_else(|()| path.to_string_lossy().into_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn linux_xdg_data_home() -> Option<std::path::PathBuf> {
+    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+        let trimmed = xdg.trim();
+        if !trimmed.is_empty() {
+            return Some(std::path::PathBuf::from(trimmed));
+        }
+    }
+    std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share"))
+}
+
+#[cfg(target_os = "linux")]
+async fn ensure_linux_themed_app_icon_once(desktop_entry: &str) {
+    use tokio::sync::OnceCell;
+
+    static THEME_ICON_READY: OnceCell<()> = OnceCell::const_new();
+    THEME_ICON_READY
+        .get_or_init(|| async {
+            let Some(xdg_data_home) = linux_xdg_data_home() else {
+                return;
+            };
+            let _ = crate::state::notifications::ensure_linux_hicolor_app_icon(
+                &xdg_data_home,
+                desktop_entry,
+            )
+            .await;
+            if desktop_entry != "io.github.ngxccc.alolite" {
+                let _ = crate::state::notifications::ensure_linux_hicolor_app_icon(
+                    &xdg_data_home,
+                    "io.github.ngxccc.alolite",
+                )
+                .await;
+            }
+        })
+        .await;
 }
 
 #[cfg(target_os = "linux")]
