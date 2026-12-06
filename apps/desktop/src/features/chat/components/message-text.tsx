@@ -40,20 +40,33 @@ function renderRichTextNodes(
     switch (node.kind) {
       case "text":
         return <Fragment key={key}>{node.text}</Fragment>;
-      case "link":
+      case "link": {
+        let safeHref: string | null = null;
+        try {
+          const parsed = new URL(node.url);
+          if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+            safeHref = parsed.href;
+          }
+        } catch {
+          safeHref = null;
+        }
+        if (!safeHref) {
+          return <Fragment key={key}>{node.text}</Fragment>;
+        }
         return (
           <a
             key={key}
-            href={node.url}
+            href={safeHref}
             onClick={(e) => {
               e.preventDefault();
-              void openSafeExternalUrl(node.url);
+              void openSafeExternalUrl(safeHref);
             }}
             className={linkClassName}
           >
             {node.text}
           </a>
         );
+      }
       case "code":
         return (
           <code key={key} className={codeClassName}>
