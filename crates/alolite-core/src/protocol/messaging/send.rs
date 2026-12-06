@@ -1832,8 +1832,7 @@ mod tests {
     #[test]
     fn extract_zalo_rtf_preserves_urls_math_combined_bold_italic_and_remaps_mentions() {
         let raw = "***Quan trọng*** xem https://example.com/my__file__name.png và 2 * 3 * 4 @An";
-        let mention_pos = raw.find("@An").unwrap();
-        let mention_pos_u16 = raw[..mention_pos].encode_utf16().count() as u32;
+        let mention_pos_u16 = raw.split_once("@An").unwrap().0.encode_utf16().count() as u32;
         let mentions = vec![OutgoingMention {
             pos: mention_pos_u16,
             len: 3,
@@ -1853,8 +1852,7 @@ mod tests {
             styles[0],
             serde_json::json!({"start": 0, "len": 10, "st": "b,i"})
         );
-        let expected_mention_pos =
-            clean[..clean.find("@An").unwrap()].encode_utf16().count() as u32;
+        let expected_mention_pos = clean.split_once("@An").unwrap().0.encode_utf16().count() as u32;
         assert_eq!(remapped[0].pos, expected_mention_pos);
         assert_eq!(remapped[0].len, 3);
     }
