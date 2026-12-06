@@ -460,6 +460,16 @@ impl CoreEngine {
         }
         let data_node = ev.payload.get("data").unwrap_or(&ev.payload);
         dispatch_file_done_controls(s_snap, data_node);
+        for typing_ev in
+            crate::protocol::messaging::unread::parse_typing_events(ev.cmd, data_node, uin)
+        {
+            self.emit(CoreEvent::TypingStatusReceived {
+                thread_id: typing_ev.thread_id,
+                sender_id: typing_ev.sender_id,
+                is_group: typing_ev.is_group,
+                is_typing: typing_ev.is_typing,
+            });
+        }
 
         if ev.is_voip_ish() {
             for item in crate::protocol::wire::iter_control_items(data_node) {

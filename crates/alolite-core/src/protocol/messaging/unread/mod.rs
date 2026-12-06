@@ -2,6 +2,7 @@ pub mod marks;
 pub mod mentions;
 pub mod mute;
 pub mod state;
+pub mod typing;
 
 pub use marks::{
     fetch_manual_unread_marks, merge_manual_unread_marks, merge_reaction_read_points,
@@ -16,3 +17,4 @@ pub use mute::{
     set_mute_conversation, MuteControlEvent, MuteSnapshot,
 };
 pub use state::{compare_ids, UnreadReactionState, UnreadState};
+pub use typing::{parse_typing_events, IncomingTypingEvent};

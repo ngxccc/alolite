@@ -154,6 +154,12 @@ pub enum CoreEventDto {
     ThreadsUpdated {
         threads: Vec<Thread>,
     },
+    TypingStatusReceived {
+        thread_id: String,
+        sender_id: String,
+        is_group: bool,
+        is_typing: bool,
+    },
     MessageSent {
         client_message_id: String,
         thread_id: String,
@@ -472,6 +478,17 @@ impl From<CoreEvent> for CoreEventDto {
                 Self::LoginFailed { message, reason }
             }
             CoreEvent::CaptchaRequired(challenge) => Self::CaptchaRequired(challenge),
+            CoreEvent::TypingStatusReceived {
+                thread_id,
+                sender_id,
+                is_group,
+                is_typing,
+            } => Self::TypingStatusReceived {
+                thread_id,
+                sender_id,
+                is_group,
+                is_typing,
+            },
             CoreEvent::ThreadsUpdated(threads) | CoreEvent::WsMessagesReceived(threads) => {
                 Self::ThreadsUpdated { threads }
             }

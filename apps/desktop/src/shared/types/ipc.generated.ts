@@ -667,6 +667,11 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	reason: AuthFailureReason,
 } } | { type: "CaptchaRequired"; payload: CaptchaChallenge } | { type: "ThreadsUpdated"; payload: {
 	threads: Thread[],
+} } | { type: "TypingStatusReceived"; payload: {
+	thread_id: string,
+	sender_id: string,
+	is_group: boolean,
+	is_typing: boolean,
 } } | { type: "MessageSent"; payload: {
 	client_message_id: string,
 	thread_id: string,

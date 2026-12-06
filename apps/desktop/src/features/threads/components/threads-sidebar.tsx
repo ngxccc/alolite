@@ -133,6 +133,8 @@ export function ThreadsSidebar() {
   const threads = useChatStore((s) => s.threads);
   const draftsByThread = useChatStore((s) => s.draftsByThread);
   const selectedThreadId = useChatStore((s) => s.selectedThreadId);
+  const typingByThread = useChatStore((s) => s.typingByThread);
+  const showTypingIndicator = useSettingsStore((s) => s.settings?.show_typing_indicator ?? true);
   const threadFilter = useChatStore((s) => s.threadFilter);
   const inboxTab = useChatStore((s) => s.inboxTab);
   const setInboxTab = useChatStore((s) => s.setInboxTab);
@@ -1259,30 +1261,36 @@ export function ThreadsSidebar() {
                         </span>
                       </span>
                       <span className="flex items-center justify-between gap-2">
-                        <span
-                          className={cn(
-                            "truncate text-xs",
-                            hasDot ? "font-medium text-foreground" : "text-muted-foreground",
-                          )}
-                        >
-                          {showDraft && draft ? (
-                            <>
-                              <span className="font-medium text-destructive">[Nháp]</span>{" "}
-                              {draft.text.trim()}
-                            </>
-                          ) : (
-                            (() => {
-                              const cleaned = cleanSidebarPreview(t.preview);
-                              return t.presentation.last_outgoing &&
-                                !cleaned.startsWith("Bạn:") &&
-                                !cleaned.startsWith("You:")
-                                ? `Bạn: ${cleaned || "Hình ảnh"}`
-                                : t.is_group && t.presentation.last_sender && !cleaned.includes(":")
-                                  ? `${t.presentation.last_sender}: ${cleaned}`
-                                  : cleaned || "Chưa có tin nhắn";
-                            })()
-                          )}
-                        </span>
+                        {showTypingIndicator && (typingByThread[t.id]?.length ?? 0) > 0 ? (
+                          <span className="truncate text-xs font-medium text-primary italic">
+                            Đang soạn tin...
+                          </span>
+                        ) : (
+                          <span
+                            className={cn(
+                              "truncate text-xs",
+                              hasDot ? "font-medium text-foreground" : "text-muted-foreground",
+                            )}
+                          >
+                            {showDraft && draft ? (
+                              <>
+                                <span className="font-medium text-destructive">[Nháp]</span>{" "}
+                                {draft.text.trim()}
+                              </>
+                            ) : (
+                              (() => {
+                                const cleaned = cleanSidebarPreview(t.preview);
+                                return t.presentation.last_outgoing &&
+                                  !cleaned.startsWith("Bạn:") &&
+                                  !cleaned.startsWith("You:")
+                                  ? `Bạn: ${cleaned || "Hình ảnh"}`
+                                  : t.is_group && t.presentation.last_sender && !cleaned.includes(":")
+                                    ? `${t.presentation.last_sender}: ${cleaned}`
+                                    : cleaned || "Chưa có tin nhắn";
+                              })()
+                            )}
+                          </span>
+                        )}
                         <span className="inline-flex shrink-0 items-center gap-1">
                           {threadLabel ? (
                             <span
