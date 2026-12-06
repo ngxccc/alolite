@@ -340,6 +340,7 @@ export type CoreBootstrapSnapshot = {
 	threads: Thread[],
 	contact_aliases: { [key in string]: string },
 	conversation_labels: ConversationLabelsSnapshot,
+	quick_messages: QuickMessagesSnapshot,
 	settings: AppSettings,
 	saved_accounts: AccountProfile[],
 	popular_stickers: StickerItem[],
@@ -537,7 +538,16 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	draft: ServerAutoReplyDraft,
 } } | { type: "DeleteServerAutoReplyRule"; payload: {
 	id: number,
-} } | { type: "Business"; payload: BusinessCommand } | { type: "StartCall"; payload: {
+} } | { type: "Business"; payload: BusinessCommand } | { type: "SyncQuickMessages"; payload: {
+	force_full?: boolean,
+} } | { type: "CreateQuickMessage"; payload: {
+	draft: QuickMessageCreateDraft,
+} } | { type: "UpdateQuickMessage"; payload: {
+	item_id: number,
+	draft: QuickMessageUpdateDraft,
+} } | { type: "DeleteQuickMessages"; payload: {
+	item_ids: number[],
+} } | { type: "StartCall"; payload: {
 	peer_id: string,
 	peer_name: string | null,
 	peer_avatar: string | null,
@@ -698,7 +708,9 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	snapshot: ConversationLabelsSnapshot,
 } } | { type: "ServerAutoReplyRulesSynced"; payload: {
 	snapshot: ServerAutoReplySnapshot,
-} } | { type: "Business"; payload: BusinessEvent } | { type: "QuoteSent"; payload: {
+} } | { type: "Business"; payload: BusinessEvent } | { type: "QuickMessagesSynced"; payload: {
+	snapshot: QuickMessagesSnapshot,
+} } | { type: "QuoteSent"; payload: {
 	client_message_id: string,
 	thread_id: string,
 	text: string,
@@ -1046,6 +1058,37 @@ export type ProductUpdateInput = {
 	currency_unit: string | null,
 	product_photos: string[],
 	create_time: number,
+};
+
+export type QuickMessageCreateDraft = {
+	keyword: string,
+	title: string,
+	media_json?: string | null,
+};
+
+export type QuickMessageItem = {
+	id: number,
+	keyword: string,
+	title: string,
+	message_params?: string | null,
+	msg_type: number,
+	media_json?: string | null,
+	created_ts: number,
+	updated_ts: number,
+};
+
+export type QuickMessageMediaUpdate = { mode: "preserve_existing" } | { mode: "clear" } | { mode: "replace"; media_json: string };
+
+export type QuickMessageUpdateDraft = {
+	keyword: string,
+	title: string,
+	media?: QuickMessageMediaUpdate,
+};
+
+export type QuickMessagesSnapshot = {
+	items: QuickMessageItem[],
+	version: number,
+	cursor?: number,
 };
 
 export type ReactionEvent = {
