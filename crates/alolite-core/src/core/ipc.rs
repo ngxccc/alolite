@@ -1237,6 +1237,11 @@ pub enum CoreCommand {
         gif: GifItem,
         is_group: bool,
     },
+    SendBankCard {
+        thread_id: String,
+        is_group: bool,
+        bank_card: crate::protocol::messaging::cards::BankCardPayload,
+    },
     SendAttachmentFile {
         to_id: String,
         is_group: bool,

@@ -3,7 +3,9 @@ import type { ChatMessage } from "@/shared/types/ipc.generated";
 import {
   classifyMessageBubble,
   formatThreadMessagePreview,
+  isOaMessage,
   isPreservedRecalledMessage,
+  isSafeCardUrl,
   extractThreadSharedMedia,
   formatFileSize,
   isFileMessage,
@@ -345,5 +347,47 @@ describe("preserved recalled messages", () => {
         wire_ref: { fields: { hd: "https://media.giphy.com/test.gif" } },
       }),
     ).toMatchObject({ isGif: true, isHd: false });
+  });
+});
+
+describe("rich message cards and OA helpers", () => {
+  it("classifies rich_card payloads and rejects unsafe card URLs", () => {
+    const locMsg = msg({
+      id: "loc-1",
+      kind: "location",
+      text: "Ben Thanh",
+      rich_card: {
+        kind: "location",
+        title: "Ben Thanh",
+        description: "District 1",
+        href: "https://maps.google.com/?q=10.77,106.69",
+        thumb: null,
+        latitude: 10.77,
+        longitude: 106.69,
+        place_id: "p1",
+        is_user_location: false,
+        source_id: 0,
+      },
+    });
+    expect(classifyMessageBubble(locMsg).kind).toBe("rich_card");
+    expect(isOaMessage(locMsg)).toBe(false);
+
+    const oaMsg = msg({
+      id: "oa-1",
+      kind: "oa",
+      text: "OA Promo",
+      rich_card: {
+        kind: "oa",
+        items: [{ title: "OA Promo", description: "", thumb: null, href: "https://oa.zalo.me/1", action_id: null }],
+      },
+    });
+    expect(classifyMessageBubble(oaMsg).kind).toBe("rich_card");
+    expect(isOaMessage(oaMsg)).toBe(true);
+
+    expect(isSafeCardUrl("https://maps.google.com/?q=1")).toBe("https://maps.google.com/?q=1");
+    expect(isSafeCardUrl("http://example.com/a")).toBe("http://example.com/a");
+    expect(isSafeCardUrl("javascript:alert(1)")).toBeNull();
+    expect(isSafeCardUrl("data:text/html,<script>1</script>")).toBeNull();
+    expect(isSafeCardUrl("file:///etc/passwd")).toBeNull();
   });
 });

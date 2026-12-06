@@ -210,6 +210,9 @@ fn merge_hydrated_message(existing: &mut ChatMessage, cm: ChatMessage) {
     if existing.call_duration_secs.is_none() && cm.call_duration_secs.is_some() {
         existing.call_duration_secs = cm.call_duration_secs;
     }
+    if existing.rich_card.is_none() && cm.rich_card.is_some() {
+        existing.rich_card = cm.rich_card;
+    }
     if let Some(mentions) = cm.wire_ref.fields.get("mentions") {
         existing
             .wire_ref

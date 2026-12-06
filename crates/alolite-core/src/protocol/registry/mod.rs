@@ -734,6 +734,13 @@ pub mod quick_message {
         CommandSpec::new(12032, ApiDomain::QuickMessage, "/api/quickmessage/delete");
 }
 
+pub mod transfer {
+    use super::{ApiDomain, CommandSpec};
+
+    pub const CARD: CommandSpec =
+        CommandSpec::new(15220, ApiDomain::ZInstantMsg, "/api/transfer/card");
+}
+
 pub mod ws;
 
 #[cfg(test)]
@@ -823,6 +830,7 @@ mod tests {
             catalog::UPDATE,
             catalog::DELETE,
             catalog::PRODUCT_MDELETE,
+            transfer::CARD,
         ] {
             assert_eq!(lookup_command(spec.id), Some(spec));
         }

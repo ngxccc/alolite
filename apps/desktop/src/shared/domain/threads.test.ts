@@ -928,3 +928,51 @@ describe("mergeThreadInto recall preservation", () => {
     expect(merged.preview).toBe("[Đã thu hồi] test");
   });
 });
+
+describe("OA search exclusion", () => {
+  it("excludes MSG_OA messages from sidebar message-body search", () => {
+    const oaOnly = {
+      ...thread("t-oa", 100),
+      name: "General Chat",
+      preview: "Hello",
+      messages: [
+        {
+          id: "oa-m1",
+          sender: "Brand OA",
+          text: "Khuyen mai bi mat 999",
+          time: "10:00",
+          is_outgoing: false,
+          ts: 100,
+          kind: "oa" as const,
+        },
+      ],
+    };
+    const userMatch = {
+      ...thread("t-user", 101),
+      name: "Alice",
+      preview: "Hi",
+      messages: [
+        {
+          id: "u-m1",
+          sender: "Alice",
+          text: "Khuyen mai bi mat 999",
+          time: "10:01",
+          is_outgoing: false,
+          ts: 101,
+          kind: "text" as const,
+        },
+      ],
+    };
+    const res = filterVisibleThreads(
+      [oaOnly, userMatch],
+      { hidden_threads: [], archived_threads: [], archived_chat_status: false },
+      "all",
+      false,
+      "Khuyen mai bi mat 999",
+      false,
+      null,
+      "priority",
+    );
+    expect(res.map((t) => t.id)).toEqual(["t-user"]);
+  });
+});

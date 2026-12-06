@@ -204,6 +204,8 @@ pub struct CachedMessageWireData {
     pub mentions: Option<serde_json::Value>,
     #[serde(rename = "mentionsList")]
     pub mentions_list: Option<serde_json::Value>,
+    #[serde(rename = "rich_card")]
+    pub rich_card: Option<serde_json::Value>,
 }
 
 impl CachedMessageWireData {
@@ -349,8 +351,13 @@ impl From<&ChatMessage> for StoredMessage {
             meta.insert("type".into(), serde_json::json!(st));
             "chat.sticker".to_string()
         } else {
-            "chat.text".to_string()
+            m.kind.canonical_wire_name().to_string()
         };
+        if let Some(ref card) = m.rich_card {
+            if let Ok(val) = serde_json::to_value(card) {
+                meta.insert("rich_card".into(), val);
+            }
+        }
         if let Some(outcome) = m.call_outcome {
             meta.insert("call_outcome".into(), serde_json::json!(outcome));
         }
@@ -463,6 +470,7 @@ pub(crate) fn stored_message_to_chat_message(sm: StoredMessage) -> ChatMessage {
     let mut link_src = None;
     let mut call_outcome = None;
     let mut call_duration_secs = None;
+    let mut rich_card = None;
     let mut client_message_id = String::new();
     let mut wire_ref = WireMessageRef::default();
     if !sm.raw_json.is_empty() {
@@ -489,6 +497,9 @@ pub(crate) fn stored_message_to_chat_message(sm: StoredMessage) -> ChatMessage {
             link_src = cached.link_src();
             call_outcome = cached.call_outcome();
             call_duration_secs = cached.call_duration_secs();
+            if let Some(ref rc) = cached.rich_card {
+                rich_card = serde_json::from_value(rc.clone()).ok();
+            }
             if let Some(cid) = cached.client_message_id() {
                 client_message_id = cid;
             }
@@ -537,6 +548,7 @@ pub(crate) fn stored_message_to_chat_message(sm: StoredMessage) -> ChatMessage {
         link_src,
         call_outcome,
         call_duration_secs,
+        rich_card,
         client_message_id,
         wire_ref,
         ..Default::default()
@@ -750,5 +762,43 @@ mod tests {
         msg.set_reaction("/-strong");
         let hydrated2 = stored_message_to_chat_message(msg);
         assert_eq!(hydrated2.reactions, vec!["👍".to_string()]);
+    }
+
+    #[test]
+    fn rich_card_and_canonical_msg_type_roundtrip_without_schema_bump() {
+        let mut cm = ChatMessage {
+            kind: MessageKind::Location,
+            id: "loc-1".into(),
+            sender: "Alice".into(),
+            text: "Ben Thanh".into(),
+            ts: 1_700_000_000_000,
+            rich_card: Some(
+                crate::protocol::messaging::cards::RichCardPayload::Location(
+                    crate::protocol::messaging::cards::LocationCard {
+                        title: "Ben Thanh".into(),
+                        description: "District 1".into(),
+                        href: Some("https://maps.google.com/?q=10.77,106.69".into()),
+                        latitude: Some(10.77),
+                        longitude: Some(106.69),
+                        ..Default::default()
+                    },
+                ),
+            ),
+            ..Default::default()
+        };
+        let stored = StoredMessage::from(&cm);
+        assert_eq!(stored.msg_type, "chat.location.new");
+        let hydrated = stored_message_to_chat_message(stored);
+        assert_eq!(hydrated.kind, MessageKind::Location);
+        assert_eq!(hydrated.rich_card, cm.rich_card);
+
+        cm.kind = MessageKind::Oa;
+        cm.rich_card = Some(crate::protocol::messaging::cards::RichCardPayload::Oa(
+            crate::protocol::messaging::cards::OaCardList { items: Vec::new() },
+        ));
+        let stored_oa = StoredMessage::from(&cm);
+        assert_eq!(stored_oa.msg_type, "chat.list.action");
+        let hydrated_oa = stored_message_to_chat_message(stored_oa);
+        assert!(hydrated_oa.is_oa());
     }
 }

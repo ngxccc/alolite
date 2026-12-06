@@ -1,6 +1,7 @@
 import {
   formatThreadMessagePreview,
   hasOriginalMessageContent,
+  isOaMessage,
   isRecalledMessage,
   RECALLED_PLACEHOLDER,
 } from "@/shared/domain/messages";
@@ -932,7 +933,7 @@ export function filterVisibleThreads(
     return (
       matchesVnQuery(t.name, searchQuery) ||
       matchesVnQuery(t.preview, searchQuery) ||
-      t.messages.some((m) => matchesVnQuery(m.text, searchQuery))
+      t.messages.some((m) => !isOaMessage(m) && matchesVnQuery(m.text, searchQuery))
     );
   });
 }

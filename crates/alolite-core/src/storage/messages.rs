@@ -48,6 +48,7 @@ static SEARCH_MESSAGES_SQL: LazyLock<String> = LazyLock::new(|| {
          JOIN messages m ON m.rowid = messages_fts.rowid
          WHERE messages_fts MATCH ?1
            AND (?3 = 1 OR m.is_recalled = 0)
+           AND m.msg_type NOT IN ('chat.list.action', 'MSG_OA')
          ORDER BY m.ts DESC
          LIMIT ?2",
         StoredMessage::SELECT_COLS_QUALIFIED
@@ -1727,5 +1728,40 @@ mod tests {
         assert_eq!(msgs[0].msg_id, "7777777777");
         assert_eq!(msgs[0].text, "test");
         assert!(msgs[0].is_recalled);
+    }
+
+    #[test]
+    fn search_messages_excludes_oa_broadcasts_from_local_user_search() {
+        let mut store = MessageStore::open(":memory:").expect("open in-memory store");
+        let batch = vec![
+            StoredMessage {
+                msg_id: "m-user-1".into(),
+                thread_id: "t-1".into(),
+                sender_id: "u-1".into(),
+                sender_name: "Alice".into(),
+                text: "Khuyen mai dac biet cuoi tuan".into(),
+                msg_type: "chat.text".into(),
+                ts: 1000,
+                is_outgoing: false,
+                raw_json: String::new(),
+                is_recalled: false,
+            },
+            StoredMessage {
+                msg_id: "m-oa-1".into(),
+                thread_id: "oa-1".into(),
+                sender_id: "oa-1".into(),
+                sender_name: "Brand OA".into(),
+                text: "Khuyen mai dac biet tu OA".into(),
+                msg_type: "chat.list.action".into(),
+                ts: 2000,
+                is_outgoing: false,
+                raw_json: String::new(),
+                is_recalled: false,
+            },
+        ];
+        store.upsert_messages_batch(&batch).expect("insert");
+        let hits = store.search_messages("Khuyen mai", 10).expect("search");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].msg_id, "m-user-1");
     }
 }

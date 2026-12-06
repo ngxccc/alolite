@@ -1,3 +1,4 @@
+import { isOaMessage } from "@/shared/domain/messages";
 import { useState } from "react";
 import {
   Copy,
@@ -177,9 +178,11 @@ export function MessageContextMenu({ msg, thread, onSelectReaction }: MessageCon
           <ContextMenuItem onClick={() => setReplyingTo(msg)}>
             <CornerUpLeft className="h-4 w-4" aria-hidden="true" /> Trả lời
           </ContextMenuItem>
-          <ContextMenuItem onClick={() => setForwardMsg(msg)}>
-            <Forward className="h-4 w-4" aria-hidden="true" /> Chuyển tiếp
-          </ContextMenuItem>
+          {!isOaMessage(msg) ? (
+            <ContextMenuItem onClick={() => setForwardMsg(msg)}>
+              <Forward className="h-4 w-4" aria-hidden="true" /> Chuyển tiếp
+            </ContextMenuItem>
+          ) : null}
         </>
       ) : null}
       {canCopyText ? (

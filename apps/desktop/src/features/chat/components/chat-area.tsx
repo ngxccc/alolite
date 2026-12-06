@@ -1,6 +1,6 @@
 import { buildPollTimelineProjection, extractPollIdFromMessage } from "@/shared/domain/polls";
 import { shouldRefreshPeerPresence } from "@/shared/domain/presence";
-import { isRecalledMessage, resolveMessageDomKey } from "@/shared/domain/messages";
+import { isOaMessage, isRecalledMessage, resolveMessageDomKey } from "@/shared/domain/messages";
 import { ArrowUp } from "lucide-react";
 import { isCloudThread } from "@/shared/domain/threads";
 import { useCallback, useEffect, useMemo, useRef } from "react";
@@ -75,6 +75,7 @@ export function ChatArea() {
       list = list.filter(
         (m) =>
           (!isRecalledMessage(m) || preserveRecalledMessages) &&
+          !isOaMessage(m) &&
           matchesVnQuery(m.text, inChatSearchQuery),
       );
     }

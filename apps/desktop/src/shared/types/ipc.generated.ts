@@ -135,6 +135,18 @@ export type AutoReplyRule = {
 	scope?: string,
 };
 
+export type BankCardPayload = {
+	account_id: string,
+	id: string,
+	bank_logo: string | null,
+	bank_name: string,
+	bank_number: string,
+	bin: string,
+	holder_name: string,
+	is_default: boolean,
+	is_public: boolean,
+};
+
 export type BizAccountInfo = {
 	description: string | null,
 	category: BusinessCategory,
@@ -248,6 +260,12 @@ export type CaptchaChallenge = {
 	expiration_time: number,
 };
 
+export type CardActionButton = {
+	action_id: string,
+	title: string,
+	href: string | null,
+};
+
 export type CatalogItem = {
 	id: string,
 	name: string,
@@ -315,6 +333,7 @@ export type ChatMessage = {
 	call_outcome?: CallOutcome | null,
 	call_duration_secs?: number | null,
 	poll_id?: number | null,
+	rich_card?: RichCardPayload | null,
 	history_source?: Value | null,
 	resolved_mention_uids?: { [key in string]: string },
 };
@@ -419,6 +438,10 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	to_id: string,
 	gif: GifItem,
 	is_group: boolean,
+} } | { type: "SendBankCard"; payload: {
+	thread_id: string,
+	is_group: boolean,
+	bank_card: BankCardPayload,
 } } | { type: "SendAttachmentFile"; payload: {
 	to_id: string,
 	is_group: boolean,
@@ -879,6 +902,17 @@ export type DevDiagnosticsSnapshot = {
 	crypto: DevCryptoInfo,
 };
 
+export type ECardPayload = {
+	title: string,
+	description: string,
+	preview_text: string,
+	thumb: string | null,
+	href: string | null,
+	layout_type: number | null,
+	card_type: string | null,
+	actions: CardActionButton[],
+};
+
 export type FindingLevel = "Info" | "Warning" | "Critical";
 
 export type FriendshipStatus = "Unknown" | "Friend" | "OutgoingPending" | "IncomingPending" | "Stranger";
@@ -914,12 +948,31 @@ export type IncomingFriendRequest = {
 	recomm_type?: number,
 };
 
+export type InfoChatCard = {
+	title: string,
+	description: string,
+	action: string,
+	actions: CardActionButton[],
+};
+
 export type LinkMetadata = {
 	url: string,
 	title: string,
 	desc: string,
 	thumb: string,
 	src: string,
+};
+
+export type LocationCard = {
+	title: string,
+	description: string,
+	href: string | null,
+	thumb: string | null,
+	latitude: number | null,
+	longitude: number | null,
+	place_id: string | null,
+	is_user_location: boolean,
+	source_id: number,
 };
 
 export type LogEntry = {
@@ -937,7 +990,7 @@ export type LogEntry = {
 
 export type MessageDeleteTarget = "ForMe" | "GroupAdmin";
 
-export type MessageKind = "text" | "photo" | "video" | "voice" | "sticker" | "file" | "link" | "location" | "contact" | "gif" | "recall" | "system" | "action" | "web_content" | "delete" | "call" | "poll" | "unknown";
+export type MessageKind = "text" | "photo" | "video" | "voice" | "sticker" | "file" | "link" | "location" | "contact" | "gif" | "recall" | "system" | "action" | "web_content" | "delete" | "call" | "poll" | "e_card" | "info_chat" | "oa" | "bank_card" | "unknown";
 
 export type MuteControlEvent = {
 	thread_id: string,
@@ -945,6 +998,18 @@ export type MuteControlEvent = {
 	muted: boolean,
 	muted_until: number | null,
 	settings_until: number | null,
+};
+
+export type OaCardItem = {
+	title: string,
+	description: string,
+	thumb: string | null,
+	href: string | null,
+	action_id: string | null,
+};
+
+export type OaCardList = {
+	items: OaCardItem[],
 };
 
 export type OutgoingMention = {
@@ -1136,6 +1201,18 @@ export type ReactionVersion = {
 	ledger_initialized?: boolean,
 	snapshot_baseline?: boolean,
 };
+
+export type RichCardPayload = {
+	kind: "location",
+} & LocationCard | {
+	kind: "e_card",
+} & ECardPayload | {
+	kind: "info_chat",
+} & InfoChatCard | {
+	kind: "oa",
+} & OaCardList | {
+	kind: "bank_card",
+} & BankCardPayload;
 
 export type ScanFinding = {
 	level: FindingLevel,

@@ -22,6 +22,10 @@ pub enum MessageKind {
     Delete,
     Call,
     Poll,
+    ECard,
+    InfoChat,
+    Oa,
+    BankCard,
     #[default]
     Unknown,
 }
@@ -135,12 +139,40 @@ impl MessageKind {
             "chat.gif" | "gif" => Self::Gif,
             "chat.undo" | "undo" => Self::Recall,
             "chat.system" | "system" => Self::System,
-            "chat.list.action" => Self::Action,
+            "chat.ecard" => Self::ECard,
+            "msginfo.actionlist" => Self::InfoChat,
+            "chat.list.action" => Self::Oa,
+            "chat.bank_card" | "chat.bankcard" => Self::BankCard,
             "chat.webcontent" | "chat.webcontent.v2" => Self::WebContent,
             "chat.delete" => Self::Delete,
             "chat.call" | "call" => Self::Call,
             _ if crate::protocol::messaging::polls::is_poll_msg_type(name) => Self::Poll,
             _ => Self::Unknown,
+        }
+    }
+
+    pub fn canonical_wire_name(self) -> &'static str {
+        match self {
+            Self::Text | Self::Unknown => "chat.text",
+            Self::Photo => "chat.photo",
+            Self::Video => "chat.video",
+            Self::Voice => "chat.voice",
+            Self::Sticker => "chat.sticker",
+            Self::File => "chat.file",
+            Self::Link => "chat.recommended",
+            Self::Location => "chat.location.new",
+            Self::Contact => "chat.contact",
+            Self::Gif => "chat.gif",
+            Self::Recall => "chat.undo",
+            Self::System => "chat.system",
+            Self::Action | Self::Oa => "chat.list.action",
+            Self::WebContent => "chat.webcontent",
+            Self::Delete => "chat.delete",
+            Self::Call => "chat.call",
+            Self::Poll => "group.poll",
+            Self::ECard => "chat.ecard",
+            Self::InfoChat => "msginfo.actionlist",
+            Self::BankCard => "chat.bank_card",
         }
     }
 }

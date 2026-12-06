@@ -102,6 +102,8 @@ pub struct ChatMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poll_id: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rich_card: Option<crate::protocol::messaging::cards::RichCardPayload>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history_source: Option<Value>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub resolved_mention_uids: BTreeMap<String, String>,
@@ -131,6 +133,20 @@ impl HistoryMediaWireData {
 }
 
 impl ChatMessage {
+    pub fn is_oa(&self) -> bool {
+        self.kind == MessageKind::Oa
+            || matches!(
+                self.rich_card,
+                Some(crate::protocol::messaging::cards::RichCardPayload::Oa(_))
+            )
+            || self
+                .wire_ref
+                .original_type
+                .as_ref()
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.eq_ignore_ascii_case("chat.list.action"))
+    }
+
     pub fn merge_message_metadata(&mut self, incoming: &Self) -> bool {
         let previous_mentions = self.resolved_mention_uids.clone();
         self.resolved_mention_uids
@@ -141,6 +157,7 @@ impl ChatMessage {
             self.unread_policy.clone(),
             self.delivery,
             self.poll_id,
+            self.rich_card.clone(),
             self.history_source.clone(),
         );
         if incoming.kind != MessageKind::Unknown
@@ -159,6 +176,9 @@ impl ChatMessage {
         if self.poll_id.is_none() && incoming.poll_id.is_some() {
             self.poll_id = incoming.poll_id;
         }
+        if self.rich_card.is_none() && incoming.rich_card.is_some() {
+            self.rich_card = incoming.rich_card.clone();
+        }
         if incoming.history_source.is_some() {
             self.history_source = incoming.history_source.clone();
         }
@@ -171,6 +191,7 @@ impl ChatMessage {
                     self.unread_policy.clone(),
                     self.delivery,
                     self.poll_id,
+                    self.rich_card.clone(),
                     self.history_source.clone(),
                 )
     }

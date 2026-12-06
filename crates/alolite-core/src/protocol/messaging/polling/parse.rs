@@ -616,7 +616,7 @@ fn contains_ascii_case_insensitive(haystack: &str, needle_lower: &[u8]) -> bool 
         .any(|w| w.eq_ignore_ascii_case(needle_lower))
 }
 
-pub(super) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
+pub(crate) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
     let msg_type = normalize_msg_type(it);
     if matches!(msg_type.as_str(), "chat.delete" | "delete" | "30") {
         return None;
@@ -733,7 +733,10 @@ pub(super) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
             "chat.voice" | "voice" | "3" => "[Tin nhắn thoại]".to_string(),
             "chat.video" | "video" | "4" => "[Video]".to_string(),
             "chat.file" | "file" | "19" => "[Tập tin]".to_string(),
-            "chat.location" | "location" | "24" => "[Vị trí]".to_string(),
+            "chat.location" | "chat.location.new" | "location" | "24" => "[Vị trí]".to_string(),
+            "chat.ecard" => "[Thiệp]".to_string(),
+            "msginfo.actionlist" => "[Thông báo]".to_string(),
+            "chat.list.action" => "[Tin nhắn OA]".to_string(),
             "chat.contact" | "contact" => "[Danh thiếp]".to_string(),
             "chat.undo" | "undo" | "31" => "[Tin nhắn đã thu hồi]".to_string(),
             "chat.recommended" | "share.file" => "[Chia sẻ]".to_string(),
@@ -825,7 +828,31 @@ pub(super) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
         return None;
     }
 
-    let kind = crate::protocol::messaging::MessageKind::from_wire_name(&msg_type);
+    let parsed_card =
+        crate::protocol::messaging::cards::parse_rich_card(&msg_type, raw_content_val);
+    let (kind, rich_card, content, link_url, link_title, link_desc, link_thumb, link_src) =
+        match parsed_card {
+            Some((card_kind, card_payload, card_text)) => (
+                card_kind,
+                Some(card_payload),
+                card_text,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ),
+            None => (
+                crate::protocol::messaging::MessageKind::from_wire_name(&msg_type),
+                None,
+                content,
+                link_url,
+                link_title,
+                link_desc,
+                link_thumb,
+                link_src,
+            ),
+        };
     let poll_id = if kind == crate::protocol::messaging::MessageKind::Poll {
         crate::protocol::messaging::polls::extract_poll_id_from_message(it)
     } else {
@@ -834,6 +861,7 @@ pub(super) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
     Some(ChatMessage {
         kind,
         poll_id,
+        rich_card,
         id: msg_id,
         client_message_id,
         wire_ref: {

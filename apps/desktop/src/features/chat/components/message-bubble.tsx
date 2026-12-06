@@ -1,4 +1,5 @@
 import { Star, Undo2 } from "lucide-react";
+import { RichCardMedia } from "./rich-card";
 import { reactMessage } from "@/shared/commands";
 import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
@@ -210,6 +211,8 @@ export function MessageBubble({
             <span>Tin nhắn đã được thu hồi</span>
           ) : bubble.kind === "sticker" ? (
             <StickerMessageMedia msg={msg} />
+          ) : bubble.kind === "rich_card" ? (
+            <RichCardMedia card={bubble.card} onNotify={(message: string) => showToast(message)} />
           ) : bubble.kind === "call" ? (
             <CallCardMedia callCard={bubble.callCard} />
           ) : bubble.kind === "video" ? (

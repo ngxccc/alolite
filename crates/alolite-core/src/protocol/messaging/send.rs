@@ -443,6 +443,9 @@ pub async fn forward_message_with_client_id(
     msg: &ChatMessage,
     now: u64,
 ) -> Result<SendMessageReceipt> {
+    if msg.is_oa() {
+        anyhow::bail!("Không hỗ trợ chuyển tiếp tin nhắn Official Account (OA)");
+    }
     if let Some(sid) = msg.sticker_id.filter(|&id| id > 0) {
         let cid = msg.sticker_cate_id.unwrap_or(0);
         let stype = msg.sticker_type.unwrap_or(7);
@@ -454,6 +457,20 @@ pub async fn forward_message_with_client_id(
     } else {
         send_message_with_client_id(s, target_id, &msg.text, now).await
     }
+}
+
+pub async fn send_bank_card(
+    s: &Session,
+    conv_id: &str,
+    is_group: bool,
+    card: &crate::protocol::messaging::cards::BankCardPayload,
+) -> Result<SendMessageReceipt> {
+    let params =
+        crate::protocol::messaging::cards::build_send_bank_card_payload(conv_id, is_group, card)?;
+    let resp = s
+        .api_post(crate::protocol::registry::transfer::CARD, Some(&params))
+        .await?;
+    Ok(SendMessageReceipt::from_wire(&resp))
 }
 
 #[derive(
@@ -1515,5 +1532,24 @@ mod tests {
             1,
         )
         .is_err());
+    }
+
+    #[tokio::test]
+    async fn forward_message_rejects_oa_messages() {
+        let s = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+        )
+        .expect("session");
+        let oa_msg = ChatMessage {
+            kind: crate::protocol::messaging::model::MessageKind::Oa,
+            text: "OA broadcast".into(),
+            ..Default::default()
+        };
+        let err = forward_message_with_client_id(&s, "target-1", false, &oa_msg, 12345)
+            .await
+            .expect_err("OA must not be forwarded");
+        assert!(err.to_string().contains("Official Account"));
     }
 }

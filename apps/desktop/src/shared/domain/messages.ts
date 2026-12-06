@@ -1,4 +1,4 @@
-import type { CallOutcome, ChatMessage, StickerItem } from "@/shared/types/ipc.generated";
+import type { CallOutcome, ChatMessage, StickerItem, RichCardPayload } from "@/shared/types/ipc.generated";
 import { formatCallDuration, jxlToJpgUrl } from "@/shared/utils/text";
 import { extractPollIdFromMessage } from "./polls";
 
@@ -220,6 +220,7 @@ export type MessageBubbleClassification =
   | { kind: "recalled" }
   | { kind: "sticker" }
   | { kind: "poll"; pollId: number | null }
+  | { kind: "rich_card"; card: RichCardPayload }
   | { kind: "call"; callCard: CallCardMeta }
   | { kind: "video" }
   | { kind: "photo" }
@@ -227,6 +228,26 @@ export type MessageBubbleClassification =
   | { kind: "text" };
 
 export const RECALLED_PLACEHOLDER = "[Tin nhắn đã thu hồi]";
+
+export function isOaMessage(
+  msg: Pick<ChatMessage, "kind" | "rich_card" | "wire_ref">,
+): boolean {
+  if (msg.kind === "oa") return true;
+  if (msg.rich_card?.kind === "oa") return true;
+  const orig = msg.wire_ref?.original_type;
+  return typeof orig === "string" && orig.toLowerCase() === "chat.list.action";
+}
+
+export function isSafeCardUrl(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
 
 export function isRecalledMessage(
   msg: Pick<ChatMessage, "text" | "kind" | "is_recalled">,
@@ -305,6 +326,7 @@ export function classifyMessageBubble(
   if (msg.sticker_id) return { kind: "sticker" };
   const pollId = extractPollIdFromMessage(msg);
   if (msg.kind === "poll" || pollId !== null) return { kind: "poll", pollId };
+  if (msg.rich_card) return { kind: "rich_card", card: msg.rich_card };
   const callCard = parseCallCard(msg);
   if (callCard) return { kind: "call", callCard };
   if (isVideoMessage(msg) && Boolean(msg.link_url)) return { kind: "video" };

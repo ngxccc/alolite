@@ -26,6 +26,10 @@ use alolite_core::protocol::business::{
     QuickMessageUpdateDraft, QuickMessagesSnapshot, ServerAutoReplyDraft, ServerAutoReplyRule,
     ServerAutoReplyScope, ServerAutoReplySnapshot, UploadedProductPhoto,
 };
+use alolite_core::protocol::messaging::cards::{
+    BankCardPayload, CardActionButton, ECardPayload, InfoChatCard, LocationCard, OaCardItem,
+    OaCardList, RichCardPayload,
+};
 use alolite_core::protocol::messaging::gifs::{GifCategory, GifItem};
 use alolite_core::protocol::messaging::links::{
     LinkMetadata, UrlSafetyCheckResult, UrlSafetyVerdict,
@@ -237,7 +241,15 @@ pub fn generate_ipc_typescript() -> String {
         .register::<PollOption>()
         .register::<PollDetail>()
         .register::<PollUpdateAction>()
-        .register::<PollRealtimeUpdate>();
+        .register::<PollRealtimeUpdate>()
+        .register::<LocationCard>()
+        .register::<CardActionButton>()
+        .register::<ECardPayload>()
+        .register::<InfoChatCard>()
+        .register::<OaCardItem>()
+        .register::<OaCardList>()
+        .register::<BankCardPayload>()
+        .register::<RichCardPayload>();
 
     let types = specta_serde::Format
         .map_types(&types)

@@ -22,10 +22,11 @@ pub use business::{
     ServerAutoReplyRule, ServerAutoReplyScope, ServerAutoReplySnapshot, UploadedProductPhoto,
 };
 pub use messaging::{
-    CallOutcome, ChatMessage, CloudMessagesPage, ConversationLabel, ConversationLabelsSnapshot,
-    CreatePollRequest, DeliveryState, LastMsgsBatch, LinkMetadata, MessageKind, MuteSnapshot,
-    PollBatch, PollDetail, PollOption, PollRealtimeUpdate, PollState, PollUpdateAction,
-    StickerItem, StickerPackInfo, Thread, UnreadPolicy, WireMessageRef,
+    BankCardPayload, CallOutcome, CardActionButton, ChatMessage, CloudMessagesPage,
+    ConversationLabel, ConversationLabelsSnapshot, CreatePollRequest, DeliveryState, ECardPayload,
+    InfoChatCard, LastMsgsBatch, LinkMetadata, LocationCard, MessageKind, MuteSnapshot, OaCardItem,
+    OaCardList, PollBatch, PollDetail, PollOption, PollRealtimeUpdate, PollState, PollUpdateAction,
+    RichCardPayload, StickerItem, StickerPackInfo, Thread, UnreadPolicy, WireMessageRef,
 };
 pub use registry::{ApiDomain, CommandSpec};
 pub use session::Session;

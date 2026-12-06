@@ -19,6 +19,7 @@ import type {
   CoreEventDto,
   CreatePollRequest,
   DevDiagnosticsSnapshot,
+  BankCardPayload,
   GifItem,
   ImportSummaryDto,
   MessageDeleteTarget,
@@ -253,6 +254,15 @@ export const ipc = {
         to_id: toId,
         gif,
         is_group: isGroup,
+      },
+    }),
+  sendBankCard: (threadId: string, isGroup: boolean, bankCard: BankCardPayload) =>
+    dispatch({
+      type: "SendBankCard",
+      payload: {
+        thread_id: threadId,
+        is_group: isGroup,
+        bank_card: bankCard,
       },
     }),
   sendAttachmentFile: (toId: string, isGroup: boolean, path: string, caption: string) =>
