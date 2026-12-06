@@ -451,6 +451,19 @@ impl CoreEngine {
                     .await
                     .map_err(CoreErrorDto::from_error)?;
             }
+            CoreCommand::StartVideoCall {
+                peer_id,
+                peer_name,
+                peer_avatar,
+            } => {
+                self.require_authenticated().await?;
+                if self.call_snapshot().phase != crate::core::events::CallPhase::Idle {
+                    return Err(CoreErrorDto::call_already_active("Đang có cuộc gọi khác"));
+                }
+                self.start_video_call(peer_id, peer_name, peer_avatar)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
             CoreCommand::AnswerCall { accept } => {
                 self.answer_call(accept)
                     .await
@@ -466,6 +479,16 @@ impl CoreEngine {
             }
             CoreCommand::SetCallHeld { held } => {
                 self.set_call_held(held)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
+            CoreCommand::SetCallCameraEnabled { enabled } => {
+                self.set_call_camera_enabled(enabled)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
+            CoreCommand::SetCallScreenShareEnabled { enabled } => {
+                self.set_call_screen_share_enabled(enabled)
                     .await
                     .map_err(CoreErrorDto::from_error)?;
             }

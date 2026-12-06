@@ -11,7 +11,7 @@ description = "UI-independent Zalo protocol, CoreEngine, SQLite store, and MCP r
 
 [features]
 default = []
-call = ["dep:pkg-config", "dep:cc"]
+call = ["dep:pkg-config", "dep:cc", "dep:ashpd"]
 
 [[bin]]
 name = "alolite-mcp"
@@ -87,6 +87,9 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 # Local SQLite Storage
 rusqlite = { version = "0.43", features = ["bundled-sqlcipher"] }
 specta = { version = "2.0.0-rc.28", features = ["derive", "serde_json"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.11", optional = true }
 
 [dev-dependencies]
 specta-serde = "0.0.15"
