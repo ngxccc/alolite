@@ -15,6 +15,9 @@ import {
   evaluateCoreAsyncBlockingFs,
   evaluateDropCallSwallowing,
   evaluateRustLineRules,
+  evaluateNoStringErrorClassification,
+  evaluateTypedTauriCommandErrors,
+  evaluateVietnameseInErrorConstructors,
   evaluateZaloHostsInEndpointsOnly,
 } from "./rust-boundaries.ts";
 import { stripCfgTestItems } from "./shared.ts";
@@ -593,5 +596,60 @@ describe("rust boundary guardrails", () => {
     expect(
       evaluateZaloHostsInEndpointsOnly("crates/alolite-core/src/protocol/endpoints.rs", bad),
     ).toEqual([]);
+  });
+
+  it("evaluateTypedTauriCommandErrors flags #[tauri::command] returning Result<_, String> and allows CoreErrorDto", () => {
+    const source = [
+      "#[tauri::command]",
+      "pub async fn bad_cmd() -> Result<(), String> {",
+      "  Ok(())",
+      "}",
+      "#[tauri::command]",
+      "pub async fn good_cmd() -> Result<(), CoreErrorDto> {",
+      "  Ok(())",
+      "}",
+      "#[tauri::command]",
+      "pub async fn good_map_cmd() -> Result<HashMap<String, String>, CoreErrorDto> {",
+      "  Ok(HashMap::new())",
+      "}",
+    ].join("\n");
+    const hits = evaluateTypedTauriCommandErrors("crates/alolite-desktop/src/commands.rs", source);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.rule).toBe("typed-tauri-command-errors");
+    expect(hits[0]?.message).toContain("bad_cmd");
+  });
+
+  it("evaluateNoStringErrorClassification flags Vietnamese substring matching and ignores tests", () => {
+    const source = [
+      'if lower.contains("không hợp lệ") { return Some(Self::InvalidInput); }',
+      'if lower.contains("invalid") { return Some(Self::InvalidInput); }',
+      "#[cfg(test)]",
+      "mod tests {",
+      '  fn t() { let _ = "x".contains("không hợp lệ"); }',
+      "}",
+    ].join("\n");
+    const hits = evaluateNoStringErrorClassification("crates/alolite-core/src/core/ipc.rs", source);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.rule).toBe("no-string-error-classification");
+    expect(hits[0]?.location).toBe("crates/alolite-core/src/core/ipc.rs:1");
+  });
+
+  it("evaluateVietnameseInErrorConstructors flags Vietnamese bail!/Err literals while ignoring non-error strings", () => {
+    const source = [
+      'let label = "[Tập tin]";',
+      'anyhow::bail!("ID không hợp lệ");',
+      'anyhow::bail!("invalid id");',
+      "#[cfg(test)]",
+      "mod tests {",
+      '  fn t() -> anyhow::Result<()> { anyhow::bail!("Lỗi test"); }',
+      "}",
+    ].join("\n");
+    const hits = evaluateVietnameseInErrorConstructors(
+      "crates/alolite-core/src/protocol/business/product.rs",
+      source,
+    );
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.rule).toBe("no-vietnamese-in-error-constructors");
+    expect(hits[0]?.location).toBe("crates/alolite-core/src/protocol/business/product.rs:2");
   });
 });

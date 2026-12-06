@@ -3,6 +3,7 @@ import path from "node:path";
 import {
   type ArchitectureViolation,
   type RustLineRule,
+  VN_DIACRITIC_RE,
   stripCfgTestItems,
   walkFiles,
 } from "./shared.ts";
@@ -630,4 +631,167 @@ export function checkZaloHostsInEndpointsOnly(repoRoot: string): ArchitectureVio
     violations.push(...evaluateZaloHostsInEndpointsOnly(rel, readFileSync(filePath, "utf8")));
   }
   return violations;
+}
+
+export function evaluateTypedTauriCommandErrors(
+  relPath: string,
+  source: string,
+): ArchitectureViolation[] {
+  const normalized = relPath.replaceAll("\\", "/");
+  const lines = stripCfgTestItems(source).split(/\r?\n/);
+  const violations: ArchitectureViolation[] = [];
+  let inTauriCmd = false;
+  let sigBuffer = "";
+  let sigStartLine = 0;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = (lines[i] ?? "").trim();
+    if (trimmed.startsWith("//")) continue;
+    if (/^#\[\s*tauri::command\b/.test(trimmed)) {
+      inTauriCmd = true;
+      sigBuffer = "";
+      sigStartLine = i + 1;
+      continue;
+    }
+    if (inTauriCmd) {
+      sigBuffer += ` ${trimmed}`;
+      if (trimmed.includes("{")) {
+        const beforeBrace = sigBuffer.split("{")[0] ?? "";
+        if (/->\s*Result<[\s\S]*,\s*String\s*>\s*$/.test(beforeBrace.trim())) {
+          const fnName = /\bfn\s+([a-zA-Z0-9_]+)/.exec(beforeBrace)?.[1] ?? "<unknown>";
+          violations.push({
+            rule: "typed-tauri-command-errors",
+            location: `${normalized}:${sigStartLine}`,
+            message: `#[tauri::command] \`${fnName}\` returns \`Result<_, String>\`; return \`Result<_, CoreErrorDto>\` instead.`,
+          });
+        }
+        inTauriCmd = false;
+        sigBuffer = "";
+      }
+    }
+  }
+  return violations;
+}
+
+export function checkTypedTauriCommandErrors(repoRoot: string): ArchitectureViolation[] {
+  const filePath = path.join(repoRoot, "crates/alolite-desktop/src/commands.rs");
+  if (!existsSync(filePath)) return [];
+  const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
+  return evaluateTypedTauriCommandErrors(rel, readFileSync(filePath, "utf8"));
+}
+
+const VN_CLASSIFY_RE =
+  /\.contains\(\s*"[^"]*(?:lỗi|thất bại|chưa đăng nhập|không hợp lệ|không tìm thấy|quá nhiều|mạng|kết nối|tài khoản business|đang gửi yêu cầu|chờ xác nhận|từ chối|hết hạn|mật khẩu|thành công|giải mã|không thể)[^"]*"\s*\)/i;
+
+export function evaluateNoStringErrorClassification(
+  relPath: string,
+  source: string,
+): ArchitectureViolation[] {
+  const normalized = relPath.replaceAll("\\", "/");
+  if (normalized.endsWith("/tests.rs") || normalized.endsWith("_tests.rs")) {
+    return [];
+  }
+  const lines = stripCfgTestItems(source).split(/\r?\n/);
+  const violations: ArchitectureViolation[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = (lines[i] ?? "").trim();
+    if (trimmed.startsWith("//")) continue;
+    const codePart = trimmed.replace(/\s\/\/.*$/, "");
+    if (VN_CLASSIFY_RE.test(codePart)) {
+      violations.push({
+        rule: "no-string-error-classification",
+        location: `${normalized}:${i + 1}`,
+        message:
+          "Do not classify errors or sync stages via Vietnamese substring `.contains(...)`; use `TypedCoreError`, `CoreErrorCode`, or explicit stage enums.",
+      });
+    }
+  }
+  return violations;
+}
+
+export function checkNoStringErrorClassification(repoRoot: string): ArchitectureViolation[] {
+  const dirs = [
+    path.join(repoRoot, "crates/alolite-core/src/core"),
+    path.join(repoRoot, "crates/alolite-core/src/protocol"),
+  ];
+  const violations: ArchitectureViolation[] = [];
+  for (const dir of dirs) {
+    for (const filePath of walkFiles(dir, (p) => p.endsWith(".rs"))) {
+      const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
+      violations.push(...evaluateNoStringErrorClassification(rel, readFileSync(filePath, "utf8")));
+    }
+  }
+  return violations;
+}
+
+const ERROR_CTOR_START_RE =
+  /(?:\b(?:anyhow::)?(?:bail|anyhow)!\s*\(|\.(?:with_)?context\s*\(|\bErr\s*\(\s*(?:format!\s*\(|"[^"]*))/;
+
+// Shrinking ratchet for pre-existing Vietnamese literals inside backend error constructors.
+// Lower this cap as legacy call sites are migrated to TypedCoreError / CoreErrorCode.
+export const VIETNAMESE_ERROR_CONSTRUCTOR_RATCHET_MAX = 142;
+
+export function evaluateVietnameseInErrorConstructors(
+  relPath: string,
+  source: string,
+): ArchitectureViolation[] {
+  const normalized = relPath.replaceAll("\\", "/");
+  if (normalized.endsWith("/tests.rs") || normalized.endsWith("_tests.rs")) {
+    return [];
+  }
+  const lines = stripCfgTestItems(source).split(/\r?\n/);
+  const violations: ArchitectureViolation[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = (lines[i] ?? "").trim();
+    if (trimmed.startsWith("//")) continue;
+    const codePart = trimmed.replace(/\s\/\/.*$/, "");
+    if (!ERROR_CTOR_START_RE.test(codePart)) continue;
+    const windowText = [
+      codePart,
+      (lines[i + 1] ?? "").trim().replace(/\s\/\/.*$/, ""),
+      (lines[i + 2] ?? "").trim().replace(/\s\/\/.*$/, ""),
+    ].join(" ");
+    const quoted = [...windowText.matchAll(/"([^"\\]*(?:\\.[^"\\]*)*)"/g)].map((m) => m[1] ?? "");
+    const vnLiteral = quoted.find((q) => VN_DIACRITIC_RE.test(q));
+    if (vnLiteral) {
+      violations.push({
+        rule: "no-vietnamese-in-error-constructors",
+        location: `${normalized}:${i + 1}`,
+        message: `Backend error constructor embeds Vietnamese prose ("${vnLiteral.slice(0, 60)}"); use TypedCoreError / CoreErrorCode and map UI copy in frontend i18n.`,
+      });
+    }
+  }
+  return violations;
+}
+
+export function checkNoVietnameseInErrorConstructors(repoRoot: string): ArchitectureViolation[] {
+  const targets = [
+    path.join(repoRoot, "crates/alolite-core/src/protocol"),
+    path.join(repoRoot, "crates/alolite-core/src/core"),
+    path.join(repoRoot, "crates/alolite-desktop/src/commands.rs"),
+  ];
+  const files: string[] = [];
+  for (const target of targets) {
+    if (target.endsWith(".rs")) {
+      if (existsSync(target)) files.push(target);
+    } else {
+      files.push(...walkFiles(target, (p) => p.endsWith(".rs")));
+    }
+  }
+  const hits: ArchitectureViolation[] = [];
+  for (const filePath of files) {
+    const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
+    hits.push(...evaluateVietnameseInErrorConstructors(rel, readFileSync(filePath, "utf8")));
+  }
+  if (hits.length <= VIETNAMESE_ERROR_CONSTRUCTOR_RATCHET_MAX) {
+    return [];
+  }
+  return [
+    {
+      rule: "no-vietnamese-in-error-constructors",
+      location: "scripts/checks/rust-boundaries.ts",
+      message: `Found ${hits.length} Vietnamese backend error constructor(s), exceeding ratchet cap ${VIETNAMESE_ERROR_CONSTRUCTOR_RATCHET_MAX}. Do not add new Vietnamese prose inside Rust error constructors.`,
+    },
+    ...hits.slice(0, 10),
+  ];
 }

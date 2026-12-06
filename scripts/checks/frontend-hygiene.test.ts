@@ -12,7 +12,9 @@ import {
   evaluateGroupThreadIdLookup,
   evaluateNoDirectIpcInFeatures,
   evaluateNoRadixAsChild,
+  evaluateFrontendErrorCodeUsage,
   evaluateNoRawUiEmojis,
+  evaluateNoShadowedGeneratedTypes,
   evaluateSessionResetStoreCoverage,
 } from "./frontend-hygiene.ts";
 
@@ -385,6 +387,40 @@ describe("poll-retro frontend guardrails", () => {
     ].join("\n");
     expect(
       evaluateNoRawUiEmojis("apps/desktop/src/features/chat/components/composer.tsx", ok),
+    ).toEqual([]);
+  });
+
+  it("evaluateFrontendErrorCodeUsage flags regex stripping of server error text", () => {
+    const bad = 'const stripped = raw.replace(/^server error -?\\d+:\\s*/i, "").trim();\n';
+    const hits = evaluateFrontendErrorCodeUsage("apps/desktop/src/shared/api/ipc.ts", bad);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.rule).toBe("frontend-error-code-usage");
+
+    expect(
+      evaluateFrontendErrorCodeUsage(
+        "apps/desktop/src/shared/api/ipc.ts",
+        "return VI_CORE_ERRORS[record.code];\n",
+      ),
+    ).toEqual([]);
+  });
+
+  it("evaluateNoShadowedGeneratedTypes flags re-declared generated types outside ipc.generated.ts", () => {
+    const generated = new Set(["PhoneSyncStage", "CoreErrorCode"]);
+    const bad = 'export type PhoneSyncStage = "failed";\n';
+    const hits = evaluateNoShadowedGeneratedTypes(
+      "apps/desktop/src/shared/i18n/vi.ts",
+      bad,
+      generated,
+    );
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.rule).toBe("no-shadowed-generated-types");
+
+    expect(
+      evaluateNoShadowedGeneratedTypes(
+        "apps/desktop/src/shared/types/ipc.generated.ts",
+        bad,
+        generated,
+      ),
     ).toEqual([]);
   });
 });

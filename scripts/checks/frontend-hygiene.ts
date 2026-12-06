@@ -961,3 +961,85 @@ export function checkNoRawUiEmojis(repoRoot: string): ArchitectureViolation[] {
   }
   return violations;
 }
+
+export function evaluateFrontendErrorCodeUsage(
+  relPath: string,
+  source: string,
+): ArchitectureViolation[] {
+  const normalized = relPath.replaceAll("\\", "/");
+  const lines = source.split(/\r?\n/);
+  const violations: ArchitectureViolation[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? "";
+    const trimmed = line.trim();
+    if (trimmed.startsWith("//") || trimmed.startsWith("*")) continue;
+    if (/server error/i.test(line) && /\.replace\(/.test(line)) {
+      violations.push({
+        rule: "frontend-error-code-usage",
+        location: `${normalized}:${i + 1}`,
+        message:
+          "Do not regex-strip raw `server error` strings in `ipc.ts`; map structured `CoreErrorCode` via `VI_CORE_ERRORS`.",
+      });
+    }
+  }
+  return violations;
+}
+
+export function checkFrontendErrorCodeUsage(repoRoot: string): ArchitectureViolation[] {
+  const ipcPath = path.join(repoRoot, "apps/desktop/src/shared/api/ipc.ts");
+  if (!existsSync(ipcPath)) return [];
+  const rel = path.relative(repoRoot, ipcPath).replaceAll("\\", "/");
+  return evaluateFrontendErrorCodeUsage(rel, readFileSync(ipcPath, "utf8"));
+}
+
+const EXPORTED_TYPE_DECL_RE = /^\s*export\s+(?:interface|type)\s+([A-Z][A-Za-z0-9_]*)\b/;
+
+export function evaluateNoShadowedGeneratedTypes(
+  relPath: string,
+  source: string,
+  generatedTypes: ReadonlySet<string>,
+): ArchitectureViolation[] {
+  const normalized = relPath.replaceAll("\\", "/");
+  if (
+    normalized.endsWith("shared/types/ipc.generated.ts") ||
+    /\.(test|spec)\.tsx?$/i.test(normalized)
+  ) {
+    return [];
+  }
+  const violations: ArchitectureViolation[] = [];
+  const lines = source.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const m = EXPORTED_TYPE_DECL_RE.exec(lines[i] ?? "");
+    const name = m?.[1];
+    if (name && generatedTypes.has(name)) {
+      violations.push({
+        rule: "no-shadowed-generated-types",
+        location: `${normalized}:${i + 1}`,
+        message: `Exported type \`${name}\` shadows generated type in \`apps/desktop/src/shared/types/ipc.generated.ts\`. Import it from \`@/shared/types/ipc.generated\` instead.`,
+      });
+    }
+  }
+  return violations;
+}
+
+export function checkNoShadowedGeneratedTypes(repoRoot: string): ArchitectureViolation[] {
+  const srcDir = path.join(repoRoot, "apps/desktop/src");
+  const genPath = path.join(srcDir, "shared/types/ipc.generated.ts");
+  if (!existsSync(srcDir) || !existsSync(genPath)) return [];
+  const generatedTypes = new Set<string>();
+  for (const line of readFileSync(genPath, "utf8").split(/\r?\n/)) {
+    const m = EXPORTED_TYPE_DECL_RE.exec(line);
+    if (m?.[1]) generatedTypes.add(m[1]);
+  }
+  const violations: ArchitectureViolation[] = [];
+  for (const filePath of walkFiles(
+    srcDir,
+    (p) => /\.tsx?$/.test(p) && !/\.(test|spec)\.tsx?$/i.test(p),
+  )) {
+    const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
+    violations.push(
+      ...evaluateNoShadowedGeneratedTypes(rel, readFileSync(filePath, "utf8"), generatedTypes),
+    );
+  }
+  return violations;
+}
