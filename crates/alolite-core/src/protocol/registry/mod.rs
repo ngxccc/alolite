@@ -746,6 +746,15 @@ pub mod transfer {
         CommandSpec::new(15220, ApiDomain::ZInstantMsg, "/api/transfer/card");
 }
 
+pub mod recent_search {
+    use super::{ApiDomain, CommandSpec};
+
+    pub const LIST: CommandSpec =
+        CommandSpec::new(12125, ApiDomain::RecentSearch, "/api/recentsearch/list");
+    pub const UPDATE: CommandSpec =
+        CommandSpec::new(12126, ApiDomain::RecentSearch, "/api/recentsearch/update");
+}
+
 pub mod ws;
 
 #[cfg(test)]

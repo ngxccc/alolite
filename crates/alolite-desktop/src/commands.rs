@@ -179,6 +179,23 @@ pub async fn update_two_factor_setting(
     state.engine.update_two_factor_setting(enabled, otp).await
 }
 
+#[tauri::command]
+pub async fn fetch_recent_searches(
+    state: State<'_, AppCoreState>,
+    version: i64,
+) -> Result<alolite_core::protocol::social::RecentSearchState, String> {
+    state.engine.fetch_recent_searches(version).await
+}
+
+#[tauri::command]
+pub async fn update_recent_searches(
+    state: State<'_, AppCoreState>,
+    items: Vec<alolite_core::protocol::social::RecentSearchEntry>,
+    version: i64,
+) -> Result<alolite_core::protocol::social::RecentSearchState, String> {
+    state.engine.update_recent_searches(items, version).await
+}
+
 static CLIPBOARD_HANDLE: OnceLock<Mutex<Option<arboard::Clipboard>>> = OnceLock::new();
 
 fn resolve_local_asset_path(raw: &str) -> Result<Option<PathBuf>, String> {

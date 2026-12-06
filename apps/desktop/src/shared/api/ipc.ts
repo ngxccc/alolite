@@ -446,6 +446,10 @@ export const ipc = {
       payload: { url, file_name: fileName, download_dir: downloadDir },
     }),
   copyImageToClipboard: (url: string) => call<void>("copy_image_to_clipboard", { url }),
+  fetchRecentSearches: (version: number) =>
+    call<RecentSearchState>("fetch_recent_searches", { version }),
+  updateRecentSearches: (items: RecentSearchEntry[], version: number) =>
+    call<RecentSearchState>("update_recent_searches", { items, version }),
   importLocalHistory: (path: string) => call<ImportSummaryDto>("import_local_history", { path }),
   autoDetectImportHistory: () => call<ImportSummaryDto>("auto_detect_import_history"),
   checkForUpdates: (silent: boolean) => dispatch({ type: "CheckForUpdates", payload: { silent } }),
@@ -584,6 +588,17 @@ export const ipc = {
     return typeof res === "string" ? res : null;
   },
 };
+
+export interface RecentSearchEntry {
+  thread_id: string;
+  is_group: boolean;
+  last_update_time: number;
+}
+
+export interface RecentSearchState {
+  version: number;
+  items: RecentSearchEntry[];
+}
 
 export type IpcClient = typeof ipc & {
   isTauriRuntime: () => boolean;

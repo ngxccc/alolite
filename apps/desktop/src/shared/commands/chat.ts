@@ -238,6 +238,17 @@ export function copyImageToClipboard(url: string): Promise<void> {
   return getIpcClient().copyImageToClipboard(url);
 }
 
+export function fetchRecentSearches(version = 0) {
+  return getIpcClient().fetchRecentSearches(version);
+}
+
+export function updateRecentSearches(
+  items: Parameters<ReturnType<typeof getIpcClient>["updateRecentSearches"]>[0],
+  version: number,
+) {
+  return getIpcClient().updateRecentSearches(items, version);
+}
+
 export function openExternalUrl(url: string): Promise<void> {
   return getIpcClient().openExternalUrl(url);
 }

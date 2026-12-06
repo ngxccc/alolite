@@ -498,6 +498,33 @@ impl CoreEngine {
         self.open_path_in_os(self.paths.diagnostics_dir()).await
     }
 
+    pub async fn fetch_recent_searches(
+        &self,
+        version: i64,
+    ) -> std::result::Result<crate::protocol::social::RecentSearchState, String> {
+        let session = self.session_snapshot();
+        if !session.has_live_credentials() {
+            return Err("Chưa đăng nhập tài khoản Zalo.".into());
+        }
+        crate::protocol::social::recent_search::fetch_recent_searches(&session, version)
+            .await
+            .map_err(|e| format!("Không thể tải lịch sử tìm kiếm: {e}"))
+    }
+
+    pub async fn update_recent_searches(
+        &self,
+        items: Vec<crate::protocol::social::RecentSearchEntry>,
+        version: i64,
+    ) -> std::result::Result<crate::protocol::social::RecentSearchState, String> {
+        let session = self.session_snapshot();
+        if !session.has_live_credentials() {
+            return Err("Chưa đăng nhập tài khoản Zalo.".into());
+        }
+        crate::protocol::social::recent_search::update_recent_searches(&session, &items, version)
+            .await
+            .map_err(|e| format!("Không thể cập nhật lịch sử tìm kiếm: {e}"))
+    }
+
     pub async fn open_path_in_os(&self, path: PathBuf) -> std::result::Result<(), String> {
         tokio::task::spawn_blocking(move || {
             #[allow(

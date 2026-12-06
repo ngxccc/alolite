@@ -68,7 +68,7 @@ pub const EXTENDED_FALLBACK_MAP: &[(&str, &str)] = &[
     ),
     ("quick_message", "https://quickmessage.chat.zalo.me"),
     ("auto_reply", "https://autoreply-wpa.chat.zalo.me"),
-    ("recent_search", "https://tt-convers-wpa.chat.zalo.me"),
+    ("recent_search", "https://recentsearch.chat.zalo.me"),
     ("catalog", "https://catalog-wpa.chat.zalo.me"),
     ("friend_board", "https://friendboard-wpa.chat.zalo.me"),
     ("friendLan", "https://tt-friend-wpa.chat.zalo.me"),
