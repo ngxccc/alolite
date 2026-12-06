@@ -60,6 +60,7 @@ import {
   DropdownMenuTrigger,
 } from "@/shared/ui/dropdown-menu";
 import { cn } from "cn";
+import { isAntiPeekingActive } from "@/shared/domain/anti-peeking";
 import { useChatStore, useContactsStore, useSettingsStore, useUIStore } from "@/stores";
 import {
   countUnreadByInboxTab,
@@ -102,6 +103,11 @@ export function ThreadsSidebar() {
   const hideThread = useSettingsStore((s) => s.hideThread);
   const unhideThread = useSettingsStore((s) => s.unhideThread);
   const setPhoneLookupOpen = useUIStore((s) => s.setPhoneLookupOpen);
+  const antiPeekingBlur = useUIStore((s) => s.antiPeekingBlur);
+  const toggleAntiPeekingBlur = useUIStore((s) => s.toggleAntiPeekingBlur);
+  const antiPeekingActive = useUIStore((s) =>
+    isAntiPeekingActive(s.antiPeekingBlur, s.antiPeekingAutoOnUnfocus, s.windowBlurred),
+  );
   const setActiveSection = useUIStore((s) => s.setActiveSection);
   const setInChatSearchOpen = useUIStore((s) => s.setInChatSearchOpen);
   const threadsSidebarOpen = useUIStore((s) => s.threadsSidebarOpen);
@@ -330,6 +336,32 @@ export function ThreadsSidebar() {
               </DropdownMenuContent>
             </DropdownMenu>
 
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant={antiPeekingBlur ? "secondary" : "ghost"}
+                    size="icon"
+                    aria-label="Chế độ chống nhìn trộm (Ctrl+Shift+B)"
+                    aria-pressed={antiPeekingBlur}
+                    onClick={toggleAntiPeekingBlur}
+                    className={cn(
+                      "inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-foreground",
+                      antiPeekingBlur ? "text-primary" : "text-muted-foreground",
+                    )}
+                  />
+                }
+              >
+                {antiPeekingBlur ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </TooltipTrigger>
+              <TooltipContent>
+                {antiPeekingBlur
+                  ? "Tắt chống nhìn trộm (Ctrl+Shift+B)"
+                  : "Bật chống nhìn trộm (Ctrl+Shift+B)"}
+              </TooltipContent>
+            </Tooltip>
+
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={
@@ -538,13 +570,19 @@ export function ThreadsSidebar() {
                           }
                         }}
                         className={cn(
-                          "absolute inset-x-2 top-0 flex cursor-pointer items-center gap-3 rounded-md px-2.5 transition-colors select-none",
+                          "group/thread absolute inset-x-2 top-0 flex cursor-pointer items-center gap-3 rounded-md px-2.5 transition-colors select-none",
                           selected ? "bg-muted text-foreground" : "hover:bg-muted/60",
                         )}
                       />
                     }
                   >
-                    <div className="relative shrink-0">
+                    <div
+                      className={cn(
+                        "relative shrink-0 transition-[filter] duration-150",
+                        antiPeekingActive &&
+                          "blur-[5px] group-focus-within/thread:blur-none group-hover/thread:blur-none",
+                      )}
+                    >
                       <UserAvatar
                         id={t.id}
                         name={t.name}
@@ -557,7 +595,13 @@ export function ThreadsSidebar() {
                         <span className="absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full bg-online ring-2 ring-sidebar" />
                       ) : null}
                     </div>
-                    <div className="flex min-w-0 flex-1 flex-col">
+                    <div
+                      className={cn(
+                        "flex min-w-0 flex-1 flex-col transition-[filter] duration-150",
+                        antiPeekingActive &&
+                          "blur-[5px] group-focus-within/thread:blur-none group-hover/thread:blur-none",
+                      )}
+                    >
                       <div className="flex items-center justify-between gap-2">
                         <span
                           className={cn(

@@ -10,6 +10,7 @@ import {
   ChatBubbleTimestamp,
 } from "@/shared/ui/chat";
 import { cn } from "cn";
+import { isAntiPeekingActive } from "@/shared/domain/anti-peeking";
 import { useChatStore, useSettingsStore, useUIStore } from "@/stores";
 import {
   classifyMessageBubble,
@@ -74,6 +75,9 @@ export function MessageBubble({
   const showToast = useUIStore((s) => s.showToast);
   const setImageViewerState = useUIStore((s) => s.setImageViewerState);
   const setStatusMessage = useUIStore((s) => s.setStatusMessage);
+  const antiPeekingActive = useUIStore((s) =>
+    isAntiPeekingActive(s.antiPeekingBlur, s.antiPeekingAutoOnUnfocus, s.windowBlurred),
+  );
 
   const handleReaction = (reaction: string) => {
     reactToMessage(thread.id, msg.id, msg.ts, reaction, false);
@@ -177,6 +181,8 @@ export function MessageBubble({
             isFlushRichCard && "border-border bg-card text-card-foreground",
             isRecalled && "italic opacity-70",
             isPreservedRecalled && "border border-dashed border-border/80 opacity-90",
+            antiPeekingActive &&
+              "blur-[6px] transition-[filter] duration-150 focus-within:blur-none hover:blur-none",
           )}
         >
           {!msg.is_outgoing &&

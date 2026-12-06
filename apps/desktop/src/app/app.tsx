@@ -49,6 +49,8 @@ export function App() {
   const toast = useUIStore((s) => s.toast);
   const clearToast = useUIStore((s) => s.clearToast);
   const setSettingsOpen = useUIStore((s) => s.setSettingsOpen);
+  const toggleAntiPeekingBlur = useUIStore((s) => s.toggleAntiPeekingBlur);
+  const setWindowBlurred = useUIStore((s) => s.setWindowBlurred);
   const settingsOpen = useUIStore((s) => s.settingsOpen);
   const devToolsOpen = useUIStore((s) => s.devToolsOpen);
   const phoneSyncOpen = useUIStore((s) => s.phoneSyncOpen);
@@ -93,11 +95,22 @@ export function App() {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "p") {
         e.preventDefault();
         setSettingsOpen(true, "privacy");
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        toggleAntiPeekingBlur();
       }
     };
+    const onBlur = () => setWindowBlurred(true);
+    const onFocus = () => setWindowBlurred(false);
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [setSettingsOpen]);
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [setSettingsOpen, toggleAntiPeekingBlur, setWindowBlurred]);
 
   useEffect(() => attachContextMenuGuard(window, import.meta.env.DEV), []);
 
