@@ -68,6 +68,9 @@ export interface ChatStoreState {
   activeDraftUin: string | null;
   replyingTo: ChatMessage | null;
   forwardMsg: ChatMessage | null;
+  forwardBatch: ChatMessage[];
+  selectionMode: boolean;
+  selectedMsgKeys: string[];
   filterStarredOnly: boolean;
   quoteHighlightId: string | null;
   infoDrawerOpen: boolean;
@@ -93,6 +96,11 @@ export interface ChatStoreState {
   clearThreadDraft: (threadId: string) => void;
   setReplyingTo: (msg: ChatMessage | null) => void;
   setForwardMsg: (msg: ChatMessage | null) => void;
+  setForwardBatch: (msgs: ChatMessage[]) => void;
+  enterSelectionMode: (initialMsgKey?: string) => void;
+  toggleMsgSelection: (msgKey: string) => void;
+  selectAllMsgKeys: (msgKeys: string[]) => void;
+  clearSelectionMode: () => void;
   toggleFilterStarredOnly: () => void;
   setQuoteHighlightId: (id: string | null) => void;
   setInfoDrawerOpen: (open: boolean) => void;
@@ -174,6 +182,9 @@ export const useChatStore = create<ChatStoreState>()(
     activeDraftUin: null,
     replyingTo: null,
     forwardMsg: null,
+    forwardBatch: [],
+    selectionMode: false,
+    selectedMsgKeys: [],
     filterStarredOnly: false,
     quoteHighlightId: null,
     infoDrawerOpen: false,
@@ -221,6 +232,9 @@ export const useChatStore = create<ChatStoreState>()(
       set((state) => {
         state.selectedThreadId = threadId;
         state.quoteHighlightId = null;
+        state.selectionMode = false;
+        state.selectedMsgKeys = [];
+        state.forwardBatch = [];
         const target = threadId ? state.threads.find((t) => t.id === threadId) : undefined;
         const draft = threadId ? state.draftsByThread[threadId] : undefined;
         state.replyingTo = resolveDraftReplyTarget(target, draft);
@@ -307,6 +321,40 @@ export const useChatStore = create<ChatStoreState>()(
     setForwardMsg: (msg) =>
       set((state) => {
         state.forwardMsg = msg;
+      }),
+
+    setForwardBatch: (msgs) =>
+      set((state) => {
+        state.forwardBatch = msgs;
+      }),
+
+    enterSelectionMode: (initialMsgKey) =>
+      set((state) => {
+        state.selectionMode = true;
+        state.selectedMsgKeys = initialMsgKey ? [initialMsgKey] : [];
+      }),
+
+    toggleMsgSelection: (msgKey) =>
+      set((state) => {
+        const idx = state.selectedMsgKeys.indexOf(msgKey);
+        if (idx >= 0) {
+          state.selectedMsgKeys.splice(idx, 1);
+        } else {
+          state.selectedMsgKeys.push(msgKey);
+        }
+      }),
+
+    selectAllMsgKeys: (msgKeys) =>
+      set((state) => {
+        state.selectionMode = true;
+        state.selectedMsgKeys = [...msgKeys];
+      }),
+
+    clearSelectionMode: () =>
+      set((state) => {
+        state.selectionMode = false;
+        state.selectedMsgKeys = [];
+        state.forwardBatch = [];
       }),
 
     toggleFilterStarredOnly: () =>
@@ -701,6 +749,9 @@ export const useChatStore = create<ChatStoreState>()(
         activeDraftUin: null,
         replyingTo: null,
         forwardMsg: null,
+        forwardBatch: [],
+        selectionMode: false,
+        selectedMsgKeys: [],
         filterStarredOnly: false,
         quoteHighlightId: null,
         infoDrawerOpen: false,

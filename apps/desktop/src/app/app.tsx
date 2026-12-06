@@ -65,7 +65,7 @@ export function App() {
   const setImageViewerState = useUIStore((s) => s.setImageViewerState);
   const videoViewer = useUIStore((s) => s.videoViewerState);
   const setVideoViewerState = useUIStore((s) => s.setVideoViewerState);
-  const hasForwardMsg = useChatStore((s) => s.forwardMsg !== null);
+  const hasForwardMsg = useChatStore((s) => s.forwardMsg !== null || s.forwardBatch.length > 0);
   const bootstrapped = useAuthStore((s) => s.bootstrapped);
   const loggedIn = useAuthStore((s) => s.loggedIn);
   const [bootError, setBootError] = useState<string | null>(null);

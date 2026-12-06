@@ -1,6 +1,7 @@
 import { isOaMessage } from "@/shared/domain/messages";
 import { useState } from "react";
 import {
+  CheckSquare,
   Copy,
   CornerUpLeft,
   Forward,
@@ -33,14 +34,21 @@ import { ReactionBadge } from "./message-reactions";
 
 interface MessageContextMenuProps {
   msg: ChatMessage;
+  msgKey: string;
   thread: Thread;
   onSelectReaction: (emoji: string) => void;
 }
 
-export function MessageContextMenu({ msg, thread, onSelectReaction }: MessageContextMenuProps) {
+export function MessageContextMenu({
+  msg,
+  msgKey,
+  thread,
+  onSelectReaction,
+}: MessageContextMenuProps) {
   const currentUserId = useAuthStore((s) => s.uin);
   const setReplyingTo = useChatStore((s) => s.setReplyingTo);
   const setForwardMsg = useChatStore((s) => s.setForwardMsg);
+  const enterSelectionMode = useChatStore((s) => s.enterSelectionMode);
   const toggleLocalStar = useChatStore((s) => s.toggleLocalStar);
   const showToast = useUIStore((s) => s.showToast);
   const preserveRecalledMessages = useSettingsStore(
@@ -196,6 +204,9 @@ export function MessageContextMenu({ msg, thread, onSelectReaction }: MessageCon
           <Copy className="h-4 w-4" aria-hidden="true" /> Sao chép
         </ContextMenuItem>
       ) : null}
+      <ContextMenuItem onClick={() => enterSelectionMode(msgKey)}>
+        <CheckSquare className="h-4 w-4" aria-hidden="true" /> Chọn nhiều tin
+      </ContextMenuItem>
       <ContextMenuItem onClick={() => toggleLocalStar(thread.id, msg.id)}>
         <Star className={cn("h-4 w-4", msg.is_starred && "text-warning")} aria-hidden="true" />
         {msg.is_starred ? "Bỏ gắn sao" : "Gắn sao"}
