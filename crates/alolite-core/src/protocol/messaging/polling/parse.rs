@@ -738,16 +738,16 @@ pub(crate) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
     let is_undo_type = matches!(msg_type.as_str(), "chat.undo" | "undo" | "31");
     let is_sticker_placeholder = {
         let trimmed = content.trim();
-        trimmed.starts_with("[^")
-            && trimmed.ends_with("^]")
-            && trimmed[2..trimmed.len() - 2]
-                .split_once(',')
-                .is_some_and(|(a, b)| {
-                    !a.is_empty()
-                        && !b.is_empty()
-                        && a.bytes().all(|c| c.is_ascii_digit())
-                        && b.bytes().all(|c| c.is_ascii_digit())
-                })
+        trimmed
+            .strip_prefix("[^")
+            .and_then(|s| s.strip_suffix("^]"))
+            .and_then(|inner| inner.split_once(','))
+            .is_some_and(|(a, b)| {
+                !a.is_empty()
+                    && !b.is_empty()
+                    && a.bytes().all(|c| c.is_ascii_digit())
+                    && b.bytes().all(|c| c.is_ascii_digit())
+            })
     };
     if is_undo_type {
         content = "[Tin nhắn đã thu hồi]".to_string();
