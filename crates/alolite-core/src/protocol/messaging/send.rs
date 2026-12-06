@@ -178,7 +178,7 @@ pub(super) fn format_incoming_zalo_rtf(title: &str, params_str: &str) -> String 
         let is_under = tags.contains(&"u");
         let is_strike = tags.contains(&"s");
         let mut wrapped = seg;
-        if is_italic && !is_bold {
+        if is_italic {
             wrapped = format!("*{wrapped}*");
         }
         if is_bold {
@@ -1599,5 +1599,47 @@ mod tests {
             .await
             .expect_err("OA must not be forwarded");
         assert!(err.to_string().contains("Official Account"));
+    }
+
+    #[test]
+    fn format_incoming_zalo_rtf_preserves_combined_bold_italic_underline_strike_and_utf16_offsets()
+    {
+        let params = serde_json::json!({
+            "styles": [
+                { "start": 6, "len": 4, "st": "b,i" },
+                { "start": 11, "len": 5, "st": "u" },
+                { "start": 17, "len": 6, "st": "s" }
+            ]
+        })
+        .to_string();
+        let formatted = format_incoming_zalo_rtf("Hi 😀 bold under strike!", &params);
+        assert_eq!(formatted, "Hi 😀 ***bold*** __under__ ~~strike~~!");
+    }
+
+    #[test]
+    fn extract_zalo_rtf_text_properties_serializes_utf16_styles_and_strips_markers() {
+        let (clean, props_opt) =
+            extract_zalo_rtf_text_properties("Hi 😀 **bold** *ital* __under__ ~~strike~~");
+        assert_eq!(clean, "Hi 😀 bold ital under strike");
+        let props: serde_json::Value = serde_json::from_str(&props_opt.unwrap()).unwrap();
+        assert_eq!(props["ver"], 0);
+        let styles = props["styles"].as_array().unwrap();
+        assert_eq!(styles.len(), 4);
+        assert_eq!(
+            styles[0],
+            serde_json::json!({"start": 6, "len": 4, "st": "b"})
+        );
+        assert_eq!(
+            styles[1],
+            serde_json::json!({"start": 11, "len": 4, "st": "i"})
+        );
+        assert_eq!(
+            styles[2],
+            serde_json::json!({"start": 16, "len": 5, "st": "u"})
+        );
+        assert_eq!(
+            styles[3],
+            serde_json::json!({"start": 22, "len": 6, "st": "s"})
+        );
     }
 }

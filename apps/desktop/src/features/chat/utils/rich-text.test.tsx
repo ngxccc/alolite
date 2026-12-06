@@ -1,0 +1,92 @@
+import { describe, expect, it } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MessageText } from "@/features/chat/components/message-text";
+import { parseRichTextNodes } from "@/features/chat/utils/rich-text";
+import type { ChatMessage } from "@/shared/types/ipc.generated";
+
+function sampleMessage(overrides: Partial<ChatMessage>): ChatMessage {
+  return {
+    id: "m1",
+    sender: "Alice",
+    sender_id: "u1",
+    text: "",
+    time: "10:00",
+    ts: 1700000000000,
+    is_outgoing: false,
+    kind: "text",
+    ...overrides,
+  };
+}
+
+describe("parseRichTextNodes", () => {
+  it("parses bold, italic, combined bold+italic, underline, strikethrough, and inline code", () => {
+    expect(
+      parseRichTextNodes("**đậm** *nghiêng* ***cả hai*** __gạch chân__ ~~gạch ngang~~ `mã`"),
+    ).toEqual([
+      { kind: "strong", children: [{ kind: "text", text: "đậm" }] },
+      { kind: "text", text: " " },
+      { kind: "em", children: [{ kind: "text", text: "nghiêng" }] },
+      { kind: "text", text: " " },
+      {
+        kind: "strong",
+        children: [{ kind: "em", children: [{ kind: "text", text: "cả hai" }] }],
+      },
+      { kind: "text", text: " " },
+      { kind: "underline", children: [{ kind: "text", text: "gạch chân" }] },
+      { kind: "text", text: " " },
+      { kind: "strike", children: [{ kind: "text", text: "gạch ngang" }] },
+      { kind: "text", text: " " },
+      { kind: "code", text: "mã" },
+    ]);
+  });
+
+  it("keeps underscores and asterisks inside URLs intact", () => {
+    expect(parseRichTextNodes("Xem https://example.com/my_file_name.png nhé")).toEqual([
+      { kind: "text", text: "Xem " },
+      {
+        kind: "link",
+        text: "https://example.com/my_file_name.png",
+        url: "https://example.com/my_file_name.png",
+      },
+      { kind: "text", text: " nhé" },
+    ]);
+  });
+
+  it("does not italicize math expressions with spaced asterisks or unclosed markers", () => {
+    expect(parseRichTextNodes("2 * 3 * 4 = 24 và *chưa đóng")).toEqual([
+      { kind: "text", text: "2 * 3 * 4 = 24 và *chưa đóng" },
+    ]);
+  });
+
+  it("keeps inline code literal without nested formatting or linkification", () => {
+    expect(parseRichTextNodes("`**không đậm** https://a.b`")).toEqual([
+      { kind: "code", text: "**không đậm** https://a.b" },
+    ]);
+  });
+});
+
+describe("MessageText rich-text rendering", () => {
+  it("renders formatted tags alongside @mentions and escapes HTML", () => {
+    const text = "@An **báo cáo** ~~cũ~~ __mới__ <script>x</script>";
+    const html = renderToStaticMarkup(
+      <MessageText
+        msg={sampleMessage({
+          text,
+          wire_ref: {
+            fields: {
+              mentions: [{ uid: "u-an", pos: 0, len: 3 }],
+            },
+          },
+        })}
+      />,
+    );
+
+    expect(html).toContain('data-mention="user"');
+    expect(html).toContain(">@An</span>");
+    expect(html).toContain('<strong class="font-bold">báo cáo</strong>');
+    expect(html).toContain('<s class="line-through">cũ</s>');
+    expect(html).toContain('<u class="underline underline-offset-2">mới</u>');
+    expect(html).toContain("&lt;script&gt;x&lt;/script&gt;");
+    expect(html).not.toContain("<script>");
+  });
+});

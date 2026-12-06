@@ -9,16 +9,24 @@ import {
 } from "react";
 import {
   BarChart3,
+  Bold,
   CornerUpLeft,
   IdCard,
   Image,
   Info,
+  Italic,
   Landmark,
   Paperclip,
   Send,
+  Strikethrough,
   ThumbsUp,
+  Underline,
   X,
 } from "lucide-react";
+import {
+  applyComposerFormat,
+  type ComposerFormatStyle,
+} from "@/features/chat/utils/composer-formatting";
 import {
   loadGroupHistory,
   parseLinkPreview,
@@ -289,6 +297,23 @@ export function Composer({ thread }: ComposerProps) {
     });
   };
 
+  const applyFormat = (style: ComposerFormatStyle) => {
+    const el = textareaRef.current;
+    const start = el?.selectionStart ?? text.length;
+    const end = el?.selectionEnd ?? text.length;
+    const result = applyComposerFormat(text, start, end, style);
+    setPendingMentions((prev) => reconcilePendingMentions(text, result.text, prev));
+    setText(result.text);
+    syncMentionTrigger(result.text, result.selectionEnd);
+    window.requestAnimationFrame(() => {
+      const target = textareaRef.current;
+      if (target) {
+        target.focus();
+        target.setSelectionRange(result.selectionStart, result.selectionEnd);
+      }
+    });
+  };
+
   const handleSelectMention = (candidate: MentionCandidate) => {
     if (!mentionTrigger) return;
     const result = applyMentionSelection(text, mentionTrigger, candidate, pendingMentions);
@@ -361,6 +386,20 @@ export function Composer({ thread }: ComposerProps) {
           setDismissedQmStart(qmTrigger.start);
         }
         setQmTrigger(null);
+        return;
+      }
+    }
+
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const lower = e.key.toLowerCase();
+      if (!e.shiftKey && (lower === "b" || lower === "i" || lower === "u")) {
+        e.preventDefault();
+        applyFormat(lower === "b" ? "bold" : lower === "i" ? "italic" : "underline");
+        return;
+      }
+      if (e.shiftKey && lower === "x") {
+        e.preventDefault();
+        applyFormat("strike");
         return;
       }
     }
@@ -672,6 +711,35 @@ export function Composer({ thread }: ComposerProps) {
             <TooltipContent>Tạo bình chọn</TooltipContent>
           </Tooltip>
         ) : null}
+
+        <div className="mx-1 h-4 w-px bg-border" aria-hidden="true" />
+
+        {(
+          [
+            { style: "bold", label: "In đậm (Ctrl+B)", Icon: Bold },
+            { style: "italic", label: "In nghiêng (Ctrl+I)", Icon: Italic },
+            { style: "underline", label: "Gạch chân (Ctrl+U)", Icon: Underline },
+            { style: "strike", label: "Gạch ngang (Ctrl+Shift+X)", Icon: Strikethrough },
+          ] as const
+        ).map(({ style, label, Icon }) => (
+          <Tooltip key={style}>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={label}
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-black/5 hover:text-foreground dark:hover:bg-white/5"
+                  onClick={() => applyFormat(style)}
+                >
+                  <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                </Button>
+              }
+            />
+            <TooltipContent>{label}</TooltipContent>
+          </Tooltip>
+        ))}
       </div>
 
       <div className="flex items-center gap-2 pt-0.5">

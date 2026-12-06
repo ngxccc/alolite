@@ -5,7 +5,7 @@ export type TextLinkSegment =
 const URL_TOKEN_RE = /https?:\/\/[^\s<>"']+/gi;
 const TRAILING_PUNCTUATION = new Set([".", ",", ";", ":", "!", "?", ")", "]", "}"]);
 
-function trimTrailingPunctuation(raw: string): { url: string; trailing: string } {
+export function trimTrailingPunctuation(raw: string): { url: string; trailing: string } {
   let end = raw.length;
   while (end > 0) {
     const ch = raw[end - 1];

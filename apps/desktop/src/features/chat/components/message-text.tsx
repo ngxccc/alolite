@@ -1,8 +1,8 @@
-import { Fragment, useMemo } from "react";
+import { Fragment, type ReactNode, useMemo } from "react";
 import { openSafeExternalUrl } from "@/shared/commands";
 import type { ChatMessage } from "@/shared/types/ipc.generated";
-import { splitTextWithUrls } from "@/features/chat/utils/links";
 import { parseMessageMentions } from "@/features/chat/utils/mentions";
+import { parseRichTextNodes, type RichTextNode } from "@/features/chat/utils/rich-text";
 
 export function getMentionClassName(isOutgoing: boolean, isAll: boolean): string {
   const weight = isAll ? "font-semibold" : "font-medium";
@@ -21,6 +21,77 @@ function getInlineLinkClassName(isOutgoing: boolean): string {
   return "underline underline-offset-2 text-primary hover:opacity-80 cursor-pointer";
 }
 
+function getInlineCodeClassName(isOutgoing: boolean): string {
+  if (isOutgoing) {
+    return "rounded bg-white/15 px-1 py-0.5 font-mono text-[0.9em]";
+  }
+
+  return "rounded bg-black/10 px-1 py-0.5 font-mono text-[0.9em] dark:bg-white/15";
+}
+
+function renderRichTextNodes(
+  nodes: RichTextNode[],
+  keyPrefix: string,
+  linkClassName: string,
+  codeClassName: string,
+): ReactNode[] {
+  return nodes.map((node, idx) => {
+    const key = `${keyPrefix}-${idx}`;
+    switch (node.kind) {
+      case "text":
+        return <Fragment key={key}>{node.text}</Fragment>;
+      case "link":
+        return (
+          <a
+            key={key}
+            href={node.url}
+            onClick={(e) => {
+              e.preventDefault();
+              void openSafeExternalUrl(node.url);
+            }}
+            className={linkClassName}
+          >
+            {node.text}
+          </a>
+        );
+      case "code":
+        return (
+          <code key={key} className={codeClassName}>
+            {node.text}
+          </code>
+        );
+      case "strong":
+        return (
+          <strong key={key} className="font-bold">
+            {renderRichTextNodes(node.children, key, linkClassName, codeClassName)}
+          </strong>
+        );
+      case "em":
+        return (
+          <em key={key} className="italic">
+            {renderRichTextNodes(node.children, key, linkClassName, codeClassName)}
+          </em>
+        );
+      case "underline":
+        return (
+          <u key={key} className="underline underline-offset-2">
+            {renderRichTextNodes(node.children, key, linkClassName, codeClassName)}
+          </u>
+        );
+      case "strike":
+        return (
+          <s key={key} className="line-through">
+            {renderRichTextNodes(node.children, key, linkClassName, codeClassName)}
+          </s>
+        );
+      default: {
+        const exhaustive: never = node;
+        return exhaustive;
+      }
+    }
+  });
+}
+
 interface MessageTextProps {
   msg: Pick<ChatMessage, "text" | "is_outgoing" | "wire_ref" | "history_source">;
   mentionNames?: readonly string[];
@@ -31,32 +102,17 @@ interface MessageTextProps {
 export function MessageText({ msg, mentionNames, className, as = "div" }: MessageTextProps) {
   const segments = useMemo(() => parseMessageMentions(msg, mentionNames), [msg, mentionNames]);
   const linkClassName = getInlineLinkClassName(msg.is_outgoing);
+  const codeClassName = getInlineCodeClassName(msg.is_outgoing);
   const content = segments.map((segment, index) => {
     switch (segment.kind) {
       case "text": {
-        const parts = splitTextWithUrls(segment.text);
-        if (parts.length === 1 && parts[0]?.kind === "text") {
+        const nodes = parseRichTextNodes(segment.text);
+        if (nodes.length === 1 && nodes[0]?.kind === "text") {
           return <Fragment key={index}>{segment.text}</Fragment>;
         }
         return (
           <Fragment key={index}>
-            {parts.map((part, partIdx) =>
-              part.kind === "link" ? (
-                <a
-                  key={`${index}-${partIdx}`}
-                  href={part.url}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    void openSafeExternalUrl(part.url);
-                  }}
-                  className={linkClassName}
-                >
-                  {part.text}
-                </a>
-              ) : (
-                <Fragment key={`${index}-${partIdx}`}>{part.text}</Fragment>
-              ),
-            )}
+            {renderRichTextNodes(nodes, `${index}`, linkClassName, codeClassName)}
           </Fragment>
         );
       }
