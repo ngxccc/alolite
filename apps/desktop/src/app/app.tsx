@@ -18,7 +18,13 @@ import { WipeConfirmModal } from "@/features/settings/components/wipe-confirm-mo
 import { UnsafeLinkDialog } from "@/features/chat/components/unsafe-link-dialog";
 import { ActiveCallBar } from "@/features/call/components/active-call-bar";
 import { IncomingCallModal } from "@/features/call/components/incoming-call-modal";
-import { useAuthStore, useChatStore, useSettingsStore, useUIStore } from "@/stores";
+import {
+  triggerRegionScreenshot,
+  useAuthStore,
+  useChatStore,
+  useSettingsStore,
+  useUIStore,
+} from "@/stores";
 import { startDesktopRuntime } from "./desktop-runtime";
 
 const SettingsModal = lazy(() =>
@@ -93,11 +99,23 @@ export function App() {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "p") {
         e.preventDefault();
         setSettingsOpen(true, "privacy");
+        return;
+      }
+      if (
+        loggedIn &&
+        e.ctrlKey &&
+        e.altKey &&
+        !e.shiftKey &&
+        !e.metaKey &&
+        e.key.toLowerCase() === "s"
+      ) {
+        e.preventDefault();
+        void triggerRegionScreenshot();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [setSettingsOpen]);
+  }, [loggedIn, setSettingsOpen]);
 
   useEffect(() => attachContextMenuGuard(window, import.meta.env.DEV), []);
 
