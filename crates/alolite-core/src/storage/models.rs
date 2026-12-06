@@ -57,11 +57,33 @@ impl StoredMessage {
     }
 
     pub fn set_reaction(&mut self, reaction: &str) {
+        self.apply_reaction(reaction, false);
+    }
+
+    pub fn apply_reaction(&mut self, reaction: &str, remove: bool) {
         let mut map = match serde_json::from_str::<serde_json::Value>(&self.raw_json) {
             Ok(serde_json::Value::Object(map)) => map,
             _ => serde_json::Map::new(),
         };
-        map.insert("reactions".into(), serde_json::json!([reaction]));
+        let mut list: Vec<String> = map
+            .get("reactions")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if remove {
+            if reaction.is_empty() {
+                list.clear();
+            } else {
+                list.retain(|r| r != reaction);
+            }
+        } else if !reaction.is_empty() && !list.iter().any(|r| r == reaction) {
+            list.push(reaction.to_string());
+        }
+        map.insert("reactions".into(), serde_json::json!(list));
         self.raw_json = serde_json::Value::Object(map).to_string();
     }
 }

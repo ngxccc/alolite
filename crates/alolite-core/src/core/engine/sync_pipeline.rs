@@ -480,7 +480,7 @@ impl MessageSyncPipeline {
         let epoch = expected_epoch;
         let mut temp_threads = Vec::new();
 
-        if ev.is_reaction_push() {
+        if ev.is_reaction_event() {
             let stored_unreads = store.load_thread_unreads_for(uin).await;
             let mut seeded = seed_threads_from_known(
                 snapshot_known_threads(known_threads),
@@ -488,8 +488,11 @@ impl MessageSyncPipeline {
                 send2me_id,
             );
             let mut touched_ids = std::collections::HashSet::new();
+            let mut data_node = ev.payload.get("data").unwrap_or(&ev.payload);
+            if let Some(inner) = data_node.get("data").filter(|v| v.is_object()) {
+                data_node = inner;
+            }
             if ev.cmd == crate::protocol::registry::ws::CTRL_PUSH_CLEAR_REACT {
-                let data_node = ev.payload.get("data").unwrap_or(&ev.payload);
                 crate::protocol::messaging::unread::merge_reaction_read_points(
                     &mut seeded,
                     data_node,
@@ -500,29 +503,29 @@ impl MessageSyncPipeline {
                     }
                 }
             } else {
-                let data_node = ev.payload.get("data").unwrap_or(&ev.payload);
+                let is_live_push = ev.cmd == crate::protocol::registry::ws::CTRL_PUSH_REACT;
                 for react_ev in
                     crate::protocol::messaging::reactions::parse_reaction_events(data_node)
                 {
                     let sender = react_ev.sender_id.trim();
-                    if react_ev.r_type < 0 || sender.is_empty() || sender == "0" || sender == uin {
-                        continue;
-                    }
-                    let reaction_id = if !react_ev.event_id.trim().is_empty() {
-                        react_ev.event_id.trim().to_string()
-                    } else if react_ev.ts > 0 {
-                        react_ev.ts.to_string()
-                    } else {
-                        continue;
-                    };
-                    let react_icon = if !react_ev.emoji.trim().is_empty() {
+                    let remove = react_ev.r_type < 0;
+                    let react_icon = if remove {
+                        String::new()
+                    } else if !react_ev.emoji.trim().is_empty() {
                         react_ev.emoji.trim().to_string()
                     } else {
                         crate::protocol::messaging::reactions::emoji_for_type(react_ev.r_type)
                             .to_string()
                     };
-                    let target_tid = react_ev.thread_id.trim();
-                    let target_bare = crate::protocol::wire::strip_group_prefix(target_tid);
+                    let mut target_tid = react_ev.thread_id.trim().to_string();
+                    if !target_tid.starts_with('g')
+                        && (target_tid.is_empty() || target_tid == "0" || target_tid == uin)
+                        && !sender.is_empty()
+                        && sender != "0"
+                    {
+                        target_tid = sender.to_string();
+                    }
+                    let target_bare = crate::protocol::wire::strip_group_prefix(&target_tid);
                     for t in seeded.iter_mut() {
                         let matched = t.id == target_tid
                             || (t.is_group
@@ -530,10 +533,66 @@ impl MessageSyncPipeline {
                         if !matched {
                             continue;
                         }
+                        match store
+                            .apply_incoming_reaction_for(
+                                uin,
+                                epoch,
+                                &t.id,
+                                &react_ev.message_id,
+                                &react_ev.client_message_id,
+                                &react_icon,
+                                remove,
+                            )
+                            .await
+                        {
+                            Ok(Some(updated_msg)) => {
+                                if let Some(existing) =
+                                    t.messages.iter_mut().find(|m| m.id == updated_msg.id)
+                                {
+                                    *existing = updated_msg;
+                                } else {
+                                    t.messages.push(updated_msg);
+                                }
+                                touched_ids.insert(t.id.clone());
+                            }
+                            Ok(None) => {}
+                            Err(StoreError::StaleEpoch) => {
+                                return WsIngestOutcome {
+                                    threads: Vec::new(),
+                                    mute_events: Vec::new(),
+                                    mute_control_timestamps_ms: HashMap::new(),
+                                    hidden_chat_events: Vec::new(),
+                                    pinned_events: Vec::new(),
+                                    archived_chat_events: Vec::new(),
+                                    poll_updates: Vec::new(),
+                                    sync_controls: Vec::new(),
+                                    has_alias_sync: false,
+                                    has_label_sync: false,
+                                    stale_epoch: true,
+                                };
+                            }
+                            Err(StoreError::Storage(_)) => {}
+                        }
+
+                        if !is_live_push
+                            || remove
+                            || sender.is_empty()
+                            || sender == "0"
+                            || sender == uin
+                        {
+                            continue;
+                        }
+                        let reaction_id = if !react_ev.event_id.trim().is_empty() {
+                            react_ev.event_id.trim().to_string()
+                        } else if react_ev.ts > 0 {
+                            react_ev.ts.to_string()
+                        } else {
+                            continue;
+                        };
                         let candidate = crate::protocol::messaging::unread::UnreadReactionState {
                             msg_id: react_ev.message_id.clone(),
                             client_msg_id: react_ev.client_message_id.clone(),
-                            reaction_id: reaction_id.clone(),
+                            reaction_id,
                             react_icon: react_icon.clone(),
                             sender_name: None,
                         };
@@ -2142,5 +2201,84 @@ mod tests {
         assert!(kt.iter().any(|(id, _, _)| id == "peer_refresh")); // (INV-6)
         assert!(kt.iter().any(|(id, _, _)| id == "peer_ws")); // (INV-6)
         assert!(kt.iter().any(|(id, _, _)| id == "peer_poll")); // (INV-6)
+    }
+
+    #[tokio::test]
+    async fn ingest_ws_event_live_reaction_612_updates_message_reactions_and_unread_reaction_for_1_1_peer(
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = StoreHandle::new(
+            crate::AppPaths::new(dir.path()),
+            Some(":memory:".into()),
+            "my_uin",
+        );
+        let epoch = store.current_epoch();
+        let seed_thread = Thread {
+            id: "peer_42".into(),
+            name: "An".into(),
+            messages: vec![crate::protocol::ChatMessage {
+                id: "m_100".into(),
+                client_message_id: "c_100".into(),
+                sender: "Me".into(),
+                text: "Hello".into(),
+                ts: 1_700_000_100_000,
+                is_outgoing: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        store
+            .persist_ws_batch_for("my_uin", epoch, vec![seed_thread], None)
+            .await
+            .unwrap();
+
+        let known_threads = StdMutex::new(vec![("peer_42".to_string(), "An".to_string(), false)]);
+        let transport = FakeSyncTransport::new(Vec::new(), Vec::new());
+        let ws_ev = WsEvent {
+            cmd: crate::protocol::registry::ws::CTRL_PUSH_REACT,
+            sub_cmd: 0,
+            version: 1,
+            payload: serde_json::json!({
+                "error_code": 0,
+                "data": {
+                    "reacts": [{
+                        "uidFrom": "peer_42",
+                        "idTo": "my_uin",
+                        "msgId": "9001",
+                        "ts": "1700000200000",
+                        "content": r#"{"rType":5,"rIcon":"/-heart","rMsg":[{"gMsgID":"m_100","cMsgID":"c_100"}]}"#
+                    }]
+                }
+            }),
+            ws_cursor_snapshot: None,
+        };
+
+        let outcome = MessageSyncPipeline::ingest_ws_event(
+            &transport,
+            &store,
+            &known_threads,
+            "my_uin",
+            epoch,
+            "",
+            &ws_ev,
+            1_700_000_200,
+        )
+        .await;
+
+        assert!(!outcome.stale_epoch);
+        assert_eq!(outcome.threads.len(), 1);
+        let t = &outcome.threads[0];
+        assert_eq!(t.id, "peer_42");
+        let ur = t
+            .unread
+            .unread_reaction
+            .as_ref()
+            .expect("unread_reaction set");
+        assert_eq!(ur.msg_id, "m_100");
+        assert_eq!(ur.reaction_id, "9001");
+        assert_eq!(ur.react_icon, "❤️");
+        assert_eq!(t.messages.len(), 1);
+        assert_eq!(t.messages[0].id, "m_100");
+        assert_eq!(t.messages[0].reactions, vec!["❤️".to_string()]);
     }
 }

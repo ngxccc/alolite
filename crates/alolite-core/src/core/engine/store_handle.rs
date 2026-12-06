@@ -1485,34 +1485,67 @@ impl StoreHandle {
 
     pub async fn record_reaction(&self, thread_id: &str, msg_id: &str, reaction: &str) {
         let (_, uin, _, epoch) = self.snapshot_location();
-        let tid = thread_id.to_string();
-        let mid = msg_id.to_string();
-        let react_val = reaction.to_string();
-        let res = self
-            .run_epoch_guarded(&uin, epoch, move |_paths, _db_path, pool, _tracker| {
-                let target = pool
-                    .read(|store| store.messages_for(&tid, 200))
-                    .ok()
-                    .and_then(|msgs| msgs.into_iter().rev().find(|m| m.msg_id == mid));
-                if let Some(mut msg) = target {
-                    if msg.is_recalled {
-                        return Ok(());
-                    }
-                    let prev_raw = msg.raw_json.clone();
-                    msg.set_reaction(&react_val);
-                    if msg.raw_json != prev_raw {
-                        log_store_err(
-                            "record_reaction",
-                            pool.write(|store| store.upsert_message(&msg)),
-                        );
-                    }
-                }
-                Ok(())
-            })
-            .await;
-        if let Err(StoreError::Storage(err)) = res {
+        if let Err(StoreError::Storage(err)) = self
+            .apply_incoming_reaction_for(&uin, epoch, thread_id, msg_id, "", reaction, false)
+            .await
+        {
             crate::logger::log_error("core::store", &format!("record_reaction join: {err}"));
         }
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "epoch-guarded incoming reaction patch requires both msg_id and client_msg_id"
+    )]
+    pub async fn apply_incoming_reaction_for(
+        &self,
+        uin: &str,
+        expected_epoch: u64,
+        thread_id: &str,
+        msg_id: &str,
+        client_msg_id: &str,
+        reaction: &str,
+        remove: bool,
+    ) -> Result<Option<crate::protocol::messaging::threads::ChatMessage>, StoreError> {
+        let tid = thread_id.to_string();
+        let mid = msg_id.trim().to_string();
+        let cmid = client_msg_id.trim().to_string();
+        let react_val = reaction.to_string();
+        self.run_epoch_guarded(
+            uin,
+            expected_epoch,
+            move |_paths, _db_path, pool, tracker| {
+                let target = pool
+                    .read(|store| store.messages_for(&tid, 500))
+                    .ok()
+                    .and_then(|msgs| {
+                        msgs.into_iter().rev().find(|m| {
+                            (!mid.is_empty() && m.msg_id == mid)
+                                || (!cmid.is_empty()
+                                    && m.client_message_id().as_deref() == Some(cmid.as_str()))
+                        })
+                    });
+                let Some(mut msg) = target else {
+                    return Ok(None);
+                };
+                if msg.is_recalled {
+                    return Ok(None);
+                }
+                let prev_raw = msg.raw_json.clone();
+                msg.apply_reaction(&react_val, remove);
+                if msg.raw_json != prev_raw {
+                    log_store_err(
+                        "apply_incoming_reaction",
+                        pool.write(|store| store.upsert_message(&msg)),
+                    );
+                    tracker.invalidate_thread(&tid);
+                }
+                Ok(Some(
+                    crate::storage::models::stored_message_to_chat_message(msg),
+                ))
+            },
+        )
+        .await
     }
 
     pub async fn delete_thread_for(

@@ -517,12 +517,15 @@ pub fn parse_reaction_events(value: &Value) -> Vec<ReactionEvent> {
     }
     let wire = ReactionEventWireData::from_value(value);
     if wire.reacts.is_some() || wire.react_groups.is_some() {
-        let mut events: Vec<_> = wire
-            .reacts
-            .iter()
-            .flatten()
-            .flat_map(parse_reaction_events)
-            .collect();
+        let mut events = Vec::new();
+        for item in wire.reacts.iter().flatten() {
+            let mut item = item.clone();
+            let uid_from = id(item.get("uidFrom"));
+            if !uid_from.is_empty() && uid_from != "0" {
+                item["idTo"] = Value::String(uid_from);
+            }
+            events.extend(parse_reaction_events(&item));
+        }
         for item in wire.react_groups.iter().flatten() {
             let mut item = item.clone();
             let group_id = id(item.get("idTo"));
@@ -797,6 +800,21 @@ mod tests {
         assert_eq!(r.len(), 2);
         assert_eq!(r[0].thread_id, "peer");
         assert_eq!(r[1].thread_id, "g99");
+    }
+
+    #[test]
+    fn control_reaction_arrays_resolve_one_to_one_peer_when_id_to_is_self_uin() {
+        let r = parse_reaction_events(&json!({
+            "reacts": [
+                {"uidFrom": "peer_42", "idTo": "my_uin_999", "msgId": "7001", "content": r#"{"rType":5,"rIcon":"/-heart","rMsg":[{"gMsgID":"100","cMsgID":"101"}]}"#},
+                {"uidFrom": "0", "idTo": "peer_42", "msgId": "7002", "content": r#"{"rType":3,"rIcon":"/-strong","rMsg":[{"gMsgID":"100","cMsgID":"101"}]}"#}
+            ]
+        }));
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[0].thread_id, "peer_42");
+        assert_eq!(r[0].sender_id, "peer_42");
+        assert_eq!(r[1].thread_id, "peer_42");
+        assert_eq!(r[1].sender_id, "0");
     }
     #[test]
     fn malformed_events_do_not_create_reactions() {

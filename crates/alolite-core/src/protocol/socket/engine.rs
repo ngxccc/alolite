@@ -223,6 +223,16 @@ impl WsEvent {
     pub fn is_reaction_push(&self) -> bool {
         matches!(self.cmd, ws::CTRL_PUSH_REACT | ws::CTRL_PUSH_CLEAR_REACT)
     }
+
+    pub fn is_reaction_event(&self) -> bool {
+        matches!(
+            self.cmd,
+            ws::CTRL_PUSH_REACT
+                | ws::CTRL_PUSH_CLEAR_REACT
+                | ws::CTRL_PULL_REACT
+                | ws::CTRL_PULL_REACT_BIG_GR
+        )
+    }
 }
 
 #[derive(Debug)]
