@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import {
   createCatalog,
   createProduct,
@@ -16,12 +16,22 @@ import {
 } from "@/shared/commands";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/shared/ui/dialog";
 import { Input } from "@/shared/ui/input";
+import { Label } from "@/shared/ui/label";
 import { Switch } from "@/shared/ui/switch";
+import { Textarea } from "@/shared/ui/textarea";
 import { useAuthStore, useBusinessStore, useUIStore } from "@/stores";
 import { cn } from "cn";
 import { SectionHeading, SettingCard } from "../primitives";
-import type { ProductCatalogItem } from "@/shared/types/ipc.generated";
+import type { ProductCatalogItem, ServerAutoReplyRule } from "@/shared/types/ipc.generated";
 import type { SettingsTabProps } from "../types";
 
 const EMPTY_PRODUCTS: ProductCatalogItem[] = [];
@@ -41,12 +51,22 @@ export function BusinessTab(_props: SettingsTabProps) {
   const serverAutoReplyRules = useBusinessStore((s) => s.serverAutoReplyRules);
 
   const [refreshing, setRefreshing] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  // Catalog dialog state
+  const [catalogDialogOpen, setCatalogDialogOpen] = useState(false);
   const [newCatalogName, setNewCatalogName] = useState("");
+
+  // Product dialog state
+  const [productDialogOpen, setProductDialogOpen] = useState(false);
   const [newProductName, setNewProductName] = useState("");
   const [newProductPrice, setNewProductPrice] = useState("");
   const [newProductDesc, setNewProductDesc] = useState("");
-  const [newAutoReplyContent, setNewAutoReplyContent] = useState("");
-  const [busy, setBusy] = useState(false);
+
+  // Server auto-reply dialog state
+  const [serverRuleDialogOpen, setServerRuleDialogOpen] = useState(false);
+  const [editingServerRule, setEditingServerRule] = useState<ServerAutoReplyRule | null>(null);
+  const [serverRuleContent, setServerRuleContent] = useState("");
 
   useEffect(() => {
     void listCatalogs().catch((err) =>
@@ -87,6 +107,7 @@ export function BusinessTab(_props: SettingsTabProps) {
     try {
       await createCatalog(name);
       setNewCatalogName("");
+      setCatalogDialogOpen(false);
       showToast("Đã tạo danh mục mới", "success");
     } catch (err) {
       showToast(`Không thể tạo danh mục: ${formatIpcError(err)}`, "error");
@@ -111,6 +132,7 @@ export function BusinessTab(_props: SettingsTabProps) {
       setNewProductName("");
       setNewProductPrice("");
       setNewProductDesc("");
+      setProductDialogOpen(false);
       showToast("Đã thêm sản phẩm", "success");
     } catch (err) {
       showToast(`Không thể thêm sản phẩm: ${formatIpcError(err)}`, "error");
@@ -119,25 +141,55 @@ export function BusinessTab(_props: SettingsTabProps) {
     }
   };
 
-  const handleCreateAutoReply = async (e: React.FormEvent) => {
+  const openCreateServerRule = () => {
+    setEditingServerRule(null);
+    setServerRuleContent("");
+    setServerRuleDialogOpen(true);
+  };
+
+  const openEditServerRule = (rule: ServerAutoReplyRule) => {
+    setEditingServerRule(rule);
+    setServerRuleContent(rule.content);
+    setServerRuleDialogOpen(true);
+  };
+
+  const handleSubmitServerAutoReply = async (e: React.FormEvent) => {
     e.preventDefault();
-    const content = newAutoReplyContent.trim();
+    const content = serverRuleContent.trim();
     if (!content || busy) return;
     setBusy(true);
     try {
-      await createServerAutoReplyRule({
-        enable: true,
-        content,
-        start_time: 0,
-        end_time: 0,
-        recurrence: [],
-        scope: "everyone",
-        uids: [],
-      });
-      setNewAutoReplyContent("");
-      showToast("Đã tạo quy tắc trả lời tự động", "success");
+      if (editingServerRule) {
+        await updateServerAutoReplyRule(editingServerRule.id, {
+          enable: editingServerRule.enable,
+          content,
+          start_time: editingServerRule.start_time,
+          end_time: editingServerRule.end_time,
+          recurrence: editingServerRule.recurrence,
+          scope: editingServerRule.scope,
+          uids: editingServerRule.uids,
+        });
+        showToast("Đã cập nhật quy tắc trả lời tự động", "success");
+      } else {
+        await createServerAutoReplyRule({
+          enable: true,
+          content,
+          start_time: 0,
+          end_time: 0,
+          recurrence: [],
+          scope: "everyone",
+          uids: [],
+        });
+        showToast("Đã tạo quy tắc trả lời tự động", "success");
+      }
+      setServerRuleDialogOpen(false);
+      setEditingServerRule(null);
+      setServerRuleContent("");
     } catch (err) {
-      showToast(`Không thể tạo quy tắc: ${formatIpcError(err)}`, "error");
+      showToast(
+        `${editingServerRule ? "Không thể cập nhật" : "Không thể tạo"} quy tắc: ${formatIpcError(err)}`,
+        "error",
+      );
     } finally {
       setBusy(false);
     }
@@ -192,7 +244,24 @@ export function BusinessTab(_props: SettingsTabProps) {
         </div>
       </SettingCard>
 
-      <SectionHeading description="Quản lý danh mục và sản phẩm hiển thị trên hồ sơ doanh nghiệp.">
+      <SectionHeading
+        description="Quản lý danh mục và sản phẩm hiển thị trên hồ sơ doanh nghiệp."
+        action={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() => {
+              setNewCatalogName("");
+              setCatalogDialogOpen(true);
+            }}
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            Tạo danh mục
+          </Button>
+        }
+      >
         Danh mục &amp; Sản phẩm
       </SectionHeading>
       <SettingCard>
@@ -239,33 +308,34 @@ export function BusinessTab(_props: SettingsTabProps) {
           )}
         </div>
 
-        <form
-          onSubmit={(e) => void handleCreateCatalog(e)}
-          className="flex items-center gap-2 border-t border-border bg-muted/25 px-4 py-2.5"
-        >
-          <Input
-            value={newCatalogName}
-            onChange={(e) => setNewCatalogName(e.target.value)}
-            placeholder="Tên danh mục mới…"
-            aria-label="Tên danh mục sản phẩm mới"
-          />
-          <Button type="submit" disabled={busy || !newCatalogName.trim()}>
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            Tạo danh mục
-          </Button>
-        </form>
-
         {selectedCatalogId ? (
           <div className="border-t border-border">
-            <div className="px-4 pt-3 pb-1 text-xs font-medium text-muted-foreground tabular-nums">
-              Sản phẩm trong danh mục ({activeProducts.length})
+            <div className="flex items-center justify-between gap-2 px-4 py-2.5">
+              <span className="text-xs font-medium text-muted-foreground tabular-nums">
+                Sản phẩm trong danh mục ({activeProducts.length})
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                onClick={() => {
+                  setNewProductName("");
+                  setNewProductPrice("");
+                  setNewProductDesc("");
+                  setProductDialogOpen(true);
+                }}
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                Thêm sản phẩm
+              </Button>
             </div>
             {activeProducts.length === 0 ? (
-              <div className="px-4 py-3 text-xs text-muted-foreground">
+              <div className="px-4 pb-3 text-xs text-muted-foreground">
                 Chưa có sản phẩm nào trong danh mục này.
               </div>
             ) : (
-              <div className="divide-y divide-border">
+              <div className="divide-y divide-border border-t border-border">
                 {activeProducts.map((prod) => (
                   <div
                     key={prod.product_id}
@@ -305,42 +375,25 @@ export function BusinessTab(_props: SettingsTabProps) {
                 ))}
               </div>
             )}
-            <form
-              onSubmit={(e) => void handleCreateProduct(e)}
-              className="flex flex-col gap-2 border-t border-border bg-muted/25 px-4 py-2.5"
-            >
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                <Input
-                  value={newProductName}
-                  onChange={(e) => setNewProductName(e.target.value)}
-                  placeholder="Tên sản phẩm…"
-                  aria-label="Tên sản phẩm mới"
-                />
-                <Input
-                  value={newProductPrice}
-                  onChange={(e) => setNewProductPrice(e.target.value)}
-                  placeholder="Giá (vd. 150000)"
-                  aria-label="Giá sản phẩm"
-                />
-                <Input
-                  value={newProductDesc}
-                  onChange={(e) => setNewProductDesc(e.target.value)}
-                  placeholder="Mô tả ngắn…"
-                  aria-label="Mô tả ngắn sản phẩm"
-                />
-              </div>
-              <div className="flex justify-end">
-                <Button type="submit" size="sm" disabled={busy || !newProductName.trim()}>
-                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                  Thêm sản phẩm
-                </Button>
-              </div>
-            </form>
           </div>
         ) : null}
       </SettingCard>
 
-      <SectionHeading description="Quy tắc tự động trả lời lưu trên máy chủ Zalo Business.">
+      <SectionHeading
+        description="Quy tắc tự động trả lời lưu trên máy chủ Zalo Business."
+        action={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={openCreateServerRule}
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            Thêm
+          </Button>
+        }
+      >
         Trả lời tự động máy chủ
       </SectionHeading>
       <SettingCard>
@@ -376,49 +429,181 @@ export function BusinessTab(_props: SettingsTabProps) {
                       }
                     }}
                   />
-                  <span className="truncate text-sm text-foreground">{rule.content}</span>
+                  <span
+                    className={cn("truncate text-sm text-foreground", !rule.enable && "opacity-55")}
+                  >
+                    {rule.content}
+                  </span>
                 </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  disabled={busy}
-                  aria-label={`Xóa quy tắc trả lời tự động ${rule.id}`}
-                  className="shrink-0 text-muted-foreground hover:text-destructive"
-                  onClick={async () => {
-                    setBusy(true);
-                    try {
-                      await deleteServerAutoReplyRule(rule.id);
-                      showToast("Đã xóa quy tắc trả lời tự động", "success");
-                    } catch (err) {
-                      showToast(`Không thể xóa quy tắc: ${formatIpcError(err)}`, "error");
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                </Button>
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    disabled={busy}
+                    aria-label={`Sửa quy tắc trả lời tự động ${rule.id}`}
+                    onClick={() => openEditServerRule(rule)}
+                  >
+                    <Pencil className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    disabled={busy}
+                    aria-label={`Xóa quy tắc trả lời tự động ${rule.id}`}
+                    className="text-muted-foreground hover:text-destructive"
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await deleteServerAutoReplyRule(rule.id);
+                        showToast("Đã xóa quy tắc trả lời tự động", "success");
+                      } catch (err) {
+                        showToast(`Không thể xóa quy tắc: ${formatIpcError(err)}`, "error");
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
+                </div>
               </div>
             ))}
           </div>
         )}
-        <form
-          onSubmit={(e) => void handleCreateAutoReply(e)}
-          className="flex items-center gap-2 border-t border-border bg-muted/25 px-4 py-2.5"
-        >
-          <Input
-            value={newAutoReplyContent}
-            onChange={(e) => setNewAutoReplyContent(e.target.value)}
-            placeholder="Nội dung trả lời tự động trên máy chủ…"
-            aria-label="Nội dung trả lời tự động trên máy chủ"
-          />
-          <Button type="submit" disabled={busy || !newAutoReplyContent.trim()}>
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            Thêm
-          </Button>
-        </form>
       </SettingCard>
+
+      <Dialog open={catalogDialogOpen} onOpenChange={setCatalogDialogOpen}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Tạo danh mục sản phẩm</DialogTitle>
+            <DialogDescription>Nhập tên danh mục mới cho cửa hàng zBusiness.</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={(e) => void handleCreateCatalog(e)} className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="biz-catalog-name">Tên danh mục</Label>
+              <Input
+                id="biz-catalog-name"
+                autoFocus
+                value={newCatalogName}
+                onChange={(e) => setNewCatalogName(e.target.value)}
+                placeholder="vd. Sản phẩm nổi bật"
+              />
+            </div>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={() => setCatalogDialogOpen(false)}
+              >
+                Hủy
+              </Button>
+              <Button type="submit" disabled={busy || !newCatalogName.trim()}>
+                Tạo danh mục
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={productDialogOpen} onOpenChange={setProductDialogOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Thêm sản phẩm</DialogTitle>
+            <DialogDescription>
+              Thêm sản phẩm mới vào danh mục đang chọn trên zBusiness.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={(e) => void handleCreateProduct(e)} className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="biz-product-name">Tên sản phẩm</Label>
+              <Input
+                id="biz-product-name"
+                autoFocus
+                value={newProductName}
+                onChange={(e) => setNewProductName(e.target.value)}
+                placeholder="Nhập tên sản phẩm…"
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="biz-product-price">Giá bán</Label>
+              <Input
+                id="biz-product-price"
+                value={newProductPrice}
+                onChange={(e) => setNewProductPrice(e.target.value)}
+                placeholder="vd. 150000 (để trống nếu Liên hệ)"
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="biz-product-desc">Mô tả ngắn</Label>
+              <Textarea
+                id="biz-product-desc"
+                rows={3}
+                value={newProductDesc}
+                onChange={(e) => setNewProductDesc(e.target.value)}
+                placeholder="Thông tin ngắn gọn về sản phẩm…"
+              />
+            </div>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={() => setProductDialogOpen(false)}
+              >
+                Hủy
+              </Button>
+              <Button type="submit" disabled={busy || !newProductName.trim()}>
+                Thêm sản phẩm
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={serverRuleDialogOpen} onOpenChange={setServerRuleDialogOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {editingServerRule ? "Sửa quy tắc trả lời tự động" : "Thêm quy tắc trả lời tự động"}
+            </DialogTitle>
+            <DialogDescription>
+              Tin nhắn sẽ được máy chủ Zalo Business tự động gửi lại cho khách hàng.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={(e) => void handleSubmitServerAutoReply(e)}
+            className="flex flex-col gap-3"
+          >
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="biz-autoreply-content">Nội dung trả lời</Label>
+              <Textarea
+                id="biz-autoreply-content"
+                autoFocus
+                rows={3}
+                value={serverRuleContent}
+                onChange={(e) => setServerRuleContent(e.target.value)}
+                placeholder="Nhập nội dung trả lời tự động…"
+              />
+            </div>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={() => setServerRuleDialogOpen(false)}
+              >
+                Hủy
+              </Button>
+              <Button type="submit" disabled={busy || !serverRuleContent.trim()}>
+                {editingServerRule ? "Lưu thay đổi" : "Thêm quy tắc"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
