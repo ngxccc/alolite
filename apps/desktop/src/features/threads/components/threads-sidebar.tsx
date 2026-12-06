@@ -11,6 +11,7 @@ import {
   BellOff,
   Check,
   CheckCheck,
+  ChevronDown,
   Eye,
   EyeOff,
   MailCheck,
@@ -19,10 +20,9 @@ import {
   Pin,
   PinOff,
   Search,
-  SlidersHorizontal,
-  SquarePen,
   Tag,
   Trash2,
+  UserPlus,
   X,
 } from "lucide-react";
 import type { Thread } from "@/shared/types/ipc.generated";
@@ -45,11 +45,13 @@ import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import {
   deleteThreadWithFeedback,
+  fetchRecentSearches,
   formatIpcError,
   lookupPhone,
   markThreadUnread,
   sendSeen,
   setThreadLabel,
+  updateRecentSearches,
 } from "@/shared/commands";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import {
@@ -69,8 +71,22 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/shared/ui/dropdown-menu";
+import {
+  clearRecentSearches,
+  loadRecentSearches,
+  recentThreadSearchKey,
+  recordRecentSearch,
+  removeRecentSearch,
+  type RecentThreadSearch,
+} from "@/shared/lib/recent-searches";
 import { cn } from "cn";
-import { useChatStore, useContactsStore, useSettingsStore, useUIStore } from "@/stores";
+import {
+  useAuthStore,
+  useChatStore,
+  useContactsStore,
+  useSettingsStore,
+  useUIStore,
+} from "@/stores";
 import {
   countUnreadByInboxTab,
   filterVisibleThreads,
@@ -93,6 +109,7 @@ import {
 const ESTIMATE_THREAD_ROW_SIZE = () => 58;
 
 export function ThreadsSidebar() {
+  const currentUin = useAuthStore((s) => s.uin);
   const threads = useChatStore((s) => s.threads);
   const selectedThreadId = useChatStore((s) => s.selectedThreadId);
   const threadFilter = useChatStore((s) => s.threadFilter);
@@ -123,12 +140,82 @@ export function ThreadsSidebar() {
   const listRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const [searchActive, setSearchActive] = useState(false);
+  const searchStorageKey = recentThreadSearchKey(currentUin);
+  const [recentSearches, setRecentSearches] = useState<RecentThreadSearch[]>(() =>
+    loadRecentSearches<RecentThreadSearch>(searchStorageKey),
+  );
+  const recentSearchVersionRef = useRef(0);
   const [showHiddenThreads, setShowHiddenThreads] = useState(false);
   const [revealPinDialogOpen, setRevealPinDialogOpen] = useState(false);
   const [pinDialogThread, setPinDialogThread] = useState<Thread | null>(null);
   const isSyncing = useChatStore((s) => s.isSyncing);
   const [labelManagerOpen, setLabelManagerOpen] = useState(false);
   const [pendingDeleteThread, setPendingDeleteThread] = useState<Thread | null>(null);
+
+  useEffect(() => {
+    recentSearchVersionRef.current = 0;
+    setRecentSearches(loadRecentSearches<RecentThreadSearch>(searchStorageKey));
+  }, [searchStorageKey]);
+
+  const syncRecentSearchesToServer = useCallback((next: RecentThreadSearch[]) => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const payload = next.map((item, idx) => ({
+      thread_id: item.id,
+      is_group: item.is_group,
+      last_update_time: nowSec - idx,
+    }));
+    void updateRecentSearches(payload, recentSearchVersionRef.current)
+      .then((res) => {
+        recentSearchVersionRef.current = res.version;
+      })
+      .catch((err) => {
+        console.debug("[recent_search] update failed:", err);
+      });
+  }, []);
+
+  useEffect(() => {
+    if (!searchActive) return;
+    let cancelled = false;
+    void fetchRecentSearches(recentSearchVersionRef.current)
+      .then((res) => {
+        if (cancelled) return;
+        recentSearchVersionRef.current = res.version;
+        if (res.items.length === 0) return;
+        const threadById = new Map(useChatStore.getState().threads.map((t) => [t.id, t]));
+        const cachedById = new Map(
+          loadRecentSearches<RecentThreadSearch>(searchStorageKey).map((item) => [item.id, item]),
+        );
+        const merged: RecentThreadSearch[] = res.items.slice(0, 10).map((entry) => {
+          const live = threadById.get(entry.thread_id);
+          const cached = cachedById.get(entry.thread_id);
+          return {
+            id: entry.thread_id,
+            name: live?.name ?? cached?.name ?? entry.thread_id,
+            avatar: live?.avatar ?? cached?.avatar ?? "",
+            is_group: live?.is_group ?? entry.is_group,
+          };
+        });
+        setRecentSearches(merged);
+        try {
+          localStorage.setItem(searchStorageKey, JSON.stringify(merged));
+        } catch {
+          // Best-effort local cache sync.
+        }
+      })
+      .catch((err) => {
+        console.debug("[recent_search] list failed:", err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [searchActive, searchStorageKey]);
+
+  const closeSearch = useCallback(() => {
+    setSearchQuery("");
+    setSearchActive(false);
+    searchInputRef.current?.blur();
+  }, [setSearchQuery]);
 
   const isMac =
     typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/i.test(navigator.platform);
@@ -259,258 +346,383 @@ export function ThreadsSidebar() {
       aria-label="Danh sách hội thoại"
       className="flex h-full w-75 shrink-0 flex-col border-r border-border bg-sidebar text-sidebar-foreground"
     >
-      <header className="flex shrink-0 flex-col gap-3 border-b border-border p-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold tracking-tight text-foreground">Tin nhắn</h2>
-          <div className="flex items-center gap-1">
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant={threadFilter !== "all" ? "secondary" : "ghost"}
-                    size="icon"
-                    aria-label={
-                      threadFilter === "direct"
-                        ? "Đang lọc: Cá nhân"
-                        : threadFilter === "groups"
-                          ? "Đang lọc: Nhóm"
-                          : "Phân loại hội thoại"
-                    }
-                    title={
-                      threadFilter === "direct"
-                        ? "Đang lọc: Cá nhân"
-                        : threadFilter === "groups"
-                          ? "Đang lọc: Nhóm"
-                          : "Phân loại hội thoại"
-                    }
-                    className={cn(
-                      "inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md transition-colors",
-                      threadFilter !== "all"
-                        ? "border border-border text-foreground"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  />
+      <header className="flex shrink-0 flex-col gap-2 border-b border-border px-3 pt-3 pb-0">
+        <div className={cn("flex items-center gap-1.5", searchActive && "pb-3")}>
+          {/* hygiene-allow: focus-delegate */}
+          <div
+            onClick={() => {
+              setSearchActive(true);
+              searchInputRef.current?.focus();
+            }}
+            className="flex h-8.5 min-w-0 flex-1 cursor-text items-center gap-2 rounded-md border border-input bg-background px-2.5 focus-within:ring-1 focus-within:ring-ring"
+          >
+            <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <Input
+              ref={searchInputRef}
+              type="text"
+              aria-label="Tìm kiếm hội thoại"
+              value={searchQuery}
+              onFocus={() => setSearchActive(true)}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  closeSearch();
+                  return;
                 }
-              >
-                <SlidersHorizontal className="h-4 w-4" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem
-                  onClick={() => {
-                    setShowHiddenThreads(false);
-                    setThreadFilter("all");
-                  }}
-                >
-                  Tất cả phân loại
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => {
-                    setShowHiddenThreads(false);
-                    setThreadFilter("direct");
-                  }}
-                >
-                  Tin nhắn cá nhân
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => {
-                    setShowHiddenThreads(false);
-                    setThreadFilter("groups");
-                  }}
-                >
-                  Tin nhắn nhóm
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => {
-                    if (showHiddenThreads) {
-                      setShowHiddenThreads(false);
-                      return;
-                    }
-                    if (settings?.hidden_chat_pin_configured) {
-                      setRevealPinDialogOpen(true);
-                    } else {
-                      setShowHiddenThreads(true);
-                    }
-                  }}
-                >
-                  {showHiddenThreads ? "Thoát xem hội thoại ẩn" : "Hội thoại đã ẩn"}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => setLabelManagerOpen(true)}>
-                  <Tag className="h-4 w-4" aria-hidden="true" /> Quản lý thẻ phân loại…
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+                handleSearchKeyDown(e.key);
+              }}
+              placeholder="Tìm kiếm"
+              // hygiene-allow: parent-focus-within
+              className="h-full w-full border-0 bg-transparent py-1 pr-0 pl-0.5 text-sm leading-normal text-foreground shadow-none placeholder:text-muted-foreground focus-visible:ring-0 dark:bg-transparent"
+            />
+            {searchQuery ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label="Xóa tìm kiếm"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSearchQuery("");
+                        searchInputRef.current?.focus();
+                      }}
+                      className="inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center p-0 text-muted-foreground hover:text-foreground"
+                    >
+                      <X className="h-3 w-3" aria-hidden="true" />
+                    </Button>
+                  }
+                />
+                <TooltipContent>Xóa tìm kiếm</TooltipContent>
+              </Tooltip>
+            ) : !searchActive ? (
+              <kbd className="shrink-0 rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                {shortcutLabel}
+              </kbd>
+            ) : null}
+          </div>
 
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label="Tùy chọn khác"
-                    title="Tùy chọn khác"
-                    className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                  />
-                }
-              >
-                <MoreHorizontal className="h-4 w-4" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem
-                  onClick={() => {
-                    for (const t of threads) {
-                      const unread = threadUnreadCount(t);
-                      if (unread > 0 || t.unread.marked_unread) {
-                        useChatStore.getState().markThreadRead(t.id);
-                        void sendSeen(t.id, t.is_group, resolveNewestSeenMessageId(t));
-                      }
-                    }
-                  }}
-                >
-                  <CheckCheck className="h-4 w-4" /> Đánh dấu đã đọc tất cả
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-
+          {searchActive ? (
             <Button
               type="button"
-              variant="outline"
-              aria-label="Tạo hội thoại hoặc tìm số điện thoại"
-              onClick={() => setPhoneLookupOpen(true)}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+              variant="ghost"
+              size="sm"
+              onClick={closeSearch}
+              className="h-8 shrink-0 px-2.5 text-xs font-medium text-foreground"
             >
-              <SquarePen className="h-3.5 w-3.5" />
-              <span>Mới</span>
+              Đóng
             </Button>
-          </div>
-        </div>
-
-        {/* hygiene-allow: focus-delegate */}
-        <div
-          onClick={() => searchInputRef.current?.focus()}
-          className="flex h-9 cursor-text items-center gap-2 rounded-md border border-input bg-background px-3 focus-within:ring-1 focus-within:ring-ring"
-        >
-          <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <Input
-            ref={searchInputRef}
-            type="text"
-            aria-label="Tìm kiếm hội thoại"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                setSearchQuery("");
-                searchInputRef.current?.blur();
-                return;
-              }
-              handleSearchKeyDown(e.key);
-            }}
-            placeholder="Tìm hội thoại..."
-            // hygiene-allow: parent-focus-within
-            className="h-full w-full border-0 bg-transparent py-1 pr-0 pl-0.5 text-sm leading-normal text-foreground shadow-none placeholder:text-muted-foreground focus-visible:ring-0 dark:bg-transparent"
-          />
-          {searchQuery ? (
+          ) : (
             <Tooltip>
               <TooltipTrigger
                 render={
                   <Button
                     type="button"
                     variant="ghost"
-                    size="icon-xs"
-                    aria-label="Xóa tìm kiếm"
-                    onClick={() => setSearchQuery("")}
-                    className="inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center p-0 text-muted-foreground hover:text-foreground"
+                    size="icon-sm"
+                    aria-label="Thêm bạn"
+                    onClick={() => setPhoneLookupOpen(true)}
+                    className="h-8 w-8 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
                   >
-                    <X className="h-3 w-3" aria-hidden="true" />
+                    <UserPlus className="h-4.5 w-4.5" aria-hidden="true" />
                   </Button>
                 }
               />
-              <TooltipContent>Xóa tìm kiếm</TooltipContent>
+              <TooltipContent>Thêm bạn</TooltipContent>
             </Tooltip>
-          ) : (
-            <kbd className="shrink-0 rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-              {shortcutLabel}
-            </kbd>
           )}
         </div>
 
-        {showInboxTabs ? (
-          <Tabs
-            value={inboxTab}
-            onValueChange={(v) => setInboxTab(v === "other" ? "other" : "priority")}
-          >
-            <TabsList className="grid h-auto w-full grid-cols-2 p-1">
-              <TabsTrigger value="priority" className="py-1 text-xs font-medium tabular-nums">
-                {priorityUnread > 0
-                  ? `Ưu tiên (${priorityUnread > 99 ? "99+" : priorityUnread})`
-                  : "Ưu tiên"}
-              </TabsTrigger>
-              <TabsTrigger value="other" className="py-1 text-xs font-medium tabular-nums">
-                {otherUnread > 0 ? `Khác (${otherUnread > 99 ? "99+" : otherUnread})` : "Khác"}
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
-        ) : null}
-
-        <Tabs
-          value={unreadOnly ? "unread" : "all"}
-          onValueChange={(v) => setUnreadOnly(v === "unread")}
-        >
-          <TabsList className="grid h-auto w-full grid-cols-2 p-1">
-            <TabsTrigger value="all" className="py-1 text-xs font-medium">
-              Tất cả
-            </TabsTrigger>
-            <TabsTrigger value="unread" className="py-1 text-xs font-medium tabular-nums">
-              {totalUnread > 0
-                ? `Chưa đọc (${totalUnread > 99 ? "99+" : totalUnread})`
-                : "Chưa đọc"}
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
-
-        {conversationLabels.length > 0 ? (
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-            <Button
-              type="button"
-              variant={selectedLabelId === null ? "secondary" : "ghost"}
-              size="xs"
-              onClick={() => setSelectedLabelId(null)}
-              className="h-6 shrink-0 rounded-full px-2.5 text-[11px]"
-            >
-              Tất cả thẻ
-            </Button>
-            {conversationLabels.map((label) => {
-              const active = selectedLabelId === label.id;
-              return (
-                <Button
-                  key={label.id}
-                  type="button"
-                  variant={active ? "secondary" : "ghost"}
-                  size="xs"
-                  onClick={() => setSelectedLabelId(active ? null : label.id)}
-                  className={cn(
-                    "h-6 shrink-0 gap-1.5 rounded-full px-2.5 text-[11px]",
-                    active && "border border-border font-semibold",
-                  )}
+        {!searchActive ? (
+          <>
+            {showInboxTabs ? (
+              <Tabs
+                value={inboxTab}
+                onValueChange={(v) => setInboxTab(v === "other" ? "other" : "priority")}
+              >
+                <TabsList
+                  variant="line"
+                  className="grid h-auto w-full grid-cols-2 border-b border-border p-0"
                 >
-                  <span
-                    className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ backgroundColor: label.color || DEFAULT_LABEL_COLOR }}
-                  />
-                  <span className="max-w-28 truncate">
-                    {label.emoji ? `${label.emoji} ${label.text}` : label.text}
-                  </span>
+                  <TabsTrigger
+                    value="priority"
+                    className="rounded-none py-1.5 text-xs font-medium tabular-nums after:bg-primary group-data-[orientation=horizontal]/tabs:after:bottom-0"
+                  >
+                    {priorityUnread > 0
+                      ? `Ưu tiên (${priorityUnread > 99 ? "99+" : priorityUnread})`
+                      : "Ưu tiên"}
+                  </TabsTrigger>
+                  <TabsTrigger
+                    value="other"
+                    className="rounded-none py-1.5 text-xs font-medium tabular-nums after:bg-primary group-data-[orientation=horizontal]/tabs:after:bottom-0"
+                  >
+                    {otherUnread > 0 ? `Khác (${otherUnread > 99 ? "99+" : otherUnread})` : "Khác"}
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
+            ) : null}
+
+            <div className="flex items-center justify-between gap-2">
+              <Tabs
+                value={unreadOnly ? "unread" : "all"}
+                onValueChange={(v) => setUnreadOnly(v === "unread")}
+              >
+                <TabsList variant="line" className="h-auto gap-3 p-0">
+                  <TabsTrigger
+                    value="all"
+                    className="flex-none rounded-none px-0.5 py-1.5 text-xs font-medium after:bg-primary group-data-[orientation=horizontal]/tabs:after:bottom-0"
+                  >
+                    Tất cả
+                  </TabsTrigger>
+                  <TabsTrigger
+                    value="unread"
+                    className="flex-none rounded-none px-0.5 py-1.5 text-xs font-medium tabular-nums after:bg-primary group-data-[orientation=horizontal]/tabs:after:bottom-0"
+                  >
+                    {totalUnread > 0
+                      ? `Chưa đọc (${totalUnread > 99 ? "99+" : totalUnread})`
+                      : "Chưa đọc"}
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
+
+              <div className="flex items-center gap-0.5 pb-0.5">
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        aria-label="Phân loại hội thoại"
+                        className={cn(
+                          "h-7 gap-1 px-2 text-xs font-medium",
+                          threadFilter !== "all" || showHiddenThreads || selectedLabelId !== null
+                            ? "text-primary"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      />
+                    }
+                  >
+                    <span>
+                      {threadFilter === "direct"
+                        ? "Cá nhân"
+                        : threadFilter === "groups"
+                          ? "Nhóm"
+                          : showHiddenThreads
+                            ? "Đã ẩn"
+                            : "Phân loại"}
+                    </span>
+                    <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    <DropdownMenuItem
+                      onClick={() => {
+                        setShowHiddenThreads(false);
+                        setThreadFilter("all");
+                      }}
+                    >
+                      Tất cả phân loại
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => {
+                        setShowHiddenThreads(false);
+                        setThreadFilter("direct");
+                      }}
+                    >
+                      Tin nhắn cá nhân
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => {
+                        setShowHiddenThreads(false);
+                        setThreadFilter("groups");
+                      }}
+                    >
+                      Tin nhắn nhóm
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => {
+                        if (showHiddenThreads) {
+                          setShowHiddenThreads(false);
+                          return;
+                        }
+                        if (settings?.hidden_chat_pin_configured) {
+                          setRevealPinDialogOpen(true);
+                        } else {
+                          setShowHiddenThreads(true);
+                        }
+                      }}
+                    >
+                      {showHiddenThreads ? "Thoát xem hội thoại ẩn" : "Hội thoại đã ẩn"}
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onClick={() => setLabelManagerOpen(true)}>
+                      <Tag className="h-4 w-4" aria-hidden="true" /> Quản lý thẻ phân loại…
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label="Tùy chọn khác"
+                        title="Tùy chọn khác"
+                        className="h-7 w-7 text-muted-foreground hover:bg-accent hover:text-foreground"
+                      />
+                    }
+                  >
+                    <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    <DropdownMenuItem
+                      onClick={() => {
+                        for (const t of threads) {
+                          const unread = threadUnreadCount(t);
+                          if (unread > 0 || t.unread.marked_unread) {
+                            useChatStore.getState().markThreadRead(t.id);
+                            void sendSeen(t.id, t.is_group, resolveNewestSeenMessageId(t));
+                          }
+                        }
+                      }}
+                    >
+                      <CheckCheck className="h-4 w-4" aria-hidden="true" /> Đánh dấu đã đọc tất cả
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            </div>
+
+            {conversationLabels.length > 0 ? (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-2">
+                <Button
+                  type="button"
+                  variant={selectedLabelId === null ? "secondary" : "ghost"}
+                  size="xs"
+                  onClick={() => setSelectedLabelId(null)}
+                  className="h-6 shrink-0 rounded-full px-2.5 text-[11px]"
+                >
+                  Tất cả thẻ
                 </Button>
-              );
-            })}
-          </div>
+                {conversationLabels.map((label) => {
+                  const active = selectedLabelId === label.id;
+                  return (
+                    <Button
+                      key={label.id}
+                      type="button"
+                      variant={active ? "secondary" : "ghost"}
+                      size="xs"
+                      onClick={() => setSelectedLabelId(active ? null : label.id)}
+                      className={cn(
+                        "h-6 shrink-0 gap-1.5 rounded-full px-2.5 text-[11px]",
+                        active && "border border-border font-semibold",
+                      )}
+                    >
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: label.color || DEFAULT_LABEL_COLOR }}
+                      />
+                      <span className="max-w-28 truncate">
+                        {label.emoji ? `${label.emoji} ${label.text}` : label.text}
+                      </span>
+                    </Button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </>
         ) : null}
       </header>
 
       <div ref={listRef} className="flex-1 overflow-y-auto py-1">
-        {visibleThreads.length === 0 ? (
+        {searchActive && !searchQuery.trim() ? (
+          <div className="flex flex-col px-2 py-1.5">
+            <div className="flex items-center justify-between px-2 pb-1.5">
+              <span className="text-xs font-semibold text-muted-foreground">Tìm kiếm gần đây</span>
+              {recentSearches.length > 0 ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => {
+                    clearRecentSearches(searchStorageKey);
+                    setRecentSearches([]);
+                    syncRecentSearchesToServer([]);
+                  }}
+                  className="h-6 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+                >
+                  Xóa tất cả
+                </Button>
+              ) : null}
+            </div>
+            {recentSearches.length === 0 ? (
+              <div className="px-2 py-6 text-center text-xs text-muted-foreground">
+                Chưa có tìm kiếm gần đây
+              </div>
+            ) : (
+              <div className="flex flex-col gap-0.5">
+                {recentSearches.map((item) => (
+                  <div
+                    key={item.id}
+                    className="group/recent flex items-center gap-1 rounded-md pr-1 hover:bg-muted/60"
+                  >
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() => {
+                        setActiveSection("chat");
+                        setInChatSearchOpen(false);
+                        selectThread(item.id);
+                        const next = recordRecentSearch(
+                          searchStorageKey,
+                          item,
+                          (entry) => entry.id,
+                        );
+                        setRecentSearches(next);
+                        syncRecentSearchesToServer(next);
+                        closeSearch();
+                      }}
+                      className="h-11 min-w-0 flex-1 justify-start gap-3 px-2.5 text-left font-normal hover:bg-transparent"
+                    >
+                      <UserAvatar
+                        id={item.id}
+                        name={item.name}
+                        avatarUrl={item.avatar}
+                        isGroup={item.is_group}
+                        size={34}
+                      />
+                      <span className="truncate text-sm font-medium text-foreground">
+                        {item.name}
+                      </span>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={`Xóa ${item.name} khỏi tìm kiếm gần đây`}
+                      onClick={() => {
+                        const next = removeRecentSearch<RecentThreadSearch>(
+                          searchStorageKey,
+                          item.id,
+                          (entry) => entry.id,
+                        );
+                        setRecentSearches(next);
+                        syncRecentSearchesToServer(next);
+                      }}
+                      className="h-6 w-6 shrink-0 text-muted-foreground opacity-0 group-hover/recent:opacity-100 hover:text-foreground focus-visible:opacity-100"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : visibleThreads.length === 0 ? (
           <div className="flex flex-col items-center gap-2 p-6 text-center text-sm text-muted-foreground">
             <span>
               {threads.length === 0
@@ -574,6 +786,21 @@ export function ThreadsSidebar() {
                           setInChatSearchOpen(false);
                           const hadUnread = threadUnreadCount(t) > 0 || t.unread.marked_unread;
                           selectThread(t.id);
+                          if (searchQuery.trim()) {
+                            const next = recordRecentSearch<RecentThreadSearch>(
+                              searchStorageKey,
+                              {
+                                id: t.id,
+                                name: t.name,
+                                avatar: t.avatar ?? "",
+                                is_group: t.is_group,
+                              },
+                              (entry) => entry.id,
+                            );
+                            setRecentSearches(next);
+                            syncRecentSearchesToServer(next);
+                            closeSearch();
+                          }
                           const last = t.messages.at(-1);
                           const newestNumeric = resolveNewestSeenMessageId(t);
                           if (hadUnread || (last && !last.is_outgoing && newestNumeric)) {

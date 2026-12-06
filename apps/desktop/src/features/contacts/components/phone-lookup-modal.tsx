@@ -1,5 +1,5 @@
 import { useEffect, useState, type SyntheticEvent } from "react";
-import { MessageSquare, Search, UserCheck, UserPlus } from "lucide-react";
+import { MessageSquare, Search, UserCheck, UserPlus, X } from "lucide-react";
 import {
   acceptFriend,
   addFriend,
@@ -7,6 +7,13 @@ import {
   formatIpcError,
   lookupPhone,
 } from "@/shared/commands";
+import {
+  loadRecentSearches,
+  recentPhoneSearchKey,
+  recordRecentSearch,
+  removeRecentSearch,
+  type RecentPhoneSearch,
+} from "@/shared/lib/recent-searches";
 import { Alert, AlertDescription } from "@/shared/ui/alert";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
@@ -29,10 +36,34 @@ export function PhoneLookupModal() {
   const setPhoneLookupLoading = useContactsStore((s) => s.setPhoneLookupLoading);
   const setPhoneLookupError = useContactsStore((s) => s.setPhoneLookupError);
   const [phone, setPhone] = useState("");
+  const storageKey = recentPhoneSearchKey(currentUin);
+  const [recentPhones, setRecentPhones] = useState<RecentPhoneSearch[]>(() =>
+    loadRecentSearches<RecentPhoneSearch>(storageKey),
+  );
 
   const p = phoneLookupResult;
   const isSelf = Boolean(p && currentUin && p.user_id === currentUin);
   const friendStatus = p ? friendStatusByUid[p.user_id] : undefined;
+
+  useEffect(() => {
+    setRecentPhones(loadRecentSearches<RecentPhoneSearch>(storageKey));
+  }, [storageKey]);
+
+  useEffect(() => {
+    if (!phoneLookupOpen || !p) return;
+    setRecentPhones(
+      recordRecentSearch(
+        storageKey,
+        {
+          user_id: p.user_id,
+          name: p.display_name || p.zalo_name,
+          avatar: p.avatar,
+          phone: p.phone,
+        },
+        (entry) => entry.user_id,
+      ),
+    );
+  }, [phoneLookupOpen, p, storageKey]);
 
   useEffect(() => {
     if (!phoneLookupOpen || !p || isSelf || friendStatus) return;
@@ -154,6 +185,61 @@ export function PhoneLookupModal() {
                     <UserPlus className="h-3.5 w-3.5" aria-hidden="true" /> Kết bạn
                   </Button>
                 ) : null}
+              </div>
+            </div>
+          ) : recentPhones.length > 0 ? (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-xs font-medium text-muted-foreground">Tìm kiếm gần đây</span>
+              <div className="flex max-h-56 flex-col gap-0.5 overflow-y-auto">
+                {recentPhones.map((item) => (
+                  <div
+                    key={item.user_id}
+                    className="group/recent flex items-center gap-1 rounded-md pr-1 hover:bg-muted/60"
+                  >
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() => {
+                        const target = item.phone.trim();
+                        if (!target) return;
+                        setPhone(target);
+                        setPhoneLookupError(null);
+                        setPhoneLookupLoading(true);
+                        void lookupPhone(target).catch((err) => {
+                          setPhoneLookupError(formatIpcError(err));
+                        });
+                      }}
+                      className="h-12 min-w-0 flex-1 justify-start gap-3 px-2 text-left font-normal hover:bg-transparent"
+                    >
+                      <UserAvatar
+                        id={item.user_id}
+                        name={item.name}
+                        avatarUrl={item.avatar}
+                        size={36}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-medium text-foreground">
+                          {item.name}
+                        </div>
+                        <div className="truncate text-xs text-muted-foreground">{item.phone}</div>
+                      </div>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={`Xóa ${item.name} khỏi tìm kiếm gần đây`}
+                      onClick={() =>
+                        setRecentPhones(
+                          removeRecentSearch(storageKey, item.user_id, (entry) => entry.user_id),
+                        )
+                      }
+                      className="h-6 w-6 shrink-0 text-muted-foreground opacity-0 group-hover/recent:opacity-100 hover:text-foreground focus-visible:opacity-100"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Button>
+                  </div>
+                ))}
               </div>
             </div>
           ) : null}

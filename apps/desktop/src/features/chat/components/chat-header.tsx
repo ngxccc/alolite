@@ -1,10 +1,22 @@
 import { resolvePeerPresence } from "@/shared/domain/presence";
-import { isCloudThread } from "@/shared/domain/threads";
-import { PanelLeft, PanelRight, Phone, Star, Users } from "lucide-react";
+import {
+  buildThreadLabelMap,
+  DEFAULT_LABEL_COLOR,
+  isCloudThread,
+  threadMemberCount,
+} from "@/shared/domain/threads";
+import { Check, PanelLeft, PanelRight, Phone, Star, Tag, Users, X } from "lucide-react";
 import type { Thread } from "@/shared/types/ipc.generated";
+import { setThreadLabel } from "@/shared/commands";
 import { UserAvatar } from "@/shared/ui/user-avatar";
-import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/shared/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { cn } from "cn";
 import {
@@ -38,7 +50,12 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
   const filterStarredOnly = useChatStore((s) => s.filterStarredOnly);
   const toggleFilterStarredOnly = useChatStore((s) => s.toggleFilterStarredOnly);
   const infoDrawerOpen = useChatStore((s) => s.infoDrawerOpen);
+  const setInfoDrawerOpen = useChatStore((s) => s.setInfoDrawerOpen);
   const toggleInfoDrawer = useChatStore((s) => s.toggleInfoDrawer);
+  const setInfoDrawerView = useUIStore((s) => s.setInfoDrawerView);
+  const conversationLabels = useChatStore((s) => s.conversationLabels);
+  const threadLabel = buildThreadLabelMap(conversationLabels).get(thread.id) ?? null;
+  const memberCount = threadMemberCount(thread);
   const callPhase = useCallStore((s) => s.phase);
   const voiceCallSupported = useCallStore((s) => s.voiceCallSupported);
   const voiceCallReason = useCallStore((s) => s.voiceCallReason);
@@ -71,55 +88,139 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
           </TooltipContent>
         </Tooltip>
 
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={toggleInfoDrawer}
-          aria-label={thread.is_group ? "Thông tin nhóm" : "Thông tin hội thoại"}
-          className="flex h-auto min-w-0 cursor-pointer items-center gap-3 rounded-md px-1.5 py-1 text-left hover:bg-accent/50"
-        >
-          <UserAvatar
-            id={thread.id}
-            name={thread.name}
-            avatarUrl={thread.avatar}
-            isGroup={thread.is_group}
-            size={38}
-          />
+        <div className="flex min-w-0 items-center gap-3">
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={toggleInfoDrawer}
+            aria-label={thread.is_group ? "Thông tin nhóm" : "Thông tin hội thoại"}
+            className="h-auto shrink-0 rounded-full p-0 hover:bg-transparent"
+          >
+            <UserAvatar
+              id={thread.id}
+              name={thread.name}
+              avatarUrl={thread.avatar}
+              isGroup={thread.is_group}
+              size={38}
+            />
+          </Button>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h1 className="truncate text-sm font-semibold text-foreground">
-                {thread.name || thread.id}
-              </h1>
-              {thread.is_group && thread.presentation.member_count ? (
-                <Badge
-                  variant="secondary"
-                  className="shrink-0 border-border text-[11px] font-medium text-muted-foreground tabular-nums"
+            <h1 className="truncate text-sm font-semibold text-foreground">
+              {thread.name || thread.id}
+            </h1>
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+              {thread.is_group ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => {
+                    setInfoDrawerOpen(true);
+                    setInfoDrawerView("members");
+                  }}
+                  className="h-auto gap-1 px-0 py-0 text-xs font-normal text-muted-foreground tabular-nums hover:bg-transparent hover:text-primary"
                 >
-                  {thread.presentation.member_count} thành viên
-                </Badge>
+                  <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{memberCount} thành viên</span>
+                </Button>
+              ) : isCloudThread(thread) ? (
+                <span>Lưu trữ đám mây cá nhân</span>
+              ) : peerPresence.label ? (
+                <span
+                  className={cn(
+                    peerPresence.isOnline ? "font-medium text-online" : "text-muted-foreground",
+                  )}
+                >
+                  {peerPresence.label}
+                </span>
+              ) : null}
+
+              {!isCloudThread(thread) ? (
+                <>
+                  {thread.is_group || peerPresence.label ? (
+                    <span className="text-border" aria-hidden="true">
+                      |
+                    </span>
+                  ) : null}
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          aria-label="Gắn thẻ phân loại"
+                          className={cn(
+                            "h-auto gap-1 px-0.5 py-0 text-xs font-normal hover:bg-transparent hover:text-primary",
+                            threadLabel ? "text-foreground" : "text-muted-foreground",
+                          )}
+                        />
+                      }
+                    >
+                      {threadLabel ? (
+                        <>
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full"
+                            style={{ backgroundColor: threadLabel.color || DEFAULT_LABEL_COLOR }}
+                          />
+                          <span className="max-w-28 truncate">
+                            {threadLabel.emoji
+                              ? `${threadLabel.emoji} ${threadLabel.text}`
+                              : threadLabel.text}
+                          </span>
+                        </>
+                      ) : (
+                        <Tag className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start">
+                      {conversationLabels.length === 0 ? (
+                        <DropdownMenuItem disabled>Chưa có thẻ phân loại</DropdownMenuItem>
+                      ) : (
+                        conversationLabels.map((lbl) => {
+                          const assigned = threadLabel?.id === lbl.id;
+                          return (
+                            <DropdownMenuItem
+                              key={lbl.id}
+                              onClick={() =>
+                                void setThreadLabel(
+                                  thread.id,
+                                  thread.is_group,
+                                  assigned ? null : lbl.id,
+                                )
+                              }
+                            >
+                              <span
+                                className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: lbl.color || DEFAULT_LABEL_COLOR }}
+                              />
+                              <span className="flex-1 truncate">
+                                {lbl.emoji ? `${lbl.emoji} ${lbl.text}` : lbl.text}
+                              </span>
+                              {assigned ? (
+                                <Check className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                              ) : null}
+                            </DropdownMenuItem>
+                          );
+                        })
+                      )}
+                      {threadLabel ? (
+                        <>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            onClick={() => void setThreadLabel(thread.id, thread.is_group, null)}
+                          >
+                            <X className="h-3.5 w-3.5" aria-hidden="true" /> Bỏ phân loại
+                          </DropdownMenuItem>
+                        </>
+                      ) : null}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </>
               ) : null}
             </div>
-            {thread.is_group ? (
-              <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                <Users className="h-3 w-3 shrink-0" />
-                <span className="truncate">Nhóm trò chuyện</span>
-              </div>
-            ) : isCloudThread(thread) ? (
-              <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                Lưu trữ đám mây cá nhân
-              </div>
-            ) : peerPresence.label ? (
-              <div
-                className={cn(
-                  "flex items-center gap-1 text-xs",
-                  peerPresence.isOnline ? "font-medium text-online" : "text-muted-foreground",
-                )}
-              >
-                {peerPresence.label}
-              </div>
-            ) : null}
           </div>
-        </Button>
+        </div>
       </div>
 
       <div className="flex shrink-0 items-center gap-1">

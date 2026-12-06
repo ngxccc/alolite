@@ -9,11 +9,13 @@ import {
   Bell,
   BellOff,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   FileText,
   Loader2,
   Pencil,
   Pin,
+  Search,
   Trash2,
   UserCheck,
   UserPlus,
@@ -49,17 +51,20 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/shared/ui/dropdown-menu";
+import { Input } from "@/shared/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { cn } from "cn";
-import { jxlToJpgUrl } from "@/shared/utils/text";
+import { foldVnSearch, jxlToJpgUrl } from "@/shared/utils/text";
 import type { ChatMessage } from "@/shared/types/ipc.generated";
 import {
+  useAuthStore,
   useChatStore,
   useContactsStore,
   useMediaUrl,
   useSettingsStore,
   useUIStore,
   type ImageViewerState,
+  type InfoDrawerMediaTab,
 } from "@/stores";
 import { extractThreadSharedMedia } from "@/shared/domain/messages";
 import {
@@ -144,6 +149,7 @@ export function InfoDrawer() {
   const thread = useChatStore((s) =>
     s.selectedThreadId ? s.threadsById[s.selectedThreadId] : undefined,
   );
+  const currentUin = useAuthStore((s) => s.uin);
   const infoDrawerOpen = useChatStore((s) => s.infoDrawerOpen);
   const settings = useSettingsStore((s) => s.settings);
   const togglePinThread = useSettingsStore((s) => s.togglePinThread);
@@ -153,9 +159,15 @@ export function InfoDrawer() {
   const userOnlineMap = useContactsStore((s) => s.userOnlineMap);
   const contactAliases = useContactsStore((s) => s.contactAliases);
   const setImageViewerState = useUIStore((s) => s.setImageViewerState);
+  const infoDrawerView = useUIStore((s) => s.infoDrawerView);
+  const infoDrawerMediaTab = useUIStore((s) => s.infoDrawerMediaTab);
+  const setInfoDrawerView = useUIStore((s) => s.setInfoDrawerView);
   const scanningExternalUrl = useUIStore((s) => s.scanningExternalUrl);
 
-  const [membersExpanded, setMembersExpanded] = useState(true);
+  const [photosExpanded, setPhotosExpanded] = useState(true);
+  const [filesExpanded, setFilesExpanded] = useState(true);
+  const [linksExpanded, setLinksExpanded] = useState(true);
+  const [memberQuery, setMemberQuery] = useState("");
   const [aliasDialogOpen, setAliasDialogOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
@@ -163,7 +175,16 @@ export function InfoDrawer() {
   useEffect(() => {
     setAliasDialogOpen(false);
     setDeleteConfirmOpen(false);
-  }, [threadId, infoDrawerOpen]);
+    setMemberQuery("");
+    setInfoDrawerView("main");
+  }, [threadId, setInfoDrawerView]);
+
+  useEffect(() => {
+    if (!infoDrawerOpen) {
+      setMemberQuery("");
+      setInfoDrawerView("main");
+    }
+  }, [infoDrawerOpen, setInfoDrawerView]);
 
   if (!infoDrawerOpen || !thread) return null;
 
@@ -274,6 +295,247 @@ export function InfoDrawer() {
     </div>
   );
 
+  const foldedMemberQuery = foldVnSearch(memberQuery.trim());
+  const filteredMembers = thread.presentation.members.filter((m) => {
+    if (!foldedMemberQuery) return true;
+    const displayName = m.id === currentUin ? "Bạn" : m.name || m.id;
+    return (
+      foldVnSearch(displayName).includes(foldedMemberQuery) ||
+      foldVnSearch(m.id).includes(foldedMemberQuery)
+    );
+  });
+
+  if (infoDrawerView === "members" && thread.is_group) {
+    return (
+      <aside
+        aria-label="Thành viên nhóm"
+        className="fixed inset-y-0 right-0 z-40 flex h-full w-75 shrink-0 flex-col border-l border-border bg-background/95 text-foreground shadow-xl backdrop-blur-xs lg:static lg:bg-muted/20 lg:shadow-none"
+      >
+        <div className="relative flex h-16 shrink-0 items-center justify-center border-b border-border px-4">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Quay lại thông tin nhóm"
+            onClick={() => setInfoDrawerView("main")}
+            className="absolute left-3 h-7 w-7 text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <ChevronLeft className="h-4.5 w-4.5" aria-hidden="true" />
+          </Button>
+          <span className="text-sm font-semibold text-foreground">Thành viên</span>
+        </div>
+
+        <div className="flex flex-col gap-2.5 border-b border-border px-4 py-3">
+          <div className="flex items-center justify-between text-xs font-semibold text-foreground">
+            <span>Danh sách thành viên ({memberCount})</span>
+          </div>
+          <div className="flex h-8 items-center gap-2 rounded-md border border-input bg-background px-2.5 focus-within:ring-1 focus-within:ring-ring">
+            <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <Input
+              type="text"
+              aria-label="Tìm kiếm thành viên"
+              value={memberQuery}
+              onChange={(e) => setMemberQuery(e.target.value)}
+              placeholder="Tìm kiếm thành viên"
+              // hygiene-allow: parent-focus-within
+              className="h-full w-full border-0 bg-transparent p-0 text-xs shadow-none focus-visible:ring-0 dark:bg-transparent"
+            />
+            {memberQuery ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Xóa tìm kiếm thành viên"
+                onClick={() => setMemberQuery("")}
+                className="h-4 w-4 p-0 text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-3 w-3" aria-hidden="true" />
+              </Button>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-2 py-2">
+          {filteredMembers.length === 0 ? (
+            <p className="py-8 text-center text-xs text-muted-foreground">
+              Không tìm thấy thành viên phù hợp
+            </p>
+          ) : (
+            <div className="flex flex-col gap-0.5">
+              {filteredMembers.map((m) => {
+                const isSelf = Boolean(currentUin && m.id === currentUin);
+                const status = friendStatusMap[m.id];
+                const displayName = isSelf ? "Bạn" : m.name || m.id;
+                return (
+                  <div
+                    key={m.id}
+                    className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 hover:bg-accent/40"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <UserAvatar id={m.id} name={displayName} avatarUrl={m.avatar} size={36} />
+                      <span className="truncate text-sm font-medium text-foreground">
+                        {displayName}
+                      </span>
+                    </div>
+                    {!isSelf && status === "Stranger" ? (
+                      <Button
+                        type="button"
+                        variant="default"
+                        size="xs"
+                        onClick={() => void addFriend(m.id, displayName)}
+                        className="h-7 shrink-0 px-2.5 text-xs"
+                      >
+                        Kết bạn
+                      </Button>
+                    ) : !isSelf && status === "OutgoingPending" ? (
+                      <span className="shrink-0 text-[11px] text-muted-foreground">Đã gửi</span>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </aside>
+    );
+  }
+
+  if (infoDrawerView === "media") {
+    return (
+      <aside
+        aria-label="Kho lưu trữ"
+        className="fixed inset-y-0 right-0 z-40 flex h-full w-75 shrink-0 flex-col border-l border-border bg-background/95 text-foreground shadow-xl backdrop-blur-xs lg:static lg:bg-muted/20 lg:shadow-none"
+      >
+        <div className="relative flex h-16 shrink-0 items-center justify-center border-b border-border px-4">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Quay lại thông tin hội thoại"
+            onClick={() => setInfoDrawerView("main")}
+            className="absolute left-3 h-7 w-7 text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <ChevronLeft className="h-4.5 w-4.5" aria-hidden="true" />
+          </Button>
+          <span className="text-sm font-semibold text-foreground">Kho lưu trữ</span>
+        </div>
+
+        <Tabs
+          value={infoDrawerMediaTab}
+          onValueChange={(v) => setInfoDrawerView("media", v as InfoDrawerMediaTab)}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          <div className="border-b border-border px-3">
+            <TabsList variant="line" className="grid h-auto w-full grid-cols-3 p-0">
+              <TabsTrigger
+                value="photos"
+                className="rounded-none py-2 text-xs font-medium after:bg-primary group-data-[orientation=horizontal]/tabs:after:bottom-0"
+              >
+                Ảnh ({sharedPhotos.length})
+              </TabsTrigger>
+              <TabsTrigger
+                value="files"
+                className="rounded-none py-2 text-xs font-medium after:bg-primary group-data-[orientation=horizontal]/tabs:after:bottom-0"
+              >
+                File ({sharedFiles.length})
+              </TabsTrigger>
+              <TabsTrigger
+                value="links"
+                className="rounded-none py-2 text-xs font-medium after:bg-primary group-data-[orientation=horizontal]/tabs:after:bottom-0"
+              >
+                Link ({sharedLinks.length})
+              </TabsTrigger>
+            </TabsList>
+          </div>
+
+          <TabsContent value="photos" className="mt-0 flex-1 overflow-y-auto p-3">
+            {sharedPhotos.length === 0 ? (
+              <p className="py-8 text-center text-xs text-muted-foreground">Chưa có hình ảnh nào</p>
+            ) : (
+              <div className="grid grid-cols-3 gap-1.5">
+                {sharedPhotos.map((m) => (
+                  <MediaThumbCell
+                    key={`img_${m.id || m.ts}`}
+                    msg={m}
+                    onOpen={setImageViewerState}
+                  />
+                ))}
+              </div>
+            )}
+          </TabsContent>
+
+          <TabsContent value="files" className="mt-0 flex-1 overflow-y-auto p-3">
+            {sharedFiles.length === 0 ? (
+              <p className="py-8 text-center text-xs text-muted-foreground">
+                Chưa có file nào được chia sẻ
+              </p>
+            ) : (
+              <div className="flex flex-col gap-2">
+                {sharedFiles.map((m) => (
+                  <div
+                    key={m.id || m.ts}
+                    className="flex items-center justify-between gap-2 rounded-md border border-border bg-background p-2"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      <span className="truncate text-xs font-medium text-foreground">
+                        {m.link_title || m.text || "Tập tin"}
+                      </span>
+                    </div>
+                    <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+                      {m.time}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </TabsContent>
+
+          <TabsContent value="links" className="mt-0 flex-1 overflow-y-auto p-3">
+            {sharedLinks.length === 0 ? (
+              <p className="py-8 text-center text-xs text-muted-foreground">
+                Chưa có liên kết nào được chia sẻ
+              </p>
+            ) : (
+              <div className="flex flex-col gap-2">
+                {sharedLinks.map((m) => {
+                  const linkUrl = m.link_url?.trim() ?? "";
+                  const sourceKey = `drawer:${m.id || m.ts}`;
+                  const isScanning = Boolean(linkUrl && scanningExternalUrl === sourceKey);
+                  return (
+                    <Button
+                      key={m.id || m.ts}
+                      type="button"
+                      variant="ghost"
+                      disabled={!linkUrl || isScanning}
+                      aria-busy={isScanning}
+                      onClick={() => linkUrl && void openSafeExternalUrl(linkUrl, sourceKey)}
+                      className="flex h-auto w-full flex-col items-start gap-0.5 rounded-md border border-border bg-background p-2 text-left font-normal transition-colors hover:bg-accent"
+                    >
+                      <span className="w-full truncate text-xs font-medium text-foreground">
+                        {m.link_title || linkUrl}
+                      </span>
+                      <span className="flex w-full items-center gap-1 truncate text-[11px] text-muted-foreground">
+                        {isScanning ? (
+                          <>
+                            <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
+                            <span>Đang kiểm tra an toàn liên kết…</span>
+                          </>
+                        ) : (
+                          linkUrl
+                        )}
+                      </span>
+                    </Button>
+                  );
+                })}
+              </div>
+            )}
+          </TabsContent>
+        </Tabs>
+      </aside>
+    );
+  }
+
   return (
     <aside
       aria-label="Thông tin hội thoại"
@@ -383,141 +645,167 @@ export function InfoDrawer() {
 
       {thread.is_group ? (
         <div className="border-b border-border">
-          <SectionHeader
-            label="Thành viên nhóm"
-            expanded={membersExpanded}
-            onToggle={() => setMembersExpanded((p) => !p)}
-          />
-          {membersExpanded ? (
-            <div className="flex flex-col px-4 pb-2">
-              <div className="flex items-center gap-3 py-2 text-foreground">
-                <Users className="h-4 w-4 shrink-0 text-muted-foreground" />
-                <span className="text-xs tabular-nums">{memberCount} thành viên</span>
-              </div>
-              {thread.presentation.members.length > 0 ? (
-                <div className="flex max-h-44 flex-col gap-0.5 overflow-y-auto pt-1 pb-1">
-                  {thread.presentation.members.map((m) => (
-                    <div key={m.id} className="flex items-center gap-2.5 py-1">
-                      <UserAvatar id={m.id} name={m.name} avatarUrl={m.avatar} size={28} />
-                      <span className="truncate text-xs text-foreground">{m.name || m.id}</span>
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-          ) : null}
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => setInfoDrawerView("members")}
+            className="flex h-auto w-full cursor-pointer items-center justify-between rounded-none px-4 py-3 text-left hover:bg-accent/50"
+          >
+            <span className="flex items-center gap-2.5">
+              <Users className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="text-xs font-semibold text-foreground">Thành viên nhóm</span>
+            </span>
+            <span className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
+              <span>{memberCount}</span>
+              <ChevronRight className="h-4 w-4" aria-hidden="true" />
+            </span>
+          </Button>
         </div>
       ) : null}
 
-      <Tabs defaultValue="photos" className="flex flex-1 flex-col">
-        <div className="border-b border-border p-3">
-          <TabsList className="grid w-full grid-cols-3 rounded-md bg-muted p-1">
-            <TabsTrigger value="photos" className="py-1 text-xs font-medium">
-              Ảnh
-            </TabsTrigger>
-            <TabsTrigger value="files" className="py-1 text-xs font-medium">
-              File
-            </TabsTrigger>
-            <TabsTrigger value="links" className="py-1 text-xs font-medium">
-              Link
-            </TabsTrigger>
-          </TabsList>
-        </div>
-
-        <TabsContent value="photos" className="mt-0 flex-1 p-3">
-          {sharedPhotos.length === 0 ? (
-            <p className="py-6 text-center text-xs text-muted-foreground">Chưa có hình ảnh nào</p>
-          ) : (
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-muted-foreground">Ảnh gần đây</span>
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  {sharedPhotos.length} ảnh
-                </span>
-              </div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {sharedPhotos.map((m) => (
-                  <MediaThumbCell
-                    key={`img_${m.id || m.ts}`}
-                    msg={m}
-                    onOpen={setImageViewerState}
-                  />
-                ))}
-              </div>
-            </div>
-          )}
-        </TabsContent>
-
-        <TabsContent value="files" className="mt-0 flex-1 p-3">
-          {sharedFiles.length === 0 ? (
-            <p className="py-6 text-center text-xs text-muted-foreground">
-              Chưa có file nào được chia sẻ
-            </p>
-          ) : (
-            <div className="flex flex-col gap-2">
-              <span className="text-xs font-medium text-muted-foreground">Tệp gần đây</span>
-              {sharedFiles.map((m) => (
-                <div
-                  key={m.id || m.ts}
-                  className="flex items-center justify-between gap-2 rounded-md border border-border bg-background p-2"
+      <div className="border-b border-border">
+        <SectionHeader
+          label="Ảnh/Video"
+          expanded={photosExpanded}
+          onToggle={() => setPhotosExpanded((p) => !p)}
+        />
+        {photosExpanded ? (
+          <div className="flex flex-col gap-2.5 px-4 pb-3">
+            {sharedPhotos.length === 0 ? (
+              <p className="py-2 text-center text-xs text-muted-foreground">Chưa có hình ảnh nào</p>
+            ) : (
+              <>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {sharedPhotos.slice(0, 8).map((m) => (
+                    <MediaThumbCell
+                      key={`img_${m.id || m.ts}`}
+                      msg={m}
+                      onOpen={setImageViewerState}
+                    />
+                  ))}
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setInfoDrawerView("media", "photos")}
+                  className="h-8 w-full text-xs font-medium"
                 >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    <span className="truncate text-xs font-medium text-foreground">
-                      {m.link_title || m.text || "Tập tin"}
+                  Xem tất cả
+                </Button>
+              </>
+            )}
+          </div>
+        ) : null}
+      </div>
+
+      <div className="border-b border-border">
+        <SectionHeader
+          label="File"
+          expanded={filesExpanded}
+          onToggle={() => setFilesExpanded((p) => !p)}
+        />
+        {filesExpanded ? (
+          <div className="flex flex-col gap-2 px-4 pb-3">
+            {sharedFiles.length === 0 ? (
+              <p className="py-2 text-center text-xs text-muted-foreground">
+                Chưa có file nào được chia sẻ
+              </p>
+            ) : (
+              <>
+                {sharedFiles.slice(0, 3).map((m) => (
+                  <div
+                    key={m.id || m.ts}
+                    className="flex items-center justify-between gap-2 rounded-md border border-border bg-background p-2"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      <span className="truncate text-xs font-medium text-foreground">
+                        {m.link_title || m.text || "Tập tin"}
+                      </span>
+                    </div>
+                    <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+                      {m.time}
                     </span>
                   </div>
-                  <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
-                    {m.time}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </TabsContent>
-
-        <TabsContent value="links" className="mt-0 flex-1 p-3">
-          {sharedLinks.length === 0 ? (
-            <p className="py-6 text-center text-xs text-muted-foreground">
-              Chưa có liên kết nào được chia sẻ
-            </p>
-          ) : (
-            <div className="flex flex-col gap-2">
-              <span className="text-xs font-medium text-muted-foreground">Liên kết gần đây</span>
-              {sharedLinks.map((m) => {
-                const linkUrl = m.link_url?.trim() ?? "";
-                const sourceKey = `drawer:${m.id || m.ts}`;
-                const isScanning = Boolean(linkUrl && scanningExternalUrl === sourceKey);
-                return (
+                ))}
+                {sharedFiles.length > 3 ? (
                   <Button
-                    key={m.id || m.ts}
                     type="button"
-                    variant="ghost"
-                    disabled={!linkUrl || isScanning}
-                    aria-busy={isScanning}
-                    onClick={() => linkUrl && void openSafeExternalUrl(linkUrl, sourceKey)}
-                    className="flex h-auto w-full flex-col items-start gap-0.5 rounded-md border border-border bg-background p-2 text-left font-normal transition-colors hover:bg-accent"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setInfoDrawerView("media", "files")}
+                    className="h-8 w-full text-xs font-medium"
                   >
-                    <span className="w-full truncate text-xs font-medium text-foreground">
-                      {m.link_title || linkUrl}
-                    </span>
-                    <span className="flex w-full items-center gap-1 truncate text-[11px] text-muted-foreground">
-                      {isScanning ? (
-                        <>
-                          <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
-                          <span>Đang kiểm tra an toàn liên kết…</span>
-                        </>
-                      ) : (
-                        linkUrl
-                      )}
-                    </span>
+                    Xem tất cả
                   </Button>
-                );
-              })}
-            </div>
-          )}
-        </TabsContent>
-      </Tabs>
+                ) : null}
+              </>
+            )}
+          </div>
+        ) : null}
+      </div>
+
+      <div className="border-b border-border">
+        <SectionHeader
+          label="Link"
+          expanded={linksExpanded}
+          onToggle={() => setLinksExpanded((p) => !p)}
+        />
+        {linksExpanded ? (
+          <div className="flex flex-col gap-2 px-4 pb-3">
+            {sharedLinks.length === 0 ? (
+              <p className="py-2 text-center text-xs text-muted-foreground">
+                Chưa có liên kết nào được chia sẻ
+              </p>
+            ) : (
+              <>
+                {sharedLinks.slice(0, 3).map((m) => {
+                  const linkUrl = m.link_url?.trim() ?? "";
+                  const sourceKey = `drawer:${m.id || m.ts}`;
+                  const isScanning = Boolean(linkUrl && scanningExternalUrl === sourceKey);
+                  return (
+                    <Button
+                      key={m.id || m.ts}
+                      type="button"
+                      variant="ghost"
+                      disabled={!linkUrl || isScanning}
+                      aria-busy={isScanning}
+                      onClick={() => linkUrl && void openSafeExternalUrl(linkUrl, sourceKey)}
+                      className="flex h-auto w-full flex-col items-start gap-0.5 rounded-md border border-border bg-background p-2 text-left font-normal transition-colors hover:bg-accent"
+                    >
+                      <span className="w-full truncate text-xs font-medium text-foreground">
+                        {m.link_title || linkUrl}
+                      </span>
+                      <span className="flex w-full items-center gap-1 truncate text-[11px] text-muted-foreground">
+                        {isScanning ? (
+                          <>
+                            <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
+                            <span>Đang kiểm tra an toàn liên kết…</span>
+                          </>
+                        ) : (
+                          linkUrl
+                        )}
+                      </span>
+                    </Button>
+                  );
+                })}
+                {sharedLinks.length > 3 ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setInfoDrawerView("media", "links")}
+                    className="h-8 w-full text-xs font-medium"
+                  >
+                    Xem tất cả
+                  </Button>
+                ) : null}
+              </>
+            )}
+          </div>
+        ) : null}
+      </div>
 
       <div className="border-t border-border">
         <Button
