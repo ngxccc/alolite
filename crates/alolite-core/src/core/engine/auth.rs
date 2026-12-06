@@ -623,8 +623,10 @@ impl CoreEngine {
                         .await;
                         let Ok(scanned) = scan_res else {
                             if let Err(e) = scan_res {
-                                engine
-                                    .emit(CoreEvent::QrExpired(format!("Mã QR đã hết hạn ({e})")));
+                                engine.emit(CoreEvent::QrExpired {
+                                    message: format!("Mã QR đã hết hạn ({e})"),
+                                    reason: crate::core::events::AuthFailureReason::Expired,
+                                });
                             }
                             break;
                         };
@@ -683,15 +685,28 @@ impl CoreEngine {
                                         ));
                                         continue;
                                     }
-                                    engine.emit(CoreEvent::QrExpired(if msg.is_empty() {
-                                        "Bạn đã từ chối đăng nhập".into()
-                                    } else {
-                                        msg.clone()
-                                    }));
+                                    engine.emit(CoreEvent::QrExpired {
+                                        message: if msg.is_empty() {
+                                            "Bạn đã từ chối đăng nhập".into()
+                                        } else {
+                                            msg.clone()
+                                        },
+                                        reason: crate::core::events::AuthFailureReason::Rejected,
+                                    });
                                 } else {
-                                    engine.emit(CoreEvent::QrExpired(format!(
-                                        "Xác nhận trên điện thoại thất bại: {e}"
-                                    )));
+                                    let raw = e.to_string();
+                                    let reason =
+                                        match crate::core::events::AuthFailureReason::classify(&raw)
+                                        {
+                                            crate::core::events::AuthFailureReason::Unknown => {
+                                                crate::core::events::AuthFailureReason::Expired
+                                            }
+                                            classified => classified,
+                                        };
+                                    engine.emit(CoreEvent::QrExpired {
+                                        message: format!("Xác nhận trên điện thoại thất bại: {e}"),
+                                        reason,
+                                    });
                                 }
                                 break;
                             }

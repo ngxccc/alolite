@@ -596,10 +596,7 @@ fn map_quick_message_api_error(err: anyhow::Error, default_msg: &str) -> anyhow:
         if is_generic {
             return quick_message_session_error(se.code, None, default_msg);
         }
-        if se.code == ERROR_CODE_ITEM_NOT_FOUND
-            && !raw.to_lowercase().contains("not found")
-            && !raw.to_lowercase().contains("không tìm thấy")
-        {
+        if se.code == ERROR_CODE_ITEM_NOT_FOUND && !raw.to_ascii_lowercase().contains("not found") {
             return SessionError::new(
                 se.code,
                 format!("Không tìm thấy tin nhắn nhanh trên máy chủ ({raw})"),

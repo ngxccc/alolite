@@ -29,17 +29,19 @@ pub enum AuthFailureReason {
 impl AuthFailureReason {
     pub fn classify(msg: &str) -> Self {
         let lower = msg.to_ascii_lowercase();
-        if lower.contains("từ chối") || lower.contains("18010") || lower.contains("-13") {
+        if lower.contains("reject") || lower.contains("18010") || lower.contains("-13") {
             Self::Rejected
-        } else if lower.contains("hết hạn") || lower.contains("expired") {
+        } else if lower.contains("expired") {
             Self::Expired
         } else if lower.contains("captcha") {
             Self::CaptchaRequired
-        } else if lower.contains("mật khẩu") || lower.contains("password") {
+        } else if lower.contains("password") || lower.contains("invalid credential") {
             Self::InvalidCredentials
         } else if lower.contains("network")
             || lower.contains("timeout")
-            || lower.contains("kết nối")
+            || lower.contains("timed out")
+            || lower.contains("connect")
+            || lower.contains("dns")
         {
             Self::Network
         } else if lower.contains("server error") || lower.contains("http ") {
@@ -125,7 +127,10 @@ pub enum CoreEvent {
         name: String,
         avatar: Option<String>,
     },
-    QrExpired(String),
+    QrExpired {
+        message: String,
+        reason: AuthFailureReason,
+    },
     LoginSuccess {
         name: String,
         uin: String,
@@ -298,6 +303,7 @@ pub enum CoreEvent {
     UpdateDownloadStatus {
         downloading: bool,
         message: String,
+        phase: crate::core::ipc::UpdateDownloadPhase,
     },
     UpdateDownloadProgress {
         downloaded: u64,
@@ -309,6 +315,7 @@ pub enum CoreEvent {
     SettingsUpdated(AppSettings),
     PhoneSyncProgress {
         progress: f32,
+        stage: crate::protocol::sync::PhoneSyncStage,
         status: String,
     },
     PhoneSyncFinished {

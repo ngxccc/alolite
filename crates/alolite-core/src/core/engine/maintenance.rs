@@ -47,6 +47,7 @@ impl CoreEngine {
         self.emit(CoreEvent::UpdateDownloadStatus {
             downloading: true,
             message: format!("Đang tải bản cập nhật v{target_version}…"),
+            phase: crate::core::ipc::UpdateDownloadPhase::Downloading,
         });
         let sink = Arc::clone(&self.sink);
         match apply_github_release_update(
@@ -69,6 +70,7 @@ impl CoreEngine {
                         message: format!(
                             "Đã tải và mở bộ cài đặt {asset_name} (v{target_version})"
                         ),
+                        phase: crate::core::ipc::UpdateDownloadPhase::Completed,
                     });
                 }
             }
@@ -76,6 +78,7 @@ impl CoreEngine {
                 self.emit(CoreEvent::UpdateDownloadStatus {
                     downloading: false,
                     message: format!("Lỗi cập nhật: {e}"),
+                    phase: crate::core::ipc::UpdateDownloadPhase::Failed,
                 });
             }
         }

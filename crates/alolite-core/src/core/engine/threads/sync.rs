@@ -667,9 +667,13 @@ impl CoreEngine {
             &self.poll_state,
             &mut threads,
             send_phone_prompt,
-            move |progress, status| {
+            move |progress, stage, status| {
                 if store_progress.matches_account_epoch(&uin_progress, epoch) {
-                    sink_progress.emit(CoreEvent::PhoneSyncProgress { progress, status });
+                    sink_progress.emit(CoreEvent::PhoneSyncProgress {
+                        progress,
+                        stage,
+                        status,
+                    });
                 }
             },
         )
@@ -700,6 +704,7 @@ impl CoreEngine {
                             if self.store.matches_account_epoch(&uin, epoch) {
                                 sink.emit(CoreEvent::PhoneSyncProgress {
                                     progress: 1.0,
+                                    stage: crate::protocol::sync::PhoneSyncStage::Completed,
                                     status: final_msg,
                                 });
                             }

@@ -460,10 +460,7 @@ impl From<CoreEvent> for CoreEventDto {
                 qr_data_url: qr_image.to_png_data_url().unwrap_or_default(),
             },
             CoreEvent::QrScanned { name, avatar } => Self::QrScanned { name, avatar },
-            CoreEvent::QrExpired(message) => {
-                let reason = crate::core::events::AuthFailureReason::classify(&message);
-                Self::QrExpired { message, reason }
-            }
+            CoreEvent::QrExpired { message, reason } => Self::QrExpired { message, reason },
             CoreEvent::LoginSuccess { name, uin, avatar } => {
                 Self::LoginSuccess { name, uin, avatar }
             }
@@ -729,14 +726,12 @@ impl From<CoreEvent> for CoreEventDto {
             CoreEvent::UpdateDownloadStatus {
                 downloading,
                 message,
-            } => {
-                let phase = UpdateDownloadPhase::classify(downloading, &message);
-                Self::UpdateDownloadStatus {
-                    downloading,
-                    message,
-                    phase,
-                }
-            }
+                phase,
+            } => Self::UpdateDownloadStatus {
+                downloading,
+                message,
+                phase,
+            },
             CoreEvent::UpdateDownloadProgress { downloaded, total } => {
                 Self::UpdateDownloadProgress { downloaded, total }
             }
@@ -748,14 +743,15 @@ impl From<CoreEvent> for CoreEventDto {
             }
             CoreEvent::MuteEventsReceived { 0: events } => Self::MuteEventsReceived { events },
             CoreEvent::SettingsUpdated(settings) => Self::SettingsUpdated { settings },
-            CoreEvent::PhoneSyncProgress { progress, status } => {
-                let stage = crate::protocol::sync::PhoneSyncStage::classify(&status);
-                Self::PhoneSyncProgress {
-                    progress,
-                    status,
-                    stage,
-                }
-            }
+            CoreEvent::PhoneSyncProgress {
+                progress,
+                stage,
+                status,
+            } => Self::PhoneSyncProgress {
+                progress,
+                status,
+                stage,
+            },
             CoreEvent::PhoneSyncFinished {
                 threads,
                 added,
@@ -948,7 +944,7 @@ mod tests {
     #[test]
     fn core_error_dto_from_error_classifies_error_codes() {
         assert_eq!(
-            CoreErrorDto::from_error("Chưa đăng nhập tài khoản").code,
+            CoreErrorDto::from_error("not logged in").code,
             CoreErrorCode::NotLoggedIn
         );
         assert_eq!(
@@ -956,7 +952,7 @@ mod tests {
             CoreErrorCode::Network
         );
         assert_eq!(
-            CoreErrorDto::from_error("Không tìm thấy hội thoại").code,
+            CoreErrorDto::from_error("Resource not found").code,
             CoreErrorCode::NotFound
         );
         assert_eq!(
@@ -980,6 +976,42 @@ mod tests {
             CoreErrorCode::Internal
         );
     }
+
+    #[test]
+    fn core_error_dto_from_anyhow_prefers_typed_and_session_errors() {
+        let typed = anyhow::Error::new(TypedCoreError::new(
+            CoreErrorCode::NotLoggedIn,
+            "Phiên đã hết hạn",
+        ));
+        let dto = CoreErrorDto::from_anyhow(typed);
+        assert_eq!(dto.code, CoreErrorCode::NotLoggedIn);
+        assert_eq!(dto.message, "Phiên đã hết hạn");
+
+        let not_found = anyhow::Error::new(crate::protocol::session::SessionError::new(
+            212,
+            "Không tìm thấy mục",
+        ));
+        assert_eq!(
+            CoreErrorDto::from_anyhow(not_found).code,
+            CoreErrorCode::NotFound
+        );
+
+        let rate_limited =
+            anyhow::Error::new(crate::protocol::session::SessionError::new(429, "Too fast"));
+        assert_eq!(
+            CoreErrorDto::from_anyhow(rate_limited).code,
+            CoreErrorCode::RateLimited
+        );
+
+        let auth_expired = anyhow::Error::new(crate::protocol::session::SessionError::new(
+            600,
+            "Session invalid",
+        ));
+        assert_eq!(
+            CoreErrorDto::from_anyhow(auth_expired).code,
+            CoreErrorCode::NotLoggedIn
+        );
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -988,26 +1020,6 @@ pub enum UpdateDownloadPhase {
     Downloading,
     Completed,
     Failed,
-}
-
-impl UpdateDownloadPhase {
-    pub fn classify(downloading: bool, message: &str) -> Self {
-        if downloading {
-            return Self::Downloading;
-        }
-        let lower = message.to_lowercase();
-        if lower.contains("lỗi")
-            || lower.contains("thất bại")
-            || lower.contains("error")
-            || lower.contains("fail")
-        {
-            Self::Failed
-        } else if !message.trim().is_empty() {
-            Self::Completed
-        } else {
-            Self::Idle
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -1024,29 +1036,68 @@ pub enum CoreErrorCode {
     Internal,
 }
 
+#[derive(Debug, Clone)]
+pub struct TypedCoreError {
+    pub code: CoreErrorCode,
+    pub message: String,
+}
+
+impl TypedCoreError {
+    pub fn new(code: CoreErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for TypedCoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.message)
+    }
+}
+
+impl std::error::Error for TypedCoreError {}
+
 impl CoreErrorCode {
+    pub fn from_anyhow(err: &anyhow::Error) -> Self {
+        if let Some(typed) = err.downcast_ref::<TypedCoreError>() {
+            return typed.code;
+        }
+        if let Some(se) = err.downcast_ref::<crate::protocol::session::SessionError>() {
+            if crate::protocol::session::AUTH_ERROR_CODES.contains(&se.code) {
+                return Self::NotLoggedIn;
+            }
+            return match se.code {
+                429 => Self::RateLimited,
+                212 => Self::NotFound,
+                114 | 161 => Self::InvalidInput,
+                _ => Self::classify_optional(&se.message).unwrap_or(Self::Protocol),
+            };
+        }
+        if err.downcast_ref::<reqwest::Error>().is_some() {
+            return Self::Network;
+        }
+        if err.downcast_ref::<rusqlite::Error>().is_some() {
+            return Self::Storage;
+        }
+        Self::classify(&err.to_string())
+    }
+
     pub fn classify(message: &str) -> Self {
         Self::classify_optional(message).unwrap_or(Self::Internal)
     }
 
     pub fn classify_optional(message: &str) -> Option<Self> {
-        let lower = message.to_lowercase();
-        if lower.contains("chưa đăng nhập")
-            || lower.contains("not logged in")
-            || lower.contains("session expired")
-        {
+        let lower = message.to_ascii_lowercase();
+        if lower.contains("not logged in") || lower.contains("session expired") {
             Some(Self::NotLoggedIn)
-        } else if lower.contains("rate limit")
-            || lower.contains("too many")
-            || lower.contains("quá nhiều")
-        {
+        } else if lower.contains("rate limit") || lower.contains("too many") {
             Some(Self::RateLimited)
         } else if lower.contains("network")
-            || lower.contains("mạng")
             || lower.contains("timeout")
             || lower.contains("timed out")
             || lower.contains("connect")
-            || lower.contains("kết nối")
             || lower.contains("error sending request")
             || lower.contains("dns error")
             || lower.contains("offline")
@@ -1057,20 +1108,15 @@ impl CoreErrorCode {
         } else if lower.contains("zbusiness")
             || lower.contains("business account")
             || lower.contains("not a business")
-            || lower.contains("tài khoản business")
-            || lower.contains("chưa kích hoạt business")
         {
             Some(Self::BusinessAccountRequired)
-        } else if lower.contains("not found") || lower.contains("không tìm thấy") {
+        } else if lower.contains("not found") {
             Some(Self::NotFound)
-        } else if lower.contains("invalid") || lower.contains("không hợp lệ") {
+        } else if lower.contains("invalid") {
             Some(Self::InvalidInput)
         } else if lower.contains("storage") || lower.contains("db") || lower.contains("sqlite") {
             Some(Self::Storage)
-        } else if lower.contains("protocol")
-            || lower.contains("giao thức")
-            || lower.contains("parse")
-            || lower.contains("decode")
+        } else if lower.contains("protocol") || lower.contains("parse") || lower.contains("decode")
         {
             Some(Self::Protocol)
         } else {
@@ -1092,6 +1138,14 @@ impl std::fmt::Display for CoreErrorDto {
 }
 
 impl CoreErrorDto {
+    pub fn new(code: CoreErrorCode, message: impl Into<String>) -> Self {
+        let raw = message.into();
+        Self {
+            code,
+            message: sanitize_user_error_message(&raw),
+        }
+    }
+
     pub fn not_logged_in() -> Self {
         Self {
             code: CoreErrorCode::NotLoggedIn,
@@ -1114,6 +1168,12 @@ impl CoreErrorDto {
         }
     }
 
+    pub fn from_anyhow(err: anyhow::Error) -> Self {
+        let code = CoreErrorCode::from_anyhow(&err);
+        let message = sanitize_user_error_message(&err.to_string());
+        Self { code, message }
+    }
+
     pub fn from_error(err: impl std::fmt::Display) -> Self {
         let raw = err.to_string();
         let code = CoreErrorCode::classify(&raw);
@@ -1122,10 +1182,7 @@ impl CoreErrorDto {
     }
 
     pub fn internal(message: impl Into<String>) -> Self {
-        Self {
-            code: CoreErrorCode::Internal,
-            message: message.into(),
-        }
+        Self::new(CoreErrorCode::Internal, message)
     }
 }
 

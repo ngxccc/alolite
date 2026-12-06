@@ -5,7 +5,7 @@ use anyhow::Result;
 
 use super::controls::{cancel_phone_sync, request_phone_sync_with_temp_key};
 use super::history::PAGE;
-use super::{next_cursor, SyncState};
+use super::{next_cursor, PhoneSyncStage, SyncState};
 use crate::protocol::messaging::polling::{
     get_chat_from_polling, get_cloud_messages, get_last_msgs, PollState,
 };
@@ -57,7 +57,7 @@ pub async fn fetch_phone_messages<F>(
     mut on_progress: F,
 ) -> Result<PhoneFetchOutcome>
 where
-    F: FnMut(f32, String),
+    F: FnMut(f32, PhoneSyncStage, String),
 {
     require_login(s)?;
     let pub_key = sync_state.generate_sync_public_key();
@@ -70,10 +70,19 @@ where
 
         'prompt_attempt: loop {
             sync_state.set_last_mobile_sync_status(None);
+            sync_state.set_last_mobile_sync_stage(None);
             if retried_empty_temp_key {
-                on_progress(0.08, "Đang gửi lại yêu cầu xác nhận…".to_string());
+                on_progress(
+                    0.08,
+                    PhoneSyncStage::WaitingConfirmation,
+                    "Đang gửi lại yêu cầu xác nhận…".to_string(),
+                );
             } else {
-                on_progress(0.05, "Đang gửi yêu cầu tới Zalo điện thoại…".to_string());
+                on_progress(
+                    0.05,
+                    PhoneSyncStage::WaitingConfirmation,
+                    "Đang gửi yêu cầu tới Zalo điện thoại…".to_string(),
+                );
             }
             match request_phone_sync_with_temp_key(s, &pub_key, &temp_key).await {
                 Ok(ack) => {
@@ -94,6 +103,7 @@ where
                         );
                         on_progress(
                             1.0,
+                            PhoneSyncStage::Failed,
                             "Không thể gửi yêu cầu đồng bộ tới điện thoại. Vui lòng thử lại hoặc kiểm tra phiên đăng nhập.".to_string(),
                         );
                         return Err(e);
@@ -107,6 +117,7 @@ where
                     );
                     on_progress(
                         1.0,
+                        PhoneSyncStage::Failed,
                         "Không thể gửi yêu cầu đồng bộ tới điện thoại. Vui lòng thử lại hoặc kiểm tra phiên đăng nhập.".to_string(),
                     );
                     return Err(e);
@@ -125,24 +136,30 @@ where
                         cancelled: true,
                     });
                 }
-                if let Some(st) = &sync_state.last_mobile_sync_status() {
-                    if st.contains("đã xác nhận")
-                        || st.contains("đang nén")
-                        || st.contains("giải mã")
-                        || st.contains("Đã nhận gói đồng bộ")
-                        || st.contains("thành công")
-                    {
+                if let Some(st) = sync_state.last_mobile_sync_status() {
+                    let stage = sync_state
+                        .last_mobile_sync_stage()
+                        .unwrap_or(PhoneSyncStage::WaitingConfirmation);
+                    if matches!(
+                        stage,
+                        PhoneSyncStage::Confirmed
+                            | PhoneSyncStage::Compressing
+                            | PhoneSyncStage::Uploading
+                            | PhoneSyncStage::Downloading
+                            | PhoneSyncStage::Decrypting
+                            | PhoneSyncStage::Completed
+                    ) {
                         confirmed = true;
-                        on_progress(0.25, st.clone());
+                        on_progress(0.25, stage, st);
                         break 'prompt_attempt;
-                    } else if st.contains("từ chối") {
-                        on_progress(1.0, st.clone());
+                    } else if stage == PhoneSyncStage::Rejected {
+                        on_progress(1.0, PhoneSyncStage::Rejected, st);
                         return Ok(PhoneFetchOutcome {
                             before_total,
                             cancelled: true,
                         });
                     } else if should_retry_with_empty_temp_key(
-                        st,
+                        &st,
                         &temp_key,
                         retried_empty_temp_key,
                     ) {
@@ -155,12 +172,13 @@ where
                         temp_key.clear();
                         sync_state.set_latest_mobile_temp_key("");
                         sync_state.set_last_mobile_sync_status(None);
+                        sync_state.set_last_mobile_sync_stage(None);
                         continue 'prompt_attempt;
-                    } else if st.contains("thất bại") || st.contains("Không thể") {
-                        on_progress(1.0, st.clone());
+                    } else if stage == PhoneSyncStage::Failed {
+                        on_progress(1.0, PhoneSyncStage::Failed, st.clone());
                         return Err(anyhow::anyhow!("{st}"));
                     } else {
-                        on_progress(0.12, st.clone());
+                        on_progress(0.12, stage, st);
                     }
                 }
                 tokio::time::sleep(Duration::from_millis(500)).await;
@@ -182,15 +200,15 @@ where
                         cancelled: true,
                     });
                 }
-                if let Some(st) = &sync_state.last_mobile_sync_status() {
-                    if st.contains("thành công")
-                        || st.contains("Không thể")
-                        || st.contains("thất bại")
-                    {
-                        on_progress(0.45, st.clone());
+                if let Some(st) = sync_state.last_mobile_sync_status() {
+                    let stage = sync_state
+                        .last_mobile_sync_stage()
+                        .unwrap_or(PhoneSyncStage::Downloading);
+                    if matches!(stage, PhoneSyncStage::Completed | PhoneSyncStage::Failed) {
+                        on_progress(0.45, stage, st);
                         break;
                     } else {
-                        on_progress(0.35, st.clone());
+                        on_progress(0.35, stage, st);
                     }
                 }
                 tokio::time::sleep(Duration::from_millis(500)).await;
@@ -214,7 +232,11 @@ where
             (0.10_f32, 0.20_f32, 0.35_f32, 0.25_f32, 0.60_f32, 0.35_f32)
         };
 
-    on_progress(queue_base, "Đang nhận tin nhắn hàng đợi…".to_string());
+    on_progress(
+        queue_base,
+        PhoneSyncStage::FetchingQueue,
+        "Đang nhận tin nhắn hàng đợi…".to_string(),
+    );
     for batch_idx in 0..5 {
         if sync_state.phone_cancel.load(Ordering::Relaxed) {
             #[allow(
@@ -238,6 +260,7 @@ where
         batch.merge_read_points_into(threads);
         on_progress(
             queue_base + ((batch_idx as f32 + 1.0) / 5.0) * queue_span,
+            PhoneSyncStage::FetchingQueue,
             format!("Đang nhận lô hàng đợi #{}…", batch_idx + 1),
         );
         if !batch.more && !batch.has_reset {
@@ -245,7 +268,11 @@ where
         }
     }
 
-    on_progress(threads_base, "Đang đồng bộ hội thoại…".to_string());
+    on_progress(
+        threads_base,
+        PhoneSyncStage::SyncingThreads,
+        "Đang đồng bộ hội thoại…".to_string(),
+    );
     if let Ok(preview_batch) = get_last_msgs(s, &[]).await {
         preview_batch.merge_into(threads);
     }
@@ -277,6 +304,7 @@ where
         let frac = threads_base + threads_span * ((idx + 1) as f32 / total_chunks as f32);
         on_progress(
             frac,
+            PhoneSyncStage::SyncingThreads,
             format!("Đang đồng bộ hội thoại ({}/{total_chunks})…", idx + 1),
         );
         tokio::time::sleep(Duration::from_millis(120)).await;
@@ -315,6 +343,7 @@ where
         let frac = cloud_base + cloud_span * ((pos + 1) as f32 / total_cm as f32);
         on_progress(
             frac,
+            PhoneSyncStage::SyncingThreads,
             format!("Đang đồng bộ: {tname} ({}/{total_cm})…", pos + 1),
         );
         if let Ok(cm_page) = get_cloud_messages(s, &tid, "0", false, PAGE).await {
@@ -328,7 +357,11 @@ where
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
 
-    on_progress(0.96, "Đang lưu lịch sử tin nhắn…".to_string());
+    on_progress(
+        0.96,
+        PhoneSyncStage::SavingHistory,
+        "Đang lưu lịch sử tin nhắn…".to_string(),
+    );
     resolve_thread_names(s, threads).await;
     deduplicate_threads(threads, None);
 
@@ -344,7 +377,7 @@ pub fn format_phone_sync_final_message(
     active_threads: usize,
 ) -> String {
     if let Some(phone_note) = sync_state.last_mobile_sync_status() {
-        if phone_note.contains("thành công") {
+        if sync_state.last_mobile_sync_stage() == Some(PhoneSyncStage::Completed) {
             phone_note
         } else if added > 0 {
             format!(

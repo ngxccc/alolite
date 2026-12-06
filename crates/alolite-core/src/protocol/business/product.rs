@@ -734,18 +734,8 @@ mod tests {
         std::fs::write(&empty, b"").expect("write empty");
         assert!(load_validated_product_photo(&empty).is_err());
 
-        let toid_err = encode_upload_product_photo_params("imei", "  ", "a.png", 10, 1)
-            .expect_err("empty toid");
-        assert_eq!(
-            crate::core::ipc::CoreErrorCode::classify(&toid_err.to_string()),
-            crate::core::ipc::CoreErrorCode::InvalidInput
-        );
-        let proto_err = parse_product_view_response(&json!({"error_code": 0, "data": {}}))
-            .expect_err("empty view");
-        assert_eq!(
-            crate::core::ipc::CoreErrorCode::classify(&proto_err.to_string()),
-            crate::core::ipc::CoreErrorCode::Protocol
-        );
+        assert!(encode_upload_product_photo_params("imei", "  ", "a.png", 10, 1).is_err());
+        assert!(parse_product_view_response(&json!({"error_code": 0, "data": {}})).is_err());
 
         #[cfg(unix)]
         {

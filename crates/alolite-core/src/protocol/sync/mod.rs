@@ -61,46 +61,6 @@ pub enum PhoneSyncStage {
     Failed,
 }
 
-impl PhoneSyncStage {
-    pub fn classify(status: &str) -> Self {
-        let lower = status.to_lowercase();
-        if lower.contains("từ chối") || lower.contains("reject") {
-            Self::Rejected
-        } else if lower.contains("lỗi")
-            || lower.contains("thất bại")
-            || lower.contains("fail")
-            || lower.contains("không thể")
-        {
-            Self::Failed
-        } else if lower.contains("hoàn tất")
-            || lower.contains("thành công")
-            || lower.contains("xong")
-            || lower.contains("complete")
-        {
-            Self::Completed
-        } else if lower.contains("lưu lịch sử") || lower.contains("đang lưu") {
-            Self::SavingHistory
-        } else if lower.contains("hàng đợi") {
-            Self::FetchingQueue
-        } else if lower.contains("đồng bộ hội thoại") || lower.contains("đang đồng bộ:")
-        {
-            Self::SyncingThreads
-        } else if lower.contains("giải mã") || lower.contains("decrypt") {
-            Self::Decrypting
-        } else if lower.contains("tải dữ liệu lên") || lower.contains("upload") {
-            Self::Uploading
-        } else if lower.contains("tải") || lower.contains("download") {
-            Self::Downloading
-        } else if lower.contains("nén") || lower.contains("compress") {
-            Self::Compressing
-        } else if lower.contains("đã xác nhận") || lower.contains("confirmed") {
-            Self::Confirmed
-        } else {
-            Self::WaitingConfirmation
-        }
-    }
-}
-
 #[derive(Debug, Default)]
 pub struct SyncState {
     pub cloud_cancel: AtomicBool,
@@ -241,36 +201,23 @@ mod tests {
     }
 
     #[test]
-    fn phone_sync_stage_classifies_all_progress_messages_accurately() {
+    fn sync_state_tracks_explicit_phone_sync_stage() {
+        let state = SyncState::default();
+        assert_eq!(state.last_mobile_sync_stage(), None);
+
+        state.set_last_mobile_sync_stage(Some(PhoneSyncStage::Confirmed));
         assert_eq!(
-            PhoneSyncStage::classify("Đang gửi yêu cầu tới Zalo điện thoại…"),
-            PhoneSyncStage::WaitingConfirmation
+            state.last_mobile_sync_stage(),
+            Some(PhoneSyncStage::Confirmed)
         );
+
+        state.set_last_mobile_sync_stage(Some(PhoneSyncStage::Completed));
         assert_eq!(
-            PhoneSyncStage::classify("Đang nhận tin nhắn hàng đợi…"),
-            PhoneSyncStage::FetchingQueue
+            state.last_mobile_sync_stage(),
+            Some(PhoneSyncStage::Completed)
         );
-        assert_eq!(
-            PhoneSyncStage::classify("Đang nhận lô hàng đợi #2…"),
-            PhoneSyncStage::FetchingQueue
-        );
-        assert_eq!(
-            PhoneSyncStage::classify("Đang đồng bộ hội thoại (1/4)…"),
-            PhoneSyncStage::SyncingThreads
-        );
-        assert_eq!(
-            PhoneSyncStage::classify("Đang đồng bộ: Cloud của tôi (1/2)…"),
-            PhoneSyncStage::SyncingThreads
-        );
-        assert_eq!(
-            PhoneSyncStage::classify("Đang lưu lịch sử tin nhắn…"),
-            PhoneSyncStage::SavingHistory
-        );
-        assert_eq!(
-            PhoneSyncStage::classify(
-                "Điện thoại đã xác nhận đồng bộ — đang nén và đóng gói tin nhắn…"
-            ),
-            PhoneSyncStage::Compressing
-        );
+
+        state.set_last_mobile_sync_stage(None);
+        assert_eq!(state.last_mobile_sync_stage(), None);
     }
 }

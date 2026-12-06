@@ -438,31 +438,31 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.dispatch_business_command(biz_cmd)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::SyncQuickMessages { force_full } => {
                 self.require_authenticated().await?;
                 self.sync_quick_messages(force_full)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::CreateQuickMessage { draft } => {
                 self.require_authenticated().await?;
                 self.create_quick_message_item(draft)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::UpdateQuickMessage { item_id, draft } => {
                 self.require_authenticated().await?;
                 self.update_quick_message_item(item_id, draft)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::DeleteQuickMessages { item_ids } => {
                 self.require_authenticated().await?;
                 self.delete_quick_message_items(item_ids)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::StartCall {
                 peer_id,

@@ -652,6 +652,9 @@ impl CoreEngine {
                     engine
                         .sync_state
                         .set_last_mobile_sync_status(Some(status_dl.clone()));
+                    engine
+                        .sync_state
+                        .set_last_mobile_sync_stage(Some(crate::protocol::sync::PhoneSyncStage::Downloading));
                     engine.emit(CoreEvent::StatusUpdate(status_dl));
 
                     match compose_import_mobile_backup(
@@ -675,6 +678,9 @@ impl CoreEngine {
                             engine
                                 .sync_state
                                 .set_last_mobile_sync_status(Some(note.clone()));
+                            engine
+                                .sync_state
+                                .set_last_mobile_sync_stage(Some(crate::protocol::sync::PhoneSyncStage::Completed));
                             engine.emit(CoreEvent::StatusUpdate(note));
                             let threads = engine.store.load_cached_threads_for(&uin).await;
                             if engine.store.matches_account_epoch(&uin, epoch) {
@@ -690,6 +696,9 @@ impl CoreEngine {
                             engine
                                 .sync_state
                                 .set_last_mobile_sync_status(Some(err_note.clone()));
+                            engine
+                                .sync_state
+                                .set_last_mobile_sync_stage(Some(crate::protocol::sync::PhoneSyncStage::Failed));
                             engine.emit(CoreEvent::StatusUpdate(err_note));
                         }
                     }
@@ -725,6 +734,9 @@ impl CoreEngine {
                         engine
                             .sync_state
                             .set_last_mobile_sync_status(Some(note.clone()));
+                        engine.sync_state.set_last_mobile_sync_stage(Some(
+                            crate::protocol::sync::PhoneSyncStage::Decrypting,
+                        ));
                         engine.emit(CoreEvent::StatusUpdate(note));
                         if let Err(err) = fetch_sync_v2_meta(&s_sync, &url).await {
                             crate::logger::log_error("sync", &format!("fetch_sync_v2_meta: {err}"));
@@ -734,6 +746,9 @@ impl CoreEngine {
                         engine
                             .sync_state
                             .set_last_mobile_sync_status(Some(note.clone()));
+                        engine.sync_state.set_last_mobile_sync_stage(Some(
+                            crate::protocol::sync::PhoneSyncStage::Downloading,
+                        ));
                         engine.emit(CoreEvent::StatusUpdate(note));
 
                         match compose_import_sync_v2_messages(
@@ -755,6 +770,9 @@ impl CoreEngine {
                                 engine
                                     .sync_state
                                     .set_last_mobile_sync_status(Some(fin.clone()));
+                                engine.sync_state.set_last_mobile_sync_stage(Some(
+                                    crate::protocol::sync::PhoneSyncStage::Completed,
+                                ));
                                 engine.emit(CoreEvent::StatusUpdate(fin));
                                 let threads = engine.store.load_cached_threads_for(&uin).await;
                                 if engine.store.matches_account_epoch(&uin, epoch) {
@@ -769,6 +787,9 @@ impl CoreEngine {
                                 engine
                                     .sync_state
                                     .set_last_mobile_sync_status(Some(err.clone()));
+                                engine.sync_state.set_last_mobile_sync_stage(Some(
+                                    crate::protocol::sync::PhoneSyncStage::Failed,
+                                ));
                                 engine.emit(CoreEvent::StatusUpdate(err));
                             }
                         }
