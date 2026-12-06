@@ -886,4 +886,39 @@ describe("mergeThreadInto recall preservation", () => {
     };
     expect(canAdminDeleteMessage(groupThread, "u1", preservedRecalled)).toBe(false);
   });
+
+  it("matches peer recall by client_message_id without appending a duplicate recalled bubble", () => {
+    const original = {
+      id: "7777777777",
+      client_message_id: "1764996390000",
+      kind: "text" as const,
+      sender: "ND",
+      sender_id: "u1",
+      text: "test",
+      time: "11:46",
+      is_outgoing: false,
+      ts: 1000,
+    };
+    const recallViaCliId = {
+      id: "8888888888",
+      client_message_id: "1764996390000",
+      kind: "recall" as const,
+      sender: "ND",
+      sender_id: "u1",
+      text: "[Tin nhắn đã thu hồi]",
+      time: "11:46",
+      is_outgoing: false,
+      ts: 2000,
+      is_recalled: true,
+    };
+    const existing = { ...thread("t1", 1000), messages: [original] };
+    const incoming = { ...thread("t1", 2000), messages: [recallViaCliId] };
+
+    const merged = mergeThreadInto(existing, incoming, true);
+    expect(merged.messages).toHaveLength(1);
+    expect(merged.messages[0]?.id).toBe("7777777777");
+    expect(merged.messages[0]?.text).toBe("test");
+    expect(merged.messages[0]?.is_recalled).toBe(true);
+    expect(merged.preview).toBe("[Đã thu hồi] test");
+  });
 });

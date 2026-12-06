@@ -27,6 +27,14 @@ const UPDATE_MESSAGE_RECALL_OVERWRITE_SQL: &str = "UPDATE messages
      WHERE msg_id = ?1
        AND (is_recalled = 0 OR msg_type IS NOT 'chat.undo' OR text IS NOT ?2 OR text_folded IS NOT ?3 OR raw_json <> '')";
 
+const FIND_MESSAGE_ID_BY_CLIENT_ID_SQL: &str = "SELECT msg_id
+     FROM messages
+     WHERE thread_id = ?1
+       AND (msg_id = ?2
+            OR (raw_json <> '' AND (json_extract(raw_json, '$.client_message_id') = ?2
+                                    OR json_extract(raw_json, '$.cliMsgId') = ?2)))
+     LIMIT 1";
+
 const MESSAGE_COUNT_SQL: &str = "SELECT count(*) FROM messages";
 
 const OLDEST_MSG_ID_SQL: &str = "SELECT msg_id FROM messages
@@ -84,6 +92,7 @@ pub(super) struct MessageUpsertStmts<'conn> {
     update: CachedStatement<'conn>,
     recall_preserve: CachedStatement<'conn>,
     recall_overwrite: CachedStatement<'conn>,
+    find_by_client_id: CachedStatement<'conn>,
 }
 
 impl<'conn> MessageUpsertStmts<'conn> {
@@ -93,6 +102,7 @@ impl<'conn> MessageUpsertStmts<'conn> {
             update: conn.prepare_cached(UPDATE_MESSAGE_SQL)?,
             recall_preserve: conn.prepare_cached(UPDATE_MESSAGE_RECALL_PRESERVE_SQL)?,
             recall_overwrite: conn.prepare_cached(UPDATE_MESSAGE_RECALL_OVERWRITE_SQL)?,
+            find_by_client_id: conn.prepare_cached(FIND_MESSAGE_ID_BY_CLIENT_ID_SQL)?,
         })
     }
 
@@ -104,6 +114,45 @@ impl<'conn> MessageUpsertStmts<'conn> {
         let is_recalled = msg.is_recalled
             || matches!(msg.msg_type.as_str(), "chat.undo" | "undo" | "31")
             || msg.text.trim() == RECALLED_PLACEHOLDER;
+        // For incoming recalls, resolve an existing row by client_message_id (or msg_id alias)
+        // before inserting so cliMsgId-only recalls update the original row instead of duplicating it.
+        if is_recalled {
+            let mut matched_id: Option<String> = None;
+            let mut candidates: Vec<String> = Vec::new();
+            if !msg.msg_id.is_empty() {
+                candidates.push(msg.msg_id.clone());
+            }
+            if let Some(cid) = msg.client_message_id() {
+                if !cid.is_empty() && !candidates.contains(&cid) {
+                    candidates.push(cid);
+                }
+            }
+            for cand in &candidates {
+                if let Ok(found) = self
+                    .find_by_client_id
+                    .query_row(params![msg.thread_id, cand], |row| row.get::<_, String>(0))
+                {
+                    matched_id = Some(found);
+                    break;
+                }
+            }
+            if let Some(target_msg_id) = matched_id {
+                match policy {
+                    RecallPolicy::Preserve => {
+                        self.recall_preserve.execute(params![target_msg_id])?;
+                    }
+                    RecallPolicy::Overwrite => {
+                        let placeholder_folded = strip_vn_diacritics(RECALLED_PLACEHOLDER);
+                        self.recall_overwrite.execute(params![
+                            target_msg_id,
+                            RECALLED_PLACEHOLDER,
+                            placeholder_folded,
+                        ])?;
+                    }
+                }
+                return Ok(false);
+            }
+        }
         let text_folded = strip_vn_diacritics(&msg.text);
         let sender_name_folded = strip_vn_diacritics(&msg.sender_name);
         let rows = self.insert.execute(params![
@@ -1638,5 +1687,45 @@ mod tests {
         let stored_ow = &store.messages_for("t1", 10).unwrap()[0];
         assert!(stored_ow.is_recalled);
         assert_eq!(stored_ow.text, RECALLED_PLACEHOLDER);
+    }
+
+    #[test]
+    fn recall_matched_by_client_message_id_updates_original_row_without_duplicate() {
+        let mut store = MessageStore::open(":memory:").unwrap();
+        let orig = StoredMessage {
+            msg_id: "7777777777".into(),
+            thread_id: "t1".into(),
+            sender_id: "u1".into(),
+            sender_name: "ND".into(),
+            text: "test".into(),
+            msg_type: "chat.text".into(),
+            ts: 1_000,
+            is_outgoing: false,
+            raw_json: r#"{"client_message_id":"1764996390000"}"#.into(),
+            is_recalled: false,
+        };
+        assert!(store.upsert_message(&orig).unwrap());
+
+        let recall_via_cli = StoredMessage {
+            msg_id: "1764996390000".into(),
+            thread_id: "t1".into(),
+            sender_id: "u1".into(),
+            sender_name: "ND".into(),
+            text: RECALLED_PLACEHOLDER.into(),
+            msg_type: "chat.undo".into(),
+            ts: 2_000,
+            is_outgoing: false,
+            raw_json: r#"{"client_message_id":"1764996390000"}"#.into(),
+            is_recalled: true,
+        };
+        assert!(!store
+            .upsert_message_with_policy(&recall_via_cli, RecallPolicy::Preserve)
+            .unwrap());
+
+        let msgs = store.messages_for("t1", 10).unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].msg_id, "7777777777");
+        assert_eq!(msgs[0].text, "test");
+        assert!(msgs[0].is_recalled);
     }
 }

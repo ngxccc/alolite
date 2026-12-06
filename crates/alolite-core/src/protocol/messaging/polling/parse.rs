@@ -256,34 +256,136 @@ impl QuoteWireData {
     }
 }
 
+fn non_zero_wire_id(v: Option<&Value>) -> Option<String> {
+    let raw = field_str(v)?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "0" || trimmed.starts_with('-') {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UndoTargetRef {
+    pub server_id: Option<String>,
+    pub client_id: Option<String>,
+}
+
+impl UndoTargetRef {
+    fn merge(&mut self, other: Self) {
+        if self.server_id.is_none() {
+            self.server_id = other.server_id;
+        }
+        if self.client_id.is_none() {
+            self.client_id = other.client_id;
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.server_id.is_none() && self.client_id.is_none()
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UndoContentWireData {
     #[serde(rename = "globalMsgId")]
     pub global_msg_id: Option<Value>,
+    #[serde(rename = "globalMsgIdUndo")]
+    pub global_msg_id_undo: Option<Value>,
     #[serde(rename = "msgId")]
     pub msg_id: Option<Value>,
+    #[serde(rename = "msgIdUndo")]
+    pub msg_id_undo: Option<Value>,
+    #[serde(rename = "realMsgId")]
+    pub real_msg_id: Option<Value>,
+    #[serde(rename = "undoMsgId")]
+    pub undo_msg_id: Option<Value>,
+    #[serde(rename = "rMsgId")]
+    pub r_msg_id: Option<Value>,
     #[serde(rename = "cliMsgId")]
     pub cli_msg_id: Option<Value>,
+    #[serde(rename = "cliMsgIdUndo")]
+    pub cli_msg_id_undo: Option<Value>,
+    #[serde(rename = "rClientMsgId")]
+    pub r_client_msg_id: Option<Value>,
+    #[serde(rename = "clientId")]
+    pub client_id: Option<Value>,
+    #[serde(rename = "params")]
+    pub params: Option<Value>,
+    #[serde(rename = "data")]
+    pub data: Option<Value>,
 }
 
 impl UndoContentWireData {
-    pub fn target_id(&self) -> Option<String> {
-        [&self.global_msg_id, &self.msg_id, &self.cli_msg_id]
+    pub fn target_ref(&self) -> UndoTargetRef {
+        let mut out = UndoTargetRef {
+            server_id: [
+                &self.global_msg_id,
+                &self.global_msg_id_undo,
+                &self.real_msg_id,
+                &self.undo_msg_id,
+                &self.r_msg_id,
+                &self.msg_id_undo,
+                &self.msg_id,
+            ]
             .into_iter()
-            .find_map(|f| field_str(f.as_ref()))
+            .find_map(|f| non_zero_wire_id(f.as_ref())),
+            client_id: [
+                &self.cli_msg_id_undo,
+                &self.cli_msg_id,
+                &self.r_client_msg_id,
+                &self.client_id,
+            ]
+            .into_iter()
+            .find_map(|f| non_zero_wire_id(f.as_ref())),
+        };
+        if let Some(params) = self.params.as_ref() {
+            out.merge(Self::extract_target_ref(params));
+        }
+        if let Some(data) = self.data.as_ref() {
+            out.merge(Self::extract_target_ref(data));
+        }
+        out
     }
 
-    pub fn from_undo_content(raw: &Value) -> Option<String> {
+    pub fn extract_target_ref(raw: &Value) -> UndoTargetRef {
         match raw {
-            Value::Object(_) => Self::from_value(raw).target_id(),
+            Value::Object(_) => Self::from_value(raw).target_ref(),
             Value::String(s) if s.trim().starts_with('{') => {
                 serde_json::from_str::<Value>(s.trim())
                     .ok()
-                    .and_then(|parsed| Self::from_value(&parsed).target_id())
+                    .map(|parsed| Self::from_value(&parsed).target_ref())
+                    .unwrap_or_default()
             }
-            _ => None,
+            _ => UndoTargetRef::default(),
         }
+    }
+
+    pub fn extract_from_envelope(it: &Value, raw_content: Option<&Value>) -> UndoTargetRef {
+        let mut out = raw_content
+            .map(Self::extract_target_ref)
+            .unwrap_or_default();
+        if let Some(params) = it.get("params") {
+            out.merge(Self::extract_target_ref(params));
+        }
+        // Check explicit undo-target keys on the outer envelope (never the undo packet's own msgId/cliMsgId).
+        let outer = Self::from_value(it);
+        out.merge(UndoTargetRef {
+            server_id: [
+                &outer.global_msg_id_undo,
+                &outer.real_msg_id,
+                &outer.undo_msg_id,
+                &outer.r_msg_id,
+                &outer.msg_id_undo,
+            ]
+            .into_iter()
+            .find_map(|f| non_zero_wire_id(f.as_ref())),
+            client_id: [&outer.cli_msg_id_undo, &outer.r_client_msg_id]
+                .into_iter()
+                .find_map(|f| non_zero_wire_id(f.as_ref())),
+        });
+        out
     }
 }
 
@@ -660,13 +762,28 @@ pub(super) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
         };
     }
 
-    let undo_target_id = if is_undo_type {
-        raw_content_val.and_then(UndoContentWireData::from_undo_content)
+    let undo_target = if is_undo_type {
+        UndoContentWireData::extract_from_envelope(it, raw_content_val)
     } else {
-        None
+        UndoTargetRef::default()
     };
 
-    let msg_id = undo_target_id.unwrap_or_else(|| wire.message_id());
+    let msg_id = if is_undo_type && !undo_target.is_empty() {
+        undo_target
+            .server_id
+            .clone()
+            .or_else(|| undo_target.client_id.clone())
+            .unwrap_or_else(|| wire.message_id())
+    } else {
+        wire.message_id()
+    };
+    let client_message_id = if is_undo_type {
+        undo_target
+            .client_id
+            .unwrap_or_else(|| wire.client_message_id())
+    } else {
+        wire.client_message_id()
+    };
 
     if content.is_empty() && msg_id.is_empty() {
         return None;
@@ -717,7 +834,7 @@ pub(super) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
         kind,
         poll_id,
         id: msg_id,
-        client_message_id: wire.client_message_id(),
+        client_message_id,
         wire_ref: WireMessageRef::from_raw(it),
         sender: display_sender,
         sender_id,
@@ -940,5 +1057,40 @@ mod tests {
             parsed.link_desc.as_deref(),
             Some("Summary Implements Zalo's scanURL link safety check")
         );
+    }
+
+    #[test]
+    fn parse_chat_undo_extracts_target_from_nested_params_and_zero_global_id() {
+        let nested_params = serde_json::json!({
+            "msgId": "999999",
+            "cliMsgId": "1764996409999",
+            "uidFrom": "12345",
+            "msgType": "chat.undo",
+            "ts": "1764996409999",
+            "content": {
+                "title": "",
+                "params": r#"{"globalMsgId":777777,"cliMsgId":1764996390000,"deleteMsg":0}"#
+            }
+        });
+        let parsed = parse_chat_message(&nested_params).unwrap();
+        assert!(parsed.is_recalled);
+        assert_eq!(parsed.id, "777777");
+        assert_eq!(parsed.client_message_id, "1764996390000");
+
+        let zero_global = serde_json::json!({
+            "msgId": "888888",
+            "cliMsgId": "1764996408888",
+            "uidFrom": "12345",
+            "msgType": "chat.undo",
+            "ts": "1764996408888",
+            "content": {
+                "globalMsgId": 0,
+                "cliMsgId": "1764996390001"
+            }
+        });
+        let parsed_zero = parse_chat_message(&zero_global).unwrap();
+        assert!(parsed_zero.is_recalled);
+        assert_eq!(parsed_zero.id, "1764996390001");
+        assert_eq!(parsed_zero.client_message_id, "1764996390001");
     }
 }

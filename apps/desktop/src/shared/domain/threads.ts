@@ -504,10 +504,17 @@ function mergeMessages(
   for (const m of incomingMessages) {
     const key = m.id || m.client_message_id || `${m.ts}:${m.sender}:${m.text}`;
     let matchedKey = seen.has(key) ? key : undefined;
+    const incomingIsRecall = isRecalledMessage(m);
     if (!matchedKey && m.client_message_id) {
       const byClient = clientKeyToMapKey.get(m.client_message_id);
-      if (byClient?.startsWith("out_")) {
+      if (byClient && (byClient.startsWith("out_") || incomingIsRecall)) {
         matchedKey = byClient;
+      }
+    }
+    if (!matchedKey && incomingIsRecall && m.id) {
+      const byIdAsClient = clientKeyToMapKey.get(m.id);
+      if (byIdAsClient) {
+        matchedKey = byIdAsClient;
       }
     }
     if (!matchedKey) {
@@ -521,7 +528,8 @@ function mergeMessages(
     }
     const prev = matchedKey ? seen.get(matchedKey) : undefined;
     if (prev && matchedKey) {
-      if (matchedKey !== key) {
+      const targetKey = incomingIsRecall && prev.id ? matchedKey : key;
+      if (matchedKey !== targetKey) {
         seen.delete(matchedKey);
       }
       const incNonNumeric = Boolean(m.sender) && !NUMERIC_SENDER_REGEX.test(m.sender.trim());
@@ -531,16 +539,17 @@ function mergeMessages(
       const prevRecalled = isRecalledMessage(prev);
       const isRecalled = prevRecalled || incomingRecalled;
       if (incomingRecalled && preserveRecalledMessages && hasOriginalMessageContent(prev)) {
-        seen.set(key, {
+        seen.set(targetKey, {
           ...prev,
           is_recalled: true,
           sender: incNonNumeric ? m.sender : prev.sender || m.sender,
           sender_id: m.sender_id ?? prev.sender_id,
         });
       } else if (incomingRecalled) {
-        seen.set(key, {
+        seen.set(targetKey, {
           ...prev,
           ...m,
+          id: prev.id || m.id,
           ts: prev.ts > 0 ? prev.ts : m.ts,
           time: prev.ts > 0 ? prev.time : m.time,
           kind: "recall",
@@ -561,7 +570,7 @@ function mergeMessages(
           sender_id: m.sender_id ?? prev.sender_id,
         });
       } else if (prevRecalled && !preserveRecalledMessages) {
-        seen.set(key, {
+        seen.set(targetKey, {
           ...prev,
           is_recalled: true,
           kind: "recall",
@@ -571,7 +580,7 @@ function mergeMessages(
         });
       } else {
         const resolvedKind = m.kind && m.kind !== "unknown" ? m.kind : prev.kind;
-        seen.set(key, {
+        seen.set(targetKey, {
           ...prev,
           ...m,
           kind: resolvedKind,

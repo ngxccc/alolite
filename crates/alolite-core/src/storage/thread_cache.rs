@@ -361,8 +361,16 @@ pub(crate) fn merge_thread_updates_in_memory_with_policy(
             let mut added_msg = false;
             let mut recalled_msg = false;
             for m in &inc.messages {
-                if !m.id.is_empty() {
-                    if let Some(em) = existing.messages.iter_mut().find(|em| em.id == m.id) {
+                let inc_recalled = m.is_recalled_message();
+                if !m.id.is_empty() || (inc_recalled && !m.client_message_id.is_empty()) {
+                    if let Some(em) = existing.messages.iter_mut().find(|em| {
+                        (!m.id.is_empty()
+                            && (em.id == m.id || (inc_recalled && em.client_message_id == m.id)))
+                            || (inc_recalled
+                                && !m.client_message_id.is_empty()
+                                && (em.client_message_id == m.client_message_id
+                                    || em.id == m.client_message_id))
+                    }) {
                         if m.is_recalled_message() {
                             let before = (em.is_recalled, em.text.clone(), em.kind);
                             em.reconcile_incoming_with_policy(m.clone(), false, policy);
