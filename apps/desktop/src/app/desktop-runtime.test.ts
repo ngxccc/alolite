@@ -155,6 +155,8 @@ describe("startDesktopRuntime", () => {
           unlistenScreenshotCapturedCalls += 1;
         });
       },
+      onScreenshotSaved: () => Promise.resolve(noop),
+      setScreenshotSilentSave: () => Promise.resolve(),
       onScreenshotError: (cb) => {
         emitScreenshotError = cb;
         return Promise.resolve(() => {
@@ -262,6 +264,8 @@ describe("startDesktopRuntime", () => {
         return Promise.resolve(noop);
       },
       onScreenshotCaptured: () => Promise.resolve(noop),
+      onScreenshotSaved: () => Promise.resolve(noop),
+      setScreenshotSilentSave: () => Promise.resolve(),
       onScreenshotError: () => Promise.resolve(noop),
       bootstrapState: () => bootDeferred.promise,
       takePendingDeepLink: () => Promise.resolve(null),
@@ -322,6 +326,8 @@ describe("startDesktopRuntime", () => {
       onCoreEvent: () => coreListenDeferred.promise,
       onDeepLink: () => dlListenDeferred.promise,
       onScreenshotCaptured: () => shotListenDeferred.promise,
+      onScreenshotSaved: () => Promise.resolve(noop),
+      setScreenshotSilentSave: () => Promise.resolve(),
       onScreenshotError: () => shotErrListenDeferred.promise,
       bootstrapState: () => bootDeferred.promise,
       takePendingDeepLink: () => {

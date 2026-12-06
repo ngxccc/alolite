@@ -14,6 +14,18 @@ export function isThreadSendLocked(thread: Thread): boolean {
   );
 }
 
+export function canAttachScreenshotToChat(): boolean {
+  if (!useAuthStore.getState().loggedIn) {
+    return false;
+  }
+  const chat = useChatStore.getState();
+  const selectedThread = chat.selectedThreadId ? chat.threadsById[chat.selectedThreadId] : null;
+  if (!selectedThread) {
+    return false;
+  }
+  return !isThreadSendLocked(selectedThread);
+}
+
 export function decodeBase64ToBytes(base64: string): Uint8Array {
   const clean = base64.trim();
   if (!clean) {
@@ -29,22 +41,7 @@ export function decodeBase64ToBytes(base64: string): Uint8Array {
 
 export function stageCapturedScreenshot(payload: CapturedScreenshot): boolean {
   const ui = useUIStore.getState();
-  if (!useAuthStore.getState().loggedIn) {
-    ui.showToast("Vui lòng đăng nhập để đính kèm ảnh chụp màn hình.", "info");
-    return false;
-  }
-
   const chat = useChatStore.getState();
-  const selectedThread = chat.selectedThreadId ? chat.threadsById[chat.selectedThreadId] : null;
-  if (!selectedThread) {
-    ui.showToast("Vui lòng chọn một hội thoại trước khi chụp màn hình.", "info");
-    return false;
-  }
-
-  if (isThreadSendLocked(selectedThread)) {
-    ui.showToast("Chỉ trưởng/phó nhóm mới được gửi tin nhắn vào nhóm này.", "info");
-    return false;
-  }
 
   let bytes: Uint8Array;
   try {
@@ -56,12 +53,15 @@ export function stageCapturedScreenshot(payload: CapturedScreenshot): boolean {
 
   const blob = new Blob([bytes.buffer as ArrayBuffer], { type: "image/png" });
   const previewUrl = URL.createObjectURL(blob);
-  ui.setActiveSection("chat");
+  if (canAttachScreenshotToChat()) {
+    ui.setActiveSection("chat");
+  }
   chat.setPendingAttachment({
     fileName: payload.file_name || `screenshot_${Date.now()}.png`,
     bytes,
     previewUrl,
   });
+  chat.setAnnotationEditorOpen(true);
   return true;
 }
 

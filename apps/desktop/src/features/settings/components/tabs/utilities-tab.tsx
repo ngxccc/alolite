@@ -53,6 +53,8 @@ function scopeLabel(scope?: string): string {
 
 export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
   const showToast = useUIStore((s) => s.showToast);
+  const screenshotSilentSave = useUIStore((s) => s.screenshotSilentSave);
+  const setScreenshotSilentSave = useUIStore((s) => s.setScreenshotSilentSave);
   const autoReplyRules = useSettingsStore((s) => s.autoreplyRules);
   const loadAutoreplyRules = useSettingsStore((s) => s.loadAutoreplyRules);
   const saveAutoreplyRules = useSettingsStore((s) => s.saveAutoreplyRules);
@@ -629,6 +631,16 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
           </div>
         </SettingCard>
       ) : null}
+
+      <SectionHeading>Chụp ảnh màn hình</SectionHeading>
+      <SettingCard>
+        <SwitchRow
+          label="Lưu thẳng vào máy khi bấm phím tắt chụp (Ctrl+Alt+S)"
+          desc="Lưu ảnh trực tiếp vào thư mục Pictures/AloLite và không tự bật cửa sổ AloLite lên. Hỗ trợ thêm cờ dòng lệnh --screenshot-save."
+          checked={screenshotSilentSave}
+          onChange={setScreenshotSilentSave}
+        />
+      </SettingCard>
 
       <SectionHeading>Chẩn đoán &amp; Báo lỗi</SectionHeading>
       <SettingCard>

@@ -199,8 +199,16 @@ export const ipc = {
     }
     return listen<string>("screenshot-error", (ev) => handler(ev.payload));
   },
+  onScreenshotSaved(handler: (savedPath: string) => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return Promise.reject(new Error("Ứng dụng cần chạy bên trong cửa sổ Tauri AloLite."));
+    }
+    return listen<string>("screenshot-saved", (ev) => handler(ev.payload));
+  },
   captureRegionScreenshot: (): Promise<CapturedScreenshot | null> =>
     call<CapturedScreenshot | null>("capture_region_screenshot"),
+  setScreenshotSilentSave: (enabled: boolean): Promise<void> =>
+    isTauriRuntime() ? call<void>("set_screenshot_silent_save", { enabled }) : Promise.resolve(),
 
   bootstrapState: () => call<CoreBootstrapSnapshot>("bootstrap_state"),
   requestQr: () => dispatch({ type: "RequestQr" }),

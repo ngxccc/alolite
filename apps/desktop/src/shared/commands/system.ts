@@ -7,6 +7,10 @@ export function captureRegionScreenshot(): Promise<CapturedScreenshot | null> {
   return getIpcClient().captureRegionScreenshot();
 }
 
+export function setScreenshotSilentSave(enabled: boolean): Promise<void> {
+  return getIpcClient().setScreenshotSilentSave(enabled);
+}
+
 export function exportCustomStickersTemplate(): Promise<string> {
   return getIpcClient().exportCustomStickersTemplate();
 }

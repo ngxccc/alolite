@@ -24,6 +24,7 @@ import {
   Maximize2,
   Minimize2,
   Paperclip,
+  Pencil,
   Redo2,
   Send,
   Strikethrough,
@@ -88,6 +89,7 @@ import { MentionSuggestionsPopup } from "./mention-suggestions-popup";
 import { BankCardDialog } from "./bank-card-dialog";
 import { ContactCardDialog } from "./contact-card-dialog";
 import { QuickMessageSuggestionsPopup } from "./quick-message-suggestions-popup";
+import { AnnotationEditorModal } from "./annotation-editor-modal";
 import { CreatePollDialog } from "@/shared/components/create-poll-dialog";
 import { StickerPickerPopover, StickerThumb } from "./sticker-picker-popover";
 
@@ -143,6 +145,8 @@ export function Composer({ thread }: ComposerProps) {
   const setPendingAttachment = useChatStore((s) => s.setPendingAttachment);
   const clearPendingAttachment = useChatStore((s) => s.clearPendingAttachment);
   const screenshotCapturing = useChatStore((s) => s.screenshotCapturing);
+  const annotationEditorOpen = useChatStore((s) => s.annotationEditorOpen);
+  const setAnnotationEditorOpen = useChatStore((s) => s.setAnnotationEditorOpen);
   const linkMetadataCache = useMediaCacheStore((s) => s.linkMetadataCache);
   const composerStickerSuggestions = useMediaCacheStore((s) => s.composerStickerSuggestions);
   const stickerSuggestKeywords = useMediaCacheStore((s) => s.stickerSuggestKeywords);
@@ -776,14 +780,35 @@ export function Composer({ thread }: ComposerProps) {
             ) : null}
             <span className="text-xs font-semibold text-foreground">{pendingUpload.fileName}</span>
           </div>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Xóa tệp đính kèm"
-            onClick={clearPendingAttachment}
-          >
-            <X className="h-3.5 w-3.5" aria-hidden="true" />
-          </Button>
+          <div className="flex items-center gap-1">
+            {pendingUpload.previewUrl ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="Chỉnh sửa ảnh"
+                      onClick={() => setAnnotationEditorOpen(true)}
+                    >
+                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Button>
+                  }
+                />
+                <TooltipContent>Chỉnh sửa ảnh</TooltipContent>
+              </Tooltip>
+            ) : null}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Xóa tệp đính kèm"
+              onClick={clearPendingAttachment}
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+          </div>
         </div>
       ) : null}
 
@@ -1336,6 +1361,18 @@ export function Composer({ thread }: ComposerProps) {
             </TooltipContent>
           </Tooltip>
         </div>
+      ) : null}
+
+      {annotationEditorOpen && pendingUpload && pendingUpload.previewUrl ? (
+        <AnnotationEditorModal
+          open={annotationEditorOpen}
+          attachment={pendingUpload}
+          onConfirm={(next) => {
+            setPendingAttachment(next);
+            setAnnotationEditorOpen(false);
+          }}
+          onClose={() => setAnnotationEditorOpen(false)}
+        />
       ) : null}
 
       {thread.is_group ? (

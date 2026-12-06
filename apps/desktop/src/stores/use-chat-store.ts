@@ -134,6 +134,7 @@ export interface ChatStoreState {
   selectedMsgKeys: string[];
   pendingAttachment: PendingAttachment | null;
   screenshotCapturing: boolean;
+  annotationEditorOpen: boolean;
   filterStarredOnly: boolean;
   quoteHighlightId: string | null;
   infoDrawerOpen: boolean;
@@ -168,6 +169,7 @@ export interface ChatStoreState {
   setPendingAttachment: (attachment: PendingAttachment | null) => void;
   clearPendingAttachment: () => void;
   setScreenshotCapturing: (capturing: boolean) => void;
+  setAnnotationEditorOpen: (open: boolean) => void;
   toggleFilterStarredOnly: () => void;
   setQuoteHighlightId: (id: string | null) => void;
   setInfoDrawerOpen: (open: boolean) => void;
@@ -270,6 +272,7 @@ export const useChatStore = create<ChatStoreState>()(
     selectedMsgKeys: [],
     pendingAttachment: null,
     screenshotCapturing: false,
+    annotationEditorOpen: false,
     filterStarredOnly: false,
     quoteHighlightId: null,
     infoDrawerOpen: false,
@@ -340,6 +343,7 @@ export const useChatStore = create<ChatStoreState>()(
         state.forwardBatch = [];
         if (changed) {
           state.pendingAttachment = null;
+          state.annotationEditorOpen = false;
         }
         const target = threadId ? state.threads.find((t) => t.id === threadId) : undefined;
         const draft = threadId ? state.draftsByThread[threadId] : undefined;
@@ -501,12 +505,17 @@ export const useChatStore = create<ChatStoreState>()(
       if (prev) {
         revokeBlobUrl(prev.previewUrl);
       }
-      set({ pendingAttachment: null });
+      set({ pendingAttachment: null, annotationEditorOpen: false });
     },
 
     setScreenshotCapturing: (capturing) =>
       set((state) => {
         state.screenshotCapturing = capturing;
+      }),
+
+    setAnnotationEditorOpen: (open) =>
+      set((state) => {
+        state.annotationEditorOpen = open;
       }),
 
     toggleFilterStarredOnly: () =>
@@ -888,6 +897,7 @@ export const useChatStore = create<ChatStoreState>()(
           state.selectionMode = false;
           state.selectedMsgKeys = [];
           state.pendingAttachment = null;
+          state.annotationEditorOpen = false;
         }
       });
       syncTypingPruneTimer(get().typingByThread, () => get().pruneExpiredTyping(Date.now()));
@@ -1135,6 +1145,7 @@ export const useChatStore = create<ChatStoreState>()(
         selectedMsgKeys: [],
         pendingAttachment: null,
         screenshotCapturing: false,
+        annotationEditorOpen: false,
         filterStarredOnly: false,
         quoteHighlightId: null,
         infoDrawerOpen: false,

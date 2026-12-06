@@ -22,6 +22,15 @@ import type {
 
 let toastSeq = 1;
 const initialAntiPeeking = loadAntiPeekingPrefs();
+const SCREENSHOT_SILENT_SAVE_KEY = "alolite:screenshot-silent-save";
+
+function loadScreenshotSilentSavePref(): boolean {
+  try {
+    return window.localStorage.getItem(SCREENSHOT_SILENT_SAVE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 function persistAntiPeekingState(
   state: Pick<UIState, "antiPeekingBlur" | "antiPeekingAutoOnUnfocus">,
@@ -72,6 +81,7 @@ export interface UIState {
   antiPeekingBlur: boolean;
   antiPeekingAutoOnUnfocus: boolean;
   windowBlurred: boolean;
+  screenshotSilentSave: boolean;
 
   updateChecking: boolean;
   updateInfo: UpdateCheckResult | null;
@@ -115,6 +125,7 @@ export interface UIState {
   toggleAntiPeekingBlur: () => void;
   setAntiPeekingAutoOnUnfocus: (enabled: boolean) => void;
   setWindowBlurred: (blurred: boolean) => void;
+  setScreenshotSilentSave: (enabled: boolean) => void;
 
   setUpdateChecking: (checking: boolean) => void;
   setUpdateCheckFinished: (
@@ -168,6 +179,7 @@ export const useUIStore = create<UIState>()(
     antiPeekingBlur: initialAntiPeeking.blurEnabled,
     antiPeekingAutoOnUnfocus: initialAntiPeeking.autoOnUnfocus,
     windowBlurred: isDocumentUnfocused(),
+    screenshotSilentSave: loadScreenshotSilentSavePref(),
 
     updateChecking: false,
     updateInfo: null,
@@ -315,6 +327,18 @@ export const useUIStore = create<UIState>()(
       set((state) => {
         state.windowBlurred = blurred;
       }),
+
+    setScreenshotSilentSave: (enabled) => {
+      try {
+        window.localStorage.setItem(SCREENSHOT_SILENT_SAVE_KEY, enabled ? "1" : "0");
+      } catch {
+        // Ignore storage errors in restricted environments.
+      }
+      set((state) => {
+        state.screenshotSilentSave = enabled;
+      });
+      void getIpcClient().setScreenshotSilentSave(enabled);
+    },
 
     setUpdateChecking: (checking) =>
       set((state) => {

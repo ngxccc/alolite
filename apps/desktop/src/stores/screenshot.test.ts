@@ -8,6 +8,7 @@ import {
 import type { Thread } from "@/shared/types/ipc.generated";
 import {
   resetAccountSession,
+  canAttachScreenshotToChat,
   stageCapturedScreenshot,
   triggerRegionScreenshot,
   useAuthStore,
@@ -88,22 +89,25 @@ describe("screenshot staging and attachment store lifecycle (QC-1, QC-2, QC-5)",
     expect(staged?.fileName).toBe("screenshot_123.png");
     expect(staged?.previewUrl).toBe("blob:alolite-test-1");
     expect(staged?.bytes.length).toBeGreaterThan(0);
+    expect(useChatStore.getState().annotationEditorOpen).toBe(true);
   });
 
-  it("rejects staging with Vietnamese toast when logged out, no thread selected, or thread is send-locked", () => {
+  it("stages screenshot for edit/save even when logged out or no thread selected, while canAttachScreenshotToChat stays false", () => {
+    useUIStore.getState().setActiveSection("contacts");
     useAuthStore.getState().setLoggedOut();
-    expect(stageCapturedScreenshot({ file_name: "s.png", bytes_base64: SAMPLE_PNG_BASE64 })).toBe(
-      false,
+    expect(canAttachScreenshotToChat()).toBe(false);
+    expect(stageCapturedScreenshot({ file_name: "s1.png", bytes_base64: SAMPLE_PNG_BASE64 })).toBe(
+      true,
     );
-    expect(useChatStore.getState().pendingAttachment).toBeNull();
-    expect(useUIStore.getState().toast?.kind).toBe("info");
+    expect(useUIStore.getState().activeSection).toBe("contacts");
+    expect(useChatStore.getState().annotationEditorOpen).toBe(true);
 
     useAuthStore.getState().setLoggedIn({ uin: "1001", displayName: "Tester", avatar: null });
     useChatStore.getState().selectThread(null);
-    expect(stageCapturedScreenshot({ file_name: "s.png", bytes_base64: SAMPLE_PNG_BASE64 })).toBe(
-      false,
+    expect(canAttachScreenshotToChat()).toBe(false);
+    expect(stageCapturedScreenshot({ file_name: "s2.png", bytes_base64: SAMPLE_PNG_BASE64 })).toBe(
+      true,
     );
-    expect(useChatStore.getState().pendingAttachment).toBeNull();
 
     useChatStore.getState().setThreads([
       makeThread({
@@ -113,10 +117,7 @@ describe("screenshot staging and attachment store lifecycle (QC-1, QC-2, QC-5)",
       }),
     ]);
     useChatStore.getState().selectThread("g1");
-    expect(stageCapturedScreenshot({ file_name: "s.png", bytes_base64: SAMPLE_PNG_BASE64 })).toBe(
-      false,
-    );
-    expect(useChatStore.getState().pendingAttachment).toBeNull();
+    expect(canAttachScreenshotToChat()).toBe(false);
   });
 
   it("revokes blob URLs on replace, clear, and resetChatSession while skipping non-blob URLs", () => {
