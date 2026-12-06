@@ -2,6 +2,8 @@
 @import "tw-animate-css";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+@custom-variant data-horizontal (&:where([data-orientation="horizontal"], [data-orientation="horizontal"] *));
+@custom-variant data-vertical (&:where([data-orientation="vertical"], [data-orientation="vertical"] *));
 
 :root {
   --font-sans:
@@ -29,10 +31,10 @@
 [data-theme="light"] {
   --radius: 0.5rem;
 
-  --rail: #fafafa;
+  --rail: #f4f4f5;
   --rail-foreground: #09090b;
   --rail-muted: rgba(9, 9, 11, 0.06);
-  --sidebar: #ffffff;
+  --sidebar: #fafafa;
   --sidebar-foreground: #09090b;
   --canvas: #ffffff;
 
@@ -53,7 +55,7 @@
   --destructive: #dc2626;
   --destructive-foreground: #fafafa;
   --border: #e4e4e7;
-  --input: #e4e4e7;
+  --input: #d4d4d8;
   --ring: #0f52ba;
 
   --bubble-in: #f4f4f5;
@@ -70,10 +72,10 @@
 [data-theme="dark"] {
   --radius: 0.5rem;
 
-  --rail: #09090b;
+  --rail: #0c0c0e;
   --rail-foreground: #fafafa;
   --rail-muted: rgba(255, 255, 255, 0.08);
-  --sidebar: #09090b;
+  --sidebar: #111114;
   --sidebar-foreground: #fafafa;
   --canvas: #09090b;
 
@@ -81,10 +83,10 @@
   --foreground: #fafafa;
   --card: #18181b;
   --card-foreground: #fafafa;
-  --popover: #18181b;
+  --popover: #1c1c20;
   --popover-foreground: #fafafa;
-  --primary: #60a5fa;
-  --primary-foreground: #09090b;
+  --primary: #2563eb;
+  --primary-foreground: #ffffff;
   --secondary: #27272a;
   --secondary-foreground: #fafafa;
   --muted: #27272a;
@@ -94,8 +96,8 @@
   --destructive: #f87171;
   --destructive-foreground: #450a0a;
   --border: #27272a;
-  --input: #27272a;
-  --ring: #60a5fa;
+  --input: #3f3f46;
+  --ring: #3b82f6;
 
   --bubble-in: #18181b;
   --bubble-in-foreground: #fafafa;
@@ -110,20 +112,20 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --rail: #09090b;
+    --rail: #0c0c0e;
     --rail-foreground: #fafafa;
     --rail-muted: rgba(255, 255, 255, 0.08);
-    --sidebar: #09090b;
+    --sidebar: #111114;
     --sidebar-foreground: #fafafa;
     --canvas: #09090b;
     --background: #09090b;
     --foreground: #fafafa;
     --card: #18181b;
     --card-foreground: #fafafa;
-    --popover: #18181b;
+    --popover: #1c1c20;
     --popover-foreground: #fafafa;
-    --primary: #60a5fa;
-    --primary-foreground: #09090b;
+    --primary: #2563eb;
+    --primary-foreground: #ffffff;
     --secondary: #27272a;
     --secondary-foreground: #fafafa;
     --muted: #27272a;
@@ -133,8 +135,8 @@
     --destructive: #f87171;
     --destructive-foreground: #450a0a;
     --border: #27272a;
-    --input: #27272a;
-    --ring: #60a5fa;
+    --input: #3f3f46;
+    --ring: #3b82f6;
     --bubble-in: #18181b;
     --bubble-in-foreground: #fafafa;
     --bubble-in-border: #27272a;
@@ -218,6 +220,17 @@
 
   html {
     font-size: var(--app-font-size);
+  }
+
+  ::selection {
+    background-color: color-mix(in srgb, var(--primary) 28%, transparent);
+    color: inherit;
+  }
+
+  [data-bubble-variant="sent"] ::selection,
+  [data-bubble-variant="sent"]::selection {
+    background-color: color-mix(in srgb, var(--bubble-out-foreground) 30%, transparent);
+    color: var(--bubble-out-foreground);
   }
 
   ::-webkit-scrollbar {

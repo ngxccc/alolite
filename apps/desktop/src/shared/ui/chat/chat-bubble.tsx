@@ -97,6 +97,7 @@ export const ChatBubbleMessage = forwardRef<HTMLDivElement, ChatBubbleMessagePro
   ({ className, variant, layout, isLoading = false, children, ...props }, ref) => (
     <div
       ref={ref}
+      data-bubble-variant={variant ?? "received"}
       className={cn(chatBubbleMessageVariants({ variant, layout, className }))}
       {...props}
     >
