@@ -19,6 +19,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 alolite-core = { path = "../alolite-core" }
 anyhow = "1.0"
+base64 = "0.23"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 sha2 = "0.11"
@@ -26,6 +27,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tauri = { version = "2", features = ["tray-icon", "linux-ksni", "protocol-asset"] }
 tauri-plugin-dialog = "2"
+tauri-plugin-global-shortcut = "2"
 tauri-plugin-notification = "2.8"
 tauri-plugin-opener = "2"
 tauri-plugin-window-state = "2"
@@ -41,6 +43,7 @@ arboard = { version = "3.7.0", default-features = false, features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 notify-rust = { version = "4", features = ["images_no_default_features"] }
+zbus = { version = "5", default-features = false, features = ["tokio"] }
 
 [dev-dependencies]
 tempfile = "3"

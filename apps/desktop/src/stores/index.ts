@@ -14,3 +14,4 @@ export * from "./core-event-router";
 export * from "./deep-link";
 export * from "./host-sync";
 export * from "./use-board-store";
+export * from "./screenshot";

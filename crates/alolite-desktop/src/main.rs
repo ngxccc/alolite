@@ -5,6 +5,7 @@ mod deep_link;
 mod events;
 mod launcher_badge;
 mod notifications;
+mod screenshot;
 mod state;
 mod tray;
 mod tray_host;
@@ -19,6 +20,7 @@ use alolite_core::{data_dir, logger, CoreEngine};
 use commands::AppCoreState;
 use deep_link::PendingDeepLinkState;
 use events::TauriEventSink;
+use screenshot::ScreenshotState;
 use state::tray::{parse_profile_arg, parse_start_hidden_flag};
 use tauri::{Manager, RunEvent, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
@@ -88,14 +90,19 @@ fn main() -> anyhow::Result<()> {
 
     let mut builder = tauri::Builder::default();
     if !has_custom_profile {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            deep_link::focus_main_window(app);
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if screenshot::has_screenshot_flag(&argv) {
+                screenshot::spawn_global_capture(app);
+            } else {
+                deep_link::focus_main_window(app);
+            }
         }));
     }
 
     let app = builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(
@@ -105,6 +112,7 @@ fn main() -> anyhow::Result<()> {
                 .build(),
         )
         .manage(PendingDeepLinkState::default())
+        .manage(ScreenshotState::default())
         .setup(move |app| {
             let tray = match TrayController::new(app.handle(), profile_name, !start_hidden) {
                 Ok(ctrl) => Some(ctrl),
@@ -243,6 +251,8 @@ fn main() -> anyhow::Result<()> {
                 tray: tray.clone(),
                 notifications,
             });
+
+            screenshot::register_global_shortcut(app.handle());
 
             #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
             if !has_custom_profile {
@@ -395,6 +405,7 @@ fn main() -> anyhow::Result<()> {
             commands::remove_friend,
             commands::report_user,
             commands::copy_image_to_clipboard,
+            commands::capture_region_screenshot,
         ])
         .build(tauri::generate_context!())
         .map_err(|e| anyhow::anyhow!("Không thể khởi chạy AloLite Tauri: {e}"))?;
