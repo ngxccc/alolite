@@ -203,10 +203,16 @@ impl MessageIdentityIndex {
             let incoming_server = server_message_id(incoming);
             let existing_local = existing.id.starts_with("out_") && existing_server.is_none();
             let incoming_local = incoming.id.starts_with("out_") && incoming_server.is_none();
+            let recall_client_match = incoming.is_recalled_message()
+                && match (&existing_server, &incoming_server) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => true,
+                };
             let client_only_replay = existing_server.is_none()
                 && incoming_server.is_none()
                 && (existing.id.is_empty() || incoming.id.is_empty());
-            return (client_only_replay
+            return (recall_client_match
+                || client_only_replay
                 || (existing.is_outgoing
                     && ((existing_local && incoming_server.is_some())
                         || (incoming_local && existing_server.is_some()))))

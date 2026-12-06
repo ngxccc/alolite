@@ -527,8 +527,10 @@ function mergeMessages(
       }
     }
     const prev = matchedKey ? seen.get(matchedKey) : undefined;
+    let storedKey = key;
     if (prev && matchedKey) {
       const targetKey = incomingIsRecall && prev.id ? matchedKey : key;
+      storedKey = targetKey;
       if (matchedKey !== targetKey) {
         seen.delete(matchedKey);
       }
@@ -596,7 +598,7 @@ function mergeMessages(
       seen.set(key, m);
     }
     if (m.client_message_id) {
-      clientKeyToMapKey.set(m.client_message_id, key);
+      clientKeyToMapKey.set(m.client_message_id, storedKey);
     }
   }
 

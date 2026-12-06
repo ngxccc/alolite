@@ -780,6 +780,7 @@ pub(super) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
     let client_message_id = if is_undo_type {
         undo_target
             .client_id
+            .clone()
             .unwrap_or_else(|| wire.client_message_id())
     } else {
         wire.client_message_id()
@@ -835,7 +836,14 @@ pub(super) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
         poll_id,
         id: msg_id,
         client_message_id,
-        wire_ref: WireMessageRef::from_raw(it),
+        wire_ref: {
+            let mut wr = WireMessageRef::from_raw(it);
+            if is_undo_type && !undo_target.is_empty() {
+                wr.server_id = undo_target.server_id.clone().map(Value::String);
+                wr.client_id = undo_target.client_id.clone().map(Value::String);
+            }
+            wr
+        },
         sender: display_sender,
         sender_id,
         text: content,
@@ -1076,6 +1084,11 @@ mod tests {
         assert!(parsed.is_recalled);
         assert_eq!(parsed.id, "777777");
         assert_eq!(parsed.client_message_id, "1764996390000");
+        assert_eq!(parsed.wire_ref.server_id, Some(serde_json::json!("777777")));
+        assert_eq!(
+            parsed.wire_ref.client_id,
+            Some(serde_json::json!("1764996390000"))
+        );
 
         let zero_global = serde_json::json!({
             "msgId": "888888",
@@ -1092,5 +1105,10 @@ mod tests {
         assert!(parsed_zero.is_recalled);
         assert_eq!(parsed_zero.id, "1764996390001");
         assert_eq!(parsed_zero.client_message_id, "1764996390001");
+        assert_eq!(parsed_zero.wire_ref.server_id, None);
+        assert_eq!(
+            parsed_zero.wire_ref.client_id,
+            Some(serde_json::json!("1764996390001"))
+        );
     }
 }
