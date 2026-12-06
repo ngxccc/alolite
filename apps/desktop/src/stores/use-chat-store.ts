@@ -67,6 +67,7 @@ export interface ChatStoreState {
   forwardMsg: ChatMessage | null;
   pendingAttachment: PendingAttachment | null;
   screenshotCapturing: boolean;
+  annotationEditorOpen: boolean;
   filterStarredOnly: boolean;
   quoteHighlightId: string | null;
   infoDrawerOpen: boolean;
@@ -92,6 +93,7 @@ export interface ChatStoreState {
   setPendingAttachment: (attachment: PendingAttachment | null) => void;
   clearPendingAttachment: () => void;
   setScreenshotCapturing: (capturing: boolean) => void;
+  setAnnotationEditorOpen: (open: boolean) => void;
   toggleFilterStarredOnly: () => void;
   setQuoteHighlightId: (id: string | null) => void;
   setInfoDrawerOpen: (open: boolean) => void;
@@ -172,6 +174,7 @@ export const useChatStore = create<ChatStoreState>()(
     forwardMsg: null,
     pendingAttachment: null,
     screenshotCapturing: false,
+    annotationEditorOpen: false,
     filterStarredOnly: false,
     quoteHighlightId: null,
     infoDrawerOpen: false,
@@ -227,6 +230,7 @@ export const useChatStore = create<ChatStoreState>()(
         state.quoteHighlightId = null;
         if (changed) {
           state.pendingAttachment = null;
+          state.annotationEditorOpen = false;
         }
         if (threadId) {
           const target = state.threads.find((t) => t.id === threadId);
@@ -276,12 +280,17 @@ export const useChatStore = create<ChatStoreState>()(
       if (prev) {
         revokeBlobUrl(prev.previewUrl);
       }
-      set({ pendingAttachment: null });
+      set({ pendingAttachment: null, annotationEditorOpen: false });
     },
 
     setScreenshotCapturing: (capturing) =>
       set((state) => {
         state.screenshotCapturing = capturing;
+      }),
+
+    setAnnotationEditorOpen: (open) =>
+      set((state) => {
+        state.annotationEditorOpen = open;
       }),
 
     toggleFilterStarredOnly: () =>
@@ -490,6 +499,7 @@ export const useChatStore = create<ChatStoreState>()(
           state.replyingTo = null;
           state.forwardMsg = null;
           state.pendingAttachment = null;
+          state.annotationEditorOpen = false;
         }
       });
     },
@@ -579,6 +589,7 @@ export const useChatStore = create<ChatStoreState>()(
         forwardMsg: null,
         pendingAttachment: null,
         screenshotCapturing: false,
+        annotationEditorOpen: false,
         filterStarredOnly: false,
         quoteHighlightId: null,
         infoDrawerOpen: false,
