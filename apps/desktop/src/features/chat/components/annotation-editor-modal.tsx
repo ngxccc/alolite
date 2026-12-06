@@ -10,17 +10,20 @@ import {
   Check,
   Circle,
   Copy,
+  CornerDownLeft,
   Crop,
   Download,
   Grid2x2,
   GripHorizontal,
   Hash,
   Highlighter,
+  Loader2,
   MousePointer2,
   MoveUpRight,
   Pencil,
   Redo2,
   RotateCcw,
+  ScanText,
   Square,
   Trash2,
   Type,
@@ -29,6 +32,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import { extractTextFromImage, formatIpcError } from "@/shared/commands";
 import { Button } from "@/shared/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/shared/ui/dialog";
 import { Input } from "@/shared/ui/input";
@@ -75,6 +79,7 @@ import {
   removeOpAt,
   resetHistory,
   sanitizeFileName,
+  uint8ArrayToBase64,
   undoOp,
   updateOpAt,
   zoomAtPoint,
@@ -98,6 +103,7 @@ interface AnnotationEditorModalProps {
   attachment: PendingAttachment;
   canAttachToChat?: boolean;
   onConfirm: (next: PendingAttachment) => void;
+  onInsertOcrText?: (text: string) => void;
   onClose: () => void;
 }
 
@@ -130,6 +136,7 @@ export function AnnotationEditorModal({
   attachment,
   canAttachToChat = true,
   onConfirm,
+  onInsertOcrText,
   onClose,
 }: AnnotationEditorModalProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -157,6 +164,7 @@ export function AnnotationEditorModal({
   } | null>(null);
   const textInputRef = useRef<HTMLTextAreaElement | null>(null);
   const textDraftRef = useRef<ActiveTextDraft | null>(null);
+  const ocrRequestIdRef = useRef(0);
 
   const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null);
   const [fileNameDraft, setFileNameDraft] = useState<string>(attachment.fileName);
@@ -181,6 +189,9 @@ export function AnnotationEditorModal({
   const [spacePressed, setSpacePressed] = useState<boolean>(false);
   const [isPanning, setIsPanning] = useState<boolean>(false);
   const [exporting, setExporting] = useState<boolean>(false);
+  const [ocrLoading, setOcrLoading] = useState<boolean>(false);
+  const [ocrText, setOcrText] = useState<string | null>(null);
+  const [ocrEngine, setOcrEngine] = useState<string>("");
 
   const setTextDraft = useCallback(
     (next: ActiveTextDraft | null | ((prev: ActiveTextDraft | null) => ActiveTextDraft | null)) => {
@@ -220,12 +231,15 @@ export function AnnotationEditorModal({
         setAppliedCrop(null);
         setZoom(1);
         setPan({ x: 0, y: 0 });
+        setOcrText(null);
+        setOcrEngine("");
       },
       { once: true },
     );
     img.src = attachment.previewUrl;
     return () => {
       cancelled = true;
+      ocrRequestIdRef.current += 1;
       if (cacheCanvasRef.current) {
         cacheCanvasRef.current.width = 0;
         cacheCanvasRef.current.height = 0;
@@ -809,6 +823,45 @@ export function AnnotationEditorModal({
 
   const resolvedFileName = sanitizeFileName(fileNameDraft, attachment.fileName || "screenshot.png");
 
+  const handleRunOcr = async () => {
+    const img = imageRef.current;
+    if (!img || ocrLoading) return;
+    const reqId = ocrRequestIdRef.current + 1;
+    ocrRequestIdRef.current = reqId;
+    setOcrLoading(true);
+    try {
+      const opsToExport = resolveOpsWithActiveTextDraft();
+      const { bytes } = await exportAnnotatedPngBlob(img, opsToExport, appliedCrop);
+      const result = await extractTextFromImage(uint8ArrayToBase64(bytes));
+      if (ocrRequestIdRef.current !== reqId) return;
+      const extracted = result.text.trim();
+      if (!extracted) {
+        setOcrText(null);
+        useUIStore.getState().showToast("Không tìm thấy văn bản trong ảnh.", "info");
+        return;
+      }
+      setOcrText(extracted);
+      setOcrEngine(result.engine);
+    } catch (err) {
+      if (ocrRequestIdRef.current !== reqId) return;
+      useUIStore.getState().showToast(formatIpcError(err), "error");
+    } finally {
+      if (ocrRequestIdRef.current === reqId) {
+        setOcrLoading(false);
+      }
+    }
+  };
+
+  const handleCopyOcrText = async () => {
+    if (!ocrText) return;
+    try {
+      await navigator.clipboard.writeText(ocrText);
+      useUIStore.getState().showToast("Đã sao chép văn bản.", "info");
+    } catch {
+      useUIStore.getState().showToast("Không thể sao chép văn bản vào bộ nhớ tạm.", "error");
+    }
+  };
+
   const handleCopyPng = async () => {
     const img = imageRef.current;
     if (!img) return;
@@ -1085,6 +1138,29 @@ export function AnnotationEditorModal({
                 render={
                   <Button
                     type="button"
+                    variant="secondary"
+                    size="sm"
+                    aria-label="Quét chữ (OCR)"
+                    disabled={ocrLoading || exporting}
+                    onClick={() => void handleRunOcr()}
+                  >
+                    {ocrLoading ? (
+                      <Loader2 className="mr-1.5 size-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <ScanText className="mr-1.5 size-3.5" aria-hidden="true" />
+                    )}
+                    OCR
+                  </Button>
+                }
+              />
+              <TooltipContent>Trích xuất văn bản từ ảnh</TooltipContent>
+            </Tooltip>
+
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
                     variant="ghost"
                     size="icon-sm"
                     aria-label="Sao chép ảnh"
@@ -1330,6 +1406,58 @@ export function AnnotationEditorModal({
             </div>
           ) : null}
         </div>
+
+        {/* Floating OCR result panel */}
+        {ocrText !== null ? (
+          <div className="fixed right-4 bottom-20 z-30 flex w-80 max-w-[92vw] flex-col gap-2 rounded-xl border border-border bg-popover/95 p-3 shadow-2xl backdrop-blur-md">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-foreground">
+                Văn bản đã nhận diện{ocrEngine ? ` (${ocrEngine})` : ""}
+              </div>
+              <div className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => void handleCopyOcrText()}
+                >
+                  <Copy className="mr-1 size-3.5" aria-hidden="true" />
+                  Sao chép
+                </Button>
+                {onInsertOcrText ? (
+                  <Button
+                    type="button"
+                    variant="default"
+                    size="xs"
+                    onClick={() => {
+                      onInsertOcrText(ocrText);
+                      useUIStore.getState().showToast("Đã chèn văn bản vào tin nhắn.", "info");
+                    }}
+                  >
+                    <CornerDownLeft className="mr-1 size-3.5" aria-hidden="true" />
+                    Chèn
+                  </Button>
+                ) : null}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Đóng khung kết quả OCR"
+                  onClick={() => setOcrText(null)}
+                >
+                  <X className="size-3.5" aria-hidden="true" />
+                </Button>
+              </div>
+            </div>
+            <Textarea
+              readOnly
+              value={ocrText}
+              rows={4}
+              aria-label="Văn bản nhận diện từ OCR"
+              className="max-h-40 resize-none bg-background text-xs select-text"
+            />
+          </div>
+        ) : null}
 
         {/* Floating bottom tool dock */}
         <div className="fixed bottom-4 left-1/2 z-20 flex max-w-[96vw] -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-xl border border-border/80 bg-popover/90 px-3 py-1.5 shadow-2xl backdrop-blur-md">

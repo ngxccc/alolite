@@ -1,11 +1,16 @@
 import {
   getIpcClient,
   type CapturedScreenshot,
+  type OcrResult,
   type ScreenshotShortcutInfo,
 } from "@/shared/api/ipc";
 import type { ImportSummaryDto } from "@/shared/types/ipc.generated";
 
-export type { CapturedScreenshot, ScreenshotShortcutInfo };
+export type { CapturedScreenshot, OcrResult, ScreenshotShortcutInfo };
+
+export function extractTextFromImage(bytesBase64: string): Promise<OcrResult> {
+  return getIpcClient().extractTextFromImage(bytesBase64);
+}
 
 export function captureRegionScreenshot(): Promise<CapturedScreenshot | null> {
   return getIpcClient().captureRegionScreenshot();
