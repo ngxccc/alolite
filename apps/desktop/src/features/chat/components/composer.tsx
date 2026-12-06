@@ -656,6 +656,14 @@ export function Composer({ thread }: ComposerProps) {
             setPendingAttachment(next);
             setAnnotationEditorOpen(false);
           }}
+          onInsertOcrText={(extracted) => {
+            const nextText = text.trim().length > 0 ? `${text}\n${extracted}` : extracted;
+            setPendingMentions((prev) => reconcilePendingMentions(text, nextText, prev));
+            setText(nextText);
+            window.requestAnimationFrame(() => {
+              textareaRef.current?.focus();
+            });
+          }}
           onClose={() => setAnnotationEditorOpen(false)}
         />
       ) : null}
