@@ -1303,9 +1303,14 @@ impl CoreEngine {
         };
         match transport.get_archived_conversations(local_version).await {
             Ok(snapshot) => {
+                let log_level = if snapshot.version == local_version && snapshot.items.is_empty() {
+                    crate::logger::LogLevel::Debug
+                } else {
+                    crate::logger::LogLevel::Info
+                };
                 crate::logger::log_tag(
                     "core::archived",
-                    crate::logger::LogLevel::Info,
+                    log_level,
                     &format!(
                         "command_id=12076 local_version={local_version} server_version={} items={}",
                         snapshot.version,

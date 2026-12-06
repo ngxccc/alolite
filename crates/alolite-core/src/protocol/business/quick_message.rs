@@ -10,6 +10,7 @@ pub const DEFAULT_QUICK_MESSAGE_LANG: i32 = 0;
 pub const QUICK_MESSAGE_TYPE_TEXT: i32 = 0;
 pub const QUICK_MESSAGE_TYPE_MEDIA: i32 = 1;
 pub const ERROR_CODE_ITEM_NOT_FOUND: i64 = 212;
+pub const ERROR_CODE_DATA_UP_TO_DATE: i64 = 265;
 pub const ERROR_CODE_QUOTA_EXCEEDED: i64 = 821;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -419,7 +420,27 @@ pub fn encode_delete_params(item_ids: &[i64]) -> Result<Value> {
     }))
 }
 
+fn response_error_code(resp: &Value) -> Option<i64> {
+    let outer = ErrorEnvelopeWireData::parse(resp);
+    if let Some(code) = val_i64(outer.error_code.as_ref()).filter(|&c| c != 0) {
+        return Some(code);
+    }
+    if let Some(data) = resp.get("data").filter(|v| v.is_object()) {
+        let inner = ErrorEnvelopeWireData::parse(data);
+        if let Some(code) = val_i64(inner.error_code.as_ref()).filter(|&c| c != 0) {
+            return Some(code);
+        }
+    }
+    None
+}
+
 pub fn parse_list_response(resp: &Value, local_version: i64) -> Result<QuickMessageListResult> {
+    if local_version > 0 && response_error_code(resp) == Some(ERROR_CODE_DATA_UP_TO_DATE) {
+        return Ok(QuickMessageListResult::NotModified {
+            version: local_version,
+            cursor: 0,
+        });
+    }
     check_quick_message_error(resp, "Không thể tải danh sách tin nhắn nhanh")?;
     let data = unwrap_data(resp);
     let wire = QuickMessageListWireData::from_value(data);
@@ -600,10 +621,27 @@ pub async fn list_quick_messages(
         lang.unwrap_or(DEFAULT_QUICK_MESSAGE_LANG),
         &s.imei,
     )?;
-    let resp = s
+    let resp = match s
         .api_get(registry::quick_message::LIST, Some(&params))
         .await
-        .map_err(|e| map_quick_message_api_error(e, "Không thể tải danh sách tin nhắn nhanh"))?;
+    {
+        Ok(v) => v,
+        Err(e) => {
+            if local_version > 0
+                && e.downcast_ref::<SessionError>()
+                    .is_some_and(|se| se.code == ERROR_CODE_DATA_UP_TO_DATE)
+            {
+                return Ok(QuickMessageListResult::NotModified {
+                    version: local_version,
+                    cursor: 0,
+                });
+            }
+            return Err(map_quick_message_api_error(
+                e,
+                "Không thể tải danh sách tin nhắn nhanh",
+            ));
+        }
+    };
     parse_list_response(&resp, local_version)
 }
 
@@ -925,6 +963,35 @@ mod tests {
         assert_eq!(
             parse_list_response(&regressed, 12).unwrap(),
             QuickMessageListResult::AmbiguousOrRegressed { server_version: 9 }
+        );
+
+        let up_to_date_outer = json!({
+            "error_code": 265,
+            "error_message": "Your data is up to date",
+            "data": null
+        });
+        assert_eq!(
+            parse_list_response(&up_to_date_outer, 12).unwrap(),
+            QuickMessageListResult::NotModified {
+                version: 12,
+                cursor: 0,
+            }
+        );
+
+        let up_to_date_nested = json!({
+            "error_code": 0,
+            "data": {
+                "error_code": 265,
+                "error_message": "Your data is up to date",
+                "data": null
+            }
+        });
+        assert_eq!(
+            parse_list_response(&up_to_date_nested, 12).unwrap(),
+            QuickMessageListResult::NotModified {
+                version: 12,
+                cursor: 0,
+            }
         );
     }
 
