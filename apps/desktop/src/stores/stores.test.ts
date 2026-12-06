@@ -1280,6 +1280,7 @@ describe("preserve_recalled_messages settings propagation", () => {
           pinned: false,
           muted: false,
           hidden: false,
+          archived: false,
         },
       },
     ]);

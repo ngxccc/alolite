@@ -868,6 +868,7 @@ describe("mergeThreadInto recall preservation", () => {
         pinned: false,
         muted: false,
         hidden: false,
+        archived: false,
         creator_id: "u1",
         admin_ids: [],
       },
