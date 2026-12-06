@@ -8,6 +8,7 @@ import {
   createPoll,
   deleteThreadWithFeedback,
   exportDiagnosticReport,
+  extractTextFromImage,
   fetchPollDetailOnce,
   getPollDetail,
   lockPoll,
@@ -352,5 +353,19 @@ describe("shared/commands stateless IPC dispatchers", () => {
     await fetchPollDetailOnce(77);
     expect(calls).toBe(2);
     expect(usePollStore.getState().loadingById[77]).toBe(false);
+  });
+
+  it("forwards extractTextFromImage to IpcClient and returns OcrResult", async () => {
+    let received = "";
+    setIpcClient({
+      ...getIpcClient(),
+      extractTextFromImage: (bytesBase64) => {
+        received = bytesBase64;
+        return Promise.resolve({ text: "Xin chào AloLite", engine: "tesseract (vie+eng)" });
+      },
+    });
+    const res = await extractTextFromImage("iVBORw0KGgo=");
+    expect(received).toBe("iVBORw0KGgo=");
+    expect(res).toEqual({ text: "Xin chào AloLite", engine: "tesseract (vie+eng)" });
   });
 });

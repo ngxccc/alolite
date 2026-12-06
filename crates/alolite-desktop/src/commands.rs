@@ -11,6 +11,7 @@ use alolite_core::{
 use tauri::{AppHandle, State};
 
 use crate::notifications::NotificationController;
+use crate::screenshot::ocr::OcrResult;
 use crate::screenshot::{CapturedScreenshot, ScreenshotShortcutInfo};
 use crate::tray::TrayController;
 
@@ -484,4 +485,11 @@ pub fn get_screenshot_shortcut_info(
     app: AppHandle,
 ) -> Result<ScreenshotShortcutInfo, CoreErrorDto> {
     Ok(crate::screenshot::get_screenshot_shortcut_info(&app))
+}
+
+#[tauri::command]
+pub async fn extract_text_from_image(bytes_base64: String) -> Result<OcrResult, CoreErrorDto> {
+    crate::screenshot::ocr::extract_text_from_base64_png(&bytes_base64)
+        .await
+        .map_err(CoreErrorDto::internal)
 }

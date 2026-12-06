@@ -592,6 +592,14 @@ export function Composer({ thread }: ComposerProps) {
             setPendingAttachment(next);
             setAnnotationEditorOpen(false);
           }}
+          onInsertOcrText={(extracted) => {
+            const hasText = text.trim().length > 0;
+            const payload = hasText ? `\n${extracted}` : extracted;
+            editor.chain().focus("end").insertContent(payload).run();
+            window.requestAnimationFrame(() => {
+              editor.commands.focus("end");
+            });
+          }}
           onClose={() => setAnnotationEditorOpen(false)}
         />
       ) : null}
