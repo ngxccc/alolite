@@ -153,3 +153,15 @@ export function parseRichTextNodes(text: string): RichTextNode[] {
   }
   return parseRichTextNodesInner(text, 0);
 }
+
+export function hasRichTextFormatting(text: string): boolean {
+  const nodes = parseRichTextNodes(text);
+  return nodes.some(
+    (node) =>
+      node.kind === "strong" ||
+      node.kind === "em" ||
+      node.kind === "underline" ||
+      node.kind === "strike" ||
+      node.kind === "code",
+  );
+}

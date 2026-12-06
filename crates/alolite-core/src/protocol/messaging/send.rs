@@ -45,6 +45,121 @@ fn split_leading_url_token(rest: &str) -> Option<(&str, &str)> {
     rest.split_at_checked(end)
 }
 
+const MAX_OUTBOUND_RTF_DEPTH: usize = 4;
+
+fn push_rtf_emitted(slice: &str, out: &mut String, cur: &mut usize, map: &mut Vec<usize>) {
+    out.push_str(slice);
+    for _ in slice.encode_utf16() {
+        map.push(*cur);
+        *cur += 1;
+    }
+}
+
+fn push_rtf_stripped(slice: &str, cur: usize, map: &mut Vec<usize>) {
+    for _ in slice.encode_utf16() {
+        map.push(cur);
+    }
+}
+
+fn extract_inline_rtf_spans(
+    input: &str,
+    depth: usize,
+    out_text: &mut String,
+    clean_u16: &mut usize,
+    raw_to_clean_u16: &mut Vec<usize>,
+    styles: &mut Vec<Value>,
+) {
+    let mut rest = input;
+    while !rest.is_empty() {
+        let prev_is_alnum = out_text
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_ascii_alphanumeric());
+        if !prev_is_alnum {
+            if let Some((url_tok, tail)) = split_leading_url_token(rest) {
+                push_rtf_emitted(url_tok, out_text, clean_u16, raw_to_clean_u16);
+                rest = tail;
+                continue;
+            }
+        }
+
+        if let Some(after) = rest.strip_prefix('`') {
+            if let Some((inner, tail)) = split_closing_rtf_delim(after, "`") {
+                if !inner.is_empty() && !inner.contains('\n') {
+                    push_rtf_stripped("`", *clean_u16, raw_to_clean_u16);
+                    push_rtf_emitted(inner, out_text, clean_u16, raw_to_clean_u16);
+                    push_rtf_stripped("`", *clean_u16, raw_to_clean_u16);
+                    rest = tail;
+                    continue;
+                }
+            }
+        }
+
+        let mut matched_span = false;
+        if depth < MAX_OUTBOUND_RTF_DEPTH {
+            for (delim, st_tag) in [
+                ("***", "b,i"),
+                ("**", "b"),
+                ("__", "u"),
+                ("~~", "s"),
+                ("*", "i"),
+            ] {
+                if let Some(after) = rest.strip_prefix(delim) {
+                    if delim == "*" && after.starts_with('*') {
+                        continue;
+                    }
+                    if let Some((inner, tail)) = split_closing_rtf_delim(after, delim) {
+                        let invalid_ws = matches!(delim, "*" | "***")
+                            && (inner.starts_with(char::is_whitespace)
+                                || inner.ends_with(char::is_whitespace));
+                        if !inner.is_empty() && !inner.contains('\n') && !invalid_ws {
+                            let span_start = *clean_u16;
+                            push_rtf_stripped(delim, *clean_u16, raw_to_clean_u16);
+                            let nested_depth = if delim == "***" { depth + 2 } else { depth + 1 };
+                            extract_inline_rtf_spans(
+                                inner,
+                                nested_depth,
+                                out_text,
+                                clean_u16,
+                                raw_to_clean_u16,
+                                styles,
+                            );
+                            let span_len = clean_u16.saturating_sub(span_start);
+                            push_rtf_stripped(delim, *clean_u16, raw_to_clean_u16);
+                            if span_len > 0 {
+                                styles.push(json!({
+                                    "start": span_start,
+                                    "len": span_len,
+                                    "st": st_tag,
+                                }));
+                            }
+                            rest = tail;
+                            matched_span = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if matched_span {
+            continue;
+        }
+        let mut chars = rest.chars();
+        if let Some(ch) = chars.next() {
+            let mut buf = [0u8; 4];
+            push_rtf_emitted(
+                ch.encode_utf8(&mut buf),
+                out_text,
+                clean_u16,
+                raw_to_clean_u16,
+            );
+            rest = chars.as_str();
+        } else {
+            break;
+        }
+    }
+}
+
 pub fn extract_zalo_rtf_text_properties_with_mentions(
     raw: &str,
     mentions: &[OutgoingMention],
@@ -103,84 +218,14 @@ pub fn extract_zalo_rtf_text_properties_with_mentions(
         }
 
         let line_start_u16 = clean_u16;
-        let mut rest = line;
-        while !rest.is_empty() {
-            let prev_is_alnum = out_text
-                .chars()
-                .next_back()
-                .is_some_and(|c| c.is_ascii_alphanumeric());
-            if !prev_is_alnum {
-                if let Some((url_tok, tail)) = split_leading_url_token(rest) {
-                    push_emitted(
-                        url_tok,
-                        &mut out_text,
-                        &mut clean_u16,
-                        &mut raw_to_clean_u16,
-                    );
-                    rest = tail;
-                    continue;
-                }
-            }
-
-            let mut matched_span = false;
-            for (delim, st_tag) in [
-                ("`", ""),
-                ("***", "b,i"),
-                ("**", "b"),
-                ("__", "u"),
-                ("~~", "s"),
-                ("*", "i"),
-            ] {
-                if let Some(after) = rest.strip_prefix(delim) {
-                    if delim == "*" && after.starts_with('*') {
-                        continue;
-                    }
-                    if let Some((inner, tail)) = split_closing_rtf_delim(after, delim) {
-                        let invalid_ws = matches!(delim, "*" | "***")
-                            && (inner.starts_with(char::is_whitespace)
-                                || inner.ends_with(char::is_whitespace));
-                        if !inner.is_empty() && !inner.contains('\n') && !invalid_ws {
-                            let span_start = clean_u16;
-                            push_stripped(delim, clean_u16, &mut raw_to_clean_u16);
-                            push_emitted(
-                                inner,
-                                &mut out_text,
-                                &mut clean_u16,
-                                &mut raw_to_clean_u16,
-                            );
-                            let span_len = clean_u16.saturating_sub(span_start);
-                            push_stripped(delim, clean_u16, &mut raw_to_clean_u16);
-                            if !st_tag.is_empty() && span_len > 0 {
-                                styles.push(json!({
-                                    "start": span_start,
-                                    "len": span_len,
-                                    "st": st_tag,
-                                }));
-                            }
-                            rest = tail;
-                            matched_span = true;
-                            break;
-                        }
-                    }
-                }
-            }
-            if matched_span {
-                continue;
-            }
-            let mut chars = rest.chars();
-            if let Some(ch) = chars.next() {
-                let mut buf = [0u8; 4];
-                push_emitted(
-                    ch.encode_utf8(&mut buf),
-                    &mut out_text,
-                    &mut clean_u16,
-                    &mut raw_to_clean_u16,
-                );
-                rest = chars.as_str();
-            } else {
-                break;
-            }
-        }
+        extract_inline_rtf_spans(
+            line,
+            0,
+            &mut out_text,
+            &mut clean_u16,
+            &mut raw_to_clean_u16,
+            &mut styles,
+        );
         let line_len_u16 = clean_u16.saturating_sub(line_start_u16);
         if !line_tags.is_empty() && line_len_u16 > 0 {
             styles.push(json!({
@@ -272,7 +317,7 @@ pub(super) fn format_incoming_zalo_rtf(title: &str, params_str: &str) -> String 
         return title.to_string();
     }
     let u16_units: Vec<u16> = title.encode_utf16().collect();
-    let mut raw_spans: Vec<(usize, usize, String)> = styles
+    let raw_spans: Vec<(usize, usize, String)> = styles
         .iter()
         .filter_map(|s| {
             let (start, len, st) = RtfStyleWireData::from_value(s).span()?;
@@ -283,38 +328,43 @@ pub(super) fn format_incoming_zalo_rtf(title: &str, params_str: &str) -> String 
     if raw_spans.is_empty() {
         return title.to_string();
     }
-    raw_spans.sort_by_key(|x| (x.0, x.1));
-    let mut spans: Vec<(usize, usize, String)> = Vec::with_capacity(raw_spans.len());
-    for (s, e, st) in raw_spans {
-        if let Some(last) = spans.last_mut() {
-            if last.0 == s && last.1 == e {
-                if !st.is_empty() {
-                    if !last.2.is_empty() {
-                        last.2.push(',');
-                    }
-                    last.2.push_str(&st);
-                }
-                continue;
-            }
-        }
-        spans.push((s, e, st));
+    let mut boundaries = std::collections::BTreeSet::new();
+    boundaries.insert(0usize);
+    boundaries.insert(u16_units.len());
+    for &(s, e, _) in &raw_spans {
+        boundaries.insert(s);
+        boundaries.insert(e);
     }
-    let mut out = String::with_capacity(title.len() + spans.len() * 4);
-    let mut cursor = 0usize;
-    for (s, e, st) in spans {
-        if s < cursor {
+    let points: Vec<usize> = boundaries.into_iter().collect();
+    let mut out = String::with_capacity(title.len() + raw_spans.len() * 4);
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if a >= b {
             continue;
         }
-        if s > cursor {
-            out.push_str(&String::from_utf16_lossy(&u16_units[cursor..s]));
+        let Some(slice) = u16_units.get(a..b) else {
+            continue;
+        };
+        let mut is_bold = false;
+        let mut is_italic = false;
+        let mut is_under = false;
+        let mut is_strike = false;
+        for (s, e, st) in &raw_spans {
+            if *s <= a && b <= *e {
+                for tag in st.split(',') {
+                    if tag == "b" || tag.starts_with("f_") {
+                        is_bold = true;
+                    } else if tag == "i" {
+                        is_italic = true;
+                    } else if tag == "u" {
+                        is_under = true;
+                    } else if tag == "s" {
+                        is_strike = true;
+                    }
+                }
+            }
         }
-        let seg = String::from_utf16_lossy(&u16_units[s..e]);
-        let tags: Vec<&str> = st.split(',').collect();
-        let is_bold = tags.contains(&"b") || tags.iter().any(|t| t.starts_with("f_"));
-        let is_italic = tags.contains(&"i");
-        let is_under = tags.contains(&"u");
-        let is_strike = tags.contains(&"s");
-        let mut wrapped = seg;
+        let mut wrapped = String::from_utf16_lossy(slice);
         if is_italic {
             wrapped = format!("*{wrapped}*");
         }
@@ -328,10 +378,6 @@ pub(super) fn format_incoming_zalo_rtf(title: &str, params_str: &str) -> String 
             wrapped = format!("~~{wrapped}~~");
         }
         out.push_str(&wrapped);
-        cursor = e;
-    }
-    if cursor < u16_units.len() {
-        out.push_str(&String::from_utf16_lossy(&u16_units[cursor..]));
     }
     out
 }
@@ -1827,5 +1873,20 @@ mod tests {
             format_incoming_zalo_rtf("Test ok", &params),
             "***Test*** ok"
         );
+    }
+
+    #[test]
+    fn nested_rtf_formatting_roundtrips_cleanly_without_raw_markers() {
+        let raw = "**sd*fs*d__ff~~fffff~~ff__f** dfdsf";
+        let (clean, props_opt) = extract_zalo_rtf_text_properties(raw);
+        assert_eq!(clean, "sdfsdffffffffff dfdsf");
+        let props_str = props_opt.expect("nested styles");
+        let props: serde_json::Value = serde_json::from_str(&props_str).unwrap();
+        let styles = props["styles"].as_array().unwrap();
+        assert_eq!(styles.len(), 4);
+        let roundtrip = format_incoming_zalo_rtf(&clean, &props_str);
+        assert!(roundtrip.contains("***fs***"));
+        assert!(roundtrip.contains("~~__**fffff**__~~"));
+        assert!(roundtrip.ends_with(" dfdsf"));
     }
 }

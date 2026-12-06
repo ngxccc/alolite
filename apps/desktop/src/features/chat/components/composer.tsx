@@ -72,7 +72,9 @@ import {
   type ActiveQuickMessageTrigger,
 } from "@/features/chat/utils/composer-quick-messages";
 import type { QuickMessageItem } from "@/shared/types/ipc.generated";
+import { hasRichTextFormatting } from "@/features/chat/utils/rich-text";
 import { MentionSuggestionsPopup } from "./mention-suggestions-popup";
+import { MessageText } from "./message-text";
 import { BankCardDialog } from "./bank-card-dialog";
 import { ContactCardDialog } from "./contact-card-dialog";
 import { QuickMessageSuggestionsPopup } from "./quick-message-suggestions-popup";
@@ -753,6 +755,18 @@ export function Composer({ thread }: ComposerProps) {
           </Tooltip>
         ))}
       </div>
+
+      {hasRichTextFormatting(text) ? (
+        <div className="mx-2 mb-1 flex items-baseline gap-2 rounded-md border border-border/60 bg-muted/40 px-2.5 py-1.5 text-sm text-foreground">
+          <span className="shrink-0 text-[11px] font-medium text-muted-foreground select-none">
+            Xem trước
+          </span>
+          <MessageText
+            msg={{ text, is_outgoing: false }}
+            className="min-w-0 flex-1 wrap-anywhere whitespace-pre-wrap"
+          />
+        </div>
+      ) : null}
 
       <div className="flex items-center gap-2 pt-0.5">
         <Textarea
