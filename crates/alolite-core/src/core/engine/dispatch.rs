@@ -154,6 +154,15 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.send_bank_card(thread_id, is_group, bank_card).await;
             }
+            CoreCommand::SendContactCard {
+                thread_id,
+                is_group,
+                contact_card,
+            } => {
+                self.require_authenticated().await?;
+                self.send_contact_card(thread_id, is_group, contact_card)
+                    .await;
+            }
             CoreCommand::SendAttachmentFile {
                 to_id,
                 is_group,

@@ -751,6 +751,9 @@ pub(super) fn merge_thread_headers(
             ) {
                 ex.avatar = item.avatar;
             }
+            if let Some(phone) = item.phone.filter(|p| !p.trim().is_empty()) {
+                ex.phone = Some(phone);
+            }
             ex.is_group = if force_group {
                 true
             } else {
@@ -759,5 +762,28 @@ pub(super) fn merge_thread_headers(
         } else {
             list.push(item);
         }
+    }
+}
+
+#[cfg(test)]
+mod merge_headers_tests {
+    use super::*;
+
+    #[test]
+    fn merge_thread_headers_preserves_and_updates_phone_from_incoming_friend() {
+        let mut cached = vec![Thread {
+            id: "u1".into(),
+            name: "Anh Huy".into(),
+            phone: None,
+            ..Default::default()
+        }];
+        let friends = vec![Thread {
+            id: "u1".into(),
+            name: "Anh Huy".into(),
+            phone: Some("0964362980".into()),
+            ..Default::default()
+        }];
+        merge_thread_headers(&mut cached, friends, false);
+        assert_eq!(cached[0].phone.as_deref(), Some("0964362980"));
     }
 }

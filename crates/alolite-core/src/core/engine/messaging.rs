@@ -300,6 +300,77 @@ impl CoreEngine {
         }
     }
 
+    pub async fn send_contact_card(
+        &self,
+        thread_id: String,
+        is_group: bool,
+        mut contact_card: crate::protocol::messaging::cards::ContactCardPayload,
+    ) {
+        let s = self.session_snapshot();
+        let start_epoch = self.store.current_epoch();
+        let fallback_text = if contact_card.display_name.trim().is_empty() {
+            "[Danh thiếp]".to_string()
+        } else {
+            format!("[Danh thiếp] {}", contact_card.display_name.trim())
+        };
+        let res = crate::protocol::messaging::send::send_contact_card(
+            &s,
+            &thread_id,
+            is_group,
+            &contact_card.user_id,
+            contact_card.qr_code_url.as_deref(),
+            contact_card.phone.as_deref(),
+        )
+        .await;
+        if self.store.current_epoch() != start_epoch {
+            return;
+        }
+        match res {
+            Ok((receipt, resolved_qr)) if receipt.is_ok() => {
+                if !resolved_qr.is_empty() {
+                    contact_card.qr_code_url = Some(resolved_qr);
+                }
+                let ts = i64::try_from(crate::clock::now_ms()).unwrap_or(i64::MAX);
+                let msg = ChatMessage {
+                    kind: crate::protocol::messaging::MessageKind::Contact,
+                    id: if receipt.msg_id.is_empty() {
+                        crate::protocol::wire::next_client_message_id().to_string()
+                    } else {
+                        receipt.msg_id.clone()
+                    },
+                    sender: "Bạn".into(),
+                    text: fallback_text,
+                    is_outgoing: true,
+                    ts,
+                    rich_card: Some(
+                        crate::protocol::messaging::cards::RichCardPayload::ContactCard(
+                            contact_card,
+                        ),
+                    ),
+                    ..Default::default()
+                };
+                self.emit(CoreEvent::AttachmentSent { thread_id, msg });
+            }
+            Ok((receipt, _)) => {
+                let code = receipt.err_code().unwrap_or(0);
+                crate::logger::log_error("core::contact_card", &format!("server error {code}"));
+                self.emit(CoreEvent::SendFailed {
+                    thread_id,
+                    text: fallback_text,
+                    error: format!("Không thể gửi danh thiếp (mã {code})."),
+                });
+            }
+            Err(e) => {
+                crate::logger::log_error("core::contact_card", &e.to_string());
+                self.emit(CoreEvent::SendFailed {
+                    thread_id,
+                    text: fallback_text,
+                    error: format_messaging_error("Không thể gửi danh thiếp", &e),
+                });
+            }
+        }
+    }
+
     pub async fn send_bank_card(
         &self,
         thread_id: String,

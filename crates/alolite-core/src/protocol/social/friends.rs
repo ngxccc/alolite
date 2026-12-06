@@ -84,6 +84,12 @@ pub struct FriendWireData {
     pub avt: Option<Value>,
     #[serde(rename = "profile_avatar")]
     pub profile_avatar: Option<Value>,
+    #[serde(rename = "phoneNumber")]
+    pub phone_number_camel: Option<Value>,
+    #[serde(rename = "phone_number")]
+    pub phone_number_snake: Option<Value>,
+    #[serde(rename = "phone")]
+    pub phone: Option<Value>,
     #[serde(rename = "lastActionTime")]
     pub last_action_time: Option<Value>,
 }
@@ -117,6 +123,16 @@ impl FriendWireData {
 
     pub fn avatar(&self) -> Option<String> {
         pick_alias(&[&self.avatar_url, &self.avt, &self.profile_avatar])
+    }
+
+    pub fn phone(&self) -> Option<String> {
+        pick_alias(&[
+            &self.phone_number_camel,
+            &self.phone_number_snake,
+            &self.phone,
+        ])
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
     }
 }
 
@@ -184,6 +200,7 @@ pub(crate) fn parse_thread(v: &Value) -> Option<Thread> {
     let id = wire.id()?;
     let name = wire.display_name().unwrap_or_else(|| id.clone());
     let avatar = wire.avatar();
+    let phone = wire.phone();
     let is_group = is_group_flag(v);
     let time = val_i64(wire.last_action_time.as_ref())
         .map(message_time)
@@ -194,6 +211,7 @@ pub(crate) fn parse_thread(v: &Value) -> Option<Thread> {
         name,
         time,
         avatar,
+        phone,
         is_group,
         ..Default::default()
     })

@@ -276,6 +276,9 @@ fn merge_thread_into_with_index(
     if should_replace_avatar(target.avatar.as_deref(), incoming.avatar.as_deref()) {
         target.avatar = incoming.avatar;
     }
+    if let Some(phone) = incoming.phone.filter(|p| !p.trim().is_empty()) {
+        target.phone = Some(phone);
+    }
     target.is_group = target.is_group || incoming.is_group;
     if !incoming.pinned_messages.is_empty() {
         target.pinned_messages = incoming.pinned_messages;

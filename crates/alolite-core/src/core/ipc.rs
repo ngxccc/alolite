@@ -1242,6 +1242,11 @@ pub enum CoreCommand {
         is_group: bool,
         bank_card: crate::protocol::messaging::cards::BankCardPayload,
     },
+    SendContactCard {
+        thread_id: String,
+        is_group: bool,
+        contact_card: crate::protocol::messaging::cards::ContactCardPayload,
+    },
     SendAttachmentFile {
         to_id: String,
         is_group: bool,

@@ -21,6 +21,7 @@ fn thread(messages: Vec<ChatMessage>) -> Thread {
         preview: String::new(),
         time: String::new(),
         avatar: None,
+        phone: None,
         is_group: false,
         messages,
         pinned_messages: Vec::new(),

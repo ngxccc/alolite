@@ -15,6 +15,8 @@ pub struct Thread {
     pub preview: String,
     pub time: String,
     pub avatar: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone: Option<String>,
     pub is_group: bool,
     pub messages: Vec<ChatMessage>,
     #[serde(default)]
