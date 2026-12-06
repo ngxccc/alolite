@@ -142,7 +142,7 @@ export function createThreadProjectionContext(
     hiddenSet: new Set(settings.hidden_threads),
     archivedSet: new Set(settings.archived_threads),
     settings,
-    preserveRecalledMessages: settings.preserve_recalled_messages ?? false,
+    preserveRecalledMessages: settings.preserve_recalled_messages ?? true,
     nowUnix,
   };
 }

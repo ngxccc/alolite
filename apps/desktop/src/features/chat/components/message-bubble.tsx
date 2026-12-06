@@ -74,7 +74,7 @@ export function MessageBubble({
 }: MessageBubbleProps) {
   const downloadDir = useSettingsStore((s) => s.settings?.download_dir ?? "");
   const preserveRecalledMessages = useSettingsStore(
-    (s) => s.settings?.preserve_recalled_messages ?? false,
+    (s) => s.settings?.preserve_recalled_messages ?? true,
   );
   const reactToMessage = useChatStore((s) => s.reactToMessage);
   const inlineVideoSupported = useUIStore((s) => s.inlineVideoSupported);

@@ -62,7 +62,7 @@ export function ChatArea() {
   const { resolveSender, resolveReplySenderName } = useSenderLookup();
   const currentUserName = useAuthStore((s) => s.displayName);
   const preserveRecalledMessages = useSettingsStore(
-    (s) => s.settings?.preserve_recalled_messages ?? false,
+    (s) => s.settings?.preserve_recalled_messages ?? true,
   );
   const mentionNames = useMemo(
     () => (thread ? collectThreadMentionNames(thread, currentUserName) : EMPTY_MENTION_NAMES),

@@ -407,11 +407,7 @@ export const useChatStore = create<ChatStoreState>()(
         if (!incoming.id || incoming.id === "0") continue;
         const existing = updatedById.get(incoming.id) ?? state.threadsById[incoming.id];
         let merged = existing
-          ? mergeThreadInto(
-              existing,
-              incoming,
-              currentSettings?.preserve_recalled_messages ?? false,
-            )
+          ? mergeThreadInto(existing, incoming, currentSettings?.preserve_recalled_messages ?? true)
           : incoming;
         if (
           merged.id === state.selectedThreadId &&

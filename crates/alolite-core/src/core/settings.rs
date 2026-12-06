@@ -66,7 +66,7 @@ pub struct AppSettings {
     pub display_on_recommend_friend: bool,
     #[serde(default = "default_true")]
     pub show_stranger_msg_directly: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub preserve_recalled_messages: bool,
 }
 
@@ -138,7 +138,7 @@ impl Default for AppSettings {
             archived_chat_status: false,
             display_on_recommend_friend: true,
             show_stranger_msg_directly: true,
-            preserve_recalled_messages: false,
+            preserve_recalled_messages: true,
         }
     }
 }
@@ -370,15 +370,15 @@ mod tests {
     }
 
     #[test]
-    fn preserve_recalled_messages_defaults_false_and_roundtrips() {
+    fn preserve_recalled_messages_defaults_true_and_roundtrips() {
         let defaults = AppSettings::default();
-        assert!(!defaults.preserve_recalled_messages);
+        assert!(defaults.preserve_recalled_messages);
 
         let parsed: AppSettings = serde_json::from_str("{}").unwrap();
-        assert!(!parsed.preserve_recalled_messages);
+        assert!(parsed.preserve_recalled_messages);
 
-        let enabled: AppSettings =
-            serde_json::from_str(r#"{"preserve_recalled_messages":true}"#).unwrap();
-        assert!(enabled.preserve_recalled_messages);
+        let disabled: AppSettings =
+            serde_json::from_str(r#"{"preserve_recalled_messages":false}"#).unwrap();
+        assert!(!disabled.preserve_recalled_messages);
     }
 }

@@ -44,7 +44,7 @@ export function MessageContextMenu({ msg, thread, onSelectReaction }: MessageCon
   const toggleLocalStar = useChatStore((s) => s.toggleLocalStar);
   const showToast = useUIStore((s) => s.showToast);
   const preserveRecalledMessages = useSettingsStore(
-    (s) => s.settings?.preserve_recalled_messages ?? false,
+    (s) => s.settings?.preserve_recalled_messages ?? true,
   );
   const isRecalled = isRecalledMessage(msg);
   const canCopyText =
