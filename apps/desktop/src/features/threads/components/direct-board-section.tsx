@@ -373,7 +373,7 @@ export function DirectBoardSection({ thread }: DirectBoardSectionProps) {
                         aria-hidden="true"
                       />
                       <div className="min-w-0">
-                        <p className="text-xs font-medium break-words text-foreground">
+                        <p className="text-xs font-medium wrap-break-word text-foreground">
                           {rem.title}
                         </p>
                         <p className="text-[11px] text-muted-foreground tabular-nums">
@@ -445,14 +445,14 @@ export function DirectBoardSection({ thread }: DirectBoardSectionProps) {
                       </Button>
                       <div className="min-w-0">
                         <p
-                          className={`text-xs font-medium break-words ${
+                          className={`text-xs font-medium wrap-break-word ${
                             isDone ? "text-muted-foreground line-through" : "text-foreground"
                           }`}
                         >
                           {todo.content}
                         </p>
                         {todo.description ? (
-                          <p className="text-[11px] break-words text-muted-foreground">
+                          <p className="text-[11px] wrap-break-word text-muted-foreground">
                             {todo.description}
                           </p>
                         ) : null}
