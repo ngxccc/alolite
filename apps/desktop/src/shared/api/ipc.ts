@@ -20,6 +20,7 @@ import type {
   CreatePollRequest,
   DevDiagnosticsSnapshot,
   BankCardPayload,
+  ContactCardPayload,
   GifItem,
   ImportSummaryDto,
   MessageDeleteTarget,
@@ -263,6 +264,15 @@ export const ipc = {
         thread_id: threadId,
         is_group: isGroup,
         bank_card: bankCard,
+      },
+    }),
+  sendContactCard: (threadId: string, isGroup: boolean, contactCard: ContactCardPayload) =>
+    dispatch({
+      type: "SendContactCard",
+      payload: {
+        thread_id: threadId,
+        is_group: isGroup,
+        contact_card: contactCard,
       },
     }),
   sendAttachmentFile: (toId: string, isGroup: boolean, path: string, caption: string) =>

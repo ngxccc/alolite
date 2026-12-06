@@ -203,6 +203,7 @@ function makeThreads(threadCount: number, msgsPerThread: number): Thread[] {
       preview: last?.text ?? "",
       time: "10:00",
       avatar: null,
+      phone: null,
       is_group: isGroup,
       messages,
       pinned_messages: [],

@@ -10,6 +10,7 @@ import {
 import {
   BarChart3,
   CornerUpLeft,
+  IdCard,
   Image,
   Info,
   Landmark,
@@ -65,6 +66,7 @@ import {
 import type { QuickMessageItem } from "@/shared/types/ipc.generated";
 import { MentionSuggestionsPopup } from "./mention-suggestions-popup";
 import { BankCardDialog } from "./bank-card-dialog";
+import { ContactCardDialog } from "./contact-card-dialog";
 import { QuickMessageSuggestionsPopup } from "./quick-message-suggestions-popup";
 import { CreatePollDialog } from "./create-poll-dialog";
 import { StickerPickerPopover, StickerThumb } from "./sticker-picker-popover";
@@ -98,6 +100,7 @@ export function Composer({ thread }: ComposerProps) {
   const [stickerOpen, setStickerOpen] = useState(false);
   const [createPollOpen, setCreatePollOpen] = useState(false);
   const [bankCardOpen, setBankCardOpen] = useState(false);
+  const [contactCardOpen, setContactCardOpen] = useState(false);
   const [dismissedLinkFor, setDismissedLinkFor] = useState("");
   const [pendingUpload, setPendingUpload] = useState<{
     fileName: string;
@@ -621,6 +624,24 @@ export function Composer({ thread }: ComposerProps) {
                 type="button"
                 variant="ghost"
                 size="icon-lg"
+                aria-label="Gửi danh thiếp"
+                className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-black/5 hover:text-foreground dark:hover:bg-white/5"
+                onClick={() => setContactCardOpen(true)}
+              >
+                <IdCard className="size-5.5" strokeWidth={1.65} aria-hidden="true" />
+              </Button>
+            }
+          />
+          <TooltipContent>Gửi danh thiếp</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-lg"
                 aria-label="Gửi thẻ ngân hàng"
                 className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-black/5 hover:text-foreground dark:hover:bg-white/5"
                 onClick={() => setBankCardOpen(true)}
@@ -732,6 +753,14 @@ export function Composer({ thread }: ComposerProps) {
       <BankCardDialog
         open={bankCardOpen}
         onOpenChange={setBankCardOpen}
+        threadId={thread.id}
+        isGroup={thread.is_group}
+        threadName={thread.name || thread.id}
+      />
+
+      <ContactCardDialog
+        open={contactCardOpen}
+        onOpenChange={setContactCardOpen}
         threadId={thread.id}
         isGroup={thread.is_group}
         threadName={thread.name || thread.id}

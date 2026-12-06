@@ -3,6 +3,7 @@ import { useUIStore } from "@/stores";
 import type {
   ChatMessage,
   BankCardPayload,
+  ContactCardPayload,
   GifItem,
   MessageDeleteTarget,
   OutgoingMention,
@@ -219,6 +220,14 @@ export function sendBankCard(
   bankCard: BankCardPayload,
 ): Promise<void> {
   return getIpcClient().sendBankCard(threadId, isGroup, bankCard);
+}
+
+export function sendContactCard(
+  threadId: string,
+  isGroup: boolean,
+  contactCard: ContactCardPayload,
+): Promise<void> {
+  return getIpcClient().sendContactCard(threadId, isGroup, contactCard);
 }
 
 export function downloadFile(url: string, fileName: string, downloadDir: string): Promise<void> {

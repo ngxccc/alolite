@@ -676,6 +676,7 @@ export function mergeThreadInto(
     ...existing,
     name: incoming.name || existing.name,
     avatar: incoming.avatar ?? existing.avatar,
+    phone: incoming.phone || existing.phone || null,
     is_group: existing.is_group || incoming.is_group,
     preview: nextPreview,
     time: nextTime,

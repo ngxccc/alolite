@@ -90,6 +90,7 @@ function thread(id: string, ts: number): Thread {
     preview: "",
     time: "10:00",
     avatar: null,
+    phone: null,
     is_group: false,
     messages: [],
     pinned_messages: [],
@@ -974,5 +975,14 @@ describe("OA search exclusion", () => {
       "priority",
     );
     expect(res.map((t) => t.id)).toEqual(["t-user"]);
+  });
+
+  it("updates phone from incoming thread without dropping existing phone", () => {
+    const existing = { ...thread("u1", 100), phone: null };
+    const withPhone = mergeThreadInto(existing, { ...thread("u1", 101), phone: "0964362980" });
+    expect(withPhone.phone).toBe("0964362980");
+
+    const withoutPhoneUpdate = mergeThreadInto(withPhone, { ...thread("u1", 102), phone: null });
+    expect(withoutPhoneUpdate.phone).toBe("0964362980");
   });
 });

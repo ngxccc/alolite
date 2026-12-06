@@ -20,6 +20,7 @@ function makeThread(id: string, isGroup = false, hidden = false): Thread {
     preview: "",
     time: "",
     avatar: null,
+    phone: null,
     is_group: isGroup,
     messages: [],
     pinned_messages: [],

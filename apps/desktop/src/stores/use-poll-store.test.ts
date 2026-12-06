@@ -37,6 +37,7 @@ function makeGroupThread(id: string): Thread {
     preview: "",
     time: "",
     avatar: null,
+    phone: null,
     is_group: true,
     messages: [],
     pinned_messages: [],

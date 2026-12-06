@@ -10,7 +10,7 @@ import {
   UserRound,
 } from "lucide-react";
 
-import { openExternalUrl } from "@/shared/commands";
+import { checkFriendStatus, formatIpcError, lookupPhone, openExternalUrl } from "@/shared/commands";
 import { buildGoogleMapsUrl, isSafeCardUrl } from "@/shared/domain/messages";
 import type {
   BankCardPayload,
@@ -23,6 +23,8 @@ import type {
   RichCardPayload,
 } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
+import { UserAvatar } from "@/shared/ui/user-avatar";
+import { useChatStore, useContactsStore, useUIStore } from "@/stores";
 import { cn } from "cn";
 
 interface RichCardMediaProps {
@@ -40,17 +42,29 @@ async function copyText(value: string, label: string, onNotify?: (message: strin
   }
 }
 
+export function isGenericZaloProfileUrl(url: string | null | undefined): boolean {
+  const safe = isSafeCardUrl(url);
+  if (!safe) return false;
+  try {
+    const parsed = new URL(safe);
+    const host = parsed.hostname.toLowerCase();
+    const isZaloHost =
+      host === "zalo.me" ||
+      host === "www.zalo.me" ||
+      host === "zaloapp.com" ||
+      host === "www.zaloapp.com";
+    if (!isZaloHost) return false;
+    const path = parsed.pathname.replace(/\/+$/, "").toLowerCase();
+    return path === "" || path === "/vi" || path === "/en";
+  } catch {
+    return false;
+  }
+}
+
 function openSafeLink(url: string | null | undefined) {
   const safe = isSafeCardUrl(url);
   if (!safe) return;
   void openExternalUrl(safe);
-}
-
-function initialsFromName(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "";
-  if (parts.length === 1) return (parts[0] ?? "").slice(0, 2).toUpperCase();
-  return `${parts[0]?.[0] ?? ""}${parts[parts.length - 1]?.[0] ?? ""}`.toUpperCase();
 }
 
 function cardFrameClass(flush: boolean, widthClass = "w-72"): string {
@@ -206,36 +220,75 @@ function ContactCardView({
   flush: boolean;
   onNotify?: (message: string) => void;
 }) {
-  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
   const [failedQrUrl, setFailedQrUrl] = useState<string | null>(null);
   const candidateAvatar = isSafeCardUrl(card.avatar);
   const candidateQr = isSafeCardUrl(card.qr_code_url);
-  const safeAvatar =
-    candidateAvatar && candidateAvatar !== failedAvatarUrl ? candidateAvatar : null;
   const safeQr = candidateQr && candidateQr !== failedQrUrl ? candidateQr : null;
   const safeHref = isSafeCardUrl(card.href);
+  const externalProfileHref = safeHref && !isGenericZaloProfileUrl(safeHref) ? safeHref : null;
   const displayName = card.display_name.trim() || "Danh thiếp Zalo";
-  const initials = initialsFromName(card.display_name);
+  const threadAvatar = useChatStore((s) =>
+    card.user_id ? s.threadsById[card.user_id]?.avatar : undefined,
+  );
+  const hasInAppProfile = Boolean(card.phone?.trim() || card.user_id.trim());
+  const canOpenProfile = hasInAppProfile || Boolean(externalProfileHref);
+
+  const handleOpenProfile = () => {
+    const cleanPhone = card.phone?.trim() ?? "";
+    const cleanUid = card.user_id.trim();
+    if (cleanPhone) {
+      const ui = useUIStore.getState();
+      const contacts = useContactsStore.getState();
+      ui.setPhoneLookupOpen(true);
+      contacts.setPhoneLookupError(null);
+      contacts.setPhoneLookupLoading(true);
+      void lookupPhone(cleanPhone).catch((err) => {
+        useContactsStore.getState().setPhoneLookupError(formatIpcError(err));
+      });
+      return;
+    }
+    if (cleanUid) {
+      const chat = useChatStore.getState();
+      if (chat.threadsById[cleanUid]) {
+        const ui = useUIStore.getState();
+        ui.setActiveSection("chat");
+        ui.setInChatSearchOpen(false);
+        chat.selectThread(cleanUid);
+        chat.setInfoDrawerOpen(true);
+        return;
+      }
+      const contacts = useContactsStore.getState();
+      const ui = useUIStore.getState();
+      contacts.setPhoneLookupError(null);
+      contacts.setPhoneLookupLoading(false);
+      contacts.setPhoneLookupResult({
+        user_id: cleanUid,
+        display_name: displayName,
+        zalo_name: displayName,
+        avatar: candidateAvatar ?? threadAvatar ?? "",
+        phone: "",
+        status: "",
+        friendship: undefined,
+      });
+      ui.setPhoneLookupOpen(true);
+      void checkFriendStatus(cleanUid);
+      return;
+    }
+    if (externalProfileHref) {
+      openSafeLink(externalProfileHref);
+    }
+  };
 
   return (
     <div className={cardFrameClass(flush)}>
       <div className="flex items-center justify-between gap-3 px-3 py-3">
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
-          {safeAvatar ? (
-            <img
-              src={safeAvatar}
-              alt={displayName}
-              className="h-10 w-10 shrink-0 rounded-full border border-border object-cover"
-              loading="lazy"
-              onError={() => setFailedAvatarUrl(safeAvatar)}
-            />
-          ) : (
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-muted text-xs font-semibold text-foreground">
-              {initials || (
-                <UserRound className="h-4.5 w-4.5 text-muted-foreground" aria-hidden="true" />
-              )}
-            </div>
-          )}
+          <UserAvatar
+            id={card.user_id || displayName}
+            name={displayName}
+            avatarUrl={candidateAvatar ?? threadAvatar}
+            size={40}
+          />
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold">{displayName}</p>
             {card.phone ? (
@@ -258,7 +311,7 @@ function ContactCardView({
         ) : null}
       </div>
 
-      {card.phone || safeHref || card.user_id ? (
+      {card.phone || canOpenProfile || card.user_id ? (
         <div
           className={cn(
             "flex items-center divide-x divide-border border-t border-border/70",
@@ -277,19 +330,21 @@ function ContactCardView({
               <span>Sao chép SĐT</span>
             </Button>
           ) : null}
-          {safeHref ? (
+          {canOpenProfile ? (
             <Button
               type="button"
               variant="ghost"
               size="xs"
-              onClick={() => openSafeLink(safeHref)}
+              data-profile-mode={hasInAppProfile ? "in-app" : "external"}
+              onClick={handleOpenProfile}
               className="h-8 flex-1 rounded-none text-xs font-medium"
             >
+              {hasInAppProfile ? <UserRound className="h-3.5 w-3.5" aria-hidden="true" /> : null}
               <span>Mở hồ sơ</span>
-              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              {!hasInAppProfile ? <ExternalLink className="h-3 w-3" aria-hidden="true" /> : null}
             </Button>
           ) : null}
-          {!card.phone && !safeHref && card.user_id ? (
+          {!card.phone && !canOpenProfile && card.user_id ? (
             <Button
               type="button"
               variant="ghost"
@@ -493,7 +548,7 @@ function buildVietQrUrl(bin: string, bankNumber: string, holderName: string): st
   const cleanNum = bankNumber.trim();
   if (!NAPAS_BIN_RE.test(cleanBin) || !BANK_ACCOUNT_RE.test(cleanNum)) return null;
   const query = holderName.trim() ? `?accountName=${encodeURIComponent(holderName.trim())}` : "";
-  return `https://img.vietqr.io/image/${cleanBin}-${cleanNum}-compact2.png${query}`;
+  return `https://img.vietqr.io/image/${cleanBin}-${cleanNum}-compact2.svg${query}`;
 }
 
 function BankCardView({

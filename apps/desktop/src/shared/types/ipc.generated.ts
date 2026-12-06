@@ -451,6 +451,10 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	thread_id: string,
 	is_group: boolean,
 	bank_card: BankCardPayload,
+} } | { type: "SendContactCard"; payload: {
+	thread_id: string,
+	is_group: boolean,
+	contact_card: ContactCardPayload,
 } } | { type: "SendAttachmentFile"; payload: {
 	to_id: string,
 	is_group: boolean,
@@ -1314,6 +1318,7 @@ export type Thread = {
 	preview: string,
 	time: string,
 	avatar: string | null,
+	phone: string | null,
 	is_group: boolean,
 	messages: ChatMessage[],
 	pinned_messages: ChatMessage[],

@@ -15,6 +15,7 @@ function makeThread(
     preview: "Hello",
     time: "10:00",
     avatar: null,
+    phone: null,
     is_group: false,
     messages: [],
     pinned_messages: [],

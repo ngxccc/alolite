@@ -1,5 +1,15 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { ArrowLeft, Check, Landmark, Loader2, Plus, Search, Send, Trash2 } from "lucide-react";
+import {
+  ArrowLeft,
+  Check,
+  ChevronDown,
+  Landmark,
+  Loader2,
+  Plus,
+  Search,
+  Send,
+  Trash2,
+} from "lucide-react";
 
 import { formatIpcError, sendBankCard } from "@/shared/commands";
 import type { BankCardPayload } from "@/shared/types/ipc.generated";
@@ -22,6 +32,139 @@ interface BankCatalogEntry {
   shortName: string;
   fullName: string;
   bin: string;
+}
+
+interface BankPickerFieldProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  query: string;
+  onQueryChange: (query: string) => void;
+  selectedBank: BankCatalogEntry | null;
+  onSelectBank: (bank: BankCatalogEntry) => void;
+}
+
+export function BankPickerField({
+  open,
+  onOpenChange,
+  query,
+  onQueryChange,
+  selectedBank,
+  onSelectBank,
+}: BankPickerFieldProps) {
+  const filteredBanks = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return VIETNAM_BANKS;
+    return VIETNAM_BANKS.filter(
+      (b) =>
+        b.shortName.toLowerCase().includes(q) ||
+        b.fullName.toLowerCase().includes(q) ||
+        b.bin.includes(q),
+    );
+  }, [query]);
+
+  const inputValue = open
+    ? query
+    : selectedBank
+      ? `${selectedBank.shortName} (${selectedBank.bin})`
+      : query;
+
+  return (
+    <div
+      className="space-y-1.5"
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) {
+          onOpenChange(false);
+        }
+      }}
+    >
+      <Label htmlFor="bank-search">Ngân hàng</Label>
+      <div className="relative">
+        <Search
+          className="pointer-events-none absolute top-2.5 left-2.5 h-4 w-4 text-muted-foreground"
+          aria-hidden="true"
+        />
+        <Input
+          id="bank-search"
+          role="combobox"
+          aria-expanded={open}
+          aria-autocomplete="list"
+          value={inputValue}
+          onFocus={() => onOpenChange(true)}
+          onClick={() => onOpenChange(true)}
+          onChange={(e) => {
+            onQueryChange(e.target.value);
+            if (!open) onOpenChange(true);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              onOpenChange(false);
+              return;
+            }
+            if (e.key === "Enter") {
+              e.preventDefault();
+              if (filteredBanks.length > 0) {
+                onSelectBank(filteredBanks[0]!);
+                onOpenChange(false);
+              }
+            }
+          }}
+          placeholder="Tìm theo tên hoặc mã BIN (VD: MB Bank, Vietcombank)"
+          className="pr-8 pl-8"
+        />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label={open ? "Thu gọn danh sách ngân hàng" : "Mở danh sách ngân hàng"}
+          onClick={() => onOpenChange(!open)}
+          className="absolute top-1.5 right-1.5 h-6 w-6 text-muted-foreground"
+        >
+          <ChevronDown
+            className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`}
+            aria-hidden="true"
+          />
+        </Button>
+      </div>
+      {open ? (
+        <ScrollArea className="h-36 rounded-md border border-border">
+          <div className="divide-y divide-border/60 p-1">
+            {filteredBanks.map((bank) => {
+              const active = selectedBank?.bin === bank.bin;
+              return (
+                <Button
+                  key={bank.bin}
+                  type="button"
+                  variant={active ? "secondary" : "ghost"}
+                  aria-pressed={active}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                  }}
+                  onClick={() => {
+                    onSelectBank(bank);
+                    onOpenChange(false);
+                  }}
+                  className="h-auto w-full justify-between px-2.5 py-2 text-left font-normal"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">{bank.shortName}</p>
+                    <p className="truncate text-[11px] text-muted-foreground">{bank.fullName}</p>
+                  </div>
+                  {active ? (
+                    <Check className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                  ) : null}
+                </Button>
+              );
+            })}
+            {filteredBanks.length === 0 ? (
+              <p className="px-2 py-4 text-center text-xs text-muted-foreground">
+                Không tìm thấy ngân hàng phù hợp
+              </p>
+            ) : null}
+          </div>
+        </ScrollArea>
+      ) : null}
+    </div>
+  );
 }
 
 const VIETNAM_BANKS: readonly BankCatalogEntry[] = [
@@ -121,6 +264,7 @@ export function BankCardDialog({
   const [cards, setCards] = useState<BankCardPayload[]>(() => loadSavedCards());
   const [view, setView] = useState<"list" | "add">("list");
   const [bankQuery, setBankQuery] = useState("");
+  const [bankDropdownOpen, setBankDropdownOpen] = useState(false);
   const [selectedBank, setSelectedBank] = useState<BankCatalogEntry | null>(null);
   const [bankNumber, setBankNumber] = useState("");
   const [holderName, setHolderName] = useState("");
@@ -131,6 +275,7 @@ export function BankCardDialog({
     if (!open) {
       setView("list");
       setBankQuery("");
+      setBankDropdownOpen(false);
       setSelectedBank(null);
       setBankNumber("");
       setHolderName("");
@@ -140,17 +285,6 @@ export function BankCardDialog({
       setCards(loadSavedCards());
     }
   }, [open]);
-
-  const filteredBanks = useMemo(() => {
-    const q = bankQuery.trim().toLowerCase();
-    if (!q) return VIETNAM_BANKS;
-    return VIETNAM_BANKS.filter(
-      (b) =>
-        b.shortName.toLowerCase().includes(q) ||
-        b.fullName.toLowerCase().includes(q) ||
-        b.bin.includes(q),
-    );
-  }, [bankQuery]);
 
   const updateSavedCards = (next: BankCardPayload[]) => {
     setCards(next);
@@ -217,6 +351,7 @@ export function BankCardDialog({
     updateSavedCards(next);
     setSelectedBank(null);
     setBankQuery("");
+    setBankDropdownOpen(false);
     setBankNumber("");
     setHolderName("");
     setError(null);
@@ -246,6 +381,7 @@ export function BankCardDialog({
                 disabled={Boolean(sendingId)}
                 onClick={() => {
                   setView("list");
+                  setBankDropdownOpen(false);
                   setError(null);
                 }}
               >
@@ -385,66 +521,19 @@ export function BankCardDialog({
           </div>
         ) : (
           <form onSubmit={(e) => handleSaveCard(e, true)} className="space-y-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="bank-search">Ngân hàng</Label>
-              <div className="relative">
-                <Search
-                  className="pointer-events-none absolute top-2.5 left-2.5 h-4 w-4 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                <Input
-                  id="bank-search"
-                  value={bankQuery}
-                  onChange={(e) => setBankQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      if (filteredBanks.length > 0) {
-                        setSelectedBank(filteredBanks[0]!);
-                        setError(null);
-                      }
-                    }
-                  }}
-                  placeholder="Tìm theo tên hoặc mã BIN (VD: MB Bank, Vietcombank)"
-                  className="pl-8"
-                />
-              </div>
-              <ScrollArea className="h-36 rounded-md border border-border">
-                <div className="divide-y divide-border/60 p-1">
-                  {filteredBanks.map((bank) => {
-                    const active = selectedBank?.bin === bank.bin;
-                    return (
-                      <Button
-                        key={bank.bin}
-                        type="button"
-                        variant={active ? "secondary" : "ghost"}
-                        aria-pressed={active}
-                        onClick={() => {
-                          setSelectedBank(bank);
-                          setError(null);
-                        }}
-                        className="h-auto w-full justify-between px-2.5 py-2 text-left font-normal"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-medium">{bank.shortName}</p>
-                          <p className="truncate text-[11px] text-muted-foreground">
-                            {bank.fullName}
-                          </p>
-                        </div>
-                        {active ? (
-                          <Check className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-                        ) : null}
-                      </Button>
-                    );
-                  })}
-                  {filteredBanks.length === 0 ? (
-                    <p className="px-2 py-4 text-center text-xs text-muted-foreground">
-                      Không tìm thấy ngân hàng phù hợp
-                    </p>
-                  ) : null}
-                </div>
-              </ScrollArea>
-            </div>
+            <BankPickerField
+              open={bankDropdownOpen}
+              onOpenChange={setBankDropdownOpen}
+              query={bankQuery}
+              onQueryChange={setBankQuery}
+              selectedBank={selectedBank}
+              onSelectBank={(bank) => {
+                setSelectedBank(bank);
+                setBankQuery("");
+                setBankDropdownOpen(false);
+                setError(null);
+              }}
+            />
 
             <div className="space-y-1.5">
               <Label htmlFor="bank-account-number">Số tài khoản</Label>
