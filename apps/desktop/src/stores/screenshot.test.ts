@@ -88,6 +88,7 @@ describe("screenshot staging and attachment store lifecycle (QC-1, QC-2, QC-5)",
     expect(staged?.fileName).toBe("screenshot_123.png");
     expect(staged?.previewUrl).toBe("blob:alolite-test-1");
     expect(staged?.bytes.length).toBeGreaterThan(0);
+    expect(useChatStore.getState().annotationEditorOpen).toBe(true);
   });
 
   it("rejects staging with Vietnamese toast when logged out, no thread selected, or thread is send-locked", () => {
