@@ -20,6 +20,8 @@ import type {
   CreatePollRequest,
   ListGroupBoardRequest,
   SaveGroupTopicRequest,
+  SaveOneOnOneReminderRequest,
+  SavePersonalTodoRequest,
   UpdateGroupPinsRequest,
   DevDiagnosticsSnapshot,
   GifItem,
@@ -244,6 +246,25 @@ export const ipc = {
     dispatchStrict({ type: "UpdateGroupPins", payload: { request } }),
   listReminderResponses: (eventId: string) =>
     dispatchStrict({ type: "ListReminderResponses", payload: { event_id: eventId } }),
+  listOneOnOneReminders: (threadId: string) =>
+    dispatchStrict({ type: "ListOneOnOneReminders", payload: { thread_id: threadId } }),
+  saveOneOnOneReminder: (request: SaveOneOnOneReminderRequest) =>
+    dispatchStrict({ type: "SaveOneOnOneReminder", payload: { request } }),
+  removeOneOnOneReminder: (threadId: string, reminderId: string) =>
+    dispatchStrict({
+      type: "RemoveOneOnOneReminder",
+      payload: { thread_id: threadId, reminder_id: reminderId },
+    }),
+  listPersonalTodos: () => dispatchStrict({ type: "ListPersonalTodos" }),
+  savePersonalTodo: (request: SavePersonalTodoRequest) =>
+    dispatchStrict({ type: "SavePersonalTodo", payload: { request } }),
+  updatePersonalTodoStatus: (taskId: string, status: number) =>
+    dispatchStrict({
+      type: "UpdatePersonalTodoStatus",
+      payload: { task_id: taskId, status },
+    }),
+  deletePersonalTodo: (taskId: string) =>
+    dispatchStrict({ type: "DeletePersonalTodo", payload: { task_id: taskId } }),
   sendSticker: (
     toId: string,
     stickerId: number,

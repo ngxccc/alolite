@@ -14,7 +14,8 @@ pub mod unread;
 pub use gifs::{GifCategory, GifItem};
 pub use group_board::{
     BoardItemKind, BoardTopic, GroupBoardPage, GroupPinAction, ListGroupBoardRequest,
-    PinnedTopicEntry, ReminderRepeatMode, ReminderResponses, SaveGroupTopicRequest,
+    OneOnOneReminder, PersonalTodo, PersonalTodoVerifyPage, PinnedTopicEntry, ReminderRepeatMode,
+    ReminderResponses, SaveGroupTopicRequest, SaveOneOnOneReminderRequest, SavePersonalTodoRequest,
     UpdateGroupPinsRequest,
 };
 pub use links::{LinkMetadata, UrlSafetyCheckResult, UrlSafetyVerdict};

@@ -706,6 +706,16 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       useBoardStore.getState().setReminderResponses(event.payload.responses);
       return;
 
+    case "OneOnOneRemindersLoaded":
+      useBoardStore
+        .getState()
+        .setOneOnOneRemindersLoaded(event.payload.thread_id, event.payload.reminders);
+      return;
+
+    case "PersonalTodosLoaded":
+      useBoardStore.getState().setPersonalTodosLoaded(event.payload.todos, event.payload.scroll_id);
+      return;
+
     case "BoardActionFailed": {
       const friendly = formatBoardErrorMessage(event.payload.error);
       useBoardStore.getState().recordActionFailure(event.payload.scope_id, friendly);

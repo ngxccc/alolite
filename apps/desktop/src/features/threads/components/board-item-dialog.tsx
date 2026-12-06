@@ -6,7 +6,7 @@ import { Label } from "@/shared/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
 import { Switch } from "@/shared/ui/switch";
 import { Textarea } from "@/shared/ui/textarea";
-import { formatRepeatLabel } from "@/shared/domain/board";
+import { formatRepeatLabel, toDatetimeLocalValue } from "@/shared/domain/board";
 import type {
   BoardItemKind,
   BoardTopic,
@@ -30,12 +30,6 @@ const REPEAT_OPTIONS = [
   { value: "weekly", label: "Hằng tuần" },
   { value: "monthly", label: "Hằng tháng" },
 ] as const;
-
-function toDatetimeLocalValue(ms: number): string {
-  const date = new Date(ms > 0 ? ms : Date.now() + 3_600_000);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
 
 function repeatToSelectValue(mode: ReminderRepeatMode): string {
   return typeof mode === "string" ? mode : `unknown:${mode.unknown}`;

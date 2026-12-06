@@ -9,7 +9,8 @@ use std::borrow::Cow;
 
 use alolite_core::protocol::messaging::group_board::{
     BoardItemKind, BoardTopic, GroupBoardPage, GroupPinAction, ListGroupBoardRequest,
-    PinnedTopicEntry, ReminderRepeatMode, ReminderResponses, SaveGroupTopicRequest,
+    OneOnOneReminder, PersonalTodo, PersonalTodoVerifyPage, PinnedTopicEntry, ReminderRepeatMode,
+    ReminderResponses, SaveGroupTopicRequest, SaveOneOnOneReminderRequest, SavePersonalTodoRequest,
     UpdateGroupPinsRequest,
 };
 use std::error::Error;
@@ -253,7 +254,12 @@ pub fn generate_ipc_typescript() -> String {
         .register::<ListGroupBoardRequest>()
         .register::<SaveGroupTopicRequest>()
         .register::<GroupPinAction>()
-        .register::<UpdateGroupPinsRequest>();
+        .register::<UpdateGroupPinsRequest>()
+        .register::<OneOnOneReminder>()
+        .register::<PersonalTodo>()
+        .register::<PersonalTodoVerifyPage>()
+        .register::<SaveOneOnOneReminderRequest>()
+        .register::<SavePersonalTodoRequest>();
 
     let types = specta_serde::Format
         .map_types(&types)

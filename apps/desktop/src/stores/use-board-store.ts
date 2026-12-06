@@ -1,6 +1,14 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import type { BoardTopic, PinnedTopicEntry, ReminderResponses } from "@/shared/types/ipc.generated";
+import type {
+  BoardTopic,
+  OneOnOneReminder,
+  PersonalTodo,
+  PinnedTopicEntry,
+  ReminderResponses,
+} from "@/shared/types/ipc.generated";
+
+export const PERSONAL_TODOS_SCOPE = "personal_todos";
 
 export interface GroupBoardThreadState {
   topics: BoardTopic[];
@@ -10,8 +18,17 @@ export interface GroupBoardThreadState {
   loaded: boolean;
 }
 
+export interface OneOnOneRemindersThreadState {
+  reminders: OneOnOneReminder[];
+  loaded: boolean;
+}
+
 export interface BoardState {
   groupBoardByThread: Record<string, GroupBoardThreadState>;
+  oneOnOneRemindersByThread: Record<string, OneOnOneRemindersThreadState>;
+  personalTodos: PersonalTodo[];
+  personalTodosLoaded: boolean;
+  personalTodosScrollId: string;
   reminderResponsesByEvent: Record<string, ReminderResponses>;
   loadingByScope: Record<string, boolean>;
   pendingByScope: Record<string, boolean>;
@@ -26,6 +43,8 @@ export interface BoardState {
   ) => void;
   mergeGroupReminders: (threadId: string, reminders: BoardTopic[]) => void;
   setReminderResponses: (responses: ReminderResponses) => void;
+  setOneOnOneRemindersLoaded: (threadId: string, reminders: OneOnOneReminder[]) => void;
+  setPersonalTodosLoaded: (todos: PersonalTodo[], scrollId: string) => void;
   setLoading: (scopeId: string, loading: boolean) => void;
   setPending: (scopeId: string, pending: boolean) => void;
   recordActionFailure: (scopeId: string | null, error: string) => void;
@@ -35,6 +54,10 @@ export interface BoardState {
 
 const initialState = {
   groupBoardByThread: {} as Record<string, GroupBoardThreadState>,
+  oneOnOneRemindersByThread: {} as Record<string, OneOnOneRemindersThreadState>,
+  personalTodos: [] as PersonalTodo[],
+  personalTodosLoaded: false,
+  personalTodosScrollId: "",
   reminderResponsesByEvent: {} as Record<string, ReminderResponses>,
   loadingByScope: {} as Record<string, boolean>,
   pendingByScope: {} as Record<string, boolean>,
@@ -87,6 +110,27 @@ export const useBoardStore = create<BoardState>()(
         delete state.loadingByScope[responses.event_id];
       }),
 
+    setOneOnOneRemindersLoaded: (threadId, reminders) =>
+      set((state) => {
+        state.oneOnOneRemindersByThread[threadId] = {
+          reminders,
+          loaded: true,
+        };
+        delete state.loadingByScope[threadId];
+        delete state.pendingByScope[threadId];
+        state.lastErrorByScope[threadId] = null;
+      }),
+
+    setPersonalTodosLoaded: (todos, scrollId) =>
+      set((state) => {
+        state.personalTodos = todos;
+        state.personalTodosLoaded = true;
+        state.personalTodosScrollId = scrollId;
+        delete state.loadingByScope[PERSONAL_TODOS_SCOPE];
+        delete state.pendingByScope[PERSONAL_TODOS_SCOPE];
+        state.lastErrorByScope[PERSONAL_TODOS_SCOPE] = null;
+      }),
+
     setLoading: (scopeId, loading) =>
       set((state) => {
         if (loading) {
@@ -123,6 +167,10 @@ export const useBoardStore = create<BoardState>()(
     resetBoard: () =>
       set((state) => {
         state.groupBoardByThread = {};
+        state.oneOnOneRemindersByThread = {};
+        state.personalTodos = [];
+        state.personalTodosLoaded = false;
+        state.personalTodosScrollId = "";
         state.reminderResponsesByEvent = {};
         state.loadingByScope = {};
         state.pendingByScope = {};

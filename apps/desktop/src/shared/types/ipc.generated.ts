@@ -629,6 +629,20 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	request: UpdateGroupPinsRequest,
 } } | { type: "ListReminderResponses"; payload: {
 	event_id: string,
+} } | { type: "ListOneOnOneReminders"; payload: {
+	thread_id: string,
+} } | { type: "SaveOneOnOneReminder"; payload: {
+	request: SaveOneOnOneReminderRequest,
+} } | { type: "RemoveOneOnOneReminder"; payload: {
+	thread_id: string,
+	reminder_id: string,
+} } | { type: "ListPersonalTodos" } | { type: "SavePersonalTodo"; payload: {
+	request: SavePersonalTodoRequest,
+} } | { type: "UpdatePersonalTodoStatus"; payload: {
+	task_id: string,
+	status: number,
+} } | { type: "DeletePersonalTodo"; payload: {
+	task_id: string,
 } };
 
 export type CoreErrorCode = "NotLoggedIn" | "CallAlreadyActive" | "BusinessAccountRequired" | "InvalidInput" | "NotFound" | "RateLimited" | "Network" | "Protocol" | "Storage" | "Internal";
@@ -890,6 +904,12 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	reminders: BoardTopic[],
 } } | { type: "ReminderResponsesLoaded"; payload: {
 	responses: ReminderResponses,
+} } | { type: "OneOnOneRemindersLoaded"; payload: {
+	thread_id: string,
+	reminders: OneOnOneReminder[],
+} } | { type: "PersonalTodosLoaded"; payload: {
+	todos: PersonalTodo[],
+	scroll_id: string,
 } } | { type: "BoardActionFailed"; payload: {
 	action: string,
 	scope_id: string | null,
@@ -1009,11 +1029,45 @@ export type MuteControlEvent = {
 	settings_until: number | null,
 };
 
+export type OneOnOneReminder = {
+	reminder_id: string,
+	thread_id: string,
+	creator_id: string,
+	title: string,
+	color: number,
+	emoji: string,
+	start_time: number,
+	end_time: number,
+	repeat: ReminderRepeatMode,
+	created_at: number,
+	updated_at: number,
+	raw_object_data_json: string | null,
+};
+
 export type OutgoingMention = {
 	pos: number,
 	len: number,
 	uid: string,
 	type: number,
+};
+
+export type PersonalTodo = {
+	todo_id: string,
+	creator_id: string,
+	content: string,
+	description: string,
+	due_date: number,
+	status: number,
+	assignees: string[],
+	watchers: string[],
+	to_uid: string | null,
+	updated_at: number,
+	raw_extra_json: string | null,
+};
+
+export type PersonalTodoVerifyPage = {
+	todos: PersonalTodo[],
+	scroll_id: string,
 };
 
 export type PhoneLookupResult = {
@@ -1230,6 +1284,29 @@ export type SaveGroupTopicRequest = {
 	pin_to_board?: boolean,
 	only_me?: boolean,
 	raw_params_json?: string | null,
+};
+
+export type SaveOneOnOneReminderRequest = {
+	thread_id: string,
+	reminder_id?: string | null,
+	title: string,
+	start_time: number,
+	repeat?: ReminderRepeatMode,
+	color?: number | null,
+	emoji?: string | null,
+	raw_object_data_json?: string | null,
+};
+
+export type SavePersonalTodoRequest = {
+	todo_id?: string | null,
+	content: string,
+	description?: string,
+	due_date?: number | null,
+	status?: number | null,
+	assignees?: string[],
+	watchers?: string[],
+	to_uid?: string | null,
+	raw_extra_json?: string | null,
 };
 
 export type ScanFinding = {
