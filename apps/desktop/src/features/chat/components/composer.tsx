@@ -83,7 +83,7 @@ import { MentionSuggestionsPopup } from "./mention-suggestions-popup";
 import { BankCardDialog } from "./bank-card-dialog";
 import { ContactCardDialog } from "./contact-card-dialog";
 import { QuickMessageSuggestionsPopup } from "./quick-message-suggestions-popup";
-import { CreatePollDialog } from "./create-poll-dialog";
+import { CreatePollDialog } from "@/shared/components/create-poll-dialog";
 import { StickerPickerPopover, StickerThumb } from "./sticker-picker-popover";
 
 interface ComposerProps {

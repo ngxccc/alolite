@@ -311,6 +311,21 @@ export const ipc = {
     dispatchStrict({ type: "UpdateGroupPins", payload: { request } }),
   listReminderResponses: (eventId: string) =>
     dispatchStrict({ type: "ListReminderResponses", payload: { event_id: eventId } }),
+  respondToReminder: (groupId: string, eventId: string, responseType: 1 | 2) =>
+    dispatchStrict({
+      type: "RespondToReminder",
+      payload: { group_id: groupId, event_id: eventId, response_type: responseType },
+    }),
+  pinMessage: (threadId: string, isGroup: boolean, msg: ChatMessage) =>
+    dispatchStrict({
+      type: "PinMessage",
+      payload: { thread_id: threadId, is_group: isGroup, msg },
+    }),
+  unpinMessage: (threadId: string, isGroup: boolean, msg: ChatMessage) =>
+    dispatchStrict({
+      type: "UnpinMessage",
+      payload: { thread_id: threadId, is_group: isGroup, msg },
+    }),
   sendSticker: (
     toId: string,
     stickerId: number,

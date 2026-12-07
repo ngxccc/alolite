@@ -9,6 +9,7 @@ import {
 } from "@/shared/domain/anti-peeking";
 import type { DevDiagnosticsSnapshot, UpdateCheckResult } from "@/shared/types/ipc.generated";
 import type {
+  GroupBoardTab,
   ImageViewerState,
   InfoDrawerMediaTab,
   InfoDrawerView,
@@ -61,6 +62,7 @@ export interface UIState {
   videoViewerState: VideoViewerState | null;
   infoDrawerView: InfoDrawerView;
   infoDrawerMediaTab: InfoDrawerMediaTab;
+  groupBoardTab: GroupBoardTab;
   unsafeUrlPrompt: UnsafeUrlPromptState | null;
   scanningExternalUrl: string | null;
 
@@ -101,6 +103,7 @@ export interface UIState {
   setImageViewerState: (viewer: ImageViewerState | null) => void;
   setVideoViewerState: (viewer: VideoViewerState | null) => void;
   setInfoDrawerView: (view: InfoDrawerView, mediaTab?: InfoDrawerMediaTab) => void;
+  setGroupBoardTab: (tab: GroupBoardTab) => void;
   setUnsafeUrlPrompt: (prompt: UnsafeUrlPromptState | null) => void;
   setScanningExternalUrl: (url: string | null) => void;
 
@@ -155,6 +158,7 @@ export const useUIStore = create<UIState>()(
     videoViewerState: null,
     infoDrawerView: "main",
     infoDrawerMediaTab: "photos",
+    groupBoardTab: "notes",
     unsafeUrlPrompt: null,
     scanningExternalUrl: null,
 
@@ -251,6 +255,11 @@ export const useUIStore = create<UIState>()(
         if (mediaTab) {
           state.infoDrawerMediaTab = mediaTab;
         }
+      }),
+
+    setGroupBoardTab: (tab) =>
+      set((state) => {
+        state.groupBoardTab = tab;
       }),
 
     setUnsafeUrlPrompt: (prompt) =>

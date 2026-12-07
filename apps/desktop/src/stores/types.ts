@@ -32,8 +32,9 @@ export interface VideoViewerState {
   time: string;
 }
 
-export type InfoDrawerView = "main" | "members" | "media" | "manage";
+export type InfoDrawerView = "main" | "members" | "media" | "manage" | "board";
 export type InfoDrawerMediaTab = "photos" | "files" | "links";
+export type GroupBoardTab = "notes" | "reminders" | "polls" | "pinned";
 
 export interface UnsafeUrlPromptState {
   url: string;

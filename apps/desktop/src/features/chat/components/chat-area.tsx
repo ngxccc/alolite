@@ -8,6 +8,9 @@ import {
 } from "@/shared/domain/messages";
 import { ArrowUp } from "lucide-react";
 import { compareNumericIds, isCloudThread } from "@/shared/domain/threads";
+import { canPinThreadMessages, resolvePinnedBoardKind } from "@/shared/domain/board";
+import { unpinMessage } from "@/shared/commands/board";
+import type { GroupBoardTab } from "@/stores/types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
 import { cn } from "cn";
@@ -86,6 +89,7 @@ export function ChatArea() {
 
   const { resolveSender, resolveReplySenderName } = useSenderLookup();
   const currentUserName = useAuthStore((s) => s.displayName);
+  const currentUserUin = useAuthStore((s) => s.uin);
   const showTypingIndicator = useSettingsStore((s) => s.settings?.show_typing_indicator ?? true);
   const preserveRecalledMessages = useSettingsStore(
     (s) => s.settings?.preserve_recalled_messages ?? true,
@@ -212,7 +216,8 @@ export function ChatArea() {
     for (let i = timelineEntries.length - 1; i >= 0; i -= 1) {
       const entry = timelineEntries[i];
       if (!entry) continue;
-      const item = entry.kind === "album" ? entry.items[0] : entry;
+      const item =
+        entry.kind === "album" || entry.kind === "sticker_group" ? entry.items[0] : entry;
       if (!item) continue;
       if (item.msg.is_outgoing && !item.msg.is_recalled && resolveDeliveryLabel(item.msg)) {
         return item.msgKey;
@@ -264,14 +269,54 @@ export function ChatArea() {
   const localHistoryPage = localHistoryPageByThread[thread.id];
   const reachedStart = Boolean(historyReachedStart[thread.id]);
 
+  const handleJumpToPinned = (pm: ChatMessage) => {
+    const openGroupBoardTab = (tab: GroupBoardTab) => {
+      useUIStore.getState().setGroupBoardTab(tab);
+      if (!useChatStore.getState().infoDrawerOpen) {
+        toggleInfoDrawer();
+      }
+      useUIStore.getState().setInfoDrawerView("board");
+    };
+
+    const boardKind = resolvePinnedBoardKind(pm);
+    if (boardKind === "note") {
+      if (thread.is_group) openGroupBoardTab("notes");
+      return;
+    }
+    if (boardKind === "reminder") {
+      if (thread.is_group) openGroupBoardTab("reminders");
+      return;
+    }
+    if (boardKind === "poll") {
+      const pollTarget = pm.poll_id
+        ? thread.messages.find((m) => m.poll_id === pm.poll_id)
+        : undefined;
+      if (pollTarget) {
+        jumpToMessageById(pollTarget.id, pollTarget.client_message_id);
+        return;
+      }
+      if (thread.is_group) {
+        openGroupBoardTab("polls");
+      } else {
+        jumpToMessageById(pm.id, pm.client_message_id);
+      }
+      return;
+    }
+    jumpToMessageById(pm.id, pm.client_message_id);
+  };
+
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-canvas">
       <ChatHeader thread={thread} />
 
       <PinnedBar
         pinnedMessages={pinnedMessages}
-        onJumpToPinned={jumpToQuoted}
+        onJumpToPinned={handleJumpToPinned}
         onToggleInfoDrawer={toggleInfoDrawer}
+        canManagePins={canPinThreadMessages(thread, currentUserUin)}
+        onUnpin={(pm) => {
+          void unpinMessage(thread.id, thread.is_group, pm).catch(() => undefined);
+        }}
       />
 
       <ChatMessageList
@@ -333,11 +378,14 @@ export function ChatArea() {
         ) : null}
 
         {timelineEntries.map((entry) => {
-          if (entry.kind === "album") {
+          if (entry.kind === "album" || entry.kind === "sticker_group") {
             const first = entry.items[0];
             if (!first) return null;
             const highlighted = entry.items.some((item) => item.msgKey === quoteHighlightId);
             const senderInfo = !first.msg.is_outgoing ? resolveSender(first.msg, thread) : null;
+            const hasLastOutgoingDelivery = entry.items.some(
+              (item) => item.msgKey === lastOutgoingDeliveryKey,
+            );
             return (
               <div
                 key={entry.key}
@@ -347,7 +395,8 @@ export function ChatArea() {
                 <MessageBubble
                   msg={first.msg}
                   msgKey={first.msgKey}
-                  albumItems={entry.items}
+                  albumItems={entry.kind === "album" ? entry.items : undefined}
+                  stickerItems={entry.kind === "sticker_group" ? entry.items : undefined}
                   thread={thread}
                   isGroupedWithPrev={entry.isGroupedWithPrev}
                   highlighted={highlighted}
@@ -355,8 +404,8 @@ export function ChatArea() {
                   mentionNames={mentionNames}
                   jumpToQuoted={jumpToQuoted}
                   resolveReplySenderName={resolveReplySenderName}
-                  showDeliveryBadge={first.msgKey === lastOutgoingDeliveryKey}
-                  seenUids={first.msgKey === lastOutgoingDeliveryKey ? seenEntry?.uids : undefined}
+                  showDeliveryBadge={hasLastOutgoingDelivery}
+                  seenUids={hasLastOutgoingDelivery ? seenEntry?.uids : undefined}
                   onOpenSeenStatus={() => setSeenStatusMsg(first.msg)}
                   setRef={(el) => {
                     for (const item of entry.items) {

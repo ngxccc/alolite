@@ -1,4 +1,4 @@
-import { GroupBoardSection } from "./group-board-section";
+import { GroupBoardPanel } from "./group-board-panel";
 import {
   MUTE_DURATION_PRESETS,
   computeMuteUntilSec,
@@ -12,6 +12,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   FileText,
   Loader2,
   MoreHorizontal,
@@ -354,6 +355,10 @@ export function InfoDrawer() {
       foldVnSearch(m.id).includes(foldedMemberQuery)
     );
   });
+
+  if (infoDrawerView === "board" && thread.is_group) {
+    return <GroupBoardPanel thread={thread} onBack={() => setInfoDrawerView("main")} />;
+  }
 
   if (infoDrawerView === "manage" && thread.is_group) {
     return (
@@ -905,7 +910,25 @@ export function InfoDrawer() {
         </div>
       ) : null}
 
-      {thread.is_group ? <GroupBoardSection thread={thread} /> : null}
+      {thread.is_group ? (
+        <div className="border-b border-border">
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => setInfoDrawerView("board")}
+            className="flex h-auto w-full cursor-pointer items-center justify-between rounded-none px-4 py-3 text-left hover:bg-accent/60"
+          >
+            <span className="flex items-center gap-2.5">
+              <ClipboardList
+                className="h-4 w-4 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <span className="text-xs font-semibold text-foreground">Bảng tin nhóm</span>
+            </span>
+            <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+          </Button>
+        </div>
+      ) : null}
 
       <div className="border-b border-border">
         <SectionHeader
