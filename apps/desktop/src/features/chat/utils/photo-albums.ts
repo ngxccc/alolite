@@ -8,6 +8,7 @@ import { normalizeTsMs } from "@/shared/utils/text";
 
 const ALBUM_MAX_GAP_MS = 120_000;
 const ALBUM_MAX_PHOTOS = 9;
+const STICKER_GROUP_MAX_PER_ROW = 3;
 
 export interface TimelineMessageItem {
   readonly msg: ChatMessage;
@@ -28,6 +29,13 @@ export type ChatTimelineEntry =
       readonly key: string;
       readonly showDivider: boolean;
       readonly isGroupedWithPrev: boolean;
+    }
+  | {
+      readonly kind: "sticker_group";
+      readonly items: readonly TimelineMessageItem[];
+      readonly key: string;
+      readonly showDivider: boolean;
+      readonly isGroupedWithPrev: boolean;
     };
 
 export function isAlbumEligiblePhoto(msg: ChatMessage): boolean {
@@ -35,6 +43,12 @@ export function isAlbumEligiblePhoto(msg: ChatMessage): boolean {
   if (msg.reply_to_text) return false;
   if (classifyMessageBubble(msg).kind !== "photo") return false;
   return shouldHideMediaCaption(msg);
+}
+
+export function isStickerGroupEligible(msg: ChatMessage): boolean {
+  if (isRecalledMessage(msg)) return false;
+  if (msg.reply_to_text) return false;
+  return classifyMessageBubble(msg).kind === "sticker";
 }
 
 /**
@@ -74,7 +88,10 @@ export function buildChatTimelineEntries(
       prevVisibleMsg.is_outgoing === msg.is_outgoing &&
       prevVisibleMsg.sender === msg.sender;
 
-    if (!isAlbumEligiblePhoto(msg)) {
+    const isPhoto = isAlbumEligiblePhoto(msg);
+    const isSticker = !isPhoto && isStickerGroupEligible(msg);
+
+    if (!isPhoto && !isSticker) {
       entries.push({
         kind: "single",
         msg,
@@ -87,11 +104,13 @@ export function buildChatTimelineEntries(
       continue;
     }
 
-    const albumItems: TimelineMessageItem[] = [{ msg, msgKey }];
+    const maxGroupLen = isPhoto ? ALBUM_MAX_PHOTOS : STICKER_GROUP_MAX_PER_ROW;
+    const isEligible = isPhoto ? isAlbumEligiblePhoto : isStickerGroupEligible;
+    const groupItems: TimelineMessageItem[] = [{ msg, msgKey }];
     let lastInRun = msg;
     let scan = idx + 1;
 
-    while (scan < messages.length && albumItems.length < ALBUM_MAX_PHOTOS) {
+    while (scan < messages.length && groupItems.length < maxGroupLen) {
       const next = messages[scan];
       if (!next) {
         scan += 1;
@@ -109,20 +128,20 @@ export function buildChatTimelineEntries(
       const withinWindow =
         Math.abs(normalizeTsMs(next.ts) - normalizeTsMs(lastInRun.ts)) <= ALBUM_MAX_GAP_MS;
 
-      if (crossesDay || !sameSender || !withinWindow || !isAlbumEligiblePhoto(next)) {
+      if (crossesDay || !sameSender || !withinWindow || !isEligible(next)) {
         break;
       }
 
-      albumItems.push({ msg: next, msgKey: nextKey });
+      groupItems.push({ msg: next, msgKey: nextKey });
       lastInRun = next;
       scan += 1;
     }
 
-    if (albumItems.length >= 2) {
+    if (groupItems.length >= 2) {
       entries.push({
-        kind: "album",
-        items: albumItems,
-        key: `album_${msgKey}_${albumItems.length}`,
+        kind: isPhoto ? "album" : "sticker_group",
+        items: groupItems,
+        key: `${isPhoto ? "album" : "sticker_group"}_${msgKey}_${groupItems.length}`,
         showDivider,
         isGroupedWithPrev,
       });

@@ -12,11 +12,11 @@ import {
   BellOff,
   Check,
   CheckCheck,
-  ChevronDown,
   ChevronRight,
   Eye,
   EyeOff,
   FileText,
+  ListFilter,
   Loader2,
   MailCheck,
   MailOpen,
@@ -26,7 +26,6 @@ import {
   Search,
   Tag,
   Trash2,
-  UserPlus,
   Users,
   X,
 } from "lucide-react";
@@ -492,15 +491,16 @@ export function ThreadsSidebar() {
       aria-label="Danh sách hội thoại"
       className="flex h-full w-75 shrink-0 flex-col border-r border-border bg-sidebar text-sidebar-foreground"
     >
-      <header className="flex shrink-0 flex-col gap-2 border-b border-border px-3 pt-3 pb-0">
-        <div className={cn("flex items-center gap-1.5", searchActive && "pb-3")}>
+      <header className="flex shrink-0 flex-col gap-1.5 border-b border-border px-3 pt-2.5 pb-0">
+        <div className={cn("flex items-center gap-1", searchActive && "pb-2.5")}>
           {/* hygiene-allow: focus-delegate */}
           <div
+            title={`Tìm kiếm (${shortcutLabel})`}
             onClick={() => {
               setSearchActive(true);
               searchInputRef.current?.focus();
             }}
-            className="flex h-8.5 min-w-0 flex-1 cursor-text items-center gap-2 rounded-md border border-input bg-background px-2.5 focus-within:ring-1 focus-within:ring-ring"
+            className="flex h-8 min-w-0 flex-1 cursor-text items-center gap-1.5 rounded-md border border-input bg-background px-2 focus-within:ring-1 focus-within:ring-ring"
           >
             <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             <Input
@@ -517,7 +517,7 @@ export function ThreadsSidebar() {
                 }
                 handleSearchKeyDown(e.key);
               }}
-              placeholder={searchActive ? "Tìm kiếm hoặc nhập SĐT…" : "Tìm kiếm"}
+              placeholder={searchActive ? "Tìm kiếm hoặc nhập SĐT…" : "Tìm kiếm, nhập SĐT…"}
               // hygiene-allow: parent-focus-within
               className="h-full w-full border-0 bg-transparent py-1 pr-0 pl-0.5 text-sm leading-normal text-foreground shadow-none placeholder:text-muted-foreground focus-visible:ring-0 dark:bg-transparent"
             />
@@ -543,10 +543,6 @@ export function ThreadsSidebar() {
                 />
                 <TooltipContent>Xóa tìm kiếm</TooltipContent>
               </Tooltip>
-            ) : !searchActive ? (
-              <kbd className="shrink-0 rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                {shortcutLabel}
-              </kbd>
             ) : null}
           </div>
 
@@ -569,68 +565,47 @@ export function ThreadsSidebar() {
                       type="button"
                       variant="ghost"
                       size="icon-sm"
-                      aria-label="Thêm bạn"
-                      onClick={() => {
-                        setSearchActive(true);
-                        window.setTimeout(() => searchInputRef.current?.focus(), 0);
-                      }}
-                      className="h-8 w-8 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
+                      aria-label="Tạo nhóm"
+                      onClick={() => setCreateGroupOpen(true)}
+                      className="h-7 w-7 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
                     >
-                      <UserPlus className="h-4.5 w-4.5" aria-hidden="true" />
+                      <Users className="h-4 w-4" aria-hidden="true" />
                     </Button>
                   }
                 />
-                <TooltipContent>Thêm bạn</TooltipContent>
+                <TooltipContent>Tạo nhóm</TooltipContent>
               </Tooltip>
               <Tooltip>
                 <TooltipTrigger
                   render={
                     <Button
                       type="button"
-                      variant="ghost"
+                      variant={antiPeekingBlur ? "secondary" : "ghost"}
                       size="icon-sm"
-                      aria-label="Tạo nhóm"
-                      onClick={() => setCreateGroupOpen(true)}
-                      className="h-8 w-8 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
+                      aria-label={`Chế độ chống nhìn trộm (${antiPeekingShortcut})`}
+                      aria-pressed={antiPeekingBlur}
+                      onClick={toggleAntiPeekingBlur}
+                      className={cn(
+                        "h-7 w-7 shrink-0 rounded-md transition-colors hover:bg-accent hover:text-foreground",
+                        antiPeekingBlur ? "text-primary" : "text-muted-foreground",
+                      )}
                     >
-                      <Users className="h-4.5 w-4.5" aria-hidden="true" />
+                      {antiPeekingBlur ? (
+                        <EyeOff className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <Eye className="h-4 w-4" aria-hidden="true" />
+                      )}
                     </Button>
                   }
                 />
-                <TooltipContent>Tạo nhóm</TooltipContent>
+                <TooltipContent>
+                  {antiPeekingBlur
+                    ? `Tắt chống nhìn trộm (${antiPeekingShortcut})`
+                    : `Bật chống nhìn trộm (${antiPeekingShortcut})`}
+                </TooltipContent>
               </Tooltip>
             </>
           )}
-
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant={antiPeekingBlur ? "secondary" : "ghost"}
-                  size="icon-sm"
-                  aria-label={`Chế độ chống nhìn trộm (${antiPeekingShortcut})`}
-                  aria-pressed={antiPeekingBlur}
-                  onClick={toggleAntiPeekingBlur}
-                  className={cn(
-                    "h-8 w-8 shrink-0 rounded-md transition-colors hover:bg-accent hover:text-foreground",
-                    antiPeekingBlur ? "text-primary" : "text-muted-foreground",
-                  )}
-                >
-                  {antiPeekingBlur ? (
-                    <EyeOff className="h-4 w-4" aria-hidden="true" />
-                  ) : (
-                    <Eye className="h-4 w-4" aria-hidden="true" />
-                  )}
-                </Button>
-              }
-            />
-            <TooltipContent>
-              {antiPeekingBlur
-                ? `Tắt chống nhìn trộm (${antiPeekingShortcut})`
-                : `Bật chống nhìn trộm (${antiPeekingShortcut})`}
-            </TooltipContent>
-          </Tooltip>
         </div>
 
         {searchActive && trimmedSearch ? (
@@ -696,8 +671,28 @@ export function ThreadsSidebar() {
 
             <div className="flex items-center justify-between gap-2">
               <Tabs
-                value={unreadOnly ? "unread" : "all"}
-                onValueChange={(v) => setUnreadOnly(v === "unread")}
+                value={
+                  unreadOnly
+                    ? "unread"
+                    : threadFilter === "groups"
+                      ? "groups"
+                      : threadFilter === "direct" || showHiddenThreads
+                        ? ""
+                        : "all"
+                }
+                onValueChange={(v) => {
+                  setShowHiddenThreads(false);
+                  if (v === "unread") {
+                    setUnreadOnly(true);
+                    setThreadFilter("all");
+                  } else if (v === "groups") {
+                    setUnreadOnly(false);
+                    setThreadFilter("groups");
+                  } else {
+                    setUnreadOnly(false);
+                    setThreadFilter("all");
+                  }
+                }}
               >
                 <TabsList variant="line" className="h-auto gap-3 p-0">
                   <TabsTrigger
@@ -714,6 +709,12 @@ export function ThreadsSidebar() {
                       ? `Chưa đọc (${totalUnread > 99 ? "99+" : totalUnread})`
                       : "Chưa đọc"}
                   </TabsTrigger>
+                  <TabsTrigger
+                    value="groups"
+                    className="flex-none rounded-none px-0.5 py-1.5 text-xs font-medium after:bg-primary group-data-[orientation=horizontal]/tabs:after:bottom-0"
+                  >
+                    Nhóm
+                  </TabsTrigger>
                 </TabsList>
               </Tabs>
 
@@ -724,52 +725,32 @@ export function ThreadsSidebar() {
                       <Button
                         type="button"
                         variant="ghost"
-                        size="xs"
+                        size="icon-xs"
                         aria-label="Phân loại hội thoại"
+                        title="Phân loại hội thoại"
                         className={cn(
-                          "h-7 gap-1 px-2 text-xs font-medium",
-                          threadFilter !== "all" || showHiddenThreads || selectedLabelId !== null
+                          "relative h-7 w-7",
+                          threadFilter === "direct" || showHiddenThreads || selectedLabelId !== null
                             ? "text-primary"
-                            : "text-muted-foreground hover:text-foreground",
+                            : "text-muted-foreground hover:bg-accent hover:text-foreground",
                         )}
                       />
                     }
                   >
-                    <span>
-                      {threadFilter === "direct"
-                        ? "Cá nhân"
-                        : threadFilter === "groups"
-                          ? "Nhóm"
-                          : showHiddenThreads
-                            ? "Đã ẩn"
-                            : "Phân loại"}
-                    </span>
-                    <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                    <ListFilter className="h-4 w-4" aria-hidden="true" />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="start">
                     <DropdownMenuItem
                       onClick={() => {
                         setShowHiddenThreads(false);
-                        setThreadFilter("all");
+                        setUnreadOnly(false);
+                        setThreadFilter(threadFilter === "direct" ? "all" : "direct");
                       }}
                     >
-                      Tất cả phân loại
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={() => {
-                        setShowHiddenThreads(false);
-                        setThreadFilter("direct");
-                      }}
-                    >
-                      Tin nhắn cá nhân
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={() => {
-                        setShowHiddenThreads(false);
-                        setThreadFilter("groups");
-                      }}
-                    >
-                      Tin nhắn nhóm
+                      <span className="flex-1">Tin nhắn cá nhân</span>
+                      {threadFilter === "direct" && !showHiddenThreads ? (
+                        <Check className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                      ) : null}
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       onClick={() => {
@@ -784,7 +765,12 @@ export function ThreadsSidebar() {
                         }
                       }}
                     >
-                      {showHiddenThreads ? "Thoát xem hội thoại ẩn" : "Hội thoại đã ẩn"}
+                      <span className="flex-1">
+                        {showHiddenThreads ? "Thoát xem hội thoại ẩn" : "Hội thoại đã ẩn"}
+                      </span>
+                      {showHiddenThreads ? (
+                        <Check className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                      ) : null}
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem onClick={() => setLabelManagerOpen(true)}>
