@@ -770,7 +770,13 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
 
     case "PersonalTodosLoaded":
-      useBoardStore.getState().setPersonalTodosLoaded(event.payload.todos, event.payload.scroll_id);
+      useBoardStore
+        .getState()
+        .setPersonalTodosLoaded(
+          event.payload.todos,
+          event.payload.scroll_id,
+          event.payload.feature_disabled,
+        );
       return;
 
     case "BoardActionFailed": {

@@ -1,18 +1,12 @@
 import { useEffect, useState } from "react";
-import { CalendarIcon } from "lucide-react";
 import { Button } from "@/shared/ui/button";
-import { Calendar } from "@/shared/ui/calendar";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/shared/ui/dialog";
 import { Label } from "@/shared/ui/label";
-import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
 import { Switch } from "@/shared/ui/switch";
 import { Textarea } from "@/shared/ui/textarea";
-import {
-  formatBoardTimestamp,
-  formatReminderRelativeTime,
-  formatRepeatLabel,
-} from "@/shared/domain/board";
+import { SchedulePicker } from "@/shared/components/schedule-picker";
+import { formatRepeatLabel } from "@/shared/domain/board";
 import type {
   BoardItemKind,
   BoardTopic,
@@ -27,6 +21,7 @@ interface BoardItemDialogProps {
   initialKind: "note" | "reminder";
   editingTopic: BoardTopic | null;
   pending: boolean;
+  mode?: "group" | "direct";
   onSubmit: (request: SaveGroupTopicRequest) => Promise<void>;
 }
 
@@ -64,9 +59,6 @@ const WEEKDAY_CHOICES = [
   { code: "SA", label: "T7" },
   { code: "SU", label: "CN" },
 ] as const;
-
-const HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0"));
-const MINUTES = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, "0"));
 
 function resolveInitialSchedule(ms: number): Date {
   return new Date(ms > 0 ? ms : Date.now() + 3_600_000);
@@ -111,6 +103,7 @@ export function BoardItemDialog({
   initialKind,
   editingTopic,
   pending,
+  mode = "group",
   onSubmit,
 }: BoardItemDialogProps) {
   const [kind, setKind] = useState<"note" | "reminder">(initialKind);
@@ -140,16 +133,6 @@ export function BoardItemDialog({
     setValidationError(null);
   }, [open, editingTopic, initialKind]);
 
-  const handleSelectDate = (day: Date | undefined) => {
-    if (!day) return;
-    setTimePreset("custom");
-    setScheduleDate((prev) => {
-      const next = new Date(day);
-      next.setHours(prev.getHours(), prev.getMinutes(), 0, 0);
-      return next;
-    });
-  };
-
   const handleSelectQuickPreset = (preset: QuickTimePreset) => {
     setTimePreset(preset);
     if (preset === "custom") {
@@ -158,28 +141,6 @@ export function BoardItemDialog({
     }
     setScheduleDate(computeQuickPresetDate(preset));
     setDatePopoverOpen(false);
-  };
-
-  const handleChangeHour = (hourStr: string | null) => {
-    if (hourStr === null) return;
-    const hour = Number(hourStr);
-    if (!Number.isInteger(hour)) return;
-    setScheduleDate((prev) => {
-      const next = new Date(prev);
-      next.setHours(hour, prev.getMinutes(), 0, 0);
-      return next;
-    });
-  };
-
-  const handleChangeMinute = (minuteStr: string | null) => {
-    if (minuteStr === null) return;
-    const minute = Number(minuteStr);
-    if (!Number.isInteger(minute)) return;
-    setScheduleDate((prev) => {
-      const next = new Date(prev);
-      next.setHours(prev.getHours(), minute, 0, 0);
-      return next;
-    });
   };
 
   const toggleWeekday = (code: string) => {
@@ -239,7 +200,9 @@ export function BoardItemDialog({
       ? "Chỉnh sửa nhắc hẹn"
       : "Chỉnh sửa ghi chú"
     : kind === "reminder"
-      ? "Tạo nhắc hẹn nhóm"
+      ? mode === "direct"
+        ? "Tạo nhắc hẹn 1:1"
+        : "Tạo nhắc hẹn nhóm"
       : "Tạo ghi chú nhóm";
 
   const repeatSelectValue = repeatToSelectValue(repeat, repeatDays);
@@ -248,8 +211,6 @@ export function BoardItemDialog({
   const selectedRepeatLabel =
     REPEAT_OPTIONS.find((opt) => opt.value === repeatSelectValue)?.label ??
     formatRepeatLabel(repeat, repeatDays);
-  const hourValue = String(scheduleDate.getHours()).padStart(2, "0");
-  const minuteValue = String(scheduleDate.getMinutes()).padStart(2, "0");
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -326,68 +287,17 @@ export function BoardItemDialog({
                 <Label className="text-xs text-muted-foreground" htmlFor="board-item-time">
                   Thời gian
                 </Label>
-                <Popover open={datePopoverOpen} onOpenChange={setDatePopoverOpen}>
-                  <PopoverTrigger
-                    render={
-                      <Button
-                        id="board-item-time"
-                        type="button"
-                        variant="outline"
-                        className="w-full justify-between gap-2 text-xs font-normal tabular-nums"
-                      />
-                    }
-                  >
-                    <span>
-                      {formatReminderRelativeTime(scheduleDate.getTime())} (
-                      {formatBoardTimestamp(scheduleDate.getTime())})
-                    </span>
-                    <CalendarIcon
-                      className="h-3.5 w-3.5 text-muted-foreground"
-                      aria-hidden="true"
-                    />
-                  </PopoverTrigger>
-                  <PopoverContent className="w-auto p-0" align="start">
-                    <Calendar mode="single" selected={scheduleDate} onSelect={handleSelectDate} />
-                    <div className="flex items-center justify-between gap-2 border-t border-border p-3">
-                      <span className="text-xs text-muted-foreground">Giờ nhắc</span>
-                      <div className="flex items-center gap-1.5">
-                        <Select value={hourValue} onValueChange={handleChangeHour}>
-                          <SelectTrigger
-                            aria-label="Chọn giờ"
-                            size="sm"
-                            className="w-16 text-xs tabular-nums"
-                          >
-                            <SelectValue>{hourValue}</SelectValue>
-                          </SelectTrigger>
-                          <SelectContent>
-                            {HOURS.map((h) => (
-                              <SelectItem key={h} value={h}>
-                                {h}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        <span className="text-xs text-muted-foreground">:</span>
-                        <Select value={minuteValue} onValueChange={handleChangeMinute}>
-                          <SelectTrigger
-                            aria-label="Chọn phút"
-                            size="sm"
-                            className="w-16 text-xs tabular-nums"
-                          >
-                            <SelectValue>{minuteValue}</SelectValue>
-                          </SelectTrigger>
-                          <SelectContent>
-                            {MINUTES.map((m) => (
-                              <SelectItem key={m} value={m}>
-                                {m}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    </div>
-                  </PopoverContent>
-                </Popover>
+                <SchedulePicker
+                  id="board-item-time"
+                  value={scheduleDate}
+                  onChange={(next) => {
+                    if (!next) return;
+                    setTimePreset("custom");
+                    setScheduleDate(next);
+                  }}
+                  open={datePopoverOpen}
+                  onOpenChange={setDatePopoverOpen}
+                />
               </div>
 
               <div className="flex flex-col gap-1.5">
@@ -447,31 +357,38 @@ export function BoardItemDialog({
                 ) : null}
               </div>
 
-              <div className="flex items-center justify-between gap-2">
-                <Label htmlFor="board-item-only-me" className="text-xs font-normal text-foreground">
-                  Chỉ mình tôi thấy nhắc hẹn này
-                </Label>
-                <Switch
-                  id="board-item-only-me"
-                  size="sm"
-                  checked={onlyMe}
-                  onCheckedChange={setOnlyMe}
-                />
-              </div>
+              {mode !== "direct" ? (
+                <div className="flex items-center justify-between gap-2">
+                  <Label
+                    htmlFor="board-item-only-me"
+                    className="text-xs font-normal text-foreground"
+                  >
+                    Chỉ mình tôi thấy nhắc hẹn này
+                  </Label>
+                  <Switch
+                    id="board-item-only-me"
+                    size="sm"
+                    checked={onlyMe}
+                    onCheckedChange={setOnlyMe}
+                  />
+                </div>
+              ) : null}
             </>
           ) : null}
 
-          <div className="flex items-center justify-between gap-2">
-            <Label htmlFor="board-item-pin" className="text-xs font-normal text-foreground">
-              Ghim lên đầu cuộc trò chuyện
-            </Label>
-            <Switch
-              id="board-item-pin"
-              size="sm"
-              checked={pinToBoard}
-              onCheckedChange={setPinToBoard}
-            />
-          </div>
+          {mode !== "direct" ? (
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="board-item-pin" className="text-xs font-normal text-foreground">
+                Ghim lên đầu cuộc trò chuyện
+              </Label>
+              <Switch
+                id="board-item-pin"
+                size="sm"
+                checked={pinToBoard}
+                onCheckedChange={setPinToBoard}
+              />
+            </div>
+          ) : null}
 
           {validationError ? <p className="text-xs text-destructive">{validationError}</p> : null}
         </div>

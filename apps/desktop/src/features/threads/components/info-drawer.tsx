@@ -357,8 +357,13 @@ export function InfoDrawer() {
     );
   });
 
-  if (infoDrawerView === "board" && thread.is_group) {
-    return <GroupBoardPanel thread={thread} onBack={() => setInfoDrawerView("main")} />;
+  if (infoDrawerView === "board") {
+    if (thread.is_group) {
+      return <GroupBoardPanel thread={thread} onBack={() => setInfoDrawerView("main")} />;
+    }
+    if (!isCloud) {
+      return <DirectBoardSection thread={thread} onBack={() => setInfoDrawerView("main")} />;
+    }
   }
 
   if (infoDrawerView === "manage" && thread.is_group) {
@@ -930,7 +935,22 @@ export function InfoDrawer() {
           </Button>
         </div>
       ) : !isCloud ? (
-        <DirectBoardSection key={thread.id} thread={thread} />
+        <div className="border-b border-border">
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => setInfoDrawerView("board")}
+            className="flex h-auto w-full cursor-pointer items-center justify-between rounded-none px-4 py-3 text-left hover:bg-accent/60"
+          >
+            <span className="flex items-center gap-2.5">
+              <Bell className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="text-xs font-semibold text-foreground">
+                Nhắc hẹn &amp; Việc cần làm
+              </span>
+            </span>
+            <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+          </Button>
+        </div>
       ) : null}
 
       <div className="border-b border-border">

@@ -217,8 +217,9 @@ export function useChatScroll({
   const jumpToQuoted = useCallback(
     (msg: ChatMessage) => {
       if (!thread) return;
-      const ref = msg.reply_to_id ?? msg.reply_to_text ?? "";
-      const idx = uniqueReferenceIndex(thread.messages, ref);
+      const idx =
+        (msg.reply_to_id ? uniqueReferenceIndex(thread.messages, msg.reply_to_id) : null) ??
+        (msg.reply_to_text ? uniqueReferenceIndex(thread.messages, msg.reply_to_text) : null);
       if (idx === null) {
         showToast("Không tìm thấy tin nhắn gốc duy nhất trong lịch sử đang tải");
         return;
