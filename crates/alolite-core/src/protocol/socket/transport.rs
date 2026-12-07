@@ -90,8 +90,8 @@ async fn run_reconnect_loop(
         )
         .await
         {
-            Ok(reason) => ws_trace!(config.trace_env, "closed: {reason}"),
-            Err(e) => ws_trace!(config.trace_env, "error: {e:#}"),
+            Ok(reason) => ws_trace!("closed: {reason}"),
+            Err(e) => ws_trace!("error: {e:#}"),
         }
         if *cancel.borrow() || tx.is_closed() {
             break;
@@ -119,12 +119,7 @@ where
         .map_err(Into::into)
 }
 
-async fn dispatch_sends<S>(
-    ws: &mut S,
-    sends: Vec<WsSend>,
-    send_timeout: Duration,
-    trace_env: bool,
-) -> Result<()>
+async fn dispatch_sends<S>(ws: &mut S, sends: Vec<WsSend>, send_timeout: Duration) -> Result<()>
 where
     S: SinkExt<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
 {
@@ -133,12 +128,12 @@ where
         match res {
             Ok(()) => {
                 if let Some(label) = send.trace_label {
-                    ws_trace!(trace_env, "{label}");
+                    ws_trace!("{label}");
                 }
             }
             Err(err) if send.fatal_on_error => return Err(err),
             Err(err) => {
-                ws_trace!(trace_env, "non-fatal ws send failed: {err:#}");
+                ws_trace!("non-fatal ws send failed: {err:#}");
             }
         }
     }
@@ -150,7 +145,6 @@ async fn dispatch_outcome<S>(
     tx: &mpsc::UnboundedSender<WsEvent>,
     outcome: WsFrameOutcome,
     send_timeout: Duration,
-    trace_env: bool,
 ) -> Result<()>
 where
     S: SinkExt<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
@@ -163,9 +157,9 @@ where
             )]
             let _ = tx.send(ev);
         }
-        dispatch_sends(ws, outcome.sends, send_timeout, trace_env).await?;
+        dispatch_sends(ws, outcome.sends, send_timeout).await?;
     } else {
-        dispatch_sends(ws, outcome.sends, send_timeout, trace_env).await?;
+        dispatch_sends(ws, outcome.sends, send_timeout).await?;
         if let Some(ev) = outcome.event {
             #[allow(
                 clippy::let_underscore_must_use,
@@ -216,7 +210,7 @@ async fn run_once(
         endpoint_idx,
         now_ms(),
     );
-    ws_trace!(config.trace_env, "connect {}", redact_url(&url));
+    ws_trace!("connect {}", redact_url(&url));
 
     let req = build_ws_request(&url, sess.zpw_sek.as_deref())?;
 
@@ -232,7 +226,7 @@ async fn run_once(
         }
         Ok(Err(e)) => return Err(e.into()),
     };
-    ws_trace!(config.trace_env, "handshake {}", resp.status());
+    ws_trace!("handshake {}", resp.status());
 
     let mut ping = tokio::time::interval(engine.config().ping_interval);
     ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -258,13 +252,13 @@ async fn run_once(
             _ = ping.tick() => {
                 if let Some(frame) = engine.on_ping_tick(now_ms()) {
                     send_binary_bounded(&mut ws, frame, config.send_timeout).await?;
-                    ws_trace!(config.trace_env, "-> ping");
+                    ws_trace!("-> ping");
                 }
             }
             Some(frame) = out_rx.recv() => {
                 if let Some(frame) = engine.on_outbound_frame(frame) {
                     send_binary_bounded(&mut ws, frame, config.send_timeout).await?;
-                    ws_trace!(config.trace_env, "-> outbound ws frame");
+                    ws_trace!("-> outbound ws frame");
                 }
             }
             incoming = ws.next() => {
@@ -275,7 +269,7 @@ async fn run_once(
                 let buf = match incoming {
                     Message::Binary(b) => b,
                     Message::Text(t) => {
-                        ws_trace!(config.trace_env, "<- text {}", truncate(t.as_str(), 200));
+                        ws_trace!("<- text {}", truncate(t.as_str(), 200));
                         continue;
                     }
                     Message::Ping(p) => {
@@ -292,7 +286,7 @@ async fn run_once(
                 if engine.is_authed() {
                     *was_authed = true;
                 }
-                dispatch_outcome(&mut ws, tx, outcome, config.send_timeout, config.trace_env).await?;
+                dispatch_outcome(&mut ws, tx, outcome, config.send_timeout).await?;
             }
         }
     }
@@ -328,15 +322,9 @@ mod tests {
             }],
         };
 
-        dispatch_outcome(
-            &mut failing_sink,
-            &tx,
-            outcome,
-            Duration::from_secs(1),
-            false,
-        )
-        .await
-        .expect("non-fatal send failure must not abort");
+        dispatch_outcome(&mut failing_sink, &tx, outcome, Duration::from_secs(1))
+            .await
+            .expect("non-fatal send failure must not abort");
         let ev = rx.try_recv().expect("event must still be emitted");
         assert_eq!(ev.cmd, 533);
     }
@@ -365,14 +353,7 @@ mod tests {
             }],
         };
 
-        let res = dispatch_outcome(
-            &mut failing_sink,
-            &tx,
-            outcome,
-            Duration::from_secs(1),
-            false,
-        )
-        .await;
+        let res = dispatch_outcome(&mut failing_sink, &tx, outcome, Duration::from_secs(1)).await;
         assert!(res.is_err());
         let ev = rx
             .try_recv()

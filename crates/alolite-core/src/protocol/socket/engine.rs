@@ -27,7 +27,6 @@ const DEFAULT_MAX_BACKOFF_SECS: u64 = 30;
 pub struct WsConfig {
     pub ws_url_override: Option<String>,
     pub force_voip_queue: bool,
-    pub trace_env: bool,
     pub ping_interval: Duration,
     pub connect_timeout: Duration,
     pub send_timeout: Duration,
@@ -40,7 +39,6 @@ impl Default for WsConfig {
         Self {
             ws_url_override: None,
             force_voip_queue: false,
-            trace_env: false,
             ping_interval: Duration::from_secs(DEFAULT_PING_SECS),
             connect_timeout: Duration::from_secs(DEFAULT_CONNECT_TIMEOUT_SECS),
             send_timeout: Duration::from_secs(DEFAULT_SEND_TIMEOUT_SECS),
@@ -51,12 +49,11 @@ impl Default for WsConfig {
 }
 
 impl WsConfig {
-    /// Captures process environment overrides (`ZCALL_WS`, `ZCALL_WS_FORCE_VOIP`, `ZCALL_WS_TRACE`) once.
+    /// Captures process environment overrides (`ZCALL_WS`, `ZCALL_WS_FORCE_VOIP`) once.
     pub fn from_env() -> Self {
         Self {
             ws_url_override: std::env::var("ZCALL_WS").ok().filter(|s| !s.is_empty()),
             force_voip_queue: std::env::var("ZCALL_WS_FORCE_VOIP").ok().as_deref() == Some("1"),
-            trace_env: std::env::var("ZCALL_WS_TRACE").ok().as_deref() == Some("1"),
             ..Self::default()
         }
     }
@@ -571,7 +568,7 @@ impl WsProtocolEngine {
         if self.authed {
             Some(frame)
         } else {
-            ws_trace!(self.config.trace_env, "drop outbound ws frame before auth");
+            ws_trace!("drop outbound ws frame before auth");
             None
         }
     }
@@ -582,7 +579,7 @@ impl WsProtocolEngine {
         queue_store: &impl QueueCursorStore,
     ) -> Result<WsFrameOutcome> {
         let Some((version, cmd, sub_cmd, envelope)) = decode_frame(buf) else {
-            ws_trace!(self.config.trace_env, "<- undecodable {} bytes", buf.len());
+            ws_trace!("<- undecodable {} bytes", buf.len());
             return Ok(WsFrameOutcome::empty());
         };
 
@@ -591,14 +588,12 @@ impl WsProtocolEngine {
         let err = frame.error_code();
         if cmd == ws::AUTHEN {
             ws_trace!(
-                self.config.trace_env,
                 "<- v{version} cmd={cmd} sub={sub_cmd} enc={encrypt} err={err:?} <auth-redacted>"
             );
             return self.handle_authen(version, cmd, sub_cmd, &frame, encrypt, queue_store);
         }
 
         ws_trace!(
-            self.config.trace_env,
             "<- v{version} cmd={cmd} sub={sub_cmd} enc={encrypt} err={err:?} {}",
             truncate(&envelope.to_string(), 200)
         );
@@ -607,15 +602,12 @@ impl WsProtocolEngine {
             envelope
         } else {
             match frame.raw_data_opt() {
-                Some(d) => decrypt_payload(
-                    self.cipher_key.as_deref().map(Vec::as_slice),
-                    encrypt,
-                    d,
-                    self.config.trace_env,
-                )
-                .ok()
-                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-                .unwrap_or(envelope),
+                Some(d) => {
+                    decrypt_payload(self.cipher_key.as_deref().map(Vec::as_slice), encrypt, d)
+                        .ok()
+                        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                        .unwrap_or(envelope)
+                }
                 None => envelope,
             }
         };
@@ -623,7 +615,7 @@ impl WsProtocolEngine {
         let payload_frame = SocketFrameWireData::from_value(&payload);
         let payload_data = payload_frame.data_value();
         let mut sends = Vec::new();
-        let trace_on = super::trace_enabled(self.config.trace_env);
+        let trace_on = super::trace_enabled();
 
         if cmd == ws::HAS_MSG {
             if let Some((qid, ids)) = payload_data
@@ -685,14 +677,13 @@ impl WsProtocolEngine {
     ) -> Result<WsFrameOutcome> {
         if let Some(key) = frame.cipher_key() {
             let decoded = Zeroizing::new(B64.decode(key)?);
-            ws_trace!(self.config.trace_env, "cipher key {} bytes", decoded.len());
+            ws_trace!("cipher key {} bytes", decoded.len());
             self.cipher_key = Some(decoded);
         }
         let plain = decrypt_payload(
             self.cipher_key.as_deref().map(Vec::as_slice),
             encrypt,
             frame.raw_data(),
-            self.config.trace_env,
         )?;
         let auth: Value = serde_json::from_slice(&plain)?;
         let env = ErrorEnvelopeWireData::parse(&auth);
@@ -709,15 +700,11 @@ impl WsProtocolEngine {
             .map(AuthDataWireData::from_value)
             .unwrap_or_default();
         let queues = auth_data.queues(self.config.force_voip_queue);
-        ws_trace!(
-            self.config.trace_env,
-            "auth ok error_code=0 queues={}",
-            queues.len()
-        );
+        ws_trace!("auth ok error_code=0 queues={}", queues.len());
         self.authed = true;
 
         let cursors = queue_store.cursors_for(&queues);
-        let trace_on = super::trace_enabled(self.config.trace_env);
+        let trace_on = super::trace_enabled();
         let mut sends = Vec::with_capacity(queues.len());
         for ((qcmd, qsub), (last_id, pre_ids)) in queues.into_iter().zip(cursors) {
             let id = self.next_req_id();
