@@ -40,7 +40,16 @@ export function uniqueReferenceIndex(messages: ChatMessage[], reference: string)
     if (m.text === ref) acc.push(idx);
     return acc;
   }, []);
-  return byText.length === 1 ? (byText[0] ?? null) : null;
+  if (byText.length === 1) return byText[0] ?? null;
+  if (byText.length > 1) return null;
+  if (/^\d{10,16}$/.test(ref)) {
+    const byTs = messages.reduce<number[]>((acc, m, idx) => {
+      if (m.ts > 0 && String(m.ts) === ref) acc.push(idx);
+      return acc;
+    }, []);
+    return byTs.length === 1 ? (byTs[0] ?? null) : null;
+  }
+  return null;
 }
 
 export interface CallCardMeta {

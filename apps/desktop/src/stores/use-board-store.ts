@@ -29,6 +29,7 @@ export interface BoardState {
   personalTodos: PersonalTodo[];
   personalTodosLoaded: boolean;
   personalTodosScrollId: string;
+  personalTodosDisabled: boolean;
   reminderResponsesByEvent: Record<string, ReminderResponses>;
   loadingByScope: Record<string, boolean>;
   pendingByScope: Record<string, boolean>;
@@ -44,7 +45,11 @@ export interface BoardState {
   mergeGroupReminders: (threadId: string, reminders: BoardTopic[]) => void;
   setReminderResponses: (responses: ReminderResponses) => void;
   setOneOnOneRemindersLoaded: (threadId: string, reminders: OneOnOneReminder[]) => void;
-  setPersonalTodosLoaded: (todos: PersonalTodo[], scrollId: string) => void;
+  setPersonalTodosLoaded: (
+    todos: PersonalTodo[],
+    scrollId: string,
+    featureDisabled?: boolean,
+  ) => void;
   setLoading: (scopeId: string, loading: boolean) => void;
   setPending: (scopeId: string, pending: boolean) => void;
   recordActionFailure: (scopeId: string | null, error: string) => void;
@@ -58,6 +63,7 @@ const initialState = {
   personalTodos: [] as PersonalTodo[],
   personalTodosLoaded: false,
   personalTodosScrollId: "",
+  personalTodosDisabled: false,
   reminderResponsesByEvent: {} as Record<string, ReminderResponses>,
   loadingByScope: {} as Record<string, boolean>,
   pendingByScope: {} as Record<string, boolean>,
@@ -121,11 +127,12 @@ export const useBoardStore = create<BoardState>()(
         state.lastErrorByScope[threadId] = null;
       }),
 
-    setPersonalTodosLoaded: (todos, scrollId) =>
+    setPersonalTodosLoaded: (todos, scrollId, featureDisabled = false) =>
       set((state) => {
         state.personalTodos = todos;
         state.personalTodosLoaded = true;
         state.personalTodosScrollId = scrollId;
+        state.personalTodosDisabled = featureDisabled;
         delete state.loadingByScope[PERSONAL_TODOS_SCOPE];
         delete state.pendingByScope[PERSONAL_TODOS_SCOPE];
         state.lastErrorByScope[PERSONAL_TODOS_SCOPE] = null;
@@ -171,6 +178,7 @@ export const useBoardStore = create<BoardState>()(
         state.personalTodos = [];
         state.personalTodosLoaded = false;
         state.personalTodosScrollId = "";
+        state.personalTodosDisabled = false;
         state.reminderResponsesByEvent = {};
         state.loadingByScope = {};
         state.pendingByScope = {};

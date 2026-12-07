@@ -1,10 +1,10 @@
 import { useState, useEffect } from "react";
 import {
-  Bell,
   CheckCircle2,
-  ChevronDown,
-  ChevronRight,
+  ChevronLeft,
   Circle,
+  Clock,
+  Lock,
   Pencil,
   Plus,
   RefreshCw,
@@ -20,76 +20,81 @@ import {
   savePersonalTodo,
   updatePersonalTodoStatus,
 } from "@/shared/commands/board";
+import { BoardItemDialog } from "@/shared/components/board-item-dialog";
+import { ReminderCalendarBadge } from "@/shared/components/reminder-calendar-badge";
+import { SchedulePicker } from "@/shared/components/schedule-picker";
 import {
   formatBoardTimestamp,
+  formatReminderRelativeTime,
   formatRepeatLabel,
-  toDatetimeLocalValue,
 } from "@/shared/domain/board";
 import type {
+  BoardTopic,
   OneOnOneReminder,
   PersonalTodo,
-  ReminderRepeatMode,
+  SaveGroupTopicRequest,
   Thread,
 } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/shared/ui/dialog";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
+import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { Textarea } from "@/shared/ui/textarea";
+import { cn } from "cn";
 import { useBoardStore } from "@/stores/use-board-store";
 
 interface DirectBoardSectionProps {
   thread: Thread;
+  onBack: () => void;
 }
 
 type DirectBoardTab = "reminders" | "todos";
 type TodoFilterMode = "thread" | "all";
 
-const REPEAT_OPTIONS = [
-  { value: "none", label: "Không lặp lại" },
-  { value: "daily", label: "Hằng ngày" },
-  { value: "weekly", label: "Hằng tuần" },
-  { value: "monthly", label: "Hằng tháng" },
-] as const;
-
-function repeatToSelectValue(mode: ReminderRepeatMode): string {
-  return typeof mode === "string" ? mode : `unknown:${mode.unknown}`;
+function oneOnOneToBoardTopic(rem: OneOnOneReminder): BoardTopic {
+  return {
+    topic_id: rem.reminder_id,
+    group_id: rem.thread_id,
+    creator_id: rem.creator_id,
+    editor_id: "",
+    kind: "reminder",
+    title: rem.title,
+    color: rem.color,
+    emoji: rem.emoji,
+    start_time: rem.start_time,
+    duration: -1,
+    repeat: rem.repeat,
+    repeat_days: [],
+    is_pinned: false,
+    only_me: false,
+    created_at: rem.created_at,
+    updated_at: rem.updated_at,
+    my_response: 0,
+    accept_count: 0,
+    reject_count: 0,
+    raw_params_json: rem.raw_object_data_json,
+  };
 }
 
-function parseSelectRepeatValue(value: string): ReminderRepeatMode {
-  if (value === "none" || value === "daily" || value === "weekly" || value === "monthly") {
-    return value;
-  }
-  if (value.startsWith("unknown:")) {
-    const code = Number(value.slice("unknown:".length));
-    if (Number.isInteger(code)) return { unknown: code };
-  }
-  return "none";
-}
-
-export function DirectBoardSection({ thread }: DirectBoardSectionProps) {
-  const [expanded, setExpanded] = useState(false);
+export function DirectBoardSection({ thread, onBack }: DirectBoardSectionProps) {
   const [activeTab, setActiveTab] = useState<DirectBoardTab>("reminders");
   const [todoFilter, setTodoFilter] = useState<TodoFilterMode>("thread");
 
   const [reminderDialogOpen, setReminderDialogOpen] = useState(false);
   const [editingReminder, setEditingReminder] = useState<OneOnOneReminder | null>(null);
-  const [reminderTitle, setReminderTitle] = useState("");
-  const [reminderTime, setReminderTime] = useState("");
-  const [reminderRepeat, setReminderRepeat] = useState<ReminderRepeatMode>("none");
-  const [reminderError, setReminderError] = useState<string | null>(null);
 
   const [todoDialogOpen, setTodoDialogOpen] = useState(false);
   const [editingTodo, setEditingTodo] = useState<PersonalTodo | null>(null);
   const [todoContent, setTodoContent] = useState("");
   const [todoDescription, setTodoDescription] = useState("");
-  const [todoDueInput, setTodoDueInput] = useState("");
+  const [todoDueDate, setTodoDueDate] = useState<Date | null>(null);
   const [todoError, setTodoError] = useState<string | null>(null);
 
   const reminderState = useBoardStore((s) => s.oneOnOneRemindersByThread[thread.id]);
   const personalTodos = useBoardStore((s) => s.personalTodos);
   const personalTodosLoaded = useBoardStore((s) => s.personalTodosLoaded);
+  const personalTodosDisabled = useBoardStore((s) => s.personalTodosDisabled);
   const remindersLoading = useBoardStore((s) => Boolean(s.loadingByScope[thread.id]));
   const todosLoading = useBoardStore((s) => Boolean(s.loadingByScope[PERSONAL_TODOS_SCOPE]));
   const remindersPending = useBoardStore((s) => Boolean(s.pendingByScope[thread.id]));
@@ -98,14 +103,13 @@ export function DirectBoardSection({ thread }: DirectBoardSectionProps) {
   const todoScopeError = useBoardStore((s) => s.lastErrorByScope[PERSONAL_TODOS_SCOPE] ?? null);
 
   useEffect(() => {
-    if (!expanded) return;
     if (!reminderState?.loaded) {
       void fetchOneOnOneRemindersOnce(thread.id);
     }
     if (!personalTodosLoaded) {
       void fetchPersonalTodosOnce();
     }
-  }, [expanded, reminderState?.loaded, personalTodosLoaded, thread.id]);
+  }, [reminderState?.loaded, personalTodosLoaded, thread.id]);
 
   const reminders = reminderState?.reminders ?? [];
   const filteredTodos =
@@ -115,49 +119,25 @@ export function DirectBoardSection({ thread }: DirectBoardSectionProps) {
 
   const openCreateReminder = () => {
     setEditingReminder(null);
-    setReminderTitle("");
-    setReminderTime(toDatetimeLocalValue(-1));
-    setReminderRepeat("none");
-    setReminderError(null);
     setReminderDialogOpen(true);
   };
 
   const openEditReminder = (rem: OneOnOneReminder) => {
     setEditingReminder(rem);
-    setReminderTitle(rem.title);
-    setReminderTime(toDatetimeLocalValue(rem.start_time));
-    setReminderRepeat(rem.repeat);
-    setReminderError(null);
     setReminderDialogOpen(true);
   };
 
-  const handleSubmitReminder = async () => {
-    const trimmed = reminderTitle.trim();
-    if (!trimmed) {
-      setReminderError("Vui lòng nhập nội dung nhắc hẹn.");
-      return;
-    }
-    const parsedTime = Date.parse(reminderTime);
-    if (!Number.isFinite(parsedTime) || parsedTime <= 0) {
-      setReminderError("Thời gian nhắc hẹn không hợp lệ.");
-      return;
-    }
-    setReminderError(null);
-    try {
-      await saveOneOnOneReminder({
-        thread_id: thread.id,
-        reminder_id: editingReminder?.reminder_id ?? null,
-        title: trimmed,
-        start_time: parsedTime,
-        repeat: reminderRepeat,
-        color: editingReminder?.color ?? null,
-        emoji: editingReminder?.emoji ?? null,
-        raw_object_data_json: editingReminder?.raw_object_data_json ?? null,
-      });
-      setReminderDialogOpen(false);
-    } catch {
-      setReminderError("Không thể lưu nhắc hẹn. Vui lòng thử lại.");
-    }
+  const handleSubmitReminder = async (request: SaveGroupTopicRequest) => {
+    await saveOneOnOneReminder({
+      thread_id: thread.id,
+      reminder_id: editingReminder?.reminder_id ?? null,
+      title: request.title,
+      start_time: request.start_time ?? Date.now() + 3_600_000,
+      repeat: request.repeat,
+      color: editingReminder?.color ?? null,
+      emoji: editingReminder?.emoji ?? null,
+      raw_object_data_json: editingReminder?.raw_object_data_json ?? null,
+    });
   };
 
   const handleRemoveReminder = async (reminderId: string) => {
@@ -173,7 +153,7 @@ export function DirectBoardSection({ thread }: DirectBoardSectionProps) {
     setEditingTodo(null);
     setTodoContent("");
     setTodoDescription("");
-    setTodoDueInput("");
+    setTodoDueDate(null);
     setTodoError(null);
     setTodoDialogOpen(true);
   };
@@ -182,7 +162,7 @@ export function DirectBoardSection({ thread }: DirectBoardSectionProps) {
     setEditingTodo(todo);
     setTodoContent(todo.content);
     setTodoDescription(todo.description);
-    setTodoDueInput(todo.due_date > 0 ? toDatetimeLocalValue(todo.due_date) : "");
+    setTodoDueDate(todo.due_date > 0 ? new Date(todo.due_date) : null);
     setTodoError(null);
     setTodoDialogOpen(true);
   };
@@ -194,8 +174,8 @@ export function DirectBoardSection({ thread }: DirectBoardSectionProps) {
       return;
     }
     let dueDate: number | null = -1;
-    if (todoDueInput.trim()) {
-      const parsed = Date.parse(todoDueInput);
+    if (todoDueDate) {
+      const parsed = todoDueDate.getTime();
       if (!Number.isFinite(parsed) || parsed <= 0) {
         setTodoError("Hạn hoàn thành không hợp lệ.");
         return;
@@ -242,76 +222,77 @@ export function DirectBoardSection({ thread }: DirectBoardSectionProps) {
 
   const isLoading = activeTab === "reminders" ? remindersLoading : todosLoading;
   const activeError = activeTab === "reminders" ? reminderScopeError : todoScopeError;
-  const repeatSelectValue = repeatToSelectValue(reminderRepeat);
-  const unknownRepeatCode =
-    typeof reminderRepeat === "object" && "unknown" in reminderRepeat
-      ? reminderRepeat.unknown
-      : null;
 
   return (
-    <div className="border-b border-border">
-      <Button
-        type="button"
-        variant="ghost"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((prev) => !prev)}
-        className="flex h-auto w-full cursor-pointer items-center justify-between rounded-none px-4 py-3 text-left transition-colors hover:bg-muted/40"
+    <aside
+      aria-label="Nhắc hẹn và việc cần làm"
+      className="fixed inset-y-0 right-0 z-40 flex h-full w-75 shrink-0 flex-col border-l border-border bg-background/95 text-foreground shadow-xl backdrop-blur-xs lg:static lg:bg-muted/20 lg:shadow-none"
+    >
+      <div className="relative flex h-16 shrink-0 items-center justify-center border-b border-border px-4">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Quay lại thông tin hội thoại"
+          onClick={onBack}
+          className="absolute left-3 h-7 w-7 text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <ChevronLeft className="h-4.5 w-4.5" aria-hidden="true" />
+        </Button>
+        <span className="text-sm font-semibold text-foreground">Nhắc hẹn &amp; Việc cần làm</span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Làm mới danh sách"
+          disabled={isLoading}
+          onClick={() => {
+            if (activeTab === "reminders") {
+              void fetchOneOnOneRemindersOnce(thread.id, { force: true });
+            } else {
+              void fetchPersonalTodosOnce({ force: true });
+            }
+          }}
+          className="absolute right-3 h-7 w-7 text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <RefreshCw className={cn("h-4 w-4", isLoading && "animate-spin")} aria-hidden="true" />
+        </Button>
+      </div>
+
+      <Tabs
+        value={activeTab}
+        onValueChange={(v) => setActiveTab(v as DirectBoardTab)}
+        className="flex min-h-0 flex-1 flex-col"
       >
-        <span className="text-xs font-semibold text-foreground">Nhắc hẹn &amp; Việc cần làm</span>
-        {expanded ? (
-          <ChevronDown className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-        ) : (
-          <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-        )}
-      </Button>
-
-      {expanded ? (
-        <div className="flex flex-col gap-2.5 px-4 pb-3">
-          <div className="flex items-center justify-between gap-1">
-            <div className="flex items-center gap-1">
-              <Button
-                type="button"
-                variant={activeTab === "reminders" ? "secondary" : "ghost"}
-                size="xs"
-                className="tabular-nums"
-                onClick={() => setActiveTab("reminders")}
-              >
-                Nhắc hẹn ({reminders.length})
-              </Button>
-              <Button
-                type="button"
-                variant={activeTab === "todos" ? "secondary" : "ghost"}
-                size="xs"
-                className="tabular-nums"
-                onClick={() => setActiveTab("todos")}
-              >
-                Việc cần làm ({filteredTodos.length})
-              </Button>
-            </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Làm mới danh sách"
-              disabled={isLoading}
-              onClick={() => {
-                if (activeTab === "reminders") {
-                  void fetchOneOnOneRemindersOnce(thread.id, { force: true });
-                } else {
-                  void fetchPersonalTodosOnce({ force: true });
-                }
-              }}
+        <div className="border-b border-border px-2">
+          <TabsList
+            variant="line"
+            className="flex h-auto w-full items-center justify-around gap-0 p-0"
+          >
+            <TabsTrigger
+              value="reminders"
+              className="flex-none gap-1 rounded-none px-2 py-2 text-xs font-medium whitespace-nowrap tabular-nums after:bg-primary group-data-[orientation=horizontal]/tabs:after:bottom-0"
             >
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-            </Button>
-          </div>
+              <span>Nhắc hẹn</span>
+              <span className="text-[10px] text-muted-foreground">{reminders.length}</span>
+            </TabsTrigger>
+            <TabsTrigger
+              value="todos"
+              className="flex-none gap-1 rounded-none px-2 py-2 text-xs font-medium whitespace-nowrap tabular-nums after:bg-primary group-data-[orientation=horizontal]/tabs:after:bottom-0"
+            >
+              <span>Việc cần làm</span>
+              <span className="text-[10px] text-muted-foreground">{filteredTodos.length}</span>
+            </TabsTrigger>
+          </TabsList>
+        </div>
 
+        <div className="flex flex-1 flex-col gap-2.5 overflow-y-auto p-3">
           {activeTab === "reminders" ? (
             <Button
               type="button"
               variant="outline"
               size="sm"
-              className="w-full justify-center gap-1.5 text-xs"
+              className="w-full shrink-0 justify-center gap-1.5 text-xs"
               disabled={remindersPending}
               onClick={openCreateReminder}
             >
@@ -333,10 +314,11 @@ export function DirectBoardSection({ thread }: DirectBoardSectionProps) {
                   type="button"
                   variant={todoFilter === "all" ? "secondary" : "ghost"}
                   size="xs"
-                  className="tabular-nums"
+                  className="gap-1 tabular-nums"
                   onClick={() => setTodoFilter("all")}
                 >
-                  Tất cả ({personalTodos.length})
+                  <span>Tất cả</span>
+                  <span className="text-[10px] text-muted-foreground">{personalTodos.length}</span>
                 </Button>
               </div>
               <Button
@@ -344,7 +326,7 @@ export function DirectBoardSection({ thread }: DirectBoardSectionProps) {
                 variant="outline"
                 size="sm"
                 className="w-full justify-center gap-1.5 text-xs"
-                disabled={todosPending}
+                disabled={todosPending || personalTodosDisabled}
                 onClick={openCreateTodo}
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -365,20 +347,21 @@ export function DirectBoardSection({ thread }: DirectBoardSectionProps) {
                 {reminders.map((rem) => (
                   <div
                     key={rem.reminder_id}
-                    className="flex items-start justify-between gap-2 rounded-md border border-border bg-muted/20 p-2.5"
+                    className="flex items-start justify-between gap-2 rounded-lg border border-border bg-card p-2.5 shadow-xs"
                   >
-                    <div className="flex min-w-0 items-start gap-2">
-                      <Bell
-                        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground"
-                        aria-hidden="true"
-                      />
-                      <div className="min-w-0">
-                        <p className="text-xs font-medium wrap-break-word text-foreground">
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      <ReminderCalendarBadge ms={rem.start_time} size="sm" />
+                      <div className="flex min-w-0 flex-1 flex-col gap-1">
+                        <p className="text-xs font-semibold wrap-break-word text-foreground">
                           {rem.title}
                         </p>
-                        <p className="text-[11px] text-muted-foreground tabular-nums">
-                          {formatBoardTimestamp(rem.start_time)} • {formatRepeatLabel(rem.repeat)}
-                        </p>
+                        <div className="flex items-center gap-1 text-[11px] text-muted-foreground tabular-nums">
+                          <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span className="truncate">
+                            {formatReminderRelativeTime(rem.start_time)}
+                            {rem.repeat !== "none" ? ` • ${formatRepeatLabel(rem.repeat)}` : ""}
+                          </span>
+                        </div>
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-0.5">
@@ -411,6 +394,13 @@ export function DirectBoardSection({ thread }: DirectBoardSectionProps) {
             <p className="py-3 text-center text-xs text-muted-foreground">
               Đang tải việc cần làm...
             </p>
+          ) : personalTodosDisabled ? (
+            <div className="flex flex-col items-center gap-2 rounded-lg border border-border bg-muted/20 px-3 py-5 text-center">
+              <Lock className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+              <p className="text-xs text-muted-foreground">
+                Tính năng Việc cần làm chưa được Zalo bật cho tài khoản này.
+              </p>
+            </div>
           ) : filteredTodos.length === 0 ? (
             <p className="py-3 text-center text-xs text-muted-foreground">
               Chưa có việc cần làm nào
@@ -422,7 +412,7 @@ export function DirectBoardSection({ thread }: DirectBoardSectionProps) {
                 return (
                   <div
                     key={todo.todo_id}
-                    className="flex items-start justify-between gap-2 rounded-md border border-border bg-muted/20 p-2.5"
+                    className="flex items-start justify-between gap-2 rounded-lg border border-border bg-card p-2.5 shadow-xs"
                   >
                     <div className="flex min-w-0 items-start gap-2">
                       <Button
@@ -491,90 +481,18 @@ export function DirectBoardSection({ thread }: DirectBoardSectionProps) {
             </div>
           )}
         </div>
-      ) : null}
+      </Tabs>
 
-      <Dialog open={reminderDialogOpen} onOpenChange={setReminderDialogOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>
-              {editingReminder ? "Chỉnh sửa nhắc hẹn 1:1" : "Tạo nhắc hẹn 1:1"}
-            </DialogTitle>
-          </DialogHeader>
-          <div className="flex flex-col gap-3 py-1">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="direct-reminder-title" className="text-xs text-muted-foreground">
-                Nội dung
-              </Label>
-              <Textarea
-                id="direct-reminder-title"
-                rows={3}
-                value={reminderTitle}
-                onChange={(e) => setReminderTitle(e.target.value)}
-                placeholder="Nhập nội dung nhắc hẹn..."
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="direct-reminder-time" className="text-xs text-muted-foreground">
-                Thời gian
-              </Label>
-              <Input
-                id="direct-reminder-time"
-                type="datetime-local"
-                value={reminderTime}
-                onChange={(e) => setReminderTime(e.target.value)}
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="direct-reminder-repeat" className="text-xs text-muted-foreground">
-                Lặp lại
-              </Label>
-              <Select
-                value={repeatSelectValue}
-                onValueChange={(value) => {
-                  if (value !== null) {
-                    setReminderRepeat(parseSelectRepeatValue(value));
-                  }
-                }}
-              >
-                <SelectTrigger id="direct-reminder-repeat" className="w-full text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {REPEAT_OPTIONS.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                  {unknownRepeatCode !== null ? (
-                    <SelectItem value={`unknown:${unknownRepeatCode}`}>
-                      {formatRepeatLabel(reminderRepeat)}
-                    </SelectItem>
-                  ) : null}
-                </SelectContent>
-              </Select>
-            </div>
-            {reminderError ? <p className="text-xs text-destructive">{reminderError}</p> : null}
-          </div>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setReminderDialogOpen(false)}
-            >
-              Hủy
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              disabled={remindersPending}
-              onClick={() => void handleSubmitReminder()}
-            >
-              {remindersPending ? "Đang lưu..." : "Lưu"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <BoardItemDialog
+        open={reminderDialogOpen}
+        onOpenChange={setReminderDialogOpen}
+        groupId={thread.id}
+        initialKind="reminder"
+        editingTopic={editingReminder ? oneOnOneToBoardTopic(editingReminder) : null}
+        pending={remindersPending}
+        mode="direct"
+        onSubmit={handleSubmitReminder}
+      />
 
       <Dialog open={todoDialogOpen} onOpenChange={setTodoDialogOpen}>
         <DialogContent className="sm:max-w-md">
@@ -609,11 +527,13 @@ export function DirectBoardSection({ thread }: DirectBoardSectionProps) {
               <Label htmlFor="todo-due" className="text-xs text-muted-foreground">
                 Hạn hoàn thành (tùy chọn)
               </Label>
-              <Input
+              <SchedulePicker
                 id="todo-due"
-                type="datetime-local"
-                value={todoDueInput}
-                onChange={(e) => setTodoDueInput(e.target.value)}
+                value={todoDueDate}
+                onChange={setTodoDueDate}
+                clearable
+                timeLabel="Giờ hạn"
+                placeholder="Không đặt hạn"
               />
             </div>
             {todoError ? <p className="text-xs text-destructive">{todoError}</p> : null}
@@ -638,6 +558,6 @@ export function DirectBoardSection({ thread }: DirectBoardSectionProps) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </aside>
   );
 }
