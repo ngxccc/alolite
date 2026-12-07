@@ -1,11 +1,12 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::clock::now_ms;
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::protocol::business::{
     sanitize_catalog_relative_path, sanitize_optional_photo_url, validate_zalo_photo_url,
 };
@@ -190,7 +191,13 @@ pub fn detect_allowed_image_format(bytes: &[u8]) -> Option<(&'static str, &'stat
 
 fn validate_product_photos(photos: &[String]) -> Result<Vec<String>> {
     if photos.len() > MAX_PRODUCT_PHOTOS {
-        bail!("Danh sách ảnh sản phẩm không hợp lệ (tối đa {MAX_PRODUCT_PHOTOS} ảnh)");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::ProductPhotoLimitExceeded,
+            "product photo limit exceeded",
+        )
+        .with_param("max", MAX_PRODUCT_PHOTOS)
+        .into());
     }
     let mut validated = Vec::with_capacity(photos.len());
     for raw in photos {
@@ -235,7 +242,12 @@ fn parse_product_item(v: &Value) -> Option<ProductCatalogItem> {
 pub fn encode_list_products_params(query: &ProductListQuery) -> Result<Value> {
     let catalog_id = query.catalog_id.trim();
     if catalog_id.is_empty() {
-        bail!("ID danh mục không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidCatalogId,
+            "invalid catalog id",
+        )
+        .into());
     }
     let limit = query.limit.clamp(1, 100);
     let page = query.page.max(0);
@@ -260,7 +272,12 @@ pub fn encode_list_products_params(query: &ProductListQuery) -> Result<Value> {
 pub fn encode_view_product_params(product_id: &str) -> Result<Value> {
     let id = product_id.trim();
     if id.is_empty() {
-        bail!("ID sản phẩm không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidProductId,
+            "invalid product id",
+        )
+        .into());
     }
     Ok(obj(&[("product_id", json!(id))]))
 }
@@ -268,11 +285,21 @@ pub fn encode_view_product_params(product_id: &str) -> Result<Value> {
 pub fn encode_create_product_params(draft: &ProductDraft, create_time_ms: i64) -> Result<Value> {
     let catalog_id = draft.catalog_id.trim();
     if catalog_id.is_empty() {
-        bail!("ID danh mục không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidCatalogId,
+            "invalid catalog id",
+        )
+        .into());
     }
     let name = draft.product_name.trim();
     if name.is_empty() {
-        bail!("Tên sản phẩm không hợp lệ (không được để trống)");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidProductName,
+            "invalid product name",
+        )
+        .into());
     }
     let photos = validate_product_photos(&draft.product_photos)?;
     Ok(obj(&[
@@ -292,15 +319,30 @@ pub fn encode_create_product_params(draft: &ProductDraft, create_time_ms: i64) -
 pub fn encode_update_product_params(input: &ProductUpdateInput) -> Result<Value> {
     let catalog_id = input.catalog_id.trim();
     if catalog_id.is_empty() {
-        bail!("ID danh mục không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidCatalogId,
+            "invalid catalog id",
+        )
+        .into());
     }
     let product_id = input.product_id.trim();
     if product_id.is_empty() {
-        bail!("ID sản phẩm không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidProductId,
+            "invalid product id",
+        )
+        .into());
     }
     let name = input.product_name.trim();
     if name.is_empty() {
-        bail!("Tên sản phẩm không hợp lệ (không được để trống)");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidProductName,
+            "invalid product name",
+        )
+        .into());
     }
     let photos = validate_product_photos(&input.product_photos)?;
     Ok(obj(&[
@@ -322,10 +364,20 @@ pub fn encode_delete_product_params(catalog_id: &str, product_id: &str) -> Resul
     let cid = catalog_id.trim();
     let pid = product_id.trim();
     if cid.is_empty() {
-        bail!("ID danh mục không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidCatalogId,
+            "invalid catalog id",
+        )
+        .into());
     }
     if pid.is_empty() {
-        bail!("ID sản phẩm không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidProductId,
+            "invalid product id",
+        )
+        .into());
     }
     Ok(obj(&[
         ("catalog_id", json!(cid)),
@@ -336,7 +388,12 @@ pub fn encode_delete_product_params(catalog_id: &str, product_id: &str) -> Resul
 pub fn encode_delete_products_params(catalog_id: &str, product_ids: &[String]) -> Result<Value> {
     let cid = catalog_id.trim();
     if cid.is_empty() {
-        bail!("ID danh mục không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidCatalogId,
+            "invalid catalog id",
+        )
+        .into());
     }
     let ids: Vec<String> = product_ids
         .iter()
@@ -345,7 +402,12 @@ pub fn encode_delete_products_params(catalog_id: &str, product_ids: &[String]) -
         .map(str::to_string)
         .collect();
     if ids.is_empty() {
-        bail!("Danh sách ID sản phẩm không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidProductIdList,
+            "invalid product id list",
+        )
+        .into());
     }
     Ok(obj(&[
         ("catalog_id", json!(cid)),
@@ -362,10 +424,21 @@ pub fn encode_upload_product_photo_params(
 ) -> Result<Value> {
     let target = toid.trim();
     if target.is_empty() {
-        bail!("Định danh tài khoản không hợp lệ để tải ảnh sản phẩm");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidProductPhotoAccountId,
+            "invalid account id for product photo upload",
+        )
+        .into());
     }
     if total_size == 0 || (total_size as u64) > MAX_PRODUCT_PHOTO_BYTES {
-        bail!("Kích thước ảnh sản phẩm không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidProductPhotoSize,
+            "invalid product photo size",
+        )
+        .with_param("max_mb", MAX_PRODUCT_PHOTO_BYTES / (1024 * 1024))
+        .into());
     }
     let clean_name = file_name.trim().replace(['/', '\\', '"', '\r', '\n'], "_");
     let final_name = if clean_name.is_empty() {
@@ -409,8 +482,13 @@ pub fn parse_product_view_response(resp: &Value) -> Result<ProductCatalogItem> {
         .get("item")
         .or_else(|| data.get("product"))
         .unwrap_or(data);
-    parse_product_item(item_val)
-        .ok_or_else(|| anyhow::anyhow!("Lỗi giao thức: phản hồi sản phẩm từ máy chủ thiếu dữ liệu"))
+    parse_product_item(item_val).ok_or_else(|| {
+        anyhow::Error::new(TypedCoreError::with_reason(
+            CoreErrorCode::Protocol,
+            CoreErrorReason::ProductResponseMissingData,
+            "protocol error: product response missing item data",
+        ))
+    })
 }
 
 pub fn parse_product_mutation_response(resp: &Value) -> Result<ProductMutationResult> {
@@ -419,7 +497,12 @@ pub fn parse_product_mutation_response(resp: &Value) -> Result<ProductMutationRe
     let wire = ProductMutationWireData::from_value(data);
     let item_val = wire.item.as_ref().unwrap_or(data);
     let Some(item) = parse_product_item(item_val) else {
-        bail!("Lỗi giao thức: phản hồi sản phẩm từ máy chủ thiếu dữ liệu");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::Protocol,
+            CoreErrorReason::ProductResponseMissingData,
+            "protocol error: product mutation response missing item data",
+        )
+        .into());
     };
     Ok(ProductMutationResult {
         item,
@@ -456,7 +539,12 @@ pub fn parse_upload_product_photo_response(resp: &Value) -> Result<UploadedProdu
     let thumb_url =
         sanitize_optional_photo_url(field_str(w.thumb_url.as_ref()).as_deref()).unwrap_or_default();
     if normal_url.is_empty() && hd_url.is_empty() {
-        bail!("Lỗi giao thức: máy chủ không trả về URL ảnh sản phẩm");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::Protocol,
+            CoreErrorReason::ProductPhotoUploadMissingUrl,
+            "protocol error: product photo upload response missing url",
+        )
+        .into());
     }
     Ok(UploadedProductPhoto {
         photo_id: field_str(w.photo_id.as_ref()).unwrap_or_default(),
@@ -473,31 +561,71 @@ pub fn parse_upload_product_photo_response(resp: &Value) -> Result<UploadedProdu
 
 /// Read and validate a local product image file (non-symlink, regular file, <= 10 MiB, JPEG/PNG/WebP magic bytes).
 pub fn load_validated_product_photo(path: &Path) -> Result<(String, Vec<u8>)> {
-    let meta = std::fs::symlink_metadata(path)
-        .with_context(|| "Không thể đọc thông tin tệp ảnh sản phẩm")?;
+    let meta = std::fs::symlink_metadata(path).context(TypedCoreError::with_reason(
+        CoreErrorCode::Storage,
+        CoreErrorReason::ProductPhotoMetadataReadFailed,
+        "failed to read product photo metadata",
+    ))?;
     if meta.file_type().is_symlink() || !meta.file_type().is_file() {
-        bail!("Đường dẫn ảnh sản phẩm không hợp lệ (chỉ chấp nhận tệp thường)");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidProductPhotoPath,
+            "invalid product photo path",
+        )
+        .into());
     }
     let len = meta.len();
     if len == 0 || len > MAX_PRODUCT_PHOTO_BYTES {
-        bail!("Kích thước ảnh sản phẩm không hợp lệ (rỗng hoặc vượt quá 10 MiB)");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidProductPhotoSize,
+            "invalid product photo size",
+        )
+        .with_param("max_mb", MAX_PRODUCT_PHOTO_BYTES / (1024 * 1024))
+        .into());
     }
-    let file = std::fs::File::open(path).with_context(|| "Không thể đọc tệp ảnh sản phẩm")?;
-    let opened_meta = file
-        .metadata()
-        .with_context(|| "Không thể đọc thông tin tệp ảnh sản phẩm")?;
+    let file = std::fs::File::open(path).context(TypedCoreError::with_reason(
+        CoreErrorCode::Storage,
+        CoreErrorReason::ProductPhotoReadFailed,
+        "failed to read product photo file",
+    ))?;
+    let opened_meta = file.metadata().context(TypedCoreError::with_reason(
+        CoreErrorCode::Storage,
+        CoreErrorReason::ProductPhotoMetadataReadFailed,
+        "failed to read product photo metadata",
+    ))?;
     if !opened_meta.file_type().is_file() {
-        bail!("Đường dẫn ảnh sản phẩm không hợp lệ (chỉ chấp nhận tệp thường)");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidProductPhotoPath,
+            "invalid product photo path",
+        )
+        .into());
     }
     let mut bytes = Vec::with_capacity(usize::try_from(len).unwrap_or(0));
     file.take(MAX_PRODUCT_PHOTO_BYTES + 1)
         .read_to_end(&mut bytes)
-        .with_context(|| "Không thể đọc tệp ảnh sản phẩm")?;
+        .context(TypedCoreError::with_reason(
+            CoreErrorCode::Storage,
+            CoreErrorReason::ProductPhotoReadFailed,
+            "failed to read product photo file",
+        ))?;
     if bytes.is_empty() || (bytes.len() as u64) > MAX_PRODUCT_PHOTO_BYTES {
-        bail!("Kích thước ảnh sản phẩm không hợp lệ (rỗng hoặc vượt quá 10 MiB)");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidProductPhotoSize,
+            "invalid product photo size",
+        )
+        .with_param("max_mb", MAX_PRODUCT_PHOTO_BYTES / (1024 * 1024))
+        .into());
     }
     let Some((ext, _mime)) = detect_allowed_image_format(&bytes) else {
-        bail!("Định dạng ảnh không hợp lệ (chỉ hỗ trợ JPEG, PNG, WebP)");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidProductPhotoFormat,
+            "invalid product photo format",
+        )
+        .into());
     };
     let stem = path
         .file_stem()
@@ -566,7 +694,12 @@ pub async fn upload_product_photo(
 ) -> Result<UploadedProductPhoto> {
     let login = require_login(s)?;
     if detect_allowed_image_format(file_bytes).is_none() {
-        bail!("Định dạng ảnh không hợp lệ (chỉ hỗ trợ JPEG, PNG, WebP)");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidProductPhotoFormat,
+            "invalid product photo format",
+        )
+        .into());
     }
     let toid = if !login.send2me_id.trim().is_empty() {
         login.send2me_id.trim()
@@ -598,7 +731,13 @@ pub async fn upload_product_photo_from_path(
     let (file_name, bytes) =
         tokio::task::spawn_blocking(move || load_validated_product_photo(&path))
             .await
-            .map_err(|e| anyhow::anyhow!("Lỗi đọc tệp ảnh sản phẩm: {e}"))??;
+            .map_err(|e| {
+                anyhow::Error::new(TypedCoreError::with_reason(
+                    CoreErrorCode::Internal,
+                    CoreErrorReason::ProductPhotoReadFailed,
+                    format!("product photo read task failed: {e}"),
+                ))
+            })??;
     upload_product_photo(s, &file_name, &bytes).await
 }
 
@@ -706,7 +845,23 @@ mod tests {
             currency_unit: None,
             product_photos: vec![valid_url.clone(); 6],
         };
-        assert!(encode_create_product_params(&too_many, 1000).is_err());
+        let err = encode_create_product_params(&too_many, 1000).expect_err("too many photos");
+        let typed = err
+            .downcast_ref::<TypedCoreError>()
+            .expect("TypedCoreError");
+        assert_eq!(typed.code, CoreErrorCode::InvalidInput);
+        assert_eq!(
+            typed.reason,
+            Some(CoreErrorReason::ProductPhotoLimitExceeded)
+        );
+        assert_eq!(
+            typed
+                .params
+                .as_ref()
+                .and_then(|p| p.get("max"))
+                .map(String::as_str),
+            Some("5")
+        );
 
         let ok = ProductDraft {
             product_photos: vec![valid_url],
@@ -720,9 +875,28 @@ mod tests {
     #[test]
     fn load_validated_product_photo_rejects_non_image_and_symlink() {
         let dir = tempfile::tempdir().expect("tempdir");
+        let missing = dir.path().join("does-not-exist.png");
+        let missing_err = load_validated_product_photo(&missing).expect_err("missing file");
+        let missing_typed = missing_err
+            .downcast_ref::<TypedCoreError>()
+            .expect("context TypedCoreError");
+        assert_eq!(missing_typed.code, CoreErrorCode::Storage);
+        assert_eq!(
+            missing_typed.reason,
+            Some(CoreErrorReason::ProductPhotoMetadataReadFailed)
+        );
+
         let bad = dir.path().join("fake.jpg");
         std::fs::write(&bad, b"not a real jpeg").expect("write");
-        assert!(load_validated_product_photo(&bad).is_err());
+        let bad_err = load_validated_product_photo(&bad).expect_err("bad format");
+        let bad_typed = bad_err
+            .downcast_ref::<TypedCoreError>()
+            .expect("TypedCoreError");
+        assert_eq!(bad_typed.code, CoreErrorCode::InvalidInput);
+        assert_eq!(
+            bad_typed.reason,
+            Some(CoreErrorReason::InvalidProductPhotoFormat)
+        );
 
         let good = dir.path().join("real.png");
         std::fs::write(&good, TINY_PNG).expect("write");
@@ -732,17 +906,63 @@ mod tests {
 
         let empty = dir.path().join("empty.png");
         std::fs::write(&empty, b"").expect("write empty");
-        assert!(load_validated_product_photo(&empty).is_err());
-
-        assert!(encode_upload_product_photo_params("imei", "  ", "a.png", 10, 1).is_err());
-        assert!(parse_product_view_response(&json!({"error_code": 0, "data": {}})).is_err());
+        let empty_err = load_validated_product_photo(&empty).expect_err("empty file");
+        let empty_typed = empty_err
+            .downcast_ref::<TypedCoreError>()
+            .expect("TypedCoreError");
+        assert_eq!(empty_typed.code, CoreErrorCode::InvalidInput);
+        assert_eq!(
+            empty_typed.reason,
+            Some(CoreErrorReason::InvalidProductPhotoSize)
+        );
+        assert_eq!(
+            empty_typed
+                .params
+                .as_ref()
+                .and_then(|p| p.get("max_mb"))
+                .map(String::as_str),
+            Some("10")
+        );
 
         #[cfg(unix)]
         {
             let link = dir.path().join("link.png");
             std::os::unix::fs::symlink(&good, &link).expect("symlink");
-            assert!(load_validated_product_photo(&link).is_err());
+            let link_err = load_validated_product_photo(&link).expect_err("symlink");
+            let link_typed = link_err
+                .downcast_ref::<TypedCoreError>()
+                .expect("TypedCoreError");
+            assert_eq!(link_typed.code, CoreErrorCode::InvalidInput);
+            assert_eq!(
+                link_typed.reason,
+                Some(CoreErrorReason::InvalidProductPhotoPath)
+            );
         }
+    }
+
+    #[test]
+    fn product_upload_and_view_errors_carry_typed_reasons() {
+        let toid_err = encode_upload_product_photo_params("imei", "  ", "a.png", 10, 1)
+            .expect_err("empty toid");
+        let toid_typed = toid_err
+            .downcast_ref::<TypedCoreError>()
+            .expect("TypedCoreError");
+        assert_eq!(toid_typed.code, CoreErrorCode::InvalidInput);
+        assert_eq!(
+            toid_typed.reason,
+            Some(CoreErrorReason::InvalidProductPhotoAccountId)
+        );
+
+        let proto_err = parse_product_view_response(&json!({"error_code": 0, "data": {}}))
+            .expect_err("empty view");
+        let proto_typed = proto_err
+            .downcast_ref::<TypedCoreError>()
+            .expect("TypedCoreError");
+        assert_eq!(proto_typed.code, CoreErrorCode::Protocol);
+        assert_eq!(
+            proto_typed.reason,
+            Some(CoreErrorReason::ProductResponseMissingData)
+        );
     }
 
     #[tokio::test]
