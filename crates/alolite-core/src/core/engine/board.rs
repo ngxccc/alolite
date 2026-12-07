@@ -16,8 +16,7 @@ use crate::protocol::messaging::group_board::{
     reorder_group_pinned_topics as proto_reorder_group_pinned_topics,
     respond_to_reminder as proto_respond_to_reminder, save_group_topic as proto_save_group_topic,
     save_oneone_reminder as proto_save_oneone_reminder,
-    save_personal_todo as proto_save_personal_todo,
-    unpin_chat_message as proto_unpin_chat_message,
+    save_personal_todo as proto_save_personal_todo, unpin_chat_message as proto_unpin_chat_message,
     unpin_group_topic_with_type as proto_unpin_group_topic_with_type,
     update_personal_todo_status as proto_update_personal_todo_status, BoardTopic, GroupBoardPage,
     GroupPinAction, ListGroupBoardRequest, OneOnOneReminder, PersonalTodo, PersonalTodoVerifyPage,
@@ -620,6 +619,7 @@ impl CoreEngine {
                     self.emit(CoreEvent::PersonalTodosLoaded {
                         todos: page.todos,
                         scroll_id: page.scroll_id,
+                        feature_disabled: page.feature_disabled,
                     });
                 }
             }
@@ -703,6 +703,7 @@ impl CoreEngine {
                     self.emit(CoreEvent::PersonalTodosLoaded {
                         todos: page.todos.clone(),
                         scroll_id: page.scroll_id.clone(),
+                        feature_disabled: page.feature_disabled,
                     });
                 }
                 Ok(page)

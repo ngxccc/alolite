@@ -483,6 +483,7 @@ pub enum CoreEventDto {
     PersonalTodosLoaded {
         todos: Vec<PersonalTodo>,
         scroll_id: String,
+        feature_disabled: bool,
     },
     BoardActionFailed {
         action: String,
@@ -976,9 +977,15 @@ impl From<CoreEvent> for CoreEventDto {
                 thread_id,
                 reminders,
             },
-            CoreEvent::PersonalTodosLoaded { todos, scroll_id } => {
-                Self::PersonalTodosLoaded { todos, scroll_id }
-            }
+            CoreEvent::PersonalTodosLoaded {
+                todos,
+                scroll_id,
+                feature_disabled,
+            } => Self::PersonalTodosLoaded {
+                todos,
+                scroll_id,
+                feature_disabled,
+            },
             CoreEvent::BoardActionFailed {
                 action,
                 scope_id,

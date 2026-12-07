@@ -424,6 +424,7 @@ pub enum CoreEvent {
     PersonalTodosLoaded {
         todos: Vec<PersonalTodo>,
         scroll_id: String,
+        feature_disabled: bool,
     },
     BoardActionFailed {
         action: String,
