@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  Copy,
   FileText,
   FolderOpen,
   Image as ImageIcon,
@@ -13,10 +14,12 @@ import {
   deleteQuickMessages,
   exportDiagnosticReport,
   formatIpcError,
+  getScreenshotShortcutInfo,
   openDiagnosticsDir,
   spawnMultiProfile,
   syncQuickMessages,
   updateQuickMessage,
+  type ScreenshotShortcutInfo,
 } from "@/shared/commands";
 import { useBusinessStore, useSettingsStore, useUIStore } from "@/stores";
 import type { AutoReplyRule, QuickMessageItem } from "@/shared/types/ipc.generated";
@@ -85,10 +88,17 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
   // Diagnostics state
   const [lastDiagnosticPath, setLastDiagnosticPath] = useState<string | null>(null);
   const [exportingReport, setExportingReport] = useState(false);
+  const [shortcutInfo, setShortcutInfo] = useState<ScreenshotShortcutInfo | null>(null);
 
   useEffect(() => {
     void loadAutoreplyRules();
   }, [loadAutoreplyRules]);
+
+  useEffect(() => {
+    void getScreenshotShortcutInfo()
+      .then(setShortcutInfo)
+      .catch(() => setShortcutInfo(null));
+  }, []);
 
   const openCreateQuickMessage = () => {
     setEditingQm(null);
@@ -640,6 +650,44 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
           checked={screenshotSilentSave}
           onChange={setScreenshotSilentSave}
         />
+        {shortcutInfo?.is_wayland && !shortcutInfo.global_shortcut_active ? (
+          <>
+            <RowDivider />
+            <div className="flex flex-col gap-2 px-4 py-3">
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                Phiên Wayland{shortcutInfo.compositor ? ` (${shortcutInfo.compositor})` : ""} chặn
+                ứng dụng chạy ngầm hoặc không focus bắt phím tắt toàn cục{" "}
+                <code className="rounded bg-muted px-1">Ctrl+Alt+S</code>. Để chụp khi chạy ngầm,
+                hãy gán phím tắt trong cấu hình compositor trỏ tới lệnh sau:
+              </p>
+              <div className="flex items-center justify-between gap-2 rounded-md border border-border/60 bg-muted/40 px-2.5 py-1.5">
+                <code className="truncate text-xs text-foreground">
+                  {shortcutInfo.compositor === "niri"
+                    ? `Ctrl+Alt+S { spawn "${shortcutInfo.cli_command.replace(" --screenshot", "")}" "--screenshot"; }`
+                    : shortcutInfo.cli_command}
+                </code>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => {
+                    const snippet =
+                      shortcutInfo.compositor === "niri"
+                        ? `Ctrl+Alt+S { spawn "${shortcutInfo.cli_command.replace(" --screenshot", "")}" "--screenshot"; }`
+                        : shortcutInfo.cli_command;
+                    void navigator.clipboard.writeText(snippet).then(
+                      () => showToast("Đã sao chép lệnh phím tắt.", "success"),
+                      () => showToast("Không thể sao chép vào bộ nhớ tạm.", "error"),
+                    );
+                  }}
+                >
+                  <Copy className="mr-1 size-3.5" aria-hidden="true" />
+                  Sao chép
+                </Button>
+              </div>
+            </div>
+          </>
+        ) : null}
       </SettingCard>
 
       <SectionHeading>Chẩn đoán &amp; Báo lỗi</SectionHeading>

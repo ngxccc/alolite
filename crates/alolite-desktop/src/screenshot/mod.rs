@@ -32,10 +32,19 @@ pub struct CapturedScreenshot {
     pub bytes_base64: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ScreenshotShortcutInfo {
+    pub global_shortcut_active: bool,
+    pub is_wayland: bool,
+    pub compositor: Option<String>,
+    pub cli_command: String,
+}
+
 #[derive(Default)]
 pub struct ScreenshotState {
     in_flight: AtomicBool,
     silent_save: AtomicBool,
+    global_shortcut_active: AtomicBool,
 }
 
 pub struct CaptureGuard<'a> {
@@ -64,6 +73,14 @@ impl ScreenshotState {
 
     pub fn is_silent_save(&self) -> bool {
         self.silent_save.load(Ordering::Acquire)
+    }
+
+    pub fn set_global_shortcut_active(&self, active: bool) {
+        self.global_shortcut_active.store(active, Ordering::Release);
+    }
+
+    pub fn is_global_shortcut_active(&self) -> bool {
+        self.global_shortcut_active.load(Ordering::Acquire)
     }
 
     #[cfg(test)]
@@ -239,7 +256,13 @@ pub fn spawn_global_capture_with_options(app: &AppHandle, force_silent_save: boo
                     }
                     Err(err_msg) => {
                         logger::log_tag("screenshot", logger::LogLevel::Warn, &err_msg);
-                        let _ = handle.emit(SCREENSHOT_ERROR_EVENT, err_msg);
+                        if let Err(emit_err) = handle.emit(SCREENSHOT_ERROR_EVENT, err_msg) {
+                            logger::log_tag(
+                                "screenshot",
+                                logger::LogLevel::Warn,
+                                &format!("failed to emit screenshot-error: {emit_err}"),
+                            );
+                        }
                     }
                 },
                 Ok(None) => {}
@@ -249,7 +272,13 @@ pub fn spawn_global_capture_with_options(app: &AppHandle, force_silent_save: boo
                         logger::LogLevel::Warn,
                         &format!("silent screenshot capture failed: {err_msg}"),
                     );
-                    let _ = handle.emit(SCREENSHOT_ERROR_EVENT, err_msg);
+                    if let Err(emit_err) = handle.emit(SCREENSHOT_ERROR_EVENT, err_msg) {
+                        logger::log_tag(
+                            "screenshot",
+                            logger::LogLevel::Warn,
+                            &format!("failed to emit screenshot-error: {emit_err}"),
+                        );
+                    }
                 }
             }
             return;
@@ -285,24 +314,92 @@ pub fn spawn_global_capture_with_options(app: &AppHandle, force_silent_save: boo
     });
 }
 
-pub fn register_global_shortcut(app: &AppHandle) {
-    let shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyS);
-    if let Err(err) =
-        app.global_shortcut()
-            .on_shortcut(shortcut, move |app_handle, _shortcut, event| {
-                if event.state() != ShortcutState::Pressed {
-                    return;
-                }
-                spawn_global_capture(app_handle);
-            })
+pub fn is_wayland_session() -> bool {
+    #[cfg(target_os = "linux")]
     {
-        // Wayland compositors and competing screenshot tools may reject global grabs;
-        // fail open because in-app Ctrl+Alt+S and the composer button remain available.
+        let has_wayland_display = std::env::var_os("WAYLAND_DISPLAY")
+            .is_some_and(|v| !v.to_string_lossy().trim().is_empty());
+        let is_xdg_wayland = std::env::var("XDG_SESSION_TYPE")
+            .is_ok_and(|v| v.trim().eq_ignore_ascii_case("wayland"));
+        has_wayland_display || is_xdg_wayland
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+fn detect_linux_compositor() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        if std::env::var_os("NIRI_SOCKET").is_some_and(|v| !v.is_empty()) {
+            return Some("niri".to_string());
+        }
+        if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some_and(|v| !v.is_empty()) {
+            return Some("hyprland".to_string());
+        }
+        if std::env::var_os("SWAYSOCK").is_some_and(|v| !v.is_empty()) {
+            return Some("sway".to_string());
+        }
+        std::env::var("XDG_CURRENT_DESKTOP")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+pub fn get_screenshot_shortcut_info(app: &AppHandle) -> ScreenshotShortcutInfo {
+    let state = app.state::<ScreenshotState>();
+    let exe = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.to_str().map(str::to_string))
+        .unwrap_or_else(|| "alolite-desktop".to_string());
+    ScreenshotShortcutInfo {
+        global_shortcut_active: state.is_global_shortcut_active(),
+        is_wayland: is_wayland_session(),
+        compositor: detect_linux_compositor(),
+        cli_command: format!("{exe} --screenshot"),
+    }
+}
+
+pub fn register_global_shortcut(app: &AppHandle) {
+    let state = app.state::<ScreenshotState>();
+    if is_wayland_session() {
+        // Wayland compositors (Niri, Hyprland, Sway) isolate unfocused input and do not
+        // deliver X11 XGrabKey hotkeys to background apps; users bind `--screenshot` in compositor config.
+        state.set_global_shortcut_active(false);
         logger::log_tag(
             "screenshot",
-            logger::LogLevel::Warn,
-            &format!("global shortcut Ctrl+Alt+S unavailable (fail-open): {err}"),
+            logger::LogLevel::Info,
+            "Wayland session detected; OS-level global shortcut Ctrl+Alt+S requires compositor keybind (--screenshot)",
         );
+        return;
+    }
+
+    let shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyS);
+    match app
+        .global_shortcut()
+        .on_shortcut(shortcut, move |app_handle, _shortcut, event| {
+            if event.state() != ShortcutState::Pressed {
+                return;
+            }
+            spawn_global_capture(app_handle);
+        }) {
+        Ok(()) => state.set_global_shortcut_active(true),
+        Err(err) => {
+            state.set_global_shortcut_active(false);
+            // Competing screenshot tools may reject global grabs;
+            // fail open because in-app Ctrl+Alt+S and the composer button remain available.
+            logger::log_tag(
+                "screenshot",
+                logger::LogLevel::Warn,
+                &format!("global shortcut Ctrl+Alt+S unavailable (fail-open): {err}"),
+            );
+        }
     }
 }
 

@@ -1,7 +1,11 @@
-import { getIpcClient, type CapturedScreenshot } from "@/shared/api/ipc";
+import {
+  getIpcClient,
+  type CapturedScreenshot,
+  type ScreenshotShortcutInfo,
+} from "@/shared/api/ipc";
 import type { ImportSummaryDto } from "@/shared/types/ipc.generated";
 
-export type { CapturedScreenshot };
+export type { CapturedScreenshot, ScreenshotShortcutInfo };
 
 export function captureRegionScreenshot(): Promise<CapturedScreenshot | null> {
   return getIpcClient().captureRegionScreenshot();
@@ -9,6 +13,10 @@ export function captureRegionScreenshot(): Promise<CapturedScreenshot | null> {
 
 export function setScreenshotSilentSave(enabled: boolean): Promise<void> {
   return getIpcClient().setScreenshotSilentSave(enabled);
+}
+
+export function getScreenshotShortcutInfo(): Promise<ScreenshotShortcutInfo> {
+  return getIpcClient().getScreenshotShortcutInfo();
 }
 
 export function exportCustomStickersTemplate(): Promise<string> {

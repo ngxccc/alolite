@@ -66,24 +66,7 @@ export function stageCapturedScreenshot(payload: CapturedScreenshot): boolean {
 }
 
 export async function triggerRegionScreenshot(): Promise<boolean> {
-  const ui = useUIStore.getState();
-  if (!useAuthStore.getState().loggedIn) {
-    ui.showToast("Vui lòng đăng nhập để chụp màn hình.", "info");
-    return false;
-  }
-
   const chat = useChatStore.getState();
-  const selectedThread = chat.selectedThreadId ? chat.threadsById[chat.selectedThreadId] : null;
-  if (!selectedThread) {
-    ui.showToast("Vui lòng chọn một hội thoại trước khi chụp màn hình.", "info");
-    return false;
-  }
-
-  if (isThreadSendLocked(selectedThread)) {
-    ui.showToast("Chỉ trưởng/phó nhóm mới được gửi tin nhắn vào nhóm này.", "info");
-    return false;
-  }
-
   if (chat.screenshotCapturing) {
     return false;
   }

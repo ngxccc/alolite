@@ -138,7 +138,6 @@ export function App() {
         e.preventDefault();
         toggleAntiPeekingBlur();
       } else if (
-        loggedIn &&
         e.ctrlKey &&
         e.altKey &&
         !e.shiftKey &&

@@ -11,7 +11,7 @@ use alolite_core::{
 use tauri::{AppHandle, State};
 
 use crate::notifications::NotificationController;
-use crate::screenshot::CapturedScreenshot;
+use crate::screenshot::{CapturedScreenshot, ScreenshotShortcutInfo};
 use crate::tray::TrayController;
 
 pub struct AppCoreState {
@@ -477,4 +477,11 @@ pub fn set_screenshot_silent_save(
 ) -> Result<(), CoreErrorDto> {
     state.set_silent_save(enabled);
     Ok(())
+}
+
+#[tauri::command]
+pub fn get_screenshot_shortcut_info(
+    app: AppHandle,
+) -> Result<ScreenshotShortcutInfo, CoreErrorDto> {
+    Ok(crate::screenshot::get_screenshot_shortcut_info(&app))
 }

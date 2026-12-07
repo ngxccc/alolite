@@ -409,6 +409,7 @@ fn main() -> anyhow::Result<()> {
             commands::copy_image_to_clipboard,
             commands::capture_region_screenshot,
             commands::set_screenshot_silent_save,
+            commands::get_screenshot_shortcut_info,
         ])
         .build(tauri::generate_context!())
         .map_err(|e| anyhow::anyhow!("Không thể khởi chạy AloLite Tauri: {e}"))?;

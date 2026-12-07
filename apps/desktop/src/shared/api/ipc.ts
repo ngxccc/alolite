@@ -126,6 +126,14 @@ export interface CapturedScreenshot {
   bytes_base64: string;
 }
 
+// Mirrors `ScreenshotShortcutInfo` in `crates/alolite-desktop/src/screenshot/mod.rs`.
+export interface ScreenshotShortcutInfo {
+  global_shortcut_active: boolean;
+  is_wayland: boolean;
+  compositor: string | null;
+  cli_command: string;
+}
+
 // Mirrors `DeepLinkAction` in `crates/alolite-desktop/src/deep_link.rs`.
 export type DeepLinkAction =
   | { kind: "focus_only" }
@@ -209,6 +217,15 @@ export const ipc = {
     call<CapturedScreenshot | null>("capture_region_screenshot"),
   setScreenshotSilentSave: (enabled: boolean): Promise<void> =>
     isTauriRuntime() ? call<void>("set_screenshot_silent_save", { enabled }) : Promise.resolve(),
+  getScreenshotShortcutInfo: (): Promise<ScreenshotShortcutInfo> =>
+    isTauriRuntime()
+      ? call<ScreenshotShortcutInfo>("get_screenshot_shortcut_info")
+      : Promise.resolve({
+          global_shortcut_active: true,
+          is_wayland: false,
+          compositor: null,
+          cli_command: "alolite-desktop --screenshot",
+        }),
 
   bootstrapState: () => call<CoreBootstrapSnapshot>("bootstrap_state"),
   requestQr: () => dispatch({ type: "RequestQr" }),
