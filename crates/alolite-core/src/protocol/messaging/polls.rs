@@ -4,6 +4,7 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::protocol::registry;
 use crate::protocol::session::Session;
 use crate::protocol::wire::{
@@ -80,10 +81,20 @@ impl CreatePollRequest {
     pub fn validate(&self) -> Result<()> {
         let group_id = strip_group_prefix(self.group_id.trim());
         if group_id.is_empty() {
-            bail!("Mã nhóm không hợp lệ");
+            return Err(TypedCoreError::with_reason(
+                CoreErrorCode::InvalidInput,
+                CoreErrorReason::InvalidPollGroupId,
+                "invalid poll group id",
+            )
+            .into());
         }
         if self.question.trim().is_empty() {
-            bail!("Câu hỏi bình chọn không hợp lệ");
+            return Err(TypedCoreError::with_reason(
+                CoreErrorCode::InvalidInput,
+                CoreErrorReason::InvalidPollQuestion,
+                "invalid poll question",
+            )
+            .into());
         }
         let valid_options = self
             .options
@@ -91,13 +102,30 @@ impl CreatePollRequest {
             .filter(|opt| !opt.trim().is_empty())
             .count();
         if valid_options < MIN_POLL_OPTIONS {
-            bail!("Phương án bình chọn không hợp lệ: cần ít nhất {MIN_POLL_OPTIONS} lựa chọn");
+            return Err(TypedCoreError::with_reason(
+                CoreErrorCode::InvalidInput,
+                CoreErrorReason::PollOptionsTooFew,
+                format!("poll requires at least {MIN_POLL_OPTIONS} options"),
+            )
+            .with_param("min", MIN_POLL_OPTIONS)
+            .into());
         }
         if valid_options > MAX_POLL_OPTIONS {
-            bail!("Phương án bình chọn không hợp lệ: tối đa {MAX_POLL_OPTIONS} lựa chọn");
+            return Err(TypedCoreError::with_reason(
+                CoreErrorCode::InvalidInput,
+                CoreErrorReason::PollOptionsTooMany,
+                format!("poll allows at most {MAX_POLL_OPTIONS} options"),
+            )
+            .with_param("max", MAX_POLL_OPTIONS)
+            .into());
         }
         if self.expired_time < 0 {
-            bail!("Thời hạn bình chọn không hợp lệ");
+            return Err(TypedCoreError::with_reason(
+                CoreErrorCode::InvalidInput,
+                CoreErrorReason::InvalidPollExpiry,
+                "invalid poll expiry",
+            )
+            .into());
         }
         Ok(())
     }
@@ -353,7 +381,13 @@ fn ensure_poll_ok_code(resp: &Value, context: &str, check_invalid_group: bool) -
     let env = ErrorEnvelopeWireData::parse(resp);
     let code = val_i64(env.error_code.as_ref()).unwrap_or(0);
     if check_invalid_group && code == ERROR_CODE_INVALID_GROUP {
-        bail!("Nhóm không hợp lệ hoặc không thể truy cập (error_code={code})");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::PollGroupInaccessible,
+            format!("poll group is invalid or inaccessible (error_code={code})"),
+        )
+        .with_param("code", code)
+        .into());
     }
     if code != 0 {
         let msg = env.message();
@@ -395,7 +429,12 @@ pub fn build_create_poll_params(req: &CreatePollRequest, imei: &str) -> Result<V
 
 pub fn build_poll_detail_params(poll_id: i64, imei: &str) -> Result<Value> {
     if poll_id <= 0 {
-        bail!("Mã bình chọn không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidPollId,
+            "invalid poll id",
+        )
+        .into());
     }
     Ok(obj(&[("poll_id", json!(poll_id)), ("imei", json!(imei))]))
 }
@@ -403,7 +442,12 @@ pub fn build_poll_detail_params(poll_id: i64, imei: &str) -> Result<Value> {
 /// Empty `option_ids` clears all votes for the current user (unvote).
 pub fn build_vote_poll_params(poll_id: i64, option_ids: &[i64], imei: &str) -> Result<Value> {
     if poll_id <= 0 {
-        bail!("Mã bình chọn không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidPollId,
+            "invalid poll id",
+        )
+        .into());
     }
     let unique_ids = dedup_i64_preserve_order(option_ids);
     Ok(obj(&[
@@ -420,7 +464,12 @@ pub fn build_add_poll_option_params(
     imei: &str,
 ) -> Result<Value> {
     if poll_id <= 0 {
-        bail!("Mã bình chọn không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidPollId,
+            "invalid poll id",
+        )
+        .into());
     }
     let cleaned: Vec<String> = new_options
         .iter()
@@ -429,7 +478,12 @@ pub fn build_add_poll_option_params(
         .map(str::to_string)
         .collect();
     if cleaned.is_empty() {
-        bail!("Phương án mới không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidPollNewOption,
+            "invalid new poll option",
+        )
+        .into());
     }
     let unique_voted = dedup_i64_preserve_order(voted_option_ids);
     Ok(obj(&[
@@ -910,7 +964,19 @@ mod tests {
             let err = parse_create_poll_response(&resp, "polls::create_poll").unwrap_err();
             let msg = err.to_string();
             assert!(msg.contains("161"));
-            assert!(msg.contains("không hợp lệ"));
+            let typed = err
+                .downcast_ref::<TypedCoreError>()
+                .expect("must return TypedCoreError");
+            assert_eq!(typed.code, CoreErrorCode::InvalidInput);
+            assert_eq!(typed.reason, Some(CoreErrorReason::PollGroupInaccessible));
+            assert_eq!(
+                typed
+                    .params
+                    .as_ref()
+                    .and_then(|p| p.get("code"))
+                    .map(String::as_str),
+                Some("161")
+            );
         }
     }
 

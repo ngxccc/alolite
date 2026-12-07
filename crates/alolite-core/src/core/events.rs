@@ -293,6 +293,8 @@ pub enum CoreEvent {
         thread_id: String,
         text: String,
         error: String,
+        reason: Option<crate::common::error::CoreErrorReason>,
+        params: Option<std::collections::BTreeMap<String, String>>,
     },
     SessionExpired(String),
     SessionUnreachable(String),
@@ -395,6 +397,8 @@ pub enum CoreEvent {
         action: String,
         poll_id: Option<i64>,
         error: String,
+        reason: Option<crate::common::error::CoreErrorReason>,
+        params: Option<std::collections::BTreeMap<String, String>>,
     },
 }
 

@@ -34,8 +34,27 @@ impl CoreEngine {
             action: action.into(),
             poll_id,
             error: error.clone(),
+            reason: None,
+            params: None,
         });
         CoreErrorDto::invalid_input(error)
+    }
+
+    fn emit_poll_typed_error(
+        &self,
+        action: &str,
+        poll_id: Option<i64>,
+        err: anyhow::Error,
+    ) -> CoreErrorDto {
+        let dto = CoreErrorDto::from_anyhow(err);
+        self.emit(CoreEvent::PollActionFailed {
+            action: action.into(),
+            poll_id,
+            error: dto.message.clone(),
+            reason: dto.reason,
+            params: dto.params.clone(),
+        });
+        dto
     }
 
     async fn handle_poll_rpc_error(
@@ -48,19 +67,22 @@ impl CoreEngine {
         expiry_notice: &str,
     ) -> CoreErrorDto {
         let err_s = err.to_string();
+        let dto = CoreErrorDto::from_anyhow_ref(err);
         crate::logger::log_error(&format!("core::{action}"), &err_s);
         if self.store.matches_account_epoch(start_uin, start_epoch) {
             self.emit(CoreEvent::PollActionFailed {
                 action: action.into(),
                 poll_id,
                 error: err_s.clone(),
+                reason: dto.reason,
+                params: dto.params.clone(),
             });
             // Best-effort session expiry transition; error is already returned to caller.
             let _ = self
                 .handle_rpc_expiry_if_needed(start_uin, start_epoch, err, expiry_notice)
                 .await;
         }
-        CoreErrorDto::from_error(&err_s)
+        dto
     }
 
     async fn refresh_and_emit_poll_updated(
@@ -107,7 +129,7 @@ impl CoreEngine {
         request: CreatePollRequest,
     ) -> Result<PollDetail, CoreErrorDto> {
         if let Err(err) = request.validate() {
-            return Err(self.emit_poll_invalid_input("create_poll", None, err.to_string()));
+            return Err(self.emit_poll_typed_error("create_poll", None, err));
         }
 
         let (s, start_uin, start_epoch) = self.session_rpc_context();

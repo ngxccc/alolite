@@ -4,6 +4,7 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::crypto::md5_hex_bytes;
 use crate::protocol::registry::{self, CommandSpec};
 use crate::protocol::session::{Session, SessionError};
@@ -384,7 +385,13 @@ pub(crate) fn extract_gif_thumbnail_and_dims(
         crate::services::thumbnail::DEFAULT_THUMBNAIL_MAX_HEIGHT,
         80,
     )
-    .map_err(|err| anyhow::anyhow!("không thể tạo ảnh xem trước GIF: {err:?}"))?;
+    .map_err(|err| {
+        TypedCoreError::with_reason(
+            CoreErrorCode::Internal,
+            CoreErrorReason::GifPreviewEncodeFailed,
+            format!("failed to encode GIF preview image: {err:?}"),
+        )
+    })?;
     let width = if fallback_width > 0 {
         fallback_width
     } else {

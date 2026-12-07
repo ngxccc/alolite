@@ -386,7 +386,7 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.delete_thread(&thread_id, is_group, &last_cli_msg_id)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::LookupPhone { phone } => {
                 self.require_authenticated().await?;

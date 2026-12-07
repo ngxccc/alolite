@@ -36,6 +36,22 @@ use crate::protocol::wire::{next_client_message_id, SendMessageReceipt};
 use crate::protocol::ActionAck;
 use crate::storage::{MessageCursor, MessagePage, StoredMessage};
 
+fn send_failed_event(
+    thread_id: String,
+    text: String,
+    error: String,
+    err: Option<&anyhow::Error>,
+) -> CoreEvent {
+    let typed = err.and_then(|e| e.downcast_ref::<crate::common::error::TypedCoreError>());
+    CoreEvent::SendFailed {
+        thread_id,
+        text,
+        error,
+        reason: typed.and_then(|t| t.reason),
+        params: typed.and_then(|t| t.normalized_params()),
+    }
+}
+
 fn format_messaging_error(action_vi: &str, err: &anyhow::Error) -> String {
     if SessionStatus::from_error(err) == SessionStatus::Expired {
         return format!("{action_vi}: Phiên đăng nhập đã hết hạn.");
@@ -153,11 +169,12 @@ impl CoreEngine {
                 }
                 Err(e) => {
                     crate::logger::log_error("core::send_link", &e.to_string());
-                    self.emit(CoreEvent::SendFailed {
-                        thread_id: to_id,
+                    self.emit(send_failed_event(
+                        to_id,
                         text,
-                        error: format_messaging_error("Không thể gửi tin nhắn", &e),
-                    });
+                        format_messaging_error("Không thể gửi tin nhắn", &e),
+                        Some(&e),
+                    ));
                     let _ = self
                         .handle_rpc_expiry_if_needed(
                             &start_uin,
@@ -190,11 +207,12 @@ impl CoreEngine {
             }
             Err(e) => {
                 crate::logger::log_error("core::send_message", &e.to_string());
-                self.emit(CoreEvent::SendFailed {
-                    thread_id: to_id.clone(),
+                self.emit(send_failed_event(
+                    to_id.clone(),
                     text,
-                    error: format_messaging_error("Không thể gửi tin nhắn", &e),
-                });
+                    format_messaging_error("Không thể gửi tin nhắn", &e),
+                    Some(&e),
+                ));
                 let err_str = e.to_string();
                 if is_group
                     && (err_str.contains("error_code 161")
@@ -246,11 +264,12 @@ impl CoreEngine {
             }
             Err(e) => {
                 crate::logger::log_error("core::send_quote", &e.to_string());
-                self.emit(CoreEvent::SendFailed {
-                    thread_id: to_id,
+                self.emit(send_failed_event(
+                    to_id,
                     text,
-                    error: format_messaging_error("Không thể gửi tin nhắn trả lời", &e),
-                });
+                    format_messaging_error("Không thể gửi tin nhắn trả lời", &e),
+                    Some(&e),
+                ));
             }
         }
     }
@@ -299,6 +318,9 @@ impl CoreEngine {
                     thread_id: target_id,
                     text: String::new(),
                     error: user_msg.clone(),
+
+                    reason: None,
+                    params: None,
                 });
                 Err(CoreErrorDto::from_error(user_msg))
             }
@@ -309,8 +331,17 @@ impl CoreEngine {
                     thread_id: target_id,
                     text: String::new(),
                     error: user_msg.clone(),
+
+                    reason: None,
+                    params: None,
                 });
-                Err(CoreErrorDto::from_error(user_msg))
+                if e.downcast_ref::<crate::common::error::TypedCoreError>()
+                    .is_some()
+                {
+                    Err(CoreErrorDto::from_anyhow(e))
+                } else {
+                    Err(CoreErrorDto::from_error(user_msg))
+                }
             }
         }
     }
@@ -373,15 +404,19 @@ impl CoreEngine {
                     thread_id,
                     text: fallback_text,
                     error: format!("Không thể gửi danh thiếp (mã {code})."),
+
+                    reason: None,
+                    params: None,
                 });
             }
             Err(e) => {
                 crate::logger::log_error("core::contact_card", &e.to_string());
-                self.emit(CoreEvent::SendFailed {
+                self.emit(send_failed_event(
                     thread_id,
-                    text: fallback_text,
-                    error: format_messaging_error("Không thể gửi danh thiếp", &e),
-                });
+                    fallback_text,
+                    format_messaging_error("Không thể gửi danh thiếp", &e),
+                    Some(&e),
+                ));
             }
         }
     }
@@ -429,15 +464,19 @@ impl CoreEngine {
                     thread_id,
                     text: fallback_text,
                     error: format!("Không thể gửi thẻ ngân hàng (mã {code})."),
+
+                    reason: None,
+                    params: None,
                 });
             }
             Err(e) => {
                 crate::logger::log_error("core::bank_card", &e.to_string());
-                self.emit(CoreEvent::SendFailed {
+                self.emit(send_failed_event(
                     thread_id,
-                    text: fallback_text,
-                    error: format_messaging_error("Không thể gửi thẻ ngân hàng", &e),
-                });
+                    fallback_text,
+                    format_messaging_error("Không thể gửi thẻ ngân hàng", &e),
+                    Some(&e),
+                ));
             }
         }
     }
@@ -473,6 +512,9 @@ impl CoreEngine {
                     thread_id: to_id,
                     text: String::new(),
                     error: format!("Không thể thả cảm xúc (mã {code})."),
+
+                    reason: None,
+                    params: None,
                 });
             }
             Err(e) => {
@@ -483,11 +525,12 @@ impl CoreEngine {
                     ts: msg.ts,
                     reaction,
                 });
-                self.emit(CoreEvent::SendFailed {
-                    thread_id: to_id,
-                    text: String::new(),
-                    error: format_messaging_error("Không thể thả cảm xúc", &e),
-                });
+                self.emit(send_failed_event(
+                    to_id,
+                    String::new(),
+                    format_messaging_error("Không thể thả cảm xúc", &e),
+                    Some(&e),
+                ));
             }
         }
     }
@@ -595,6 +638,9 @@ impl CoreEngine {
                     thread_id: to_id,
                     text: String::new(),
                     error: user_msg.clone(),
+
+                    reason: None,
+                    params: None,
                 });
                 Err(CoreErrorDto::from_error(user_msg))
             }
@@ -605,8 +651,17 @@ impl CoreEngine {
                     thread_id: to_id,
                     text: String::new(),
                     error: user_msg.clone(),
+
+                    reason: None,
+                    params: None,
                 });
-                Err(CoreErrorDto::from_error(user_msg))
+                if e.downcast_ref::<crate::common::error::TypedCoreError>()
+                    .is_some()
+                {
+                    Err(CoreErrorDto::from_anyhow(e))
+                } else {
+                    Err(CoreErrorDto::from_error(user_msg))
+                }
             }
         }
     }
@@ -665,15 +720,19 @@ impl CoreEngine {
                     thread_id: to_id,
                     text: String::new(),
                     error: format!("Không thể thu hồi tin nhắn (mã {code})."),
+
+                    reason: None,
+                    params: None,
                 });
             }
             Err(e) => {
                 crate::logger::log_error("core::recall", &e.to_string());
-                self.emit(CoreEvent::SendFailed {
-                    thread_id: to_id,
-                    text: String::new(),
-                    error: format_messaging_error("Không thể thu hồi tin nhắn", &e),
-                });
+                self.emit(send_failed_event(
+                    to_id,
+                    String::new(),
+                    format_messaging_error("Không thể thu hồi tin nhắn", &e),
+                    Some(&e),
+                ));
             }
         }
     }
@@ -714,11 +773,12 @@ impl CoreEngine {
             }
             Err(e) => {
                 crate::logger::log_error("core::send_sticker", &e.to_string());
-                self.emit(CoreEvent::SendFailed {
-                    thread_id: to_id,
-                    text: String::new(),
-                    error: format_messaging_error("Không thể gửi nhãn dán", &e),
-                });
+                self.emit(send_failed_event(
+                    to_id,
+                    String::new(),
+                    format_messaging_error("Không thể gửi nhãn dán", &e),
+                    Some(&e),
+                ));
                 let _ = self
                     .handle_rpc_expiry_if_needed(
                         &start_uin,
@@ -759,6 +819,9 @@ impl CoreEngine {
                     thread_id: to_id,
                     text: String::new(),
                     error: user_err,
+
+                    reason: None,
+                    params: None,
                 });
                 let _ = self
                     .handle_rpc_expiry_if_needed(
@@ -804,6 +867,9 @@ impl CoreEngine {
                         thread_id: to_id,
                         text: caption,
                         error: format!("Lỗi gửi '{fname}': Tệp GIF rỗng (0 byte)"),
+
+                        reason: None,
+                        params: None,
                     });
                     return;
                 }
@@ -812,6 +878,9 @@ impl CoreEngine {
                         thread_id: to_id,
                         text: caption,
                         error: format!("Lỗi gửi '{fname}': Tệp GIF vượt quá giới hạn 15 MB"),
+
+                        reason: None,
+                        params: None,
                     });
                     return;
                 }
@@ -823,6 +892,9 @@ impl CoreEngine {
                         thread_id: to_id,
                         text: caption,
                         error: format!("Lỗi đọc '{fname}': {err_s}"),
+
+                        reason: None,
+                        params: None,
                     });
                     return;
                 }
@@ -859,11 +931,12 @@ impl CoreEngine {
                 }
                 Err(e) => {
                     crate::logger::log_error("core::send_local_gif", &e.to_string());
-                    self.emit(CoreEvent::SendFailed {
-                        thread_id: to_id,
-                        text: caption,
-                        error: format_messaging_error(&format!("Không thể gửi GIF '{fname}'"), &e),
-                    });
+                    self.emit(send_failed_event(
+                        to_id,
+                        caption,
+                        format_messaging_error(&format!("Không thể gửi GIF '{fname}'"), &e),
+                        Some(&e),
+                    ));
                 }
             }
             return;
@@ -882,11 +955,12 @@ impl CoreEngine {
             }
             Err(e) => {
                 crate::logger::log_error("core::send_attachment", &e.to_string());
-                self.emit(CoreEvent::SendFailed {
-                    thread_id: to_id,
-                    text: caption,
-                    error: format_messaging_error(&format!("Không thể gửi '{fname}'"), &e),
-                });
+                self.emit(send_failed_event(
+                    to_id,
+                    caption,
+                    format_messaging_error(&format!("Không thể gửi '{fname}'"), &e),
+                    Some(&e),
+                ));
             }
         }
     }
@@ -1300,6 +1374,9 @@ impl CoreEngine {
                 thread_id: to_id,
                 text: caption,
                 error: format!("Không thể lưu tệp tạm: {e}"),
+
+                reason: None,
+                params: None,
             });
             return;
         }

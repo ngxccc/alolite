@@ -1,3 +1,4 @@
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::protocol::wire::{
     error_text, next_client_message_id, obj, require_login, strip_group_prefix, ActionAck,
     SendMessageReceipt, WireData,
@@ -630,7 +631,12 @@ pub async fn forward_message_with_client_id(
     now: u64,
 ) -> Result<SendMessageReceipt> {
     if msg.is_oa() {
-        anyhow::bail!("Không hỗ trợ chuyển tiếp tin nhắn Official Account (OA)");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::ForwardOaUnsupported,
+            "forwarding Official Account (OA) messages is not supported",
+        )
+        .into());
     }
     if let Some(sid) = msg.sticker_id.filter(|&id| id > 0) {
         let cid = msg.sticker_cate_id.unwrap_or(0);
@@ -736,10 +742,20 @@ pub fn build_delete_message_payload(
 ) -> Result<(registry::CommandSpec, Value)> {
     if target == MessageDeleteTarget::GroupAdmin {
         if !is_group {
-            anyhow::bail!("Xóa tin nhắn với quyền quản trị chỉ áp dụng cho nhóm");
+            return Err(TypedCoreError::with_reason(
+                CoreErrorCode::InvalidInput,
+                CoreErrorReason::GroupAdminDeleteRequiresGroup,
+                "group admin delete is only valid for group chats",
+            )
+            .into());
         }
         if msg.is_recalled_message() {
-            anyhow::bail!("Không thể xóa tin nhắn đã thu hồi bằng quyền quản trị");
+            return Err(TypedCoreError::with_reason(
+                CoreErrorCode::InvalidInput,
+                CoreErrorReason::GroupAdminDeleteRecalledUnsupported,
+                "cannot delete a recalled message as group admin",
+            )
+            .into());
         }
     }
 

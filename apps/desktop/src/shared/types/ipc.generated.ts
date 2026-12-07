@@ -675,7 +675,7 @@ export type CoreErrorDto = {
 	params?: { [key in string]: string } | null,
 };
 
-export type CoreErrorReason = "invalid_catalog_id" | "invalid_catalog_name" | "catalog_response_missing_data" | "invalid_product_id" | "invalid_product_id_list" | "invalid_product_name" | "product_photo_limit_exceeded" | "invalid_product_photo_account_id" | "invalid_product_photo_path" | "invalid_product_photo_size" | "invalid_product_photo_format" | "invalid_product_photo_url" | "invalid_product_photo_cdn_url" | "product_response_missing_data" | "product_photo_upload_missing_url" | "product_photo_metadata_read_failed" | "product_photo_read_failed" | "invalid_auto_reply_rule_id" | "auto_reply_content_empty" | "auto_reply_time_negative" | "auto_reply_time_range_invalid" | "invalid_auto_reply_scope" | "auto_reply_recurrence_entry_empty" | "auto_reply_uid_empty" | "auto_reply_scope_requires_uids" | "auto_reply_scope_forbids_uids" | "auto_reply_response_missing_id" | "invalid_quick_message_keyword" | "invalid_quick_message_title" | "invalid_quick_message_id" | "invalid_quick_message_id_list" | "invalid_quick_message_media_json" | "invalid_quick_message_sync_version" | "quick_message_response_missing_id" | "invalid_user_id" | "invalid_uid_list";
+export type CoreErrorReason = "invalid_catalog_id" | "invalid_catalog_name" | "catalog_response_missing_data" | "invalid_product_id" | "invalid_product_id_list" | "invalid_product_name" | "product_photo_limit_exceeded" | "invalid_product_photo_account_id" | "invalid_product_photo_path" | "invalid_product_photo_size" | "invalid_product_photo_format" | "invalid_product_photo_url" | "invalid_product_photo_cdn_url" | "product_response_missing_data" | "product_photo_upload_missing_url" | "product_photo_metadata_read_failed" | "product_photo_read_failed" | "invalid_auto_reply_rule_id" | "auto_reply_content_empty" | "auto_reply_time_negative" | "auto_reply_time_range_invalid" | "invalid_auto_reply_scope" | "auto_reply_recurrence_entry_empty" | "auto_reply_uid_empty" | "auto_reply_scope_requires_uids" | "auto_reply_scope_forbids_uids" | "auto_reply_response_missing_id" | "invalid_quick_message_keyword" | "invalid_quick_message_title" | "invalid_quick_message_id" | "invalid_quick_message_id_list" | "invalid_quick_message_media_json" | "invalid_quick_message_sync_version" | "quick_message_response_missing_id" | "invalid_user_id" | "invalid_uid_list" | "attachment_file_empty" | "attachment_chunk_upload_failed" | "invalid_conversation_id" | "invalid_contact_card_id" | "invalid_bank_card_info" | "gif_preview_encode_failed" | "invalid_history_cursor" | "session_missing_credentials" | "invalid_poll_group_id" | "invalid_poll_question" | "poll_options_too_few" | "poll_options_too_many" | "invalid_poll_expiry" | "poll_group_inaccessible" | "invalid_poll_id" | "invalid_poll_new_option" | "forward_oa_unsupported" | "group_admin_delete_requires_group" | "group_admin_delete_recalled_unsupported" | "invalid_delete_thread_anchor";
 
 export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	request_id: number,
@@ -829,6 +829,8 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	text: string,
 	error: string,
 	code: CoreErrorCode,
+	reason?: CoreErrorReason | null,
+	params?: { [key in string]: string } | null,
 } } | { type: "SessionExpired"; payload: {
 	message: string,
 	code: CoreErrorCode,
@@ -929,6 +931,8 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	action: string,
 	poll_id: number | null,
 	error: string,
+	reason?: CoreErrorReason | null,
+	params?: { [key in string]: string } | null,
 } };
 
 export type CreatePollRequest = {

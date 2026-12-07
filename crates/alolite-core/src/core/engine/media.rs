@@ -517,9 +517,16 @@ impl CoreEngine {
             Err(e) => {
                 crate::logger::log_error("core::fetch_sticker_store", &e.to_string());
                 self.emit(CoreEvent::StickerStoreLoaded(Vec::new()));
-                self.emit(CoreEvent::StatusUpdate(format!(
-                    "Không tải được kho nhãn dán: {e}"
-                )));
+                let status = if e
+                    .downcast_ref::<crate::common::error::TypedCoreError>()
+                    .and_then(|t| t.reason)
+                    == Some(crate::common::error::CoreErrorReason::SessionMissingCredentials)
+                {
+                    "Phiên đăng nhập thiếu thông tin xác thực để tải kho nhãn dán.".to_string()
+                } else {
+                    format!("Không tải được kho nhãn dán: {e}")
+                };
+                self.emit(CoreEvent::StatusUpdate(status));
             }
         }
     }

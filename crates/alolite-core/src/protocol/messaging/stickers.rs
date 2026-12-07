@@ -7,6 +7,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::common::strip_vn_diacritics;
 use crate::crypto::{encode_aes, md5_hex};
 use crate::protocol::registry;
@@ -496,7 +497,12 @@ async fn fetch_sticker_catalog_raw(s: &Session) -> Result<Vec<(StickerPackInfo, 
     require_login(s)?;
     let key = s.session_key_bytes();
     if key.is_empty() {
-        anyhow::bail!("thiếu session key để tải kho nhãn dán");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::NotLoggedIn,
+            CoreErrorReason::SessionMissingCredentials,
+            "missing session key to load sticker store",
+        )
+        .into());
     }
     let encoded_param = urlencode(&encode_aes(key, "")?);
     let pq = format!(

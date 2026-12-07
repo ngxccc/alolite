@@ -1,9 +1,10 @@
 use std::fmt;
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::protocol::messaging::model::MessageKind;
 use crate::protocol::wire::{field_str, obj, strip_group_prefix, val_bool, val_i64, WireData};
 
@@ -692,11 +693,21 @@ pub fn build_send_contact_card_payload(
     const MSGTYPE_FORWARD_CONTACT: u8 = 6;
     let clean_conv = strip_group_prefix(conv_id.trim());
     if clean_conv.is_empty() {
-        bail!("ID hội thoại không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidConversationId,
+            "invalid conversation id",
+        )
+        .into());
     }
     let clean_contact = contact_id.trim();
     if clean_contact.is_empty() {
-        bail!("ID danh thiếp không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidContactCardId,
+            "invalid contact card id",
+        )
+        .into());
     }
     let clean_qr = sanitize_http_url(qr_code_url).unwrap_or_default();
     let mut msg_info = serde_json::Map::new();
@@ -743,12 +754,22 @@ pub fn build_send_bank_card_payload(
 ) -> Result<Value> {
     let clean_conv = strip_group_prefix(conv_id.trim());
     if clean_conv.is_empty() {
-        bail!("ID hội thoại không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidConversationId,
+            "invalid conversation id",
+        )
+        .into());
     }
     let bank_number = card.bank_number.trim();
     let bin = card.bin.trim();
     if bin.is_empty() || bank_number.is_empty() {
-        bail!("Thông tin thẻ ngân hàng không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidBankCardInfo,
+            "invalid bank card info",
+        )
+        .into());
     }
     Ok(obj(&[
         ("binBank", json!(bin)),

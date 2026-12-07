@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use tokio::sync::oneshot;
 
 use super::threads::ChatMessage;
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::crypto::{md5_hex, md5_hex_bytes};
 use crate::protocol::registry;
 use crate::protocol::session::{Session, SessionError};
@@ -561,7 +562,12 @@ pub async fn send_attachment(
     .await
     .map_err(|err| anyhow::anyhow!("attachment read task failed: {err}"))??;
     if file_bytes.is_empty() {
-        anyhow::bail!("Tập tin rỗng (0 byte)");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::AttachmentFileEmpty,
+            "attachment file is empty (0 bytes)",
+        )
+        .into());
     }
     let is_video = matches!(ext.as_str(), "mp4" | "mov" | "mkv" | "webm" | "avi");
 
@@ -794,7 +800,15 @@ pub async fn send_attachment(
         let up_raw = s
             .post_multipart(&url, "chunkContent", &file_name, mime, chunk)
             .await
-            .map_err(|e| anyhow::anyhow!("tải lên phần {chunk_id}/{total_chunks} thất bại: {e}"))?;
+            .map_err(|e| {
+                TypedCoreError::with_reason(
+                    CoreErrorCode::Network,
+                    CoreErrorReason::AttachmentChunkUploadFailed,
+                    format!("chunk upload {chunk_id}/{total_chunks} failed: {e}"),
+                )
+                .with_param("chunk_id", chunk_id)
+                .with_param("total_chunks", total_chunks)
+            })?;
         last_up_dec = s.maybe_decrypt(up_raw, s.session_key_bytes()).await;
         let env = crate::protocol::wire::ErrorEnvelopeWireData::parse(&last_up_dec);
         if let Some(code) = env.code_opt() {

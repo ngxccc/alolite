@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::protocol::wire::{domain_or, error_text, obj, require_login, strip_group_prefix};
 use anyhow::Result;
 use serde_json::{json, Map, Value};
@@ -50,7 +51,12 @@ pub async fn get_cloud_messages(
 ) -> Result<CloudMessagesPage> {
     let login = require_login(s)?;
     if is_old && (global_msg_id.is_empty() || global_msg_id == "0") {
-        anyhow::bail!("getoldv2 yêu cầu con trỏ globalMsgId hợp lệ (khác 0)");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidHistoryCursor,
+            "getoldv2 requires a valid non-zero globalMsgId cursor",
+        )
+        .into());
     }
     let clean_id = strip_group_prefix(conv_id);
     let is_send2me = !login.send2me_id.is_empty() && login.send2me_id == clean_id;
@@ -96,7 +102,12 @@ pub async fn get_chat_from_polling(s: &Session, state: &mut PollState) -> Result
     // Without the session cookie/AES key the long-poll host answers a bare `HTTP 400`,
     // so skip the round-trip instead of hammering it every tick.
     if !s.has_live_credentials() {
-        anyhow::bail!("phiên thiếu zpw_sek/secret_key, bỏ qua long-poll");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::NotLoggedIn,
+            CoreErrorReason::SessionMissingCredentials,
+            "session missing zpw_sek/secret_key, skipping long-poll",
+        )
+        .into());
     }
     let host = domain_or(&s.domains.lp_chat, crate::endpoints::LP_CHAT_DEFAULT);
     let ts = unix_now();

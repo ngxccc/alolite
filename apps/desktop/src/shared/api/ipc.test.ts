@@ -110,6 +110,40 @@ describe("formatIpcError", () => {
     ).toBe(VI_CORE_ERROR_REASONS.product_photo_limit_exceeded);
   });
 
+  it("formats messaging and parameterized poll/attachment CoreErrorReason variants", () => {
+    expect(
+      formatIpcError({
+        code: "InvalidInput",
+        reason: "poll_options_too_few",
+        params: { min: "2" },
+        message: "poll requires at least 2 options",
+      }),
+    ).toBe("Phương án bình chọn không hợp lệ: cần ít nhất 2 lựa chọn.");
+    expect(
+      formatIpcError({
+        code: "Network",
+        reason: "attachment_chunk_upload_failed",
+        params: { chunk_id: "2", total_chunks: "5" },
+        message: "chunk upload 2/5 failed",
+      }),
+    ).toBe("Tải lên phần 2/5 thất bại.");
+    expect(
+      formatIpcError({
+        code: "InvalidInput",
+        reason: "poll_group_inaccessible",
+        params: { code: "161" },
+        message: "poll group inaccessible",
+      }),
+    ).toBe("Nhóm không hợp lệ hoặc không thể truy cập (mã 161).");
+    expect(
+      formatIpcError({
+        code: "InvalidInput",
+        reason: "forward_oa_unsupported",
+        message: "forwarding Official Account (OA) messages is not supported",
+      }),
+    ).toBe(VI_CORE_ERROR_REASONS.forward_oa_unsupported);
+  });
+
   it("handles standard Error instances and plain strings", () => {
     expect(formatIpcError(new Error("Lỗi bất ngờ"))).toBe("Lỗi bất ngờ");
     expect(formatIpcError("  Lỗi chuỗi  ")).toBe("Lỗi chuỗi");

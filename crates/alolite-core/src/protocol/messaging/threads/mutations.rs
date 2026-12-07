@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::clock::message_time;
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::protocol::messaging::threads::ChatMessage;
 use crate::protocol::registry;
 use crate::protocol::session::Session;
@@ -565,7 +566,12 @@ pub async fn delete_conversation(
     let login = require_login(s)?;
     let normalized = anchor.normalized_with_self(&login.uin);
     if !normalized.is_valid() {
-        anyhow::bail!("Xóa hội thoại yêu cầu ownerId, cliMsgId và globalMsgId hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidDeleteThreadAnchor,
+            "delete conversation requires valid ownerId, cliMsgId, and globalMsgId",
+        )
+        .into());
     }
     let clean = strip_group_prefix(thread_id).trim();
     let req_cli_msg_id = next_client_message_id().to_string();

@@ -319,6 +319,10 @@ pub enum CoreEventDto {
         text: String,
         error: String,
         code: CoreErrorCode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<CoreErrorReason>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        params: Option<std::collections::BTreeMap<String, String>>,
     },
     SessionExpired {
         message: String,
@@ -448,6 +452,10 @@ pub enum CoreEventDto {
         action: String,
         poll_id: Option<i64>,
         error: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<CoreErrorReason>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        params: Option<std::collections::BTreeMap<String, String>>,
     },
 }
 
@@ -705,6 +713,8 @@ impl From<CoreEvent> for CoreEventDto {
                 thread_id,
                 text,
                 error,
+                reason,
+                params,
             } => {
                 let code = CoreErrorCode::classify(&error);
                 Self::SendFailed {
@@ -712,6 +722,8 @@ impl From<CoreEvent> for CoreEventDto {
                     text,
                     error,
                     code,
+                    reason,
+                    params,
                 }
             }
             CoreEvent::SessionExpired(message) => Self::SessionExpired {
@@ -893,10 +905,14 @@ impl From<CoreEvent> for CoreEventDto {
                 action,
                 poll_id,
                 error,
+                reason,
+                params,
             } => Self::PollActionFailed {
                 action,
                 poll_id,
                 error,
+                reason,
+                params,
             },
         }
     }
@@ -1155,6 +1171,10 @@ impl CoreErrorDto {
     }
 
     pub fn from_anyhow(err: anyhow::Error) -> Self {
+        Self::from_anyhow_ref(&err)
+    }
+
+    pub fn from_anyhow_ref(err: &anyhow::Error) -> Self {
         if let Some(typed) = err.downcast_ref::<TypedCoreError>() {
             return Self {
                 code: typed.code,
@@ -1163,7 +1183,7 @@ impl CoreErrorDto {
                 params: typed.normalized_params(),
             };
         }
-        let code = CoreErrorCode::from_anyhow(&err);
+        let code = CoreErrorCode::from_anyhow(err);
         let message = sanitize_user_error_message(&err.to_string());
         Self {
             code,

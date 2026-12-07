@@ -1,7 +1,12 @@
 import { formatPollErrorMessage } from "@/shared/domain/polls";
 import { resolveGroupThread } from "@/shared/domain/threads";
 import { getIpcClient } from "@/shared/api/ipc";
-import { VI_AUTH_ERRORS, VI_CORE_ERRORS, VI_PHONE_SYNC_STAGES } from "@/shared/i18n/vi";
+import {
+  formatCoreErrorReason,
+  VI_AUTH_ERRORS,
+  VI_CORE_ERRORS,
+  VI_PHONE_SYNC_STAGES,
+} from "@/shared/i18n/vi";
 import { nextMediaAssetVersion, resolveMediaAssetSrc } from "@/shared/lib/media-src";
 import type {
   ChatMessage,
@@ -360,7 +365,9 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
 
     case "SendFailed": {
-      const msg = event.payload.error || VI_CORE_ERRORS[event.payload.code];
+      const msg = event.payload.reason
+        ? formatCoreErrorReason(event.payload.reason, event.payload.params)
+        : event.payload.error || VI_CORE_ERRORS[event.payload.code];
       ui.setStatusMessage(msg);
       ui.showToast(msg, "error");
       return;
@@ -726,7 +733,9 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
 
     case "PollActionFailed": {
-      const friendly = formatPollErrorMessage(event.payload.error);
+      const friendly = event.payload.reason
+        ? formatCoreErrorReason(event.payload.reason, event.payload.params)
+        : formatPollErrorMessage(event.payload.error);
       usePollStore.getState().recordActionFailure(event.payload.poll_id, friendly);
       if (event.payload.action !== "create_poll") {
         ui.showToast(friendly, "error");
