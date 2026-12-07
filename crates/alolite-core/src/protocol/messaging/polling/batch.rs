@@ -82,6 +82,11 @@ impl LastMsgsBatch {
         merge_previews(threads, &self.raw);
     }
 
+    pub fn merge_read_points_into(&self, threads: &mut [Thread]) {
+        let data_node = self.raw.get("data").unwrap_or(&self.raw);
+        crate::protocol::messaging::unread::merge_read_points(threads, data_node);
+    }
+
     pub fn raw_value(&self) -> &Value {
         &self.raw
     }

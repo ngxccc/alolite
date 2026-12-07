@@ -59,6 +59,7 @@ pub enum ReminderRepeatMode {
     Daily,
     Weekly,
     Monthly,
+    Yearly,
     Unknown(i32),
 }
 
@@ -69,6 +70,7 @@ impl ReminderRepeatMode {
             1 => Self::Daily,
             2 => Self::Weekly,
             3 => Self::Monthly,
+            4 => Self::Yearly,
             other => Self::Unknown(other),
         }
     }
@@ -79,6 +81,7 @@ impl ReminderRepeatMode {
             Self::Daily => 1,
             Self::Weekly => 2,
             Self::Monthly => 3,
+            Self::Yearly => 4,
             Self::Unknown(code) => code,
         }
     }
@@ -97,6 +100,8 @@ pub struct BoardTopic {
     pub start_time: i64,
     pub duration: i64,
     pub repeat: ReminderRepeatMode,
+    #[serde(default)]
+    pub repeat_days: Vec<String>,
     pub is_pinned: bool,
     pub only_me: bool,
     pub created_at: i64,
@@ -185,6 +190,8 @@ pub struct SaveGroupTopicRequest {
     #[serde(default)]
     pub repeat: ReminderRepeatMode,
     #[serde(default)]
+    pub repeat_days: Vec<String>,
+    #[serde(default)]
     pub pin_to_board: bool,
     #[serde(default)]
     pub only_me: bool,
@@ -212,6 +219,11 @@ impl SaveGroupTopicRequest {
             if let Some(ts) = self.start_time {
                 if ts <= 0 {
                     bail!("Invalid reminder start time");
+                }
+            }
+            for day in &self.repeat_days {
+                if !matches!(day.as_str(), "MO" | "TU" | "WE" | "TH" | "FR" | "SA" | "SU") {
+                    bail!("Invalid repeat weekday: {day}");
                 }
             }
         }
@@ -269,8 +281,9 @@ impl UpdateGroupPinsRequest {
 }
 
 pub use topics::{
-    fetch_group_pinned_topics, get_group_reminder, list_group_board, list_group_reminders,
-    list_reminder_responses, multi_unpin_group_topics, parse_group_pinned_topics_response,
-    pin_group_topic, remove_group_topic, reorder_group_pinned_topics, save_group_topic,
-    unpin_group_topic,
+    fetch_friend_pinned_topics, fetch_group_pinned_topics, get_group_reminder, list_group_board,
+    list_group_reminders, list_reminder_responses, multi_unpin_group_topics,
+    parse_group_pinned_topics_response, pin_chat_message, pin_group_topic, remove_group_topic,
+    reorder_group_pinned_topics, respond_to_reminder, save_group_topic, unpin_chat_message,
+    unpin_group_topic, unpin_group_topic_with_type,
 };

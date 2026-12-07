@@ -6,7 +6,7 @@ use serde_json::Value;
 use super::state::numeric_id;
 use crate::protocol::messaging::threads::Thread;
 
-use crate::protocol::wire::{opt_str, opt_u64, WireData};
+use crate::protocol::wire::{opt_str, opt_u64, unwrap_data, WireData};
 
 fn field_string(v: Option<&Value>) -> Option<String> {
     opt_str(v)
@@ -142,11 +142,29 @@ fn merge_read_points_inner(threads: &mut [Thread], data: &Value, reaction_only: 
     if threads.is_empty() {
         return;
     }
-    let wire = ReadPointsWireData::from_value(data);
-    let entries = wire.entries();
-    if entries.is_empty() {
+    let raw_root = unwrap_data(data);
+    let parsed_root;
+    let root = match raw_root {
+        Value::String(s) => {
+            let trimmed = s.trim();
+            if trimmed.starts_with('{') || trimmed.starts_with('[') {
+                parsed_root = serde_json::from_str::<Value>(trimmed).unwrap_or(Value::Null);
+                &parsed_root
+            } else {
+                raw_root
+            }
+        }
+        other => other,
+    };
+    let wire = ReadPointsWireData::from_value(root);
+    let wire_entries = wire.entries();
+    let entries: &[Value] = if !wire_entries.is_empty() {
+        wire_entries
+    } else if root.get("idTo").is_some() {
+        std::slice::from_ref(root)
+    } else {
         return;
-    }
+    };
 
     let mut exact_idx: HashMap<String, usize> = HashMap::with_capacity(threads.len());
     let mut group_idx: HashMap<String, usize> = HashMap::new();

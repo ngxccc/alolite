@@ -41,6 +41,34 @@ pub async fn get_last_msgs(s: &Session, thread_ids: &[String]) -> Result<LastMsg
     Ok(LastMsgsBatch::new(raw))
 }
 
+pub async fn get_last_seen(
+    s: &Session,
+    group_ids: &[String],
+    user_ids: &[String],
+) -> Result<Value> {
+    require_login(s)?;
+    if group_ids.is_empty() && user_ids.is_empty() {
+        return Ok(json!({}));
+    }
+    let clean_groups: Vec<&str> = group_ids
+        .iter()
+        .map(|id| strip_group_prefix(id))
+        .filter(|id| !id.is_empty())
+        .collect();
+    let param = json!({
+        "group": clean_groups,
+        "oneone": user_ids,
+    });
+    let param_str = serde_json::to_string(&param).unwrap_or_else(|_| "{}".into());
+    let body = obj(&[("param", json!(param_str))]);
+    s.api_get_with_plain_fallback(
+        crate::protocol::registry::conv::PRELOAD_GET_LAST_SEEN,
+        Some(&body),
+        "polling::get_last_seen::encoded_params",
+    )
+    .await
+}
+
 /// Fetch cloud/group history; `is_old` requires a non-zero `global_msg_id` cursor.
 pub async fn get_cloud_messages(
     s: &Session,
@@ -248,11 +276,13 @@ pub async fn poll_new_messages(
     let pre_preview_newest = snapshot_newest_numeric_ids(threads);
     if let Ok(preview_batch) = get_last_msgs(s, &[]).await {
         preview_batch.merge_into(threads);
+        preview_batch.merge_read_points_into(threads);
     }
     let known_ids = collect_known_preview_ids(threads);
     for chunk in known_ids.chunks(25) {
         if let Ok(preview_batch) = get_last_msgs(s, chunk).await {
             preview_batch.merge_into(threads);
+            preview_batch.merge_read_points_into(threads);
         }
     }
     let send2me_id = login.send2me_id.clone();

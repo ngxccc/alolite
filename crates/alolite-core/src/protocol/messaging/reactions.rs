@@ -1021,7 +1021,7 @@ pub fn reaction_code_and_type(emoji_or_code: &str) -> (std::borrow::Cow<'static,
     )
 }
 
-fn resolve_target_msg_type(msg: &super::threads::ChatMessage) -> i64 {
+pub(crate) fn resolve_target_msg_type(msg: &super::threads::ChatMessage) -> i64 {
     if let Some(t) = crate::protocol::wire::val_i64(msg.wire_ref.original_type.as_ref()) {
         if t > 0 {
             return t;
