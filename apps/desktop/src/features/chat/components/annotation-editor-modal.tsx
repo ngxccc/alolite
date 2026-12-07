@@ -252,16 +252,7 @@ export function AnnotationEditorModal({
     const cache = cacheCanvasRef.current;
     if (!display || !cache || cache.width === 0) return;
 
-    let liveDraft: AnnotationOp | null = activeDraftOpRef.current ?? draftOp;
-    if (!liveDraft && textDraft && textDraft.value.trim().length > 0) {
-      liveDraft = {
-        kind: "text",
-        position: textDraft.position,
-        text: textDraft.value,
-        color: inkColor,
-        fontSize,
-      };
-    }
+    const liveDraft: AnnotationOp | null = activeDraftOpRef.current ?? draftOp;
 
     const selectedOp =
       selectedOpIndex !== null && hiddenOpIndex === null
@@ -436,6 +427,16 @@ export function AnnotationEditorModal({
         setHistory((prev) => redoOp(prev));
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        if (appliedCrop || cropDraft) {
+          setAppliedCrop(null);
+          setCropDraft(null);
+          useUIStore.getState().showToast("Đã khôi phục toàn bộ ảnh gốc.", "info");
+        }
+        return;
+      }
+
       if ((e.ctrlKey || e.metaKey) && (e.key === "=" || e.key === "+")) {
         e.preventDefault();
         applyButtonZoom(zoom + ZOOM_STEP);
@@ -502,7 +503,17 @@ export function AnnotationEditorModal({
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [open, cropDraft, selectedOpIndex, tool, zoom, applyButtonZoom, resetView, setTextDraft]);
+  }, [
+    open,
+    appliedCrop,
+    cropDraft,
+    selectedOpIndex,
+    tool,
+    zoom,
+    applyButtonZoom,
+    resetView,
+    setTextDraft,
+  ]);
 
   const getPointFromPointer = (e: ReactPointerEvent<HTMLCanvasElement>): Point | null => {
     const canvas = canvasRef.current;
@@ -609,6 +620,14 @@ export function AnnotationEditorModal({
         setHiddenOpIndex(hitIdx);
         activeDraftOpRef.current = op;
         scheduleComposite();
+      } else {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        setIsPanning(true);
+        panDragRef.current = {
+          clientX: e.clientX,
+          clientY: e.clientY,
+          startPan: pan,
+        };
       }
       return;
     }
@@ -761,6 +780,15 @@ export function AnnotationEditorModal({
       return;
     }
 
+    if (panDragRef.current) {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+      panDragRef.current = null;
+      setIsPanning(false);
+      return;
+    }
+
     if (!dragStartRef.current) return;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
@@ -855,21 +883,44 @@ export function AnnotationEditorModal({
     }
   };
 
-  // Screen-space anchor for the floating live text input + drag handle
-  const textBoxStyle = (() => {
+  // Screen-space anchor and exact metrics for inline text editing directly on the canvas
+  const inlineTextMetrics = (() => {
     if (!textDraft || !imageSize || !canvasRef.current || !viewportRef.current) {
       return undefined;
     }
     const cRect = canvasRef.current.getBoundingClientRect();
     const vRect = viewportRef.current.getBoundingClientRect();
     if (cRect.width <= 0 || cRect.height <= 0) return undefined;
-    const screenX =
-      cRect.left - vRect.left + (textDraft.position.x / imageSize.width) * cRect.width;
-    const screenY =
-      cRect.top - vRect.top + (textDraft.position.y / imageSize.height) * cRect.height;
+    const scaleX = cRect.width / imageSize.width;
+    const scaleY = cRect.height / imageSize.height;
+    const scaledFontSize = Math.max(1, fontSize * scaleY);
+    const lineHeightPx = scaledFontSize * 1.25;
+    const displayText = textDraft.value.length > 0 ? textDraft.value : "Nhập chữ…";
+    const lines = displayText.split("\n");
+
+    let maxLineWidth = Math.max(72, scaledFontSize * 2.5);
+    const measureCtx = cacheCanvasRef.current?.getContext("2d");
+    if (measureCtx) {
+      measureCtx.save();
+      measureCtx.font = `600 ${fontSize}px Inter, system-ui, sans-serif`;
+      for (const line of lines) {
+        const w = measureCtx.measureText(line || " ").width * scaleX;
+        if (w + 18 > maxLineWidth) {
+          maxLineWidth = w + 18;
+        }
+      }
+      measureCtx.restore();
+    }
+
+    const screenX = cRect.left - vRect.left + textDraft.position.x * scaleX;
+    const screenY = cRect.top - vRect.top + textDraft.position.y * scaleY;
     return {
-      left: `${Math.min(Math.max(screenX, 12), Math.max(12, vRect.width - 260))}px`,
-      top: `${Math.min(Math.max(screenY + 34, 60), Math.max(60, vRect.height - 150))}px`,
+      left: `${Math.max(4, screenX)}px`,
+      top: `${Math.max(4, screenY)}px`,
+      fontSize: `${scaledFontSize}px`,
+      lineHeight: `${lineHeightPx}px`,
+      width: `${Math.ceil(maxLineWidth)}px`,
+      height: `${Math.ceil(Math.max(1, lines.length) * lineHeightPx + 4)}px`,
     };
   })();
 
@@ -951,6 +1002,7 @@ export function AnnotationEditorModal({
                 type="button"
                 variant="secondary"
                 size="xs"
+                title="Khôi phục ảnh gốc (Ctrl+A)"
                 onClick={() => setAppliedCrop(null)}
               >
                 Bỏ cắt ({Math.round(appliedCrop.width)}×{Math.round(appliedCrop.height)})
@@ -1142,12 +1194,12 @@ export function AnnotationEditorModal({
               }
               className={cn(
                 "block max-h-[calc(100vh-10rem)] max-w-[calc(100vw-3rem)] touch-none rounded shadow-2xl",
-                spacePressed
+                spacePressed || tool === "select"
                   ? isPanning
                     ? "cursor-grabbing"
                     : "cursor-grab"
-                  : tool === "select"
-                    ? "cursor-default"
+                  : tool === "text"
+                    ? "cursor-text"
                     : "cursor-crosshair",
               )}
             />
@@ -1175,13 +1227,27 @@ export function AnnotationEditorModal({
                 Hủy
               </Button>
             </div>
+          ) : tool === "crop" && appliedCrop ? (
+            <div className="fixed top-16 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-border bg-popover/95 px-3 py-1.5 shadow-xl backdrop-blur-md">
+              <span className="text-xs text-muted-foreground tabular-nums">
+                Đang cắt: {Math.round(appliedCrop.width)} × {Math.round(appliedCrop.height)} px
+              </span>
+              <Button
+                type="button"
+                size="xs"
+                variant="secondary"
+                onClick={() => setAppliedCrop(null)}
+              >
+                Bỏ cắt (Ctrl+A)
+              </Button>
+            </div>
           ) : null}
 
-          {/* Floating live-rendered text editor + drag handle */}
-          {textDraft && textBoxStyle ? (
+          {/* Inline on-canvas text editor */}
+          {textDraft && inlineTextMetrics ? (
             <div
-              className="absolute z-30 flex w-64 flex-col gap-1 rounded-lg border border-primary/70 bg-popover/90 p-1.5 shadow-2xl backdrop-blur-md"
-              style={textBoxStyle}
+              className="absolute z-30"
+              style={{ left: inlineTextMetrics.left, top: inlineTextMetrics.top }}
             >
               <div
                 onPointerDown={(e) => {
@@ -1222,19 +1288,17 @@ export function AnnotationEditorModal({
                   textDragRef.current = null;
                   window.requestAnimationFrame(() => textInputRef.current?.focus());
                 }}
-                className="flex cursor-move items-center justify-between rounded px-1 py-0.5 text-[10px] text-muted-foreground hover:bg-accent/60"
+                title="Kéo để di chuyển chữ (Enter: xong, Esc: hủy)"
+                className="absolute -top-6 left-0 flex cursor-move items-center gap-1 rounded bg-primary/90 px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap text-primary-foreground shadow"
               >
-                <span className="flex items-center gap-1">
-                  <GripHorizontal className="size-3" aria-hidden="true" />
-                  Kéo để di chuyển chữ
-                </span>
-                <span>Enter: xong</span>
+                <GripHorizontal className="size-3 shrink-0" aria-hidden="true" />
+                <span>Di chuyển</span>
               </div>
               <Textarea
                 ref={textInputRef}
-                rows={2}
+                wrap="off"
                 value={textDraft.value}
-                placeholder="Nhập chữ (render trực tiếp)…"
+                placeholder="Nhập chữ…"
                 aria-label="Nội dung chữ chú thích"
                 onChange={(e) =>
                   setTextDraft((prev) => (prev ? { ...prev, value: e.target.value } : null))
@@ -1251,7 +1315,17 @@ export function AnnotationEditorModal({
                     setHiddenOpIndex(null);
                   }
                 }}
-                className="min-h-12 w-full resize-none border-border/60 bg-background/80 px-2 py-1 text-xs text-foreground"
+                style={{
+                  width: inlineTextMetrics.width,
+                  height: inlineTextMetrics.height,
+                  fontSize: inlineTextMetrics.fontSize,
+                  lineHeight: inlineTextMetrics.lineHeight,
+                  color: inkColor,
+                  fontFamily: "Inter, system-ui, sans-serif",
+                  fontWeight: 600,
+                  textShadow: "0 1px 2px rgba(0, 0, 0, 0.65), 0 0 2px rgba(0, 0, 0, 0.55)",
+                }}
+                className="min-h-0 resize-none overflow-hidden rounded border border-dashed border-primary/85 bg-transparent px-0.5 py-0 whitespace-pre shadow-none placeholder:text-muted-foreground/70 focus-visible:ring-1 focus-visible:ring-primary/70"
               />
             </div>
           ) : null}
@@ -1325,19 +1399,11 @@ export function AnnotationEditorModal({
 
           <Separator orientation="vertical" className="mx-0.5 h-5" />
 
-          {/* Presets + custom size slider & numeric input */}
-          <div className="flex items-center gap-1.5">
-            {activeSizeControl.presets.map((preset) => (
-              <Button
-                key={preset}
-                type="button"
-                variant={activeSizeControl.value === preset ? "secondary" : "ghost"}
-                size="xs"
-                onClick={() => activeSizeControl.onChange(preset)}
-              >
-                {preset}
-              </Button>
-            ))}
+          {/* Dynamic size slider & numeric input */}
+          <div className="flex items-center gap-2">
+            <span className="text-xs whitespace-nowrap text-muted-foreground">
+              {activeSizeControl.label}
+            </span>
             <Slider
               aria-label={activeSizeControl.label}
               min={activeSizeControl.min}
@@ -1349,24 +1415,30 @@ export function AnnotationEditorModal({
                   activeSizeControl.onChange(v);
                 }
               }}
-              className="w-16"
+              className="w-24"
             />
-            <Input
-              type="number"
-              aria-label={`${activeSizeControl.label} (px)`}
-              min={activeSizeControl.min}
-              max={activeSizeControl.max}
-              value={activeSizeControl.value}
-              onChange={(e) => {
-                const n = Number(e.target.value);
-                if (Number.isFinite(n)) {
-                  activeSizeControl.onChange(
-                    Math.min(Math.max(Math.round(n), activeSizeControl.min), activeSizeControl.max),
-                  );
-                }
-              }}
-              className="h-6 w-12 px-1 text-center text-xs tabular-nums"
-            />
+            <div className="flex items-center gap-1">
+              <Input
+                type="number"
+                aria-label={`${activeSizeControl.label} (px)`}
+                min={activeSizeControl.min}
+                max={activeSizeControl.max}
+                value={activeSizeControl.value}
+                onChange={(e) => {
+                  const n = Number(e.target.value);
+                  if (Number.isFinite(n)) {
+                    activeSizeControl.onChange(
+                      Math.min(
+                        Math.max(Math.round(n), activeSizeControl.min),
+                        activeSizeControl.max,
+                      ),
+                    );
+                  }
+                }}
+                className="h-6 w-11 [appearance:textfield] border-border/60 bg-muted/60 px-1 text-center text-xs text-foreground tabular-nums [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+              />
+              <span className="text-[11px] text-muted-foreground">px</span>
+            </div>
           </div>
 
           <Separator orientation="vertical" className="mx-0.5 h-5" />
