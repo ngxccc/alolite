@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { VI_CORE_ERRORS } from "@/shared/i18n/vi";
+import { formatCoreErrorReason, VI_CORE_ERROR_REASONS, VI_CORE_ERRORS } from "@/shared/i18n/vi";
 import type {
   AccountPrivacyPatch,
   AccountPrivacySettings,
@@ -18,6 +18,7 @@ import type {
   CoreBootstrapSnapshot,
   CoreCommand,
   CoreErrorCode,
+  CoreErrorReason,
   CoreEventDto,
   CreatePollRequest,
   DevDiagnosticsSnapshot,
@@ -70,9 +71,29 @@ function isCoreErrorCode(value: unknown): value is CoreErrorCode {
   return typeof value === "string" && Object.hasOwn(VI_CORE_ERRORS, value);
 }
 
+function isCoreErrorReason(value: unknown): value is CoreErrorReason {
+  return typeof value === "string" && Object.hasOwn(VI_CORE_ERROR_REASONS, value);
+}
+
+function normalizeErrorParams(value: unknown): Record<string, string> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof v === "string") {
+      out[k] = v;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 export function formatIpcError(err: unknown): string {
   if (err && typeof err === "object") {
-    const record = err as { code?: unknown; message?: unknown };
+    const record = err as { code?: unknown; message?: unknown; reason?: unknown; params?: unknown };
+    if (isCoreErrorReason(record.reason)) {
+      return formatCoreErrorReason(record.reason, normalizeErrorParams(record.params));
+    }
     const message = typeof record.message === "string" ? record.message.trim() : "";
     if (message.length > 0) {
       return message;

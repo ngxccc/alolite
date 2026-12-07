@@ -711,6 +711,7 @@ export function evaluateNoStringErrorClassification(
 
 export function checkNoStringErrorClassification(repoRoot: string): ArchitectureViolation[] {
   const dirs = [
+    path.join(repoRoot, "crates/alolite-core/src/common"),
     path.join(repoRoot, "crates/alolite-core/src/core"),
     path.join(repoRoot, "crates/alolite-core/src/protocol"),
   ];
@@ -729,7 +730,7 @@ const ERROR_CTOR_START_RE =
 
 // Shrinking ratchet for pre-existing Vietnamese literals inside backend error constructors.
 // Lower this cap as legacy call sites are migrated to TypedCoreError / CoreErrorCode.
-export const VIETNAMESE_ERROR_CONSTRUCTOR_RATCHET_MAX = 142;
+export const VIETNAMESE_ERROR_CONSTRUCTOR_RATCHET_MAX = 114;
 
 export function evaluateVietnameseInErrorConstructors(
   relPath: string,
@@ -766,6 +767,7 @@ export function evaluateVietnameseInErrorConstructors(
 
 export function checkNoVietnameseInErrorConstructors(repoRoot: string): ArchitectureViolation[] {
   const targets = [
+    path.join(repoRoot, "crates/alolite-core/src/common/error.rs"),
     path.join(repoRoot, "crates/alolite-core/src/protocol"),
     path.join(repoRoot, "crates/alolite-core/src/core"),
     path.join(repoRoot, "crates/alolite-desktop/src/commands.rs"),

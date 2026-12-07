@@ -1,6 +1,7 @@
 import type {
   AuthFailureReason,
   CoreErrorCode,
+  CoreErrorReason,
   PhoneSyncStage,
 } from "@/shared/types/ipc.generated";
 
@@ -62,3 +63,32 @@ export const VI_PHONE_SYNC_STAGES: Record<PhoneSyncStage, string> = {
   rejected: "Bạn đã từ chối đồng bộ trên điện thoại.",
   failed: "Đồng bộ từ điện thoại thất bại.",
 };
+
+export const VI_CORE_ERROR_REASONS: Record<CoreErrorReason, string> = {
+  invalid_catalog_id: "ID danh mục không hợp lệ.",
+  invalid_product_id: "ID sản phẩm không hợp lệ.",
+  invalid_product_id_list: "Danh sách ID sản phẩm không hợp lệ.",
+  invalid_product_name: "Tên sản phẩm không hợp lệ (không được để trống).",
+  product_photo_limit_exceeded: "Danh sách ảnh sản phẩm không hợp lệ (tối đa {max} ảnh).",
+  invalid_product_photo_account_id: "Định danh tài khoản không hợp lệ để tải ảnh sản phẩm.",
+  invalid_product_photo_path: "Đường dẫn ảnh sản phẩm không hợp lệ (chỉ chấp nhận tệp thường).",
+  invalid_product_photo_size: "Kích thước ảnh sản phẩm không hợp lệ (rỗng hoặc vượt quá {max_mb} MiB).",
+  invalid_product_photo_format: "Định dạng ảnh không hợp lệ (chỉ hỗ trợ JPEG, PNG, WebP).",
+  product_response_missing_data: "Lỗi giao thức: phản hồi sản phẩm từ máy chủ thiếu dữ liệu.",
+  product_photo_upload_missing_url: "Lỗi giao thức: máy chủ không trả về URL ảnh sản phẩm.",
+  product_photo_metadata_read_failed: "Không thể đọc thông tin tệp ảnh sản phẩm.",
+  product_photo_read_failed: "Không thể đọc tệp ảnh sản phẩm.",
+};
+
+export function formatCoreErrorReason(
+  reason: CoreErrorReason,
+  params?: Record<string, string> | null,
+): string {
+  const template = VI_CORE_ERROR_REASONS[reason];
+  if (!params) {
+    return template;
+  }
+  return template.replace(/\{(\w+)\}/g, (match, key: string) =>
+    Object.hasOwn(params, key) && typeof params[key] === "string" ? params[key] : match,
+  );
+}
