@@ -2,6 +2,9 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use crate::protocol::messaging::model::MessageKind;
+use crate::protocol::messaging::reactions::resolve_target_msg_type;
+use crate::protocol::messaging::threads::ChatMessage;
 use crate::protocol::wire::{
     field_str, strip_group_prefix, unwrap_data, val_i64, val_u64, ErrorEnvelopeWireData, WireData,
 };
@@ -9,7 +12,7 @@ use crate::protocol::wire::{
 use super::{
     BoardItemKind, BoardTopic, PinnedTopicEntry, ReminderRepeatMode, ReminderResponses,
     SaveGroupTopicRequest, DEFAULT_NOTE_COLOR, DEFAULT_REMINDER_COLOR, ERROR_CODE_INVALID_GROUP,
-    GROUP_BOARD_SRC, GROUP_TOPIC_TYPE_NOTE_OR_REMINDER, UNSET_SCHEDULE,
+    GROUP_BOARD_SRC, GROUP_TOPIC_TYPE_MESSAGE, GROUP_TOPIC_TYPE_NOTE_OR_REMINDER, UNSET_SCHEDULE,
 };
 
 pub fn ensure_board_ok_code(resp: &Value, context: &str) -> Result<()> {
@@ -45,6 +48,201 @@ pub fn merge_topic_params_json(req: &SaveGroupTopicRequest) -> String {
         map.remove("onlyMe");
     }
     Value::Object(map).to_string()
+}
+
+fn pin_message_fallback_title(msg: &ChatMessage) -> String {
+    let text = msg.text.trim();
+    if !text.is_empty() {
+        return text.to_string();
+    }
+    if let Some(title) = msg
+        .link_title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return title.to_string();
+    }
+    match msg.kind {
+        MessageKind::Photo => "[Hình ảnh]".to_string(),
+        MessageKind::Video => "[Video]".to_string(),
+        MessageKind::Voice => "[Tin nhắn thoại]".to_string(),
+        MessageKind::Sticker => "[Nhãn dán]".to_string(),
+        MessageKind::File => "[Tập tin]".to_string(),
+        MessageKind::Gif => "[GIF]".to_string(),
+        MessageKind::Location => "[Vị trí]".to_string(),
+        MessageKind::Contact => "[Danh thiếp]".to_string(),
+        MessageKind::Link => msg
+            .link_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("[Liên kết]")
+            .to_string(),
+        _ => "[Tin nhắn]".to_string(),
+    }
+}
+
+pub fn build_pin_message_params(msg: &ChatMessage, self_uin: &str) -> Result<Value> {
+    let global_id = msg.id.trim();
+    if global_id.is_empty()
+        || global_id.starts_with("local_")
+        || global_id.starts_with("out_")
+        || global_id.starts_with('.')
+    {
+        bail!("Cannot pin an unconfirmed local message");
+    }
+    if msg.is_recalled || msg.kind == MessageKind::Recall {
+        bail!("Cannot pin a recalled message");
+    }
+
+    let client_id = {
+        let trimmed = msg.client_message_id.trim();
+        if !trimmed.is_empty() {
+            trimmed.to_string()
+        } else if msg.ts > 0 {
+            msg.ts.to_string()
+        } else {
+            global_id.to_string()
+        }
+    };
+    let sender_uid = msg
+        .sender_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "0")
+        .unwrap_or_else(|| self_uin.trim());
+    let title = pin_message_fallback_title(msg);
+
+    let mut map = Map::new();
+    map.insert("client_msg_id".to_string(), json!(client_id));
+    map.insert("global_msg_id".to_string(), json!(global_id));
+    map.insert("senderUid".to_string(), json!(sender_uid));
+    map.insert("senderName".to_string(), json!(msg.sender.trim()));
+    map.insert("msg_type".to_string(), json!(resolve_target_msg_type(msg)));
+    map.insert("title".to_string(), json!(title));
+    if let Some(href) = msg
+        .link_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        map.insert("href".to_string(), json!(href));
+        map.insert("linkCaption".to_string(), json!(title));
+    }
+    if let Some(thumb) = msg
+        .link_thumb
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        map.insert("thumb".to_string(), json!(thumb));
+    }
+    if let Some(poll_id) = msg.poll_id {
+        map.insert("pollId".to_string(), json!(poll_id));
+    }
+    Ok(Value::Object(map))
+}
+
+pub fn build_group_pin_message_payload(group_id: &str, params: &Value, imei: &str) -> Value {
+    let grid = strip_group_prefix(group_id.trim());
+    json!({
+        "grid": grid,
+        "type": GROUP_TOPIC_TYPE_MESSAGE,
+        "color": DEFAULT_NOTE_COLOR,
+        "emoji": "",
+        "startTime": UNSET_SCHEDULE,
+        "duration": UNSET_SCHEDULE,
+        "params": params.to_string(),
+        "pinAct": 1,
+        "repeat": 0,
+        "src": GROUP_BOARD_SRC,
+        "imei": imei,
+    })
+}
+
+pub fn build_one_on_one_pin_message_payload(
+    uid: &str,
+    params: &Value,
+    version: i64,
+    topic_type: i32,
+) -> Value {
+    let clean_uid = strip_group_prefix(uid.trim()).trim_start_matches('u');
+    json!({
+        "conversationId": clean_uid,
+        "topic": {
+            "color": DEFAULT_NOTE_COLOR,
+            "duration": UNSET_SCHEDULE,
+            "emoji": "",
+            "params": params.to_string(),
+            "pinAct": 1,
+            "repeat": 0,
+            "src": -1,
+            "startTime": UNSET_SCHEDULE,
+            "type": topic_type,
+        },
+        "version": version,
+        "lang": "vi",
+    })
+}
+
+pub fn find_matching_pinned_topic_ref(
+    raw_items: &[Value],
+    entries: &[PinnedTopicEntry],
+    msg: &ChatMessage,
+) -> Option<(String, i32)> {
+    let msg_id = msg.id.trim();
+    let client_id = msg.client_message_id.trim();
+    let poll_id_str = msg.poll_id.map(|id| id.to_string());
+
+    for (idx, item) in raw_items.iter().enumerate() {
+        let entry = entries.get(idx);
+        let topic_wire = TopicWireData::from_value(item);
+        let (params_obj, _) = decode_params_object(topic_wire.params.as_ref());
+        let topic_id = field_str(topic_wire.id.as_ref())
+            .or_else(|| field_str(params_obj.get("topicId")))
+            .or_else(|| entry.map(|e| e.topic_id.clone()))
+            .unwrap_or_default();
+        if topic_id.is_empty() {
+            continue;
+        }
+        let topic_type = val_i64(topic_wire.topic_type.as_ref())
+            .map(|v| v as i32)
+            .or_else(|| entry.map(|e| e.kind.topic_type_code()))
+            .unwrap_or(GROUP_TOPIC_TYPE_MESSAGE);
+
+        let global_match = !msg_id.is_empty()
+            && ([
+                field_str(params_obj.get("global_msg_id")),
+                field_str(params_obj.get("globalMsgId")),
+                field_str(params_obj.get("msgId")),
+                field_str(params_obj.get("msg_id")),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|v| v == msg_id)
+                || topic_id == msg_id);
+
+        let client_match = !client_id.is_empty()
+            && [
+                field_str(params_obj.get("client_msg_id")),
+                field_str(params_obj.get("cliMsgId")),
+                field_str(params_obj.get("clientMsgId")),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|v| v == client_id);
+
+        let poll_match = poll_id_str.as_deref().is_some_and(|pid| {
+            topic_id == pid || field_str(params_obj.get("pollId")).as_deref() == Some(pid)
+        });
+
+        if global_match || client_match || poll_match {
+            return Some((topic_id, topic_type));
+        }
+    }
+
+    None
 }
 
 pub fn build_save_topic_payload(req: &SaveGroupTopicRequest, imei: &str) -> Value {
@@ -88,6 +286,11 @@ pub fn build_save_topic_payload(req: &SaveGroupTopicRequest, imei: &str) -> Valu
     payload.insert("params".to_string(), json!(params_str));
     payload.insert("pinAct".to_string(), json!(pin_act));
     payload.insert("repeat".to_string(), json!(repeat));
+    if is_reminder {
+        if let Some(rule_json) = build_repeat_rule_json(req.repeat, &req.repeat_days) {
+            payload.insert("repeatRule".to_string(), json!(rule_json));
+        }
+    }
     payload.insert("imei".to_string(), json!(imei));
 
     if let Some(topic_id) = &req.topic_id {
@@ -97,6 +300,83 @@ pub fn build_save_topic_payload(req: &SaveGroupTopicRequest, imei: &str) -> Valu
     }
 
     Value::Object(payload)
+}
+
+const CANONICAL_WEEKDAYS: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+
+fn normalize_weekdays(days: &[String]) -> Vec<String> {
+    CANONICAL_WEEKDAYS
+        .iter()
+        .filter(|code| days.iter().any(|d| d.trim().eq_ignore_ascii_case(code)))
+        .map(|code| (*code).to_string())
+        .collect()
+}
+
+pub(crate) fn build_repeat_rule_json(
+    repeat: ReminderRepeatMode,
+    repeat_days: &[String],
+) -> Option<String> {
+    let rule = match repeat {
+        ReminderRepeatMode::Daily => "RRULE:FREQ=DAILY;INTERVAL=1;".to_string(),
+        ReminderRepeatMode::Weekly => {
+            let normalized = normalize_weekdays(repeat_days);
+            if normalized.is_empty() {
+                "RRULE:FREQ=WEEKLY;INTERVAL=1;".to_string()
+            } else {
+                format!(
+                    "RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY={};",
+                    normalized.join(",")
+                )
+            }
+        }
+        ReminderRepeatMode::Monthly => "RRULE:FREQ=MONTHLY;INTERVAL=1;".to_string(),
+        ReminderRepeatMode::Yearly => "RRULE:FREQ=YEARLY;INTERVAL=1;".to_string(),
+        ReminderRepeatMode::None | ReminderRepeatMode::Unknown(_) => return None,
+    };
+    Some(json!([rule]).to_string())
+}
+
+pub(crate) fn parse_rrule_by_day(raw: Option<&Value>) -> Vec<String> {
+    let Some(val) = raw else {
+        return Vec::new();
+    };
+    let rules: Vec<String> = match val {
+        Value::Array(arr) => arr
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        Value::String(s) => {
+            let trimmed = s.trim();
+            if trimmed.starts_with('[') {
+                serde_json::from_str::<Vec<String>>(trimmed).unwrap_or_default()
+            } else if trimmed.starts_with("RRULE:") {
+                vec![trimmed.to_owned()]
+            } else {
+                Vec::new()
+            }
+        }
+        _ => Vec::new(),
+    };
+    for rule in rules {
+        let Some(body) = rule.trim().strip_prefix("RRULE:") else {
+            continue;
+        };
+        for part in body.split(';') {
+            if let Some(by_day) = part.trim().strip_prefix("BYDAY=") {
+                let raw_days: Vec<String> = by_day
+                    .split(',')
+                    .map(|s| s.trim().to_ascii_uppercase())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                let normalized = normalize_weekdays(&raw_days);
+                if !normalized.is_empty() {
+                    return normalized;
+                }
+            }
+        }
+    }
+    Vec::new()
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -123,7 +403,13 @@ pub(crate) struct TopicWireData {
     pub start_time: Option<Value>,
     pub duration: Option<Value>,
     pub repeat: Option<Value>,
-    #[serde(alias = "createTime", alias = "created_at")]
+    #[serde(rename = "repeatRule")]
+    pub repeat_rule: Option<Value>,
+    #[serde(rename = "repeatData")]
+    pub repeat_data: Option<Value>,
+    #[serde(rename = "onlyMe")]
+    pub only_me: Option<Value>,
+    #[serde(alias = "createTime", alias = "created_at", alias = "created_time")]
     pub create_time: Option<Value>,
     #[serde(alias = "editTime", alias = "updated_at")]
     pub edit_time: Option<Value>,
@@ -195,6 +481,7 @@ pub fn parse_topic_value(
     let topic_id = field_str(wire.id.as_ref())
         .or_else(|| field_str(params_obj.get("topicId")))
         .or_else(|| field_str(params_obj.get("pollId")))
+        .or_else(|| field_str(value.get("poll_id")))
         .unwrap_or_default();
     if topic_id.is_empty() {
         return None;
@@ -219,6 +506,7 @@ pub fn parse_topic_value(
 
     let title = field_str(params_obj.get("title"))
         .or_else(|| field_str(value.get("question")))
+        .or_else(|| field_str(params_obj.get("question")))
         .or_else(|| field_str(params_obj.get("content")))
         .or_else(|| field_str(params_obj.get("msg")))
         .unwrap_or_default();
@@ -226,6 +514,12 @@ pub fn parse_topic_value(
     let only_me = val_i64(params_obj.get("onlyMe")).unwrap_or(0) == 1
         || params_obj
             .get("onlyMe")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        || val_i64(wire.only_me.as_ref()).unwrap_or(0) == 1
+        || wire
+            .only_me
+            .as_ref()
             .and_then(Value::as_bool)
             .unwrap_or(false)
         || field_str(params_obj.get("audience")).as_deref() == Some("onlyMe");
@@ -253,6 +547,15 @@ pub fn parse_topic_value(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| strip_group_prefix(fallback_group_id).to_string());
 
+    let repeat_days = {
+        let from_rule = parse_rrule_by_day(wire.repeat_rule.as_ref());
+        if from_rule.is_empty() {
+            parse_rrule_by_day(wire.repeat_data.as_ref())
+        } else {
+            from_rule
+        }
+    };
+
     Some(BoardTopic {
         topic_id,
         group_id,
@@ -265,6 +568,7 @@ pub fn parse_topic_value(
         start_time,
         duration,
         repeat: ReminderRepeatMode::from_wire(repeat_code),
+        repeat_days,
         is_pinned,
         only_me,
         created_at: val_i64(wire.create_time.as_ref()).unwrap_or(0),
@@ -316,7 +620,18 @@ pub fn parse_group_reminders_response(resp: &Value, group_id: &str) -> Result<Ve
     Ok(items
         .iter()
         .filter_map(|item| {
-            let mut topic = parse_topic_value(item, group_id, Some(1))?;
+            let item_wire = BoardListItemWireData::from_value(item);
+            let board_type = val_i64(item_wire.board_type.as_ref()).map(|v| v as i32);
+            let unwrapped_inner;
+            let inner = match item_wire.data.as_ref() {
+                Some(Value::String(s)) => {
+                    unwrapped_inner = serde_json::from_str::<Value>(s).unwrap_or(Value::Null);
+                    &unwrapped_inner
+                }
+                Some(v) => v,
+                None => item,
+            };
+            let mut topic = parse_topic_value(inner, group_id, board_type.or(Some(1)))?;
             topic.kind = BoardItemKind::Reminder;
             Some(topic)
         })
@@ -407,6 +722,7 @@ mod tests {
             start_time: None,
             duration: None,
             repeat: ReminderRepeatMode::None,
+            repeat_days: Vec::new(),
             pin_to_board: true,
             only_me: false,
             raw_params_json: Some(r#"{"title":"Old","customKey":42}"#.to_string()),
@@ -439,6 +755,7 @@ mod tests {
             start_time: Some(1_765_000_000_000),
             duration: None,
             repeat: ReminderRepeatMode::Weekly,
+            repeat_days: vec!["MO".to_string(), "FR".to_string()],
             pin_to_board: false,
             only_me: true,
             raw_params_json: None,
@@ -449,6 +766,10 @@ mod tests {
         assert_eq!(payload["topicId"], "topic-7");
         assert_eq!(payload["pinAct"], 2);
         assert_eq!(payload["repeat"], 2);
+        assert_eq!(
+            payload["repeatRule"],
+            r#"["RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=MO,FR;"]"#
+        );
         assert_eq!(payload["startTime"], 1_765_000_000_000i64);
         assert!(payload.get("src").is_none());
         let params: Value = serde_json::from_str(payload["params"].as_str().unwrap()).unwrap();
@@ -537,6 +858,30 @@ mod tests {
     }
 
     #[test]
+    fn parse_group_reminders_unwraps_board_list_item_envelope() {
+        let resp = json!({
+            "error_code": 0,
+            "data": {
+                "items": [{
+                    "boardType": 1,
+                    "data": {
+                        "id": "ev-2",
+                        "creatorId": "user-2",
+                        "startTime": 1_765_000_000_000i64,
+                        "repeat": 0,
+                        "params": "{\"title\":\"dfdf\"}"
+                    }
+                }]
+            }
+        });
+        let reminders = parse_group_reminders_response(&resp, "g555").unwrap();
+        assert_eq!(reminders.len(), 1);
+        assert_eq!(reminders[0].topic_id, "ev-2");
+        assert_eq!(reminders[0].kind, BoardItemKind::Reminder);
+        assert_eq!(reminders[0].title, "dfdf");
+    }
+
+    #[test]
     fn parse_error_envelope_maps_error_161_invalid_group() {
         let resp = json!({ "error_code": 161, "error_message": "invalid group" });
         let err = ensure_board_ok_code(&resp, "list_group_board").unwrap_err();
@@ -556,5 +901,92 @@ mod tests {
         assert_eq!(rsvp.event_id, "ev-1");
         assert_eq!(rsvp.accept_members, vec!["user-1", "2002"]);
         assert_eq!(rsvp.reject_members, vec!["user-3"]);
+    }
+
+    #[test]
+    fn parse_group_reminders_handles_both_repeat_rule_and_repeat_data_keys() {
+        let inner = json!([
+            {
+                "color": -1,
+                "createTime": 1_796_649_869_992i64,
+                "creatorId": "user-1",
+                "duration": -1,
+                "editTime": 1_796_649_869_992i64,
+                "editorId": "user-1",
+                "emoji": "⏰",
+                "eventType": 5,
+                "groupId": "555666777",
+                "id": "ev-live-1",
+                "onlyMe": 0,
+                "params": { "setTitle": true, "title": "Nhắc hẹn test" },
+                "repeat": 2,
+                "repeatData": ["RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=MO,WE;"],
+                "repeatInfo": { "list_ts": [] },
+                "repeatRule": [],
+                "responseMem": { "acceptMember": 1, "myResp": 1, "rejectMember": 0 },
+                "startTime": 1_796_651_666_974i64,
+                "type": 0
+            }
+        ])
+        .to_string();
+        let resp = json!({ "error_code": 0, "data": inner });
+        let reminders = parse_group_reminders_response(&resp, "g555666777").unwrap();
+        assert_eq!(reminders.len(), 1);
+        assert_eq!(reminders[0].topic_id, "ev-live-1");
+        assert_eq!(reminders[0].title, "Nhắc hẹn test");
+        assert_eq!(reminders[0].repeat, ReminderRepeatMode::Weekly);
+        assert_eq!(reminders[0].repeat_days, vec!["MO", "WE"]);
+        assert_eq!(reminders[0].accept_count, 1);
+        assert_eq!(reminders[0].my_response, 1);
+        assert!(!reminders[0].only_me);
+    }
+
+    #[test]
+    fn build_pin_message_params_and_matching_cover_group_and_one_on_one() {
+        let msg = ChatMessage {
+            id: "700123456".to_string(),
+            client_message_id: "1796650000111".to_string(),
+            sender: "Ngọc".to_string(),
+            sender_id: Some("0".to_string()),
+            text: "Ghim tin nhắn này".to_string(),
+            kind: MessageKind::Text,
+            ..Default::default()
+        };
+        let params = build_pin_message_params(&msg, "self-999").unwrap();
+        assert_eq!(params["global_msg_id"], "700123456");
+        assert_eq!(params["client_msg_id"], "1796650000111");
+        assert_eq!(params["senderUid"], "self-999");
+        assert_eq!(params["msg_type"], 1);
+        assert_eq!(params["title"], "Ghim tin nhắn này");
+
+        let group_payload = build_group_pin_message_payload("g888", &params, "imei-1");
+        assert_eq!(group_payload["grid"], "888");
+        assert_eq!(group_payload["type"], GROUP_TOPIC_TYPE_MESSAGE);
+        assert_eq!(group_payload["pinAct"], 1);
+
+        let friend_payload =
+            build_one_on_one_pin_message_payload("u12345", &params, 7, GROUP_TOPIC_TYPE_MESSAGE);
+        assert_eq!(friend_payload["conversationId"], "12345");
+        assert_eq!(friend_payload["version"], 7);
+        assert_eq!(friend_payload["topic"]["type"], GROUP_TOPIC_TYPE_MESSAGE);
+        assert_eq!(friend_payload["topic"]["src"], -1);
+
+        let pin_list = json!({
+            "error_code": 0,
+            "data": {
+                "boardVersion": 9,
+                "items": [{
+                    "id": "topic-900",
+                    "type": 2,
+                    "params": params.to_string()
+                }]
+            }
+        });
+        let (entries, version, raw_items) = parse_pin_list_entries(&pin_list).unwrap();
+        assert_eq!(version, 9);
+        assert_eq!(
+            find_matching_pinned_topic_ref(&raw_items, &entries, &msg),
+            Some(("topic-900".to_string(), GROUP_TOPIC_TYPE_MESSAGE))
+        );
     }
 }

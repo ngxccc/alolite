@@ -405,6 +405,8 @@ pub mod conv {
         ApiDomain::Conversation,
         "/api/preloadconvers/get-last-msgs",
     );
+    pub const PRELOAD_GET_LAST_SEEN: CommandSpec =
+        CommandSpec::new(12009, ApiDomain::Chat, "/api/preloadconvers/get-last-seen");
     pub const GET_UNREAD_MARK: CommandSpec =
         CommandSpec::new(12011, ApiDomain::Conversation, "/api/conv/getUnreadMark");
     pub const ADD_UNREAD_MARK: CommandSpec =
@@ -808,6 +810,11 @@ pub mod group_board {
         ApiDomain::GroupBoard,
         "/api/board/topic/listResponseEvent",
     );
+    pub const UPDATE_EVENT_RESPONSE: CommandSpec = CommandSpec::new(
+        12087,
+        ApiDomain::GroupBoard,
+        "/api/board/topic/updateEventResponse",
+    );
     pub const GET_REMINDER: CommandSpec =
         CommandSpec::new(12088, ApiDomain::GroupBoard, "/api/board/topic/getReminder");
     pub const LIST: CommandSpec = CommandSpec::new(12140, ApiDomain::GroupBoard, "/api/board/list");
@@ -815,6 +822,22 @@ pub mod group_board {
         CommandSpec::new(12143, ApiDomain::GroupBoard, "/api/board/topic/remove");
     pub const LIST_REMINDER: CommandSpec =
         CommandSpec::new(12425, ApiDomain::GroupBoard, "/api/board/listReminder");
+}
+
+pub mod friend_board {
+    use super::{ApiDomain, CommandSpec};
+
+    pub const LIST: CommandSpec =
+        CommandSpec::new(12065, ApiDomain::FriendBoard, "/api/friendboard/list");
+    pub const CREATE: CommandSpec =
+        CommandSpec::new(12067, ApiDomain::FriendBoard, "/api/friendboard/create");
+    pub const REORDER: CommandSpec =
+        CommandSpec::new(12068, ApiDomain::FriendBoard, "/api/friendboard/reorder");
+    pub const MULTI_UNPIN: CommandSpec = CommandSpec::new(
+        12069,
+        ApiDomain::FriendBoard,
+        "/api/friendboard/multi_unpin",
+    );
 }
 
 pub mod ws;
@@ -919,6 +942,10 @@ mod tests {
             group_board::LIST,
             group_board::TOPIC_REMOVE,
             group_board::LIST_REMINDER,
+            friend_board::LIST,
+            friend_board::CREATE,
+            friend_board::REORDER,
+            friend_board::MULTI_UNPIN,
         ] {
             assert_eq!(lookup_command(spec.id), Some(spec));
         }

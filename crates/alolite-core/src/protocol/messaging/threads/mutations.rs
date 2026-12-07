@@ -4,11 +4,12 @@ use serde_json::{json, Value};
 
 use crate::clock::message_time;
 use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
+use crate::protocol::messaging::model::{MessageKind, WireMessageRef};
 use crate::protocol::messaging::threads::ChatMessage;
 use crate::protocol::registry;
 use crate::protocol::session::Session;
 use crate::protocol::wire::{
-    ensure_ok_code, field_str, iter_control_items, next_client_message_id, obj, parse_control_data,
+    ensure_ok_code, field_str, iter_control_items, next_client_message_id, parse_control_data,
     require_login, strip_group_prefix, unwrap_data, val_i64, ActionAck, WireData,
 };
 
@@ -203,14 +204,54 @@ fn parse_pin_topic_item(item: &Value) -> Option<ChatMessage> {
         None
     };
 
-    let id = lookup(&["globalMsgId", "msgId", "msg_id", "id"]).unwrap_or_default();
+    let topic_type = val_i64(item.get("type").or_else(|| item.get("topicType"))).unwrap_or(2);
+    let start_time =
+        val_i64(item.get("startTime").or_else(|| item.get("start_time"))).unwrap_or(-1);
+    let poll_id = val_i64(
+        params_val
+            .get("pollId")
+            .or_else(|| item.get("poll_id"))
+            .or_else(|| (topic_type == 3).then(|| item.get("id")).flatten()),
+    );
+    let (kind, board_tag) = match topic_type {
+        3 => (MessageKind::Poll, "board.poll"),
+        0 if start_time > 0 => (MessageKind::Action, "board.reminder"),
+        0 => (MessageKind::System, "board.note"),
+        _ => (MessageKind::default(), "board.message"),
+    };
+    let mut wire_ref = WireMessageRef::from_raw(item);
+    wire_ref.original_type = Some(json!(board_tag));
+
+    let id = lookup(&[
+        "global_msg_id",
+        "globalMsgId",
+        "msgId",
+        "msg_id",
+        "pollId",
+        "id",
+    ])
+    .unwrap_or_default();
     let client_message_id =
         lookup(&["cliMsgId", "client_msg_id", "clientMsgId"]).unwrap_or_default();
-    let text = lookup(&["title", "content", "msg", "message", "description"])
-        .unwrap_or_else(|| "[Tin nhắn ghim]".to_string());
+    let text = lookup(&[
+        "title",
+        "question",
+        "linkCaption",
+        "content",
+        "msg",
+        "message",
+        "description",
+    ])
+    .unwrap_or_else(|| "[Tin nhắn ghim]".to_string());
     let sender = lookup(&["sender_name", "senderName", "dName", "creatorName"])
         .unwrap_or_else(|| "Tin nhắn ghim".to_string());
-    let sender_id = lookup(&["sender_uid", "senderId", "creatorId", "fromUid"]);
+    let sender_id = lookup(&[
+        "senderUid",
+        "sender_uid",
+        "senderId",
+        "creatorId",
+        "fromUid",
+    ]);
     let ts = params_val
         .get("ts")
         .or_else(|| params_val.get("time"))
@@ -232,6 +273,8 @@ fn parse_pin_topic_item(item: &Value) -> Option<ChatMessage> {
     }
 
     Some(ChatMessage {
+        kind,
+        wire_ref,
         id,
         client_message_id,
         sender,
@@ -240,6 +283,7 @@ fn parse_pin_topic_item(item: &Value) -> Option<ChatMessage> {
         time,
         ts,
         is_pinned: true,
+        poll_id,
         link_thumb: lookup(&["thumb"]),
         link_url: lookup(&["href"]),
         ..Default::default()
@@ -258,19 +302,10 @@ pub async fn fetch_pinned_topics(
                 .await?;
         return Ok(raw_items.iter().filter_map(parse_pin_topic_item).collect());
     }
-    let body = obj(&[("conversationId", json!(thread_id)), ("version", json!(0))]);
-    let resp = s.api_get_id(12065, Some(&body)).await?;
-    let data = unwrap_data(&resp);
-    let arr = data
-        .get("items")
-        .and_then(Value::as_array)
-        .or_else(|| data.get("topics").and_then(Value::as_array))
-        .or_else(|| data.get("data").and_then(Value::as_array))
-        .or_else(|| data.as_array())
-        .cloned()
-        .unwrap_or_default();
-
-    Ok(arr.iter().filter_map(parse_pin_topic_item).collect())
+    let (_, _, raw_items) =
+        crate::protocol::messaging::group_board::fetch_friend_pinned_topics(s, thread_id, 0)
+            .await?;
+    Ok(raw_items.iter().filter_map(parse_pin_topic_item).collect())
 }
 
 pub async fn update_pinned_conversation(
@@ -1280,6 +1315,51 @@ mod tests {
                     },
                 ],
             }]
+        );
+    }
+
+    #[test]
+    fn parse_pin_topic_item_extracts_global_and_client_msg_ids() {
+        let raw = json!({
+            "id": "topic-888",
+            "type": 2,
+            "createTime": 1_765_000_000_000i64,
+            "params": "{\"client_msg_id\":\"1765000000123\",\"global_msg_id\":\"777888999\",\"senderUid\":\"1001\",\"senderName\":\"Ngọc\",\"msg_type\":1,\"title\":\"Pin me\"}"
+        });
+        let msg = parse_pin_topic_item(&raw).unwrap();
+        assert_eq!(msg.id, "777888999");
+        assert_eq!(msg.client_message_id, "1765000000123");
+        assert_eq!(msg.sender_id.as_deref(), Some("1001"));
+        assert_eq!(msg.sender, "Ngọc");
+        assert_eq!(msg.text, "Pin me");
+        assert_eq!(msg.wire_ref.original_type, Some(json!("board.message")));
+        assert!(msg.is_pinned);
+
+        let note = json!({
+            "id": "note-1",
+            "type": 0,
+            "startTime": -1,
+            "params": "{\"title\":\"Nội quy\"}"
+        });
+        let parsed_note = parse_pin_topic_item(&note).unwrap();
+        assert_eq!(parsed_note.id, "note-1");
+        assert_eq!(parsed_note.kind, MessageKind::System);
+        assert_eq!(
+            parsed_note.wire_ref.original_type,
+            Some(json!("board.note"))
+        );
+
+        let poll = json!({
+            "id": "4455",
+            "type": 3,
+            "params": "{\"title\":\"Ăn trưa?\",\"pollId\":4455}"
+        });
+        let parsed_poll = parse_pin_topic_item(&poll).unwrap();
+        assert_eq!(parsed_poll.kind, MessageKind::Poll);
+        assert_eq!(parsed_poll.poll_id, Some(4455));
+        assert_eq!(
+            parsed_poll.wire_ref.original_type,
+            Some(json!("board.poll"))
         );
     }
 }

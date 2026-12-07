@@ -217,6 +217,8 @@ impl WsEvent {
                 | ws::E2EE_OFFLINE_ACK_ONE_ONE
                 | ws::PUSH_MISS_MSG
                 | ws::GET_MSG
+                | ws::CLEAR_UNREADS_1_1
+                | ws::CLEAR_UNREADS_GROUP
         )
     }
 
