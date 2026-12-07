@@ -1014,6 +1014,7 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 } } | { type: "PersonalTodosLoaded"; payload: {
 	todos: PersonalTodo[],
 	scroll_id: string,
+	feature_disabled: boolean,
 } } | { type: "BoardActionFailed"; payload: {
 	action: string,
 	scope_id: string | null,
@@ -1236,6 +1237,7 @@ export type PersonalTodo = {
 export type PersonalTodoVerifyPage = {
 	todos: PersonalTodo[],
 	scroll_id: string,
+	feature_disabled?: boolean,
 };
 
 export type PhoneLookupResult = {
