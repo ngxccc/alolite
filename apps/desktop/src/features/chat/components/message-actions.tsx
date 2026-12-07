@@ -7,6 +7,8 @@ import {
   CornerUpLeft,
   Eye,
   Forward,
+  Pin,
+  PinOff,
   RotateCcw,
   ShieldAlert,
   SmilePlus,
@@ -15,6 +17,8 @@ import {
   Undo2,
 } from "lucide-react";
 import { deleteForMe, deleteMessage, recallMessage } from "@/shared/commands";
+import { pinMessage, unpinMessage } from "@/shared/commands/board";
+import { canPinThreadMessage, isMessagePinnedInThread } from "@/shared/domain/board";
 import { isRecalledMessage, RECALLED_PLACEHOLDER } from "@/shared/domain/messages";
 import { canAdminDeleteMessage } from "@/shared/domain/threads";
 import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
@@ -26,6 +30,7 @@ import {
 } from "@/shared/ui/context-menu";
 import { cn } from "cn";
 import { useAuthStore, useChatStore, useSettingsStore, useUIStore } from "@/stores";
+import { useBoardStore } from "@/stores/use-board-store";
 import {
   CATEGORY_ICONS,
   EMOJI_CATEGORIES,
@@ -63,6 +68,17 @@ export function MessageContextMenu({
     (!isRecalled || preserveRecalledMessages) &&
     Boolean(msg.text.trim() && msg.text.trim() !== RECALLED_PLACEHOLDER);
   const showAdminDelete = canAdminDeleteMessage(thread, currentUserId, msg);
+  const boardPending = useBoardStore((s) => Boolean(s.pendingByScope[thread.id]));
+  const canPin = canPinThreadMessage(thread, msg, currentUserId);
+  const isPinned = isMessagePinnedInThread(thread, msg);
+  const handleTogglePin = () => {
+    if (boardPending) return;
+    if (isPinned) {
+      void unpinMessage(thread.id, thread.is_group, msg).catch(() => undefined);
+    } else if (canPin) {
+      void pinMessage(thread.id, thread.is_group, msg).catch(() => undefined);
+    }
+  };
   const handleCopy = () => {
     if (!canCopyText || typeof navigator === "undefined") return;
     void navigator.clipboard
@@ -224,6 +240,16 @@ export function MessageContextMenu({
         <Star className={cn("h-4 w-4", msg.is_starred && "text-warning")} aria-hidden="true" />
         {msg.is_starred ? "Bỏ gắn sao" : "Gắn sao"}
       </ContextMenuItem>
+      {canPin || isPinned ? (
+        <ContextMenuItem disabled={boardPending} onClick={handleTogglePin}>
+          {isPinned ? (
+            <PinOff className="h-4 w-4 text-primary" aria-hidden="true" />
+          ) : (
+            <Pin className="h-4 w-4" aria-hidden="true" />
+          )}
+          {isPinned ? "Bỏ ghim tin nhắn" : "Ghim tin nhắn"}
+        </ContextMenuItem>
+      ) : null}
       {msg.is_outgoing && !isRecalled ? (
         <ContextMenuItem onClick={() => void recallMessage(thread.id, thread.is_group, msg)}>
           <RotateCcw className="h-4 w-4" aria-hidden="true" /> Thu hồi tin nhắn

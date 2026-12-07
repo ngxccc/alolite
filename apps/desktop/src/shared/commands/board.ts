@@ -1,9 +1,12 @@
 import { getIpcClient } from "@/shared/api/ipc";
+import { formatBoardErrorMessage } from "@/shared/domain/board";
 import type {
+  ChatMessage,
   ListGroupBoardRequest,
   SaveGroupTopicRequest,
   UpdateGroupPinsRequest,
 } from "@/shared/types/ipc.generated";
+import { useUIStore } from "@/stores";
 import { useBoardStore } from "@/stores/use-board-store";
 
 const inFlightBoardLoads = new Set<string>();
@@ -101,6 +104,64 @@ export async function fetchReminderResponses(eventId: string): Promise<void> {
     if (epoch === boardSessionEpoch) {
       inFlightBoardLoads.delete(key);
       useBoardStore.getState().setLoading(eventId, false);
+    }
+  }
+}
+
+export async function respondToReminder(
+  groupId: string,
+  eventId: string,
+  responseType: 1 | 2,
+): Promise<void> {
+  const epoch = boardSessionEpoch;
+  useBoardStore.getState().setPending(groupId, true);
+  try {
+    await getIpcClient().respondToReminder(groupId, eventId, responseType);
+  } finally {
+    if (epoch === boardSessionEpoch) {
+      useBoardStore.getState().setPending(groupId, false);
+    }
+  }
+}
+
+export async function pinMessage(
+  threadId: string,
+  isGroup: boolean,
+  msg: ChatMessage,
+): Promise<void> {
+  const epoch = boardSessionEpoch;
+  useBoardStore.getState().setPending(threadId, true);
+  try {
+    await getIpcClient().pinMessage(threadId, isGroup, msg);
+    useUIStore.getState().showToast("Đã ghim tin nhắn", "info");
+  } catch (err) {
+    const raw = err instanceof Error ? err.message : String(err);
+    useUIStore.getState().showToast(formatBoardErrorMessage(raw), "error");
+    throw err;
+  } finally {
+    if (epoch === boardSessionEpoch) {
+      useBoardStore.getState().setPending(threadId, false);
+    }
+  }
+}
+
+export async function unpinMessage(
+  threadId: string,
+  isGroup: boolean,
+  msg: ChatMessage,
+): Promise<void> {
+  const epoch = boardSessionEpoch;
+  useBoardStore.getState().setPending(threadId, true);
+  try {
+    await getIpcClient().unpinMessage(threadId, isGroup, msg);
+    useUIStore.getState().showToast("Đã bỏ ghim tin nhắn", "info");
+  } catch (err) {
+    const raw = err instanceof Error ? err.message : String(err);
+    useUIStore.getState().showToast(formatBoardErrorMessage(raw), "error");
+    throw err;
+  } finally {
+    if (epoch === boardSessionEpoch) {
+      useBoardStore.getState().setPending(threadId, false);
     }
   }
 }

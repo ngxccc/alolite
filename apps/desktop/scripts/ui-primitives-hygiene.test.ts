@@ -338,6 +338,51 @@ export function evaluateClickableSemantics(filePath: string, sourceText: string)
   return violations;
 }
 
+const GROUP_LABEL_PARENTS: Record<string, readonly string[]> = {
+  DropdownMenuLabel: ["DropdownMenuGroup", "DropdownMenuRadioGroup"],
+  ContextMenuLabel: ["ContextMenuGroup", "ContextMenuRadioGroup"],
+  SelectLabel: ["SelectGroup"],
+};
+
+export function evaluateGroupLabelHygiene(filePath: string, sourceText: string): string[] {
+  const sourceFile = parseSourceFile(filePath, sourceText);
+  const violations: string[] = [];
+
+  function visit(node: ts.Node, openGroups: readonly string[]): void {
+    if (ts.isJsxElement(node)) {
+      const tagName = node.openingElement.tagName.getText(sourceFile);
+      const requiredGroups = GROUP_LABEL_PARENTS[tagName];
+      if (requiredGroups && !requiredGroups.some((group) => openGroups.includes(group))) {
+        const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
+        violations.push(
+          `<${tagName}> must be nested inside <${requiredGroups.join("> or <")}> at line ${line}`,
+        );
+      }
+      const nextGroups = [...openGroups, tagName];
+      for (const child of node.children) {
+        visit(child, nextGroups);
+      }
+      return;
+    }
+
+    if (ts.isJsxSelfClosingElement(node)) {
+      const tagName = node.tagName.getText(sourceFile);
+      const requiredGroups = GROUP_LABEL_PARENTS[tagName];
+      if (requiredGroups && !requiredGroups.some((group) => openGroups.includes(group))) {
+        const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
+        violations.push(
+          `<${tagName}> must be nested inside <${requiredGroups.join("> or <")}> at line ${line}`,
+        );
+      }
+    }
+
+    ts.forEachChild(node, (child) => visit(child, openGroups));
+  }
+
+  visit(sourceFile, []);
+  return violations;
+}
+
 function toPosixRelative(file: string): string {
   return path.relative(DESKTOP_ROOT, file).split(path.sep).join("/");
 }
@@ -432,6 +477,20 @@ describe("Desktop UI Primitives Hygiene", () => {
         "clickable <div onClick> without semantic control at line 1",
         "clickable <img onClick> without semantic control at line 1",
       ]);
+      expect(
+        evaluateGroupLabelHygiene(
+          "sample.tsx",
+          `<DropdownMenuContent><DropdownMenuLabel>Title</DropdownMenuLabel></DropdownMenuContent>`,
+        ),
+      ).toEqual([
+        "<DropdownMenuLabel> must be nested inside <DropdownMenuGroup> or <DropdownMenuRadioGroup> at line 1",
+      ]);
+      expect(
+        evaluateGroupLabelHygiene(
+          "sample.tsx",
+          `<DropdownMenuContent><DropdownMenuGroup><DropdownMenuLabel>Title</DropdownMenuLabel></DropdownMenuGroup></DropdownMenuContent>`,
+        ),
+      ).toEqual([]);
     });
   });
 
@@ -496,6 +555,7 @@ describe("Desktop UI Primitives Hygiene", () => {
         if (rel.startsWith(FEATURES_PREFIX)) {
           for (const v of evaluateIconButtonA11y(file, text)) violations.push(`${rel}: ${v}`);
           for (const v of evaluateClickableSemantics(file, text)) violations.push(`${rel}: ${v}`);
+          for (const v of evaluateGroupLabelHygiene(file, text)) violations.push(`${rel}: ${v}`);
         }
       }
 
