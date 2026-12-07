@@ -55,11 +55,11 @@ fn percent_decode(s: &str) -> String {
 }
 
 // Server sends gzip for `encrypt` 2/3 while older captures used zlib; try gzip first by magic, then zlib, then raw deflate.
-fn inflate(buf: &[u8], trace_env: bool) -> Result<Vec<u8>> {
+fn inflate(buf: &[u8]) -> Result<Vec<u8>> {
     use std::io::Read;
-    if super::trace_enabled(trace_env) {
+    if super::trace_enabled() {
         let head: String = buf.iter().take(12).map(|b| format!("{b:02x}")).collect();
-        ws_trace!(trace_env, "inflate input {} bytes head={head}", buf.len());
+        ws_trace!("inflate input {} bytes head={head}", buf.len());
     }
     type InflateFactory = fn(&[u8]) -> Box<dyn Read + '_>;
     let attempts: [(&str, InflateFactory); 2] = [
@@ -78,7 +78,6 @@ fn inflate(buf: &[u8], trace_env: bool) -> Result<Vec<u8>> {
         match make(buf).read_to_end(&mut out) {
             Ok(_) if !out.is_empty() => {
                 ws_trace!(
-                    trace_env,
                     "inflate ok via {name}: {} -> {} bytes",
                     buf.len(),
                     out.len()
@@ -127,15 +126,14 @@ pub(super) fn decrypt_payload(
     cipher_key: Option<&[u8]>,
     encrypt: u8,
     data: &str,
-    trace_env: bool,
 ) -> Result<Vec<u8>> {
     match encrypt {
         0 => Ok(data.as_bytes().to_vec()),
-        1 => inflate(&B64.decode(data)?, trace_env),
+        1 => inflate(&B64.decode(data)?),
         2 => {
             let key = cipher_key.ok_or_else(|| anyhow!("no cipher key"))?;
             let raw = B64.decode(percent_decode(data))?;
-            inflate(&gcm_decrypt(key, &raw)?, trace_env)
+            inflate(&gcm_decrypt(key, &raw)?)
         }
         3 => {
             let key = cipher_key.ok_or_else(|| anyhow!("no cipher key"))?;
@@ -229,12 +227,12 @@ mod tests {
 
         let key256 = [0x33u8; 32];
         let enc2 = encrypt_gcm_test_blob(&key256, iv, aad, &compressed);
-        let dec2 = decrypt_payload(Some(&key256), 2, &enc2, false).unwrap();
+        let dec2 = decrypt_payload(Some(&key256), 2, &enc2).unwrap();
         assert_eq!(dec2, plain);
 
         let key128 = [0x44u8; 16];
         let enc3 = encrypt_gcm_test_blob(&key128, iv, aad, plain);
-        let dec3 = decrypt_payload(Some(&key128), 3, &enc3, false).unwrap();
+        let dec3 = decrypt_payload(Some(&key128), 3, &enc3).unwrap();
         assert_eq!(dec3, plain);
     }
 }

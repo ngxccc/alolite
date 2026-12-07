@@ -11,13 +11,13 @@ use crate::session::Session;
 pub use engine::{WsConfig, WsEvent, WsQueueState};
 pub use transport::{spawn, spawn_cancellable};
 
-pub(super) fn trace_enabled(trace_env: bool) -> bool {
-    trace_env || crate::logger::log_enabled("ws", crate::logger::LogLevel::Trace)
+pub(super) fn trace_enabled() -> bool {
+    crate::logger::log_enabled("ws", crate::logger::LogLevel::Trace)
 }
 
 macro_rules! ws_trace {
-    ($trace_env:expr, $($arg:tt)*) => {
-        if $crate::protocol::socket::trace_enabled($trace_env) {
+    ($($arg:tt)*) => {
+        if $crate::protocol::socket::trace_enabled() {
             $crate::logger::emit_tag(
                 "ws",
                 $crate::logger::LogLevel::Trace,
