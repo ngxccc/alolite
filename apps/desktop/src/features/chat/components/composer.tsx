@@ -1,32 +1,40 @@
+import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
+import { Extension } from "@tiptap/core";
+import { EditorContent, useEditor } from "@tiptap/react";
+import { StarterKit } from "@tiptap/starter-kit";
+import { Placeholder } from "@tiptap/extension-placeholder";
+import { Color, FontSize, TextStyle } from "@tiptap/extension-text-style";
 import {
-  Fragment,
-  type ReactNode,
-  useEffect,
-  useRef,
-  useState,
-  type ClipboardEvent,
-  type DragEvent,
-  type KeyboardEvent,
-  useMemo,
-} from "react";
-import {
+  ALargeSmall,
   BarChart3,
+  Baseline,
   Bold,
   CornerUpLeft,
+  Eraser,
   IdCard,
   Image,
+  IndentDecrease,
+  IndentIncrease,
   Info,
   Italic,
   Landmark,
+  List,
+  ListOrdered,
+  Maximize2,
+  Minimize2,
   Paperclip,
+  Redo2,
   Send,
   Strikethrough,
   ThumbsUp,
   Underline,
+  Undo2,
   X,
 } from "lucide-react";
 import {
-  applyComposerFormat,
+  plainRangeToPmRange,
+  richTextToTiptapJson,
+  serializeTiptapJson,
   type ComposerFormatStyle,
 } from "@/features/chat/utils/composer-formatting";
 import {
@@ -42,10 +50,10 @@ import {
   sendTyping,
   suggestComposerStickers,
 } from "@/shared/commands";
-import { Textarea } from "@/shared/ui/textarea";
 import type { Thread } from "@/shared/types/ipc.generated";
 import { Alert, AlertDescription } from "@/shared/ui/alert";
 import { Button } from "@/shared/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { extractFirstUrl } from "@/shared/utils/text";
 import { matchStickerSuggestKeyword } from "@/features/chat/utils/sticker-suggest";
@@ -74,11 +82,6 @@ import {
   type ActiveQuickMessageTrigger,
 } from "@/features/chat/utils/composer-quick-messages";
 import type { QuickMessageItem } from "@/shared/types/ipc.generated";
-import {
-  hasRichTextFormatting,
-  parseRichTextNodes,
-  type RichTextNode,
-} from "@/features/chat/utils/rich-text";
 import { MentionSuggestionsPopup } from "./mention-suggestions-popup";
 import { BankCardDialog } from "./bank-card-dialog";
 import { ContactCardDialog } from "./contact-card-dialog";
@@ -90,55 +93,42 @@ interface ComposerProps {
   thread: Thread;
 }
 
-function renderComposerPreviewNodes(nodes: RichTextNode[], keyPrefix: string): ReactNode[] {
-  return nodes.map((node, idx) => {
-    const key = `${keyPrefix}-${idx}`;
-    switch (node.kind) {
-      case "text":
-        return <Fragment key={key}>{node.text}</Fragment>;
-      case "link":
-        return (
-          <span key={key} className="text-primary underline underline-offset-2">
-            {node.text}
-          </span>
-        );
-      case "code":
-        return (
-          <code key={key} className="rounded bg-muted px-1 py-0.5 text-[0.9em]">
-            {node.text}
-          </code>
-        );
-      case "strong":
-        return (
-          <strong key={key} className="font-bold">
-            {renderComposerPreviewNodes(node.children, key)}
-          </strong>
-        );
-      case "em":
-        return (
-          <em key={key} className="italic">
-            {renderComposerPreviewNodes(node.children, key)}
-          </em>
-        );
-      case "underline":
-        return (
-          <u key={key} className="underline underline-offset-2">
-            {renderComposerPreviewNodes(node.children, key)}
-          </u>
-        );
-      case "strike":
-        return (
-          <s key={key} className="line-through">
-            {renderComposerPreviewNodes(node.children, key)}
-          </s>
-        );
-      default: {
-        const exhaustive: never = node;
-        return exhaustive;
-      }
-    }
-  });
-}
+const FONT_SIZE_OPTIONS = [
+  { label: "Nhỏ", value: "13px" },
+  { label: "Mặc định", value: "" },
+  { label: "Lớn", value: "18px" },
+  { label: "Rất lớn", value: "22px" },
+] as const;
+
+const TEXT_COLOR_SWATCHES = [
+  { label: "Đỏ", hex: "#db342e" },
+  { label: "Cam", hex: "#f27806" },
+  { label: "Vàng", hex: "#f7b503" },
+  { label: "Xanh lá", hex: "#15a85f" },
+  { label: "Xanh dương", hex: "#0068ff" },
+  { label: "Tím", hex: "#9b51e0" },
+] as const;
+
+const ParagraphIndent = Extension.create({
+  name: "paragraphIndent",
+  addGlobalAttributes() {
+    return [
+      {
+        types: ["paragraph"],
+        attributes: {
+          indent: {
+            default: 0,
+            renderHTML: (attrs) => {
+              const level = typeof attrs.indent === "number" ? attrs.indent : 0;
+              if (level <= 0) return {};
+              return { style: `padding-left: ${level * 16}px` };
+            },
+          },
+        },
+      },
+    ];
+  },
+});
 
 export function Composer({ thread }: ComposerProps) {
   const settings = useSettingsStore((s) => s.settings);
@@ -165,10 +155,15 @@ export function Composer({ thread }: ComposerProps) {
   const [qmTrigger, setQmTrigger] = useState<ActiveQuickMessageTrigger | null>(null);
   const [qmIndex, setQmIndex] = useState(0);
   const [dismissedQmStart, setDismissedQmStart] = useState<number | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const selectionRef = useRef<{ start: number; end: number }>({ start: 0, end: 0 });
   const requestedRosterRef = useRef<Set<string>>(new Set());
+  const keyDownHandlerRef = useRef<(event: globalThis.KeyboardEvent) => boolean>(() => false);
+  const pasteHandlerRef = useRef<(event: globalThis.ClipboardEvent) => boolean>(() => false);
+  const [, setEditorTick] = useState(0);
   const [stickerOpen, setStickerOpen] = useState(false);
+  const [formatBarOpen, setFormatBarOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [sizePopoverOpen, setSizePopoverOpen] = useState(false);
+  const [colorPopoverOpen, setColorPopoverOpen] = useState(false);
   const [createPollOpen, setCreatePollOpen] = useState(false);
   const [bankCardOpen, setBankCardOpen] = useState(false);
   const [contactCardOpen, setContactCardOpen] = useState(false);
@@ -220,8 +215,65 @@ export function Composer({ thread }: ComposerProps) {
     };
   }, [pendingUpload?.previewUrl]);
 
+  const placeholderText = thread.is_group
+    ? `@, Nhập tin nhắn tới ${thread.name || thread.id}`
+    : `Nhập tin nhắn tới ${thread.name || thread.id}`;
+
+  const editor = useEditor({
+    extensions: [
+      StarterKit.configure({
+        blockquote: false,
+        code: false,
+        codeBlock: false,
+        heading: false,
+        horizontalRule: false,
+        link: false,
+      }),
+      TextStyle,
+      Color,
+      FontSize,
+      ParagraphIndent,
+      Placeholder.configure({ placeholder: placeholderText }),
+    ],
+    content: richTextToTiptapJson(initialDraft?.text ?? ""),
+    editorProps: {
+      attributes: {
+        "aria-label": `Nhập tin nhắn tới ${thread.name || thread.id}`,
+        class:
+          "tiptap w-full overflow-y-auto px-2 py-1.5 text-base text-foreground outline-none select-text wrap-anywhere whitespace-pre-wrap",
+      },
+      handleKeyDown: (_view, event) => keyDownHandlerRef.current(event),
+      handlePaste: (_view, event) => pasteHandlerRef.current(event),
+    },
+    onUpdate: ({ editor: ed }) => {
+      const nextText = serializeTiptapJson(ed.getJSON());
+      const plainText = ed.state.doc.textBetween(0, ed.state.doc.content.size, "\n", "\n");
+      const plainCaret = ed.state.doc.textBetween(0, ed.state.selection.from, "\n", "\n").length;
+      setText((prev) => {
+        setPendingMentions((mentions) => reconcilePendingMentions(prev, nextText, mentions));
+        return nextText;
+      });
+      syncMentionTrigger(plainText, plainCaret);
+      if (!settings?.block_typing) {
+        const now = Date.now();
+        if (now - lastTypingAt.current > 3500 && nextText.trim().length > 0) {
+          lastTypingAt.current = now;
+          void sendTyping(thread.id, thread.is_group);
+        }
+      }
+    },
+    onSelectionUpdate: ({ editor: ed }) => {
+      setEditorTick((t) => t + 1);
+      const plainText = ed.state.doc.textBetween(0, ed.state.doc.content.size, "\n", "\n");
+      const plainCaret = ed.state.doc.textBetween(0, ed.state.selection.from, "\n", "\n").length;
+      syncMentionTrigger(plainText, plainCaret);
+    },
+    onTransaction: () => {
+      setEditorTick((t) => t + 1);
+    },
+  });
+
   useEffect(() => {
-    selectionRef.current = { start: 0, end: 0 };
     setMentionTrigger(null);
     setMentionIndex(0);
     setDismissedTriggerStart(null);
@@ -244,7 +296,7 @@ export function Composer({ thread }: ComposerProps) {
     if (!replyingTo || isSendLocked) return;
     // Defer with rAF so Base UI ContextMenu close-focus restoration does not steal focus back.
     const frameId = requestAnimationFrame(() => {
-      textareaRef.current?.focus();
+      editor.commands.focus();
     });
     return () => cancelAnimationFrame(frameId);
   }, [replyingTo, isSendLocked]);
@@ -326,6 +378,7 @@ export function Composer({ thread }: ComposerProps) {
       const { fileName, bytes } = pendingUpload;
       const quoted = replyingTo;
       setPendingUpload(null);
+      editor.commands.clearContent(true);
       setText("");
       setPendingMentions([]);
       setMentionTrigger(null);
@@ -353,6 +406,7 @@ export function Composer({ thread }: ComposerProps) {
       return;
     }
     if (!clean) return;
+    editor.commands.clearContent(true);
     setText("");
     setPendingMentions([]);
     setMentionTrigger(null);
@@ -392,82 +446,96 @@ export function Composer({ thread }: ComposerProps) {
 
   const handleSelectQuickMessage = (item: QuickMessageItem) => {
     if (!qmTrigger) return;
-    const result = applyQuickMessageSelection(text, qmTrigger, item);
-    setPendingMentions((prev) => reconcilePendingMentions(text, result.text, prev));
-    setText(result.text);
+    const plainText = editor.state.doc.textBetween(0, editor.state.doc.content.size, "\n", "\n");
+    const result = applyQuickMessageSelection(plainText, qmTrigger, item);
+    const inserted = result.text.slice(
+      qmTrigger.start,
+      result.text.length - (plainText.length - qmTrigger.end),
+    );
+    const range = plainRangeToPmRange(editor.state.doc, qmTrigger.start, qmTrigger.end);
+    editor.chain().focus().insertContentAt(range, inserted).run();
     setQmTrigger(null);
     setQmIndex(0);
     setDismissedQmStart(null);
-    window.requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (el) {
-        el.focus();
-        el.setSelectionRange(result.caret, result.caret);
-      }
-    });
   };
 
-  const syncSelection = (el: HTMLTextAreaElement) => {
-    selectionRef.current = {
-      start: el.selectionStart,
-      end: el.selectionEnd,
-    };
-  };
-
-  const applyFormat = (style: ComposerFormatStyle) => {
-    const el = textareaRef.current;
-    const isFocused = el !== null && document.activeElement === el;
-    const start = isFocused ? el.selectionStart : selectionRef.current.start;
-    const end = isFocused ? el.selectionEnd : selectionRef.current.end;
-    const result = applyComposerFormat(text, start, end, style);
-    selectionRef.current = { start: result.selectionStart, end: result.selectionEnd };
-    setPendingMentions((prev) => reconcilePendingMentions(text, result.text, prev));
-    setText(result.text);
-    syncMentionTrigger(result.text, result.selectionEnd);
-    window.requestAnimationFrame(() => {
-      const target = textareaRef.current;
-      if (target) {
-        target.focus();
-        target.setSelectionRange(result.selectionStart, result.selectionEnd);
+  const adjustIndent = (delta: 1 | -1) => {
+    const chain = editor.chain().focus();
+    const { from, to } = editor.state.selection;
+    editor.state.doc.nodesBetween(from, to, (node, pos) => {
+      if (node.type.name === "paragraph") {
+        const current = typeof node.attrs.indent === "number" ? node.attrs.indent : 0;
+        const next = Math.max(0, Math.min(5, current + delta));
+        if (next !== current) {
+          chain.command(({ tr }) => {
+            tr.setNodeMarkup(pos, undefined, { ...node.attrs, indent: next });
+            return true;
+          });
+        }
       }
     });
+    chain.run();
+  };
+
+  const applyFormat = (style: ComposerFormatStyle | "clear") => {
+    const chain = editor.chain().focus();
+    switch (style) {
+      case "bold":
+        chain.toggleBold().run();
+        break;
+      case "italic":
+        chain.toggleItalic().run();
+        break;
+      case "underline":
+        chain.toggleUnderline().run();
+        break;
+      case "strike":
+        chain.toggleStrike().run();
+        break;
+      case "clear":
+        if (editor.state.selection.empty) {
+          chain.selectAll().unsetAllMarks().run();
+        } else {
+          chain.unsetAllMarks().run();
+        }
+        break;
+    }
   };
 
   const handleSelectMention = (candidate: MentionCandidate) => {
     if (!mentionTrigger) return;
-    const result = applyMentionSelection(text, mentionTrigger, candidate, pendingMentions);
-    setText(result.text);
+    const plainText = editor.state.doc.textBetween(0, editor.state.doc.content.size, "\n", "\n");
+    const result = applyMentionSelection(plainText, mentionTrigger, candidate, pendingMentions);
+    const inserted = result.text.slice(
+      mentionTrigger.start,
+      result.text.length - (plainText.length - mentionTrigger.end),
+    );
+    const range = plainRangeToPmRange(editor.state.doc, mentionTrigger.start, mentionTrigger.end);
     setPendingMentions(result.mentions);
+    editor.chain().focus().insertContentAt(range, inserted).run();
     setMentionTrigger(null);
     setMentionIndex(0);
     setDismissedTriggerStart(null);
-    window.requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (el) {
-        el.focus();
-        el.setSelectionRange(result.caret, result.caret);
-      }
-    });
   };
 
-  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+  keyDownHandlerRef.current = (e: globalThis.KeyboardEvent): boolean => {
     if (isMentionPopupOpen) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
         setMentionIndex((prev) => (prev + 1) % mentionCandidates.length);
-        return;
+        return true;
       }
       if (e.key === "ArrowUp") {
         e.preventDefault();
         setMentionIndex((prev) => (prev - 1 + mentionCandidates.length) % mentionCandidates.length);
-        return;
+        return true;
       }
       if (e.key === "Enter" || e.key === "Tab") {
         const chosen = mentionCandidates[activeMentionIndex];
         if (chosen) {
           e.preventDefault();
           handleSelectMention(chosen);
-          return;
+          return true;
         }
       }
       if (e.key === "Escape") {
@@ -476,7 +544,7 @@ export function Composer({ thread }: ComposerProps) {
           setDismissedTriggerStart(mentionTrigger.start);
         }
         setMentionTrigger(null);
-        return;
+        return true;
       }
     }
 
@@ -484,19 +552,19 @@ export function Composer({ thread }: ComposerProps) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
         setQmIndex((prev) => (prev + 1) % qmCandidates.length);
-        return;
+        return true;
       }
       if (e.key === "ArrowUp") {
         e.preventDefault();
         setQmIndex((prev) => (prev - 1 + qmCandidates.length) % qmCandidates.length);
-        return;
+        return true;
       }
       if (e.key === "Enter" || e.key === "Tab") {
         const chosen = qmCandidates[activeQmIndex];
         if (chosen) {
           e.preventDefault();
           handleSelectQuickMessage(chosen);
-          return;
+          return true;
         }
       }
       if (e.key === "Escape") {
@@ -505,22 +573,14 @@ export function Composer({ thread }: ComposerProps) {
           setDismissedQmStart(qmTrigger.start);
         }
         setQmTrigger(null);
-        return;
+        return true;
       }
     }
 
-    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
-      const lower = e.key.toLowerCase();
-      if (!e.shiftKey && (lower === "b" || lower === "i" || lower === "u")) {
-        e.preventDefault();
-        applyFormat(lower === "b" ? "bold" : lower === "i" ? "italic" : "underline");
-        return;
-      }
-      if (e.shiftKey && lower === "x") {
-        e.preventDefault();
-        applyFormat("strike");
-        return;
-      }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.shiftKey && e.key.toLowerCase() === "x") {
+      e.preventDefault();
+      applyFormat("strike");
+      return true;
     }
 
     const cmdEnterOnly = settings?.send_message_key === "cmd_enter";
@@ -528,43 +588,46 @@ export function Composer({ thread }: ComposerProps) {
       if (cmdEnterOnly && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
         void sendNow();
+        return true;
       } else if (!cmdEnterOnly && !e.shiftKey) {
         e.preventDefault();
         void sendNow();
+        return true;
+      }
+      if (editor.isActive("listItem")) {
+        e.preventDefault();
+        const isEmptyItem = editor.state.selection.$from.parent.content.size === 0;
+        if (isEmptyItem) {
+          editor.chain().focus().liftListItem("listItem").run();
+        } else {
+          editor.chain().focus().splitListItem("listItem").run();
+        }
+        return true;
       }
     }
+    return false;
   };
 
-  const handleTextChange = (val: string, caret: number) => {
-    setPendingMentions((prev) => reconcilePendingMentions(text, val, prev));
-    setText(val);
-    syncMentionTrigger(val, caret);
-    if (!settings?.block_typing) {
-      const now = Date.now();
-      if (now - lastTypingAt.current > 3500 && val.trim().length > 0) {
-        lastTypingAt.current = now;
-        void sendTyping(thread.id, thread.is_group);
-      }
-    }
-  };
-
-  const handlePaste = async (e: ClipboardEvent<HTMLTextAreaElement>) => {
-    const items = e.clipboardData.items;
+  pasteHandlerRef.current = (e: globalThis.ClipboardEvent): boolean => {
+    const items = e.clipboardData?.items;
+    if (!items) return false;
     for (const item of Array.from(items)) {
       if (item.kind === "file") {
         const file = item.getAsFile();
         if (file) {
           e.preventDefault();
-          const buf = new Uint8Array(await file.arrayBuffer());
-          setPendingUpload({
-            fileName: file.name || `clipboard_${Date.now()}.png`,
-            bytes: buf,
-            previewUrl: URL.createObjectURL(file),
+          void file.arrayBuffer().then((ab) => {
+            setPendingUpload({
+              fileName: file.name || `clipboard_${Date.now()}.png`,
+              bytes: new Uint8Array(ab),
+              previewUrl: URL.createObjectURL(file),
+            });
           });
-          return;
+          return true;
         }
       }
     }
+    return false;
   };
 
   const handleDrop = async (e: DragEvent<HTMLDivElement>) => {
@@ -582,6 +645,7 @@ export function Composer({ thread }: ComposerProps) {
   const pickAndUpload = async (imagesOnly: boolean) => {
     const sent = await pickAndSendAttachment(thread.id, thread.is_group, imagesOnly, text.trim());
     if (sent) {
+      editor.commands.clearContent(true);
       setText("");
       setPendingMentions([]);
       setQmTrigger(null);
@@ -592,21 +656,7 @@ export function Composer({ thread }: ComposerProps) {
   };
 
   const handlePickEmoji = (emoji: string) => {
-    const el = textareaRef.current;
-    const start = el?.selectionStart ?? text.length;
-    const end = el?.selectionEnd ?? text.length;
-    const nextText = `${text.slice(0, start)}${emoji}${text.slice(end)}`;
-    const nextCaret = start + emoji.length;
-    setPendingMentions((prev) => reconcilePendingMentions(text, nextText, prev));
-    setText(nextText);
-    syncMentionTrigger(nextText, nextCaret);
-    window.requestAnimationFrame(() => {
-      const target = textareaRef.current;
-      if (target) {
-        target.focus();
-        target.setSelectionRange(nextCaret, nextCaret);
-      }
-    });
+    editor.chain().focus().insertContent(emoji).run();
   };
 
   if (isSendLocked) {
@@ -850,83 +900,39 @@ export function Composer({ thread }: ComposerProps) {
           </Tooltip>
         ) : null}
 
-        <div className="mx-1 h-4 w-px bg-border" aria-hidden="true" />
-
-        {(
-          [
-            { style: "bold", label: "In đậm (Ctrl/Cmd+B)", Icon: Bold },
-            { style: "italic", label: "In nghiêng (Ctrl/Cmd+I)", Icon: Italic },
-            { style: "underline", label: "Gạch chân (Ctrl/Cmd+U)", Icon: Underline },
-            { style: "strike", label: "Gạch ngang (Ctrl/Cmd+Shift+X)", Icon: Strikethrough },
-          ] as const
-        ).map(({ style, label, Icon }) => (
-          <Tooltip key={style}>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={label}
-                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => applyFormat(style)}
-                >
-                  <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                </Button>
-              }
-            />
-            <TooltipContent>{label}</TooltipContent>
-          </Tooltip>
-        ))}
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-lg"
+                aria-label="Định dạng văn bản"
+                aria-pressed={formatBarOpen}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => setFormatBarOpen((prev) => !prev)}
+                className={`flex h-10 w-10 cursor-pointer items-center justify-center rounded-md transition ${
+                  formatBarOpen
+                    ? "bg-primary/15 text-primary hover:bg-primary/20 hover:text-primary"
+                    : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                }`}
+              >
+                <Baseline className="size-5.5" strokeWidth={1.65} aria-hidden="true" />
+              </Button>
+            }
+          />
+          <TooltipContent>Định dạng văn bản</TooltipContent>
+        </Tooltip>
       </div>
 
-      {hasRichTextFormatting(text) ? (
-        <div className="mx-2 mb-1 flex items-baseline gap-2 rounded-md border border-border/60 bg-muted/40 px-2.5 py-1.5 text-sm text-foreground">
-          <span className="shrink-0 text-[11px] font-medium text-muted-foreground select-none">
-            Xem trước
-          </span>
-          <div className="min-w-0 flex-1 wrap-anywhere whitespace-pre-wrap">
-            {renderComposerPreviewNodes(parseRichTextNodes(text), "preview")}
-          </div>
-        </div>
-      ) : null}
-
       <div className="flex items-center gap-2 rounded-md pt-0.5">
-        <Textarea
-          ref={textareaRef}
-          aria-label={`Nhập tin nhắn tới ${thread.name || thread.id}`}
-          rows={1}
-          value={text}
-          onChange={(e) => {
-            syncSelection(e.currentTarget);
-            handleTextChange(e.target.value, e.target.selectionStart);
-          }}
-          onSelect={(e) => syncSelection(e.currentTarget)}
-          onClick={(e) => {
-            syncSelection(e.currentTarget);
-            syncMentionTrigger(text, e.currentTarget.selectionStart);
-          }}
-          onKeyUp={(e) => {
-            if (
-              e.key === "ArrowLeft" ||
-              e.key === "ArrowRight" ||
-              e.key === "Home" ||
-              e.key === "End"
-            ) {
-              syncMentionTrigger(text, e.currentTarget.selectionStart);
-            }
-          }}
-          onKeyDown={handleKeyDown}
-          onPaste={(e) => void handlePaste(e)}
-          placeholder={
-            thread.is_group
-              ? `@, Nhập tin nhắn tới ${thread.name || thread.id}`
-              : `Nhập tin nhắn tới ${thread.name || thread.id}`
-          }
-          // hygiene-allow: parent-focus-within
-          className="max-h-28 min-h-9.5 flex-1 resize-none border-0 bg-transparent px-2 py-1.5 text-base text-foreground shadow-none select-text placeholder:text-muted-foreground/60 focus-visible:ring-0 dark:bg-transparent"
-        />
+        <div
+          className={`min-w-0 flex-1 overflow-y-auto transition-[max-height,min-height] ${
+            expanded ? "max-h-72 min-h-40" : "max-h-28 min-h-9.5"
+          }`}
+        >
+          <EditorContent editor={editor} />
+        </div>
         <div className="flex shrink-0 items-center gap-1 pr-1">
           {text.trim() || pendingUpload ? (
             <Tooltip>
@@ -966,6 +972,350 @@ export function Composer({ thread }: ComposerProps) {
           )}
         </div>
       </div>
+
+      {formatBarOpen ? (
+        <div
+          role="toolbar"
+          aria-label="Thanh công cụ định dạng"
+          className="flex flex-wrap items-center gap-0.5 border-t border-border/60 px-1 pt-1.5 text-muted-foreground"
+        >
+          {(
+            [
+              { style: "bold", label: "In đậm (Ctrl/Cmd+B)", Icon: Bold },
+              { style: "italic", label: "In nghiêng (Ctrl/Cmd+I)", Icon: Italic },
+              { style: "underline", label: "Gạch chân (Ctrl/Cmd+U)", Icon: Underline },
+              { style: "strike", label: "Gạch ngang (Ctrl/Cmd+Shift+X)", Icon: Strikethrough },
+            ] as const
+          ).map(({ style, label, Icon }) => {
+            const active = editor.isActive(style);
+            return (
+              <Tooltip key={style}>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={label}
+                      aria-pressed={active}
+                      className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-md transition ${
+                        active
+                          ? "bg-primary/15 text-primary hover:bg-primary/20 hover:text-primary"
+                          : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                      }`}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => applyFormat(style)}
+                    >
+                      <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                    </Button>
+                  }
+                />
+                <TooltipContent>{label}</TooltipContent>
+              </Tooltip>
+            );
+          })}
+
+          <Popover open={sizePopoverOpen} onOpenChange={setSizePopoverOpen}>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <PopoverTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label="Cỡ chữ"
+                        onMouseDown={(e) => e.preventDefault()}
+                        className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-md transition ${
+                          editor.getAttributes("textStyle").fontSize
+                            ? "bg-primary/15 text-primary hover:bg-primary/20 hover:text-primary"
+                            : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                        }`}
+                      >
+                        <ALargeSmall className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                      </Button>
+                    }
+                  />
+                }
+              />
+              <TooltipContent>Cỡ chữ</TooltipContent>
+            </Tooltip>
+            <PopoverContent className="w-36 p-1" align="start" side="top">
+              <div className="flex flex-col gap-0.5">
+                {FONT_SIZE_OPTIONS.map((opt) => {
+                  const fontSizeAttr: unknown = editor.getAttributes("textStyle").fontSize;
+                  const currentSize = typeof fontSizeAttr === "string" ? fontSizeAttr : "";
+                  const selected = currentSize === opt.value;
+                  return (
+                    <Button
+                      key={opt.label}
+                      type="button"
+                      variant={selected ? "secondary" : "ghost"}
+                      size="xs"
+                      className="w-full justify-start text-xs"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        if (opt.value) {
+                          editor.chain().focus().setFontSize(opt.value).run();
+                        } else {
+                          editor.chain().focus().unsetFontSize().run();
+                        }
+                        setSizePopoverOpen(false);
+                      }}
+                    >
+                      {opt.label}
+                    </Button>
+                  );
+                })}
+              </div>
+            </PopoverContent>
+          </Popover>
+
+          <Popover open={colorPopoverOpen} onOpenChange={setColorPopoverOpen}>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <PopoverTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label="Màu chữ"
+                        onMouseDown={(e) => e.preventDefault()}
+                        className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground"
+                      >
+                        <Baseline
+                          className="size-4"
+                          strokeWidth={1.75}
+                          style={{
+                            color:
+                              (editor.getAttributes("textStyle").color as string | undefined) ||
+                              undefined,
+                          }}
+                          aria-hidden="true"
+                        />
+                      </Button>
+                    }
+                  />
+                }
+              />
+              <TooltipContent>Màu chữ</TooltipContent>
+            </Tooltip>
+            <PopoverContent className="w-auto p-2" align="start" side="top">
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  aria-label="Màu mặc định"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    editor.chain().focus().unsetColor().run();
+                    setColorPopoverOpen(false);
+                  }}
+                >
+                  Mặc định
+                </Button>
+                {TEXT_COLOR_SWATCHES.map((swatch) => (
+                  <Button
+                    key={swatch.hex}
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={swatch.label}
+                    style={{ backgroundColor: swatch.hex }}
+                    className="h-5 w-5 rounded-full border border-border/60 p-0 hover:scale-110"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      editor.chain().focus().setColor(swatch.hex).run();
+                      setColorPopoverOpen(false);
+                    }}
+                  />
+                ))}
+              </div>
+            </PopoverContent>
+          </Popover>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Xóa định dạng"
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => applyFormat("clear")}
+                >
+                  <Eraser className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                </Button>
+              }
+            />
+            <TooltipContent>Xóa định dạng</TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Danh sách dấu đầu dòng"
+                  aria-pressed={editor.isActive("bulletList")}
+                  className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-md transition ${
+                    editor.isActive("bulletList")
+                      ? "bg-primary/15 text-primary hover:bg-primary/20 hover:text-primary"
+                      : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                  }`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => editor.chain().focus().toggleBulletList().run()}
+                >
+                  <List className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                </Button>
+              }
+            />
+            <TooltipContent>Danh sách dấu đầu dòng</TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Danh sách đánh số"
+                  aria-pressed={editor.isActive("orderedList")}
+                  className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-md transition ${
+                    editor.isActive("orderedList")
+                      ? "bg-primary/15 text-primary hover:bg-primary/20 hover:text-primary"
+                      : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                  }`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => editor.chain().focus().toggleOrderedList().run()}
+                >
+                  <ListOrdered className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                </Button>
+              }
+            />
+            <TooltipContent>Danh sách đánh số</TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Tăng thụt lề"
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => adjustIndent(1)}
+                >
+                  <IndentIncrease className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                </Button>
+              }
+            />
+            <TooltipContent>Tăng thụt lề</TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Giảm thụt lề"
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => adjustIndent(-1)}
+                >
+                  <IndentDecrease className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                </Button>
+              }
+            />
+            <TooltipContent>Giảm thụt lề</TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Hoàn tác"
+                  disabled={!editor.can().undo()}
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => editor.chain().focus().undo().run()}
+                >
+                  <Undo2 className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                </Button>
+              }
+            />
+            <TooltipContent>Hoàn tác</TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Làm lại"
+                  disabled={!editor.can().redo()}
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => editor.chain().focus().redo().run()}
+                >
+                  <Redo2 className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                </Button>
+              }
+            />
+            <TooltipContent>Làm lại</TooltipContent>
+          </Tooltip>
+
+          <div className="mx-1 h-4 w-px bg-border" aria-hidden="true" />
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={expanded ? "Thu gọn khung soạn thảo" : "Mở rộng khung soạn thảo"}
+                  aria-pressed={expanded}
+                  className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-md transition ${
+                    expanded
+                      ? "bg-primary/15 text-primary hover:bg-primary/20 hover:text-primary"
+                      : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                  }`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setExpanded((prev) => !prev)}
+                >
+                  {expanded ? (
+                    <Minimize2 className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                  ) : (
+                    <Maximize2 className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                </Button>
+              }
+            />
+            <TooltipContent>
+              {expanded ? "Thu gọn khung soạn thảo" : "Mở rộng khung soạn thảo"}
+            </TooltipContent>
+          </Tooltip>
+        </div>
+      ) : null}
 
       {thread.is_group ? (
         <CreatePollDialog
