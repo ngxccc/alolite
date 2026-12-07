@@ -9,8 +9,8 @@ use super::merge_thread_headers;
 use super::store_handle::{StoreError, StoreHandle};
 use crate::protocol::messaging::polling::{
     collect_cloud_refresh_group_ids, collect_known_preview_ids, finalize_bootstrap_threads,
-    get_chat_from_polling, get_cloud_messages, get_last_msgs, snapshot_newest_numeric_ids,
-    CloudMessagesPage, PollBatch, PollState,
+    get_chat_from_polling, get_cloud_messages, get_last_msgs, get_last_seen,
+    snapshot_newest_numeric_ids, CloudMessagesPage, PollBatch, PollState,
 };
 use crate::protocol::messaging::threads::ArchivedChatControlEvent;
 use crate::protocol::messaging::threads::{
@@ -18,7 +18,7 @@ use crate::protocol::messaging::threads::{
     PinnedThreadRef,
 };
 use crate::protocol::messaging::unread::{
-    get_mute_snapshot, MuteControlEvent, MuteSnapshot, UnreadState,
+    get_mute_snapshot, merge_read_points, MuteControlEvent, MuteSnapshot, UnreadState,
 };
 use crate::protocol::messaging::{PollRealtimeUpdate, Thread};
 use crate::protocol::session::{Session, SessionStatus};
@@ -38,6 +38,12 @@ pub(super) trait SyncTransport: Send + Sync {
         &self,
         thread_ids: &[String],
     ) -> impl Future<Output = anyhow::Result<LastMsgsBatch>> + Send;
+
+    fn get_last_seen(
+        &self,
+        group_ids: &[String],
+        user_ids: &[String],
+    ) -> impl Future<Output = anyhow::Result<serde_json::Value>> + Send;
 
     fn resolve_thread_names(&self, threads: &mut [Thread]) -> impl Future<Output = ()> + Send;
 
@@ -80,6 +86,14 @@ impl SyncTransport for SessionSyncTransport<'_> {
         thread_ids: &[String],
     ) -> impl Future<Output = anyhow::Result<LastMsgsBatch>> + Send {
         get_last_msgs(self.0, thread_ids)
+    }
+
+    fn get_last_seen(
+        &self,
+        group_ids: &[String],
+        user_ids: &[String],
+    ) -> impl Future<Output = anyhow::Result<serde_json::Value>> + Send {
+        get_last_seen(self.0, group_ids, user_ids)
     }
 
     fn resolve_thread_names(&self, threads: &mut [Thread]) -> impl Future<Output = ()> + Send {
@@ -389,6 +403,7 @@ impl MessageSyncPipeline {
             if let Ok(preview_batch) = transport.get_last_msgs(&[]).await {
                 preview_batch.merge_into(&mut temp_threads);
                 hydrate_missing_unreads(&mut temp_threads, &stored_unreads);
+                preview_batch.merge_read_points_into(&mut temp_threads);
             }
         }
 
@@ -929,11 +944,13 @@ impl MessageSyncPipeline {
         let pre_preview_newest = snapshot_newest_numeric_ids(&list);
         if let Ok(preview_batch) = transport.get_last_msgs(&[]).await {
             preview_batch.merge_into(&mut list);
+            preview_batch.merge_read_points_into(&mut list);
         }
         let known_ids = collect_known_preview_ids(&list);
         for chunk in known_ids.chunks(25) {
             if let Ok(preview_batch) = transport.get_last_msgs(chunk).await {
                 preview_batch.merge_into(&mut list);
+                preview_batch.merge_read_points_into(&mut list);
             }
         }
 
@@ -967,6 +984,39 @@ impl MessageSyncPipeline {
         }
 
         transport.resolve_thread_names(&mut list).await;
+        for t in list.iter_mut() {
+            t.unread.observe(&t.messages);
+        }
+        let mut unread_group_ids = Vec::new();
+        let mut unread_user_ids = Vec::new();
+        for t in &list {
+            if !t.unread.has_badge() {
+                continue;
+            }
+            if t.is_group {
+                let bare = crate::protocol::wire::strip_group_prefix(&t.id);
+                if !bare.is_empty() {
+                    unread_group_ids.push(bare.to_string());
+                }
+            } else if t.id != send2me_id && !t.id.is_empty() {
+                unread_user_ids.push(t.id.clone());
+            }
+        }
+        if !unread_group_ids.is_empty() || !unread_user_ids.is_empty() {
+            let g_chunks: Vec<&[String]> = unread_group_ids.chunks(50).collect();
+            let u_chunks: Vec<&[String]> = unread_user_ids.chunks(50).collect();
+            let batch_count = g_chunks.len().max(u_chunks.len());
+            for idx in 0..batch_count {
+                let g_slice = g_chunks.get(idx).copied().unwrap_or(&[]);
+                let u_slice = u_chunks.get(idx).copied().unwrap_or(&[]);
+                match transport.get_last_seen(g_slice, u_slice).await {
+                    Ok(raw) => merge_read_points(&mut list, &raw),
+                    Err(e) => {
+                        crate::logger::log_error("core::get_last_seen", &e.to_string());
+                    }
+                }
+            }
+        }
         finalize_bootstrap_threads(&mut list, uin);
         let aliases = match transport.get_contact_aliases().await {
             Ok(map) => {
@@ -1112,6 +1162,8 @@ mod tests {
         poll_results: StdMutex<VecDeque<anyhow::Result<PollBatch>>>,
         last_msgs_results: StdMutex<VecDeque<anyhow::Result<LastMsgsBatch>>>,
         last_msgs_calls: AtomicU32,
+        last_seen_results: StdMutex<VecDeque<anyhow::Result<serde_json::Value>>>,
+        last_seen_calls: AtomicU32,
         resolved_names: StdMutex<Vec<(String, String)>>,
         friends_result: StdMutex<Option<anyhow::Result<Vec<Thread>>>>,
         groups_result: StdMutex<Option<anyhow::Result<Vec<Thread>>>>,
@@ -1131,6 +1183,8 @@ mod tests {
                 poll_results: StdMutex::new(poll_results.into()),
                 last_msgs_results: StdMutex::new(last_msgs_results.into()),
                 last_msgs_calls: AtomicU32::new(0),
+                last_seen_results: StdMutex::new(VecDeque::new()),
+                last_seen_calls: AtomicU32::new(0),
                 resolved_names: StdMutex::new(Vec::new()),
                 friends_result: StdMutex::new(None),
                 groups_result: StdMutex::new(None),
@@ -1167,6 +1221,19 @@ mod tests {
                 .unwrap()
                 .pop_front()
                 .unwrap_or_else(|| Ok(LastMsgsBatch::new(json!({}))))
+        }
+
+        async fn get_last_seen(
+            &self,
+            _group_ids: &[String],
+            _user_ids: &[String],
+        ) -> anyhow::Result<serde_json::Value> {
+            self.last_seen_calls.fetch_add(1, Ordering::Relaxed);
+            self.last_seen_results
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| Ok(json!({})))
         }
 
         async fn resolve_thread_names(&self, threads: &mut [Thread]) {
@@ -2064,6 +2131,14 @@ mod tests {
                 Ok(LastMsgsBatch::new(json!({})))
             }
 
+            async fn get_last_seen(
+                &self,
+                _group_ids: &[String],
+                _user_ids: &[String],
+            ) -> anyhow::Result<serde_json::Value> {
+                Ok(json!({}))
+            }
+
             async fn resolve_thread_names(&self, _threads: &mut [Thread]) {}
 
             async fn get_friends(&self) -> anyhow::Result<Vec<Thread>> {
@@ -2302,5 +2377,206 @@ mod tests {
         assert_eq!(t.messages.len(), 1);
         assert_eq!(t.messages[0].id, "m_100");
         assert_eq!(t.messages[0].reactions, vec!["❤️".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn ingest_ws_event_clear_unreads_504_and_524_clears_unread_counts() {
+        let (_dir, _db_str, store) = test_store("ws_clear_unreads", "my_uin");
+        let epoch = store.current_epoch();
+        let known_threads = StdMutex::new(vec![
+            ("peer_1".to_string(), "Alice".to_string(), false),
+            ("g900".to_string(), "Group 900".to_string(), true),
+        ]);
+        let transport = FakeSyncTransport::new(vec![], vec![]);
+
+        let mut peer_unread = UnreadState::default();
+        peer_unread.advance_seen("100");
+        let mut peer = Thread {
+            id: "peer_1".into(),
+            name: "Alice".into(),
+            messages: vec![crate::protocol::messaging::ChatMessage {
+                id: "101".into(),
+                sender: "Alice".into(),
+                sender_id: Some("peer_1".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        peer.unread = peer_unread;
+        peer.unread.observe(&peer.messages);
+        assert_eq!(peer.unread.count(), 1);
+
+        let mut group_unread = UnreadState::default();
+        group_unread.advance_seen("200");
+        let mut group = Thread {
+            id: "g900".into(),
+            name: "Group 900".into(),
+            is_group: true,
+            messages: vec![crate::protocol::messaging::ChatMessage {
+                id: "201".into(),
+                sender: "Bob".into(),
+                sender_id: Some("peer_2".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        group.unread = group_unread;
+        group.unread.observe(&group.messages);
+        assert_eq!(group.unread.count(), 1);
+
+        store
+            .persist_refresh_for("my_uin", epoch, vec![peer, group], None)
+            .await
+            .unwrap();
+
+        let ev_1_1 = WsEvent {
+            cmd: crate::protocol::registry::ws::CLEAR_UNREADS_1_1,
+            sub_cmd: 0,
+            version: 1,
+            payload: json!({
+                "data": {
+                    "clearUnreads": [
+                        { "idTo": "peer_1", "lastMsgId": "101", "isGroup": 0 }
+                    ]
+                }
+            }),
+            ws_cursor_snapshot: None,
+        };
+        assert!(ev_1_1.is_chat_ish());
+        let outcome_1_1 = MessageSyncPipeline::ingest_ws_event(
+            &transport,
+            &store,
+            &known_threads,
+            "my_uin",
+            epoch,
+            "",
+            &ev_1_1,
+            1_700_000_300,
+        )
+        .await;
+        let updated_peer = outcome_1_1
+            .threads
+            .iter()
+            .find(|t| t.id == "peer_1")
+            .unwrap();
+        assert_eq!(updated_peer.unread.count(), 0); // (INV-6)
+
+        let ev_group = WsEvent {
+            cmd: crate::protocol::registry::ws::CLEAR_UNREADS_GROUP,
+            sub_cmd: 0,
+            version: 1,
+            payload: json!({
+                "data": {
+                    "clearUnreads": [
+                        { "idTo": "900", "lastMsgId": "201", "isGroup": 1 }
+                    ]
+                }
+            }),
+            ws_cursor_snapshot: None,
+        };
+        assert!(ev_group.is_chat_ish());
+        let outcome_group = MessageSyncPipeline::ingest_ws_event(
+            &transport,
+            &store,
+            &known_threads,
+            "my_uin",
+            epoch,
+            "",
+            &ev_group,
+            1_700_000_301,
+        )
+        .await;
+        let updated_group = outcome_group
+            .threads
+            .iter()
+            .find(|t| t.id == "g900")
+            .unwrap();
+        assert_eq!(updated_group.unread.count(), 0); // (INV-6)
+    }
+
+    #[tokio::test]
+    async fn refresh_threads_syncs_read_points_via_get_last_seen_for_unread_threads() {
+        let (_dir, _db_str, store) = test_store("refresh_last_seen", "my_uin");
+        let epoch = store.current_epoch();
+        let known_threads = StdMutex::new(Vec::new());
+        let poll_state = Mutex::new(PollState::default());
+        let cursor_gate = Mutex::new(());
+
+        let mut peer_unread = UnreadState::default();
+        peer_unread.advance_seen("100");
+        let mut peer = Thread {
+            id: "peer_1".into(),
+            name: "Alice".into(),
+            messages: vec![crate::protocol::messaging::ChatMessage {
+                id: "101".into(),
+                sender: "Alice".into(),
+                sender_id: Some("peer_1".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        peer.unread = peer_unread;
+        peer.unread.observe(&peer.messages);
+        assert_eq!(peer.unread.count(), 1);
+
+        let mut group_unread = UnreadState::default();
+        group_unread.advance_seen("200");
+        let mut group = Thread {
+            id: "g900".into(),
+            name: "Group 900".into(),
+            is_group: true,
+            messages: vec![crate::protocol::messaging::ChatMessage {
+                id: "201".into(),
+                sender: "Bob".into(),
+                sender_id: Some("peer_2".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        group.unread = group_unread;
+        group.unread.observe(&group.messages);
+        assert_eq!(group.unread.count(), 1);
+
+        store
+            .persist_refresh_for("my_uin", epoch, vec![peer, group], None)
+            .await
+            .unwrap();
+
+        let transport = FakeSyncTransport::new(vec![], vec![]);
+        transport
+            .last_seen_results
+            .lock()
+            .unwrap()
+            .push_back(Ok(json!({
+                "error_code": 0,
+                "data": serde_json::to_string(&json!({
+                    "clearUnreadInfo": [
+                        { "idTo": "peer_1", "lastMsgId": "101", "isGroup": 0 },
+                        { "idTo": "900", "lastMsgId": "201", "isGroup": 1 }
+                    ]
+                })).unwrap()
+            })));
+
+        let outcome = MessageSyncPipeline::refresh_threads(
+            &transport,
+            SyncRefreshContext {
+                store: &store,
+                cursor_gate: &cursor_gate,
+                poll_state: &poll_state,
+                known_threads: &known_threads,
+                uin: "my_uin",
+                send2me_id: "",
+                now_unix: 1_700_000_400,
+                reload_poll_state_always: false,
+            },
+            |_| {},
+        )
+        .await;
+
+        assert_eq!(transport.last_seen_calls.load(Ordering::Relaxed), 1);
+        let refreshed_peer = outcome.threads.iter().find(|t| t.id == "peer_1").unwrap();
+        let refreshed_group = outcome.threads.iter().find(|t| t.id == "g900").unwrap();
+        assert_eq!(refreshed_peer.unread.count(), 0); // (INV-6)
+        assert_eq!(refreshed_group.unread.count(), 0); // (INV-6)
     }
 }

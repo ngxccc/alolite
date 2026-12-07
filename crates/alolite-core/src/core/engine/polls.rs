@@ -137,6 +137,14 @@ impl CoreEngine {
             Ok(poll) => {
                 if self.store.matches_account_epoch(&start_uin, start_epoch) {
                     self.emit(CoreEvent::PollCreated { poll: poll.clone() });
+                    self.refresh_group_board_and_pins(
+                        &s,
+                        &start_uin,
+                        start_epoch,
+                        &request.group_id,
+                        request.pin_to_board,
+                    )
+                    .await;
                 }
                 Ok(poll)
             }

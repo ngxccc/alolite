@@ -1696,6 +1696,21 @@ pub enum CoreCommand {
     ListReminderResponses {
         event_id: String,
     },
+    RespondToReminder {
+        group_id: String,
+        event_id: String,
+        response_type: i32,
+    },
+    PinMessage {
+        thread_id: String,
+        is_group: bool,
+        msg: ChatMessage,
+    },
+    UnpinMessage {
+        thread_id: String,
+        is_group: bool,
+        msg: ChatMessage,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]

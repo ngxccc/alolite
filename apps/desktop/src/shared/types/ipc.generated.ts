@@ -185,6 +185,7 @@ export type BoardTopic = {
 	start_time: number,
 	duration: number,
 	repeat: ReminderRepeatMode,
+	repeat_days?: string[],
 	is_pinned: boolean,
 	only_me: boolean,
 	created_at: number,
@@ -701,6 +702,18 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	request: UpdateGroupPinsRequest,
 } } | { type: "ListReminderResponses"; payload: {
 	event_id: string,
+} } | { type: "RespondToReminder"; payload: {
+	group_id: string,
+	event_id: string,
+	response_type: number,
+} } | { type: "PinMessage"; payload: {
+	thread_id: string,
+	is_group: boolean,
+	msg: ChatMessage,
+} } | { type: "UnpinMessage"; payload: {
+	thread_id: string,
+	is_group: boolean,
+	msg: ChatMessage,
 } };
 
 export type CoreErrorCode = "NotLoggedIn" | "CallAlreadyActive" | "BusinessAccountRequired" | "InvalidInput" | "NotFound" | "RateLimited" | "Network" | "Protocol" | "Storage" | "Internal";
@@ -1364,7 +1377,7 @@ export type ReactionVersion = {
 	snapshot_baseline?: boolean,
 };
 
-export type ReminderRepeatMode = "none" | "daily" | "weekly" | "monthly" | { unknown: number };
+export type ReminderRepeatMode = "none" | "daily" | "weekly" | "monthly" | "yearly" | { unknown: number };
 
 export type ReminderResponses = {
 	event_id: string,
@@ -1396,6 +1409,7 @@ export type SaveGroupTopicRequest = {
 	start_time?: number | null,
 	duration?: number | null,
 	repeat?: ReminderRepeatMode,
+	repeat_days?: string[],
 	pin_to_board?: boolean,
 	only_me?: boolean,
 	raw_params_json?: string | null,
