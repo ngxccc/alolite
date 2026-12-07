@@ -155,6 +155,32 @@ function renderRichTextNodes(
             )}
           </s>
         );
+      case "size":
+        return (
+          <span key={key} style={{ fontSize: `${node.sizePx}px` }}>
+            {renderRichTextNodes(
+              node.children,
+              key,
+              linkClassName,
+              codeClassName,
+              highlightQuery,
+              highlightClassName,
+            )}
+          </span>
+        );
+      case "color":
+        return (
+          <span key={key} style={{ color: node.color }}>
+            {renderRichTextNodes(
+              node.children,
+              key,
+              linkClassName,
+              codeClassName,
+              highlightQuery,
+              highlightClassName,
+            )}
+          </span>
+        );
       default: {
         const exhaustive: never = node;
         return exhaustive;
@@ -193,6 +219,63 @@ export function MessageText({
   const content = segments.map((segment, index) => {
     switch (segment.kind) {
       case "text": {
+        const lines = segment.text.split("\n");
+        const hasLineFormatting = lines.some(
+          (line) => /^(\[ind=\d+\])?(- |1\. )/.test(line) || /^\[ind=\d+\]/.test(line),
+        );
+        if (hasLineFormatting && as === "div") {
+          let orderedCounter = 0;
+          return (
+            <Fragment key={index}>
+              {lines.map((rawLine, lineIdx) => {
+                let line = rawLine;
+                let indentPx = 0;
+                const indMatch = line.match(/^\[ind=(\d+)\]/);
+                if (indMatch) {
+                  const val = Number(indMatch[1]);
+                  if (Number.isFinite(val) && val > 0) {
+                    indentPx = Math.min(5, Math.round(val / 10)) * 16;
+                  }
+                  line = line.slice(indMatch[0].length);
+                }
+                let listPrefix = "";
+                if (line.startsWith("- ")) {
+                  orderedCounter = 0;
+                  listPrefix = "• ";
+                  line = line.slice(2);
+                } else if (line.startsWith("1. ")) {
+                  orderedCounter += 1;
+                  listPrefix = `${orderedCounter}. `;
+                  line = line.slice(3);
+                } else {
+                  orderedCounter = 0;
+                }
+                const nodes = parseRichTextNodes(line);
+                const lineContent =
+                  nodes.length === 1 && nodes[0]?.kind === "text"
+                    ? renderTextWithHighlight(line, highlightQuery, highlightClassName)
+                    : renderRichTextNodes(
+                        nodes,
+                        `${index}-${lineIdx}`,
+                        linkClassName,
+                        codeClassName,
+                        highlightQuery,
+                        highlightClassName,
+                      );
+                return (
+                  <div
+                    key={`${index}-l-${lineIdx}`}
+                    style={indentPx > 0 ? { paddingLeft: `${indentPx}px` } : undefined}
+                  >
+                    {listPrefix}
+                    {lineContent}
+                    {line.length === 0 && !listPrefix ? "\u00A0" : null}
+                  </div>
+                );
+              })}
+            </Fragment>
+          );
+        }
         const nodes = parseRichTextNodes(segment.text);
         if (nodes.length === 1 && nodes[0]?.kind === "text") {
           return (

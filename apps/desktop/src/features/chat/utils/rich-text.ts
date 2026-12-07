@@ -7,7 +7,9 @@ export type RichTextNode =
   | { kind: "strong"; children: RichTextNode[] }
   | { kind: "em"; children: RichTextNode[] }
   | { kind: "underline"; children: RichTextNode[] }
-  | { kind: "strike"; children: RichTextNode[] };
+  | { kind: "strike"; children: RichTextNode[] }
+  | { kind: "size"; sizePx: number; children: RichTextNode[] }
+  | { kind: "color"; color: string; children: RichTextNode[] };
 
 const MAX_RICH_TEXT_DEPTH = 4;
 const INLINE_URL_RE = /^https?:\/\/[^\s<>"']+/i;
@@ -85,8 +87,44 @@ function parseRichTextNodesInner(text: string, depth: number): RichTextNode[] {
       }
     }
 
-    // 3. Combined bold+italic (`***...***`) and inline markers (`**`, `__`, `~~`, `*`).
+    // 3. Inline size/color tags (`[size=NN]...[/size]`, `[color=XXXXXX]...[/color]`) and markers.
     if (depth < MAX_RICH_TEXT_DEPTH) {
+      const sizeMatch = text.slice(i).match(/^\[size=(\d{2})\]/);
+      if (sizeMatch) {
+        const px = Number(sizeMatch[1]);
+        const openLen = sizeMatch[0].length;
+        const closeIdx = text.indexOf("[/size]", i + openLen);
+        if (px >= 10 && px <= 36 && closeIdx > i + openLen) {
+          const inner = text.slice(i + openLen, closeIdx);
+          if (!inner.includes("\n")) {
+            nodes.push({
+              kind: "size",
+              sizePx: px,
+              children: parseRichTextNodesInner(inner, depth + 1),
+            });
+            i = closeIdx + "[/size]".length;
+            continue;
+          }
+        }
+      }
+      const colorMatch = text.slice(i).match(/^\[color=([0-9a-fA-F]{6})\]/);
+      if (colorMatch?.[1]) {
+        const hex = colorMatch[1].toLowerCase();
+        const openLen = colorMatch[0].length;
+        const closeIdx = text.indexOf("[/color]", i + openLen);
+        if (closeIdx > i + openLen) {
+          const inner = text.slice(i + openLen, closeIdx);
+          if (!inner.includes("\n")) {
+            nodes.push({
+              kind: "color",
+              color: `#${hex}`,
+              children: parseRichTextNodesInner(inner, depth + 1),
+            });
+            i = closeIdx + "[/color]".length;
+            continue;
+          }
+        }
+      }
       if (text.startsWith("***", i)) {
         const close = findClosingDelimiter(text, i + 3, "***");
         if (close !== -1) {
