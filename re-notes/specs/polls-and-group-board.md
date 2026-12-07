@@ -63,8 +63,8 @@ All endpoints use standard common query params plus AES-encrypted JSON `params`:
 | `12142`    | `POST` | `/api/board/topic/update`            | Legacy v1 update (`needPin` boolean instead of `pinAct`)                                                              | Superseded by `12008`                                                                                |
 | `12143`    | `POST` | `/api/board/topic/remove`            | `{"grid", "topicId", "imei"}`                                                                                         | Empty string or numeric ack                                                                          |
 | `12004`    | `GET`  | `/api/board/pinv2`                   | `{"grid", "topicId", "type"}` (legacy `12144` `/api/board/pin`)                                                       | Ack                                                                                                  |
-| `12005`    | `GET`  | `/api/board/unpinv2`                 | `{"grid", "topic", "boardVersion", "imei"}` (legacy `12145` `/api/board/unpin`)                                       | Ack                                                                                                  |
-| `12010`    | `GET`  | `/api/board/multi_unpin`             | `{"grid", "topics", "boardVersion"}`                                                                                  | Ack                                                                                                  |
+| `12005`    | `GET`  | `/api/board/unpinv2`                 | `{"grid", "topic": {"topicId", "topicType"}, "boardVersion", "imei"}` (legacy `12145` `/api/board/unpin`)             | Ack                                                                                                  |
+| `12010`    | `GET`  | `/api/board/multi_unpin`             | `{"grid", "topics": [{"topicId", "topicType"}], "boardVersion"}`                                                      | Ack                                                                                                  |
 | `12086`    | `GET`  | `/api/board/topic/listResponseEvent` | `{"eventId"}` (reminder RSVP attendance list)                                                                         | `{ acceptMember: string[], rejectMember: string[] }`                                                 |
 | `12088`    | `GET`  | `/api/board/topic/getReminder`       | `{"eventId", "imei"}`                                                                                                 | Group reminder detail (`id`, `groupId`, `creatorId`, `startTime`, `repeat`, `params`, `responseMem`) |
 | `12425`    | `GET`  | `/api/board/listReminder`            | `{"objectData": "<JSON { group_id, board_type: 1, page, count, last_id: 0, last_type: 0 }>", "imei"}`                 | `data` arrives as a JSON-encoded string representing a list of group reminder objects                |
@@ -101,3 +101,13 @@ All endpoints use standard common query params plus AES-encrypted JSON `params`:
 - **Reminder permissions**:
   - When `audience === "onlyMe"`: only `creatorId` may view, edit, or delete (`canRsvp = false`).
   - In group scope: `creatorId`, group owner (`isOwner`), and group admins (`isAdmin`) may edit/delete; all non-deleted group members may RSVP (`canRsvp = true`).
+
+### 2.4 Pinned Messages (Group `type = 2` & 1:1 `friend_board`) **[O]**
+
+- **Group pinned message (`POST /api/board/topic/createv2`, `12007`)**:
+  - Uses `type: 2` (`MSG_TOPIC`), `color: -16777216`, `emoji`, `startTime: -1`, `duration: -1`, `repeat: 0`, `pinAct: 1`, `src: 1`, and stringified `params` containing `{"client_msg_id", "global_msg_id", "senderUid", "senderName", "msg_type", "title"}` (plus `"href"`, `"linkCaption"`, `"thumb"` when present). Poll messages pin via `GET /api/board/pinv2` (`12004`) with `type: 3`.
+- **1:1 pinned messages (`friend_board` Domain)**:
+  - `12065` `GET /api/friendboard/list`: `{"conversationId": "<uid>", "version": 0}` -> `{ "data": [...], "version": N }`.
+  - `12067` `GET /api/friendboard/create`: `{"conversationId": "<uid>", "topic": {"type": 2, "color", "emoji", "startTime": -1, "duration": -1, "repeat": 0, "pinAct": 1, "src": -1, "params": "<JSON>"}, "version": N, "lang": "vi"}`.
+  - `12068` `GET /api/friendboard/reorder`: `{"conversationId": "<uid>", "topics": [{"topicId", "topicType"}], "version": N, "lang": "vi"}`.
+  - `12069` `GET /api/friendboard/multi_unpin`: `{"conversationId": "<uid>", "topics": [{"topicId", "topicType"}], "version": N, "lang": "vi"}`.
