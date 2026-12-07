@@ -1,5 +1,6 @@
 pub mod clock;
 pub mod data_dir;
+pub mod error;
 pub mod keyring_store;
 pub mod logger;
 

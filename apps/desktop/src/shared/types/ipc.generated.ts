@@ -671,7 +671,11 @@ export type CoreErrorCode = "NotLoggedIn" | "CallAlreadyActive" | "BusinessAccou
 export type CoreErrorDto = {
 	code: CoreErrorCode,
 	message: string,
+	reason?: CoreErrorReason | null,
+	params?: { [key in string]: string } | null,
 };
+
+export type CoreErrorReason = "invalid_catalog_id" | "invalid_product_id" | "invalid_product_id_list" | "invalid_product_name" | "product_photo_limit_exceeded" | "invalid_product_photo_account_id" | "invalid_product_photo_path" | "invalid_product_photo_size" | "invalid_product_photo_format" | "product_response_missing_data" | "product_photo_upload_missing_url" | "product_photo_metadata_read_failed" | "product_photo_read_failed";
 
 export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	request_id: number,

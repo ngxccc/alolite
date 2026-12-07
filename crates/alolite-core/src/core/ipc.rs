@@ -1017,13 +1017,24 @@ mod tests {
 
     #[test]
     fn core_error_dto_from_anyhow_prefers_typed_and_session_errors() {
-        let typed = anyhow::Error::new(TypedCoreError::new(
-            CoreErrorCode::NotLoggedIn,
-            "Phiên đã hết hạn",
-        ));
+        let typed = anyhow::Error::new(
+            TypedCoreError::with_reason(
+                CoreErrorCode::InvalidInput,
+                CoreErrorReason::ProductPhotoLimitExceeded,
+                "product photo limit exceeded",
+            )
+            .with_param("max", 5),
+        );
         let dto = CoreErrorDto::from_anyhow(typed);
-        assert_eq!(dto.code, CoreErrorCode::NotLoggedIn);
-        assert_eq!(dto.message, "Phiên đã hết hạn");
+        assert_eq!(dto.code, CoreErrorCode::InvalidInput);
+        assert_eq!(dto.reason, Some(CoreErrorReason::ProductPhotoLimitExceeded));
+        assert_eq!(
+            dto.params
+                .as_ref()
+                .and_then(|p| p.get("max"))
+                .map(String::as_str),
+            Some("5")
+        );
 
         let not_found = anyhow::Error::new(crate::protocol::session::SessionError::new(
             212,
@@ -1060,42 +1071,7 @@ pub enum UpdateDownloadPhase {
     Failed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-pub enum CoreErrorCode {
-    NotLoggedIn,
-    CallAlreadyActive,
-    BusinessAccountRequired,
-    InvalidInput,
-    NotFound,
-    RateLimited,
-    Network,
-    Protocol,
-    Storage,
-    Internal,
-}
-
-#[derive(Debug, Clone)]
-pub struct TypedCoreError {
-    pub code: CoreErrorCode,
-    pub message: String,
-}
-
-impl TypedCoreError {
-    pub fn new(code: CoreErrorCode, message: impl Into<String>) -> Self {
-        Self {
-            code,
-            message: message.into(),
-        }
-    }
-}
-
-impl std::fmt::Display for TypedCoreError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.message)
-    }
-}
-
-impl std::error::Error for TypedCoreError {}
+pub use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 
 impl CoreErrorCode {
     pub fn from_anyhow(err: &anyhow::Error) -> Self {
@@ -1121,52 +1097,16 @@ impl CoreErrorCode {
         }
         Self::classify(&err.to_string())
     }
-
-    pub fn classify(message: &str) -> Self {
-        Self::classify_optional(message).unwrap_or(Self::Internal)
-    }
-
-    pub fn classify_optional(message: &str) -> Option<Self> {
-        let lower = message.to_ascii_lowercase();
-        if lower.contains("not logged in") || lower.contains("session expired") {
-            Some(Self::NotLoggedIn)
-        } else if lower.contains("rate limit") || lower.contains("too many") {
-            Some(Self::RateLimited)
-        } else if lower.contains("network")
-            || lower.contains("timeout")
-            || lower.contains("timed out")
-            || lower.contains("connect")
-            || lower.contains("error sending request")
-            || lower.contains("dns error")
-            || lower.contains("offline")
-            || lower.contains("unreachable")
-            || lower.contains("broken pipe")
-        {
-            Some(Self::Network)
-        } else if lower.contains("zbusiness")
-            || lower.contains("business account")
-            || lower.contains("not a business")
-        {
-            Some(Self::BusinessAccountRequired)
-        } else if lower.contains("not found") {
-            Some(Self::NotFound)
-        } else if lower.contains("invalid") {
-            Some(Self::InvalidInput)
-        } else if lower.contains("storage") || lower.contains("db") || lower.contains("sqlite") {
-            Some(Self::Storage)
-        } else if lower.contains("protocol") || lower.contains("parse") || lower.contains("decode")
-        {
-            Some(Self::Protocol)
-        } else {
-            None
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct CoreErrorDto {
     pub code: CoreErrorCode,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<CoreErrorReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<std::collections::BTreeMap<String, String>>,
 }
 
 impl std::fmt::Display for CoreErrorDto {
@@ -1181,6 +1121,8 @@ impl CoreErrorDto {
         Self {
             code,
             message: sanitize_user_error_message(&raw),
+            reason: None,
+            params: None,
         }
     }
 
@@ -1188,6 +1130,8 @@ impl CoreErrorDto {
         Self {
             code: CoreErrorCode::NotLoggedIn,
             message: "Chưa đăng nhập".to_string(),
+            reason: None,
+            params: None,
         }
     }
 
@@ -1196,6 +1140,8 @@ impl CoreErrorDto {
         Self {
             code: CoreErrorCode::CallAlreadyActive,
             message: message.into(),
+            reason: None,
+            params: None,
         }
     }
 
@@ -1203,20 +1149,40 @@ impl CoreErrorDto {
         Self {
             code: CoreErrorCode::InvalidInput,
             message: message.into(),
+            reason: None,
+            params: None,
         }
     }
 
     pub fn from_anyhow(err: anyhow::Error) -> Self {
+        if let Some(typed) = err.downcast_ref::<TypedCoreError>() {
+            return Self {
+                code: typed.code,
+                message: sanitize_user_error_message(&typed.message),
+                reason: typed.reason,
+                params: typed.normalized_params(),
+            };
+        }
         let code = CoreErrorCode::from_anyhow(&err);
         let message = sanitize_user_error_message(&err.to_string());
-        Self { code, message }
+        Self {
+            code,
+            message,
+            reason: None,
+            params: None,
+        }
     }
 
     pub fn from_error(err: impl std::fmt::Display) -> Self {
         let raw = err.to_string();
         let code = CoreErrorCode::classify(&raw);
         let message = sanitize_user_error_message(&raw);
-        Self { code, message }
+        Self {
+            code,
+            message,
+            reason: None,
+            params: None,
+        }
     }
 
     pub fn internal(message: impl Into<String>) -> Self {
