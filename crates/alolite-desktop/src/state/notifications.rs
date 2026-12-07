@@ -619,17 +619,15 @@ fn notification_http_client() -> &'static reqwest::Client {
     })
 }
 
-/// Ensures the AloLite notification app icon PNG exists in `dir` with private permissions and
-/// atomic writes, and returns its path.
-pub async fn ensure_notification_app_icon_file(
-    dir: &std::path::Path,
-) -> std::io::Result<std::path::PathBuf> {
-    let path = dir.join("alolite-notification-icon.png");
-    let up_to_date = tokio::fs::metadata(&path)
+#[cfg(any(target_os = "linux", test))]
+pub const LINUX_REVERSE_DNS_APP_ID: &str = "io.github.ngxccc.alolite";
+
+async fn write_app_icon_if_stale(path: &std::path::Path) -> std::io::Result<()> {
+    let up_to_date = tokio::fs::metadata(path)
         .await
         .is_ok_and(|meta| meta.is_file() && meta.len() == NOTIFICATION_APP_ICON_BYTES.len() as u64);
     if !up_to_date {
-        let write_path = path.clone();
+        let write_path = path.to_path_buf();
         tokio::task::spawn_blocking(move || {
             alolite_core::common::data_dir::ensure_parent_dir(&write_path)
                 .map_err(|err| std::io::Error::other(err.to_string()))?;
@@ -642,11 +640,50 @@ pub async fn ensure_notification_app_icon_file(
         .await
         .map_err(|err| std::io::Error::other(err.to_string()))??;
     }
+    Ok(())
+}
+
+/// Ensures the AloLite notification app icon PNG exists in `dir` with private permissions and
+/// atomic writes, and returns its path.
+pub async fn ensure_notification_app_icon_file(
+    dir: &std::path::Path,
+) -> std::io::Result<std::path::PathBuf> {
+    let path = dir.join("alolite-notification-icon.png");
+    write_app_icon_if_stale(&path).await?;
     Ok(path)
 }
 
-/// Ensures `xdg_data_home/icons/hicolor/256x256/apps/<icon_name>.png` exists for Linux D-Bus
-/// notification daemons (such as Quickshell/Qt) that resolve `app_icon` via the XDG icon theme.
+/// Resolves the Linux XDG data home directory, ignoring empty or relative `XDG_DATA_HOME` values
+/// per the XDG Base Directory Specification.
+#[cfg(any(target_os = "linux", test))]
+#[must_use]
+pub fn resolve_linux_xdg_data_home(
+    xdg_data_home: Option<&str>,
+    home: Option<&std::ffi::OsStr>,
+) -> Option<std::path::PathBuf> {
+    if let Some(trimmed) = xdg_data_home.map(str::trim).filter(|s| !s.is_empty()) {
+        if trimmed.starts_with('/') {
+            return Some(std::path::PathBuf::from(trimmed));
+        }
+    }
+    home.filter(|h| !h.is_empty())
+        .map(|h| std::path::PathBuf::from(h).join(".local/share"))
+}
+
+/// Returns the deduplicated Linux hicolor icon names to install for `desktop_entry`.
+#[cfg(any(target_os = "linux", test))]
+#[must_use]
+pub fn linux_hicolor_icon_names(desktop_entry: &str) -> Vec<&str> {
+    let mut names = vec![desktop_entry];
+    if desktop_entry != LINUX_REVERSE_DNS_APP_ID {
+        names.push(LINUX_REVERSE_DNS_APP_ID);
+    }
+    names
+}
+
+/// Ensures `xdg_data_home/icons/hicolor/256x256/apps/<icon_name>.png` exists with atomic writes
+/// for Linux D-Bus notification daemons, such as Quickshell/Qt, that resolve `app_icon` via the
+/// XDG icon theme.
 #[cfg(any(target_os = "linux", test))]
 pub async fn ensure_linux_hicolor_app_icon(
     xdg_data_home: &std::path::Path,
@@ -669,16 +706,32 @@ pub async fn ensure_linux_hicolor_app_icon(
         .join("256x256")
         .join("apps")
         .join(format!("{trimmed}.png"));
-    let up_to_date = tokio::fs::metadata(&path)
-        .await
-        .is_ok_and(|meta| meta.is_file() && meta.len() == NOTIFICATION_APP_ICON_BYTES.len() as u64);
-    if !up_to_date {
-        if let Some(parent) = path.parent() {
-            tokio::fs::create_dir_all(parent).await?;
-        }
-        tokio::fs::write(&path, NOTIFICATION_APP_ICON_BYTES).await?;
-    }
+    write_app_icon_if_stale(&path).await?;
     Ok(path)
+}
+
+/// Decodes a local notification icon or avatar file into a D-Bus `notify_rust::Image` with bounded
+/// decode dimensions and allocation limits. Intended to run on a blocking worker thread.
+#[cfg(target_os = "linux")]
+pub fn load_dbus_image_data_blocking(path: &std::path::Path) -> Result<notify_rust::Image, String> {
+    let mut reader = image::ImageReader::open(path)
+        .map_err(|err| format!("open image failed: {err}"))?
+        .with_guessed_format()
+        .map_err(|err| format!("guess image format failed: {err}"))?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(2048);
+    limits.max_image_height = Some(2048);
+    limits.max_alloc = Some(16 * 1024 * 1024);
+    reader.limits(limits);
+    let img = reader
+        .decode()
+        .map_err(|err| format!("decode image failed: {err}"))?
+        .to_rgba8();
+    let (w, h) = img.dimensions();
+    let width = i32::try_from(w).map_err(|err| format!("image width overflow: {err}"))?;
+    let height = i32::try_from(h).map_err(|err| format!("image height overflow: {err}"))?;
+    notify_rust::Image::from_rgba(width, height, img.into_raw())
+        .map_err(|err| format!("build D-Bus image data failed: {err}"))
 }
 
 #[must_use]
@@ -1591,12 +1644,71 @@ mod tests {
             .await
             .unwrap();
         assert!(path.ends_with("icons/hicolor/256x256/apps/alolite.png"));
-        let bytes = std::fs::read(&path).unwrap();
-        assert_eq!(bytes, NOTIFICATION_APP_ICON_BYTES);
-        assert!(ensure_linux_hicolor_app_icon(dir.path(), "../evil")
+        assert_eq!(std::fs::read(&path).unwrap(), NOTIFICATION_APP_ICON_BYTES);
+
+        let second = ensure_linux_hicolor_app_icon(dir.path(), "alolite")
             .await
-            .is_err());
-        assert!(ensure_linux_hicolor_app_icon(dir.path(), "").await.is_err());
+            .unwrap();
+        assert_eq!(second, path);
+        std::fs::write(&path, b"truncated").unwrap();
+        ensure_linux_hicolor_app_icon(dir.path(), "alolite")
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), NOTIFICATION_APP_ICON_BYTES);
+
+        for invalid in ["", "   ", "../evil", "a/b", "a\\b"] {
+            assert!(
+                ensure_linux_hicolor_app_icon(dir.path(), invalid)
+                    .await
+                    .is_err(),
+                "expected invalid icon name {invalid:?} to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_linux_xdg_data_home_enforces_absolute_paths_and_home_fallback() {
+        let home = std::ffi::OsStr::new("/home/tester");
+        assert_eq!(
+            resolve_linux_xdg_data_home(Some("/custom/data"), Some(home)),
+            Some(std::path::PathBuf::from("/custom/data"))
+        );
+        assert_eq!(
+            resolve_linux_xdg_data_home(Some("relative/data"), Some(home)),
+            Some(std::path::PathBuf::from("/home/tester/.local/share"))
+        );
+        assert_eq!(
+            resolve_linux_xdg_data_home(Some("   "), Some(home)),
+            Some(std::path::PathBuf::from("/home/tester/.local/share"))
+        );
+        assert_eq!(resolve_linux_xdg_data_home(None, None), None);
+    }
+
+    #[test]
+    fn linux_hicolor_icon_names_deduplicates_reverse_dns_id() {
+        assert_eq!(
+            linux_hicolor_icon_names("alolite"),
+            vec!["alolite", LINUX_REVERSE_DNS_APP_ID]
+        );
+        assert_eq!(
+            linux_hicolor_icon_names(LINUX_REVERSE_DNS_APP_ID),
+            vec![LINUX_REVERSE_DNS_APP_ID]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn load_dbus_image_data_blocking_decodes_valid_png_and_reports_corrupt_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let valid_path = dir.path().join("icon.png");
+        std::fs::write(&valid_path, NOTIFICATION_APP_ICON_BYTES).unwrap();
+        let img = load_dbus_image_data_blocking(&valid_path);
+        assert!(img.is_ok(), "expected valid PNG to decode: {img:?}");
+
+        let corrupt_path = dir.path().join("corrupt.png");
+        std::fs::write(&corrupt_path, b"not-a-png").unwrap();
+        assert!(load_dbus_image_data_blocking(&corrupt_path).is_err());
+        assert!(load_dbus_image_data_blocking(&dir.path().join("missing.png")).is_err());
     }
 
     #[tokio::test]

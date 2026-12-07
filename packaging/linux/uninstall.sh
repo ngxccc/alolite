@@ -16,6 +16,7 @@ rm -f /usr/local/bin/alolite-mcp \
       "$HOME/.local/bin/alolite-desktop" \
       "$HOME/.local/share/applications/alolite.desktop" \
       "$HOME/.local/share/icons/hicolor/256x256/apps/alolite.png" \
+      "$HOME/.local/share/icons/hicolor/256x256/apps/io.github.ngxccc.alolite.png" \
       "$HOME/.local/share/metainfo/io.github.ngxccc.alolite.metainfo.xml"
 
 echo "Đã gỡ cài đặt AloLite."

@@ -498,7 +498,7 @@ fn dispatch_os_notification(
                 .hint(notify_rust::Hint::DesktopEntry(desktop_entry));
             if let Some(path) = avatar_path.as_deref().or(app_icon.as_deref()) {
                 notif.hint(notify_rust::Hint::ImagePath(path_to_file_uri(path)));
-                if let Some(img) = load_dbus_image_data(path) {
+                if let Some(img) = load_dbus_image_data_async(path).await {
                     notif.hint(notify_rust::Hint::ImageData(img));
                 }
             }
@@ -697,13 +697,9 @@ fn path_to_file_uri(path: &std::path::Path) -> String {
 
 #[cfg(target_os = "linux")]
 fn linux_xdg_data_home() -> Option<std::path::PathBuf> {
-    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
-        let trimmed = xdg.trim();
-        if !trimmed.is_empty() {
-            return Some(std::path::PathBuf::from(trimmed));
-        }
-    }
-    std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share"))
+    let xdg = std::env::var("XDG_DATA_HOME").ok();
+    let home = std::env::var_os("HOME");
+    crate::state::notifications::resolve_linux_xdg_data_home(xdg.as_deref(), home.as_deref())
 }
 
 #[cfg(target_os = "linux")]
@@ -711,34 +707,59 @@ async fn ensure_linux_themed_app_icon_once(desktop_entry: &str) {
     use tokio::sync::OnceCell;
 
     static THEME_ICON_READY: OnceCell<()> = OnceCell::const_new();
-    THEME_ICON_READY
-        .get_or_init(|| async {
-            let Some(xdg_data_home) = linux_xdg_data_home() else {
-                return;
-            };
-            let _ = crate::state::notifications::ensure_linux_hicolor_app_icon(
-                &xdg_data_home,
-                desktop_entry,
-            )
-            .await;
-            if desktop_entry != "io.github.ngxccc.alolite" {
-                let _ = crate::state::notifications::ensure_linux_hicolor_app_icon(
+    if let Err(err) = THEME_ICON_READY
+        .get_or_try_init(|| async {
+            let xdg_data_home = linux_xdg_data_home()
+                .ok_or_else(|| "XDG_DATA_HOME and HOME are unset".to_string())?;
+            for icon_name in crate::state::notifications::linux_hicolor_icon_names(desktop_entry) {
+                crate::state::notifications::ensure_linux_hicolor_app_icon(
                     &xdg_data_home,
-                    "io.github.ngxccc.alolite",
+                    icon_name,
                 )
-                .await;
+                .await
+                .map_err(|io_err| format!("install hicolor icon '{icon_name}' failed: {io_err}"))?;
             }
+            Ok::<(), String>(())
         })
-        .await;
+        .await
+    {
+        logger::log_tag(
+            "notifications",
+            logger::LogLevel::Warn,
+            &format!("prepare linux hicolor app icon failed: {err}"),
+        );
+    }
 }
 
 #[cfg(target_os = "linux")]
-fn load_dbus_image_data(path: &std::path::Path) -> Option<notify_rust::Image> {
-    let img = image::open(path).ok()?.to_rgba8();
-    let (w, h) = img.dimensions();
-    notify_rust::Image::from_rgba(w as i32, h as i32, img.into_raw()).ok()
+async fn load_dbus_image_data_async(path: &std::path::Path) -> Option<notify_rust::Image> {
+    let path = path.to_path_buf();
+    match tokio::task::spawn_blocking(move || {
+        crate::state::notifications::load_dbus_image_data_blocking(&path)
+    })
+    .await
+    {
+        Ok(Ok(img)) => Some(img),
+        Ok(Err(err)) => {
+            logger::log_tag(
+                "notifications",
+                logger::LogLevel::Warn,
+                &format!("load D-Bus notification image data failed: {err}"),
+            );
+            None
+        }
+        Err(err) => {
+            logger::log_tag(
+                "notifications",
+                logger::LogLevel::Warn,
+                &format!("join D-Bus notification image decode task failed: {err}"),
+            );
+            None
+        }
+    }
 }
 
+#[cfg(target_os = "linux")]
 async fn cached_linux_app_icon_path(dir: &std::path::Path) -> Option<std::path::PathBuf> {
     use std::path::PathBuf;
     use tokio::sync::OnceCell;
