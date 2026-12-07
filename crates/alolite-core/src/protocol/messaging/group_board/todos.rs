@@ -49,17 +49,17 @@ pub struct SaveOneOnOneReminderRequest {
 impl SaveOneOnOneReminderRequest {
     pub fn validate(&self) -> Result<()> {
         if self.thread_id.trim().is_empty() {
-            bail!("Mã hội thoại 1:1 không hợp lệ");
+            bail!("Invalid direct thread ID");
         }
         if self.title.trim().is_empty() {
-            bail!("Nội dung nhắc hẹn không được để trống");
+            bail!("Reminder title cannot be empty");
         }
         if self.start_time <= 0 {
-            bail!("Thời gian nhắc hẹn không hợp lệ");
+            bail!("Invalid reminder start time");
         }
         if let Some(id) = &self.reminder_id {
             if id.trim().is_empty() {
-                bail!("Mã nhắc hẹn không hợp lệ");
+                bail!("Invalid reminder ID");
             }
         }
         Ok(())
@@ -105,21 +105,21 @@ pub struct SavePersonalTodoRequest {
 impl SavePersonalTodoRequest {
     pub fn validate(&self) -> Result<()> {
         if self.content.trim().is_empty() {
-            bail!("Nội dung việc cần làm không được để trống");
+            bail!("Todo content cannot be empty");
         }
         if let Some(id) = &self.todo_id {
             if id.trim().is_empty() {
-                bail!("Mã việc cần làm không hợp lệ");
+                bail!("Invalid todo ID");
             }
         }
         if let Some(due) = self.due_date {
             if due < UNSET_SCHEDULE || due == 0 {
-                bail!("Hạn hoàn thành không hợp lệ");
+                bail!("Invalid todo due date");
             }
         }
         if let Some(status) = self.status {
             if !matches!(status, 0 | 1) {
-                bail!("Trạng thái việc cần làm không hợp lệ");
+                bail!("Invalid todo status");
             }
         }
         Ok(())
@@ -330,7 +330,7 @@ pub fn parse_oneone_reminders_response(
     resp: &Value,
     thread_id: &str,
 ) -> Result<Vec<OneOnOneReminder>> {
-    ensure_board_ok_code(resp, "Tải danh sách nhắc hẹn 1:1")?;
+    ensure_board_ok_code(resp, "list_oneone_reminders")?;
     let raw_data = unwrap_data(resp);
     let data = match raw_data {
         Value::String(s) => serde_json::from_str::<Value>(s).unwrap_or(Value::Null),
@@ -373,7 +373,7 @@ pub fn parse_personal_todo(value: &Value) -> Option<PersonalTodo> {
 }
 
 pub fn parse_personal_todos_response(resp: &Value) -> Result<PersonalTodoVerifyPage> {
-    ensure_board_ok_code(resp, "Tải danh sách việc cần làm")?;
+    ensure_board_ok_code(resp, "list_personal_todos")?;
     let raw_data = unwrap_data(resp);
     let data = match raw_data {
         Value::String(s) => serde_json::from_str::<Value>(s).unwrap_or(Value::Null),
@@ -404,7 +404,7 @@ pub async fn list_oneone_reminders(
     require_login(s)?;
     let clean_uid = thread_id.trim();
     if clean_uid.is_empty() {
-        bail!("Mã hội thoại 1:1 không hợp lệ");
+        bail!("Invalid direct thread ID");
     }
     let object_data = json!({
         "uid": clean_uid,
@@ -440,7 +440,7 @@ pub async fn save_oneone_reminder(
         )
     };
     let resp = s.api_post(spec, Some(&body)).await?;
-    ensure_board_ok_code(&resp, "Lưu nhắc hẹn 1:1")?;
+    ensure_board_ok_code(&resp, "save_oneone_reminder")?;
     let raw_data = unwrap_data(&resp);
     let data = match raw_data {
         Value::String(s) => serde_json::from_str::<Value>(s).unwrap_or_else(|_| raw_data.clone()),
@@ -464,11 +464,11 @@ pub async fn remove_oneone_reminder(s: &Session, thread_id: &str, reminder_id: &
     let clean_uid = thread_id.trim();
     let clean_rid = reminder_id.trim();
     if clean_uid.is_empty() || clean_rid.is_empty() {
-        bail!("Mã hội thoại hoặc mã nhắc hẹn không hợp lệ");
+        bail!("Invalid thread ID or reminder ID");
     }
     let body = obj(&[("uid", json!(clean_uid)), ("reminderId", json!(clean_rid))]);
     let resp = s.api_post(pb_cmd::ONEONE_REMOVE, Some(&body)).await?;
-    ensure_board_ok_code(&resp, "Xóa nhắc hẹn 1:1")
+    ensure_board_ok_code(&resp, "remove_oneone_reminder")
 }
 
 pub async fn list_personal_todos(s: &Session) -> Result<PersonalTodoVerifyPage> {
@@ -496,7 +496,7 @@ pub async fn save_personal_todo(
         pb_cmd::TODO_CREATE
     };
     let resp = s.api_post(spec, Some(&payload)).await?;
-    ensure_board_ok_code(&resp, "Lưu việc cần làm")?;
+    ensure_board_ok_code(&resp, "save_personal_todo")?;
     let raw_data = unwrap_data(&resp);
     let data = match raw_data {
         Value::String(s) => serde_json::from_str::<Value>(s).unwrap_or_else(|_| raw_data.clone()),
@@ -520,10 +520,10 @@ pub async fn update_personal_todo_status(s: &Session, task_id: &str, status: i32
     require_login(s)?;
     let clean_id = task_id.trim();
     if clean_id.is_empty() {
-        bail!("Mã việc cần làm không hợp lệ");
+        bail!("Invalid todo ID");
     }
     if !matches!(status, 0 | 1) {
-        bail!("Trạng thái việc cần làm không hợp lệ");
+        bail!("Invalid todo status");
     }
     let body = obj(&[
         ("id", json!(clean_id)),
@@ -531,18 +531,18 @@ pub async fn update_personal_todo_status(s: &Session, task_id: &str, status: i32
         ("imei", json!(s.imei)),
     ]);
     let resp = s.api_get(pb_cmd::TODO_STATUS, Some(&body)).await?;
-    ensure_board_ok_code(&resp, "Cập nhật trạng thái việc cần làm")
+    ensure_board_ok_code(&resp, "update_personal_todo_status")
 }
 
 pub async fn delete_personal_todo(s: &Session, task_id: &str) -> Result<()> {
     require_login(s)?;
     let clean_id = task_id.trim();
     if clean_id.is_empty() {
-        bail!("Mã việc cần làm không hợp lệ");
+        bail!("Invalid todo ID");
     }
     let body = obj(&[("id", json!(clean_id))]);
     let resp = s.api_get(pb_cmd::TODO_DELETE, Some(&body)).await?;
-    ensure_board_ok_code(&resp, "Xóa việc cần làm")
+    ensure_board_ok_code(&resp, "delete_personal_todo")
 }
 
 #[cfg(test)]
