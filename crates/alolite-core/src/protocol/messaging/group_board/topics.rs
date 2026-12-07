@@ -29,7 +29,7 @@ pub async fn fetch_group_pinned_topics(
     require_login(s)?;
     let clean_gid = strip_group_prefix(group_id.trim());
     if clean_gid.is_empty() {
-        bail!("Mã nhóm không hợp lệ");
+        bail!("Invalid group ID");
     }
     let body = obj(&[
         ("groupId", json!(clean_gid)),
@@ -109,7 +109,7 @@ pub async fn save_group_topic(s: &Session, req: &SaveGroupTopicRequest) -> Resul
         gb_cmd::TOPIC_CREATE_V2
     };
     let resp = s.api_post(spec, Some(&payload)).await?;
-    ensure_board_ok_code(&resp, "Lưu mục bảng tin nhóm")?;
+    ensure_board_ok_code(&resp, "save_group_topic")?;
     let data = unwrap_data(&resp);
     let clean_gid = strip_group_prefix(req.group_id.trim());
     Ok(
@@ -131,7 +131,7 @@ pub async fn remove_group_topic(s: &Session, group_id: &str, topic_id: &str) -> 
     let clean_gid = strip_group_prefix(group_id.trim());
     let clean_tid = topic_id.trim();
     if clean_gid.is_empty() || clean_tid.is_empty() {
-        bail!("Mã nhóm hoặc mã mục bảng tin không hợp lệ");
+        bail!("Invalid group ID or board topic ID");
     }
     let body = obj(&[
         ("grid", json!(clean_gid)),
@@ -139,7 +139,7 @@ pub async fn remove_group_topic(s: &Session, group_id: &str, topic_id: &str) -> 
         ("imei", json!(s.imei)),
     ]);
     let resp = s.api_post(gb_cmd::TOPIC_REMOVE, Some(&body)).await?;
-    ensure_board_ok_code(&resp, "Xóa mục bảng tin nhóm")
+    ensure_board_ok_code(&resp, "remove_group_topic")
 }
 
 pub async fn pin_group_topic(
@@ -152,7 +152,7 @@ pub async fn pin_group_topic(
     let clean_gid = strip_group_prefix(group_id.trim());
     let clean_tid = topic_id.trim();
     if clean_gid.is_empty() || clean_tid.is_empty() {
-        bail!("Mã nhóm hoặc mã mục ghim không hợp lệ");
+        bail!("Invalid group ID or pinned topic ID");
     }
     let body = obj(&[
         ("grid", json!(clean_gid)),
@@ -160,7 +160,7 @@ pub async fn pin_group_topic(
         ("type", json!(topic_type)),
     ]);
     let resp = s.api_get(gb_cmd::PIN_V2, Some(&body)).await?;
-    ensure_board_ok_code(&resp, "Ghim mục bảng tin")
+    ensure_board_ok_code(&resp, "pin_group_topic")
 }
 
 pub async fn unpin_group_topic(
@@ -173,7 +173,7 @@ pub async fn unpin_group_topic(
     let clean_gid = strip_group_prefix(group_id.trim());
     let clean_tid = topic_id.trim();
     if clean_gid.is_empty() || clean_tid.is_empty() {
-        bail!("Mã nhóm hoặc mã mục ghim không hợp lệ");
+        bail!("Invalid group ID or pinned topic ID");
     }
     let body = obj(&[
         ("grid", json!(clean_gid)),
@@ -182,7 +182,7 @@ pub async fn unpin_group_topic(
         ("imei", json!(s.imei)),
     ]);
     let resp = s.api_get(gb_cmd::UNPIN_V2, Some(&body)).await?;
-    ensure_board_ok_code(&resp, "Bỏ ghim mục bảng tin")
+    ensure_board_ok_code(&resp, "unpin_group_topic")
 }
 
 pub async fn multi_unpin_group_topics(
@@ -194,7 +194,7 @@ pub async fn multi_unpin_group_topics(
     require_login(s)?;
     let clean_gid = strip_group_prefix(group_id.trim());
     if clean_gid.is_empty() || topic_ids.is_empty() {
-        bail!("Danh sách mục bỏ ghim không hợp lệ");
+        bail!("Invalid unpin topic list");
     }
     let body = obj(&[
         ("grid", json!(clean_gid)),
@@ -202,7 +202,7 @@ pub async fn multi_unpin_group_topics(
         ("boardVersion", json!(board_version)),
     ]);
     let resp = s.api_get(gb_cmd::MULTI_UNPIN, Some(&body)).await?;
-    ensure_board_ok_code(&resp, "Bỏ ghim nhiều mục bảng tin")
+    ensure_board_ok_code(&resp, "multi_unpin_group_topics")
 }
 
 pub async fn reorder_group_pinned_topics(
@@ -214,7 +214,7 @@ pub async fn reorder_group_pinned_topics(
     require_login(s)?;
     let clean_gid = strip_group_prefix(group_id.trim());
     if clean_gid.is_empty() || topic_ids.is_empty() {
-        bail!("Danh sách sắp xếp mục ghim không hợp lệ");
+        bail!("Invalid pin reorder list");
     }
     let body = obj(&[
         ("groupId", json!(clean_gid)),
@@ -222,28 +222,28 @@ pub async fn reorder_group_pinned_topics(
         ("boardVersion", json!(board_version)),
     ]);
     let resp = s.api_post(gb_cmd::PIN_UPDATE, Some(&body)).await?;
-    ensure_board_ok_code(&resp, "Sắp xếp lại mục ghim")
+    ensure_board_ok_code(&resp, "reorder_group_pins")
 }
 
 pub async fn get_group_reminder(s: &Session, group_id: &str, event_id: &str) -> Result<BoardTopic> {
     require_login(s)?;
     let clean_eid = event_id.trim();
     if clean_eid.is_empty() {
-        bail!("Mã nhắc hẹn không hợp lệ");
+        bail!("Invalid reminder ID");
     }
     let body = obj(&[("eventId", json!(clean_eid)), ("imei", json!(s.imei))]);
     let resp = s.api_get(gb_cmd::GET_REMINDER, Some(&body)).await?;
-    ensure_board_ok_code(&resp, "Tải chi tiết nhắc hẹn")?;
+    ensure_board_ok_code(&resp, "get_group_reminder")?;
     let data = unwrap_data(&resp);
     parse_topic_value(data, group_id, Some(1))
-        .ok_or_else(|| anyhow::anyhow!("Không đọc được dữ liệu nhắc hẹn"))
+        .ok_or_else(|| anyhow::anyhow!("Failed to parse reminder data"))
 }
 
 pub async fn list_reminder_responses(s: &Session, event_id: &str) -> Result<ReminderResponses> {
     require_login(s)?;
     let clean_eid = event_id.trim();
     if clean_eid.is_empty() {
-        bail!("Mã nhắc hẹn không hợp lệ");
+        bail!("Invalid reminder ID");
     }
     let body = obj(&[("eventId", json!(clean_eid))]);
     let resp = s.api_get(gb_cmd::LIST_RESPONSE_EVENT, Some(&body)).await?;

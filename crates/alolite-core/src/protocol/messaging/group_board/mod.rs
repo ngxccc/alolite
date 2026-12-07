@@ -155,13 +155,13 @@ fn default_count() -> u32 {
 impl ListGroupBoardRequest {
     pub fn validate(&self) -> Result<()> {
         if strip_group_prefix(self.group_id.trim()).is_empty() {
-            bail!("Mã nhóm không hợp lệ");
+            bail!("Invalid group ID");
         }
         if self.page == 0 {
-            bail!("Trang danh sách bảng tin không hợp lệ");
+            bail!("Invalid board page number");
         }
         if self.count == 0 || self.count > 100 {
-            bail!("Số lượng mục bảng tin không hợp lệ");
+            bail!("Invalid board item count");
         }
         Ok(())
     }
@@ -195,23 +195,23 @@ pub struct SaveGroupTopicRequest {
 impl SaveGroupTopicRequest {
     pub fn validate(&self) -> Result<()> {
         if strip_group_prefix(self.group_id.trim()).is_empty() {
-            bail!("Mã nhóm không hợp lệ");
+            bail!("Invalid group ID");
         }
         if self.title.trim().is_empty() {
-            bail!("Tiêu đề không được để trống");
+            bail!("Board item title cannot be empty");
         }
         if !matches!(self.kind, BoardItemKind::Note | BoardItemKind::Reminder) {
-            bail!("Loại mục bảng tin không hợp lệ");
+            bail!("Invalid board item kind");
         }
         if let Some(topic_id) = &self.topic_id {
             if topic_id.trim().is_empty() {
-                bail!("Mã mục bảng tin không hợp lệ");
+                bail!("Invalid board topic ID");
             }
         }
         if matches!(self.kind, BoardItemKind::Reminder) {
             if let Some(ts) = self.start_time {
                 if ts <= 0 {
-                    bail!("Thời gian nhắc hẹn không hợp lệ");
+                    bail!("Invalid reminder start time");
                 }
             }
         }
@@ -249,18 +249,18 @@ pub struct UpdateGroupPinsRequest {
 impl UpdateGroupPinsRequest {
     pub fn validate(&self) -> Result<()> {
         if strip_group_prefix(self.group_id.trim()).is_empty() {
-            bail!("Mã nhóm không hợp lệ");
+            bail!("Invalid group ID");
         }
         match &self.action {
             GroupPinAction::Pin { topic_id, .. } | GroupPinAction::Unpin { topic_id, .. } => {
                 if topic_id.trim().is_empty() {
-                    bail!("Mã mục ghim không hợp lệ");
+                    bail!("Invalid pinned topic ID");
                 }
             }
             GroupPinAction::MultiUnpin { topic_ids, .. }
             | GroupPinAction::Reorder { topic_ids, .. } => {
                 if topic_ids.is_empty() || topic_ids.iter().any(|id| id.trim().is_empty()) {
-                    bail!("Danh sách mục ghim không hợp lệ");
+                    bail!("Invalid pinned topic list");
                 }
             }
         }
