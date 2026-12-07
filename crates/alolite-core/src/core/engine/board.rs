@@ -3,22 +3,37 @@ use std::sync::Arc;
 use crate::core::events::CoreEvent;
 use crate::core::ipc::CoreErrorDto;
 use crate::protocol::messaging::group_board::{
+    fetch_group_pinned_topics as proto_fetch_group_pinned_topics,
     list_group_board as proto_list_group_board, list_group_reminders as proto_list_group_reminders,
     list_reminder_responses as proto_list_reminder_responses,
     multi_unpin_group_topics as proto_multi_unpin_group_topics,
-    pin_group_topic as proto_pin_group_topic, remove_group_topic as proto_remove_group_topic,
+    pin_chat_message as proto_pin_chat_message, pin_group_topic as proto_pin_group_topic,
+    remove_group_topic as proto_remove_group_topic,
     reorder_group_pinned_topics as proto_reorder_group_pinned_topics,
-    save_group_topic as proto_save_group_topic, unpin_group_topic as proto_unpin_group_topic,
-    BoardTopic, GroupBoardPage, GroupPinAction, ListGroupBoardRequest, ReminderResponses,
-    SaveGroupTopicRequest, UpdateGroupPinsRequest,
+    respond_to_reminder as proto_respond_to_reminder, save_group_topic as proto_save_group_topic,
+    unpin_chat_message as proto_unpin_chat_message,
+    unpin_group_topic_with_type as proto_unpin_group_topic_with_type, BoardTopic, GroupBoardPage,
+    GroupPinAction, ListGroupBoardRequest, ReminderResponses, SaveGroupTopicRequest,
+    UpdateGroupPinsRequest,
 };
-use crate::protocol::messaging::threads::fetch_pinned_topics;
+use crate::protocol::messaging::threads::{fetch_pinned_topics, ChatMessage, Thread};
 use crate::protocol::session::Session;
 use crate::protocol::wire::strip_group_prefix;
 
 use super::CoreEngine;
 
 const BOARD_EXPIRY_NOTICE: &str = "Phiên đăng nhập Zalo đã hết hạn khi thao tác bảng tin nhóm.";
+
+pub(crate) fn apply_pinned_messages_to_thread(thread: &mut Thread, pinned: Vec<ChatMessage>) {
+    for msg in &mut thread.messages {
+        msg.is_pinned = pinned.iter().any(|p| {
+            (!p.id.is_empty() && p.id == msg.id)
+                || (!p.client_message_id.is_empty() && p.client_message_id == msg.client_message_id)
+                || (p.poll_id.is_some() && p.poll_id == msg.poll_id)
+        });
+    }
+    thread.pinned_messages = pinned;
+}
 
 impl CoreEngine {
     fn emit_board_invalid_input(
@@ -60,7 +75,7 @@ impl CoreEngine {
         CoreErrorDto::from_error(&err_s)
     }
 
-    async fn refresh_group_board_and_pins(
+    pub(super) async fn refresh_group_board_and_pins(
         self: &Arc<Self>,
         s: &Session,
         start_uin: &str,
@@ -94,37 +109,37 @@ impl CoreEngine {
             }
         }
         if sync_thread_pins {
-            self.sync_group_thread_pinned_messages(s, start_uin, start_epoch, group_id)
+            self.sync_thread_pinned_messages(s, start_uin, start_epoch, group_id, true)
                 .await;
         }
     }
 
-    async fn sync_group_thread_pinned_messages(
+    async fn sync_thread_pinned_messages(
         &self,
         s: &Session,
         start_uin: &str,
         start_epoch: u64,
-        group_id: &str,
+        thread_id: &str,
+        is_group: bool,
     ) {
         if !self.store.matches_account_epoch(start_uin, start_epoch) {
             return;
         }
-        let pinned = match fetch_pinned_topics(s, group_id, true).await {
+        let pinned = match fetch_pinned_topics(s, thread_id, is_group).await {
             Ok(p) => p,
             Err(err) => {
                 crate::logger::log_error("core::group_board::sync_pins", &err.to_string());
                 return;
             }
         };
-        let clean_gid = strip_group_prefix(group_id.trim());
+        let clean_id = strip_group_prefix(thread_id.trim()).trim_start_matches('u');
         let threads = self.store.load_cached_threads_for(start_uin).await;
-        let Some(mut thread) = threads
-            .into_iter()
-            .find(|t| t.id == group_id || strip_group_prefix(&t.id) == clean_gid)
-        else {
+        let Some(mut thread) = threads.into_iter().find(|t| {
+            t.id == thread_id || strip_group_prefix(&t.id).trim_start_matches('u') == clean_id
+        }) else {
             return;
         };
-        thread.pinned_messages = pinned;
+        apply_pinned_messages_to_thread(&mut thread, pinned);
         if !self.store.matches_account_epoch(start_uin, start_epoch) {
             return;
         }
@@ -300,7 +315,30 @@ impl CoreEngine {
             GroupPinAction::Unpin {
                 topic_id,
                 board_version,
-            } => proto_unpin_group_topic(&s, &request.group_id, topic_id, *board_version).await,
+            } => {
+                let (entries, latest_version, _) =
+                    proto_fetch_group_pinned_topics(&s, &request.group_id, 0)
+                        .await
+                        .unwrap_or_default();
+                let topic_type = entries
+                    .iter()
+                    .find(|e| e.topic_id == *topic_id)
+                    .map(|e| e.kind.topic_type_code())
+                    .unwrap_or(0);
+                let version = if *board_version > 0 {
+                    *board_version
+                } else {
+                    latest_version
+                };
+                proto_unpin_group_topic_with_type(
+                    &s,
+                    &request.group_id,
+                    topic_id,
+                    topic_type,
+                    version,
+                )
+                .await
+            }
             GroupPinAction::MultiUnpin {
                 topic_ids,
                 board_version,
@@ -372,6 +410,127 @@ impl CoreEngine {
                     start_epoch,
                     &err,
                 )
+                .await),
+        }
+    }
+
+    pub async fn respond_to_reminder(
+        self: &Arc<Self>,
+        group_id: String,
+        event_id: String,
+        response_type: i32,
+    ) -> Result<(), CoreErrorDto> {
+        let scope_id = Some(group_id.clone());
+        if group_id.trim().is_empty() || event_id.trim().is_empty() {
+            return Err(self.emit_board_invalid_input(
+                "respond_to_reminder",
+                scope_id,
+                "Mã nhóm hoặc nhắc hẹn không hợp lệ",
+            ));
+        }
+
+        let (s, start_uin, start_epoch) = self.session_rpc_context();
+        match proto_respond_to_reminder(&s, &group_id, &event_id, response_type).await {
+            Ok(()) => {
+                if self.store.matches_account_epoch(&start_uin, start_epoch) {
+                    if let Ok(responses) = proto_list_reminder_responses(&s, &event_id).await {
+                        if self.store.matches_account_epoch(&start_uin, start_epoch) {
+                            self.emit(CoreEvent::ReminderResponsesLoaded { responses });
+                        }
+                    }
+                    self.refresh_group_board_and_pins(
+                        &s,
+                        &start_uin,
+                        start_epoch,
+                        &group_id,
+                        false,
+                    )
+                    .await;
+                }
+                Ok(())
+            }
+            Err(err) => Err(self
+                .handle_board_rpc_error(
+                    "respond_to_reminder",
+                    scope_id,
+                    &start_uin,
+                    start_epoch,
+                    &err,
+                )
+                .await),
+        }
+    }
+
+    pub async fn pin_message(
+        self: &Arc<Self>,
+        thread_id: String,
+        is_group: bool,
+        msg: ChatMessage,
+    ) -> Result<(), CoreErrorDto> {
+        let scope_id = Some(thread_id.clone());
+        let (s, start_uin, start_epoch) = self.session_rpc_context();
+        match proto_pin_chat_message(&s, &thread_id, is_group, &msg, &start_uin).await {
+            Ok(()) => {
+                if is_group {
+                    self.refresh_group_board_and_pins(
+                        &s,
+                        &start_uin,
+                        start_epoch,
+                        &thread_id,
+                        true,
+                    )
+                    .await;
+                } else {
+                    self.sync_thread_pinned_messages(
+                        &s,
+                        &start_uin,
+                        start_epoch,
+                        &thread_id,
+                        false,
+                    )
+                    .await;
+                }
+                Ok(())
+            }
+            Err(err) => Err(self
+                .handle_board_rpc_error("pin_message", scope_id, &start_uin, start_epoch, &err)
+                .await),
+        }
+    }
+
+    pub async fn unpin_message(
+        self: &Arc<Self>,
+        thread_id: String,
+        is_group: bool,
+        msg: ChatMessage,
+    ) -> Result<(), CoreErrorDto> {
+        let scope_id = Some(thread_id.clone());
+        let (s, start_uin, start_epoch) = self.session_rpc_context();
+        match proto_unpin_chat_message(&s, &thread_id, is_group, &msg).await {
+            Ok(()) => {
+                if is_group {
+                    self.refresh_group_board_and_pins(
+                        &s,
+                        &start_uin,
+                        start_epoch,
+                        &thread_id,
+                        true,
+                    )
+                    .await;
+                } else {
+                    self.sync_thread_pinned_messages(
+                        &s,
+                        &start_uin,
+                        start_epoch,
+                        &thread_id,
+                        false,
+                    )
+                    .await;
+                }
+                Ok(())
+            }
+            Err(err) => Err(self
+                .handle_board_rpc_error("unpin_message", scope_id, &start_uin, start_epoch, &err)
                 .await),
         }
     }

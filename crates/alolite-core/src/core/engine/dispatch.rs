@@ -660,6 +660,31 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 let _ = self.list_reminder_responses(event_id).await?;
             }
+            CoreCommand::RespondToReminder {
+                group_id,
+                event_id,
+                response_type,
+            } => {
+                self.require_authenticated().await?;
+                self.respond_to_reminder(group_id, event_id, response_type)
+                    .await?;
+            }
+            CoreCommand::PinMessage {
+                thread_id,
+                is_group,
+                msg,
+            } => {
+                self.require_authenticated().await?;
+                self.pin_message(thread_id, is_group, msg).await?;
+            }
+            CoreCommand::UnpinMessage {
+                thread_id,
+                is_group,
+                msg,
+            } => {
+                self.require_authenticated().await?;
+                self.unpin_message(thread_id, is_group, msg).await?;
+            }
         }
         Ok(())
     }

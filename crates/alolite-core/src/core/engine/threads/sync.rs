@@ -573,16 +573,7 @@ impl CoreEngine {
         if !is_send2me {
             match fetch_pinned_topics(&s, &group_id, is_group).await {
                 Ok(pinned) => {
-                    for m in &mut t.messages {
-                        if pinned.iter().any(|p| {
-                            (!p.id.is_empty() && p.id == m.id)
-                                || (!p.client_message_id.is_empty()
-                                    && p.client_message_id == m.client_message_id)
-                        }) {
-                            m.is_pinned = true;
-                        }
-                    }
-                    t.pinned_messages = pinned;
+                    crate::core::engine::board::apply_pinned_messages_to_thread(&mut t, pinned);
                 }
                 Err(e) => {
                     crate::logger::log_error("core::fetch_pinned_topics", &e.to_string());
