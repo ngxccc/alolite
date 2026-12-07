@@ -72,7 +72,8 @@ export const VI_CORE_ERROR_REASONS: Record<CoreErrorReason, string> = {
   product_photo_limit_exceeded: "Danh sách ảnh sản phẩm không hợp lệ (tối đa {max} ảnh).",
   invalid_product_photo_account_id: "Định danh tài khoản không hợp lệ để tải ảnh sản phẩm.",
   invalid_product_photo_path: "Đường dẫn ảnh sản phẩm không hợp lệ (chỉ chấp nhận tệp thường).",
-  invalid_product_photo_size: "Kích thước ảnh sản phẩm không hợp lệ (rỗng hoặc vượt quá {max_mb} MiB).",
+  invalid_product_photo_size:
+    "Kích thước ảnh sản phẩm không hợp lệ (rỗng hoặc vượt quá {max_mb} MiB).",
   invalid_product_photo_format: "Định dạng ảnh không hợp lệ (chỉ hỗ trợ JPEG, PNG, WebP).",
   product_response_missing_data: "Lỗi giao thức: phản hồi sản phẩm từ máy chủ thiếu dữ liệu.",
   product_photo_upload_missing_url: "Lỗi giao thức: máy chủ không trả về URL ảnh sản phẩm.",
