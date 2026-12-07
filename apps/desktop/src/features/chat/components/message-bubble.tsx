@@ -1,6 +1,20 @@
 import { useMemo } from "react";
 import { isSelectableMessage } from "@/features/chat/utils/multi-select";
-import { AlertCircle, Check, CheckCheck, Clock, Eye, Minus, Star, Undo2 } from "lucide-react";
+import {
+  AlarmClock,
+  AlertCircle,
+  Check,
+  CheckCheck,
+  Clock,
+  Eye,
+  Info,
+  Minus,
+  Pin,
+  Star,
+  StickyNote,
+  Undo2,
+} from "lucide-react";
+import { isMessagePinnedInThread } from "@/shared/domain/board";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { RichCardMedia } from "./rich-card";
 import { reactMessage } from "@/shared/commands";
@@ -49,7 +63,8 @@ import { ContextMenu, ContextMenuTrigger } from "@/shared/ui/context-menu";
 import { MessageReactionsChip } from "./message-reactions";
 import { MessageContextMenu } from "./message-actions";
 import { MessageText } from "./message-text";
-import { PollActivityPill, PollCard } from "./poll-card";
+import { PollActivityPill, PollCard } from "@/shared/components/poll-card";
+import { isReminderECard, ReminderChatCard } from "./reminder-chat-card";
 import type { ResolvedSender } from "./use-sender-lookup";
 
 interface MessageBubbleProps {
@@ -57,6 +72,7 @@ interface MessageBubbleProps {
   msgKey: string;
   thread: Thread;
   albumItems?: readonly TimelineMessageItem[];
+  stickerItems?: readonly TimelineMessageItem[];
   isGroupedWithPrev: boolean;
   highlighted: boolean;
   senderInfo: ResolvedSender | null;
@@ -163,6 +179,7 @@ export function MessageBubble({
   msgKey,
   thread,
   albumItems,
+  stickerItems,
   isGroupedWithPrev,
   highlighted,
   senderInfo,
@@ -185,7 +202,9 @@ export function MessageBubble({
   );
   const reactToMessage = useChatStore((s) => s.reactToMessage);
   const isAlbum = Boolean(albumItems && albumItems.length >= 2);
-  const selectionKeys = isAlbum ? (albumItems ?? []).map((item) => item.msgKey) : [msgKey];
+  const isStickerGroup = Boolean(stickerItems && stickerItems.length >= 2);
+  const groupedItems = isAlbum ? albumItems : isStickerGroup ? stickerItems : undefined;
+  const selectionKeys = groupedItems ? groupedItems.map((item) => item.msgKey) : [msgKey];
   const selectionMode = useChatStore((s) => s.selectionMode);
   const selectedKeyCount = useChatStore((s) => {
     if (!s.selectionMode) return 0;
@@ -215,11 +234,12 @@ export function MessageBubble({
   const startCall = useCallStore((s) => s.startCall);
   const canCallBack = !thread.is_group && !isCloudThread(thread);
   const antiPeekingActive = useUIStore(selectAntiPeekingActive);
+  const inChatSearchHighlight = useUIStore((s) => (s.inChatSearchOpen ? s.inChatSearchQuery : ""));
 
-  const lastAlbumMsg = isAlbum ? (albumItems?.[albumItems.length - 1]?.msg ?? msg) : msg;
+  const lastAlbumMsg = groupedItems ? (groupedItems[groupedItems.length - 1]?.msg ?? msg) : msg;
   const displayTime = lastAlbumMsg.time;
-  const mergedAlbumReactions = isAlbum
-    ? (albumItems ?? []).flatMap((item) => item.msg.reactions ?? [])
+  const mergedAlbumReactions = groupedItems
+    ? groupedItems.flatMap((item) => item.msg.reactions ?? [])
     : (msg.reactions ?? []);
 
   const handleReactionFor = (targetMsg: ChatMessage, reaction: string) => {
@@ -249,6 +269,99 @@ export function MessageBubble({
           onJumpToPrimary={onJumpToPrimaryPoll}
         />
       </div>
+    );
+  }
+  if (bubble.kind === "rich_card" && bubble.card.kind === "info_chat") {
+    const infoCard = bubble.card;
+    const titleText = infoCard.title || infoCard.description || "Thông báo hội thoại";
+    const isBoardNotification =
+      /ghi chú|nhắc hẹn/i.test(titleText) ||
+      infoCard.actions.some((a) => a.action_id === "action.open.reminder");
+    return (
+      <div
+        ref={setRef}
+        tabIndex={antiPeekingActive ? 0 : undefined}
+        className={cn(
+          "my-1 flex w-full justify-center px-3",
+          antiPeekingActive && ANTI_PEEKING_ITEM_BLUR_CLASS,
+        )}
+      >
+        <div
+          className={cn(
+            "inline-flex max-w-md flex-wrap items-center justify-center gap-1.5 rounded-full border border-border/60 bg-muted/60 px-3.5 py-1 text-center text-xs text-muted-foreground",
+            highlighted && "ring-2 ring-primary/60",
+          )}
+        >
+          {/ghi chú/i.test(titleText) ? (
+            <StickyNote className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+          ) : /nhắc hẹn/i.test(titleText) ? (
+            <AlarmClock className="h-3.5 w-3.5 shrink-0 text-destructive" aria-hidden="true" />
+          ) : (
+            <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          )}
+          <span>{titleText}</span>
+          {isBoardNotification ? (
+            <Button
+              type="button"
+              variant="link"
+              size="xs"
+              onClick={() => {
+                if (!useChatStore.getState().infoDrawerOpen) {
+                  useChatStore.getState().toggleInfoDrawer();
+                }
+                useUIStore.getState().setInfoDrawerView("board");
+              }}
+              className="h-auto px-0 py-0 text-xs font-medium"
+            >
+              Xem
+            </Button>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+  if (
+    bubble.kind === "rich_card" &&
+    bubble.card.kind === "e_card" &&
+    isReminderECard(bubble.card)
+  ) {
+    const centeredReminder = (
+      <div ref={setRef} className="my-1.5 flex w-full flex-col items-center px-3">
+        <div
+          tabIndex={antiPeekingActive ? 0 : undefined}
+          className={cn(
+            "w-full max-w-sm rounded-xl border border-border bg-card text-card-foreground shadow-xs",
+            highlighted && "ring-2 ring-primary/60",
+            antiPeekingActive && ANTI_PEEKING_BUBBLE_BLUR_CLASS,
+          )}
+        >
+          <ReminderChatCard card={bubble.card} thread={thread} />
+        </div>
+        <MessageReactionsChip reactions={msg.reactions} isOutgoing={false} />
+      </div>
+    );
+    const renderedReminder = (
+      <ContextMenu>
+        <ContextMenuTrigger render={centeredReminder} />
+        <MessageContextMenu
+          msg={msg}
+          msgKey={msgKey}
+          thread={thread}
+          onSelectReaction={handleReaction}
+          onViewSeenStatus={onOpenSeenStatus}
+        />
+      </ContextMenu>
+    );
+    if (!selectionMode) return renderedReminder;
+    return (
+      <SelectableBubbleRow
+        checked={selectionChecked}
+        ariaLabel={selectionChecked === true ? "Bỏ chọn nhắc hẹn" : "Chọn nhắc hẹn"}
+        indicatorTopClass="mt-3"
+        onToggle={handleToggleSelection}
+      >
+        {renderedReminder}
+      </SelectableBubbleRow>
     );
   }
   if (bubble.kind === "poll") {
@@ -305,7 +418,7 @@ export function MessageBubble({
     );
   }
   const isRecalled = bubble.kind === "recalled";
-  const isBareSticker = bubble.kind === "sticker";
+  const isBareSticker = bubble.kind === "sticker" || isStickerGroup;
   const isGifPhoto = bubble.kind === "photo" && !isAlbum && resolvePhotoMediaUrls(msg).isGif;
   const isBareGif = isGifPhoto && shouldHideMediaCaption(msg) && !msg.reply_to_text;
   const isBareMedia = isBareSticker || isBareGif;
@@ -338,6 +451,7 @@ export function MessageBubble({
       shouldHideMediaCaption(msg) &&
       !isGifPhoto);
   const isInlineTextTimestamp = bubble.kind === "text" && !msg.link_url?.trim();
+  const isPinned = isMessagePinnedInThread(thread, msg);
   const deliveryBadge =
     showDeliveryBadge || msg.delivery === "Failed" ? resolveDeliveryLabel(msg) : null;
   const isReadState =
@@ -460,6 +574,22 @@ export function MessageBubble({
 
           {bubble.kind === "recalled" ? (
             <span>Tin nhắn đã được thu hồi</span>
+          ) : isStickerGroup && stickerItems ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {stickerItems.map((item) => (
+                <ContextMenu key={item.msgKey}>
+                  <ContextMenuTrigger render={<div className="inline-flex" />}>
+                    <StickerMessageMedia msg={item.msg} />
+                  </ContextMenuTrigger>
+                  <MessageContextMenu
+                    msg={item.msg}
+                    msgKey={item.msgKey}
+                    thread={thread}
+                    onSelectReaction={(emoji) => handleReactionFor(item.msg, emoji)}
+                  />
+                </ContextMenu>
+              ))}
+            </div>
           ) : bubble.kind === "sticker" ? (
             <StickerMessageMedia msg={msg} />
           ) : bubble.kind === "rich_card" ? (
@@ -543,6 +673,7 @@ export function MessageBubble({
               <MessageText
                 msg={msg}
                 mentionNames={mentionNames}
+                highlightQuery={inChatSearchHighlight}
                 as="span"
                 className="wrap-anywhere select-text"
               />
@@ -559,6 +690,9 @@ export function MessageBubble({
                     Đã thu hồi
                   </span>
                 ) : null}
+                {isPinned ? (
+                  <Pin className="h-3 w-3 text-primary" aria-label="Tin nhắn đã ghim" />
+                ) : null}
                 {msg.is_starred ? <Star className="h-3 w-3 text-warning" /> : null}
                 {showInlineDeliveryIcon && deliveryBadge ? (
                   <DeliveryStatusIcon delivery={msg.delivery} label={deliveryBadge.label} />
@@ -574,6 +708,7 @@ export function MessageBubble({
                 <MessageText
                   msg={msg}
                   mentionNames={mentionNames}
+                  highlightQuery={inChatSearchHighlight}
                   className="wrap-anywhere select-text"
                 />
               ) : null}
@@ -604,6 +739,9 @@ export function MessageBubble({
                   Đã thu hồi
                 </span>
               ) : null}
+              {isPinned ? (
+                <Pin className="h-3 w-3 text-primary" aria-label="Tin nhắn đã ghim" />
+              ) : null}
               {msg.is_starred ? <Star className="h-3 w-3 text-warning" /> : null}
               {showInlineDeliveryIcon && deliveryBadge ? (
                 <DeliveryStatusIcon delivery={msg.delivery} label={deliveryBadge.label} />
@@ -620,6 +758,9 @@ export function MessageBubble({
                 <Undo2 className="h-2.5 w-2.5" aria-hidden="true" />
                 Đã thu hồi
               </span>
+            ) : null}
+            {isPinned ? (
+              <Pin className="h-3 w-3 text-primary" aria-label="Tin nhắn đã ghim" />
             ) : null}
             {msg.is_starred ? <Star className="h-3 w-3 text-warning" /> : null}
             {isBareGif && showInlineDeliveryIcon && deliveryBadge ? (
@@ -672,7 +813,7 @@ export function MessageBubble({
   );
 
   const renderedBubble =
-    isRecalled || isAlbum ? (
+    isRecalled || isAlbum || isStickerGroup ? (
       bubbleContent
     ) : (
       <ContextMenu>

@@ -2,6 +2,7 @@ import { Fragment, type ReactNode, useMemo } from "react";
 import { openSafeExternalUrl } from "@/shared/commands";
 import { stripFallbackMediaPrefix } from "@/shared/domain/messages";
 import type { ChatMessage } from "@/shared/types/ipc.generated";
+import { HighlightedText } from "@/shared/ui/highlighted-text";
 import { parseMessageMentions } from "@/features/chat/utils/mentions";
 import { parseRichTextNodes, type RichTextNode } from "@/features/chat/utils/rich-text";
 
@@ -30,17 +31,41 @@ function getInlineCodeClassName(isOutgoing: boolean): string {
   return "rounded bg-muted px-1 py-0.5 text-[0.9em]";
 }
 
+function getSearchHighlightClassName(isOutgoing: boolean): string {
+  if (isOutgoing) {
+    return "rounded-xs bg-bubble-out-foreground/25 px-0.5 font-semibold text-bubble-out-foreground";
+  }
+  return "rounded-xs bg-warning/30 px-0.5 font-semibold text-foreground";
+}
+
+function renderTextWithHighlight(
+  text: string,
+  highlightQuery: string | undefined,
+  highlightClassName: string,
+): ReactNode {
+  if (!highlightQuery?.trim()) return text;
+  return (
+    <HighlightedText text={text} query={highlightQuery} highlightClassName={highlightClassName} />
+  );
+}
+
 function renderRichTextNodes(
   nodes: RichTextNode[],
   keyPrefix: string,
   linkClassName: string,
   codeClassName: string,
+  highlightQuery: string | undefined,
+  highlightClassName: string,
 ): ReactNode[] {
   return nodes.map((node, idx) => {
     const key = `${keyPrefix}-${idx}`;
     switch (node.kind) {
       case "text":
-        return <Fragment key={key}>{node.text}</Fragment>;
+        return (
+          <Fragment key={key}>
+            {renderTextWithHighlight(node.text, highlightQuery, highlightClassName)}
+          </Fragment>
+        );
       case "link": {
         let safeHref: string | null = null;
         try {
@@ -52,7 +77,11 @@ function renderRichTextNodes(
           safeHref = null;
         }
         if (!safeHref) {
-          return <Fragment key={key}>{node.text}</Fragment>;
+          return (
+            <Fragment key={key}>
+              {renderTextWithHighlight(node.text, highlightQuery, highlightClassName)}
+            </Fragment>
+          );
         }
         return (
           <a
@@ -64,38 +93,66 @@ function renderRichTextNodes(
             }}
             className={linkClassName}
           >
-            {node.text}
+            {renderTextWithHighlight(node.text, highlightQuery, highlightClassName)}
           </a>
         );
       }
       case "code":
         return (
           <code key={key} className={codeClassName}>
-            {node.text}
+            {renderTextWithHighlight(node.text, highlightQuery, highlightClassName)}
           </code>
         );
       case "strong":
         return (
           <strong key={key} className="font-bold">
-            {renderRichTextNodes(node.children, key, linkClassName, codeClassName)}
+            {renderRichTextNodes(
+              node.children,
+              key,
+              linkClassName,
+              codeClassName,
+              highlightQuery,
+              highlightClassName,
+            )}
           </strong>
         );
       case "em":
         return (
           <em key={key} className="italic">
-            {renderRichTextNodes(node.children, key, linkClassName, codeClassName)}
+            {renderRichTextNodes(
+              node.children,
+              key,
+              linkClassName,
+              codeClassName,
+              highlightQuery,
+              highlightClassName,
+            )}
           </em>
         );
       case "underline":
         return (
           <u key={key} className="underline underline-offset-2">
-            {renderRichTextNodes(node.children, key, linkClassName, codeClassName)}
+            {renderRichTextNodes(
+              node.children,
+              key,
+              linkClassName,
+              codeClassName,
+              highlightQuery,
+              highlightClassName,
+            )}
           </u>
         );
       case "strike":
         return (
           <s key={key} className="line-through">
-            {renderRichTextNodes(node.children, key, linkClassName, codeClassName)}
+            {renderRichTextNodes(
+              node.children,
+              key,
+              linkClassName,
+              codeClassName,
+              highlightQuery,
+              highlightClassName,
+            )}
           </s>
         );
       default: {
@@ -109,11 +166,18 @@ function renderRichTextNodes(
 interface MessageTextProps {
   msg: Pick<ChatMessage, "text" | "is_outgoing" | "wire_ref" | "history_source">;
   mentionNames?: readonly string[];
+  highlightQuery?: string;
   className?: string;
   as?: "div" | "span";
 }
 
-export function MessageText({ msg, mentionNames, className, as = "div" }: MessageTextProps) {
+export function MessageText({
+  msg,
+  mentionNames,
+  highlightQuery,
+  className,
+  as = "div",
+}: MessageTextProps) {
   const segments = useMemo(() => {
     const raw = parseMessageMentions(msg, mentionNames);
     const first = raw[0];
@@ -125,16 +189,28 @@ export function MessageText({ msg, mentionNames, className, as = "div" }: Messag
   }, [msg, mentionNames]);
   const linkClassName = getInlineLinkClassName(msg.is_outgoing);
   const codeClassName = getInlineCodeClassName(msg.is_outgoing);
+  const highlightClassName = getSearchHighlightClassName(msg.is_outgoing);
   const content = segments.map((segment, index) => {
     switch (segment.kind) {
       case "text": {
         const nodes = parseRichTextNodes(segment.text);
         if (nodes.length === 1 && nodes[0]?.kind === "text") {
-          return <Fragment key={index}>{segment.text}</Fragment>;
+          return (
+            <Fragment key={index}>
+              {renderTextWithHighlight(segment.text, highlightQuery, highlightClassName)}
+            </Fragment>
+          );
         }
         return (
           <Fragment key={index}>
-            {renderRichTextNodes(nodes, `${index}`, linkClassName, codeClassName)}
+            {renderRichTextNodes(
+              nodes,
+              `${index}`,
+              linkClassName,
+              codeClassName,
+              highlightQuery,
+              highlightClassName,
+            )}
           </Fragment>
         );
       }
@@ -145,7 +221,7 @@ export function MessageText({ msg, mentionNames, className, as = "div" }: Messag
             data-mention={segment.isAll ? "all" : "user"}
             className={getMentionClassName(msg.is_outgoing, segment.isAll)}
           >
-            {segment.text}
+            {renderTextWithHighlight(segment.text, highlightQuery, highlightClassName)}
           </span>
         );
       default: {

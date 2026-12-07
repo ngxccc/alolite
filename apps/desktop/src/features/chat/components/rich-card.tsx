@@ -147,6 +147,13 @@ function ActionRow({
                 useUIStore.getState().setInfoDrawerView("manage");
                 return;
               }
+              if (act.action_id === "action.open.reminder") {
+                if (!useChatStore.getState().infoDrawerOpen) {
+                  useChatStore.getState().toggleInfoDrawer();
+                }
+                useUIStore.getState().setInfoDrawerView("board");
+                return;
+              }
               if (act.action_id === "action.open.sendsticker") {
                 const { selectedThreadId, threadsById } = useChatStore.getState();
                 const activeThread = selectedThreadId ? threadsById[selectedThreadId] : undefined;

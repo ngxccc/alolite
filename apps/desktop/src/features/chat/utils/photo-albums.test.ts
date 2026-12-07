@@ -62,4 +62,39 @@ describe("buildChatTimelineEntries", () => {
       expect(capped[1].items).toHaveLength(2);
     }
   });
+
+  it("groups consecutive stickers from the same sender with max 3 per row", () => {
+    const base = 1_700_000_000_000;
+    const stickerMsg = (id: string, ts: number, patch: Partial<ChatMessage> = {}): ChatMessage => ({
+      id,
+      sender: "u-1",
+      text: "[Nhãn dán]",
+      time: "09:36",
+      is_outgoing: false,
+      ts,
+      sticker_id: 1001,
+      sticker_cate_id: 10,
+      sticker_type: 1,
+      ...patch,
+    });
+
+    const five = Array.from({ length: 5 }, (_, i) => stickerMsg(`s${i}`, base + i * 1_000));
+    const entries = buildChatTimelineEntries(five, new Set(), resolveKey, dayKey);
+    expect(entries).toHaveLength(2);
+    expect(entries[0]?.kind).toBe("sticker_group");
+    expect(entries[1]?.kind).toBe("sticker_group");
+    if (entries[0]?.kind === "sticker_group" && entries[1]?.kind === "sticker_group") {
+      expect(entries[0].items).toHaveLength(3);
+      expect(entries[1].items).toHaveLength(2);
+    }
+
+    const withReply = [
+      stickerMsg("s1", base),
+      stickerMsg("s2", base + 1_000, { reply_to_text: "Trả lời" }),
+      stickerMsg("s3", base + 2_000),
+    ];
+    const splitEntries = buildChatTimelineEntries(withReply, new Set(), resolveKey, dayKey);
+    expect(splitEntries.every((e) => e.kind === "single")).toBe(true);
+    expect(splitEntries).toHaveLength(3);
+  });
 });
