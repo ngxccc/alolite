@@ -1,9 +1,10 @@
 use std::collections::HashSet;
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::protocol::business::sanitize_catalog_relative_path;
 use crate::protocol::registry::business_profile as reg;
 use crate::protocol::session::Session;
@@ -178,7 +179,12 @@ struct EnterpriseRecordWireData {
 pub fn encode_get_biz_account_params(friend_id: &str) -> Result<Value> {
     let fid = friend_id.trim();
     if fid.is_empty() {
-        bail!("ID người dùng không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidUserId,
+            "invalid user id",
+        )
+        .into());
     }
     Ok(obj(&[("fid", json!(fid))]))
 }
@@ -193,7 +199,12 @@ pub fn encode_enterprise_profiles_params(uids: &[String]) -> Result<Value> {
         }
     }
     if normalized.is_empty() {
-        bail!("Danh sách UID không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidUidList,
+            "invalid UID list",
+        )
+        .into());
     }
     Ok(obj(&[("uids", json!(normalized))]))
 }
@@ -509,5 +520,23 @@ mod tests {
             err.downcast_ref::<SessionError>().map(|e| e.code),
             Some(12074)
         );
+    }
+
+    #[test]
+    fn validation_errors_emit_typed_core_reasons() {
+        let err_uid = encode_get_biz_account_params("   ").expect_err("empty fid must fail");
+        let typed_uid = err_uid
+            .downcast_ref::<TypedCoreError>()
+            .expect("must return TypedCoreError");
+        assert_eq!(typed_uid.code, CoreErrorCode::InvalidInput);
+        assert_eq!(typed_uid.reason, Some(CoreErrorReason::InvalidUserId));
+
+        let err_list = encode_enterprise_profiles_params(&[" ".to_string()])
+            .expect_err("empty list must fail");
+        let typed_list = err_list
+            .downcast_ref::<TypedCoreError>()
+            .expect("must return TypedCoreError");
+        assert_eq!(typed_list.code, CoreErrorCode::InvalidInput);
+        assert_eq!(typed_list.reason, Some(CoreErrorReason::InvalidUidList));
     }
 }

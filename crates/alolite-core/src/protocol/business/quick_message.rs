@@ -1,7 +1,8 @@
-use anyhow::{bail, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::protocol::registry;
 use crate::protocol::session::{Session, SessionError};
 use crate::protocol::wire::{require_login, unwrap_data, val_i64, ErrorEnvelopeWireData, WireData};
@@ -169,7 +170,12 @@ pub fn sort_quick_messages(items: &mut [QuickMessageItem]) {
 fn validate_keyword(raw: &str) -> Result<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        bail!("Từ khóa tin nhắn nhanh không hợp lệ (không được để trống)");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidQuickMessageKeyword,
+            "quick message keyword must not be empty",
+        )
+        .into());
     }
     Ok(trimmed.to_string())
 }
@@ -177,21 +183,36 @@ fn validate_keyword(raw: &str) -> Result<String> {
 fn validate_title(raw: &str) -> Result<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        bail!("Nội dung tin nhắn nhanh không hợp lệ (không được để trống)");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidQuickMessageTitle,
+            "quick message title must not be empty",
+        )
+        .into());
     }
     Ok(trimmed.to_string())
 }
 
 fn validate_item_id(id: i64) -> Result<i64> {
     if id <= 0 {
-        bail!("ID tin nhắn nhanh không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidQuickMessageId,
+            "invalid quick message id",
+        )
+        .into());
     }
     Ok(id)
 }
 
 fn validate_item_ids(ids: &[i64]) -> Result<Vec<i64>> {
     if ids.is_empty() {
-        bail!("Danh sách ID tin nhắn nhanh không hợp lệ (không được để trống)");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidQuickMessageIdList,
+            "quick message id list must not be empty",
+        )
+        .into());
     }
     let mut out = Vec::with_capacity(ids.len());
     for &id in ids {
@@ -208,7 +229,11 @@ fn parse_optional_media_json(raw: Option<&str>) -> Result<Option<Value>> {
         return Ok(None);
     };
     let val: Value = serde_json::from_str(s).map_err(|e| {
-        anyhow::anyhow!("Định dạng media_json của tin nhắn nhanh không hợp lệ: {e}")
+        anyhow::Error::new(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidQuickMessageMediaJson,
+            format!("invalid quick message media_json: {e}"),
+        ))
     })?;
     if val.is_null() {
         return Ok(None);
@@ -343,7 +368,12 @@ fn parse_item(raw: &Value) -> Option<QuickMessageItem> {
 
 pub fn encode_list_params(version: i64, lang: i32, imei: &str) -> Result<Value> {
     if version < 0 {
-        bail!("Phiên bản đồng bộ tin nhắn nhanh không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidQuickMessageSyncVersion,
+            "invalid quick message sync version",
+        )
+        .into());
     }
     Ok(json!({
         "version": version,
@@ -526,7 +556,13 @@ pub fn parse_mutation_response(
     let id = val_i64(wire.id.as_ref().or(wire.item_id.as_ref()))
         .or(fallback_id)
         .filter(|&v| v > 0)
-        .ok_or_else(|| anyhow::anyhow!("Phản hồi máy chủ không chứa ID tin nhắn nhanh hợp lệ"))?;
+        .ok_or_else(|| {
+            TypedCoreError::with_reason(
+                CoreErrorCode::Protocol,
+                CoreErrorReason::QuickMessageResponseMissingId,
+                "quick message mutation response missing valid id",
+            )
+        })?;
 
     let raw_json = if data.is_object() {
         data.to_string()
@@ -1123,5 +1159,46 @@ mod tests {
         assert!(raw_req.starts_with("GET /api/quickmessage/delete?"));
         let params = extract_decrypted_query_params(&raw_req);
         assert_eq!(params["itemIds"], json!([55]));
+    }
+
+    #[test]
+    fn validation_and_protocol_errors_emit_typed_core_reasons() {
+        let bad_draft = QuickMessageCreateDraft {
+            keyword: "hi".to_string(),
+            title: "hello".to_string(),
+            media_json: Some("{not-json".to_string()),
+        };
+        let err = encode_create_params(&bad_draft, "imei-1").expect_err("bad media_json must fail");
+        let typed = err
+            .downcast_ref::<TypedCoreError>()
+            .expect("must return TypedCoreError");
+        assert_eq!(typed.code, CoreErrorCode::InvalidInput);
+        assert_eq!(
+            typed.reason,
+            Some(CoreErrorReason::InvalidQuickMessageMediaJson)
+        );
+
+        let err_ver = encode_list_params(-1, 0, "imei-1").expect_err("negative version must fail");
+        let typed_ver = err_ver
+            .downcast_ref::<TypedCoreError>()
+            .expect("must return TypedCoreError");
+        assert_eq!(typed_ver.code, CoreErrorCode::InvalidInput);
+        assert_eq!(
+            typed_ver.reason,
+            Some(CoreErrorReason::InvalidQuickMessageSyncVersion)
+        );
+
+        let empty_resp = json!({ "error_code": 0, "data": {} });
+        let err_proto =
+            parse_mutation_response(&empty_resp, None, "hi", "hello", None, 0, "create failed")
+                .expect_err("missing id must fail");
+        let typed_proto = err_proto
+            .downcast_ref::<TypedCoreError>()
+            .expect("must return TypedCoreError");
+        assert_eq!(typed_proto.code, CoreErrorCode::Protocol);
+        assert_eq!(
+            typed_proto.reason,
+            Some(CoreErrorReason::QuickMessageResponseMissingId)
+        );
     }
 }

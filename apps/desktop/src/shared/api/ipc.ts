@@ -2,7 +2,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { formatCoreErrorReason, VI_CORE_ERROR_REASONS, VI_CORE_ERRORS } from "@/shared/i18n/vi";
+import {
+  formatCoreErrorReason,
+  VI_CORE_ERROR_REASONS,
+  VI_CORE_ERRORS,
+} from "@/shared/i18n/error-dictionary";
 import type {
   AccountPrivacyPatch,
   AccountPrivacySettings,

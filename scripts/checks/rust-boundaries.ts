@@ -730,7 +730,7 @@ const ERROR_CTOR_START_RE =
 
 // Shrinking ratchet for pre-existing Vietnamese literals inside backend error constructors.
 // Lower this cap as legacy call sites are migrated to TypedCoreError / CoreErrorCode.
-export const VIETNAMESE_ERROR_CONSTRUCTOR_RATCHET_MAX = 114;
+export const VIETNAMESE_ERROR_CONSTRUCTOR_RATCHET_MAX = 87;
 
 export function evaluateVietnameseInErrorConstructors(
   relPath: string,

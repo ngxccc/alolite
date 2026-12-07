@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { formatIpcError } from "@/shared/api/ipc";
-import { VI_CORE_ERROR_REASONS, VI_CORE_ERRORS } from "@/shared/i18n/vi";
+import { VI_CORE_ERROR_REASONS, VI_CORE_ERRORS } from "@/shared/i18n/error-dictionary";
 
 describe("formatIpcError", () => {
   it("formats typed CoreErrorReason with parameter interpolation before raw message", () => {
@@ -66,6 +66,48 @@ describe("formatIpcError", () => {
   it("falls back to VI_CORE_ERRORS.Internal for unrecognized plain objects", () => {
     expect(formatIpcError({})).toBe(VI_CORE_ERRORS.Internal);
     expect(formatIpcError({ code: "UnknownCode", message: "" })).toBe(VI_CORE_ERRORS.Internal);
+  });
+
+  it("maps newly migrated business CoreErrorReason variants from error-dictionary", () => {
+    expect(
+      formatIpcError({
+        code: "InvalidInput",
+        reason: "auto_reply_time_range_invalid",
+        message: "auto-reply time range must be 0/0 or start_time < end_time",
+      }),
+    ).toBe(VI_CORE_ERROR_REASONS.auto_reply_time_range_invalid);
+    expect(
+      formatIpcError({
+        code: "InvalidInput",
+        reason: "invalid_quick_message_media_json",
+        message: "invalid quick message media_json: EOF",
+      }),
+    ).toBe(VI_CORE_ERROR_REASONS.invalid_quick_message_media_json);
+    expect(
+      formatIpcError({
+        code: "Protocol",
+        reason: "catalog_response_missing_data",
+        message: "protocol error: catalog mutation response missing item data",
+      }),
+    ).toBe(VI_CORE_ERROR_REASONS.catalog_response_missing_data);
+    expect(
+      formatIpcError({
+        code: "InvalidInput",
+        reason: "invalid_uid_list",
+        message: "invalid UID list",
+      }),
+    ).toBe(VI_CORE_ERROR_REASONS.invalid_uid_list);
+  });
+
+  it("preserves template placeholder when param value is blank", () => {
+    expect(
+      formatIpcError({
+        code: "InvalidInput",
+        reason: "product_photo_limit_exceeded",
+        params: { max: "   " },
+        message: "too many photos",
+      }),
+    ).toBe(VI_CORE_ERROR_REASONS.product_photo_limit_exceeded);
   });
 
   it("handles standard Error instances and plain strings", () => {

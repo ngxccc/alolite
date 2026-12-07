@@ -1,7 +1,8 @@
-use anyhow::{bail, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::protocol::registry;
 use crate::protocol::session::Session;
 use crate::protocol::wire::{
@@ -194,7 +195,12 @@ fn normalize_cli_lang(cli_lang: Option<&str>) -> &str {
 
 fn validate_rule_id(id: i64) -> Result<i64> {
     if id <= 0 {
-        bail!("ID quy tắc trả lời tự động không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidAutoReplyRuleId,
+            "invalid auto-reply rule id",
+        )
+        .into());
     }
     Ok(id)
 }
@@ -202,21 +208,43 @@ fn validate_rule_id(id: i64) -> Result<i64> {
 fn validate_draft(draft: &ServerAutoReplyDraft) -> Result<ValidatedDraft> {
     let content = draft.content.trim().to_string();
     if content.is_empty() {
-        bail!("Nội dung trả lời tự động không được để trống");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::AutoReplyContentEmpty,
+            "auto-reply content must not be empty",
+        )
+        .into());
     }
 
     if draft.start_time < 0 || draft.end_time < 0 {
-        bail!("Thời gian bắt đầu và kết thúc không được âm");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::AutoReplyTimeNegative,
+            "auto-reply start_time and end_time must not be negative",
+        )
+        .into());
     }
     match (draft.start_time, draft.end_time) {
         (0, 0) => {}
         (start, end) if start > 0 && end > 0 && start < end => {}
-        _ => bail!("Khoảng thời gian phải để 0/0 (luôn bật) hoặc start_time < end_time"),
+        _ => {
+            return Err(TypedCoreError::with_reason(
+                CoreErrorCode::InvalidInput,
+                CoreErrorReason::AutoReplyTimeRangeInvalid,
+                "auto-reply time range must be 0/0 or start_time < end_time",
+            )
+            .into());
+        }
     }
 
     if let ServerAutoReplyScope::Other(code) = draft.scope {
         if code < 0 {
-            bail!("Phạm vi áp dụng (scope) không hợp lệ");
+            return Err(TypedCoreError::with_reason(
+                CoreErrorCode::InvalidInput,
+                CoreErrorReason::InvalidAutoReplyScope,
+                "invalid auto-reply scope",
+            )
+            .into());
         }
     }
 
@@ -224,7 +252,12 @@ fn validate_draft(draft: &ServerAutoReplyDraft) -> Result<ValidatedDraft> {
     for entry in &draft.recurrence {
         let trimmed = entry.trim();
         if trimmed.is_empty() {
-            bail!("Lịch lặp lại (recurrence) không được chứa mục trống");
+            return Err(TypedCoreError::with_reason(
+                CoreErrorCode::InvalidInput,
+                CoreErrorReason::AutoReplyRecurrenceEntryEmpty,
+                "auto-reply recurrence must not contain empty entries",
+            )
+            .into());
         }
         recurrence.push(trimmed.to_string());
     }
@@ -233,7 +266,12 @@ fn validate_draft(draft: &ServerAutoReplyDraft) -> Result<ValidatedDraft> {
     for raw_uid in &draft.uids {
         let trimmed = raw_uid.trim();
         if trimmed.is_empty() {
-            bail!("Danh sách người nhận (uids) không được chứa ID trống");
+            return Err(TypedCoreError::with_reason(
+                CoreErrorCode::InvalidInput,
+                CoreErrorReason::AutoReplyUidEmpty,
+                "auto-reply uids must not contain empty IDs",
+            )
+            .into());
         }
         if !uids.iter().any(|existing| existing == trimmed) {
             uids.push(trimmed.to_string());
@@ -241,10 +279,20 @@ fn validate_draft(draft: &ServerAutoReplyDraft) -> Result<ValidatedDraft> {
     }
 
     if draft.scope.requires_uids() && uids.is_empty() {
-        bail!("Phạm vi người nhận đã chọn yêu cầu ít nhất một UID");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::AutoReplyScopeRequiresUids,
+            "selected auto-reply scope requires at least one UID",
+        )
+        .into());
     }
     if draft.scope.forbids_uids() && !uids.is_empty() {
-        bail!("Phạm vi áp dụng này không hỗ trợ danh sách UID cụ thể");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::AutoReplyScopeForbidsUids,
+            "selected auto-reply scope does not allow specific UIDs",
+        )
+        .into());
     }
 
     Ok(ValidatedDraft {
@@ -458,7 +506,12 @@ pub fn parse_mutation_response(
         return Ok(valid.into_rule(id, 0, 0, 0));
     }
 
-    bail!("Phản hồi tạo quy tắc trả lời tự động không chứa ID hợp lệ")
+    Err(TypedCoreError::with_reason(
+        CoreErrorCode::Protocol,
+        CoreErrorReason::AutoReplyResponseMissingId,
+        "auto-reply mutation response missing valid rule id",
+    )
+    .into())
 }
 
 pub fn parse_delete_response(resp: &Value, requested_id: i64) -> Result<i64> {
@@ -909,5 +962,43 @@ mod tests {
             let decoded = decode_query_params(&reqs[0].target);
             assert_eq!(decoded, json!({"cliLang": "vi", "id": 55}));
         }
+    }
+
+    #[test]
+    fn validation_and_protocol_errors_emit_typed_core_reasons() {
+        let mut bad_time = sample_draft();
+        bad_time.start_time = 200;
+        bad_time.end_time = 100;
+        let err = encode_create_params(&bad_time, None).expect_err("bad range must fail");
+        let typed = err
+            .downcast_ref::<TypedCoreError>()
+            .expect("must return TypedCoreError");
+        assert_eq!(typed.code, CoreErrorCode::InvalidInput);
+        assert_eq!(
+            typed.reason,
+            Some(CoreErrorReason::AutoReplyTimeRangeInvalid)
+        );
+
+        let err_id = encode_delete_params(0, None).expect_err("zero id must fail");
+        let typed_id = err_id
+            .downcast_ref::<TypedCoreError>()
+            .expect("must return TypedCoreError");
+        assert_eq!(typed_id.code, CoreErrorCode::InvalidInput);
+        assert_eq!(
+            typed_id.reason,
+            Some(CoreErrorReason::InvalidAutoReplyRuleId)
+        );
+
+        let empty_resp = json!({ "error_code": 0, "data": {} });
+        let err_proto = parse_mutation_response(&empty_resp, None, &sample_draft())
+            .expect_err("missing id must fail");
+        let typed_proto = err_proto
+            .downcast_ref::<TypedCoreError>()
+            .expect("must return TypedCoreError");
+        assert_eq!(typed_proto.code, CoreErrorCode::Protocol);
+        assert_eq!(
+            typed_proto.reason,
+            Some(CoreErrorReason::AutoReplyResponseMissingId)
+        );
     }
 }

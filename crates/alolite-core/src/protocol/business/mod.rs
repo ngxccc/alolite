@@ -3,8 +3,9 @@ pub mod catalog;
 pub mod product;
 pub mod profile;
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::protocol::messaging::attachments::is_zalo_photo_cdn_url;
 pub mod quick_message;
 
@@ -55,13 +56,28 @@ fn is_allowed_zalo_photo_host(host: &str) -> bool {
 pub(super) fn validate_zalo_photo_url(raw: &str) -> Result<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        bail!("URL ảnh sản phẩm không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidProductPhotoUrl,
+            "invalid product photo URL",
+        )
+        .into());
     }
-    let parsed = reqwest::Url::parse(trimmed)
-        .map_err(|_parse_err| anyhow::anyhow!("URL ảnh sản phẩm không hợp lệ"))?;
+    let parsed = reqwest::Url::parse(trimmed).map_err(|_parse_err| {
+        TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidProductPhotoUrl,
+            "invalid product photo URL",
+        )
+    })?;
     let host_ok = parsed.host_str().is_some_and(is_allowed_zalo_photo_host);
     if parsed.scheme() != "https" || !host_ok || !is_zalo_photo_cdn_url(trimmed) {
-        bail!("URL ảnh sản phẩm không hợp lệ (chỉ chấp nhận HTTPS trên CDN ảnh Zalo)");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidProductPhotoCdnUrl,
+            "invalid product photo URL: only HTTPS Zalo CDN URLs are accepted",
+        )
+        .into());
     }
     Ok(trimmed.to_string())
 }

@@ -1,7 +1,8 @@
-use anyhow::{bail, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::protocol::business::{
     sanitize_catalog_relative_path, sanitize_optional_photo_url, validate_zalo_photo_url,
 };
@@ -137,7 +138,12 @@ pub fn encode_create_catalog_params(
 ) -> Result<Value> {
     let name = catalog_name.trim();
     if name.is_empty() {
-        bail!("Tên danh mục không hợp lệ (không được để trống)");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidCatalogName,
+            "catalog name must not be empty",
+        )
+        .into());
     }
     let photo = match catalog_photo.map(str::trim).filter(|s| !s.is_empty()) {
         Some(url) => validate_zalo_photo_url(url)?,
@@ -156,11 +162,21 @@ pub fn encode_update_catalog_params(
 ) -> Result<Value> {
     let id = catalog_id.trim();
     if id.is_empty() {
-        bail!("ID danh mục không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidCatalogId,
+            "invalid catalog id",
+        )
+        .into());
     }
     let name = catalog_name.trim();
     if name.is_empty() {
-        bail!("Tên danh mục không hợp lệ (không được để trống)");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidCatalogName,
+            "catalog name must not be empty",
+        )
+        .into());
     }
     let photo = match catalog_photo.map(str::trim).filter(|s| !s.is_empty()) {
         Some(url) => validate_zalo_photo_url(url)?,
@@ -176,7 +192,12 @@ pub fn encode_update_catalog_params(
 pub fn encode_delete_catalog_params(catalog_id: &str) -> Result<Value> {
     let id = catalog_id.trim();
     if id.is_empty() {
-        bail!("ID danh mục không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidCatalogId,
+            "invalid catalog id",
+        )
+        .into());
     }
     Ok(obj(&[("catalog_id", json!(id))]))
 }
@@ -204,7 +225,12 @@ pub fn parse_catalog_mutation_response(resp: &Value) -> Result<CatalogMutationRe
     let wire = CatalogMutationWireData::from_value(data);
     let item_val = wire.item.as_ref().unwrap_or(data);
     let Some(item) = parse_catalog_item(item_val) else {
-        bail!("Lỗi giao thức: phản hồi danh mục từ máy chủ thiếu dữ liệu");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::Protocol,
+            CoreErrorReason::CatalogResponseMissingData,
+            "protocol error: catalog mutation response missing item data",
+        )
+        .into());
     };
     Ok(CatalogMutationResult {
         item,
@@ -438,6 +464,39 @@ mod tests {
         assert_eq!(
             extract_form_params(&cap2.lock().expect("lock")),
             json!({"catalog_name": "Tea", "catalog_photo": ""})
+        );
+    }
+
+    #[test]
+    fn validation_and_protocol_errors_emit_typed_core_reasons() {
+        let err_name = encode_create_catalog_params("  ", None).expect_err("empty name must fail");
+        let typed_name = err_name
+            .downcast_ref::<TypedCoreError>()
+            .expect("must return TypedCoreError");
+        assert_eq!(typed_name.code, CoreErrorCode::InvalidInput);
+        assert_eq!(typed_name.reason, Some(CoreErrorReason::InvalidCatalogName));
+
+        let err_cdn = encode_create_catalog_params("Tea", Some("https://example.com/a.jpg"))
+            .expect_err("non-zalo cdn url must fail");
+        let typed_cdn = err_cdn
+            .downcast_ref::<TypedCoreError>()
+            .expect("must return TypedCoreError");
+        assert_eq!(typed_cdn.code, CoreErrorCode::InvalidInput);
+        assert_eq!(
+            typed_cdn.reason,
+            Some(CoreErrorReason::InvalidProductPhotoCdnUrl)
+        );
+
+        let empty_resp = json!({ "error_code": 0, "data": {} });
+        let err_proto = parse_catalog_mutation_response(&empty_resp)
+            .expect_err("missing catalog item must fail");
+        let typed_proto = err_proto
+            .downcast_ref::<TypedCoreError>()
+            .expect("must return TypedCoreError");
+        assert_eq!(typed_proto.code, CoreErrorCode::Protocol);
+        assert_eq!(
+            typed_proto.reason,
+            Some(CoreErrorReason::CatalogResponseMissingData)
         );
     }
 }

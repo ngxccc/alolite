@@ -490,25 +490,25 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.sync_server_auto_reply_rules()
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::CreateServerAutoReplyRule { draft } => {
                 self.require_authenticated().await?;
                 self.create_server_auto_reply_rule(draft)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::UpdateServerAutoReplyRule { id, draft } => {
                 self.require_authenticated().await?;
                 self.update_server_auto_reply_rule(id, draft)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::DeleteServerAutoReplyRule { id } => {
                 self.require_authenticated().await?;
                 self.delete_server_auto_reply_rule(id)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::Business(biz_cmd) => {
                 self.require_authenticated().await?;
