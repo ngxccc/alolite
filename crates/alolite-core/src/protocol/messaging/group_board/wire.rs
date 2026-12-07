@@ -19,7 +19,7 @@ pub fn ensure_board_ok_code(resp: &Value, context: &str) -> Result<()> {
         return Ok(());
     }
     if code == ERROR_CODE_INVALID_GROUP {
-        bail!("Nhóm không tồn tại hoặc bạn không có quyền truy cập (error_code=161)");
+        bail!("Group does not exist or access denied (error_code=161)");
     }
     let message = field_str(envelope.error_message.as_ref()).unwrap_or_default();
     let detail = if message.is_empty() {
@@ -27,7 +27,7 @@ pub fn ensure_board_ok_code(resp: &Value, context: &str) -> Result<()> {
     } else {
         format!("error_code={code} ({message})")
     };
-    bail!("{context} thất bại: {detail}")
+    bail!("{context} failed: {detail}")
 }
 
 pub fn merge_topic_params_json(req: &SaveGroupTopicRequest) -> String {
@@ -277,7 +277,7 @@ pub fn parse_topic_value(
 }
 
 pub fn parse_board_list_response(resp: &Value, group_id: &str) -> Result<(Vec<BoardTopic>, u32)> {
-    ensure_board_ok_code(resp, "Tải bảng tin nhóm")?;
+    ensure_board_ok_code(resp, "list_group_board")?;
     let data = unwrap_data(resp);
     let wire = BoardListResponseWireData::from_value(data);
     let raw_items = wire
@@ -301,7 +301,7 @@ pub fn parse_board_list_response(resp: &Value, group_id: &str) -> Result<(Vec<Bo
 }
 
 pub fn parse_group_reminders_response(resp: &Value, group_id: &str) -> Result<Vec<BoardTopic>> {
-    ensure_board_ok_code(resp, "Tải danh sách nhắc hẹn nhóm")?;
+    ensure_board_ok_code(resp, "list_group_reminders")?;
     let raw_data = unwrap_data(resp);
     let data = match raw_data {
         Value::String(s) => serde_json::from_str::<Value>(s).unwrap_or(Value::Null),
@@ -324,7 +324,7 @@ pub fn parse_group_reminders_response(resp: &Value, group_id: &str) -> Result<Ve
 }
 
 pub fn parse_pin_list_entries(resp: &Value) -> Result<(Vec<PinnedTopicEntry>, i64, Vec<Value>)> {
-    ensure_board_ok_code(resp, "Tải danh sách mục ghim")?;
+    ensure_board_ok_code(resp, "list_group_pins")?;
     let data = unwrap_data(resp);
     let wire = PinListResponseWireData::from_value(data);
     let board_version = val_i64(wire.board_version.as_ref()).unwrap_or(0);
@@ -374,7 +374,7 @@ pub fn parse_pin_list_entries(resp: &Value) -> Result<(Vec<PinnedTopicEntry>, i6
 }
 
 pub fn parse_reminder_responses(resp: &Value, event_id: &str) -> Result<ReminderResponses> {
-    ensure_board_ok_code(resp, "Tải danh sách phản hồi nhắc hẹn")?;
+    ensure_board_ok_code(resp, "list_reminder_responses")?;
     let data = unwrap_data(resp);
     let wire = ReminderResponsesWireData::from_value(data);
     let to_uids = |list: Option<Vec<Value>>| -> Vec<String> {
@@ -539,7 +539,7 @@ mod tests {
     #[test]
     fn parse_error_envelope_maps_error_161_invalid_group() {
         let resp = json!({ "error_code": 161, "error_message": "invalid group" });
-        let err = ensure_board_ok_code(&resp, "Tải bảng tin").unwrap_err();
+        let err = ensure_board_ok_code(&resp, "list_group_board").unwrap_err();
         assert!(err.to_string().contains("161"));
     }
 
