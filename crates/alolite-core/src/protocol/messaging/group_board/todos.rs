@@ -5,7 +5,9 @@ use serde_json::{json, Map, Value};
 
 use crate::protocol::registry::personal_board as pb_cmd;
 use crate::protocol::session::Session;
-use crate::protocol::wire::{field_str, obj, require_login, unwrap_data, val_i64, WireData};
+use crate::protocol::wire::{
+    field_str, obj, require_login, unwrap_data, val_i64, ErrorEnvelopeWireData, WireData,
+};
 
 use super::wire::ensure_board_ok_code;
 use super::{
@@ -130,6 +132,8 @@ impl SavePersonalTodoRequest {
 pub struct PersonalTodoVerifyPage {
     pub todos: Vec<PersonalTodo>,
     pub scroll_id: String,
+    #[serde(default)]
+    pub feature_disabled: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -330,6 +334,11 @@ pub fn parse_oneone_reminders_response(
     resp: &Value,
     thread_id: &str,
 ) -> Result<Vec<OneOnOneReminder>> {
+    let envelope = ErrorEnvelopeWireData::parse(resp);
+    if val_i64(envelope.error_code.as_ref()) == Some(-1) {
+        // Zalo `/api/board/oneone/list` returns `error_code=-1` when the 1:1 thread has no reminders.
+        return Ok(Vec::new());
+    }
     ensure_board_ok_code(resp, "list_oneone_reminders")?;
     let raw_data = unwrap_data(resp);
     let data = match raw_data {
@@ -384,6 +393,7 @@ pub fn parse_personal_todos_response(resp: &Value) -> Result<PersonalTodoVerifyP
         .and_then(Value::as_array)
         .or_else(|| data.get("items").and_then(Value::as_array))
         .or_else(|| data.get("todos").and_then(Value::as_array))
+        .or_else(|| data.get("data").and_then(Value::as_array))
         .or_else(|| data.as_array())
         .cloned()
         .unwrap_or_default();
@@ -392,6 +402,7 @@ pub fn parse_personal_todos_response(resp: &Value) -> Result<PersonalTodoVerifyP
     Ok(PersonalTodoVerifyPage {
         todos: items.iter().filter_map(parse_personal_todo).collect(),
         scroll_id,
+        feature_disabled: false,
     })
 }
 
@@ -415,7 +426,7 @@ pub async fn list_oneone_reminders(
         "last_type": 0,
     })
     .to_string();
-    let body = obj(&[("objectData", json!(object_data))]);
+    let body = obj(&[("objectData", json!(object_data)), ("imei", json!(s.imei))]);
     let resp = s.api_get(pb_cmd::ONEONE_LIST, Some(&body)).await?;
     parse_oneone_reminders_response(&resp, clean_uid)
 }
@@ -468,18 +479,35 @@ pub async fn remove_oneone_reminder(s: &Session, thread_id: &str, reminder_id: &
     }
     let body = obj(&[("uid", json!(clean_uid)), ("reminderId", json!(clean_rid))]);
     let resp = s.api_post(pb_cmd::ONEONE_REMOVE, Some(&body)).await?;
+    let envelope = ErrorEnvelopeWireData::parse(&resp);
+    if val_i64(envelope.error_code.as_ref()) == Some(-20012) {
+        // Reminder was already deleted on the server; treat as idempotent so refresh clears stale UI state.
+        return Ok(());
+    }
     ensure_board_ok_code(&resp, "remove_oneone_reminder")
 }
 
 pub async fn list_personal_todos(s: &Session) -> Result<PersonalTodoVerifyPage> {
     require_login(s)?;
+    let queries = json!({ "role": "all" }).to_string();
     let body = obj(&[
         ("scrollId", json!("")),
-        ("lastUpdatedTime", json!(0)),
-        ("imei", json!(s.imei)),
+        ("offset", json!(0)),
+        ("limit", json!(50)),
+        ("queries", json!(queries)),
+        ("type", json!(0)),
     ]);
-    let resp = s.api_get(pb_cmd::TODO_VERIFY, Some(&body)).await?;
-    parse_personal_todos_response(&resp)
+    match s.api_get(pb_cmd::TODO_LIST, Some(&body)).await {
+        Ok(resp) => parse_personal_todos_response(&resp),
+        Err(err) if err.to_string().contains("server error -69") => {
+            // Zalo returns -69 ("Stop retry.") when personal To-Do is disabled for the account.
+            Ok(PersonalTodoVerifyPage {
+                feature_disabled: true,
+                ..Default::default()
+            })
+        }
+        Err(err) => Err(err),
+    }
 }
 
 pub async fn save_personal_todo(
@@ -595,6 +623,13 @@ mod tests {
         assert_eq!(items[0].creator_id, "user-1");
         assert_eq!(items[0].title, "Gọi khách hàng");
         assert_eq!(items[0].repeat, ReminderRepeatMode::Weekly);
+    }
+
+    #[test]
+    fn parse_oneone_reminders_treats_error_minus_one_as_empty_list() {
+        let resp = json!({ "error_code": -1, "error_message": "" });
+        let items = parse_oneone_reminders_response(&resp, "user-2").unwrap();
+        assert!(items.is_empty());
     }
 
     #[test]

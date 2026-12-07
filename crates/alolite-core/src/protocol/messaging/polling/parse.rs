@@ -240,7 +240,7 @@ impl QuoteWireData {
     }
 
     pub fn message_id(&self) -> Option<String> {
-        [&self.cli_msg_id, &self.global_msg_id, &self.msg_id]
+        [&self.global_msg_id, &self.msg_id, &self.cli_msg_id]
             .into_iter()
             .find_map(|f| field_str(f.as_ref()))
     }
@@ -1222,7 +1222,7 @@ mod tests {
             "quote": r#"{"ownerId":"800099","cliMsgId":1764996490000,"globalMsgId":"89999","fromD":"Duy Lam","msg":"ma chua thay gi"}"#
         });
         let parsed = parse_chat_message(&stringified).unwrap();
-        assert_eq!(parsed.reply_to_id.as_deref(), Some("1764996490000"));
+        assert_eq!(parsed.reply_to_id.as_deref(), Some("89999"));
         assert_eq!(parsed.reply_to_sender.as_deref(), Some("Duy Lam"));
         assert_eq!(parsed.reply_to_text.as_deref(), Some("ma chua thay gi"));
 

@@ -98,6 +98,75 @@ fn extract_inline_rtf_spans(
 
         let mut matched_span = false;
         if depth < MAX_OUTBOUND_RTF_DEPTH {
+            if let Some(after_prefix) = rest.strip_prefix("[size=") {
+                if let Some((size_str, after_open)) = after_prefix.split_once(']') {
+                    if let Ok(px) = size_str.parse::<u32>() {
+                        if (10..=36).contains(&px) {
+                            if let Some((inner, tail)) =
+                                split_closing_rtf_delim(after_open, "[/size]")
+                            {
+                                if !inner.is_empty() && !inner.contains('\n') {
+                                    let span_start = *clean_u16;
+                                    let open_tag = format!("[size={size_str}]");
+                                    push_rtf_stripped(&open_tag, *clean_u16, raw_to_clean_u16);
+                                    extract_inline_rtf_spans(
+                                        inner,
+                                        depth + 1,
+                                        out_text,
+                                        clean_u16,
+                                        raw_to_clean_u16,
+                                        styles,
+                                    );
+                                    let span_len = clean_u16.saturating_sub(span_start);
+                                    push_rtf_stripped("[/size]", *clean_u16, raw_to_clean_u16);
+                                    if span_len > 0 {
+                                        styles.push(json!({
+                                            "start": span_start,
+                                            "len": span_len,
+                                            "st": format!("f_{px}"),
+                                        }));
+                                    }
+                                    rest = tail;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(after_prefix) = rest.strip_prefix("[color=") {
+                if let Some((hex, after_open)) = after_prefix.split_once(']') {
+                    if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        if let Some((inner, tail)) = split_closing_rtf_delim(after_open, "[/color]")
+                        {
+                            if !inner.is_empty() && !inner.contains('\n') {
+                                let span_start = *clean_u16;
+                                let open_tag = format!("[color={hex}]");
+                                push_rtf_stripped(&open_tag, *clean_u16, raw_to_clean_u16);
+                                extract_inline_rtf_spans(
+                                    inner,
+                                    depth + 1,
+                                    out_text,
+                                    clean_u16,
+                                    raw_to_clean_u16,
+                                    styles,
+                                );
+                                let span_len = clean_u16.saturating_sub(span_start);
+                                push_rtf_stripped("[/color]", *clean_u16, raw_to_clean_u16);
+                                if span_len > 0 {
+                                    styles.push(json!({
+                                        "start": span_start,
+                                        "len": span_len,
+                                        "st": format!("c_{}", hex.to_ascii_lowercase()),
+                                    }));
+                                }
+                                rest = tail;
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
             for (delim, st_tag) in [
                 ("***", "b,i"),
                 ("**", "b"),
@@ -188,34 +257,46 @@ pub fn extract_zalo_rtf_text_properties_with_mentions(
             push_emitted("\n", &mut out_text, &mut clean_u16, &mut raw_to_clean_u16);
         }
         let mut line = raw_line;
-        let mut line_tags: Vec<&'static str> = Vec::new();
+        let mut line_tags: Vec<String> = Vec::new();
+        if let Some(after_ind) = line.strip_prefix("[ind=") {
+            if let Some((ind_str, after_open)) = after_ind.split_once(']') {
+                if let Ok(ind_val) = ind_str.parse::<u32>() {
+                    if (10..=50).contains(&ind_val) {
+                        let prefix = format!("[ind={ind_str}]");
+                        push_stripped(&prefix, clean_u16, &mut raw_to_clean_u16);
+                        line = after_open;
+                        line_tags.push(format!("ind_{ind_val}"));
+                    }
+                }
+            }
+        }
         if let Some(rest) = line.strip_prefix("### ") {
             push_stripped("### ", clean_u16, &mut raw_to_clean_u16);
             line = rest;
-            line_tags.push("b");
-            line_tags.push("f_16");
+            line_tags.push("b".to_string());
+            line_tags.push("f_16".to_string());
         } else if let Some(rest) = line.strip_prefix("## ") {
             push_stripped("## ", clean_u16, &mut raw_to_clean_u16);
             line = rest;
-            line_tags.push("b");
-            line_tags.push("f_18");
+            line_tags.push("b".to_string());
+            line_tags.push("f_18".to_string());
         } else if let Some(rest) = line.strip_prefix("# ") {
             push_stripped("# ", clean_u16, &mut raw_to_clean_u16);
             line = rest;
-            line_tags.push("b");
-            line_tags.push("f_18");
+            line_tags.push("b".to_string());
+            line_tags.push("f_18".to_string());
         } else if let Some(rest) = line.strip_prefix("- ") {
             push_stripped("- ", clean_u16, &mut raw_to_clean_u16);
             line = rest;
-            line_tags.push("lst_1");
+            line_tags.push("lst_1".to_string());
         } else if let Some(rest) = line.strip_prefix("* ") {
             push_stripped("* ", clean_u16, &mut raw_to_clean_u16);
             line = rest;
-            line_tags.push("lst_1");
+            line_tags.push("lst_1".to_string());
         } else if let Some(rest) = line.strip_prefix("1. ") {
             push_stripped("1. ", clean_u16, &mut raw_to_clean_u16);
             line = rest;
-            line_tags.push("lst_2");
+            line_tags.push("lst_2".to_string());
         }
 
         let line_start_u16 = clean_u16;
@@ -338,6 +419,7 @@ pub(super) fn format_incoming_zalo_rtf(title: &str, params_str: &str) -> String 
     }
     let points: Vec<usize> = boundaries.into_iter().collect();
     let mut out = String::with_capacity(title.len() + raw_spans.len() * 4);
+    let mut emitted_line_prefix_at: Option<usize> = None;
     for pair in points.windows(2) {
         let (a, b) = (pair[0], pair[1]);
         if a >= b {
@@ -346,14 +428,46 @@ pub(super) fn format_incoming_zalo_rtf(title: &str, params_str: &str) -> String 
         let Some(slice) = u16_units.get(a..b) else {
             continue;
         };
+        let is_line_start = a == 0 || u16_units.get(a.saturating_sub(1)) == Some(&(b'\n' as u16));
+        if is_line_start && emitted_line_prefix_at != Some(a) {
+            emitted_line_prefix_at = Some(a);
+            let mut indent_val: Option<&str> = None;
+            let mut list_prefix: Option<&str> = None;
+            for (s, e, st) in &raw_spans {
+                if *s == a && *e >= b {
+                    for tag in st.split(',').map(str::trim) {
+                        if let Some(ind) = tag.strip_prefix("ind_") {
+                            if !ind.is_empty() && ind.bytes().all(|c| c.is_ascii_digit()) {
+                                indent_val = Some(ind);
+                            }
+                        } else if tag == "lst_1" {
+                            list_prefix = Some("- ");
+                        } else if tag == "lst_2" {
+                            list_prefix = Some("1. ");
+                        }
+                    }
+                }
+            }
+            if let Some(ind) = indent_val {
+                out.push_str("[ind=");
+                out.push_str(ind);
+                out.push(']');
+            }
+            if let Some(lp) = list_prefix {
+                out.push_str(lp);
+            }
+        }
+
         let mut is_bold = false;
         let mut is_italic = false;
         let mut is_under = false;
         let mut is_strike = false;
+        let mut size_px: Option<&str> = None;
+        let mut color_hex: Option<&str> = None;
         for (s, e, st) in &raw_spans {
             if *s <= a && b <= *e {
-                for tag in st.split(',') {
-                    if tag == "b" || tag.starts_with("f_") {
+                for tag in st.split(',').map(str::trim) {
+                    if tag == "b" {
                         is_bold = true;
                     } else if tag == "i" {
                         is_italic = true;
@@ -361,6 +475,14 @@ pub(super) fn format_incoming_zalo_rtf(title: &str, params_str: &str) -> String 
                         is_under = true;
                     } else if tag == "s" {
                         is_strike = true;
+                    } else if let Some(px) = tag.strip_prefix("f_") {
+                        if !px.is_empty() && px.bytes().all(|c| c.is_ascii_digit()) {
+                            size_px = Some(px);
+                        }
+                    } else if let Some(hex) = tag.strip_prefix("c_") {
+                        if hex.len() == 6 && hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+                            color_hex = Some(hex);
+                        }
                     }
                 }
             }
@@ -377,6 +499,12 @@ pub(super) fn format_incoming_zalo_rtf(title: &str, params_str: &str) -> String 
         }
         if is_strike {
             wrapped = format!("~~{wrapped}~~");
+        }
+        if let Some(hex) = color_hex {
+            wrapped = format!("[color={hex}]{wrapped}[/color]");
+        }
+        if let Some(px) = size_px {
+            wrapped = format!("[size={px}]{wrapped}[/size]");
         }
         out.push_str(&wrapped);
     }
@@ -527,13 +655,37 @@ pub async fn send_quote_message_with_mentions(
         "0"
     };
 
-    let qmsg_id_num = quoted.id.parse::<u64>().unwrap_or(now.saturating_sub(1000));
+    let qmsg_id_num = quoted
+        .id
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .or_else(|| {
+            quoted
+                .wire_ref
+                .server_id
+                .as_ref()
+                .and_then(|v| v.as_u64().or_else(|| v.as_str()?.trim().parse().ok()))
+        })
+        .unwrap_or_else(|| now.saturating_sub(1000));
     let qmsg_ts = if quoted.ts > 0 {
         quoted.ts as u64
     } else {
         now.saturating_sub(1000)
     };
-    let qmsg_cli_id = qmsg_ts;
+    let qmsg_cli_id = quoted
+        .client_message_id
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .or_else(|| {
+            quoted
+                .wire_ref
+                .client_id
+                .as_ref()
+                .and_then(|v| v.as_u64().or_else(|| v.as_str()?.trim().parse().ok()))
+        })
+        .unwrap_or(qmsg_ts);
 
     let quote_res: Result<Value> = async {
         if quoted.id.starts_with("out_") || quoted.id.starts_with("local_") || quoted.id.is_empty()
@@ -1846,6 +1998,18 @@ mod tests {
     }
 
     #[test]
+    fn extract_zalo_rtf_text_properties_supports_size_color_and_indent() {
+        let (clean, props_opt) =
+            extract_zalo_rtf_text_properties("[ind=20]- [size=18][color=0068FF]Hi[/color][/size]");
+        assert_eq!(clean, "Hi");
+        let props: serde_json::Value = serde_json::from_str(&props_opt.unwrap()).unwrap();
+        let styles = props["styles"].as_array().unwrap();
+        assert!(styles.contains(&serde_json::json!({"start": 0, "len": 2, "st": "c_0068ff"})));
+        assert!(styles.contains(&serde_json::json!({"start": 0, "len": 2, "st": "f_18"})));
+        assert!(styles.contains(&serde_json::json!({"start": 0, "len": 2, "st": "ind_20,lst_1"})));
+    }
+
+    #[test]
     fn extract_zalo_rtf_preserves_urls_math_combined_bold_italic_and_remaps_mentions() {
         let raw = "***Quan trọng*** xem https://example.com/my__file__name.png và 2 * 3 * 4 @An";
         let mention_pos_u16 = raw.split_once("@An").unwrap().0.encode_utf16().count() as u32;
@@ -1902,5 +2066,14 @@ mod tests {
         assert!(roundtrip.contains("***fs***"));
         assert!(roundtrip.contains("~~__**fffff**__~~"));
         assert!(roundtrip.ends_with(" dfdsf"));
+    }
+
+    #[test]
+    fn incoming_rtf_preserves_size_color_indent_and_lists() {
+        let raw = "[ind=20]- [size=18][color=0068ff]**Hi**[/color][/size]\n1. one\n1. two";
+        let (clean, props_opt) = extract_zalo_rtf_text_properties(raw);
+        let props_str = props_opt.expect("styles");
+        let roundtrip = format_incoming_zalo_rtf(&clean, &props_str);
+        assert_eq!(roundtrip, raw);
     }
 }
