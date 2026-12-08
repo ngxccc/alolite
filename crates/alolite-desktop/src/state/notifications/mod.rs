@@ -5,14 +5,14 @@ mod assets;
 mod tests;
 mod tracker;
 
+pub use assets::ensure_notification_app_icon_file;
 #[cfg(any(not(target_os = "linux"), test))]
 pub use assets::prepare_notification_icon_file;
 #[cfg(any(target_os = "linux", test))]
 pub use assets::{
     ensure_linux_hicolor_app_icon, escape_freedesktop_notification_markup,
-    linux_hicolor_icon_names, resolve_linux_xdg_data_home,
+    linux_hicolor_icon_names, prepare_notification_avatar_file, resolve_linux_xdg_data_home,
 };
-pub use assets::{ensure_notification_app_icon_file, prepare_notification_avatar_file};
 #[cfg(target_os = "linux")]
 pub use assets::{ensure_notification_chime_wav_file, load_dbus_image_data_blocking};
 #[cfg(test)]
