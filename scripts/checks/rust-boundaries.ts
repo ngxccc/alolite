@@ -726,7 +726,8 @@ export function checkNoStringErrorClassification(repoRoot: string): Architecture
 }
 
 const ERROR_CTOR_START_RE =
-  /(?:\b(?:anyhow::)?(?:bail|anyhow)!\s*\(|\.(?:with_)?context\s*\(|\bErr\s*\(\s*(?:format!\s*\(|"[^"]*))/;
+  /(?:\b(?:anyhow::)?(?:bail|anyhow)!\s*\(|\.(?:with_)?context\s*\(|\b(?:CoreErrorDto|TypedCoreError)::[a-z_]+\s*\(|\bErr\s*\()/;
+const ERR_PATTERN_RE = /(?:\b(?:if|while)\s+let\s+Err\s*\(|\bErr\s*\(.*(?:=>|\bif\b))/;
 
 // Zero-tolerance cap for Vietnamese literals inside backend error constructors.
 // All legacy call sites have been migrated to TypedCoreError / CoreErrorReason / English diagnostics.
@@ -746,12 +747,20 @@ export function evaluateVietnameseInErrorConstructors(
     const trimmed = (lines[i] ?? "").trim();
     if (trimmed.startsWith("//")) continue;
     const codePart = trimmed.replace(/\s\/\/.*$/, "");
-    if (!ERROR_CTOR_START_RE.test(codePart)) continue;
-    const windowText = [
-      codePart,
-      (lines[i + 1] ?? "").trim().replace(/\s\/\/.*$/, ""),
-      (lines[i + 2] ?? "").trim().replace(/\s\/\/.*$/, ""),
-    ].join(" ");
+    const match = ERROR_CTOR_START_RE.exec(codePart);
+    if (!match) continue;
+    if (match[0].startsWith("Err") && ERR_PATTERN_RE.test(codePart)) continue;
+    const tail = codePart.slice(match.index);
+    const parts = [tail];
+    if (!tail.includes(";") && !tail.endsWith("}")) {
+      for (let k = 1; k <= 6 && i + k < lines.length; k += 1) {
+        const next = (lines[i + k] ?? "").trim().replace(/\s\/\/.*$/, "");
+        if (next === "}" || next.startsWith("}")) break;
+        parts.push(next);
+        if (next.includes(";")) break;
+      }
+    }
+    const windowText = parts.join(" ");
     const quoted = [...windowText.matchAll(/"([^"\\]*(?:\\.[^"\\]*)*)"/g)].map((m) => m[1] ?? "");
     const vnLiteral = quoted.find((q) => VN_DIACRITIC_RE.test(q));
     if (vnLiteral) {
@@ -796,4 +805,34 @@ export function checkNoVietnameseInErrorConstructors(repoRoot: string): Architec
     },
     ...hits.slice(0, 10),
   ];
+}
+
+export function evaluateNoFromErrorInDispatch(
+  relPath: string,
+  source: string,
+): ArchitectureViolation[] {
+  const normalized = relPath.replaceAll("\\", "/");
+  const lines = stripCfgTestItems(source).split(/\r?\n/);
+  const violations: ArchitectureViolation[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = (lines[i] ?? "").trim();
+    if (trimmed.startsWith("//")) continue;
+    const codePart = trimmed.replace(/\s\/\/.*$/, "");
+    if (/\bCoreErrorDto::from_error\b/.test(codePart)) {
+      violations.push({
+        rule: "no-from-error-in-dispatch",
+        location: `${normalized}:${i + 1}`,
+        message:
+          "`CoreErrorDto::from_error` in `dispatch.rs` drops `TypedCoreError` and `anyhow` downcasts; use `CoreErrorDto::from_anyhow` or return `CoreErrorDto` directly.",
+      });
+    }
+  }
+  return violations;
+}
+
+export function checkNoFromErrorInDispatch(repoRoot: string): ArchitectureViolation[] {
+  const filePath = path.join(repoRoot, "crates/alolite-core/src/core/engine/dispatch.rs");
+  if (!existsSync(filePath)) return [];
+  const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
+  return evaluateNoFromErrorInDispatch(rel, readFileSync(filePath, "utf8"));
 }
