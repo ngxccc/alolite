@@ -1,11 +1,8 @@
+import type { PeerPresenceView } from "./presence.types";
+export type { PeerPresenceView } from "./presence.types";
+import { PEER_PRESENCE_REFRESH_TTL_MS } from "./presence.constants";
+export { PEER_PRESENCE_REFRESH_TTL_MS } from "./presence.constants";
 import type { FriendshipStatus } from "@/shared/types/ipc.generated";
-
-export const PEER_PRESENCE_REFRESH_TTL_MS = 60_000;
-
-export interface PeerPresenceView {
-  isOnline: boolean;
-  label: string | null;
-}
 
 /**
  * Resolves peer presence display for 1:1 chats without fabricating an "online" fallback

@@ -1,0 +1,1 @@
+export const REACTION_JUMP_AUTO_DISMISS_MS = 10_000;

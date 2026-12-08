@@ -1,25 +1,11 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import type { LinkMetadata, StickerItem } from "@/shared/types/ipc.generated";
 
-export const DEFAULT_MEDIA_CACHE_LIMIT = 250;
+import { DEFAULT_MEDIA_CACHE_LIMIT } from "./constants";
+export { DEFAULT_MEDIA_CACHE_LIMIT } from "./constants";
 
-export interface MediaCacheState {
-  mediaCache: Record<string, string | undefined>;
-  mediaOrder: string[];
-  maxEntries: number;
-  stickerSuggestKeywords: string[];
-  stickerSuggestMaxWords: number;
-  composerStickerSuggestions: StickerItem[];
-  linkMetadataCache: Record<string, LinkMetadata | undefined>;
-
-  putMedia: (key: string, mediaSrc: string) => void;
-  setMaxEntries: (limit: number) => void;
-  setStickerSuggestKeywords: (keywords: string[], maxWords?: number) => void;
-  setComposerStickerSuggestions: (items: StickerItem[]) => void;
-  setLinkMetadata: (url: string, meta: LinkMetadata) => void;
-  resetMediaCache: () => void;
-}
+import type { MediaCacheState } from "./types";
+export type { MediaCacheState } from "./types";
 
 export const useMediaCacheStore = create<MediaCacheState>()(
   immer((set) => ({

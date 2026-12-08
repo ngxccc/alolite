@@ -535,8 +535,7 @@ export function resolveLastValidClientMessageId(thread: Thread): string {
   return "";
 }
 
-export const MAX_ACTIVE_THREAD_MESSAGES = 500;
-export const MAX_ACTIVE_THREAD_BYTES = 4 * 1024 * 1024;
+import { MAX_ACTIVE_THREAD_BYTES, MAX_ACTIVE_THREAD_MESSAGES } from "./constants";
 
 export function estimateMessageBytes(msg: ChatMessage): number {
   return (

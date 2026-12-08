@@ -1,3 +1,13 @@
+import type {
+  SelectableMessageOptions,
+  SelectionSummary,
+  SequentialBatchResult,
+} from "./multi-select.types";
+export type {
+  SelectableMessageOptions,
+  SelectionSummary,
+  SequentialBatchResult,
+} from "./multi-select.types";
 import { formatIpcError } from "@/shared/commands";
 import {
   classifyMessageBubble,
@@ -10,11 +20,6 @@ import type { ChatMessage } from "@/shared/types/ipc.generated";
 
 const NON_SELECTABLE_MESSAGE_KINDS = new Set(["system", "action", "info_chat", "delete"]);
 const PLACEHOLDER_MEDIA_TITLE_RE = /^\[[^\]]+\]$/;
-
-export interface SelectableMessageOptions {
-  isPollActivityOnly?: boolean;
-  preserveRecalledMessages?: boolean;
-}
 
 export function isSelectableMessage(
   msg: ChatMessage,
@@ -83,13 +88,6 @@ export function orderSelectedMessages(
   return selected;
 }
 
-export interface SelectionSummary {
-  total: number;
-  forwardable: ChatMessage[];
-  downloadable: { msg: ChatMessage; url: string; fileName: string }[];
-  deletable: ChatMessage[];
-}
-
 export function summarizeSelection(selected: readonly ChatMessage[]): SelectionSummary {
   const forwardable: ChatMessage[] = [];
   const downloadable: { msg: ChatMessage; url: string; fileName: string }[] = [];
@@ -114,13 +112,6 @@ export function summarizeSelection(selected: readonly ChatMessage[]): SelectionS
     downloadable,
     deletable,
   };
-}
-
-export interface SequentialBatchResult {
-  succeeded: number;
-  failed: number;
-  aborted: boolean;
-  lastError: string | null;
 }
 
 export async function runSequentialBatch<T>(

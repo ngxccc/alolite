@@ -1,38 +1,7 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import type {
-  FriendshipStatus,
-  IncomingFriendRequest,
-  PhoneLookupResult,
-} from "@/shared/types/ipc.generated";
-import type { ContactsSubTab } from "./types";
-
-export interface ContactsStoreState {
-  contactsSubTab: ContactsSubTab;
-  contactsSearchQuery: string;
-  phoneLookupQuery: string;
-  phoneLookupLoading: boolean;
-  phoneLookupResult: PhoneLookupResult | null;
-  phoneLookupError: string | null;
-  friendStatusByUid: Record<string, FriendshipStatus | undefined>;
-  userOnlineMap: Record<string, [boolean, string] | undefined>;
-  friendRequests: IncomingFriendRequest[];
-  contactAliases: Record<string, string>;
-
-  setContactsSubTab: (tab: ContactsSubTab) => void;
-  setContactsSearchQuery: (query: string) => void;
-  setPhoneLookupQuery: (query: string) => void;
-  setPhoneLookupLoading: (loading: boolean) => void;
-  setPhoneLookupResult: (result: PhoneLookupResult | null) => void;
-  setPhoneLookupError: (error: string | null) => void;
-  setFriendStatus: (uid: string, status: FriendshipStatus) => void;
-  setUserOnline: (uid: string, online: [boolean, string]) => void;
-  setFriendRequests: (requests: IncomingFriendRequest[]) => void;
-  setContactAliases: (aliases: Record<string, string>) => void;
-  removeFriendRequest: (uid: string) => void;
-  resetPhoneLookup: () => void;
-  resetContacts: () => void;
-}
+import type { ContactsStoreState } from "./types";
+export type { ContactsStoreState } from "./types";
 
 export const useContactsStore = create<ContactsStoreState>()(
   immer((set) => ({

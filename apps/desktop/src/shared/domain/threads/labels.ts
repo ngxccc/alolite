@@ -1,7 +1,5 @@
 import type { ConversationLabel, Thread } from "@/shared/types/ipc.generated";
 
-export const DEFAULT_LABEL_COLOR = "#64748b";
-
 function stripGroupLabelPrefix(id: string): string {
   return id.trim().replace(/^(?:group_|g_|g)/i, "");
 }

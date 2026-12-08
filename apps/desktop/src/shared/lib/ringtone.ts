@@ -1,3 +1,5 @@
+import type { RingtoneOptions } from "./ringtone.types";
+export type { RingtoneOptions } from "./ringtone.types";
 const noop = (): void => undefined;
 
 function getAudioContextCtor(): typeof AudioContext | undefined {
@@ -10,12 +12,6 @@ function getAudioContextCtor(): typeof AudioContext | undefined {
   };
   const ctor = win.AudioContext ?? win.webkitAudioContext;
   return typeof ctor === "function" ? ctor : undefined;
-}
-
-export interface RingtoneOptions {
-  enabled?: boolean;
-  volumePct?: number;
-  singleBurst?: boolean;
 }
 
 export function startIncomingRingtone(options?: RingtoneOptions): () => void {

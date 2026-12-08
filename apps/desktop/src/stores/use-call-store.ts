@@ -1,11 +1,11 @@
+import type { CallStateSnapshot } from "./types";
+export type { CallStateSnapshot } from "./types";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
-import type { CallPhase, CoreEventDto } from "@/shared/types/ipc.generated";
+import type { CallPhase } from "@/shared/types/ipc.generated";
 import { useSettingsStore } from "./use-settings-store";
 import { useUIStore } from "./use-ui-store";
-
-export type CallStateSnapshot = Extract<CoreEventDto, { type: "CallStateChanged" }>["payload"];
 
 interface CallStoreState {
   phase: CallPhase;

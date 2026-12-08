@@ -1,11 +1,6 @@
-export const TYPING_TTL_MS = 10000;
-export const TYPING_TIMER_BUFFER_MS = 16;
-
-export interface TypingEntry {
-  senderId: string;
-  expiresAt: number;
-}
-
+import type { TypingEntry } from "./typing.types";
+export type { TypingEntry } from "./typing.types";
+export { TYPING_TTL_MS, TYPING_TIMER_BUFFER_MS } from "./typing.constants";
 export function pruneTypingEntries(entries: readonly TypingEntry[], nowMs: number): TypingEntry[] {
   return entries.filter((entry) => entry.expiresAt > nowMs);
 }

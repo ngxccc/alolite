@@ -1,18 +1,6 @@
-export type MuteDurationPresetId = "15m" | "1h" | "4h" | "until_8am" | "indefinite";
-
-export interface MuteDurationPreset {
-  readonly id: MuteDurationPresetId;
-  readonly label: string;
-}
-
-export const MUTE_DURATION_PRESETS: readonly MuteDurationPreset[] = [
-  { id: "15m", label: "Trong 15 phút" },
-  { id: "1h", label: "Trong 1 giờ" },
-  { id: "4h", label: "Trong 4 giờ" },
-  { id: "until_8am", label: "Cho đến 8:00 sáng" },
-  { id: "indefinite", label: "Cho đến khi được mở lại" },
-];
-
+import type { MuteDurationPresetId } from "./mute-presets.types";
+export type { MuteDurationPresetId, MuteDurationPreset } from "./mute-presets.types";
+export { MUTE_DURATION_PRESETS } from "./mute-presets.constants";
 export function secondsUntilNext8Am(now: Date = new Date()): number {
   const target = new Date(now.getTime());
   target.setHours(8, 0, 0, 0);

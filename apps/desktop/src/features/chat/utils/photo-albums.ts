@@ -1,3 +1,5 @@
+import type { TimelineMessageItem, ChatTimelineEntry } from "./photo-albums.types";
+export type { TimelineMessageItem, ChatTimelineEntry } from "./photo-albums.types";
 import type { ChatMessage } from "@/shared/types/ipc.generated";
 import {
   classifyMessageBubble,
@@ -9,34 +11,6 @@ import { normalizeTsMs } from "@/shared/utils/text";
 const ALBUM_MAX_GAP_MS = 120_000;
 const ALBUM_MAX_PHOTOS = 9;
 const STICKER_GROUP_MAX_PER_ROW = 3;
-
-export interface TimelineMessageItem {
-  readonly msg: ChatMessage;
-  readonly msgKey: string;
-}
-
-export type ChatTimelineEntry =
-  | {
-      readonly kind: "single";
-      readonly msg: ChatMessage;
-      readonly msgKey: string;
-      readonly showDivider: boolean;
-      readonly isGroupedWithPrev: boolean;
-    }
-  | {
-      readonly kind: "album";
-      readonly items: readonly TimelineMessageItem[];
-      readonly key: string;
-      readonly showDivider: boolean;
-      readonly isGroupedWithPrev: boolean;
-    }
-  | {
-      readonly kind: "sticker_group";
-      readonly items: readonly TimelineMessageItem[];
-      readonly key: string;
-      readonly showDivider: boolean;
-      readonly isGroupedWithPrev: boolean;
-    };
 
 export function isAlbumEligiblePhoto(msg: ChatMessage): boolean {
   if (isRecalledMessage(msg)) return false;

@@ -1,3 +1,5 @@
+import type { ResetAccountSessionOptions } from "./types";
+export type { ResetAccountSessionOptions } from "./types";
 import { resetPendingDeepLinkState } from "./deep-link";
 import { useBusinessStore } from "./use-business-store";
 import { useCallStore } from "./use-call-store";
@@ -11,10 +13,6 @@ import { useBoardStore } from "./use-board-store";
 import { usePollStore } from "./use-poll-store";
 import { useSettingsStore } from "./use-settings-store";
 import { useUIStore } from "./use-ui-store";
-
-export interface ResetAccountSessionOptions {
-  closeSettings?: boolean;
-}
 
 /**
  * Resets all account-scoped store slices and pending deep-link state on logout,

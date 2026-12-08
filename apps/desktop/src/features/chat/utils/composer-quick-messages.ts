@@ -1,11 +1,7 @@
+import type { ActiveQuickMessageTrigger } from "./composer-quick-messages.types";
+export type { ActiveQuickMessageTrigger } from "./composer-quick-messages.types";
 import type { QuickMessageItem } from "@/shared/types/ipc.generated";
 import { matchesVnQuery } from "@/shared/utils/text";
-
-export interface ActiveQuickMessageTrigger {
-  start: number;
-  end: number;
-  query: string;
-}
 
 const VALID_PRECEDING_CHAR = /\s/;
 const MAX_QUERY_LEN = 32;

@@ -1,3 +1,5 @@
+import type { RichTextNode } from "./rich-text.types";
+export type { RichTextNode } from "./rich-text.types";
 const TRAILING_PUNCTUATION = new Set([".", ",", ";", ":", "!", "?", ")", "]", "}"]);
 
 function trimTrailingPunctuation(raw: string): { url: string; trailing: string } {
@@ -19,17 +21,6 @@ function trimTrailingPunctuation(raw: string): { url: string; trailing: string }
   }
   return { url: raw.slice(0, end), trailing: raw.slice(end) };
 }
-
-export type RichTextNode =
-  | { kind: "text"; text: string }
-  | { kind: "link"; text: string; url: string }
-  | { kind: "code"; text: string }
-  | { kind: "strong"; children: RichTextNode[] }
-  | { kind: "em"; children: RichTextNode[] }
-  | { kind: "underline"; children: RichTextNode[] }
-  | { kind: "strike"; children: RichTextNode[] }
-  | { kind: "size"; sizePx: number; children: RichTextNode[] }
-  | { kind: "color"; color: string; children: RichTextNode[] };
 
 const MAX_RICH_TEXT_DEPTH = 4;
 const INLINE_URL_RE = /^https?:\/\/[^\s<>"']+/i;

@@ -1,5 +1,8 @@
 import { evaluateNoDuplicateCommonHelpers } from "./checks/rust-boundaries.ts";
-import { evaluateNoDuplicateSharedUtils } from "./checks/frontend-hygiene.ts";
+import {
+  evaluateNoDuplicateSharedUtils,
+  evaluateNoMixedTypesOrConstantsInLogic,
+} from "./checks/frontend-hygiene.ts";
 import { describe, expect, it } from "bun:test";
 import path from "node:path";
 import { runAllArchitectureChecks } from "./check-architecture.ts";
@@ -58,5 +61,20 @@ describe("check-architecture guardrails", () => {
         (h) => h.rule === "no-duplicate-clamp-zoom",
       ),
     ).toBe(false);
+  });
+
+  it("flags exported types and UPPER_CASE constants declared inside logic modules", () => {
+    const bad = `
+      export interface FooBar { x: number; }
+      export const MAX_ITEMS = 10;
+      export type { Baz } from "./foo.types";
+    `;
+    const hits = evaluateNoMixedTypesOrConstantsInLogic("apps/desktop/src/shared/domain/foo.ts", bad);
+    expect(hits.map((h) => h.rule)).toEqual([
+      "no-mixed-types-or-constants-in-logic",
+      "no-mixed-types-or-constants-in-logic",
+    ]);
+    expect(evaluateNoMixedTypesOrConstantsInLogic("apps/desktop/src/shared/domain/foo.types.ts", bad)).toEqual([]);
+    expect(evaluateNoMixedTypesOrConstantsInLogic("apps/desktop/src/shared/domain/foo.constants.ts", bad)).toEqual([]);
   });
 });

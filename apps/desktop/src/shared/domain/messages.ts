@@ -1,9 +1,21 @@
 import type {
-  CallOutcome,
+  CallCardMeta,
+  MessageBubbleClassification,
+  ThreadSharedMedia,
+  PhotoMediaUrls,
+} from "./messages.types";
+export type {
+  CallCardMeta,
+  MessageBubbleClassification,
+  ThreadSharedMedia,
+  PhotoMediaUrls,
+} from "./messages.types";
+import { RECALLED_PLACEHOLDER } from "./messages.constants";
+export { RECALLED_PLACEHOLDER } from "./messages.constants";
+import type {
   ChatMessage,
   DeliveryState,
   ContactCardPayload,
-  RichCardPayload,
   StickerItem,
 } from "@/shared/types/ipc.generated";
 import { formatCallDuration, jxlToJpgUrl } from "@/shared/utils/text";
@@ -46,15 +58,6 @@ export function uniqueReferenceIndex(messages: ChatMessage[], reference: string)
     return byTs.length === 1 ? (byTs[0] ?? null) : null;
   }
   return null;
-}
-
-export interface CallCardMeta {
-  title: string;
-  subtitle: string;
-  isMissedOrFailed: boolean;
-  isVideo: boolean;
-  outcome?: CallOutcome;
-  isOutgoing?: boolean;
 }
 
 const ENGLISH_CALL_PATTERN =
@@ -297,19 +300,6 @@ export function shouldHideMediaCaption(msg: ChatMessage): boolean {
   return false;
 }
 
-export type MessageBubbleClassification =
-  | { kind: "recalled" }
-  | { kind: "sticker" }
-  | { kind: "poll"; pollId: number | null }
-  | { kind: "rich_card"; card: RichCardPayload }
-  | { kind: "call"; callCard: CallCardMeta }
-  | { kind: "video" }
-  | { kind: "photo" }
-  | { kind: "file" }
-  | { kind: "text" };
-
-export const RECALLED_PLACEHOLDER = "[Tin nhắn đã thu hồi]";
-
 export function isOaMessage(msg: Pick<ChatMessage, "kind" | "rich_card" | "wire_ref">): boolean {
   if (msg.kind === "oa") return true;
   if (msg.rich_card?.kind === "oa") return true;
@@ -505,12 +495,6 @@ export function classifyMessageBubble(
   return { kind: "text" };
 }
 
-export interface ThreadSharedMedia {
-  photos: ChatMessage[];
-  files: ChatMessage[];
-  links: ChatMessage[];
-}
-
 export function extractThreadSharedMedia(
   messages: readonly ChatMessage[],
   limits: { photos?: number; files?: number; links?: number } = {},
@@ -539,15 +523,6 @@ export function extractThreadSharedMedia(
   }
 
   return { photos, files, links };
-}
-
-export interface PhotoMediaUrls {
-  rawUrl: string;
-  isGif: boolean;
-  isHd: boolean;
-  initialSrc: string;
-  fallbackSrc: string;
-  fullUrl: string;
 }
 
 function isTruthyHdValue(raw: unknown): boolean {

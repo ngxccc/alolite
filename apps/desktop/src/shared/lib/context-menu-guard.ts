@@ -1,3 +1,5 @@
+import type { SelectionLike, ContextMenuEventLike } from "./context-menu-guard.types";
+export type { SelectionLike, ContextMenuEventLike } from "./context-menu-guard.types";
 const NON_TEXT_INPUT_TYPES = new Set([
   "button",
   "checkbox",
@@ -20,28 +22,6 @@ type TargetLike = {
   parentElement?: TargetLike | null;
   closest?: (selector: string) => TargetLike | null;
 };
-
-type RectLike = {
-  left: number;
-  right: number;
-  top: number;
-  bottom: number;
-};
-
-type SelectionRangeLike = {
-  getClientRects?: () => ArrayLike<RectLike>;
-};
-
-export type SelectionLike = {
-  isCollapsed?: boolean;
-  rangeCount?: number;
-  toString: () => string;
-  getRangeAt?: (index: number) => SelectionRangeLike;
-  containsNode?: (node: Node, allowPartialContainment?: boolean) => boolean;
-};
-
-export type ContextMenuEventLike = Pick<MouseEvent, "defaultPrevented" | "target"> &
-  Partial<Pick<MouseEvent, "clientX" | "clientY">>;
 
 function resolveElement(target: EventTarget | null): TargetLike | null {
   if (!target || typeof target !== "object") {

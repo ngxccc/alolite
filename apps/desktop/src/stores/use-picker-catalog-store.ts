@@ -1,18 +1,21 @@
+import type { PickerCatalogState } from "./types";
+export type { PickerCatalogState } from "./types";
+import {
+  MAX_RECENT_STICKERS,
+  MAX_RECENT_EMOJIS,
+  MAX_RECENT_GIFS,
+  MAX_STICKER_DETAILS,
+} from "./constants";
+export {
+  MAX_RECENT_STICKERS,
+  MAX_RECENT_EMOJIS,
+  MAX_RECENT_GIFS,
+  MAX_STICKER_DETAILS,
+} from "./constants";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { hasStickerSpriteMetadata } from "@/shared/domain/sticker-sprite";
-import type {
-  GifCategory,
-  GifItem,
-  PinnedPackMeta,
-  StickerItem,
-  StickerPackInfo,
-} from "@/shared/types/ipc.generated";
-
-export const MAX_RECENT_STICKERS = 24;
-export const MAX_RECENT_EMOJIS = 24;
-export const MAX_RECENT_GIFS = 24;
-export const MAX_STICKER_DETAILS = 500;
+import type { GifItem, StickerItem, StickerPackInfo } from "@/shared/types/ipc.generated";
 
 const RECENT_STICKERS_STORAGE_KEY = "alolite.recentStickers";
 const RECENT_EMOJIS_STORAGE_KEY = "alolite.recentEmojis";
@@ -83,92 +86,6 @@ function writeStoredJson(key: string, value: unknown): void {
   } catch {
     // Ignore storage quota or private mode errors.
   }
-}
-
-export interface PickerCatalogState {
-  popularStickers: StickerItem[];
-  onionStickers: StickerItem[];
-  recentStickers: StickerItem[];
-  recentEmojis: string[];
-  stickerStorePacks: StickerPackInfo[];
-  ownedStickerPacks: StickerPackInfo[];
-  localStickerPacks: StickerPackInfo[];
-  stickerStoreLoading: boolean;
-  stickerPackItems: Record<number, StickerItem[] | undefined>;
-  stickerDetails: Record<number, StickerItem | undefined>;
-  stickerDetailOrder: number[];
-  stickerDetailInFlight: Record<number, true | undefined>;
-  stickerSearchResults: StickerItem[];
-  stickerSearchLoading: boolean;
-  recentGifs: GifItem[];
-  trendingGifs: GifItem[];
-  trendingGifsLoading: boolean;
-  trendingGifsLoaded: boolean;
-  trendingGifsHasMore: boolean;
-  trendingGifsError: string | null;
-  activeGifSearchQuery: string;
-  gifSearchQuery: string;
-  gifSearchResults: GifItem[];
-  gifSearchLoading: boolean;
-  gifSearchHasMore: boolean;
-  gifSearchError: string | null;
-  gifCategories: GifCategory[];
-  gifCategoriesLoaded: boolean;
-  gifCategoryItems: Record<number, GifItem[] | undefined>;
-  gifCategoryLoading: Record<number, boolean | undefined>;
-  gifCategoryHasMore: Record<number, boolean | undefined>;
-  gifCategoryError: Record<number, string | null | undefined>;
-
-  hydrateStickerBootstrap: (
-    popularStickers: StickerItem[],
-    onionStickers: StickerItem[],
-    pinnedPacks: readonly PinnedPackMeta[],
-  ) => void;
-  setPopularStickers: (items: StickerItem[]) => void;
-  setOnionStickers: (items: StickerItem[]) => void;
-  recordRecentSticker: (item: StickerItem) => void;
-  recordRecentEmoji: (emoji: string) => void;
-  setStickerStorePacks: (packs: StickerPackInfo[]) => void;
-  setOwnedStickerPacks: (packs: StickerPackInfo[]) => void;
-  addLocalStickerPack: (pack: StickerPackInfo) => void;
-  removeLocalStickerPack: (packId: number) => void;
-  moveLocalStickerPack: (packId: number, direction: "up" | "down") => void;
-  setStickerStoreLoading: (loading: boolean) => void;
-  setStickerPackItems: (cateId: number, items: StickerItem[]) => void;
-  setStickerDetail: (item: StickerItem) => void;
-  upsertStickerDetails: (items: StickerItem[]) => void;
-  beginStickerDetailFetch: (stickerId: number) => boolean;
-  failStickerDetailFetch: (stickerId: number) => void;
-  setStickerSearchResults: (items: StickerItem[]) => void;
-  setStickerSearchLoading: (loading: boolean) => void;
-  recordRecentGif: (gif: GifItem) => void;
-  setTrendingGifs: (
-    items: GifItem[],
-    offset?: number,
-    hasMore?: boolean,
-    error?: string | null,
-  ) => void;
-  setTrendingGifsLoading: (loading: boolean) => void;
-  beginGifSearch: (keyword: string, append?: boolean) => void;
-  clearGifSearch: () => void;
-  setGifSearchResults: (
-    keyword: string,
-    items: GifItem[],
-    offset?: number,
-    hasMore?: boolean,
-    error?: string | null,
-  ) => void;
-  setGifSearchLoading: (loading: boolean) => void;
-  setGifCategories: (categories: GifCategory[]) => void;
-  setGifCategoryLoading: (cateId: number, loading: boolean) => void;
-  setGifCategoryItems: (
-    cateId: number,
-    items: GifItem[],
-    offset?: number,
-    hasMore?: boolean,
-    error?: string | null,
-  ) => void;
-  resetPickerCatalog: () => void;
 }
 
 export const usePickerCatalogStore = create<PickerCatalogState>()(
