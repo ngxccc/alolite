@@ -229,8 +229,9 @@ impl GroupProfilesWireData {
     pub fn removed_ids(&self) -> HashSet<String> {
         self.removeds_group
             .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_string)
+            .filter_map(value_str)
+            .map(|id| strip_group_prefix(&id).to_string())
+            .filter(|id| !id.is_empty())
             .collect()
     }
 }
@@ -535,6 +536,15 @@ pub async fn get_mini_profiles(
 }
 
 pub async fn resolve_thread_names(s: &Session, threads: &mut [Thread]) {
+    let _ = resolve_thread_names_with_removed(s, threads).await;
+}
+
+/// Resolves missing display names, avatars, and member lists, returning any group IDs
+/// reported by the server in `removedsGroup`.
+pub async fn resolve_thread_names_with_removed(
+    s: &Session,
+    threads: &mut [Thread],
+) -> HashSet<String> {
     let unknown_ids: Vec<String> = threads
         .iter()
         .filter(|t| {
@@ -628,10 +638,12 @@ pub async fn resolve_thread_names(s: &Session, threads: &mut [Thread]) {
     }
 
     let mut group_info_map: BTreeMap<String, GroupInfoWireData> = BTreeMap::new();
+    let mut removed_group_ids: HashSet<String> = HashSet::new();
     if !unknown_group_ids.is_empty() {
         for chunk in unknown_group_ids.chunks(50) {
             match fetch_group_profiles(s, chunk).await {
-                Ok((info_map, _)) => {
+                Ok((info_map, rem_ids)) => {
+                    removed_group_ids.extend(rem_ids);
                     for (k, v) in info_map {
                         let (all_mids, _) = extract_all_group_member_ids(&v);
                         for uid in all_mids {
@@ -827,6 +839,7 @@ pub async fn resolve_thread_names(s: &Session, threads: &mut [Thread]) {
             }
         }
     }
+    removed_group_ids
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -1262,5 +1275,18 @@ mod tests {
         assert_eq!(upd["lockSendMsg"], 0);
         assert_eq!(upd["signAdminMsg"], 1);
         assert_eq!(upd["enableMsgHistory"], 1);
+    }
+
+    #[test]
+    fn group_profiles_wire_data_extracts_string_and_numeric_removed_ids() {
+        let wire: GroupProfilesWireData = serde_json::from_value(json!({
+            "gridInfoMap": {},
+            "removedsGroup": ["2793687419260627140", 123456, "g999"]
+        }))
+        .unwrap();
+        let removed = wire.removed_ids();
+        assert!(removed.contains("2793687419260627140"));
+        assert!(removed.contains("123456"));
+        assert!(removed.contains("999"));
     }
 }
