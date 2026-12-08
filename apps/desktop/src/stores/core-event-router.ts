@@ -376,11 +376,17 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
     }
 
     case "HistoryReachedStart":
+      if (chat.selectedThreadId !== null && event.payload.thread_id !== chat.selectedThreadId) {
+        return;
+      }
       chat.setHistoryReachedStart(event.payload.thread_id, true);
       ui.showToast("Đã hiển thị toàn bộ lịch sử hội thoại này", "info");
       return;
 
     case "ThreadHistoryPageLoaded":
+      if (chat.selectedThreadId !== null && event.payload.thread_id !== chat.selectedThreadId) {
+        return;
+      }
       chat.setLocalHistoryPage(event.payload.thread_id, {
         hasMore: event.payload.has_more_local,
         beforeTs: event.payload.next_before_ts,

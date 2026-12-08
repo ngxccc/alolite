@@ -1332,4 +1332,76 @@ describe("preserve_recalled_messages settings propagation", () => {
     useChatStore.getState().resetChatSession();
     resetIpcClient();
   });
+
+  it("evicts inactive thread messages on selectThread while preserving sidebar preview and incrementing threadGeneration", () => {
+    useChatStore.getState().resetChatSession();
+    const mkThread = (id: string, preview: string, ts: number, msgId: string): Thread => ({
+      id,
+      name: id,
+      is_group: false,
+      avatar: null,
+      phone: null,
+      preview,
+      time: "10:00",
+      messages: [
+        {
+          id: msgId,
+          sender: id,
+          text: preview,
+          time: "10:00",
+          ts,
+          is_outgoing: false,
+          kind: "text",
+          delivery: "Delivered",
+          is_pinned: false,
+          is_starred: false,
+          is_recalled: false,
+          reactions: [],
+          reaction_summaries: [],
+        },
+      ],
+      pinned_messages: [],
+      unread: {
+        last_seen_id: null,
+        unread_ids: [],
+        mention_ids: [],
+        muted: false,
+        muted_until: null,
+        marked_unread: false,
+        last_seen_react_id: null,
+        unread_reaction: null,
+      },
+      presentation: {
+        members: [],
+        member_count: null,
+        last_message_ts: ts,
+        last_message_id: msgId,
+        last_sender: id,
+        last_sender_id: "",
+        last_outgoing: false,
+        pinned: false,
+        muted: false,
+        hidden: false,
+        archived: false,
+      },
+    });
+    useChatStore
+      .getState()
+      .setThreads([
+        mkThread("t1", "Tin cuoi T1", 100, "m1"),
+        mkThread("t2", "Tin cuoi T2", 200, "m2"),
+      ]);
+
+    const gen0 = useChatStore.getState().threadGeneration;
+    useChatStore.getState().selectThread("t1");
+    expect(useChatStore.getState().threadGeneration).toBe(gen0 + 1);
+    expect(useChatStore.getState().threadsById.t1?.messages.length).toBe(1);
+
+    useChatStore.getState().selectThread("t2");
+    expect(useChatStore.getState().threadGeneration).toBe(gen0 + 2);
+    expect(useChatStore.getState().threadsById.t1?.messages).toEqual([]);
+    expect(useChatStore.getState().threadsById.t1?.preview).toBe("Tin cuoi T1");
+    expect(useChatStore.getState().threadsById.t1?.presentation.last_message_ts).toBe(100);
+    expect(useChatStore.getState().threadsById.t2?.messages.length).toBe(1);
+  });
 });
