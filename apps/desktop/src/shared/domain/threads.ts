@@ -31,6 +31,10 @@ export {
   reconcileSentMessage,
   resolveLastValidClientMessageId,
   resolveNewestSeenMessageId,
+  estimateMessageBytes,
+  MAX_ACTIVE_THREAD_BYTES,
+  MAX_ACTIVE_THREAD_MESSAGES,
+  trimThreadMessagesToBudget,
 } from "./threads/merge";
 export {
   buildThreadLabelMap,

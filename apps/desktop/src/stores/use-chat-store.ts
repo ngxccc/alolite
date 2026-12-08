@@ -27,6 +27,7 @@ import {
   type InboxTab,
   type ThreadPresentationSettings,
   threadUnreadCount,
+  trimThreadMessagesToBudget,
 } from "@/shared/domain/threads";
 import {
   getNextTypingExpiryMs,
@@ -115,6 +116,7 @@ export interface ChatStoreState {
   threadSettings: ThreadPresentationSettings | null;
   threadsById: Record<string, Thread>;
   selectedThreadId: string | null;
+  threadGeneration: number;
   threadFilter: "all" | "direct" | "groups";
   inboxTab: InboxTab;
   searchQuery: string;
@@ -256,6 +258,7 @@ export const useChatStore = create<ChatStoreState>()(
     threadSettings: null,
     threadsById: {},
     selectedThreadId: null,
+    threadGeneration: 0,
     threadFilter: "all",
     inboxTab: "priority",
     searchQuery: "",
@@ -303,6 +306,7 @@ export const useChatStore = create<ChatStoreState>()(
         seenByThread: {},
         memberDeliveryByThread: {},
         selectedThreadId: null,
+        threadGeneration: 0,
         replyingTo: null,
         forwardMsg: null,
         forwardBatch: [],
@@ -334,7 +338,8 @@ export const useChatStore = create<ChatStoreState>()(
         revokeBlobUrl(prevState.pendingAttachment.previewUrl);
       }
       set((state) => {
-        const changed = state.selectedThreadId !== threadId;
+        const prevThreadId = state.selectedThreadId;
+        const changed = prevThreadId !== threadId;
         state.selectedThreadId = threadId;
         state.typingByThread = {};
         state.quoteHighlightId = null;
@@ -342,14 +347,29 @@ export const useChatStore = create<ChatStoreState>()(
         state.selectedMsgKeys = [];
         state.forwardBatch = [];
         if (changed) {
+          state.threadGeneration += 1;
           state.pendingAttachment = null;
           state.annotationEditorOpen = false;
+          if (prevThreadId) {
+            const prevThread = state.threads.find((t) => t.id === prevThreadId);
+            if (prevThread && prevThread.messages.length > 0) {
+              prevThread.messages = [];
+            }
+            delete state.localHistoryPageByThread[prevThreadId];
+            delete state.historyReachedStart[prevThreadId];
+            delete state.renderLimitByThread[prevThreadId];
+          }
         }
         const target = threadId ? state.threads.find((t) => t.id === threadId) : undefined;
         const draft = threadId ? state.draftsByThread[threadId] : undefined;
         state.replyingTo = resolveDraftReplyTarget(target, draft);
         if (target) {
+          if (target.messages.length > 0) {
+            target.messages = trimThreadMessagesToBudget(target.messages);
+          }
           advanceUnreadSeenFromMessages(target);
+          syncThreadsIndex(state);
+        } else if (changed && prevThreadId) {
           syncThreadsIndex(state);
         }
       });
@@ -652,6 +672,12 @@ export const useChatStore = create<ChatStoreState>()(
               marked_unread: false,
             },
           };
+        }
+        if (merged.messages.length > 0) {
+          const trimmed = trimThreadMessagesToBudget(merged.messages);
+          if (trimmed !== merged.messages) {
+            merged = { ...merged, messages: trimmed };
+          }
         }
         if (projectionCtx) {
           merged = projectThreadWithContext(merged, projectionCtx);
@@ -1130,6 +1156,7 @@ export const useChatStore = create<ChatStoreState>()(
         threadSettings: null,
         threadsById: {},
         selectedThreadId: null,
+        threadGeneration: 0,
         threadFilter: "all",
         inboxTab: "priority",
         searchQuery: "",

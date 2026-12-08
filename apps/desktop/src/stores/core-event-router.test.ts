@@ -1038,6 +1038,7 @@ describe("coreEventRouter + feature domain invariants", () => {
   });
 
   it("tracks local cursor pagination state on ThreadHistoryPageLoaded and resets on session reset", () => {
+    useChatStore.getState().resetChatSession();
     dispatchCoreEvent({
       type: "ThreadHistoryPageLoaded",
       payload: {
@@ -1070,6 +1071,31 @@ describe("coreEventRouter + feature domain invariants", () => {
 
     useChatStore.getState().resetChatSession();
     expect(useChatStore.getState().localHistoryPageByThread).toEqual({});
+  });
+
+  it("ignores stale ThreadHistoryPageLoaded and HistoryReachedStart for non-active threads", () => {
+    useChatStore.getState().resetChatSession();
+    useChatStore
+      .getState()
+      .setThreads([makeThread("t-active", "Active", 1), makeThread("t-stale", "Stale", 1)]);
+    useChatStore.getState().selectThread("t-active");
+
+    dispatchCoreEvent({
+      type: "ThreadHistoryPageLoaded",
+      payload: {
+        thread_id: "t-stale",
+        has_more_local: true,
+        next_before_ts: 100,
+        next_before_msg_id: "m1",
+      },
+    });
+    dispatchCoreEvent({
+      type: "HistoryReachedStart",
+      payload: { thread_id: "t-stale" },
+    });
+
+    expect(useChatStore.getState().localHistoryPageByThread["t-stale"]).toBeUndefined();
+    expect(useChatStore.getState().historyReachedStart["t-stale"]).toBeUndefined();
   });
 
   it("clears friendRequests, UI modals/viewer/search, and chat session filters on LoggedOut", () => {

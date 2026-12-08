@@ -534,3 +534,40 @@ export function resolveLastValidClientMessageId(thread: Thread): string {
   }
   return "";
 }
+
+export const MAX_ACTIVE_THREAD_MESSAGES = 500;
+export const MAX_ACTIVE_THREAD_BYTES = 4 * 1024 * 1024;
+
+export function estimateMessageBytes(msg: ChatMessage): number {
+  return (
+    256 +
+    msg.text.length * 2 +
+    msg.sender.length * 2 +
+    (msg.link_url?.length ?? 0) * 2 +
+    (msg.reply_to_text?.length ?? 0) * 2
+  );
+}
+
+export function trimThreadMessagesToBudget(
+  messages: ChatMessage[],
+  maxMessages = MAX_ACTIVE_THREAD_MESSAGES,
+  maxBytes = MAX_ACTIVE_THREAD_BYTES,
+): ChatMessage[] {
+  if (messages.length === 0) return messages;
+  const safeMaxMessages = Math.max(1, maxMessages);
+  let totalBytes = 0;
+  let startIdx = messages.length;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    if (!msg) continue;
+    const msgBytes = estimateMessageBytes(msg);
+    const nextCount = messages.length - i;
+    if (nextCount > safeMaxMessages || (nextCount > 1 && totalBytes + msgBytes > maxBytes)) {
+      break;
+    }
+    totalBytes += msgBytes;
+    startIdx = i;
+  }
+  if (startIdx === 0) return messages;
+  return messages.slice(startIdx);
+}

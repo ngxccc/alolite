@@ -20,6 +20,7 @@ import {
   getLabelBadgeForeground,
   resolveLabelThreadIds,
   sortThreads,
+  trimThreadMessagesToBudget,
 } from "./threads";
 
 const baseSettings: AppSettings = {
@@ -1022,5 +1023,32 @@ describe("OA search exclusion", () => {
 
     const withoutPhoneUpdate = mergeThreadInto(withPhone, { ...thread("u1", 102), phone: null });
     expect(withoutPhoneUpdate.phone).toBe("0964362980");
+  });
+
+  it("trims active thread messages to count and byte budgets while preserving newest", () => {
+    const mk = (id: string, text: string, ts: number) => ({
+      id,
+      sender: "An",
+      text,
+      time: "10:00",
+      ts,
+      is_outgoing: false,
+      kind: "text" as const,
+      delivery: "Delivered" as const,
+      is_pinned: false,
+      is_starred: false,
+      is_recalled: false,
+      reactions: [],
+      reaction_summaries: [],
+    });
+    const msgs = Array.from({ length: 10 }, (_, idx) => mk(`m-${idx}`, `msg-${idx}`, idx + 1));
+    expect(trimThreadMessagesToBudget(msgs, 10, 1024 * 1024)).toBe(msgs);
+    const byCount = trimThreadMessagesToBudget(msgs, 3, 1024 * 1024);
+    expect(byCount.map((m) => m.id)).toEqual(["m-7", "m-8", "m-9"]);
+
+    const heavy = Array.from({ length: 5 }, (_, idx) => mk(`h-${idx}`, "x".repeat(600), idx + 1));
+    const byBytes = trimThreadMessagesToBudget(heavy, 500, 3000);
+    expect(byBytes.length).toBe(2);
+    expect(byBytes.map((m) => m.id)).toEqual(["h-3", "h-4"]);
   });
 });

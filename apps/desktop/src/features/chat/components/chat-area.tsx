@@ -76,7 +76,8 @@ export function ChatArea() {
   const setInChatSearchQuery = useUIStore((s) => s.setInChatSearchQuery);
   const setInChatSearchOpen = useUIStore((s) => s.setInChatSearchOpen);
   const friendStatusByUid = useContactsStore((s) => s.friendStatusByUid);
-  const hydratedThreadIdsRef = useRef<Set<string>>(new Set());
+  const threadGeneration = useChatStore((s) => s.threadGeneration);
+  const hydratedGenByThreadRef = useRef<Map<string, number>>(new Map());
   const lastPresenceCheckAtRef = useRef<Map<string, number>>(new Map());
 
   const pinnedMessages = useMemo(
@@ -128,8 +129,8 @@ export function ChatArea() {
 
   useEffect(() => {
     if (!thread) return;
-    if (!hydratedThreadIdsRef.current.has(thread.id)) {
-      hydratedThreadIdsRef.current.add(thread.id);
+    if (hydratedGenByThreadRef.current.get(thread.id) !== threadGeneration) {
+      hydratedGenByThreadRef.current.set(thread.id, threadGeneration);
       void loadGroupHistory(thread.id, thread.is_group, thread.messages.length, false);
     }
     if (!thread.is_group && !isCloudThread(thread)) {
@@ -140,7 +141,7 @@ export function ChatArea() {
         void checkFriendStatus(thread.id);
       }
     }
-  }, [thread, friendStatusByUid]);
+  }, [thread, threadGeneration, friendStatusByUid]);
 
   const syncTargetInViewportRef = useRef<(() => void) | null>(null);
 
