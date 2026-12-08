@@ -162,7 +162,7 @@ impl StickerCatalogWireData {
             .as_ref()
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
-            .map(|s| s.replace("http://", "https://"))
+            .map(crate::common::upgrade_http_to_https)
     }
 }
 
@@ -208,12 +208,13 @@ impl StickerPackWireData {
     }
 
     pub fn icon_url(&self) -> String {
-        self.icon_url
+        let raw = self
+            .icon_url
             .as_ref()
             .or(self.thumb_img.as_ref())
             .and_then(Value::as_str)
-            .unwrap_or("")
-            .replace("http://", "https://")
+            .unwrap_or("");
+        crate::common::upgrade_http_to_https(raw)
     }
 
     pub fn is_store_hidden(&self) -> bool {

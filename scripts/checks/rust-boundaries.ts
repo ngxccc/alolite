@@ -1527,6 +1527,39 @@ export function evaluateNoDuplicateCommonHelpers(
       }
     }
 
+    const reportedHttpLines = new Set<number>();
+    for (const node of findProdNodes(parsed, ["binary_expression", "call_expression"])) {
+      const text = compactText(node);
+      const line = lineOf(node);
+      if (
+        !reportedHttpLines.has(line) &&
+        node.kind() === "binary_expression" &&
+        text.includes('.starts_with("http://")') &&
+        text.includes('.starts_with("https://")')
+      ) {
+        reportedHttpLines.add(line);
+        violations.push({
+          rule: "no-handrolled-http-scheme-check",
+          location: `${normalized}:${line}`,
+          message:
+            'Do not hand-roll `starts_with("http://") || starts_with("https://")`; use `alolite_core::common::is_http_url`.',
+        });
+      }
+      if (
+        !reportedHttpLines.has(line) &&
+        node.kind() === "call_expression" &&
+        text.includes('.replace("http://","https://")')
+      ) {
+        reportedHttpLines.add(line);
+        violations.push({
+          rule: "no-handrolled-http-upgrade",
+          location: `${normalized}:${line}`,
+          message:
+            'Do not hand-roll `.replace("http://", "https://")`; use `alolite_core::common::upgrade_http_to_https`.',
+        });
+      }
+    }
+
     for (const node of findProdNodes(parsed, ["function_item"])) {
       const nameNode = node.field("name");
       const fnName = nameNode?.text() ?? "";

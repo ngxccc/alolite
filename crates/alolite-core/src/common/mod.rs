@@ -67,6 +67,18 @@ pub fn truncate_chars(input: &str, max_chars: usize) -> String {
     }
 }
 
+pub fn is_http_url(url: &str) -> bool {
+    url.starts_with("http://") || url.starts_with("https://")
+}
+
+pub fn upgrade_http_to_https(url: &str) -> String {
+    if let Some(rest) = url.strip_prefix("http://") {
+        format!("https://{rest}")
+    } else {
+        url.to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::strip_vn_diacritics;

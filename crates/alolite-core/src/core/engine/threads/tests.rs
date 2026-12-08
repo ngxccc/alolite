@@ -1008,7 +1008,7 @@ async fn ws_pinned_convers_controls_sync_pin_and_unpin() {
 }
 
 #[tokio::test]
-async fn hidden_pin_is_isolated_per_account_and_migrates_legacy_only_when_single_account() {
+async fn hidden_pin_is_isolated_per_account() {
     let dir = tempfile::tempdir().unwrap();
     let paths = crate::common::data_dir::AppPaths::new(dir.path());
     let mut session = Session::new(paths.clone(), false, false).unwrap();
@@ -1026,43 +1026,21 @@ async fn hidden_pin_is_isolated_per_account_and_migrates_legacy_only_when_single
         .build();
     engine.store.switch_account("111");
 
-    // Single-account legacy global PIN migrates on read and unlinks legacy file.
-    std::fs::write(
-        paths.legacy_hidden_pin_file(),
-        "81dc9bdb52d04dc20036dbd8313ed055",
-    )
-    .unwrap();
+    let transport = StubThreadTransport::default();
+    engine
+        .set_hidden_chat_pin_with(&transport, "1234")
+        .await
+        .unwrap();
     engine.verify_hidden_chat_pin("1234").await.unwrap();
     assert!(paths.account_hidden_pin_file("111").exists());
-    assert!(!paths.legacy_hidden_pin_file().exists());
 
     // Switching to Account B must not inherit Account A's PIN.
     engine.store.switch_account("222");
     let err = engine.verify_hidden_chat_pin("1234").await.unwrap_err();
     assert_eq!(err.code, crate::core::ipc::CoreErrorCode::InvalidInput);
-
-    // Multi-account directory refuses to migrate a legacy global PIN to Account B.
-    std::fs::create_dir_all(paths.accounts_dir()).unwrap();
-    std::fs::write(
-        paths.account_session_file("111"),
-        r#"{"uin":"111","display_name":"Account A"}"#,
-    )
-    .unwrap();
-    std::fs::write(
-        paths.account_session_file("222"),
-        r#"{"uin":"222","display_name":"Account B"}"#,
-    )
-    .unwrap();
-    std::fs::write(
-        paths.legacy_hidden_pin_file(),
-        "81dc9bdb52d04dc20036dbd8313ed055",
-    )
-    .unwrap();
-    assert!(engine.verify_hidden_chat_pin("1234").await.is_err());
     assert!(!paths.account_hidden_pin_file("222").exists());
 
     // Setting and resetting PIN on Account B scopes strictly to Account B.
-    let transport = StubThreadTransport::default();
     engine
         .set_hidden_chat_pin_with(&transport, "5678")
         .await

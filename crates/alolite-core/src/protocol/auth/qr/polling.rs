@@ -97,7 +97,7 @@ pub fn normalize_qr_avatar(raw: &str) -> Option<String> {
     if trimmed.starts_with("data:image/") {
         return Some(trimmed.to_string());
     }
-    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+    if crate::common::is_http_url(trimmed) {
         let upgraded = if let Some(rest) = trimmed.strip_prefix("http://") {
             format!("https://{rest}")
         } else {

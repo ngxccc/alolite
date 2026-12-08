@@ -20,11 +20,15 @@ describe("check-architecture guardrails", () => {
         format!("{:02x}", b[0])
       }
       fn strip_vn_diacritics(s: &str) -> String { s.to_string() }
+      fn check(u: &str) -> bool { u.starts_with("http://") || u.starts_with("https://") }
+      fn upgrade(u: &str) -> String { u.replace("http://", "https://") }
     `;
     const hits = evaluateNoDuplicateCommonHelpers("crates/alolite-core/src/protocol/foo.rs", bad);
     expect(hits.map((h) => h.rule)).toEqual([
       "no-raw-unix-epoch-outside-clock",
       "no-handrolled-hex-format",
+      "no-handrolled-http-scheme-check",
+      "no-handrolled-http-upgrade",
       "no-duplicate-vn-diacritics",
     ]);
     expect(

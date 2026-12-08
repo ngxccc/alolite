@@ -407,7 +407,7 @@ pub async fn prepare_notification_avatar_file(
     // 1. Prefer URL-keyed notification avatar cache when an HTTP(S) avatar URL is provided so
     //    updated contact avatars are reflected immediately without serving stale thread PNGs.
     if let Some(raw_url) = trimmed_url {
-        if raw_url.starts_with("http://") || raw_url.starts_with("https://") {
+        if alolite_core::common::is_http_url(raw_url) {
             let cached = cached_notification_avatar_path(icon_cache_dir, raw_url);
             if is_existing_file(&cached).await {
                 return Some(cached);
@@ -426,7 +426,7 @@ pub async fn prepare_notification_avatar_file(
     // 3. Fetch remote HTTP(S) avatars through SSRF validation, bounded streaming, and pixel-bomb
     //    limits. Local filesystem paths in `avatar_url` are intentionally rejected.
     if let Some(raw_url) = trimmed_url {
-        if raw_url.starts_with("http://") || raw_url.starts_with("https://") {
+        if alolite_core::common::is_http_url(raw_url) {
             let fetch_url = alolite_core::protocol::messaging::attachments::jxl_to_jpg_url(raw_url);
             if let Err(err) = alolite_core::services::media_pipeline::validate_media_url(&fetch_url)
             {

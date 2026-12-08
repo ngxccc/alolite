@@ -322,7 +322,7 @@ impl CoreEngine {
         let cache_dir = self.paths.rendered_media_cache_dir();
         let cache_path = self.paths.rendered_media_cache_file(&key);
         let data_dir = self.paths.data_dir().to_path_buf();
-        let is_http = url.starts_with("http://") || url.starts_with("https://");
+        let is_http = crate::common::is_http_url(&url);
 
         // Header-only validation on cached PNG avoids decoding full pixels on cold-process hit.
         // Corrupt cache entries are removed so execution falls through to re-fetch from source.

@@ -24,7 +24,7 @@ fn split_closing_rtf_delim<'a>(after: &'a str, delim: &str) -> Option<(&'a str, 
 }
 
 fn split_leading_url_token(rest: &str) -> Option<(&str, &str)> {
-    if !(rest.starts_with("http://") || rest.starts_with("https://")) {
+    if !crate::common::is_http_url(rest) {
         return None;
     }
     let end = rest
