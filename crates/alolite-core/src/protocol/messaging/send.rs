@@ -548,10 +548,6 @@ pub async fn send_message_with_client_id(
     Ok(SendMessageReceipt::from_wire(&resp))
 }
 
-pub async fn send_group_message(s: &Session, grid: &str, text: &str) -> Result<SendMessageReceipt> {
-    send_group_message_with_client_id(s, grid, text, next_client_message_id()).await
-}
-
 /// Send a group text message preserving caller-supplied `clientId` (`INV-4`).
 pub async fn send_group_message_with_client_id(
     s: &Session,
@@ -607,18 +603,6 @@ pub async fn send_group_message_with_mentions(
     let resp = s.api_post(registry::group::MENTION, Some(&body)).await?;
     check_session_error(&resp)?;
     Ok(SendMessageReceipt::from_wire(&resp))
-}
-
-/// Send a quote/reply message, falling back to plain text if the quote is rejected.
-pub async fn send_quote_message(
-    s: &Session,
-    to_id: &str,
-    text: &str,
-    quoted: &ChatMessage,
-    is_group: bool,
-) -> Result<SendMessageReceipt> {
-    send_quote_message_with_client_id(s, to_id, text, quoted, is_group, next_client_message_id())
-        .await
 }
 
 /// Send a quote/reply message preserving `clientId`, falling back to plain text on quote failure.

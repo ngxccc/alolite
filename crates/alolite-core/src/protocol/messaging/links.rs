@@ -1,8 +1,8 @@
 use std::collections::VecDeque;
 
 use crate::protocol::wire::{
-    next_client_message_id, obj, opt_str, require_login, strip_group_prefix, unwrap_data,
-    ErrorEnvelopeWireData, SendMessageReceipt, WireData,
+    obj, opt_str, require_login, strip_group_prefix, unwrap_data, ErrorEnvelopeWireData,
+    SendMessageReceipt, WireData,
 };
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -351,17 +351,6 @@ pub async fn parse_link_metadata(s: &Session, raw_url: &str) -> Result<LinkMetad
         meta.title = domain;
     }
     Ok(meta)
-}
-
-/// Send a rich link message, falling back to plain text on failure.
-pub async fn send_link_message(
-    s: &Session,
-    to_id: &str,
-    text: &str,
-    meta: &LinkMetadata,
-    is_group: bool,
-) -> Result<SendMessageReceipt> {
-    send_link_message_with_client_id(s, to_id, text, meta, is_group, next_client_message_id()).await
 }
 
 /// Send a rich link message preserving `clientId`, falling back to plain text on failure.

@@ -22,12 +22,6 @@ pub enum ErrorCode {
     InvalidInputDeviceListStruct = 117,
 }
 
-impl ErrorCode {
-    pub fn as_u32(self) -> u32 {
-        self as u32
-    }
-}
-
 /// Trusted-device error; messages never contain key material, only lengths, type bytes, and field names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrustError {
@@ -126,13 +120,6 @@ impl TrustError {
         Self::new(
             ErrorCode::InvalidAccountSignature,
             "invalid account signature",
-        )
-    }
-
-    pub(super) fn device_list_struct() -> Self {
-        Self::new(
-            ErrorCode::InvalidInputDeviceListStruct,
-            "invalid jsDeviceList struct",
         )
     }
 }

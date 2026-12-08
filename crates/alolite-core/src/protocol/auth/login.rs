@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use crate::clock::unix_now;
 use crate::param_cipher::ParamCipher;
 use crate::protocol::registry;
-use crate::protocol::session::server_info::{ServerInfoResponseWireData, ServerInfoWireData};
+use crate::protocol::session::server_info::ServerInfoWireData;
 use crate::protocol::wire::{field_str, obj, opt_text, WireData};
 use crate::session::{urlencode, Session, ZPW_TYPE, ZPW_VER};
 
@@ -81,64 +81,11 @@ pub async fn get_server_info(s: &Session) -> Result<Value> {
         .await
 }
 
-/// Diagnostic unencrypted v1 login path; production accounts reject it with `18060`.
-pub async fn login_by_password_v1(
-    s: &mut Session,
-    phone: &str,
-    password: &str,
-) -> Result<crate::protocol::wire::ActionAck> {
-    let mut o = obj(&[
-        ("phone_num", json!(phone)),
-        ("password", json!(password)),
-        ("cptch_token", json!("")),
-        ("cptch_answer", json!("")),
-        ("type", json!(ZPW_TYPE)),
-        ("client_version", json!(ZPW_VER)),
-        ("computer_name", json!(s.computer_name)),
-        ("imei", json!(s.imei)),
-        ("ref", json!(crate::endpoints::CHAT_ORIGIN)),
-    ]);
-
-    let sig = if let Value::Object(ref m) = o {
-        crate::crypto::sign_key("loginbypassw", m)
-    } else {
-        String::new()
-    };
-    if let Value::Object(ref mut m) = o {
-        m.insert("signkey".into(), json!(sig));
-    }
-
-    let form = format!("params={}", urlencode(&o.to_string()));
-    let resp = s
-        .post_endpoint_form(
-            registry::ApiDomain::Auth.service_key(),
-            "/api/login/loginByPassw",
-            form,
-        )
-        .await?;
-
-    let env = LoginResponseWireData::from_value(&resp);
-    let code = env.code();
-    if code != 0 {
-        anyhow::bail!("v1 login error {code}: {}", env.message());
-    }
-    if let Some(cfg) = &env.data {
-        apply_login_config(s, cfg);
-    }
-    Ok(crate::protocol::wire::ActionAck::from_wire(&resp))
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub struct CaptchaChallenge {
     pub token: String,
     pub captcha_img: String,
     pub expiration_time: u64,
-}
-
-#[derive(Debug, Clone)]
-pub enum LoginPasswordOutcome {
-    Success(crate::protocol::wire::ActionAck),
-    CaptchaRequired(CaptchaChallenge),
 }
 
 #[derive(Debug, Clone)]
@@ -246,25 +193,6 @@ pub fn apply_login_password_config(s: &mut Session, config: Option<&LoginConfigW
     }
 }
 
-pub async fn login_by_password(
-    s: &mut Session,
-    phone: &str,
-    password: &str,
-    iso: &str,
-    captcha_token: Option<&str>,
-    captcha_answer: Option<&str>,
-) -> Result<LoginPasswordOutcome> {
-    match login_by_password_rpc(s, phone, password, iso, captcha_token, captcha_answer).await? {
-        LoginPasswordRpcOutcome::Success { ack, config } => {
-            apply_login_password_config(s, config.as_deref());
-            Ok(LoginPasswordOutcome::Success(ack))
-        }
-        LoginPasswordRpcOutcome::CaptchaRequired(challenge) => {
-            Ok(LoginPasswordOutcome::CaptchaRequired(challenge))
-        }
-    }
-}
-
 pub async fn get_login_captcha(s: &Session) -> Result<CaptchaChallenge> {
     let client_time = unix_now();
     let payload = obj(&[
@@ -369,15 +297,6 @@ pub async fn get_login_info(s: &Session) -> Result<Value> {
         }
     }
     Err(last_err)
-}
-
-pub async fn fetch_and_apply_server_info(s: &mut Session) -> Result<()> {
-    let resp = get_server_info(s).await?;
-    let env = ServerInfoResponseWireData::from_value(&resp);
-    if let Some(d) = &env.data {
-        s.apply_server_info_wire(d);
-    }
-    Ok(())
 }
 
 pub fn apply_login_info_response(s: &mut Session, info: &Value) {

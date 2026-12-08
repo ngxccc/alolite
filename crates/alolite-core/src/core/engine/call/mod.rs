@@ -155,26 +155,6 @@ impl CallManager {
         }
     }
 
-    pub fn with_timeouts(
-        ring_timeout: Duration,
-        media_watchdog_timeout: Duration,
-        echo_probe_timeout: Duration,
-    ) -> Self {
-        Self {
-            state: StdMutex::new(CallManagerState::default()),
-            ring_timeout,
-            media_watchdog_timeout,
-            echo_probe_timeout,
-            audio_mode: CallAudioMode::Null,
-            srtp_drop_count: Arc::new(AtomicU64::new(0)),
-            levels: CallAudioLevelState::default(),
-            signaling: Arc::new(NoopCallSignalingTransport),
-            store: None,
-            sink: Arc::new(NoopEventSink),
-            dump_dir: std::env::temp_dir(),
-        }
-    }
-
     pub fn with_wiring(
         ring_timeout: Duration,
         media_watchdog_timeout: Duration,
@@ -362,10 +342,6 @@ impl CoreEngine {
         self.call_manager
             .start_video_call(peer_id, resolved_name, resolved_avatar)
             .await
-    }
-
-    pub async fn set_call_camera_enabled(self: &Arc<Self>, enabled: bool) -> Result<()> {
-        self.call_manager.set_camera_enabled(enabled).await
     }
 
     /// `None` or `"default"` selects the system default device.

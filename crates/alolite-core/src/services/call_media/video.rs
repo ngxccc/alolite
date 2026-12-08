@@ -1414,15 +1414,6 @@ impl VideoCallPipeline {
     }
 
     #[must_use]
-    pub fn assembler_stats(&self) -> VideoAssemblerStats {
-        self.assembler.stats
-    }
-
-    pub fn take_keyframe_request(&mut self) -> bool {
-        std::mem::take(&mut self.assembler.gap_detected)
-    }
-
-    #[must_use]
     pub fn adapt_quality(
         &mut self,
         est_bw_bps: u32,
