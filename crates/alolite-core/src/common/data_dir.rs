@@ -146,6 +146,34 @@ impl AppPaths {
     }
 
     #[must_use]
+    pub fn resettable_app_data_dirs(&self) -> Vec<PathBuf> {
+        vec![
+            self.accounts_dir(),
+            self.stickers_cache_dir(),
+            self.data_dir.join("dump"),
+        ]
+    }
+
+    #[must_use]
+    pub fn resettable_app_data_files(&self) -> Vec<PathBuf> {
+        vec![
+            self.device_file(),
+            self.settings_file(),
+            self.legacy_hidden_pin_file(),
+            self.data_dir.join("autoreply_rules.json"),
+            self.data_dir.join("custom_stickers.json"),
+            self.data_dir.join("qr.png"),
+            self.data_dir.join("crash.log"),
+            self.data_dir.join("call-debug.log"),
+            self.data_dir.join("alolite.log"),
+            self.data_dir.join("alolite.log.1"),
+            self.data_dir.join("sync_v2_message.bin"),
+            self.data_dir.join("sync_v2_session.bin"),
+            self.data_dir.join("sync_v2_keys.json"),
+        ]
+    }
+
+    #[must_use]
     pub fn core_owner_lock_file(&self) -> PathBuf {
         self.data_dir.join("core-owner.lock")
     }

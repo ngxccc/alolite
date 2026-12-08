@@ -28,6 +28,7 @@ pub enum CoreCommand {
         uin: String,
     },
     WipeLocalData,
+    ResetAppData,
     RefreshThreads {
         manual: bool,
     },

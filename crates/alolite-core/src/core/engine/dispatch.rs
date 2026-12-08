@@ -37,6 +37,7 @@ impl CoreEngine {
                     .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::WipeLocalData => self.wipe_local_data().await,
+            CoreCommand::ResetAppData => self.reset_app_data().await,
             CoreCommand::RefreshThreads { manual } => {
                 self.require_authenticated().await?;
                 self.refresh_threads(manual).await;

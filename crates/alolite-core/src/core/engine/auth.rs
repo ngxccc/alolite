@@ -52,6 +52,22 @@ fn cleanup_legacy_artifacts_blocking(paths: &AppPaths, mode: LegacyCleanupMode) 
     }
 }
 
+fn cleanup_all_app_data_blocking(paths: &AppPaths) {
+    cleanup_legacy_artifacts_blocking(paths, LegacyCleanupMode::AllWithSession);
+    #[allow(
+        clippy::let_underscore_must_use,
+        reason = "best-effort factory reset cleanup preserving active IPC socket and owner lock"
+    )]
+    {
+        for dir in paths.resettable_app_data_dirs() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        for file in paths.resettable_app_data_files() {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+}
+
 async fn fetch_avatar_data_url(s: &Session, url: &str) -> Option<String> {
     use base64::Engine;
 
@@ -1129,6 +1145,30 @@ impl CoreEngine {
             crate::logger::log_error("auth", &format!("wipe_local_data cleanup join: {err}"));
         }
         self.emit(CoreEvent::LocalDataWiped);
+    }
+
+    pub async fn reset_app_data(&self) {
+        self.teardown_account_state(TeardownKind::Logout).await;
+        self.store.reset_all_data().await;
+        self.rendered_media.clear();
+        {
+            let mut s = self.lock_session();
+            s.logout();
+            s.known_uids.clear();
+            s.domains = Default::default();
+        }
+        let paths = self.paths.clone();
+        let cas_cache = Arc::clone(self.media_pipeline.cache());
+        if let Err(err) = tokio::task::spawn_blocking(move || {
+            cleanup_all_app_data_blocking(&paths);
+            cas_cache.clear();
+        })
+        .await
+        {
+            crate::logger::log_error("auth", &format!("reset_app_data cleanup join: {err}"));
+        }
+        self.switch_account_settings("");
+        self.emit(CoreEvent::AppDataReset);
     }
 
     pub async fn add_new_account(self: &Arc<Self>) {

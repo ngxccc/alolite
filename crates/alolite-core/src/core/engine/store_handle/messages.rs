@@ -514,17 +514,38 @@ impl StoreHandle {
                 remove_db_and_sidecars(&db_path);
                 save_threads_cache(&paths, &uin, &[]);
                 tracker.invalidate();
-                #[allow(
-                    clippy::let_underscore_must_use,
-                    reason = "best-effort hidden PIN file cleanup during local data wipe"
-                )]
-                {
-                    if !uin.is_empty() {
-                        let _ = std::fs::remove_file(paths.account_hidden_pin_file(&uin));
-                    }
-                }
                 if let Some(pool) = handle.detach_pool(&db_path) {
                     pool.invalidate();
+                }
+            })
+            .await,
+        );
+    }
+
+    pub async fn reset_all_data(&self) {
+        self.bump_epoch();
+        if self.is_in_memory() {
+            return;
+        }
+        let paths = self.snapshot_location().0;
+        let handle = self.clone();
+        log_store_err(
+            "reset_all_data join",
+            tokio::task::spawn_blocking(move || {
+                let mut tracker = handle
+                    .write_lock
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                for pool in handle.detach_all_pools() {
+                    pool.invalidate();
+                }
+                tracker.invalidate();
+                #[allow(
+                    clippy::let_underscore_must_use,
+                    reason = "best-effort accounts directory cleanup during factory reset"
+                )]
+                {
+                    let _ = std::fs::remove_dir_all(paths.accounts_dir());
                 }
             })
             .await,

@@ -242,6 +242,7 @@ pub enum CoreEventDto {
         code: CoreErrorCode,
     },
     LocalDataWiped,
+    AppDataReset,
     StatusUpdate {
         message: String,
         code: Option<CoreErrorCode>,
@@ -692,6 +693,7 @@ impl From<CoreEvent> for CoreEventDto {
                 Self::SessionUnreachable { message, code }
             }
             CoreEvent::LocalDataWiped => Self::LocalDataWiped,
+            CoreEvent::AppDataReset => Self::AppDataReset,
             CoreEvent::StatusUpdate(message) => {
                 let code = CoreErrorCode::classify_optional(&message);
                 Self::StatusUpdate { message, code }
