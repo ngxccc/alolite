@@ -236,6 +236,7 @@ export const ipc = {
   listSavedAccounts: () => call<AccountProfile[]>("get_saved_accounts"),
   deleteSavedAccount: (uin: string) => dispatch({ type: "DeleteSavedAccount", payload: { uin } }),
   wipeLocalData: () => dispatch({ type: "WipeLocalData" }),
+  resetAppData: () => dispatch({ type: "ResetAppData" }),
   refreshThreads: (manual = false) => dispatch({ type: "RefreshThreads", payload: { manual } }),
   loadGroupHistory: (
     groupId: string,

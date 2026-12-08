@@ -22,6 +22,7 @@ import {
   compareThreadOrder,
   createThreadProjectionContext,
   deleteMessageFromThread,
+  isThreadHidden,
   mergeThreadInto,
   projectThreadWithContext,
   projectThreadsWithSettings,
@@ -87,6 +88,7 @@ function syncThreadsIndex(state: Pick<ChatStoreState, "threads" | "threadsById">
 export function selectTotalUnreadCount(state: ChatStoreState): number {
   let total = 0;
   for (const thread of state.threads) {
+    if (isThreadHidden(thread, state.threadSettings)) continue;
     total += threadUnreadCount(thread);
   }
   return total;
@@ -906,17 +908,27 @@ export const useChatStore = create<ChatStoreState>()(
         syncThreadsIndex(state);
       }),
 
-    clearAllMessagesLocal: () =>
-      set((state) => {
-        for (const t of state.threads) {
-          t.messages = [];
-        }
-        state.selectionMode = false;
-        state.selectedMsgKeys = [];
-        state.forwardBatch = [];
-        state.forwardMsg = null;
-        syncThreadsIndex(state);
-      }),
+    clearAllMessagesLocal: () => {
+      clearTypingPruneTimer();
+      set({
+        threads: [],
+        threadsById: {},
+        selectedThreadId: null,
+        threadGeneration: get().threadGeneration + 1,
+        historyReachedStart: {},
+        localHistoryPageByThread: {},
+        renderLimitByThread: {},
+        typingByThread: {},
+        replyingTo: null,
+        forwardMsg: null,
+        forwardBatch: [],
+        selectionMode: false,
+        selectedMsgKeys: [],
+        filterStarredOnly: false,
+        quoteHighlightId: null,
+        infoDrawerOpen: false,
+      });
+    },
 
     applyMuteEvents: (events) =>
       set((state) => {

@@ -831,6 +831,29 @@ describe("useSettingsStore & IpcClient port", () => {
     useChatStore.getState().markThreadRead("u-1");
     expect(selectTotalUnreadCount(useChatStore.getState())).toBe(1);
 
+    // Hidden threads (either via presentation.hidden or threadSettings.hidden_threads)
+    // must not inflate the global navigation unread badge.
+    useChatStore.getState().setThreads([
+      makeUnreadThread("u-visible", ["m1"]),
+      makeUnreadThread("u-hidden-settings", ["m2", "m3"]),
+      {
+        ...makeUnreadThread("u-hidden-pres", ["m4", "m5"]),
+        presentation: {
+          ...makeUnreadThread("u-hidden-pres", []).presentation,
+          hidden: true,
+        },
+      },
+    ]);
+    // Before settings arrive, presentation.hidden excludes u-hidden-pres (1 + 2 = 3).
+    expect(selectTotalUnreadCount(useChatStore.getState())).toBe(3);
+
+    useChatStore.getState().applyThreadSettings(
+      sampleSettings({
+        hidden_threads: ["u-hidden-settings", "u-hidden-pres"],
+      }),
+    );
+    expect(selectTotalUnreadCount(useChatStore.getState())).toBe(1);
+
     useChatStore.getState().resetChatSession();
     expect(selectTotalUnreadCount(useChatStore.getState())).toBe(0);
   });

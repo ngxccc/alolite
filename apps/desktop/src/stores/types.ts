@@ -126,6 +126,7 @@ export interface UIState {
   profileModalUser: ProfileModalTarget | null;
   sidebarSearchFocusSeq: number;
   wipeConfirmOpen: boolean;
+  wipeConfirmMode: "messages" | "all";
   imageViewerState: ImageViewerState | null;
   videoViewerState: VideoViewerState | null;
   infoDrawerView: InfoDrawerView;
@@ -168,7 +169,7 @@ export interface UIState {
   setPhoneSyncOpen: (open: boolean) => void;
   setProfileModalUser: (target: ProfileModalTarget | null) => void;
   requestSidebarSearchFocus: () => void;
-  setWipeConfirmOpen: (open: boolean) => void;
+  setWipeConfirmOpen: (open: boolean, mode?: "messages" | "all") => void;
   setImageViewerState: (viewer: ImageViewerState | null) => void;
   setVideoViewerState: (viewer: VideoViewerState | null) => void;
   setInfoDrawerView: (view: InfoDrawerView, mediaTab?: InfoDrawerMediaTab) => void;

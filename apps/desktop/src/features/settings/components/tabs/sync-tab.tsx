@@ -1,6 +1,6 @@
 import { isCloudThread } from "@/shared/domain/threads";
 import { useState } from "react";
-import { Monitor, RefreshCw, Smartphone, Trash2 } from "lucide-react";
+import { Monitor, RefreshCw, RotateCcw, Smartphone, Trash2 } from "lucide-react";
 import {
   autoDetectImportHistory,
   cancelCloudSync,
@@ -51,7 +51,9 @@ export function SyncTab() {
         <div className="px-4 py-3">
           <div className="mb-2 text-xs text-muted-foreground">
             CSDL đang dùng:{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 text-foreground">{activeDbPath}</code>
+            <code className="rounded bg-muted px-1.5 py-0.5 break-all text-foreground">
+              {activeDbPath}
+            </code>
           </div>
           <div className="flex flex-wrap gap-2">
             <Button variant="default" size="sm" onClick={() => setPhoneSyncOpen(true)}>
@@ -130,17 +132,38 @@ export function SyncTab() {
         </div>
       </SettingCard>
 
-      <SectionHeading>Xóa dữ liệu cục bộ</SectionHeading>
+      <SectionHeading>Dữ liệu cục bộ</SectionHeading>
       <SettingCard>
-        <div className="flex items-center justify-between px-4 py-3">
+        <div className="flex items-center justify-between gap-4 border-b border-border px-4 py-3">
           <div>
-            <div className="text-sm font-medium text-destructive">Xóa dữ liệu tin nhắn cục bộ</div>
+            <div className="text-sm font-medium">Xóa bộ nhớ đệm tin nhắn</div>
             <div className="text-xs text-muted-foreground">
-              Giữ nguyên phiên đăng nhập session.json.
+              Xóa lịch sử tin nhắn cục bộ và đồng bộ lại; giữ nguyên tài khoản và cài đặt.
             </div>
           </div>
-          <Button variant="destructive" size="sm" onClick={() => setWipeConfirmOpen(true)}>
-            <Trash2 className="h-3.5 w-3.5" /> Xóa dữ liệu
+          <Button
+            variant="outline"
+            size="sm"
+            className="shrink-0"
+            onClick={() => setWipeConfirmOpen(true, "messages")}
+          >
+            <Trash2 className="h-3.5 w-3.5" /> Xóa bộ nhớ đệm
+          </Button>
+        </div>
+        <div className="flex items-center justify-between gap-4 px-4 py-3">
+          <div>
+            <div className="text-sm font-medium text-destructive">Đặt lại ứng dụng về mặc định</div>
+            <div className="text-xs text-muted-foreground">
+              Đăng xuất và xóa sạch tài khoản, tin nhắn, cài đặt, bộ nhớ đệm trên máy này.
+            </div>
+          </div>
+          <Button
+            variant="destructive"
+            size="sm"
+            className="shrink-0"
+            onClick={() => setWipeConfirmOpen(true, "all")}
+          >
+            <RotateCcw className="h-3.5 w-3.5" /> Đặt lại
           </Button>
         </div>
       </SettingCard>

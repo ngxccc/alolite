@@ -491,6 +491,14 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       catalog.resetPickerCatalog();
       ui.showToast("Đã xóa dữ liệu tin nhắn cục bộ", "info");
       ui.setStatusMessage("Đã xóa dữ liệu tin nhắn cục bộ");
+      void getIpcClient().refreshThreads(false);
+      return;
+
+    case "AppDataReset":
+      auth.setLoggedOut();
+      resetAccountSession();
+      ui.showToast("Đã đặt lại toàn bộ dữ liệu ứng dụng", "info");
+      ui.setStatusMessage("Đã đặt lại toàn bộ dữ liệu ứng dụng");
       return;
 
     case "StatusUpdate":

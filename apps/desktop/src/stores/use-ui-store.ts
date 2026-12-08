@@ -59,6 +59,7 @@ export const useUIStore = create<UIState>()(
     profileModalUser: null,
     sidebarSearchFocusSeq: 0,
     wipeConfirmOpen: false,
+    wipeConfirmMode: "messages",
     imageViewerState: null,
     videoViewerState: null,
     infoDrawerView: "main",
@@ -140,9 +141,14 @@ export const useUIStore = create<UIState>()(
         state.sidebarSearchFocusSeq += 1;
       }),
 
-    setWipeConfirmOpen: (open) =>
+    setWipeConfirmOpen: (open, mode) =>
       set((state) => {
         state.wipeConfirmOpen = open;
+        if (mode) {
+          state.wipeConfirmMode = mode;
+        } else if (!open) {
+          state.wipeConfirmMode = "messages";
+        }
       }),
 
     setImageViewerState: (viewer) =>

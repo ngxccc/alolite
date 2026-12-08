@@ -1,4 +1,4 @@
-import { Trash2 } from "lucide-react";
+import { RotateCcw, Trash2 } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -10,37 +10,40 @@ import {
   AlertDialogMedia,
   AlertDialogTitle,
 } from "@/shared/ui/alert-dialog";
-import { wipeLocalData } from "@/shared/commands";
+import { resetAppData, wipeLocalData } from "@/shared/commands";
 import { useUIStore } from "@/stores";
 
 export function WipeConfirmModal() {
   const wipeConfirmOpen = useUIStore((s) => s.wipeConfirmOpen);
+  const wipeConfirmMode = useUIStore((s) => s.wipeConfirmMode);
   const setWipeConfirmOpen = useUIStore((s) => s.setWipeConfirmOpen);
 
   if (!wipeConfirmOpen) return null;
+
+  const isResetAll = wipeConfirmMode === "all";
 
   return (
     <AlertDialog open={wipeConfirmOpen} onOpenChange={(open) => !open && setWipeConfirmOpen(false)}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogMedia className="bg-destructive/10 text-destructive">
-            <Trash2 className="h-5 w-5" />
+            {isResetAll ? <RotateCcw className="h-5 w-5" /> : <Trash2 className="h-5 w-5" />}
           </AlertDialogMedia>
-          <AlertDialogTitle>Xóa dữ liệu tin nhắn cục bộ</AlertDialogTitle>
+          <AlertDialogTitle>
+            {isResetAll ? "Đặt lại ứng dụng về mặc định" : "Xóa bộ nhớ đệm tin nhắn"}
+          </AlertDialogTitle>
           <AlertDialogDescription>
-            Xóa{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 text-xs text-foreground">
-              zalo_history.db
-            </code>{" "}
-            và{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 text-xs text-foreground">
-              threads_cache.json
-            </code>{" "}
-            trên máy này. Không thể hoàn tác, nhưng phiên đăng nhập{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 text-xs text-foreground">
-              session.json
-            </code>{" "}
-            vẫn được giữ nguyên.
+            {isResetAll ? (
+              <>
+                Đăng xuất và xóa sạch toàn bộ tài khoản đã lưu, lịch sử tin nhắn, cài đặt và bộ nhớ
+                đệm trên máy này để đưa ứng dụng về trạng thái ban đầu. Không thể hoàn tác.
+              </>
+            ) : (
+              <>
+                Xóa cơ sở dữ liệu lịch sử tin nhắn và bộ nhớ đệm danh sách hội thoại trên máy này
+                rồi đồng bộ lại. Phiên đăng nhập và cài đặt tài khoản vẫn được giữ nguyên.
+              </>
+            )}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -49,10 +52,14 @@ export function WipeConfirmModal() {
             variant="destructive"
             onClick={() => {
               setWipeConfirmOpen(false);
-              void wipeLocalData();
+              if (isResetAll) {
+                void resetAppData();
+              } else {
+                void wipeLocalData();
+              }
             }}
           >
-            Xóa dữ liệu
+            {isResetAll ? "Đặt lại" : "Xóa bộ nhớ đệm"}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
