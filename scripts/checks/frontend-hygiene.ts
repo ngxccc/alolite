@@ -1251,3 +1251,79 @@ export function checkNoHandrolledTypingDots(repoRoot: string): ArchitectureViola
   }
   return violations;
 }
+
+export function evaluateNoDuplicateSharedUtils(
+  relPath: string,
+  source: string,
+): ArchitectureViolation[] {
+  const normalized = relPath.replaceAll("\\", "/");
+  if (!/\.(ts|tsx)$/.test(normalized) || /\.(test|spec)\.(ts|tsx)$/i.test(normalized)) {
+    return [];
+  }
+  const sf = parseTsSource(normalized, source);
+  const violations: ArchitectureViolation[] = [];
+
+  walkTsAst(sf, (node) => {
+    if (normalized !== "apps/desktop/src/shared/utils/text.ts") {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.name.text === "normalize" &&
+        node.arguments.length === 1 &&
+        ts.isStringLiteral(node.arguments[0]) &&
+        node.arguments[0].text === "NFD"
+      ) {
+        violations.push({
+          rule: "no-handrolled-vietnamese-folding",
+          location: `${normalized}:${lineOf(sf, node)}`,
+          message:
+            'Do not hand-roll `.normalize("NFD")` diacritic folding; import `foldVnSearch` or `matchesVnQuery` from `@/shared/utils/text`.',
+        });
+      }
+      if (
+        (ts.isFunctionDeclaration(node) && node.name?.text === "stripVietnameseDiacritics") ||
+        (ts.isVariableDeclaration(node) &&
+          ts.isIdentifier(node.name) &&
+          (node.name.text === "DIACRITIC_MAP" || node.name.text === "stripVietnameseDiacritics"))
+      ) {
+        violations.push({
+          rule: "no-handrolled-vietnamese-folding",
+          location: `${normalized}:${lineOf(sf, node)}`,
+          message:
+            "Do not re-implement Vietnamese diacritic helpers; import `foldVnSearch` or `matchesVnQuery` from `@/shared/utils/text`.",
+        });
+      }
+    }
+
+    if (normalized !== "apps/desktop/src/shared/lib/zoom.ts") {
+      if (
+        (ts.isFunctionDeclaration(node) && node.name?.text === "clampZoom") ||
+        (ts.isVariableDeclaration(node) &&
+          ts.isIdentifier(node.name) &&
+          node.name.text === "clampZoom")
+      ) {
+        violations.push({
+          rule: "no-duplicate-clamp-zoom",
+          location: `${normalized}:${lineOf(sf, node)}`,
+          message: "Do not re-implement `clampZoom`; import `clampZoom` from `@/shared/lib/zoom`.",
+        });
+      }
+    }
+  });
+
+  return violations;
+}
+
+export function checkNoDuplicateSharedUtils(repoRoot: string): ArchitectureViolation[] {
+  const srcDir = path.join(repoRoot, "apps/desktop/src");
+  if (!existsSync(srcDir)) return [];
+  const violations: ArchitectureViolation[] = [];
+  for (const filePath of walkFiles(
+    srcDir,
+    (p) => /\.(ts|tsx)$/.test(p) && !/\.(test|spec)\.(ts|tsx)$/i.test(p),
+  )) {
+    const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
+    violations.push(...evaluateNoDuplicateSharedUtils(rel, readFileSync(filePath, "utf8")));
+  }
+  return violations;
+}

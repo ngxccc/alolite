@@ -681,10 +681,7 @@ fn collect_p2p_addrs_from_value(val: &Value, out: &mut Vec<std::net::SocketAddr>
 }
 
 fn next_client_call_id() -> u32 {
-    let ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(100_000_000);
+    let ms = crate::clock::now_ms();
     ((ms % 1_800_000_000) + 100_000_000) as u32
 }
 

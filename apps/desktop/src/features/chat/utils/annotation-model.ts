@@ -1,3 +1,4 @@
+import { clampZoom } from "@/shared/lib/zoom";
 import { MAX_ZOOM, MIN_ZOOM } from "../constants/annotation-palette";
 
 export type AnnotationTool =
@@ -183,10 +184,6 @@ function clamp(val: number, min: number, max: number): number {
   return Math.min(Math.max(val, min), max);
 }
 
-export function clampZoom(val: number): number {
-  return clamp(Number(val.toFixed(2)), MIN_ZOOM, MAX_ZOOM);
-}
-
 export function zoomAtPoint(params: {
   zoom: number;
   pan: Point;
@@ -196,7 +193,7 @@ export function zoomAtPoint(params: {
   viewportCenterX: number;
   viewportCenterY: number;
 }): { zoom: number; pan: Point } {
-  const clamped = clampZoom(params.nextZoom);
+  const clamped = clampZoom(params.nextZoom, MIN_ZOOM, MAX_ZOOM);
   if (clamped === params.zoom) {
     return { zoom: params.zoom, pan: params.pan };
   }

@@ -15,12 +15,7 @@ interface ImageViewerModalProps {
   onClose: () => void;
 }
 
-const MIN_ZOOM = 0.25;
-const MAX_ZOOM = 5;
-
-function clampZoom(val: number): number {
-  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Number(val.toFixed(2))));
-}
+import { clampZoom } from "@/shared/lib/zoom";
 
 export function ImageViewerModal({
   viewer,

@@ -1,9 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import {
-  matchStickerSuggestKeyword,
-  normalizeStickerKeyword,
-  stripVietnameseDiacritics,
-} from "./sticker-suggest";
+import { matchStickerSuggestKeyword, normalizeStickerKeyword } from "./sticker-suggest";
+import { foldVnSearch } from "@/shared/utils/text";
 
 describe("sticker-suggest", () => {
   const keywordSet = new Set(["xin chào", "xin chao", "cảm ơn", "cam on", "haha", "đói"]);
@@ -13,7 +10,7 @@ describe("sticker-suggest", () => {
   });
 
   it("strips Vietnamese diacritics including đ/Đ", () => {
-    expect(stripVietnameseDiacritics("đói quá Đêm nay")).toBe("doi qua Dem nay");
+    expect(foldVnSearch("đói quá Đêm nay")).toBe("doi qua dem nay");
   });
 
   it("matches accented keyword first and falls back to diacritic-stripped form", () => {

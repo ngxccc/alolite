@@ -3,7 +3,6 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use alolite_core::logger;
 use tokio::process::Command;
@@ -80,10 +79,7 @@ fn decode_portal_file_uri(uri: &str) -> Result<PathBuf, String> {
 }
 
 fn build_temp_png_path(prefix: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+    let nanos = alolite_core::clock::now_nanos();
     let pid = std::process::id();
     std::env::temp_dir().join(format!("alolite_{prefix}_{pid}_{nanos}.png"))
 }
@@ -130,10 +126,7 @@ async fn capture_via_xdg_portal_uncached() -> BackendOutcome {
         .as_str()
         .trim_start_matches(':')
         .replace('.', "_");
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+    let nanos = alolite_core::clock::now_nanos();
     let handle_token = format!("alolite_cap_{}_{nanos}", std::process::id());
     let request_path =
         format!("/org/freedesktop/portal/desktop/request/{sender_segment}/{handle_token}");
