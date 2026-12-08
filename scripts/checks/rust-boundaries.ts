@@ -168,10 +168,15 @@ export function checkStoreHandleBoundary(repoRoot: string): ArchitectureViolatio
   const engineDir = path.join(repoRoot, "crates/alolite-core/src/core/engine");
   for (const filePath of walkFiles(engineDir, (p) => p.endsWith(".rs"))) {
     const base = path.basename(filePath);
-    if (base === "store_handle.rs" || base === "tests.rs") {
+    const rel = path.relative(repoRoot, filePath);
+    const normRel = rel.replaceAll("\\", "/");
+    if (
+      normRel === "crates/alolite-core/src/core/engine/store_handle.rs" ||
+      base === "tests.rs" ||
+      normRel.startsWith("crates/alolite-core/src/core/engine/store_handle/")
+    ) {
       continue;
     }
-    const rel = path.relative(repoRoot, filePath);
     const src = readFileSync(filePath, "utf8");
     violations.push(
       ...evaluateRustLineRules("store-handle-boundary", rel, src, STORE_HANDLE_BYPASS_RULES),
