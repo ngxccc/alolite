@@ -1,5 +1,5 @@
 # Pre-built container environment for AloLite CI, WebKitGTK, Bun, and Rust
-FROM ubuntu:22.04
+FROM ubuntu:24.04
 
 LABEL org.opencontainers.image.title="alolite-ci" \
       org.opencontainers.image.description="Pre-built container environment for AloLite CI, WebKitGTK, Bun, and Rust" \

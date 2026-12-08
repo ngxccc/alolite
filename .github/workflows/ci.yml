@@ -31,7 +31,7 @@ env:
 jobs:
   changes:
     name: Detect Scope
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       run_all: ${{ steps.scope.outputs.run_all }}
@@ -70,7 +70,7 @@ jobs:
     name: Repo Guardrails & Scripts
     needs: changes
     if: needs.changes.outputs.repo_checks == 'true'
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -106,7 +106,7 @@ jobs:
     name: Rust Core & MCP
     needs: changes
     if: needs.changes.outputs.core_mcp == 'true'
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -117,7 +117,7 @@ jobs:
         with:
           components: "rustfmt, clippy"
           cache-targets: "true"
-          cache-key: "ci-core-mcp"
+          cache-key: "ci-core-mcp-ubuntu24"
           sccache: "false"
           gui-dependencies: "false"
 
@@ -140,7 +140,7 @@ jobs:
     name: Frontend Desktop UI
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Checkout
@@ -170,7 +170,7 @@ jobs:
     name: Desktop Tauri Check
     needs: changes
     if: needs.changes.outputs.desktop_check == 'true'
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     container:
       image: ghcr.io/${{ github.repository }}-ci:latest
@@ -190,7 +190,7 @@ jobs:
         uses: ./.github/actions/setup-rust
         with:
           cache-targets: "true"
-          cache-key: "ci-desktop-check"
+          cache-key: "ci-desktop-check-ubuntu24"
           sccache: "false"
           gui-dependencies: "true"
 
@@ -242,7 +242,7 @@ jobs:
     name: Quality Gate
     needs: [changes, repo-checks, core-mcp, frontend, desktop-check, windows-check]
     if: always()
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Confirm Every Gate Passed
