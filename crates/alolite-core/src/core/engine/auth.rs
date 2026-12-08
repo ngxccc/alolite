@@ -58,7 +58,7 @@ async fn fetch_avatar_data_url(s: &Session, url: &str) -> Option<String> {
     if url.starts_with("data:image/") {
         return Some(url.to_string());
     }
-    if !url.starts_with("http://") && !url.starts_with("https://") {
+    if !crate::common::is_http_url(url) {
         return None;
     }
     let resp = tokio::time::timeout(Duration::from_millis(2500), s.http.get(url).send())

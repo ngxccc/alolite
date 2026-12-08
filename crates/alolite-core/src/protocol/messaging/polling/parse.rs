@@ -694,8 +694,7 @@ pub(crate) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
         }
         let is_raw_uri = |value: &str| {
             let trimmed = value.trim();
-            trimmed.starts_with("http://")
-                || trimmed.starts_with("https://")
+            crate::common::is_http_url(trimmed)
                 || trimmed.starts_with("content://")
                 || trimmed.starts_with("file://")
                 || trimmed.starts_with("ph://")

@@ -94,7 +94,7 @@ pub fn opt_u64(v: Option<&Value>) -> Option<u64> {
 pub fn opt_url_str(v: Option<&Value>) -> Option<&str> {
     opt_str(v)
         .map(str::trim)
-        .filter(|s| !s.is_empty() && (s.starts_with("http://") || s.starts_with("https://")))
+        .filter(|s| !s.is_empty() && crate::common::is_http_url(s))
 }
 
 pub fn opt_url(v: Option<&Value>) -> Option<String> {

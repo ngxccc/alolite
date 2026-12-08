@@ -522,7 +522,6 @@ impl StoreHandle {
                     if !uin.is_empty() {
                         let _ = std::fs::remove_file(paths.account_hidden_pin_file(&uin));
                     }
-                    let _ = std::fs::remove_file(paths.legacy_hidden_pin_file());
                 }
                 if let Some(pool) = handle.detach_pool(&db_path) {
                     pool.invalidate();

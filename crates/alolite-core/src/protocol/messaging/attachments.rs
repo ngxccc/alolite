@@ -63,7 +63,7 @@ pub fn jxl_to_jpg_url(url: &str) -> String {
 
 pub fn is_zalo_photo_cdn_url(url: &str) -> bool {
     let u = url.trim().to_ascii_lowercase();
-    if (!u.starts_with("http://") && !u.starts_with("https://")) || u.contains("/renewmedia") {
+    if !crate::common::is_http_url(&u) || u.contains("/renewmedia") {
         return false;
     }
     let path_part = u.split('?').next().unwrap_or(&u);
@@ -95,8 +95,7 @@ pub fn resolve_attachment_file_name(title: Option<&str>, text: &str, url: &str) 
     let is_usable_name = |s: &str| -> bool {
         let t = s.trim();
         !t.is_empty()
-            && !t.starts_with("http://")
-            && !t.starts_with("https://")
+            && !crate::common::is_http_url(t)
             && !t.eq_ignore_ascii_case("renewmedia")
             && !t.starts_with("renewMedia.")
             && !t.starts_with("renewmedia.")
@@ -274,8 +273,7 @@ pub(super) fn extract_link_info(v: &Value) -> ExtractedLinkInfo {
                 if !t
                     .to_ascii_lowercase()
                     .ends_with(&suffix.to_ascii_lowercase())
-                    && !t.starts_with("http://")
-                    && !t.starts_with("https://")
+                    && !crate::common::is_http_url(t)
                 {
                     t.push_str(&suffix);
                 }

@@ -62,13 +62,9 @@ pub fn avatar_http_url_count(avatar: Option<&str>) -> usize {
     if let Some(rest) = raw.strip_prefix("multi:") {
         rest.split(';')
             .filter_map(|seg| seg.split_once('|').map(|(_, u)| u.trim()))
-            .filter(|u| {
-                (u.starts_with("http://") || u.starts_with("https://")) && !u.ends_with("/default")
-            })
+            .filter(|u| crate::common::is_http_url(u) && !u.ends_with("/default"))
             .count()
-    } else if (raw.starts_with("http://") || raw.starts_with("https://"))
-        && !raw.ends_with("/default")
-    {
+    } else if crate::common::is_http_url(raw) && !raw.ends_with("/default") {
         1
     } else {
         0

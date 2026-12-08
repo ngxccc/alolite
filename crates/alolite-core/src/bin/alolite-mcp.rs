@@ -38,16 +38,6 @@ async fn main() -> Result<()> {
                 );
             }
         }
-        if paths.legacy_history_db().exists() {
-            logger::log_tag(
-                "core",
-                logger::LogLevel::Warn,
-                &format!(
-                    "Phát hiện tệp lịch sử cũ {}; chế độ headless hiện dùng accounts/<uin>_history.db.",
-                    paths.legacy_history_db().display()
-                ),
-            );
-        }
         Ok(core::CoreEngine::builder(s)
             .call_audio_mode(core::CallAudioMode::Null)
             .build())
