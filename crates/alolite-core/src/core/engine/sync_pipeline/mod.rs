@@ -46,6 +46,7 @@ pub(super) enum PollTickOutcome {
     },
 }
 
+#[derive(Default)]
 pub(super) struct WsIngestOutcome {
     pub(super) threads: Vec<Thread>,
     pub(super) mute_events: Vec<MuteControlEvent>,
@@ -58,6 +59,15 @@ pub(super) struct WsIngestOutcome {
     pub(super) has_alias_sync: bool,
     pub(super) has_label_sync: bool,
     pub(super) stale_epoch: bool,
+}
+
+impl WsIngestOutcome {
+    pub(super) fn stale() -> Self {
+        Self {
+            stale_epoch: true,
+            ..Self::default()
+        }
+    }
 }
 
 pub(super) struct RefreshOutcome {

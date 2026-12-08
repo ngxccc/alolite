@@ -185,6 +185,40 @@ fn ensure_ack_ok(ack: ActionAck, action: &str) -> Result<()> {
 }
 
 impl CoreEngine {
+    async fn enqueue_offline_outbox_mutation(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        entity_id: impl Into<String>,
+        is_group: bool,
+        payload: OutboxMutationPayload,
+        client_ts_ms: i64,
+    ) -> Result<bool> {
+        let pending = PendingMutation::new(entity_id, is_group, payload, client_ts_ms);
+        match self
+            .store
+            .enqueue_outbox_mutation_for(expected_uin, expected_epoch, pending)
+            .await
+        {
+            Ok(()) => {
+                self.outbox_dirty
+                    .store(true, std::sync::atomic::Ordering::Release);
+                if !self
+                    .is_offline
+                    .swap(true, std::sync::atomic::Ordering::AcqRel)
+                {
+                    self.emit(CoreEvent::SessionUnreachable(
+                        "Đang ở chế độ ngoại tuyến — đã lưu thay đổi cục bộ, sẽ tự đồng bộ khi có mạng"
+                            .into(),
+                    ));
+                }
+                Ok(true)
+            }
+            Err(StoreError::StaleEpoch) => Ok(false),
+            Err(StoreError::Storage(store_err)) => Err(store_err),
+        }
+    }
+
     async fn commit_presentation_patches(
         &self,
         expected_uin: &str,
@@ -302,32 +336,18 @@ impl CoreEngine {
                 {
                     return Ok(());
                 }
-                let pending = PendingMutation::new(
-                    canonical_id.clone(),
-                    is_group,
-                    OutboxMutationPayload::Pin { pin },
-                    client_ts_ms,
-                );
-                match self
-                    .store
-                    .enqueue_outbox_mutation_for(&expected_uin, expected_epoch, pending)
-                    .await
+                if !self
+                    .enqueue_offline_outbox_mutation(
+                        &expected_uin,
+                        expected_epoch,
+                        canonical_id.clone(),
+                        is_group,
+                        OutboxMutationPayload::Pin { pin },
+                        client_ts_ms,
+                    )
+                    .await?
                 {
-                    Ok(()) => {
-                        self.outbox_dirty
-                            .store(true, std::sync::atomic::Ordering::Release);
-                        if !self
-                            .is_offline
-                            .swap(true, std::sync::atomic::Ordering::AcqRel)
-                        {
-                            self.emit(CoreEvent::SessionUnreachable(
-                                "Đang ở chế độ ngoại tuyến — đã lưu thay đổi cục bộ, sẽ tự đồng bộ khi có mạng"
-                                    .into(),
-                            ));
-                        }
-                    }
-                    Err(StoreError::StaleEpoch) => return Ok(()),
-                    Err(StoreError::Storage(store_err)) => return Err(store_err),
+                    return Ok(());
                 }
             }
             Err(err) => return Err(err),
@@ -433,37 +453,21 @@ impl CoreEngine {
                 crate::logger::log_error("threads", &format!("set_unread_mark rejected ({code})"));
             }
             Err(err) if is_transient_offline_error(&err) => {
-                let pending = PendingMutation::new(
-                    thread_id,
-                    is_group,
-                    OutboxMutationPayload::MarkUnread { unread },
-                    client_ts_ms,
-                );
-                match self
-                    .store
-                    .enqueue_outbox_mutation_for(&expected_uin, expected_epoch, pending)
+                if let Err(store_err) = self
+                    .enqueue_offline_outbox_mutation(
+                        &expected_uin,
+                        expected_epoch,
+                        thread_id,
+                        is_group,
+                        OutboxMutationPayload::MarkUnread { unread },
+                        client_ts_ms,
+                    )
                     .await
                 {
-                    Ok(()) => {
-                        self.outbox_dirty
-                            .store(true, std::sync::atomic::Ordering::Release);
-                        if !self
-                            .is_offline
-                            .swap(true, std::sync::atomic::Ordering::AcqRel)
-                        {
-                            self.emit(CoreEvent::SessionUnreachable(
-                                "Đang ở chế độ ngoại tuyến — đã lưu thay đổi cục bộ, sẽ tự đồng bộ khi có mạng"
-                                    .into(),
-                            ));
-                        }
-                    }
-                    Err(StoreError::StaleEpoch) => {}
-                    Err(StoreError::Storage(store_err)) => {
-                        crate::logger::log_error(
-                            "core::outbox",
-                            &format!("enqueue mark_unread failed: {store_err}"),
-                        );
-                    }
+                    crate::logger::log_error(
+                        "core::outbox",
+                        &format!("enqueue mark_unread failed: {store_err}"),
+                    );
                 }
             }
             Err(err) => {
@@ -551,32 +555,18 @@ impl CoreEngine {
                 {
                     return Ok(());
                 }
-                let pending = PendingMutation::new(
-                    canonical_id.clone(),
-                    is_group,
-                    OutboxMutationPayload::SetMute { mute, duration_sec },
-                    client_ts_ms,
-                );
-                match self
-                    .store
-                    .enqueue_outbox_mutation_for(&expected_uin, expected_epoch, pending)
-                    .await
+                if !self
+                    .enqueue_offline_outbox_mutation(
+                        &expected_uin,
+                        expected_epoch,
+                        canonical_id.clone(),
+                        is_group,
+                        OutboxMutationPayload::SetMute { mute, duration_sec },
+                        client_ts_ms,
+                    )
+                    .await?
                 {
-                    Ok(()) => {
-                        self.outbox_dirty
-                            .store(true, std::sync::atomic::Ordering::Release);
-                        if !self
-                            .is_offline
-                            .swap(true, std::sync::atomic::Ordering::AcqRel)
-                        {
-                            self.emit(CoreEvent::SessionUnreachable(
-                                "Đang ở chế độ ngoại tuyến — đã lưu thay đổi cục bộ, sẽ tự đồng bộ khi có mạng"
-                                    .into(),
-                            ));
-                        }
-                    }
-                    Err(StoreError::StaleEpoch) => return Ok(()),
-                    Err(StoreError::Storage(store_err)) => return Err(store_err),
+                    return Ok(());
                 }
                 true
             }
@@ -1204,32 +1194,18 @@ impl CoreEngine {
                 {
                     return Ok(());
                 }
-                let pending = PendingMutation::new(
-                    canonical_id.clone(),
-                    is_group,
-                    OutboxMutationPayload::SetArchived { archived },
-                    client_ts_ms,
-                );
-                match self
-                    .store
-                    .enqueue_outbox_mutation_for(&expected_uin, expected_epoch, pending)
-                    .await
+                if !self
+                    .enqueue_offline_outbox_mutation(
+                        &expected_uin,
+                        expected_epoch,
+                        canonical_id.clone(),
+                        is_group,
+                        OutboxMutationPayload::SetArchived { archived },
+                        client_ts_ms,
+                    )
+                    .await?
                 {
-                    Ok(()) => {
-                        self.outbox_dirty
-                            .store(true, std::sync::atomic::Ordering::Release);
-                        if !self
-                            .is_offline
-                            .swap(true, std::sync::atomic::Ordering::AcqRel)
-                        {
-                            self.emit(CoreEvent::SessionUnreachable(
-                                "Đang ở chế độ ngoại tuyến — đã lưu thay đổi cục bộ, sẽ tự đồng bộ khi có mạng"
-                                    .into(),
-                            ));
-                        }
-                    }
-                    Err(StoreError::StaleEpoch) => return Ok(()),
-                    Err(StoreError::Storage(store_err)) => return Err(store_err),
+                    return Ok(());
                 }
             }
             Err(err) => return Err(err),
