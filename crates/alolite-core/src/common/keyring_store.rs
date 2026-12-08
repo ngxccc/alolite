@@ -146,20 +146,118 @@ pub trait MasterKeyBackend: Send + Sync {
 #[derive(Debug, Default)]
 pub struct OsKeyringBackend;
 
-// Run blocking D-Bus/Secret-Service calls off Tokio worker threads to prevent nested runtime panics.
-fn run_os_keyring_op<T, F>(service: &str, account: &str, op: F) -> Result<T, KeyringError>
+const KEYRING_OP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const KEYRING_QUEUE_CAPACITY: usize = 4;
+
+enum KeyringOp {
+    Get {
+        service: String,
+        account: String,
+    },
+    Set {
+        service: String,
+        account: String,
+        secret: Zeroizing<String>,
+    },
+    Delete {
+        service: String,
+        account: String,
+    },
+}
+
+type KeyringReply = Result<Option<Zeroizing<String>>, KeyringError>;
+type KeyringJob = (
+    KeyringOp,
+    std::sync::mpsc::SyncSender<KeyringReply>,
+    Arc<std::sync::atomic::AtomicBool>,
+);
+
+fn start_keyring_worker<F>(execute: F) -> Result<std::sync::mpsc::SyncSender<KeyringJob>, String>
 where
-    T: Send + 'static,
-    F: FnOnce(String, String) -> Result<T, KeyringError> + Send + 'static,
+    F: Fn(KeyringOp) -> KeyringReply + Send + 'static,
 {
-    let service = service.to_owned();
-    let account = account.to_owned();
+    let (tx, rx) = std::sync::mpsc::sync_channel::<KeyringJob>(KEYRING_QUEUE_CAPACITY);
     std::thread::Builder::new()
         .name("alolite-keyring".to_string())
-        .spawn(move || op(service, account))
-        .map_err(|e| KeyringError::Unavailable(format!("không thể tạo thread keyring: {e}")))?
-        .join()
-        .map_err(|_err| KeyringError::Unavailable("thread OS Keyring gặp lỗi bất ngờ".into()))?
+        .spawn(move || {
+            while let Ok((op, reply, cancelled)) = rx.recv() {
+                if cancelled.load(std::sync::atomic::Ordering::Acquire) {
+                    continue;
+                }
+                #[allow(
+                    clippy::let_underscore_must_use,
+                    reason = "caller may have timed out and dropped receiver"
+                )]
+                let _ = reply.send(execute(op));
+            }
+        })
+        .map_err(|e| format!("failed to spawn OS Keyring worker: {e}"))?;
+    Ok(tx)
+}
+
+fn execute_os_keyring_op(op: KeyringOp) -> KeyringReply {
+    match op {
+        KeyringOp::Get { service, account } => {
+            let entry = keyring::Entry::new(&service, &account)
+                .map_err(|e| KeyringError::Unavailable(e.to_string()))?;
+            match entry.get_password() {
+                Ok(secret) => Ok(Some(Zeroizing::new(secret))),
+                Err(keyring::Error::NoEntry) => Ok(None),
+                Err(e) => Err(KeyringError::Unavailable(e.to_string())),
+            }
+        }
+        KeyringOp::Set {
+            service,
+            account,
+            secret,
+        } => {
+            let entry = keyring::Entry::new(&service, &account)
+                .map_err(|e| KeyringError::Unavailable(e.to_string()))?;
+            entry
+                .set_password(secret.as_str())
+                .map_err(|e| KeyringError::Unavailable(e.to_string()))?;
+            Ok(None)
+        }
+        KeyringOp::Delete { service, account } => {
+            let entry = keyring::Entry::new(&service, &account)
+                .map_err(|e| KeyringError::Unavailable(e.to_string()))?;
+            match entry.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => Ok(None),
+                Err(e) => Err(KeyringError::Unavailable(e.to_string())),
+            }
+        }
+    }
+}
+
+fn keyring_worker() -> Result<&'static std::sync::mpsc::SyncSender<KeyringJob>, KeyringError> {
+    static WORKER: std::sync::OnceLock<Result<std::sync::mpsc::SyncSender<KeyringJob>, String>> =
+        std::sync::OnceLock::new();
+    WORKER
+        .get_or_init(|| start_keyring_worker(execute_os_keyring_op))
+        .as_ref()
+        .map_err(|msg| KeyringError::Unavailable(msg.clone()))
+}
+
+// Run blocking D-Bus/Secret-Service calls sequentially on a dedicated worker with bounded timeout.
+fn request_keyring_with(
+    worker: &std::sync::mpsc::SyncSender<KeyringJob>,
+    op: KeyringOp,
+    timeout: std::time::Duration,
+) -> KeyringReply {
+    let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel(1);
+    let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    worker
+        .try_send((op, reply_tx, Arc::clone(&cancelled)))
+        .map_err(|_err| KeyringError::Unavailable("OS Keyring worker queue is busy".into()))?;
+    match reply_rx.recv_timeout(timeout) {
+        Ok(res) => res,
+        Err(_) => {
+            cancelled.store(true, std::sync::atomic::Ordering::Release);
+            Err(KeyringError::Unavailable(
+                "OS Keyring operation timed out".into(),
+            ))
+        }
+    }
 }
 
 impl MasterKeyBackend for OsKeyringBackend {
@@ -168,37 +266,42 @@ impl MasterKeyBackend for OsKeyringBackend {
         service: &str,
         account: &str,
     ) -> Result<Option<Zeroizing<String>>, KeyringError> {
-        run_os_keyring_op(service, account, |svc, acc| {
-            let entry = keyring::Entry::new(&svc, &acc)
-                .map_err(|e| KeyringError::Unavailable(e.to_string()))?;
-            match entry.get_password() {
-                Ok(secret) => Ok(Some(Zeroizing::new(secret))),
-                Err(keyring::Error::NoEntry) => Ok(None),
-                Err(e) => Err(KeyringError::Unavailable(e.to_string())),
-            }
-        })
+        let worker = keyring_worker()?;
+        request_keyring_with(
+            worker,
+            KeyringOp::Get {
+                service: service.to_owned(),
+                account: account.to_owned(),
+            },
+            KEYRING_OP_TIMEOUT,
+        )
     }
 
     fn set_password(&self, service: &str, account: &str, secret: &str) -> Result<(), KeyringError> {
-        let secret = Zeroizing::new(secret.to_owned());
-        run_os_keyring_op(service, account, move |svc, acc| {
-            let entry = keyring::Entry::new(&svc, &acc)
-                .map_err(|e| KeyringError::Unavailable(e.to_string()))?;
-            entry
-                .set_password(secret.as_str())
-                .map_err(|e| KeyringError::Unavailable(e.to_string()))
-        })
+        let worker = keyring_worker()?;
+        request_keyring_with(
+            worker,
+            KeyringOp::Set {
+                service: service.to_owned(),
+                account: account.to_owned(),
+                secret: Zeroizing::new(secret.to_owned()),
+            },
+            KEYRING_OP_TIMEOUT,
+        )?;
+        Ok(())
     }
 
     fn delete_password(&self, service: &str, account: &str) -> Result<(), KeyringError> {
-        run_os_keyring_op(service, account, |svc, acc| {
-            let entry = keyring::Entry::new(&svc, &acc)
-                .map_err(|e| KeyringError::Unavailable(e.to_string()))?;
-            match entry.delete_credential() {
-                Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-                Err(e) => Err(KeyringError::Unavailable(e.to_string())),
-            }
-        })
+        let worker = keyring_worker()?;
+        request_keyring_with(
+            worker,
+            KeyringOp::Delete {
+                service: service.to_owned(),
+                account: account.to_owned(),
+            },
+            KEYRING_OP_TIMEOUT,
+        )?;
+        Ok(())
     }
 }
 
@@ -662,5 +765,106 @@ mod tests {
         let after_delete = store.sqlcipher_key().unwrap();
         assert_ne!(first.as_hex(), after_delete.as_hex());
         assert!(backend.reads.load(Ordering::SeqCst) > reads_after_first);
+    }
+    #[test]
+    fn keyring_worker_executes_operations_sequentially_in_fifo_order() {
+        let log = Arc::new(Mutex::new(Vec::<String>::new()));
+        let log_worker = Arc::clone(&log);
+        let worker = start_keyring_worker(move |op| {
+            let entry = match op {
+                KeyringOp::Set { account, .. } => format!("set:{account}"),
+                KeyringOp::Get { account, .. } => format!("get:{account}"),
+                KeyringOp::Delete { account, .. } => format!("del:{account}"),
+            };
+            log_worker.lock().unwrap().push(entry);
+            Ok(None)
+        })
+        .unwrap();
+
+        request_keyring_with(
+            &worker,
+            KeyringOp::Set {
+                service: "svc".into(),
+                account: "a1".into(),
+                secret: Zeroizing::new("s".into()),
+            },
+            std::time::Duration::from_secs(1),
+        )
+        .unwrap();
+        request_keyring_with(
+            &worker,
+            KeyringOp::Get {
+                service: "svc".into(),
+                account: "a1".into(),
+            },
+            std::time::Duration::from_secs(1),
+        )
+        .unwrap();
+        request_keyring_with(
+            &worker,
+            KeyringOp::Delete {
+                service: "svc".into(),
+                account: "a1".into(),
+            },
+            std::time::Duration::from_secs(1),
+        )
+        .unwrap();
+
+        assert_eq!(*log.lock().unwrap(), vec!["set:a1", "get:a1", "del:a1"]);
+    }
+
+    #[test]
+    fn keyring_worker_times_out_and_skips_cancelled_queued_jobs() {
+        let executed = Arc::new(Mutex::new(Vec::<String>::new()));
+        let executed_worker = Arc::clone(&executed);
+        let worker = start_keyring_worker(move |op| {
+            let label = match op {
+                KeyringOp::Get { account, .. } => account,
+                KeyringOp::Set { account, .. } => account,
+                KeyringOp::Delete { account, .. } => account,
+            };
+            if label == "stall" {
+                std::thread::sleep(std::time::Duration::from_millis(80));
+            }
+            executed_worker.lock().unwrap().push(label);
+            Ok(None)
+        })
+        .unwrap();
+
+        // First job stalls on the worker thread; second job is queued while first runs,
+        // times out, and is marked cancelled before the worker dequeues it.
+        let w1 = worker.clone();
+        let h1 = std::thread::spawn(move || {
+            request_keyring_with(
+                &w1,
+                KeyringOp::Get {
+                    service: "svc".into(),
+                    account: "stall".into(),
+                },
+                std::time::Duration::from_secs(1),
+            )
+        });
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        let timed_out = request_keyring_with(
+            &worker,
+            KeyringOp::Get {
+                service: "svc".into(),
+                account: "cancelled_job".into(),
+            },
+            std::time::Duration::from_millis(10),
+        );
+        assert!(matches!(timed_out, Err(KeyringError::Unavailable(_))));
+        h1.join().unwrap().unwrap();
+        // Flush worker queue with a fast job to verify cancelled_job was skipped.
+        request_keyring_with(
+            &worker,
+            KeyringOp::Get {
+                service: "svc".into(),
+                account: "after".into(),
+            },
+            std::time::Duration::from_secs(1),
+        )
+        .unwrap();
+        assert_eq!(*executed.lock().unwrap(), vec!["stall", "after"]);
     }
 }
