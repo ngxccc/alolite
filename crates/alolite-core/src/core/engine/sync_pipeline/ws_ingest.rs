@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::sync::Mutex as StdMutex;
 
 use super::transport::SyncTransport;
@@ -26,19 +25,7 @@ impl MessageSyncPipeline {
         now_unix: i64,
     ) -> WsIngestOutcome {
         if !store.matches_account_epoch(uin, expected_epoch) {
-            return WsIngestOutcome {
-                threads: Vec::new(),
-                mute_events: Vec::new(),
-                mute_control_timestamps_ms: HashMap::new(),
-                hidden_chat_events: Vec::new(),
-                pinned_events: Vec::new(),
-                archived_chat_events: Vec::new(),
-                poll_updates: Vec::new(),
-                sync_controls: Vec::new(),
-                has_alias_sync: false,
-                has_label_sync: false,
-                stale_epoch: true,
-            };
+            return WsIngestOutcome::stale();
         }
         let batch = PollBatch::from_wire(ev.payload.clone(), now_unix);
         let has_more = batch.more;
@@ -126,19 +113,7 @@ impl MessageSyncPipeline {
                             }
                             Ok(None) => {}
                             Err(StoreError::StaleEpoch) => {
-                                return WsIngestOutcome {
-                                    threads: Vec::new(),
-                                    mute_events: Vec::new(),
-                                    mute_control_timestamps_ms: HashMap::new(),
-                                    hidden_chat_events: Vec::new(),
-                                    pinned_events: Vec::new(),
-                                    archived_chat_events: Vec::new(),
-                                    poll_updates: Vec::new(),
-                                    sync_controls: Vec::new(),
-                                    has_alias_sync: false,
-                                    has_label_sync: false,
-                                    stale_epoch: true,
-                                };
+                                return WsIngestOutcome::stale();
                             }
                             Err(StoreError::Storage(_)) => {}
                         }
@@ -200,19 +175,7 @@ impl MessageSyncPipeline {
                     )
                     .await
                 {
-                    return WsIngestOutcome {
-                        threads: Vec::new(),
-                        mute_events: Vec::new(),
-                        mute_control_timestamps_ms: HashMap::new(),
-                        hidden_chat_events: Vec::new(),
-                        pinned_events: Vec::new(),
-                        archived_chat_events: Vec::new(),
-                        poll_updates: Vec::new(),
-                        sync_controls: Vec::new(),
-                        has_alias_sync: false,
-                        has_label_sync: false,
-                        stale_epoch: true,
-                    };
+                    return WsIngestOutcome::stale();
                 }
             } else if ev.ws_cursor_snapshot.is_some()
                 && !has_more
@@ -228,19 +191,7 @@ impl MessageSyncPipeline {
                     Err(StoreError::StaleEpoch)
                 )
             {
-                return WsIngestOutcome {
-                    threads: Vec::new(),
-                    mute_events: Vec::new(),
-                    mute_control_timestamps_ms: HashMap::new(),
-                    hidden_chat_events: Vec::new(),
-                    pinned_events: Vec::new(),
-                    archived_chat_events: Vec::new(),
-                    poll_updates: Vec::new(),
-                    sync_controls: Vec::new(),
-                    has_alias_sync: false,
-                    has_label_sync: false,
-                    stale_epoch: true,
-                };
+                return WsIngestOutcome::stale();
             }
         } else if ev.is_chat_ish() {
             let stored_unreads = store.load_thread_unreads_for(uin).await;
@@ -262,19 +213,7 @@ impl MessageSyncPipeline {
                 {
                     Ok(returned) => returned,
                     Err(StoreError::StaleEpoch) => {
-                        return WsIngestOutcome {
-                            threads: Vec::new(),
-                            mute_events: Vec::new(),
-                            mute_control_timestamps_ms: HashMap::new(),
-                            hidden_chat_events: Vec::new(),
-                            pinned_events: Vec::new(),
-                            archived_chat_events: Vec::new(),
-                            poll_updates: Vec::new(),
-                            sync_controls: Vec::new(),
-                            has_alias_sync: false,
-                            has_label_sync: false,
-                            stale_epoch: true,
-                        };
+                        return WsIngestOutcome::stale();
                     }
                     Err(StoreError::Storage(_)) => Vec::new(),
                 };
@@ -293,19 +232,7 @@ impl MessageSyncPipeline {
                     Err(StoreError::StaleEpoch)
                 )
             {
-                return WsIngestOutcome {
-                    threads: Vec::new(),
-                    mute_events: Vec::new(),
-                    mute_control_timestamps_ms: HashMap::new(),
-                    hidden_chat_events: Vec::new(),
-                    pinned_events: Vec::new(),
-                    archived_chat_events: Vec::new(),
-                    poll_updates: Vec::new(),
-                    sync_controls: Vec::new(),
-                    has_alias_sync: false,
-                    has_label_sync: false,
-                    stale_epoch: true,
-                };
+                return WsIngestOutcome::stale();
             }
         } else if ev.ws_cursor_snapshot.is_some()
             && !has_more
@@ -316,19 +243,7 @@ impl MessageSyncPipeline {
                 Err(StoreError::StaleEpoch)
             )
         {
-            return WsIngestOutcome {
-                threads: Vec::new(),
-                mute_events: Vec::new(),
-                mute_control_timestamps_ms: HashMap::new(),
-                hidden_chat_events: Vec::new(),
-                pinned_events: Vec::new(),
-                archived_chat_events: Vec::new(),
-                poll_updates: Vec::new(),
-                sync_controls: Vec::new(),
-                has_alias_sync: false,
-                has_label_sync: false,
-                stale_epoch: true,
-            };
+            return WsIngestOutcome::stale();
         }
 
         let mute_control_timestamps_ms =

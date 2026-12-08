@@ -3,7 +3,8 @@ use rusqlite::params;
 
 use crate::protocol::messaging::model::{DeliveryState, MessageKind};
 use crate::protocol::messaging::threads::{
-    deduplicate_threads, is_generic_thread_name, ChatMessage, Thread, RECALLED_PLACEHOLDER,
+    deduplicate_threads, is_generic_thread_name, ChatMessage, SidebarPresentation, Thread,
+    RECALLED_PLACEHOLDER,
 };
 use crate::protocol::messaging::unread::{compare_ids, UnreadState};
 use crate::protocol::wire::strip_group_prefix;
@@ -41,48 +42,53 @@ pub(crate) fn format_message_preview(msg: &ChatMessage) -> String {
     msg.text.replace('\n', " ")
 }
 
+fn apply_non_empty_summary(
+    preview_out: &mut String,
+    time_out: &mut String,
+    presentation: &mut SidebarPresentation,
+    newest: &ChatMessage,
+) {
+    let preview = format_message_preview(newest);
+    if !preview.is_empty() {
+        *preview_out = preview;
+    }
+    if !newest.time.is_empty() {
+        *time_out = newest.time.clone();
+    }
+    presentation.last_message_ts = newest.ts;
+    if !newest.id.is_empty() {
+        presentation.last_message_id = newest.id.clone();
+    }
+    if !newest.sender.is_empty() {
+        presentation.last_sender = newest.sender.clone();
+    }
+    presentation.last_outgoing = newest.is_outgoing;
+}
+
 pub(crate) fn sync_thread_summary(thread: &mut Thread, mode: SummarySyncMode) {
     match mode {
         SummarySyncMode::Hydrate => {
-            let Some(newest) = thread.messages.last() else {
-                return;
-            };
-            let preview = format_message_preview(newest);
-            if !preview.is_empty() {
-                thread.preview = preview;
+            if let Some(newest) = thread.messages.last() {
+                apply_non_empty_summary(
+                    &mut thread.preview,
+                    &mut thread.time,
+                    &mut thread.presentation,
+                    newest,
+                );
             }
-            if !newest.time.is_empty() {
-                thread.time = newest.time.clone();
-            }
-            thread.presentation.last_message_ts = newest.ts;
-            if !newest.id.is_empty() {
-                thread.presentation.last_message_id = newest.id.clone();
-            }
-            if !newest.sender.is_empty() {
-                thread.presentation.last_sender = newest.sender.clone();
-            }
-            thread.presentation.last_outgoing = newest.is_outgoing;
         }
         SummarySyncMode::Monotonic => {
-            let Some(newest) = thread.messages.last() else {
-                return;
-            };
-            if normalize_ts_ms(newest.ts) >= normalize_ts_ms(thread.presentation.last_message_ts) {
-                let preview = format_message_preview(newest);
-                if !preview.is_empty() {
-                    thread.preview = preview;
+            if let Some(newest) = thread.messages.last() {
+                if normalize_ts_ms(newest.ts)
+                    >= normalize_ts_ms(thread.presentation.last_message_ts)
+                {
+                    apply_non_empty_summary(
+                        &mut thread.preview,
+                        &mut thread.time,
+                        &mut thread.presentation,
+                        newest,
+                    );
                 }
-                if !newest.time.is_empty() {
-                    thread.time = newest.time.clone();
-                }
-                thread.presentation.last_message_ts = newest.ts;
-                if !newest.id.is_empty() {
-                    thread.presentation.last_message_id = newest.id.clone();
-                }
-                if !newest.sender.is_empty() {
-                    thread.presentation.last_sender = newest.sender.clone();
-                }
-                thread.presentation.last_outgoing = newest.is_outgoing;
             }
         }
         SummarySyncMode::Rebuild => {
