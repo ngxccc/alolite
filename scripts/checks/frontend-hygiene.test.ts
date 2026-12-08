@@ -61,6 +61,8 @@ describe("frontend hygiene guardrails", () => {
       startCall: () => dispatchStrict({ type: "StartCall" }),
       startCallMicTest: () => dispatchStrict({ type: "StartCallMicTest" }),
       stopCallMicTest: () => dispatchStrict({ type: "StopCallMicTest" }),
+      setCallDevices: () => dispatchStrict({ type: "SetCallDevices" }),
+      setCallAudioConfig: () => dispatchStrict({ type: "SetCallAudioConfig" }),
     `;
     const hits = evaluateIpcStrictDispatch("ipc.ts", brokenIpc);
     expect(hits.length).toBe(3);
@@ -495,5 +497,66 @@ describe("poll-retro frontend guardrails", () => {
         "<TypingDots />\n",
       ),
     ).toEqual([]);
+  });
+});
+
+describe("AST precision regressions", () => {
+  it("catches chained .getState().nonStrict() inside try/catch and ignores string-literal lookalikes", () => {
+    const nonStrict = new Set(["setCallDevices"]);
+    const bad = [
+      "async function run() {",
+      "  try {",
+      "    await useCallStore.getState().setCallDevices(null, null);",
+      "  } catch (err) {",
+      "    console.error(err);",
+      "  }",
+      "}",
+    ].join("\n");
+    const hits = evaluateNoDeadIpcCatch("apps/desktop/src/features/call/bar.tsx", bad, nonStrict);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.location).toBe("apps/desktop/src/features/call/bar.tsx:3");
+
+    const safeStrings = [
+      'const note = "asChild from @radix-ui/react-dialog animate-bounce";',
+      'const doc = `import { x } from "@/features/other/x";`;',
+      "export function Demo() { return <div>{note + doc}</div>; }",
+    ].join("\n");
+    expect(
+      evaluateNoRadixAsChild("apps/desktop/src/features/chat/demo.tsx", safeStrings),
+    ).toHaveLength(0);
+    expect(
+      evaluateCrossFeatureImports("apps/desktop/src/features/chat/demo.tsx", safeStrings, "chat"),
+    ).toHaveLength(0);
+
+    // Non-call await & nested try/finally should not falsely flag dead catch; chained .then() should be caught.
+    const mixedTry = [
+      "async function mixed(p: Promise<void>) {",
+      "  try { await setCallDevices(null, null); await p; } catch {}",
+      "  try { try { await strictOp(); } finally {} await setCallDevices(null, null); } catch {}",
+      "  try { await setCallDevices(null, null).then(() => {}); } catch {}",
+      "}",
+    ].join("\n");
+    const mixedHits = evaluateNoDeadIpcCatch(
+      "apps/desktop/src/features/call/m.tsx",
+      mixedTry,
+      nonStrict,
+    );
+    expect(mixedHits).toHaveLength(1);
+    expect(mixedHits[0]?.location).toBe("apps/desktop/src/features/call/m.tsx:4");
+
+    // Non-null assertion / parenthesized indexed mediaCache access is safe; import("...") type node is caught.
+    expect(
+      evaluateNoCoarseStoreSelector(
+        "apps/desktop/src/features/chat/a.tsx",
+        "const u = useMediaCacheStore((s) => s.mediaCache![k] ?? (s.mediaCache)[k]);",
+      ),
+    ).toHaveLength(0);
+    expect(
+      evaluateCrossFeatureImports(
+        "apps/desktop/src/features/chat/a.ts",
+        'export type X = import("@/features/threads/types").ThreadItem;',
+        "chat",
+      ),
+    ).toHaveLength(1);
   });
 });

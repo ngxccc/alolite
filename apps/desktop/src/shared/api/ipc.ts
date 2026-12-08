@@ -765,7 +765,7 @@ export const ipc = {
   setCallHeld: (held: boolean) => dispatch({ type: "SetCallHeld", payload: { held } }),
   listAudioDevices: () => call<AudioDeviceList>("list_audio_devices"),
   setCallDevices: (micId: string | null, speakerId: string | null) =>
-    dispatch({
+    dispatchStrict({
       type: "SetCallDevices",
       payload: { mic_id: micId, speaker_id: speakerId },
     }),
@@ -780,7 +780,7 @@ export const ipc = {
     micPct: number,
     speakerPct: number,
   ) =>
-    dispatch({
+    dispatchStrict({
       type: "SetCallAudioConfig",
       payload: {
         auto_mic: autoMic,

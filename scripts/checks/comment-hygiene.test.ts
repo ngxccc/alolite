@@ -49,4 +49,32 @@ describe("comment hygiene guardrails", () => {
     ].join("\n");
     expect(evaluateCommentHygiene("apps/desktop/src/good.ts", goodTs, "ts")).toEqual([]);
   });
+
+  it("ignores regex and string literals containing comment-like sequences in TS", () => {
+    const tsCode = [
+      "const RE = /eslint-disable|@ts-ignore/;",
+      'const url = "https://example.com // TODO not a comment";',
+      "const ok = 1; // TODO(#123): tracked inline comment",
+      "const bad = 2; // TODO untracked inline comment",
+    ].join("\n");
+    const hits = evaluateCommentHygiene("scripts/sample.ts", tsCode, "ts");
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.location).toBe("scripts/sample.ts:4");
+
+    const jsxComments = [
+      "/** ====== */",
+      "export function Box() {",
+      "  return <div>{/* TODO untracked jsx comment */}</div>;",
+      "}",
+    ].join("\n");
+    const jsxHits = evaluateCommentHygiene(
+      "apps/desktop/src/features/chat/box.tsx",
+      jsxComments,
+      "ts",
+    );
+    expect(jsxHits.map((h) => h.location)).toEqual([
+      "apps/desktop/src/features/chat/box.tsx:1",
+      "apps/desktop/src/features/chat/box.tsx:3",
+    ]);
+  });
 });
