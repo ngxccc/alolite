@@ -39,6 +39,10 @@ export function wipeLocalData(): Promise<void> {
   return getIpcClient().wipeLocalData();
 }
 
+export function resetAppData(): Promise<void> {
+  return getIpcClient().resetAppData();
+}
+
 export function fetchAccountSettings(): Promise<AccountPrivacySettings> {
   return getIpcClient().fetchAccountSettings();
 }

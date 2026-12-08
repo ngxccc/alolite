@@ -1140,6 +1140,20 @@ describe("coreEventRouter + feature domain invariants", () => {
     expect(useUIStore.getState().wipeConfirmOpen).toBe(false);
   });
 
+  it("resets auth and all stores on AppDataReset", () => {
+    useAuthStore.getState().setLoggedIn({ uin: "u_1", displayName: "Alice", avatar: null });
+    useUIStore.getState().setWipeConfirmOpen(true, "all");
+    useChatStore.getState().setThreads([]);
+
+    dispatchCoreEvent({ type: "AppDataReset" });
+
+    expect(useAuthStore.getState().loggedIn).toBe(false);
+    expect(useAuthStore.getState().uin).toBe("");
+    expect(useUIStore.getState().wipeConfirmOpen).toBe(false);
+    expect(useUIStore.getState().wipeConfirmMode).toBe("messages");
+    expect(useUIStore.getState().statusMessage).toBe("Đã đặt lại toàn bộ dữ liệu ứng dụng");
+  });
+
   it("hydrates and updates conversationLabels on bootstrapStores and ConversationLabelsSynced (#296)", () => {
     bootstrapStores({
       app_version: "0.1.0",
