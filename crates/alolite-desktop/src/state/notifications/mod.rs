@@ -7,20 +7,20 @@ mod tracker;
 
 #[cfg(any(not(target_os = "linux"), test))]
 pub use assets::prepare_notification_icon_file;
-pub use assets::{
-    cached_notification_avatar_path, ensure_notification_app_icon_file,
-    prepare_notification_avatar_file, synthesize_notification_chime_wav,
-};
 #[cfg(any(target_os = "linux", test))]
 pub use assets::{
     ensure_linux_hicolor_app_icon, escape_freedesktop_notification_markup,
-    linux_hicolor_icon_names, resolve_linux_xdg_data_home, LINUX_REVERSE_DNS_APP_ID,
+    linux_hicolor_icon_names, resolve_linux_xdg_data_home,
 };
+pub use assets::{ensure_notification_app_icon_file, prepare_notification_avatar_file};
 #[cfg(target_os = "linux")]
 pub use assets::{ensure_notification_chime_wav_file, load_dbus_image_data_blocking};
+#[cfg(test)]
+pub use assets::{synthesize_notification_chime_wav, LINUX_REVERSE_DNS_APP_ID};
 
 pub(super) const MAX_SEEN_KEYS: usize = 512;
 pub(super) const MAX_PREVIEW_CHARS: usize = 140;
+#[cfg(test)]
 pub use tracker::format_message_preview;
 
 use std::collections::{HashSet, VecDeque};
