@@ -130,6 +130,22 @@ export const VI_CORE_ERROR_REASONS: Record<CoreErrorReason, string> = {
   sync_chunk_decode_failed: "Không thể giải mã cấu trúc dữ liệu đồng bộ.",
   phone_sync_confirmation_timeout:
     "Hết thời gian chờ xác nhận trên điện thoại (90s) — không nhận được phản hồi từ thiết bị di động.",
+  auto_reply_rule_fields_required: "Từ khóa và nội dung trả lời không được để trống.",
+  call_mic_test_blocked_during_call: "Không thể kiểm tra micro trong khi đang có cuộc gọi.",
+  voice_call_unsupported: "Gọi thoại hiện chưa hỗ trợ trên nền tảng này.",
+  call_already_active: "Đang có một cuộc gọi khác đang diễn ra.",
+  call_server_missing_id: "Máy chủ không trả về mã cuộc gọi hợp lệ.",
+  no_incoming_call_ringing: "Không có cuộc gọi đến nào đang đổ chuông.",
+  backup_archive_not_found: "Tệp sao lưu không tồn tại: {path}",
+  import_path_not_found: "Đường dẫn không tồn tại: {path}",
+  default_zalo_dir_not_found:
+    "Không tìm thấy thư mục Zalo mặc định. Vui lòng nhập đường dẫn thủ công.",
+  file_download_network_error: "Không thể kết nối tải tệp.",
+  file_download_http_error: "Máy chủ trả về mã lỗi HTTP {status}",
+  file_download_read_error: "Lỗi nhận dữ liệu tệp.",
+  file_download_write_error: "Lỗi lưu tệp xuống máy.",
+  label_name_empty: "Tên nhãn không được để trống.",
+  invalid_hidden_chat_pin: "Mã PIN phải gồm đúng 4 chữ số.",
 };
 
 export function formatCoreErrorReason(

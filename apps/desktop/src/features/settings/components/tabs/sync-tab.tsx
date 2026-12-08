@@ -4,6 +4,7 @@ import { Monitor, RefreshCw, Smartphone, Trash2 } from "lucide-react";
 import {
   autoDetectImportHistory,
   cancelCloudSync,
+  formatIpcError,
   importLocalHistory,
   pickFilePath,
   syncHistory,
@@ -105,7 +106,7 @@ export function SyncTab() {
                 try {
                   await importLocalHistory(migratePath.trim());
                 } catch (e) {
-                  showToast(String(e), "error");
+                  showToast(formatIpcError(e), "error");
                 }
               }}
             >
@@ -120,7 +121,7 @@ export function SyncTab() {
               try {
                 await autoDetectImportHistory();
               } catch (e) {
-                showToast(String(e), "error");
+                showToast(formatIpcError(e), "error");
               }
             }}
           >
