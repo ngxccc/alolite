@@ -7,7 +7,7 @@ import {
   parseMessageMentions,
 } from "../src/features/chat/utils/mentions";
 import { getIpcClient, resetIpcClient, setIpcClient } from "../src/shared/api/ipc";
-import { sortThreads } from "../src/shared/domain/threads";
+import { sortThreads, trimThreadMessagesToBudget } from "../src/shared/domain/threads";
 import type {
   AppSettings,
   ChatMessage,
@@ -434,6 +434,25 @@ function runSuite(quick: boolean): UiBenchReport {
           if (segs < 0) throw new Error("unreachable");
         },
       ),
+    );
+
+    const navThreads = makeThreads(quick ? 20 : 60, quick ? 100 : 250);
+    useChatStore.getState().setThreads(navThreads);
+    results.push(
+      measure("ui_navigation_eviction", `${navThreads.length}t_switch`, 3, 40, (iter) => {
+        const target = navThreads[iter % navThreads.length];
+        if (target) {
+          useChatStore.getState().selectThread(target.id);
+        }
+      }),
+    );
+
+    const oversizeMessages = makeMessages(777, quick ? 600 : 1200, 1_700_000_000_000);
+    results.push(
+      measure("ui_trim_active_window", `${oversizeMessages.length}m_budget`, 5, 50, () => {
+        const trimmed = trimThreadMessagesToBudget(oversizeMessages);
+        if (trimmed.length === 0) throw new Error("unreachable");
+      }),
     );
 
     const desktopRoot = path.resolve(import.meta.dir, "..");
