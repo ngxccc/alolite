@@ -250,9 +250,7 @@ export function ProfileBodyView({
               </span>
 
               <span className="text-muted-foreground">Ngày sinh</span>
-              <span className="text-foreground tabular-nums">
-                {profile?.sdob || "••/••/••••"}
-              </span>
+              <span className="text-foreground tabular-nums">{profile?.sdob || "••/••/••••"}</span>
 
               <span className="text-muted-foreground">Điện thoại</span>
               <span className="text-foreground tabular-nums">
@@ -363,10 +361,7 @@ export function ProfileBodyView({
                 <Users className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <span>Nhóm chung ({mutualGroupsCount})</span>
               </span>
-              <ChevronRight
-                className="h-4 w-4 shrink-0 text-muted-foreground"
-                aria-hidden="true"
-              />
+              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             </Button>
           ) : null}
 
