@@ -15,8 +15,6 @@ use anyhow::Result;
 use tokio::sync::mpsc;
 
 #[cfg(alolite_call_native)]
-use super::{CallAudioLevelState, CallAudioMode, MediaLoopEvent};
-#[cfg(alolite_call_native)]
 use crate::services::call_media::FRAME_SAMPLES;
 use crate::services::call_media::{
     NetEq, NetEqConfig, NullOpusDecoder, NullOpusEncoder, OpusDecoderBackend, OpusEncoderBackend,
@@ -24,7 +22,7 @@ use crate::services::call_media::{
 
 pub(super) fn create_opus_encoder() -> Box<dyn OpusEncoderBackend> {
     #[cfg(alolite_call_native)]
-    if let Ok(enc) = super::LibOpusEncoder::new(24_000) {
+    if let Ok(enc) = crate::services::call_media::LibOpusEncoder::new(24_000) {
         return Box::new(enc);
     }
     Box::new(NullOpusEncoder)
@@ -34,7 +32,7 @@ pub(super) fn create_neteq() -> NetEq<Box<dyn OpusDecoderBackend>> {
     let dec: Box<dyn OpusDecoderBackend> = {
         #[cfg(alolite_call_native)]
         {
-            match super::LibOpusDecoder::new() {
+            match crate::services::call_media::LibOpusDecoder::new() {
                 Ok(d) => Box::new(d),
                 Err(_) => Box::new(NullOpusDecoder),
             }
@@ -71,38 +69,38 @@ pub fn scale_pcm_pct(samples: &mut [i16], pct: u8) {
 
 #[cfg(alolite_call_native)]
 pub fn pcm_level_pct(samples: &[i16]) -> u8 {
-    let db = super::AudioLeveler::compute_level_db(samples);
+    let db = crate::services::call_media::AudioLeveler::compute_level_db(samples);
     let norm = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
     (norm * 100.0).round() as u8
 }
 
 #[cfg(alolite_call_native)]
 pub(super) struct AudioThreadsConfig {
-    call_id: u32,
-    muted: Arc<AtomicBool>,
-    held: Arc<AtomicBool>,
-    stop: Arc<AtomicBool>,
-    reopen_mic: Arc<AtomicBool>,
-    reopen_spk: Arc<AtomicBool>,
-    pending_devices: Arc<StdMutex<(Option<String>, Option<String>)>>,
-    mic_volume_pct: Arc<AtomicU8>,
-    speaker_volume_pct: Arc<AtomicU8>,
-    auto_mic_agc: Arc<AtomicBool>,
-    auto_speaker_agc: Arc<AtomicBool>,
-    live_mic_level: Arc<AtomicU8>,
-    live_spk_level: Arc<AtomicU8>,
-    live_mic_gain_pct: Arc<AtomicU8>,
-    live_spk_gain_pct: Arc<AtomicU8>,
-    tx_up: mpsc::Sender<[i16; FRAME_SAMPLES]>,
-    neteq: Arc<StdMutex<NetEq<Box<dyn OpusDecoderBackend>>>>,
-    dump_dir: std::path::PathBuf,
+    pub(super) call_id: u32,
+    pub(super) muted: Arc<AtomicBool>,
+    pub(super) held: Arc<AtomicBool>,
+    pub(super) stop: Arc<AtomicBool>,
+    pub(super) reopen_mic: Arc<AtomicBool>,
+    pub(super) reopen_spk: Arc<AtomicBool>,
+    pub(super) pending_devices: Arc<StdMutex<(Option<String>, Option<String>)>>,
+    pub(super) mic_volume_pct: Arc<AtomicU8>,
+    pub(super) speaker_volume_pct: Arc<AtomicU8>,
+    pub(super) auto_mic_agc: Arc<AtomicBool>,
+    pub(super) auto_speaker_agc: Arc<AtomicBool>,
+    pub(super) live_mic_level: Arc<AtomicU8>,
+    pub(super) live_spk_level: Arc<AtomicU8>,
+    pub(super) live_mic_gain_pct: Arc<AtomicU8>,
+    pub(super) live_spk_gain_pct: Arc<AtomicU8>,
+    pub(super) tx_up: mpsc::Sender<[i16; FRAME_SAMPLES]>,
+    pub(super) neteq: Arc<StdMutex<NetEq<Box<dyn OpusDecoderBackend>>>>,
+    pub(super) dump_dir: std::path::PathBuf,
 }
 
 #[cfg(alolite_call_native)]
 pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread::JoinHandle<()>> {
     use std::sync::atomic::AtomicI32;
 
-    use super::{
+    use crate::services::call_media::{
         normalize_device_id,
         wav_dump::{self, WavDumpMsg},
         Apm, AudioLeveler, LevelerConfig, PopOutcome, PulseCapture, PulsePlayback, CHANNELS,
