@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { type ArchitectureViolation, VN_DIACRITIC_RE, walkFiles } from "./shared.ts";
+import { extractTsCommentLines } from "./ts-ast.ts";
 
 const COMMENT_BANNER_RE = /^[-=*#~_]{4,}/;
 const COMMENT_DEBT_TOKEN_RE = /\b(TODO|FIXME|HACK|XXX)\b/;
@@ -26,7 +27,7 @@ const TS_SUPPRESSION_RE =
   /\b(?:eslint-disable|oxlint-disable|@ts-ignore|@ts-nocheck)\b|@ts-ignore|@ts-nocheck/;
 const MAX_RUSTDOC_BLOCK_LINES = 6;
 
-function extractCommentBody(trimmed: string): { body: string; isRustDoc: boolean } | null {
+function extractRustCommentBody(trimmed: string): { body: string; isRustDoc: boolean } | null {
   if (trimmed.startsWith("///")) {
     return { body: trimmed.slice(3).trim(), isRustDoc: true };
   }
@@ -47,12 +48,105 @@ function extractCommentBody(trimmed: string): { body: string; isRustDoc: boolean
   return null;
 }
 
+function checkCommonCommentLine(
+  violations: ArchitectureViolation[],
+  location: string,
+  lineNum: number,
+  raw: string,
+  body: string,
+  lang: "rust" | "ts",
+  isRustDoc: boolean,
+): void {
+  if (COMMENT_BANNER_RE.test(body)) {
+    violations.push({
+      rule: "comment-hygiene",
+      location: `${location}:${lineNum}`,
+      message: "decorative banner comment is forbidden",
+    });
+  }
+
+  if (COMMENT_DEBT_TOKEN_RE.test(body) && !COMMENT_TRACKED_TODO_RE.test(body)) {
+    violations.push({
+      rule: "comment-hygiene",
+      location: `${location}:${lineNum}`,
+      message:
+        "untracked `TODO`/`FIXME`/`HACK`/`XXX`; use `TODO(#id): <context>` or `TODO(<scope>): <context>`",
+    });
+  }
+
+  const bodyWithoutLiterals = body.replace(/"[^"]*"/g, "").replace(/`[^`]*`/g, "");
+  if (VN_DIACRITIC_RE.test(bodyWithoutLiterals)) {
+    violations.push({
+      rule: "comment-hygiene",
+      location: `${location}:${lineNum}`,
+      message: "non-English Vietnamese prose in source comment; keep source comments in English",
+    });
+  }
+
+  for (const rule of SOURCE_RE_LEAK_RULES) {
+    if (rule.regex.test(body)) {
+      violations.push({
+        rule: "comment-hygiene",
+        location: `${location}:${lineNum}`,
+        message: rule.message,
+      });
+    }
+  }
+
+  if (lang === "rust" && isRustDoc) {
+    if (body.startsWith("```")) {
+      violations.push({
+        rule: "comment-hygiene",
+        location: `${location}:${lineNum}`,
+        message:
+          "fenced code/JSON block is forbidden in rustdoc; document wire schemas in `re-notes/specs/*.md`",
+      });
+    }
+    if (RUSTDOC_BLOAT_HEADING_RE.test(body)) {
+      violations.push({
+        rule: "comment-hygiene",
+        location: `${location}:${lineNum}`,
+        message:
+          "bloated rustdoc section heading is forbidden; keep only concise contract invariants",
+      });
+    }
+  }
+
+  if (lang === "ts" && TS_SUPPRESSION_RE.test(raw)) {
+    violations.push({
+      rule: "comment-hygiene",
+      location: `${location}:${lineNum}`,
+      message:
+        "lint/type suppression comment (`eslint-disable`, `oxlint-disable`, `@ts-ignore`, `@ts-nocheck`) is forbidden",
+    });
+  }
+}
+
 export function evaluateCommentHygiene(
   location: string,
   source: string,
   lang: "rust" | "ts",
 ): ArchitectureViolation[] {
   const violations: ArchitectureViolation[] = [];
+
+  if (lang === "ts") {
+    for (const comment of extractTsCommentLines(location, source)) {
+      if (comment.raw.startsWith("/// <reference")) {
+        continue;
+      }
+      checkCommonCommentLine(
+        violations,
+        location,
+        comment.line,
+        comment.raw,
+        comment.body,
+        "ts",
+        false,
+      );
+    }
+    return violations;
+  }
+
   const lines = source.split(/\r?\n/);
   let rustDocRunStart = -1;
   let rustDocRunPrefix = "";
@@ -75,11 +169,7 @@ export function evaluateCommentHygiene(
     const lineNum = i + 1;
     const trimmed = (lines[i] ?? "").trim();
 
-    if (lang === "ts" && trimmed.startsWith("/// <reference")) {
-      continue;
-    }
-
-    const parsed = extractCommentBody(trimmed);
+    const parsed = extractRustCommentBody(trimmed);
     if (!parsed) {
       if (rustDocRunCount > 0) {
         flushRustDocRun();
@@ -89,7 +179,7 @@ export function evaluateCommentHygiene(
 
     const { body, isRustDoc } = parsed;
 
-    if (lang === "rust" && isRustDoc) {
+    if (isRustDoc) {
       const prefix = trimmed.slice(0, 3);
       if (rustDocRunCount > 0 && prefix === rustDocRunPrefix) {
         rustDocRunCount += 1;
@@ -105,69 +195,7 @@ export function evaluateCommentHygiene(
       flushRustDocRun();
     }
 
-    if (COMMENT_BANNER_RE.test(body)) {
-      violations.push({
-        rule: "comment-hygiene",
-        location: `${location}:${lineNum}`,
-        message: "decorative banner comment is forbidden",
-      });
-    }
-
-    if (COMMENT_DEBT_TOKEN_RE.test(body) && !COMMENT_TRACKED_TODO_RE.test(body)) {
-      violations.push({
-        rule: "comment-hygiene",
-        location: `${location}:${lineNum}`,
-        message:
-          "untracked `TODO`/`FIXME`/`HACK`/`XXX`; use `TODO(#id): <context>` or `TODO(<scope>): <context>`",
-      });
-    }
-
-    const bodyWithoutLiterals = body.replace(/"[^"]*"/g, "").replace(/`[^`]*`/g, "");
-    if (VN_DIACRITIC_RE.test(bodyWithoutLiterals)) {
-      violations.push({
-        rule: "comment-hygiene",
-        location: `${location}:${lineNum}`,
-        message: "non-English Vietnamese prose in source comment; keep source comments in English",
-      });
-    }
-
-    for (const rule of SOURCE_RE_LEAK_RULES) {
-      if (rule.regex.test(body)) {
-        violations.push({
-          rule: "comment-hygiene",
-          location: `${location}:${lineNum}`,
-          message: rule.message,
-        });
-      }
-    }
-
-    if (lang === "rust" && isRustDoc) {
-      if (body.startsWith("```")) {
-        violations.push({
-          rule: "comment-hygiene",
-          location: `${location}:${lineNum}`,
-          message:
-            "fenced code/JSON block is forbidden in rustdoc; document wire schemas in `re-notes/specs/*.md`",
-        });
-      }
-      if (RUSTDOC_BLOAT_HEADING_RE.test(body)) {
-        violations.push({
-          rule: "comment-hygiene",
-          location: `${location}:${lineNum}`,
-          message:
-            "bloated rustdoc section heading is forbidden; keep only concise contract invariants",
-        });
-      }
-    }
-
-    if (lang === "ts" && TS_SUPPRESSION_RE.test(trimmed)) {
-      violations.push({
-        rule: "comment-hygiene",
-        location: `${location}:${lineNum}`,
-        message:
-          "lint/type suppression comment (`eslint-disable`, `oxlint-disable`, `@ts-ignore`, `@ts-nocheck`) is forbidden",
-      });
-    }
+    checkCommonCommentLine(violations, location, lineNum, trimmed, body, "rust", isRustDoc);
   }
 
   if (rustDocRunCount > 0) {

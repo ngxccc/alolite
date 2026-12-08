@@ -1,6 +1,15 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 import { type ArchitectureViolation, walkFiles } from "./shared.ts";
+import {
+  getModuleSpecifiers,
+  getPropertyNameText,
+  isExportedNode,
+  lineOf,
+  parseTsSource,
+  walkTsAst,
+} from "./ts-ast.ts";
 
 const STRICT_DISPATCH_METHODS = [
   "pinThread",
@@ -20,23 +29,25 @@ const STRICT_DISPATCH_METHODS = [
   "startCall",
   "startCallMicTest",
   "stopCallMicTest",
+  "setCallDevices",
+  "setCallAudioConfig",
 ] as const;
+
+const FEATURE_SPECIFIER_RE = /^@\/features\/([^/]+)(?:\/|$)/;
 
 export function evaluateCrossFeatureImports(
   filePath: string,
   source: string,
   ownFeature: string,
 ): ArchitectureViolation[] {
+  const sf = parseTsSource(filePath, source);
   const violations: ArchitectureViolation[] = [];
-  const lines = stripCommentsPreservingLines(source).split("\n");
-  const importRe = /from\s+["']@\/features\/([^/"']+)(?:\/|["'])/;
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i] ?? "";
-    const match = importRe.exec(line);
-    if (match && match[1] && match[1] !== ownFeature) {
+  for (const { specifier, line } of getModuleSpecifiers(sf)) {
+    const match = FEATURE_SPECIFIER_RE.exec(specifier);
+    if (match?.[1] && match[1] !== ownFeature) {
       violations.push({
         rule: "cross-feature-component-import",
-        location: `${filePath}:${i + 1}`,
+        location: `${filePath}:${line}`,
         message: `feature \`${ownFeature}\` imports \`@/features/${match[1]}\` (\`UI-3\`); move shared UI/domain logic to \`apps/desktop/src/shared/\``,
       });
     }
@@ -73,14 +84,109 @@ export function evaluateWorkspaceManifests(
   return violations;
 }
 
+function findNamedObjectLiteral(
+  sf: ts.SourceFile,
+  varName: string,
+): ts.ObjectLiteralExpression | null {
+  let found: ts.ObjectLiteralExpression | null = null;
+  walkTsAst(sf, (node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === varName &&
+      node.initializer
+    ) {
+      let init: ts.Expression = node.initializer;
+      while (
+        ts.isAsExpression(init) ||
+        ts.isSatisfiesExpression(init) ||
+        ts.isParenthesizedExpression(init)
+      ) {
+        init = init.expression;
+      }
+      if (ts.isObjectLiteralExpression(init)) {
+        found = init;
+        return false;
+      }
+    }
+  });
+  return found;
+}
+
+function findFirstDispatchCall(
+  node: ts.Node,
+): "dispatchStrict" | "dispatchToast" | "dispatch" | null {
+  let found: "dispatchStrict" | "dispatchToast" | "dispatch" | null = null;
+  walkTsAst(node, (child) => {
+    if (found) return false;
+    if (ts.isCallExpression(child) && ts.isIdentifier(child.expression)) {
+      const name = child.expression.text;
+      if (name === "dispatchStrict" || name === "dispatchToast" || name === "dispatch") {
+        found = name;
+        return false;
+      }
+    }
+  });
+  return found;
+}
+
+function parseObjectMembersWithFragmentFallback(
+  filePath: string,
+  source: string,
+  preferIpcBinding: boolean,
+): {
+  sf: ts.SourceFile;
+  lineOffset: number;
+  members: Map<string, { node: ts.ObjectLiteralElementLike; body: ts.Node }>;
+} {
+  const extract = (sf: ts.SourceFile, obj: ts.ObjectLiteralExpression) => {
+    const map = new Map<string, { node: ts.ObjectLiteralElementLike; body: ts.Node }>();
+    for (const prop of obj.properties) {
+      if (ts.isPropertyAssignment(prop)) {
+        const name = getPropertyNameText(prop.name);
+        if (name) {
+          map.set(name, { node: prop, body: prop.initializer });
+        }
+      } else if (ts.isMethodDeclaration(prop)) {
+        const name = getPropertyNameText(prop.name);
+        if (name && prop.body) {
+          map.set(name, { node: prop, body: prop.body });
+        }
+      }
+    }
+    return map;
+  };
+
+  const sf = parseTsSource(filePath, source);
+  const ipcObj = preferIpcBinding ? findNamedObjectLiteral(sf, "ipc") : null;
+  if (ipcObj) {
+    const members = extract(sf, ipcObj);
+    if (members.size > 0) {
+      return { sf, lineOffset: 0, members };
+    }
+  }
+
+  const wrappedSf = parseTsSource(filePath, `const __fragment = {\n${source}\n};`);
+  const wrappedObj = findNamedObjectLiteral(wrappedSf, "__fragment");
+  if (wrappedObj) {
+    return { sf: wrappedSf, lineOffset: -1, members: extract(wrappedSf, wrappedObj) };
+  }
+  return { sf, lineOffset: 0, members: new Map() };
+}
+
 export function evaluateIpcStrictDispatch(
   filePath: string,
   ipcSource: string,
 ): ArchitectureViolation[] {
+  const { sf, lineOffset, members } = parseObjectMembersWithFragmentFallback(
+    filePath,
+    ipcSource,
+    true,
+  );
   const violations: ArchitectureViolation[] = [];
   for (const method of STRICT_DISPATCH_METHODS) {
-    const idx = ipcSource.indexOf(`${method}:`);
-    if (idx === -1) {
+    const entry = members.get(method);
+    if (!entry) {
       violations.push({
         rule: "ipc-strict-dispatch",
         location: filePath,
@@ -88,14 +194,12 @@ export function evaluateIpcStrictDispatch(
       });
       continue;
     }
-    const rest = ipcSource.slice(idx);
-    const callMatch = /\b(dispatchStrict|dispatchToast|dispatch)\(/.exec(rest);
-    if (!callMatch || callMatch[1] !== "dispatchStrict") {
-      const lineNum = ipcSource.slice(0, idx).split("\n").length;
+    const callKind = findFirstDispatchCall(entry.body);
+    if (callKind !== "dispatchStrict") {
       violations.push({
         rule: "ipc-strict-dispatch",
-        location: `${filePath}:${lineNum}`,
-        message: `\`${method}\` must call \`dispatchStrict(\` instead of swallowed \`${callMatch?.[1] ?? "dispatch"}(\` so rollback/error callers receive \`CoreErrorDto\``,
+        location: `${filePath}:${lineOf(sf, entry.node) + lineOffset}`,
+        message: `\`${method}\` must call \`dispatchStrict(\` instead of swallowed \`${callKind ?? "dispatch"}(\` so rollback/error callers receive \`CoreErrorDto\``,
       });
     }
   }
@@ -107,135 +211,43 @@ export function evaluateIpcStrictDispatch(
  * to swallowed `dispatch(` or `dispatchToast(` rather than rejecting `dispatchStrict(`.
  */
 export function extractNonStrictIpcMethods(ipcSource: string): Set<string> {
+  const { members } = parseObjectMembersWithFragmentFallback("ipc.ts", ipcSource, true);
   const methods = new Set<string>();
-  const startMatch = /export\s+const\s+ipc\s*=\s*\{/.exec(ipcSource);
-  const body = startMatch ? ipcSource.slice(startMatch.index + startMatch[0].length) : ipcSource;
-  const endIdx = body.indexOf("\n};");
-  const objectBody = endIdx === -1 ? body : body.slice(0, endIdx);
-
-  const matches: Array<{ name: string; index: number }> = [];
-  let braceDepth = 0;
-  let parenDepth = 0;
-  let bracketDepth = 0;
-  let quote: string | null = null;
-  let expectingProp = true;
-
-  for (let i = 0; i < objectBody.length; i += 1) {
-    const ch = objectBody[i];
-    if (quote) {
-      if (ch === "\\") {
-        i += 1;
-      } else if (ch === quote) {
-        quote = null;
-      }
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === "`") {
-      quote = ch;
-      continue;
-    }
-    if (ch === "/" && objectBody[i + 1] === "/") {
-      const nl = objectBody.indexOf("\n", i);
-      if (nl === -1) break;
-      i = nl;
-      continue;
-    }
-    if (ch === "/" && objectBody[i + 1] === "*") {
-      const close = objectBody.indexOf("*/", i + 2);
-      if (close === -1) break;
-      i = close + 1;
-      continue;
-    }
-
-    if (braceDepth === 0 && parenDepth === 0 && bracketDepth === 0) {
-      if (ch === ",") {
-        expectingProp = true;
-        continue;
-      }
-      if (expectingProp && /[a-zA-Z_$]/.test(ch ?? "")) {
-        const propMatch = /^([a-zA-Z0-9_$]+)\s*:/.exec(objectBody.slice(i));
-        if (propMatch?.[1]) {
-          matches.push({ name: propMatch[1], index: i });
-          expectingProp = false;
-          i += propMatch[0].length - 1;
-          continue;
-        }
-      }
-    }
-
-    if (ch === "{") braceDepth += 1;
-    else if (ch === "}") braceDepth = Math.max(0, braceDepth - 1);
-    else if (ch === "(") parenDepth += 1;
-    else if (ch === ")") parenDepth = Math.max(0, parenDepth - 1);
-    else if (ch === "[") bracketDepth += 1;
-    else if (ch === "]") bracketDepth = Math.max(0, bracketDepth - 1);
-  }
-
-  for (let i = 0; i < matches.length; i += 1) {
-    const cur = matches[i];
-    if (!cur) continue;
-    const next = matches[i + 1];
-    const slice = objectBody.slice(cur.index, next ? next.index : objectBody.length);
-    const callMatch = /\b(dispatchStrict|dispatchToast|dispatch)\(/.exec(slice);
-    if (callMatch && (callMatch[1] === "dispatch" || callMatch[1] === "dispatchToast")) {
-      methods.add(cur.name);
+  for (const [name, entry] of members.entries()) {
+    const callKind = findFirstDispatchCall(entry.body);
+    if (callKind === "dispatch" || callKind === "dispatchToast") {
+      methods.add(name);
     }
   }
   return methods;
 }
 
-function findMatchingDelimiter(
-  source: string,
-  openIdx: number,
-  openCh: string,
-  closeCh: string,
-): number {
-  let depth = 0;
-  let quote: string | null = null;
-  for (let i = openIdx; i < source.length; i += 1) {
-    const ch = source[i];
-    if (quote) {
-      if (ch === "\\") {
-        i += 1;
-      } else if (ch === quote) {
-        quote = null;
-      }
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === "`") {
-      quote = ch;
-      continue;
-    }
-    if (ch === "/" && source[i + 1] === "/") {
-      const nl = source.indexOf("\n", i);
-      if (nl === -1) return -1;
-      i = nl;
-      continue;
-    }
-    if (ch === "/" && source[i + 1] === "*") {
-      const close = source.indexOf("*/", i + 2);
-      if (close === -1) return -1;
-      i = close + 1;
-      continue;
-    }
-    if (ch === openCh) {
-      depth += 1;
-    } else if (ch === closeCh) {
-      depth -= 1;
-      if (depth === 0) {
-        return i;
-      }
+function getCalleeMethodName(expr: ts.Expression): string | null {
+  if (ts.isIdentifier(expr)) {
+    return expr.text;
+  }
+  if (ts.isPropertyAccessExpression(expr)) {
+    return expr.name.text;
+  }
+  return null;
+}
+
+function unwrapPromiseChainRootCall(expr: ts.Expression): ts.CallExpression | null {
+  let current: ts.Expression = expr;
+  while (ts.isParenthesizedExpression(current)) {
+    current = current.expression;
+  }
+  while (
+    ts.isCallExpression(current) &&
+    ts.isPropertyAccessExpression(current.expression) &&
+    (current.expression.name.text === "then" || current.expression.name.text === "finally")
+  ) {
+    current = current.expression.expression;
+    while (ts.isParenthesizedExpression(current)) {
+      current = current.expression;
     }
   }
-  return -1;
-}
-
-function findMatchingBrace(source: string, openBraceIdx: number): number {
-  return findMatchingDelimiter(source, openBraceIdx, "{", "}");
-}
-
-function findMatchingParen(source: string, openParenIdx: number): number {
-  return findMatchingDelimiter(source, openParenIdx, "(", ")");
+  return ts.isCallExpression(current) ? current : null;
 }
 
 export function evaluateNoDeadIpcCatch(
@@ -246,86 +258,60 @@ export function evaluateNoDeadIpcCatch(
   if (nonStrictMethods.size === 0) {
     return [];
   }
+  const sf = parseTsSource(filePath, source);
   const violations: ArchitectureViolation[] = [];
-  const callRe = /\b([a-zA-Z0-9_]+)\s*\(/g;
 
-  for (const m of source.matchAll(callRe)) {
-    const name = m[1];
-    const matchIdx = m.index;
-    if (!name || matchIdx === undefined || !nonStrictMethods.has(name)) {
-      continue;
-    }
-    // Skip function declarations like `export function foo(`
-    const prefix = source.slice(Math.max(0, matchIdx - 24), matchIdx);
-    if (/\bfunction\s+$/.test(prefix)) {
-      continue;
-    }
-    const openIdx = matchIdx + m[0].length - 1;
-    let cursor = findMatchingParen(source, openIdx);
-    if (cursor === -1) {
-      continue;
-    }
-
-    // Follow chained `.then(...)` / `.finally(...)` calls to detect `.catch(`.
-    while (cursor < source.length) {
-      const tail = source.slice(cursor + 1);
-      const catchMatch = /^\s*\.catch\s*\(/.exec(tail);
-      if (catchMatch) {
-        const lineNum = source.slice(0, matchIdx).split("\n").length;
-        violations.push({
-          rule: "no-dead-ipc-catch",
-          location: `${filePath}:${lineNum}`,
-          message: `\`.catch(\` attached to non-strict IPC wrapper \`${name}\` is dead because \`dispatch(\` swallows errors; route \`${name}\` through \`dispatchStrict(\` in \`ipc.ts\``,
-        });
-        break;
-      }
-      const chainMatch = /^\s*\.(?:then|finally)\s*\(/.exec(tail);
-      if (!chainMatch) {
-        break;
-      }
-      const nextOpen = cursor + 1 + chainMatch[0].length - 1;
-      const nextClose = findMatchingParen(source, nextOpen);
-      if (nextClose === -1) {
-        break;
-      }
-      cursor = nextClose;
-    }
-  }
-
-  const stripped = stripCommentsPreservingLines(source);
-  const tryRe = /\btry\s*\{/g;
-  for (const tm of stripped.matchAll(tryRe)) {
-    const tryStart = tm.index;
-    if (tryStart === undefined) continue;
-    const openBraceIdx = tryStart + tm[0].length - 1;
-    const closeBraceIdx = findMatchingBrace(stripped, openBraceIdx);
-    if (closeBraceIdx === -1) continue;
-    const afterTry = stripped.slice(closeBraceIdx + 1);
-    if (!/^\s*catch\b/.test(afterTry)) continue;
-    const tryBody = stripped.slice(openBraceIdx + 1, closeBraceIdx);
-    const awaitCallRe = /\bawait\s+(?:[a-zA-Z0-9_$]+\.)*([a-zA-Z0-9_]+)\s*\(/g;
-    const awaitedNames: Array<{ name: string; offset: number }> = [];
-    for (const am of tryBody.matchAll(awaitCallRe)) {
-      const awaitedName = am[1];
-      if (awaitedName && am.index !== undefined) {
-        awaitedNames.push({ name: awaitedName, offset: am.index });
-      }
-    }
+  walkTsAst(sf, (node) => {
+    // 1. Detect `.catch(...)` attached directly or via `.then()`/`.finally()` to a non-strict IPC call.
     if (
-      awaitedNames.length > 0 &&
-      awaitedNames.every((entry) => nonStrictMethods.has(entry.name))
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === "catch"
     ) {
-      const first = awaitedNames[0];
-      if (first) {
-        const lineNum = stripped.slice(0, openBraceIdx + 1 + first.offset).split("\n").length;
-        violations.push({
-          rule: "no-dead-ipc-catch",
-          location: `${filePath}:${lineNum}`,
-          message: `\`try/catch\` around non-strict IPC wrapper \`${first.name}\` is dead because \`dispatch(\` swallows errors; route \`${first.name}\` through \`dispatchStrict(\` in \`ipc.ts\``,
-        });
+      const rootCall = unwrapPromiseChainRootCall(node.expression.expression);
+      if (rootCall) {
+        const name = getCalleeMethodName(rootCall.expression);
+        if (name && nonStrictMethods.has(name)) {
+          violations.push({
+            rule: "no-dead-ipc-catch",
+            location: `${filePath}:${lineOf(sf, rootCall)}`,
+            message: `\`.catch(\` attached to non-strict IPC wrapper \`${name}\` is dead because \`dispatch(\` swallows errors; route \`${name}\` through \`dispatchStrict(\` in \`ipc.ts\``,
+          });
+        }
       }
     }
-  }
+
+    // 2. Detect `try { await nonStrict(...); } catch { ... }` where all awaited expressions are non-strict IPC calls.
+    if (ts.isTryStatement(node) && node.catchClause) {
+      const awaitedCalls: Array<{ name: string | null; node: ts.AwaitExpression }> = [];
+      walkTsAst(node.tryBlock, (inner) => {
+        if (
+          inner !== node.tryBlock &&
+          (ts.isFunctionLike(inner) || (ts.isTryStatement(inner) && Boolean(inner.catchClause)))
+        ) {
+          return false;
+        }
+        if (ts.isAwaitExpression(inner)) {
+          const rootCall = unwrapPromiseChainRootCall(inner.expression);
+          const name = rootCall ? getCalleeMethodName(rootCall.expression) : null;
+          awaitedCalls.push({ name, node: inner });
+        }
+      });
+      if (
+        awaitedCalls.length > 0 &&
+        awaitedCalls.every((entry) => entry.name !== null && nonStrictMethods.has(entry.name))
+      ) {
+        const first = awaitedCalls[0];
+        if (first && first.name) {
+          violations.push({
+            rule: "no-dead-ipc-catch",
+            location: `${filePath}:${lineOf(sf, first.node)}`,
+            message: `\`try/catch\` around non-strict IPC wrapper \`${first.name}\` is dead because \`dispatch(\` swallows errors; route \`${first.name}\` through \`dispatchStrict(\` in \`ipc.ts\``,
+          });
+        }
+      }
+    }
+  });
 
   return violations;
 }
@@ -378,40 +364,46 @@ function parseRustDeepLinkVariants(rustSource: string): Map<string, string[]> | 
 }
 
 function parseTsDeepLinkVariants(tsSource: string): Map<string, string[]> | null {
-  const startMatch = /export\s+type\s+DeepLinkAction\s*=/.exec(tsSource);
-  if (!startMatch) {
-    return null;
-  }
-  const startIdx = startMatch.index + startMatch[0].length;
-  let depth = 0;
-  let endIdx = -1;
-  for (let i = startIdx; i < tsSource.length; i += 1) {
-    const ch = tsSource[i];
-    if (ch === "{") depth += 1;
-    else if (ch === "}") depth -= 1;
-    else if (ch === ";" && depth === 0) {
-      endIdx = i;
+  const sf = parseTsSource("ipc.ts", tsSource);
+  let targetDecl: ts.TypeAliasDeclaration | null = null;
+  for (const stmt of sf.statements) {
+    if (
+      ts.isTypeAliasDeclaration(stmt) &&
+      isExportedNode(stmt) &&
+      stmt.name.text === "DeepLinkAction"
+    ) {
+      targetDecl = stmt;
       break;
     }
   }
-  if (endIdx === -1) {
+  if (!targetDecl) {
     return null;
   }
-  const body = tsSource.slice(startIdx, endIdx);
+
+  const members: ts.TypeNode[] = ts.isUnionTypeNode(targetDecl.type)
+    ? [...targetDecl.type.types]
+    : [targetDecl.type];
+
   const variants = new Map<string, string[]>();
-  const memberRe = /\{([^}]*)\}/g;
-  for (const m of body.matchAll(memberRe)) {
-    const inner = m[1] ?? "";
-    const kindMatch = /\bkind\s*:\s*["']([^"']+)["']/.exec(inner);
-    if (!kindMatch || !kindMatch[1]) continue;
-    const kind = kindMatch[1];
+  for (const member of members) {
+    if (!ts.isTypeLiteralNode(member)) continue;
+    let kind: string | null = null;
     const fields: string[] = [];
-    for (const fm of inner.matchAll(/\b([a-zA-Z_][a-zA-Z0-9_]*)\s*\??\s*:/g)) {
-      if (fm[1] && fm[1] !== "kind") {
-        fields.push(fm[1]);
+    for (const prop of member.members) {
+      if (!ts.isPropertySignature(prop)) continue;
+      const propName = getPropertyNameText(prop.name);
+      if (!propName) continue;
+      if (propName === "kind") {
+        if (prop.type && ts.isLiteralTypeNode(prop.type) && ts.isStringLiteral(prop.type.literal)) {
+          kind = prop.type.literal.text;
+        }
+      } else {
+        fields.push(propName);
       }
     }
-    variants.set(kind, fields.toSorted());
+    if (kind) {
+      variants.set(kind, fields.toSorted());
+    }
   }
   return variants;
 }
@@ -559,96 +551,77 @@ export function checkDeepLinkActionContract(repoRoot: string): ArchitectureViola
   );
 }
 
-function stripCommentsPreservingLines(source: string): string {
-  let out = "";
-  let quote: string | null = null;
-  for (let i = 0; i < source.length; i += 1) {
-    const ch = source[i] ?? "";
-    if (quote) {
-      out += ch;
-      if (ch === "\\") {
-        const next = source[i + 1] ?? "";
-        out += next;
-        i += 1;
-      } else if (ch === quote) {
-        quote = null;
-      }
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === "`") {
-      quote = ch;
-      out += ch;
-      continue;
-    }
-    if (ch === "/" && source[i + 1] === "/") {
-      const nl = source.indexOf("\n", i);
-      if (nl === -1) {
-        out += " ".repeat(source.length - i);
-        break;
-      }
-      out += " ".repeat(nl - i) + "\n";
-      i = nl;
-      continue;
-    }
-    if (ch === "/" && source[i + 1] === "*") {
-      const close = source.indexOf("*/", i + 2);
-      const end = close === -1 ? source.length : close + 2;
-      for (let j = i; j < end; j += 1) {
-        out += source[j] === "\n" ? "\n" : " ";
-      }
-      if (close === -1) break;
-      i = close + 1;
-      continue;
-    }
-    out += ch;
-  }
-  return out;
-}
+const STORE_HOOK_NAMES = new Set([
+  "useAuthStore",
+  "useChatStore",
+  "useContactsStore",
+  "useMediaCacheStore",
+  "usePickerCatalogStore",
+  "useSettingsStore",
+  "useUIStore",
+  "useCallStore",
+]);
 
 export function evaluateNoCoarseStoreSelector(
   filePath: string,
   source: string,
 ): ArchitectureViolation[] {
+  const sf = parseTsSource(filePath, source);
   const violations: ArchitectureViolation[] = [];
-  const stripped = stripCommentsPreservingLines(source);
-  const storeCallRe =
-    /\b(use(?:Auth|Chat|Contacts|MediaCache|PickerCatalog|Settings|UI|Call)Store)\s*\(/g;
 
-  for (const m of stripped.matchAll(storeCallRe)) {
-    const storeName = m[1];
-    const matchIdx = m.index;
-    if (!storeName || matchIdx === undefined) {
-      continue;
+  walkTsAst(sf, (node) => {
+    if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) {
+      return;
     }
-    if (matchIdx > 0 && stripped[matchIdx - 1] === ".") {
-      continue;
+    const storeName = node.expression.text;
+    if (!STORE_HOOK_NAMES.has(storeName)) {
+      return;
     }
-    const openIdx = matchIdx + m[0].length - 1;
-    const closeIdx = findMatchingParen(stripped, openIdx);
-    if (closeIdx === -1) {
-      continue;
-    }
-    const arg = stripped.slice(openIdx + 1, closeIdx);
-    const lineNum = stripped.slice(0, matchIdx).split("\n").length;
-
-    if (arg.trim() === "") {
+    const lineNum = lineOf(sf, node);
+    if (node.arguments.length === 0) {
       violations.push({
         rule: "no-coarse-store-selector",
         location: `${filePath}:${lineNum}`,
         message: `bare \`${storeName}()\` call subscribes to the entire store; pass an atomic selector`,
       });
-      continue;
+      return;
     }
-
-    if (storeName === "useMediaCacheStore" && /\.mediaCache\b(?!\s*(?:\?\.)?\[)/.test(arg)) {
-      violations.push({
-        rule: "no-coarse-store-selector",
-        location: `${filePath}:${lineNum}`,
-        message:
-          "whole-map `useMediaCacheStore((s) => s.mediaCache)` subscription re-renders on every cached asset; use `useMediaUrl(key)` or index `.mediaCache[key]`",
+    if (storeName === "useMediaCacheStore") {
+      const selectorArg = node.arguments[0];
+      if (!selectorArg) return;
+      let hasWholeMediaCacheAccess = false;
+      walkTsAst(selectorArg, (inner) => {
+        if (hasWholeMediaCacheAccess) return false;
+        if (ts.isPropertyAccessExpression(inner) && inner.name.text === "mediaCache") {
+          let current: ts.Node = inner;
+          let parent: ts.Node | undefined = inner.parent;
+          while (
+            parent &&
+            (ts.isParenthesizedExpression(parent) || ts.isNonNullExpression(parent))
+          ) {
+            current = parent;
+            parent = parent.parent;
+          }
+          const isIndexed =
+            Boolean(parent) &&
+            ts.isElementAccessExpression(parent) &&
+            parent.expression === current;
+          if (!isIndexed) {
+            hasWholeMediaCacheAccess = true;
+            return false;
+          }
+        }
       });
+      if (hasWholeMediaCacheAccess) {
+        violations.push({
+          rule: "no-coarse-store-selector",
+          location: `${filePath}:${lineNum}`,
+          message:
+            "whole-map `useMediaCacheStore((s) => s.mediaCache)` subscription re-renders on every cached asset; use `useMediaUrl(key)` or index `.mediaCache[key]`",
+        });
+      }
     }
-  }
+  });
 
   return violations;
 }
@@ -679,16 +652,14 @@ export function evaluateFrontendLayerInversions(
   filePath: string,
   source: string,
 ): ArchitectureViolation[] {
+  const sf = parseTsSource(filePath, source);
   const violations: ArchitectureViolation[] = [];
-  const lines = stripCommentsPreservingLines(source).split("\n");
-  const featureImportRe = /from\s+["']@\/features\/([^/"']+)(?:\/|["'])/;
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i] ?? "";
-    const match = featureImportRe.exec(line);
-    if (match && match[1]) {
+  for (const { specifier, line } of getModuleSpecifiers(sf)) {
+    const match = FEATURE_SPECIFIER_RE.exec(specifier);
+    if (match?.[1]) {
       violations.push({
         rule: "no-layer-inversion",
-        location: `${filePath}:${i + 1}`,
+        location: `${filePath}:${line}`,
         message: `lower layer imports \`@/features/${match[1]}\`; promote shared domain/UI logic to \`apps/desktop/src/shared/\``,
       });
     }
@@ -719,22 +690,23 @@ function normalizeStoreNodeName(filePathOrName: string): string {
   return base.replace(/\.tsx?$/, "");
 }
 
+const STORE_SPECIFIER_RE = /^(?:\.\/|@\/stores\/)(use-[a-z0-9-]+)(?:\.tsx?)?$/;
+
 export function evaluateStoreImportCycles(
   storeFiles: ReadonlyMap<string, string>,
 ): ArchitectureViolation[] {
   const graph = new Map<string, string[]>();
   const locationByNode = new Map<string, string>();
-  const storeImportRe = /from\s+["'](?:\.\/|@\/stores\/)(use-[a-z0-9-]+)(?:\.tsx?)?["']/g;
 
   for (const [filePath, source] of storeFiles.entries()) {
     const node = normalizeStoreNodeName(filePath);
     locationByNode.set(node, filePath);
-    const stripped = stripCommentsPreservingLines(source);
+    const sf = parseTsSource(filePath, source);
     const deps = new Set<string>();
-    for (const match of stripped.matchAll(storeImportRe)) {
-      const target = match[1];
-      if (target) {
-        deps.add(target);
+    for (const { specifier } of getModuleSpecifiers(sf)) {
+      const match = STORE_SPECIFIER_RE.exec(specifier);
+      if (match?.[1]) {
+        deps.add(match[1]);
       }
     }
     graph.set(node, Array.from(deps).toSorted());
@@ -804,8 +776,6 @@ export function checkStoreImportCycles(repoRoot: string): ArchitectureViolation[
   return evaluateStoreImportCycles(storeFiles);
 }
 
-const AD_HOC_GROUP_THREAD_LOOKUP_RE = /\.replace\(\s*\/\^group_\/|threadsById\[\s*`group_\$\{/;
-
 export function evaluateGroupThreadIdLookup(
   relPath: string,
   source: string,
@@ -814,21 +784,51 @@ export function evaluateGroupThreadIdLookup(
   if (normalized.endsWith("shared/domain/threads.ts") || /\.(test|spec)\.tsx?$/i.test(normalized)) {
     return [];
   }
+  const sf = parseTsSource(normalized, source);
   const violations: ArchitectureViolation[] = [];
-  const lines = source.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i] ?? "";
-    const trimmed = line.trim();
-    if (trimmed.startsWith("//") || trimmed.startsWith("*")) continue;
-    if (AD_HOC_GROUP_THREAD_LOOKUP_RE.test(line)) {
-      violations.push({
-        rule: "group-thread-id-ssot",
-        location: `${normalized}:${i + 1}`,
-        message:
-          "Ad-hoc group thread prefix stripping or `group_${...}` lookup bypasses canonical `g<id>` keys. Use `resolveGroupThread()` from `@/shared/domain/threads`.",
-      });
+
+  walkTsAst(sf, (node) => {
+    // 1. `.replace(/^group_/, ...)`
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === "replace" &&
+      node.arguments.length >= 1
+    ) {
+      const firstArg = node.arguments[0];
+      if (
+        firstArg &&
+        ts.isRegularExpressionLiteral(firstArg) &&
+        firstArg.text.startsWith("/^group_/")
+      ) {
+        violations.push({
+          rule: "group-thread-id-ssot",
+          location: `${normalized}:${lineOf(sf, node)}`,
+          message:
+            "Ad-hoc group thread prefix stripping or `group_${...}` lookup bypasses canonical `g<id>` keys. Use `resolveGroupThread()` from `@/shared/domain/threads`.",
+        });
+      }
+      return;
     }
-  }
+
+    // 2. `threadsById[`group_${...}`]`
+    if (ts.isElementAccessExpression(node)) {
+      const targetName = getCalleeMethodName(node.expression);
+      if (
+        targetName === "threadsById" &&
+        ts.isTemplateExpression(node.argumentExpression) &&
+        node.argumentExpression.head.text === "group_"
+      ) {
+        violations.push({
+          rule: "group-thread-id-ssot",
+          location: `${normalized}:${lineOf(sf, node)}`,
+          message:
+            "Ad-hoc group thread prefix stripping or `group_${...}` lookup bypasses canonical `g<id>` keys. Use `resolveGroupThread()` from `@/shared/domain/threads`.",
+        });
+      }
+    }
+  });
+
   return violations;
 }
 
@@ -852,12 +852,15 @@ export function evaluateSessionResetStoreCoverage(
   storeFileNames: readonly string[],
   sessionResetSource: string,
 ): ArchitectureViolation[] {
+  const sf = parseTsSource("session-reset.ts", sessionResetSource);
+  const importedSpecifiers = new Set(
+    getModuleSpecifiers(sf).map(({ specifier }) => specifier.replace(/\.tsx?$/, "")),
+  );
   const violations: ArchitectureViolation[] = [];
   for (const fileName of storeFileNames) {
     if (SESSION_RESET_EXEMPT_STORES.has(fileName)) continue;
     const stem = fileName.replace(/\.ts$/, "");
-    const importRe = new RegExp(`["']\\./${stem}["']`);
-    if (!importRe.test(sessionResetSource)) {
+    if (!importedSpecifiers.has(`./${stem}`) && !importedSpecifiers.has(`@/stores/${stem}`)) {
       violations.push({
         rule: "session-reset-store-coverage",
         location: `apps/desktop/src/stores/${fileName}`,
@@ -879,8 +882,6 @@ export function checkSessionResetStoreCoverage(repoRoot: string): ArchitectureVi
   return evaluateSessionResetStoreCoverage(storeFiles, readFileSync(resetPath, "utf8"));
 }
 
-const DIRECT_IPC_IMPORT_RE = /\bfrom\s+["']@\/shared\/api\/ipc["']/;
-
 export function evaluateNoDirectIpcInFeatures(
   relPath: string,
   source: string,
@@ -892,16 +893,13 @@ export function evaluateNoDirectIpcInFeatures(
   ) {
     return [];
   }
+  const sf = parseTsSource(normalized, source);
   const violations: ArchitectureViolation[] = [];
-  const lines = source.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i] ?? "";
-    const trimmed = line.trim();
-    if (trimmed.startsWith("//") || trimmed.startsWith("*")) continue;
-    if (DIRECT_IPC_IMPORT_RE.test(line)) {
+  for (const { specifier, line } of getModuleSpecifiers(sf)) {
+    if (specifier === "@/shared/api/ipc") {
       violations.push({
         rule: "no-direct-ipc-in-features",
-        location: `${normalized}:${i + 1}`,
+        location: `${normalized}:${line}`,
         message:
           "Feature components must not import `@/shared/api/ipc` directly. Import command dispatchers and `formatIpcError` from `@/shared/commands`.",
       });
@@ -924,35 +922,34 @@ export function checkNoDirectIpcInFeatures(repoRoot: string): ArchitectureViolat
   return violations;
 }
 
-const RADIX_IMPORT_RE = /\bfrom\s+["']@radix-ui\//;
-const AS_CHILD_PROP_RE = /\basChild(?:=|\s|\/>|>)/;
-
 export function evaluateNoRadixAsChild(relPath: string, source: string): ArchitectureViolation[] {
   const normalized = relPath.replaceAll("\\", "/");
   if (/\.(test|spec)\.tsx?$/i.test(normalized)) return [];
+  const sf = parseTsSource(normalized, source);
   const violations: ArchitectureViolation[] = [];
-  const lines = source.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i] ?? "";
-    const trimmed = line.trim();
-    if (trimmed.startsWith("//") || trimmed.startsWith("*")) continue;
-    if (RADIX_IMPORT_RE.test(line)) {
+
+  for (const { specifier, line } of getModuleSpecifiers(sf)) {
+    if (specifier.startsWith("@radix-ui/")) {
       violations.push({
         rule: "no-radix-as-child",
-        location: `${normalized}:${i + 1}`,
+        location: `${normalized}:${line}`,
         message:
           "Do not import `@radix-ui/*`. Use `@base-ui/react` primitives wrapped in `apps/desktop/src/shared/ui/`.",
       });
     }
-    if (AS_CHILD_PROP_RE.test(line)) {
+  }
+
+  walkTsAst(sf, (node) => {
+    if (ts.isJsxAttribute(node) && ts.isIdentifier(node.name) && node.name.text === "asChild") {
       violations.push({
         rule: "no-radix-as-child",
-        location: `${normalized}:${i + 1}`,
+        location: `${normalized}:${lineOf(sf, node)}`,
         message:
           "Do not use Radix `asChild`. Use Base UI `render={...}` prop on triggers and primitives.",
       });
     }
-  }
+  });
+
   return violations;
 }
 
@@ -970,7 +967,6 @@ export function checkNoRadixAsChild(repoRoot: string): ArchitectureViolation[] {
   return violations;
 }
 
-const JSX_TEXT_SEGMENT_RE = />([^<>{}]+)</g;
 const RAW_EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
 
 export function evaluateNoRawUiEmojis(relPath: string, source: string): ArchitectureViolation[] {
@@ -978,25 +974,25 @@ export function evaluateNoRawUiEmojis(relPath: string, source: string): Architec
   if (!normalized.endsWith(".tsx") || /\.(test|spec)\.tsx$/i.test(normalized)) {
     return [];
   }
+  const sf = parseTsSource(normalized, source);
   const violations: ArchitectureViolation[] = [];
-  const lines = source.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i] ?? "";
-    const trimmed = line.trim();
-    if (trimmed.startsWith("//") || trimmed.startsWith("*")) continue;
-    for (const match of line.matchAll(JSX_TEXT_SEGMENT_RE)) {
-      const text = match[1] ?? "";
-      if (RAW_EMOJI_RE.test(text)) {
+  const reportedLines = new Set<number>();
+
+  walkTsAst(sf, (node) => {
+    if (ts.isJsxText(node) && !node.containsOnlyTriviaWhiteSpaces && RAW_EMOJI_RE.test(node.text)) {
+      const lineNum = lineOf(sf, node);
+      if (!reportedLines.has(lineNum)) {
+        reportedLines.add(lineNum);
         violations.push({
           rule: "no-raw-ui-emojis",
-          location: `${normalized}:${i + 1}`,
+          location: `${normalized}:${lineNum}`,
           message:
             "Avoid raw keyboard emojis in UI JSX text. Use `lucide-react` icons or local SVG assets instead.",
         });
-        break;
       }
     }
-  }
+  });
+
   return violations;
 }
 
@@ -1019,21 +1015,32 @@ export function evaluateFrontendErrorCodeUsage(
   source: string,
 ): ArchitectureViolation[] {
   const normalized = relPath.replaceAll("\\", "/");
-  const lines = source.split(/\r?\n/);
+  const sf = parseTsSource(normalized, source);
   const violations: ArchitectureViolation[] = [];
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i] ?? "";
-    const trimmed = line.trim();
-    if (trimmed.startsWith("//") || trimmed.startsWith("*")) continue;
-    if (/server error/i.test(line) && /\.replace\(/.test(line)) {
-      violations.push({
-        rule: "frontend-error-code-usage",
-        location: `${normalized}:${i + 1}`,
-        message:
-          "Do not regex-strip raw `server error` strings in `ipc.ts`; map structured `CoreErrorCode` via `VI_CORE_ERRORS`.",
-      });
+
+  walkTsAst(sf, (node) => {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === "replace" &&
+      node.arguments.length >= 1
+    ) {
+      const firstArg = node.arguments[0];
+      const matchesServerError =
+        firstArg &&
+        ((ts.isRegularExpressionLiteral(firstArg) && /server error/i.test(firstArg.text)) ||
+          (ts.isStringLiteral(firstArg) && /server error/i.test(firstArg.text)));
+      if (matchesServerError) {
+        violations.push({
+          rule: "frontend-error-code-usage",
+          location: `${normalized}:${lineOf(sf, node)}`,
+          message:
+            "Do not regex-strip raw `server error` strings in `ipc.ts`; map structured `CoreErrorCode` via `VI_CORE_ERRORS`.",
+        });
+      }
     }
-  }
+  });
+
   return violations;
 }
 
@@ -1044,7 +1051,19 @@ export function checkFrontendErrorCodeUsage(repoRoot: string): ArchitectureViola
   return evaluateFrontendErrorCodeUsage(rel, readFileSync(ipcPath, "utf8"));
 }
 
-const EXPORTED_TYPE_DECL_RE = /^\s*export\s+(?:interface|type)\s+([A-Z][A-Za-z0-9_]*)\b/;
+function collectExportedTypeNames(filePath: string, source: string): Set<string> {
+  const sf = parseTsSource(filePath, source);
+  const names = new Set<string>();
+  for (const stmt of sf.statements) {
+    if (
+      (ts.isInterfaceDeclaration(stmt) || ts.isTypeAliasDeclaration(stmt)) &&
+      isExportedNode(stmt)
+    ) {
+      names.add(stmt.name.text);
+    }
+  }
+  return names;
+}
 
 export function evaluateNoShadowedGeneratedTypes(
   relPath: string,
@@ -1058,17 +1077,21 @@ export function evaluateNoShadowedGeneratedTypes(
   ) {
     return [];
   }
+  const sf = parseTsSource(normalized, source);
   const violations: ArchitectureViolation[] = [];
-  const lines = source.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i += 1) {
-    const m = EXPORTED_TYPE_DECL_RE.exec(lines[i] ?? "");
-    const name = m?.[1];
-    if (name && generatedTypes.has(name)) {
-      violations.push({
-        rule: "no-shadowed-generated-types",
-        location: `${normalized}:${i + 1}`,
-        message: `Exported type \`${name}\` shadows generated type in \`apps/desktop/src/shared/types/ipc.generated.ts\`. Import it from \`@/shared/types/ipc.generated\` instead.`,
-      });
+  for (const stmt of sf.statements) {
+    if (
+      (ts.isInterfaceDeclaration(stmt) || ts.isTypeAliasDeclaration(stmt)) &&
+      isExportedNode(stmt)
+    ) {
+      const name = stmt.name.text;
+      if (generatedTypes.has(name)) {
+        violations.push({
+          rule: "no-shadowed-generated-types",
+          location: `${normalized}:${lineOf(sf, stmt)}`,
+          message: `Exported type \`${name}\` shadows generated type in \`apps/desktop/src/shared/types/ipc.generated.ts\`. Import it from \`@/shared/types/ipc.generated\` instead.`,
+        });
+      }
     }
   }
   return violations;
@@ -1078,11 +1101,10 @@ export function checkNoShadowedGeneratedTypes(repoRoot: string): ArchitectureVio
   const srcDir = path.join(repoRoot, "apps/desktop/src");
   const genPath = path.join(srcDir, "shared/types/ipc.generated.ts");
   if (!existsSync(srcDir) || !existsSync(genPath)) return [];
-  const generatedTypes = new Set<string>();
-  for (const line of readFileSync(genPath, "utf8").split(/\r?\n/)) {
-    const m = EXPORTED_TYPE_DECL_RE.exec(line);
-    if (m?.[1]) generatedTypes.add(m[1]);
-  }
+  const generatedTypes = collectExportedTypeNames(
+    "apps/desktop/src/shared/types/ipc.generated.ts",
+    readFileSync(genPath, "utf8"),
+  );
   const violations: ArchitectureViolation[] = [];
   for (const filePath of walkFiles(
     srcDir,
@@ -1096,12 +1118,12 @@ export function checkNoShadowedGeneratedTypes(repoRoot: string): ArchitectureVio
   return violations;
 }
 
-const BULK_THREAD_ACTIONS = [
+const BULK_THREAD_ACTIONS = new Set([
   "hydrateBootstrap",
   "setThreads",
   "mergeThreadsUpdate",
   "applyThreadSettings",
-] as const;
+]);
 
 export function evaluateNoImmerBulkThreadUpdate(
   relPath: string,
@@ -1109,33 +1131,61 @@ export function evaluateNoImmerBulkThreadUpdate(
 ): ArchitectureViolation[] {
   const normalized = relPath.replaceAll("\\", "/");
   if (!normalized.endsWith("stores/use-chat-store.ts")) return [];
-  const violations: ArchitectureViolation[] = [];
-  const stripped = stripCommentsPreservingLines(source);
-  const lines = stripped.split(/\r?\n/);
 
-  for (const action of BULK_THREAD_ACTIONS) {
-    const startRe = new RegExp(`^\\s{4}${action}:\\s*\\(`);
-    const startIdx = lines.findIndex((line) => startRe.test(line));
-    if (startIdx === -1) continue;
-    let endIdx = lines.length;
-    for (let i = startIdx + 1; i < lines.length; i += 1) {
-      if (/^\s{4}[a-zA-Z_][a-zA-Z0-9_]*:\s*\(/.test(lines[i] ?? "")) {
-        endIdx = i;
-        break;
+  const scan = (
+    sf: ts.SourceFile,
+    lineOffset: number,
+  ): { foundAction: boolean; violations: ArchitectureViolation[] } => {
+    let foundAction = false;
+    const violations: ArchitectureViolation[] = [];
+    walkTsAst(sf, (node) => {
+      let actionName: string | null = null;
+      let body: ts.Node | null = null;
+      if (ts.isPropertyAssignment(node)) {
+        const name = getPropertyNameText(node.name);
+        if (name && BULK_THREAD_ACTIONS.has(name)) {
+          actionName = name;
+          body = node.initializer;
+        }
+      } else if (ts.isMethodDeclaration(node)) {
+        const name = getPropertyNameText(node.name);
+        if (name && BULK_THREAD_ACTIONS.has(name) && node.body) {
+          actionName = name;
+          body = node.body;
+        }
       }
-    }
-    for (let i = startIdx; i < endIdx; i += 1) {
-      const line = lines[i] ?? "";
-      if (/\bset\s*\(\s*\(\s*(?:draft|state)\s*\)\s*=>/.test(line)) {
-        violations.push({
-          rule: "no-immer-bulk-thread-update",
-          location: `${normalized}:${i + 1}`,
-          message: `\`${action}\` must call plain \`set({ ... })\` to bypass Immer draft traversal on bulk \`threads\` / \`threadsById\` updates (\`UI-3\`).`,
-        });
+      if (!actionName || !body) {
+        return;
       }
-    }
+      foundAction = true;
+      const currentAction = actionName;
+      walkTsAst(body, (inner) => {
+        if (
+          ts.isCallExpression(inner) &&
+          ts.isIdentifier(inner.expression) &&
+          inner.expression.text === "set" &&
+          inner.arguments.length >= 1
+        ) {
+          const firstArg = inner.arguments[0];
+          if (firstArg && (ts.isArrowFunction(firstArg) || ts.isFunctionExpression(firstArg))) {
+            violations.push({
+              rule: "no-immer-bulk-thread-update",
+              location: `${normalized}:${lineOf(sf, inner) + lineOffset}`,
+              message: `\`${currentAction}\` must call plain \`set({ ... })\` to bypass Immer draft traversal on bulk \`threads\` / \`threadsById\` updates (\`UI-3\`).`,
+            });
+          }
+        }
+      });
+      return false;
+    });
+    return { foundAction, violations };
+  };
+
+  const direct = scan(parseTsSource(normalized, source), 0);
+  if (direct.foundAction) {
+    return direct.violations;
   }
-  return violations;
+  return scan(parseTsSource(normalized, `const __fragment = {\n${source}\n};`), -1).violations;
 }
 
 export function checkNoImmerBulkThreadUpdate(repoRoot: string): ArchitectureViolation[] {
@@ -1155,18 +1205,32 @@ export function evaluateNoHandrolledTypingDots(
   if (!normalized.endsWith(".tsx") || /\.(test|spec)\.tsx$/i.test(normalized)) {
     return [];
   }
+  const sf = parseTsSource(normalized, source);
   const violations: ArchitectureViolation[] = [];
-  const lines = stripCommentsPreservingLines(source).split(/\r?\n/);
-  for (let i = 0; i < lines.length; i += 1) {
-    if (ANIMATE_BOUNCE_RE.test(lines[i] ?? "")) {
-      violations.push({
-        rule: "no-handrolled-typing-dots",
-        location: `${normalized}:${i + 1}`,
-        message:
-          "Do not hand-roll `animate-bounce` dot markup in `features/`; compose `<TypingDots />` from `@/shared/ui/chat/chat-bubble` (`UI-2`).",
-      });
+  const reportedLines = new Set<number>();
+
+  walkTsAst(sf, (node) => {
+    if (
+      (ts.isStringLiteral(node) ||
+        ts.isNoSubstitutionTemplateLiteral(node) ||
+        ts.isTemplateHead(node) ||
+        ts.isTemplateMiddle(node) ||
+        ts.isTemplateTail(node)) &&
+      ANIMATE_BOUNCE_RE.test(node.text)
+    ) {
+      const lineNum = lineOf(sf, node);
+      if (!reportedLines.has(lineNum)) {
+        reportedLines.add(lineNum);
+        violations.push({
+          rule: "no-handrolled-typing-dots",
+          location: `${normalized}:${lineNum}`,
+          message:
+            "Do not hand-roll `animate-bounce` dot markup in `features/`; compose `<TypingDots />` from `@/shared/ui/chat/chat-bubble` (`UI-2`).",
+        });
+      }
     }
-  }
+  });
+
   return violations;
 }
 

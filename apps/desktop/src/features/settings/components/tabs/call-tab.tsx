@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
 import { Info, Mic, Volume2 } from "lucide-react";
-import { listAudioDevices, startCallMicTest, stopCallMicTest } from "@/shared/commands";
+import {
+  formatIpcError,
+  listAudioDevices,
+  startCallMicTest,
+  stopCallMicTest,
+} from "@/shared/commands";
 import { startIncomingRingtone } from "@/shared/lib/ringtone";
 import type { AudioDeviceList } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
@@ -37,7 +42,7 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
   const handleMicSelect = (val: string) => {
     const nextMic = val || null;
     const nextSpk = settings.selected_speaker_device || null;
-    void setCallDevices(nextMic, nextSpk);
+    void setCallDevices(nextMic, nextSpk).catch((err) => showToast(formatIpcError(err), "error"));
     updateSettings({ selected_mic_device: val });
     if (testingMic) {
       void startCallMicTest(nextMic, settings.auto_mic_agc, settings.mic_gain_percent).catch(
@@ -49,7 +54,7 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
   const handleSpeakerSelect = (val: string) => {
     const nextMic = settings.selected_mic_device || null;
     const nextSpk = val || null;
-    void setCallDevices(nextMic, nextSpk);
+    void setCallDevices(nextMic, nextSpk).catch((err) => showToast(formatIpcError(err), "error"));
     updateSettings({ selected_speaker_device: val });
   };
 
@@ -77,7 +82,9 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
     micPct: number,
     spkPct: number,
   ) => {
-    void setCallAudioConfig(autoMic, autoSpk, micPct, spkPct);
+    void setCallAudioConfig(autoMic, autoSpk, micPct, spkPct).catch((err) =>
+      showToast(formatIpcError(err), "error"),
+    );
     updateSettings({
       auto_mic_agc: autoMic,
       auto_speaker_agc: autoSpk,
