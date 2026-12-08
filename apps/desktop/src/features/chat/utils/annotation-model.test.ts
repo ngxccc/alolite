@@ -10,6 +10,7 @@ import {
   pixelateRegionRgba,
   redoOp,
   resetHistory,
+  uint8ArrayToBase64,
   appendPenPoint,
   getOpBounds,
   hitTestOps,
@@ -181,6 +182,13 @@ describe("annotation-model pure state and geometry (QC-7)", () => {
     expect(out[outsideIdx + 1]).toBe(rgba[outsideIdx + 1]);
     expect(out[outsideIdx + 2]).toBe(rgba[outsideIdx + 2]);
     expect(out[outsideIdx + 3]).toBe(rgba[outsideIdx + 3]);
+  });
+
+  it("encodes Uint8Array bytes to base64 accurately across empty and multi-chunk inputs", () => {
+    expect(uint8ArrayToBase64(new Uint8Array())).toBe("");
+    expect(uint8ArrayToBase64(new Uint8Array([72, 101, 108, 108, 111]))).toBe("SGVsbG8=");
+    const large = new Uint8Array(0x8000 + 3).fill(65);
+    expect(atob(uint8ArrayToBase64(large)).length).toBe(large.length);
   });
 
   it("sanitizes filenames and preserves .png extension", () => {

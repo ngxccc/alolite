@@ -466,3 +466,17 @@ export function pixelateRegionRgba(
 
   return out;
 }
+
+export function uint8ArrayToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    let chunk = "";
+    for (const byte of slice) {
+      chunk += String.fromCharCode(byte);
+    }
+    parts.push(chunk);
+  }
+  return btoa(parts.join(""));
+}
