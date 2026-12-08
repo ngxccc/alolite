@@ -80,10 +80,16 @@ impl ThreadPresentationPatch {
 pub(in crate::core::engine) struct HiddenPinPolicy;
 
 impl HiddenPinPolicy {
-    pub fn validate_and_hash(raw_pin: &str) -> Result<String, &'static str> {
+    pub fn validate_and_hash(
+        raw_pin: &str,
+    ) -> Result<String, crate::common::error::TypedCoreError> {
         let trimmed = raw_pin.trim();
         if trimmed.len() != 4 || !trimmed.chars().all(|c| c.is_ascii_digit()) {
-            return Err("Mã PIN phải gồm đúng 4 chữ số");
+            return Err(crate::common::error::TypedCoreError::with_reason(
+                crate::common::error::CoreErrorCode::InvalidInput,
+                crate::common::error::CoreErrorReason::InvalidHiddenChatPin,
+                "hidden chat PIN must be exactly 4 digits",
+            ));
         }
         Ok(Self::hash_md5_hex(trimmed))
     }

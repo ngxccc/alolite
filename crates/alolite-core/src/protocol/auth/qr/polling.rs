@@ -129,10 +129,10 @@ pub(crate) fn process_companion_link_data(cs: &mut CompanionState, data: &Value)
             use base64::{engine::general_purpose::STANDARD as B64, Engine};
             let data_bytes = B64
                 .decode(enc_data.trim())
-                .map_err(|e| anyhow::anyhow!("Giải mã enc_link_data base64 thất bại: {e}"))?;
+                .map_err(|e| anyhow::anyhow!("failed to decode enc_link_data base64: {e}"))?;
             let hmac_bytes = B64
                 .decode(enc_hmac.trim())
-                .map_err(|e| anyhow::anyhow!("Giải mã enc_link_hmac base64 thất bại: {e}"))?;
+                .map_err(|e| anyhow::anyhow!("failed to decode enc_link_hmac base64: {e}"))?;
 
             let proof = super::trust::create_companion_linking_proof(
                 cs.identity_key.public_key(),
@@ -142,9 +142,7 @@ pub(crate) fn process_companion_link_data(cs: &mut CompanionState, data: &Value)
                 &hmac_bytes,
                 super::trust::Platform::Pc,
             )
-            .map_err(|e| {
-                anyhow::anyhow!("Xác minh chữ ký liên kết thiết bị tin cậy thất bại: {e}")
-            })?;
+            .map_err(|e| anyhow::anyhow!("failed to verify trusted-device linking proof: {e}"))?;
 
             let enc_meta = B64.encode(&proof.linking_metadata);
             let enc_asig = B64.encode(&proof.account_signature);
@@ -350,7 +348,7 @@ pub(crate) fn parse_confirm_poll_response(
 
 pub async fn confirm(s: &Session, q: &QrLogin) -> Result<QrConfirmResult> {
     if q.chk_wait_cfirm.is_empty() {
-        bail!("reqqr: không có chk_wait_cfirm");
+        bail!("reqqr: missing chk_wait_cfirm");
     }
     let mut cfirm_url = q.chk_wait_cfirm.clone();
     if let Some(cs) = &q.companion_state {
@@ -374,7 +372,7 @@ pub async fn confirm(s: &Session, q: &QrLogin) -> Result<QrConfirmResult> {
     }
     loop {
         if std::time::Instant::now() >= deadline {
-            bail!("hết thời gian chờ xác nhận trên điện thoại");
+            bail!("QR confirmation expired while waiting on phone");
         }
 
         let (status, text, cookie_sek) = get_raw(s, &cfirm_url).await?;
@@ -391,7 +389,7 @@ pub async fn confirm(s: &Session, q: &QrLogin) -> Result<QrConfirmResult> {
 
         let mut v: Value = serde_json::from_str(&text).map_err(|e| {
             anyhow::anyhow!(
-                "pc-status: không phải JSON ({e}): {}",
+                "pc-status: response is not valid JSON ({e}): {}",
                 crate::session::truncate(&text, 200)
             )
         })?;

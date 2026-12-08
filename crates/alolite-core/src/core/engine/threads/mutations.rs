@@ -749,7 +749,8 @@ impl CoreEngine {
         transport: &T,
         pin: &str,
     ) -> Result<(), CoreErrorDto> {
-        let hash = HiddenPinPolicy::validate_and_hash(pin).map_err(CoreErrorDto::invalid_input)?;
+        let hash = HiddenPinPolicy::validate_and_hash(pin)
+            .map_err(|e| CoreErrorDto::from_anyhow(e.into()))?;
         let (_, expected_uin, _, expected_epoch) = self.store.snapshot_location();
         let ack = transport
             .update_hidden_pin(&hash)
@@ -2046,7 +2047,12 @@ impl CoreEngine {
     ) -> anyhow::Result<()> {
         let trimmed = text.trim().to_string();
         if trimmed.is_empty() {
-            anyhow::bail!("Tên thẻ không được để trống");
+            return Err(crate::common::error::TypedCoreError::with_reason(
+                crate::common::error::CoreErrorCode::InvalidInput,
+                crate::common::error::CoreErrorReason::LabelNameEmpty,
+                "label name must not be empty",
+            )
+            .into());
         }
         let _guard = self.label_sync_lock.lock().await;
         let s = self.session_snapshot();

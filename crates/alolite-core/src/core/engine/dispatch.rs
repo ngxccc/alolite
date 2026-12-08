@@ -447,7 +447,7 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.save_label_definition(id, text, emoji, color)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::DeleteLabelDefinition { id } => {
                 self.require_authenticated().await?;
@@ -484,7 +484,7 @@ impl CoreEngine {
             CoreCommand::SaveAutoreplyRules { rules } => {
                 self.save_autoreply_rules(rules)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::SyncServerAutoReplyRules => {
                 self.require_authenticated().await?;
@@ -547,16 +547,23 @@ impl CoreEngine {
             } => {
                 self.require_authenticated().await?;
                 if self.call_snapshot().phase != crate::core::events::CallPhase::Idle {
-                    return Err(CoreErrorDto::call_already_active("Đang có cuộc gọi khác"));
+                    return Err(CoreErrorDto::from_anyhow(
+                        crate::common::error::TypedCoreError::with_reason(
+                            crate::common::error::CoreErrorCode::CallAlreadyActive,
+                            crate::common::error::CoreErrorReason::CallAlreadyActive,
+                            "another call is already active",
+                        )
+                        .into(),
+                    ));
                 }
                 self.start_call(peer_id, peer_name, peer_avatar)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::AnswerCall { accept } => {
                 self.answer_call(accept)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::EndCall => {
                 self.end_call().await.map_err(CoreErrorDto::from_error)?;
@@ -592,7 +599,7 @@ impl CoreEngine {
                 mic_pct,
             } => {
                 self.start_call_mic_test(mic_id, auto_mic, mic_pct)
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::StopCallMicTest => self.stop_call_mic_test(),
             CoreCommand::DeleteMessage {

@@ -446,7 +446,12 @@ impl CoreEngine {
     pub async fn set_contact_alias(&self, friend_id: String, alias: String) -> anyhow::Result<()> {
         let friend_id = friend_id.trim().to_string();
         if friend_id.is_empty() {
-            anyhow::bail!("Thiếu ID liên hệ");
+            return Err(crate::common::error::TypedCoreError::with_reason(
+                crate::common::error::CoreErrorCode::InvalidInput,
+                crate::common::error::CoreErrorReason::InvalidUserId,
+                "missing contact id",
+            )
+            .into());
         }
         let trimmed = alias.trim().to_string();
         let _alias_guard = self.alias_sync_lock.lock().await;

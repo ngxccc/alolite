@@ -95,6 +95,21 @@ pub enum CoreErrorReason {
     SyncContainerDecompressFailed,
     SyncChunkDecodeFailed,
     PhoneSyncConfirmationTimeout,
+    AutoReplyRuleFieldsRequired,
+    CallMicTestBlockedDuringCall,
+    VoiceCallUnsupported,
+    CallAlreadyActive,
+    CallServerMissingId,
+    NoIncomingCallRinging,
+    BackupArchiveNotFound,
+    ImportPathNotFound,
+    DefaultZaloDirNotFound,
+    FileDownloadNetworkError,
+    FileDownloadHttpError,
+    FileDownloadReadError,
+    FileDownloadWriteError,
+    LabelNameEmpty,
+    InvalidHiddenChatPin,
 }
 
 #[derive(Debug, Clone)]

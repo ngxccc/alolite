@@ -349,7 +349,11 @@ pub enum CoreEvent {
         reason: Option<crate::common::error::CoreErrorReason>,
         params: Option<std::collections::BTreeMap<String, String>>,
     },
-    FileDownloaded(Result<(String, String), String>),
+    FileDownloaded {
+        result: Result<(String, String), String>,
+        reason: Option<crate::common::error::CoreErrorReason>,
+        params: Option<std::collections::BTreeMap<String, String>>,
+    },
     LoggedOut,
     HistoryReachedStart(String),
     ThreadHistoryPageLoaded {

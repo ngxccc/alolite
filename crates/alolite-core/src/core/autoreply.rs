@@ -1,6 +1,7 @@
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use std::path::Path;
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
@@ -73,7 +74,12 @@ impl AutoReplyRuleSet {
         let kw = keyword.trim();
         let reply = reply_text.trim();
         if kw.is_empty() || reply.is_empty() {
-            bail!("Cần cung cấp cả keyword và reply_text");
+            return Err(TypedCoreError::with_reason(
+                CoreErrorCode::InvalidInput,
+                CoreErrorReason::AutoReplyRuleFieldsRequired,
+                "both keyword and reply_text are required",
+            )
+            .into());
         }
         let mode = match match_mode.trim() {
             "" => "contains",
