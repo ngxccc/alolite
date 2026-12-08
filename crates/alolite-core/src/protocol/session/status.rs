@@ -21,10 +21,6 @@ impl SessionError {
         self.url = url.into();
         self
     }
-
-    pub fn is_auth(&self) -> bool {
-        AUTH_ERROR_CODES.contains(&self.code)
-    }
 }
 
 impl std::fmt::Display for SessionError {

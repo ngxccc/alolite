@@ -428,16 +428,8 @@ impl MessageStore {
         self.load_sync_state_json("poll_state", "storage::load_poll_state")
     }
 
-    pub fn save_poll_state(&self, state: &PollState) -> Result<()> {
-        save_sync_state_json_on_conn(&self.conn, "poll_state", state)
-    }
-
     pub fn load_ws_queue_state(&self) -> Result<Option<WsQueueState>> {
         self.load_sync_state_json("ws_queue_state", "storage::load_ws_queue_state")
-    }
-
-    pub fn save_ws_queue_state(&self, state: &WsQueueState) -> Result<()> {
-        save_sync_state_json_on_conn(&self.conn, "ws_queue_state", state)
     }
 
     pub fn load_archived_list_version(&self) -> Result<i64> {

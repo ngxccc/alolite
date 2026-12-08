@@ -55,9 +55,6 @@ pub fn compare_ids(a: &str, b: &str) -> Option<std::cmp::Ordering> {
 }
 
 impl UnreadState {
-    pub fn has_unread_mentions(&self) -> bool {
-        !self.mention_ids.is_empty()
-    }
     pub fn count(&self) -> usize {
         self.unread_ids.len()
     }

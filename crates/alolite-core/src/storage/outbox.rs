@@ -32,8 +32,6 @@ const DELETE_OUTBOX_IF_OLDER_SQL: &str = "DELETE FROM pending_mutations
 const DELETE_OUTBOX_IF_STALE_SQL: &str = "DELETE FROM pending_mutations
     WHERE entity_id = ?1 AND op_kind = ?2 AND client_updated_at_ms < ?3";
 
-const DELETE_OUTBOX_BY_ENTITY_SQL: &str = "DELETE FROM pending_mutations WHERE entity_id = ?1";
-
 const RECORD_OUTBOX_ERROR_SQL: &str = "UPDATE pending_mutations
     SET attempt_count = attempt_count + 1, last_error = ?3
     WHERE entity_id = ?1 AND op_kind = ?2";
@@ -237,15 +235,6 @@ impl MessageStore {
                 params![entity_id, op.as_str(), max_client_ts_ms],
             )?;
             Ok(deleted > 0)
-        })
-    }
-
-    pub fn delete_outbox_mutations_for_entity(&mut self, entity_id: &str) -> Result<usize> {
-        self.with_immediate_tx(|store| {
-            let deleted = store
-                .conn
-                .execute(DELETE_OUTBOX_BY_ENTITY_SQL, params![entity_id])?;
-            Ok(deleted)
         })
     }
 

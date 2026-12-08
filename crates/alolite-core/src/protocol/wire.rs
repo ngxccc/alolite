@@ -206,18 +206,6 @@ pub fn domain_or<'a>(slot: &'a str, fallback: &'a str) -> &'a str {
     }
 }
 
-/// Falls back to `CHAT_SEND_FALLBACK` when `domains.chat` holds a long-polling or legacy host.
-pub fn chat_send_host(s: &Session) -> &str {
-    if s.domains.chat.contains("-msg-chat.")
-        || s.domains.chat.contains("tt-chat2-wpa")
-        || s.domains.chat.trim().is_empty()
-    {
-        crate::endpoints::CHAT_SEND_FALLBACK
-    } else {
-        s.domains.chat.trim_end_matches('/')
-    }
-}
-
 pub fn iter_control_items(data_node: &Value) -> Vec<&Value> {
     if let Some(arr) = data_node.get("controls").and_then(Value::as_array) {
         let mut out = Vec::with_capacity(arr.len());

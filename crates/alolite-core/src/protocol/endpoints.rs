@@ -27,13 +27,9 @@ pub const CHAT_REFERER: &str = "https://chat.zalo.me/";
 pub const LP_CHAT_DEFAULT: &str = "https://p4-msg-chat.zaloapp.com";
 pub const LP_CONTROL_DEFAULT: &str = "https://p4-ctl-chat.zaloapp.com";
 pub const WS_DEFAULT: &str = "wss://ws1-msg.chat.zalo.me";
-pub const CHAT_SEND_FALLBACK: &str = "https://tt-chat3-wpa.api.zaloapp.com";
 pub const FILE_FALLBACK_HOST: &str = "https://tt-files-wpa.zaloapp.com";
 pub const STICKER_LEGACY_HOST: &str = "https://tt-sticker-wpa.zaloapp.com";
 pub const STICKER_CDN_ALL_CATE: &str = "https://zalo-api.zadn.vn/api/emoticon/pcweb/getAllCate";
-pub const STICKER_DEFAULT_THUMB_BASE: &str =
-    "https://stc-chat.zdn.vn/images/stickers/default/thumb";
-pub const STICKER_WEBPC_BASE: &str = "https://api.zaloapp.com/api/emoticon/sticker/webpc";
 
 pub const COOKIE_SEED_HOSTS: &[&str] = &[
     "https://chat.zalo.me",

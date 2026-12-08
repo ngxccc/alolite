@@ -489,10 +489,6 @@ pub fn resolve_log_file_path(
     resolve_log_file_path_with_default(cli_value, env_value, paths, false)
 }
 
-pub fn init_log_file_from_cli(args: &[String], paths: &AppPaths) -> Result<Option<PathBuf>> {
-    init_log_file_from_cli_with_default(args, paths, false)
-}
-
 fn init_log_file_from_cli_with_default(
     args: &[String],
     paths: &AppPaths,
