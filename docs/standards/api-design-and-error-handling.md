@@ -124,7 +124,7 @@ AloLite separates upstream server wire responses from in-process frontend IPC:
 - **Documentation.** HTTP and WebSocket wire schemas and sanitized JSON references live in `re-notes/specs/*.md`, with the command catalog in `re-notes/specs/command-registry.md` and index in `re-notes/README.md`. Source comments follow `docs/standards/code-comment-taxonomy.md`. Upstream schemas stay excluded from public AloLite web documentation per `docs/standards/compliance-and-ip.md`.
 - **Isolation.** The UI thread and frontend React code never see or parse raw Zalo wire payloads.
 
-### Tier 2: frontend IPC and state contracts (`core/ipc.rs` and `apps/desktop`)
+### Tier 2: frontend IPC and state contracts (`core/ipc/` and `apps/desktop`)
 
 - **Audience.** Desktop frontend engineers working in `apps/desktop/` (React and TypeScript).
 - **SSOT.** Rust IPC event projection `CoreEventDto` and snapshot `CoreBootstrapSnapshot`.
