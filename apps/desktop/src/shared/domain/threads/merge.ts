@@ -1,0 +1,536 @@
+import {
+  formatThreadMessagePreview,
+  hasOriginalMessageContent,
+  isRecalledMessage,
+  mergeDeliveryState,
+  RECALLED_PLACEHOLDER,
+} from "@/shared/domain/messages";
+import { extractPollIdFromMessage } from "@/shared/domain/polls";
+import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
+import { normalizeTsMs } from "@/shared/utils/text";
+import { isSyntheticMessageId } from "./permissions";
+import { compareNumericIds, DIGITS_ONLY_REGEX } from "./types";
+
+const NUMERIC_SENDER_REGEX = /^\d{6,}$/;
+
+export function deleteMessageFromThread(
+  thread: Thread,
+  msgId: string | null | undefined,
+  ts: number,
+  preserveRecalledMessages = false,
+): Thread {
+  const before = thread.messages.length;
+  const messages = thread.messages.filter(
+    (m) => !((msgId && m.id === msgId) || (!msgId && m.ts === ts)),
+  );
+  const unread = msgId
+    ? {
+        ...thread.unread,
+        unread_ids: thread.unread.unread_ids.filter((id) => id !== msgId),
+        mention_ids: thread.unread.mention_ids.filter((id) => id !== msgId),
+      }
+    : thread.unread;
+
+  const removed = messages.length !== before;
+  let newest: ChatMessage | undefined;
+  let newestTs = -1;
+  for (const m of messages) {
+    const tsMs = normalizeTsMs(m.ts);
+    if (!newest || tsMs >= newestTs) {
+      newest = m;
+      newestTs = tsMs;
+    }
+  }
+
+  const summaryStale =
+    (Boolean(msgId) && thread.presentation.last_message_id === msgId) ||
+    (removed &&
+      (!newest ||
+        newest.id !== thread.presentation.last_message_id ||
+        newest.ts !== thread.presentation.last_message_ts));
+
+  if (!summaryStale) {
+    return {
+      ...thread,
+      messages,
+      unread,
+    };
+  }
+
+  if (newest) {
+    return {
+      ...thread,
+      messages,
+      unread,
+      preview: formatThreadMessagePreview(newest, preserveRecalledMessages),
+      time: newest.time,
+      presentation: {
+        ...thread.presentation,
+        last_message_ts: newest.ts,
+        last_message_id: newest.id,
+        last_sender: newest.sender,
+        last_sender_id: newest.sender_id ?? "",
+        last_outgoing: newest.is_outgoing,
+      },
+    };
+  }
+
+  return {
+    ...thread,
+    messages,
+    unread,
+    preview: "",
+    time: "",
+    presentation: {
+      ...thread.presentation,
+      last_message_ts: 0,
+      last_message_id: "",
+      last_sender: "",
+      last_sender_id: "",
+      last_outgoing: false,
+    },
+  };
+}
+
+export function reconcileSentMessage(thread: Thread, msg: ChatMessage): Thread {
+  const incomingPollId = extractPollIdFromMessage(msg);
+  const incomingIsSyntheticPoll = Boolean(msg.id.startsWith("poll_"));
+  const existingIdx = thread.messages.findIndex((m) => {
+    if (msg.client_message_id && m.client_message_id === msg.client_message_id) return true;
+    if (msg.id && m.id === msg.id) return true;
+    if (incomingPollId !== null) {
+      const existingPollId = extractPollIdFromMessage(m);
+      if (existingPollId === incomingPollId) return true;
+    }
+    return false;
+  });
+  const messages = [...thread.messages];
+  if (existingIdx >= 0) {
+    const existing = messages[existingIdx]!;
+    // Preserve an already-arrived server MSG_POLL echo when synthetic PollCreated arrives late.
+    if (incomingIsSyntheticPoll && existing.id && !existing.id.startsWith("poll_")) {
+      return thread;
+    }
+    messages[existingIdx] = {
+      ...existing,
+      ...msg,
+      delivery: mergeDeliveryState(existing.delivery, msg.delivery),
+      reply_to_id: msg.reply_to_id ?? existing.reply_to_id,
+      reply_to_sender: msg.reply_to_sender ?? existing.reply_to_sender,
+      reply_to_text: msg.reply_to_text ?? existing.reply_to_text,
+    };
+  } else {
+    messages.push(msg);
+  }
+  messages.sort((a, b) => normalizeTsMs(a.ts) - normalizeTsMs(b.ts));
+  const newestTs = Math.max(
+    normalizeTsMs(thread.presentation.last_message_ts),
+    normalizeTsMs(msg.ts),
+  );
+  return {
+    ...thread,
+    preview: msg.text || thread.preview,
+    time: msg.time || thread.time,
+    messages,
+    presentation: {
+      ...thread.presentation,
+      last_message_ts: newestTs,
+      last_message_id: msg.id || thread.presentation.last_message_id,
+      last_sender: msg.sender,
+      last_outgoing: msg.is_outgoing,
+    },
+  };
+}
+
+export function advanceUnreadSeenFromMessages(thread: Thread): void {
+  let newest = thread.unread.last_seen_id;
+  for (const m of thread.messages) {
+    if (!m.id || !DIGITS_ONLY_REGEX.test(m.id)) continue;
+    if (newest == null) {
+      newest = m.id;
+    } else {
+      const cmp = compareNumericIds(m.id, newest);
+      if (cmp != null && cmp > 0) {
+        newest = m.id;
+      }
+    }
+  }
+  thread.unread.last_seen_id = newest;
+  thread.unread.unread_ids = [];
+  thread.unread.mention_ids = [];
+  thread.unread.marked_unread = false;
+}
+
+function safeStringList(list: readonly string[] | undefined): readonly string[] {
+  return list ?? [];
+}
+
+export function mergeUnreadState(
+  existing: Thread["unread"],
+  incoming: Thread["unread"],
+): Thread["unread"] {
+  let lastSeen = existing.last_seen_id;
+  if (incoming.last_seen_id != null) {
+    if (lastSeen == null) {
+      lastSeen = incoming.last_seen_id;
+    } else {
+      const cmp = compareNumericIds(incoming.last_seen_id, lastSeen);
+      if (cmp != null && cmp >= 0) {
+        lastSeen = incoming.last_seen_id;
+      }
+    }
+  }
+  const existingUnread = safeStringList(existing.unread_ids);
+  const incomingUnread = safeStringList(incoming.unread_ids);
+  const existingMentions = safeStringList(existing.mention_ids);
+  const incomingMentions = safeStringList(incoming.mention_ids);
+
+  let unreadIds: string[];
+  if (existingUnread.length === 0 && incomingUnread.length === 0) {
+    unreadIds = [];
+  } else {
+    const combinedUnread = new Set<string>();
+    for (const id of existingUnread) combinedUnread.add(id);
+    for (const id of incomingUnread) combinedUnread.add(id);
+    unreadIds = [];
+    for (const id of combinedUnread) {
+      if (lastSeen == null) {
+        unreadIds.push(id);
+      } else {
+        const cmp = compareNumericIds(id, lastSeen);
+        if (cmp == null || cmp > 0) {
+          unreadIds.push(id);
+        }
+      }
+    }
+  }
+
+  let mentionIds: string[];
+  if (unreadIds.length === 0 || (existingMentions.length === 0 && incomingMentions.length === 0)) {
+    mentionIds = [];
+  } else {
+    const unreadSet = new Set(unreadIds);
+    const seenMentions = new Set<string>();
+    mentionIds = [];
+    for (const id of existingMentions) {
+      if (unreadSet.has(id) && !seenMentions.has(id)) {
+        seenMentions.add(id);
+        mentionIds.push(id);
+      }
+    }
+    for (const id of incomingMentions) {
+      if (unreadSet.has(id) && !seenMentions.has(id)) {
+        seenMentions.add(id);
+        mentionIds.push(id);
+      }
+    }
+  }
+
+  const incomingHasState =
+    incoming.last_seen_id != null ||
+    incomingUnread.length > 0 ||
+    incoming.marked_unread ||
+    incoming.muted;
+
+  let lastSeenReact = existing.last_seen_react_id ?? null;
+  if (incoming.last_seen_react_id != null) {
+    if (lastSeenReact == null) {
+      lastSeenReact = incoming.last_seen_react_id;
+    } else {
+      const cmp = compareNumericIds(incoming.last_seen_react_id, lastSeenReact);
+      if (cmp != null && cmp >= 0) {
+        lastSeenReact = incoming.last_seen_react_id;
+      }
+    }
+  }
+  let unreadReaction = existing.unread_reaction ?? null;
+  if (incoming.unread_reaction != null) {
+    const incId = incoming.unread_reaction.reaction_id ?? "";
+    const curId = unreadReaction?.reaction_id ?? "";
+    const cmpCur = curId ? compareNumericIds(incId, curId) : 1;
+    if (cmpCur == null || cmpCur >= 0) {
+      unreadReaction = incoming.unread_reaction;
+    }
+  }
+  if (unreadReaction != null && lastSeenReact != null) {
+    const cmpSeen = compareNumericIds(unreadReaction.reaction_id ?? "", lastSeenReact);
+    if (cmpSeen != null && cmpSeen <= 0) {
+      unreadReaction = null;
+    }
+  }
+
+  return {
+    last_seen_id: lastSeen,
+    unread_ids: unreadIds,
+    mention_ids: mentionIds,
+    muted: incomingHasState ? incoming.muted : existing.muted,
+    muted_until: incomingHasState ? (incoming.muted_until ?? null) : (existing.muted_until ?? null),
+    marked_unread:
+      existing.marked_unread || incoming.marked_unread
+        ? incoming.marked_unread ||
+          (existing.marked_unread &&
+            (lastSeen === existing.last_seen_id || incoming.last_seen_id == null))
+        : false,
+    last_seen_react_id: lastSeenReact,
+    unread_reaction: unreadReaction,
+  };
+}
+
+function mergeMessages(
+  existingMessages: readonly ChatMessage[],
+  incomingMessages: readonly ChatMessage[],
+  preserveRecalledMessages = false,
+): ChatMessage[] {
+  if (incomingMessages.length === 0) {
+    return existingMessages as ChatMessage[];
+  }
+  if (existingMessages.length === 0) {
+    const copy = [...incomingMessages];
+    let sorted = true;
+    let prevTs = normalizeTsMs(copy[0]!.ts);
+    for (let i = 1; i < copy.length; i += 1) {
+      const ts = normalizeTsMs(copy[i]!.ts);
+      if (ts < prevTs) {
+        sorted = false;
+        break;
+      }
+      prevTs = ts;
+    }
+    if (!sorted) {
+      copy.sort((a, b) => normalizeTsMs(a.ts) - normalizeTsMs(b.ts));
+    }
+    return copy;
+  }
+
+  const seen = new Map<string, ChatMessage>();
+  const clientKeyToMapKey = new Map<string, string>();
+  for (const m of existingMessages) {
+    const key = m.id || m.client_message_id || `${m.ts}:${m.sender}:${m.text}`;
+    seen.set(key, m);
+    if (m.client_message_id) {
+      clientKeyToMapKey.set(m.client_message_id, key);
+    }
+  }
+  for (const m of incomingMessages) {
+    const key = m.id || m.client_message_id || `${m.ts}:${m.sender}:${m.text}`;
+    let matchedKey = seen.has(key) ? key : undefined;
+    const incomingIsRecall = isRecalledMessage(m);
+    if (!matchedKey && m.client_message_id) {
+      const byClient = clientKeyToMapKey.get(m.client_message_id);
+      if (byClient && (byClient.startsWith("out_") || incomingIsRecall)) {
+        matchedKey = byClient;
+      }
+    }
+    if (!matchedKey && incomingIsRecall && m.id) {
+      const byIdAsClient = clientKeyToMapKey.get(m.id);
+      if (byIdAsClient) {
+        matchedKey = byIdAsClient;
+      }
+    }
+    if (!matchedKey) {
+      const incomingPollId = extractPollIdFromMessage(m);
+      if (incomingPollId !== null) {
+        const syntheticPollKey = `poll_${incomingPollId}`;
+        if (seen.has(syntheticPollKey)) {
+          matchedKey = syntheticPollKey;
+        }
+      }
+    }
+    const prev = matchedKey ? seen.get(matchedKey) : undefined;
+    let storedKey = key;
+    if (prev && matchedKey) {
+      const targetKey = incomingIsRecall && prev.id ? matchedKey : key;
+      storedKey = targetKey;
+      if (matchedKey !== targetKey) {
+        seen.delete(matchedKey);
+      }
+      const incNonNumeric = Boolean(m.sender) && !NUMERIC_SENDER_REGEX.test(m.sender.trim());
+      const replyIncNonNumeric =
+        Boolean(m.reply_to_sender) && !NUMERIC_SENDER_REGEX.test(m.reply_to_sender!.trim());
+      const incomingRecalled = isRecalledMessage(m);
+      const prevRecalled = isRecalledMessage(prev);
+      const isRecalled = prevRecalled || incomingRecalled;
+      if (incomingRecalled && preserveRecalledMessages && hasOriginalMessageContent(prev)) {
+        seen.set(targetKey, {
+          ...prev,
+          is_recalled: true,
+          sender: incNonNumeric ? m.sender : prev.sender || m.sender,
+          sender_id: m.sender_id ?? prev.sender_id,
+        });
+      } else if (incomingRecalled) {
+        seen.set(targetKey, {
+          ...prev,
+          ...m,
+          id: prev.id || m.id,
+          ts: prev.ts > 0 ? prev.ts : m.ts,
+          time: prev.ts > 0 ? prev.time : m.time,
+          kind: "recall",
+          text: RECALLED_PLACEHOLDER,
+          is_recalled: true,
+          sticker_id: undefined,
+          sticker_cate_id: undefined,
+          sticker_type: undefined,
+          link_url: undefined,
+          link_title: undefined,
+          link_desc: undefined,
+          link_thumb: undefined,
+          link_src: undefined,
+          call_outcome: undefined,
+          call_duration_secs: undefined,
+          poll_id: undefined,
+          sender: incNonNumeric ? m.sender : prev.sender || m.sender,
+          sender_id: m.sender_id ?? prev.sender_id,
+        });
+      } else if (prevRecalled && !preserveRecalledMessages) {
+        seen.set(targetKey, {
+          ...prev,
+          is_recalled: true,
+          kind: "recall",
+          text: RECALLED_PLACEHOLDER,
+          sender: incNonNumeric ? m.sender : prev.sender || m.sender,
+          sender_id: m.sender_id ?? prev.sender_id,
+        });
+      } else {
+        const resolvedKind = m.kind && m.kind !== "unknown" ? m.kind : prev.kind;
+        seen.set(targetKey, {
+          ...prev,
+          ...m,
+          kind: resolvedKind,
+          is_recalled: isRecalled,
+          delivery: mergeDeliveryState(prev.delivery, m.delivery),
+          sender: incNonNumeric ? m.sender : prev.sender || m.sender,
+          sender_id: m.sender_id ?? prev.sender_id,
+          reply_to_id: m.reply_to_id ?? prev.reply_to_id,
+          reply_to_sender: replyIncNonNumeric
+            ? m.reply_to_sender
+            : (prev.reply_to_sender ?? m.reply_to_sender),
+          reply_to_text: m.reply_to_text ?? prev.reply_to_text,
+        });
+      }
+    } else {
+      seen.set(key, m);
+    }
+    if (m.client_message_id) {
+      clientKeyToMapKey.set(m.client_message_id, storedKey);
+    }
+  }
+
+  const merged: ChatMessage[] = [];
+  let sorted = true;
+  let prevTs = -Infinity;
+  for (const msg of seen.values()) {
+    const ts = normalizeTsMs(msg.ts);
+    if (sorted && ts < prevTs) {
+      sorted = false;
+    }
+    prevTs = ts;
+    merged.push(msg);
+  }
+  if (!sorted) {
+    merged.sort((a, b) => normalizeTsMs(a.ts) - normalizeTsMs(b.ts));
+  }
+  return merged;
+}
+
+export function mergeThreadInto(
+  existing: Thread,
+  incoming: Thread,
+  preserveRecalledMessages = false,
+): Thread {
+  const merged = mergeMessages(existing.messages, incoming.messages, preserveRecalledMessages);
+  const newest = merged.at(-1);
+  const newestTs = newest ? normalizeTsMs(newest.ts) : 0;
+  const existingPresTs = normalizeTsMs(existing.presentation.last_message_ts);
+  const incomingPresTs = normalizeTsMs(incoming.presentation.last_message_ts);
+  const useNewestMsg = Boolean(newest && newestTs >= Math.max(existingPresTs, incomingPresTs));
+  const incomingPresNewer = incomingPresTs > existingPresTs;
+
+  const newestPreview = newest ? formatThreadMessagePreview(newest, preserveRecalledMessages) : "";
+  const nextPreview = newestPreview
+    ? newestPreview
+    : incomingPresNewer && incoming.preview
+      ? incoming.preview
+      : existing.preview || incoming.preview;
+  const nextTime =
+    newest?.time ||
+    (incomingPresNewer && incoming.time ? incoming.time : existing.time || incoming.time);
+
+  return {
+    ...existing,
+    name: incoming.name || existing.name,
+    avatar: incoming.avatar ?? existing.avatar,
+    phone: incoming.phone || existing.phone || null,
+    is_group: existing.is_group || incoming.is_group,
+    preview: nextPreview,
+    time: nextTime,
+    messages: merged,
+    pinned_messages:
+      incoming.pinned_messages.length > 0 ? incoming.pinned_messages : existing.pinned_messages,
+    unread: mergeUnreadState(existing.unread, incoming.unread),
+    presentation: {
+      ...existing.presentation,
+      last_message_ts:
+        useNewestMsg && newest
+          ? newest.ts
+          : incomingPresNewer
+            ? incoming.presentation.last_message_ts
+            : existing.presentation.last_message_ts,
+      last_message_id:
+        useNewestMsg && newest?.id
+          ? newest.id
+          : incomingPresNewer
+            ? incoming.presentation.last_message_id || existing.presentation.last_message_id
+            : existing.presentation.last_message_id || incoming.presentation.last_message_id,
+      last_sender:
+        useNewestMsg && newest?.sender
+          ? newest.sender
+          : incomingPresTs >= existingPresTs
+            ? incoming.presentation.last_sender || existing.presentation.last_sender
+            : existing.presentation.last_sender || incoming.presentation.last_sender,
+      last_outgoing:
+        useNewestMsg && newest
+          ? newest.is_outgoing
+          : incomingPresNewer
+            ? incoming.presentation.last_outgoing
+            : existing.presentation.last_outgoing,
+      members:
+        incoming.presentation.members.length > 0
+          ? incoming.presentation.members
+          : existing.presentation.members,
+      member_count: incoming.presentation.member_count ?? existing.presentation.member_count,
+      pinned: incoming.presentation.pinned,
+      muted: existing.presentation.muted || incoming.presentation.muted,
+      creator_id: incoming.presentation.creator_id ?? existing.presentation.creator_id,
+      admin_ids:
+        incoming.presentation.admin_ids && incoming.presentation.admin_ids.length > 0
+          ? incoming.presentation.admin_ids
+          : existing.presentation.admin_ids,
+      hidden: existing.presentation.hidden || incoming.presentation.hidden,
+      archived:
+        !(existing.presentation.hidden || incoming.presentation.hidden) &&
+        incoming.presentation.archived,
+    },
+  };
+}
+
+export function resolveNewestSeenMessageId(thread: Pick<Thread, "messages">): string {
+  for (let i = thread.messages.length - 1; i >= 0; i -= 1) {
+    const id = thread.messages[i]?.id;
+    if (id && DIGITS_ONLY_REGEX.test(id)) {
+      return id;
+    }
+  }
+  return thread.messages.at(-1)?.id ?? "";
+}
+
+export function resolveLastValidClientMessageId(thread: Thread): string {
+  for (let i = thread.messages.length - 1; i >= 0; i -= 1) {
+    const msg = thread.messages[i];
+    if (!msg || isSyntheticMessageId(msg.id)) continue;
+    const cli = (msg.client_message_id ?? "").trim();
+    if (cli && !cli.startsWith("out_") && !cli.startsWith("local_")) {
+      return cli;
+    }
+  }
+  return "";
+}

@@ -781,7 +781,11 @@ export function evaluateGroupThreadIdLookup(
   source: string,
 ): ArchitectureViolation[] {
   const normalized = relPath.replaceAll("\\", "/");
-  if (normalized.endsWith("shared/domain/threads.ts") || /\.(test|spec)\.tsx?$/i.test(normalized)) {
+  if (
+    normalized.endsWith("shared/domain/threads.ts") ||
+    normalized.includes("shared/domain/threads/") ||
+    /\.(test|spec)\.tsx?$/i.test(normalized)
+  ) {
     return [];
   }
   const sf = parseTsSource(normalized, source);
