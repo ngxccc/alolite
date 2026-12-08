@@ -29,7 +29,19 @@ async fn unauthenticated_calls_fail_cleanly() {
         get_pinned(&s).await.map(|_| ()),
         get_group_history(&s, "test_gid", 20).await.map(|_| ()),
     ] {
-        assert_eq!(res.unwrap_err().to_string(), "chưa đăng nhập");
+        let err = res.unwrap_err();
+        let typed = err
+            .downcast_ref::<alolite_core::common::error::TypedCoreError>()
+            .expect("must return TypedCoreError");
+        assert_eq!(
+            typed.code,
+            alolite_core::common::error::CoreErrorCode::NotLoggedIn
+        );
+        assert_eq!(
+            typed.reason,
+            Some(alolite_core::common::error::CoreErrorReason::NotLoggedIn)
+        );
+        assert_eq!(err.to_string(), "not logged in");
     }
 }
 
