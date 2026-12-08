@@ -169,6 +169,39 @@ describe("formatIpcError", () => {
     ).toBe(VI_CORE_ERROR_REASONS.phone_sync_confirmation_timeout);
   });
 
+  it("formats engine, call, maintenance, media, label, and PIN CoreErrorReason variants", () => {
+    expect(
+      formatIpcError({
+        code: "NotFound",
+        reason: "backup_archive_not_found",
+        params: { path: "/tmp/backup.zl.zip" },
+        message: "backup archive not found: /tmp/backup.zl.zip",
+      }),
+    ).toBe("Tệp sao lưu không tồn tại: /tmp/backup.zl.zip");
+    expect(
+      formatIpcError({
+        code: "Network",
+        reason: "file_download_http_error",
+        params: { status: "404" },
+        message: "file download failed with HTTP 404",
+      }),
+    ).toBe("Máy chủ trả về mã lỗi HTTP 404");
+    expect(
+      formatIpcError({
+        code: "CallAlreadyActive",
+        reason: "call_already_active",
+        message: "another call is already active",
+      }),
+    ).toBe(VI_CORE_ERROR_REASONS.call_already_active);
+    expect(
+      formatIpcError({
+        code: "InvalidInput",
+        reason: "invalid_hidden_chat_pin",
+        message: "hidden chat PIN must be exactly 4 digits",
+      }),
+    ).toBe(VI_CORE_ERROR_REASONS.invalid_hidden_chat_pin);
+  });
+
   it("handles standard Error instances and plain strings", () => {
     expect(formatIpcError(new Error("Lỗi bất ngờ"))).toBe("Lỗi bất ngờ");
     expect(formatIpcError("  Lỗi chuỗi  ")).toBe("Lỗi chuỗi");
