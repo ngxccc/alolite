@@ -1,30 +1,18 @@
+import type {
+  MentionCandidate,
+  ActiveMentionTrigger,
+  PendingComposerMention,
+} from "./composer-mentions.types";
+export type {
+  MentionCandidate,
+  ActiveMentionTrigger,
+  PendingComposerMention,
+} from "./composer-mentions.types";
+import { MENTION_TYPE_USER, MENTION_TYPE_ALL } from "./composer-mentions.constants";
+export { MENTION_TYPE_USER, MENTION_TYPE_ALL } from "./composer-mentions.constants";
 import type { OutgoingMention, SidebarMember } from "@/shared/types/ipc.generated";
 import { matchesVnQuery } from "@/shared/utils/text";
 import { MENTION_ALL_ID } from "./mentions";
-
-export const MENTION_TYPE_USER = 0;
-export const MENTION_TYPE_ALL = 1;
-
-export interface MentionCandidate {
-  readonly uid: string;
-  readonly name: string;
-  readonly avatar: string | null;
-  readonly isAll: boolean;
-}
-
-export interface ActiveMentionTrigger {
-  readonly start: number;
-  readonly end: number;
-  readonly query: string;
-}
-
-export interface PendingComposerMention {
-  readonly uid: string;
-  readonly label: string;
-  readonly start: number;
-  readonly end: number;
-  readonly type: typeof MENTION_TYPE_USER | typeof MENTION_TYPE_ALL;
-}
 
 const MAX_QUERY_LEN = 40;
 const MAX_QUERY_WORDS = 4;

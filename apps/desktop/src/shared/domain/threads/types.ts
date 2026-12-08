@@ -26,3 +26,5 @@ export function compareNumericIds(a: string, b: string): number | null {
   if (na.length !== nb.length) return na.length < nb.length ? -1 : 1;
   return na === nb ? 0 : na < nb ? -1 : 1;
 }
+
+export type GroupMemberRole = "owner" | "admin" | "member";

@@ -537,7 +537,7 @@ export function checkNoDeadIpcCatch(repoRoot: string): ArchitectureViolation[] {
 
 export function checkDeepLinkActionContract(repoRoot: string): ArchitectureViolation[] {
   const rustRel = "crates/alolite-desktop/src/deep_link.rs";
-  const tsRel = "apps/desktop/src/shared/api/ipc.ts";
+  const tsRel = "apps/desktop/src/shared/api/ipc.types.ts";
   const rustPath = path.join(repoRoot, rustRel);
   const tsPath = path.join(repoRoot, tsRel);
   if (!existsSync(rustPath) || !existsSync(tsPath)) {
@@ -1324,6 +1324,71 @@ export function checkNoDuplicateSharedUtils(repoRoot: string): ArchitectureViola
   )) {
     const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
     violations.push(...evaluateNoDuplicateSharedUtils(rel, readFileSync(filePath, "utf8")));
+  }
+  return violations;
+}
+
+export function evaluateNoMixedTypesOrConstantsInLogic(
+  relPath: string,
+  source: string,
+): ArchitectureViolation[] {
+  const normalized = relPath.replaceAll("\\", "/");
+  if (
+    !normalized.endsWith(".ts") ||
+    /\.(test|spec)\.ts$/i.test(normalized) ||
+    /(^|\/)(types|constants)\.ts$/.test(normalized) ||
+    /\.(types|constants|generated)\.ts$/.test(normalized) ||
+    /\/(types|constants)\//.test(normalized) ||
+    normalized.startsWith("apps/desktop/src/shared/i18n/")
+  ) {
+    return [];
+  }
+  const sf = parseTsSource(normalized, source);
+  const violations: ArchitectureViolation[] = [];
+
+  for (const stmt of sf.statements) {
+    const flags = ts.getCombinedModifierFlags(stmt as ts.Declaration);
+    if ((flags & ts.ModifierFlags.Export) === 0) continue;
+
+    if (ts.isInterfaceDeclaration(stmt) || ts.isTypeAliasDeclaration(stmt)) {
+      violations.push({
+        rule: "no-mixed-types-or-constants-in-logic",
+        location: `${normalized}:${lineOf(sf, stmt)}`,
+        message: `Move exported type \`${stmt.name.text}\` into a dedicated \`*.types.ts\` or \`types.ts\` file.`,
+      });
+    } else if (ts.isVariableStatement(stmt)) {
+      for (const decl of stmt.declarationList.declarations) {
+        if (ts.isIdentifier(decl.name) && /^[A-Z][A-Z0-9_]+$/.test(decl.name.text)) {
+          violations.push({
+            rule: "no-mixed-types-or-constants-in-logic",
+            location: `${normalized}:${lineOf(sf, stmt)}`,
+            message: `Move exported constant \`${decl.name.text}\` into a dedicated \`*.constants.ts\` or \`constants.ts\` file.`,
+          });
+        }
+      }
+    }
+  }
+
+  return violations;
+}
+
+export function checkNoMixedTypesOrConstantsInLogic(repoRoot: string): ArchitectureViolation[] {
+  const srcDir = path.join(repoRoot, "apps/desktop/src");
+  if (!existsSync(srcDir)) return [];
+  const violations: ArchitectureViolation[] = [];
+  for (const filePath of walkFiles(
+    srcDir,
+    (p) => p.endsWith(".ts") && !/\.(test|spec)\.ts$/i.test(p),
+  )) {
+    const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
+    if (
+      rel.startsWith("apps/desktop/src/shared/") ||
+      rel.startsWith("apps/desktop/src/stores/") ||
+      /^apps\/desktop\/src\/features\/[^/]+\/utils\//.test(rel) ||
+      rel === "apps/desktop/src/features/settings/account-privacy.ts"
+    ) {
+      violations.push(...evaluateNoMixedTypesOrConstantsInLogic(rel, readFileSync(filePath, "utf8")));
+    }
   }
   return violations;
 }

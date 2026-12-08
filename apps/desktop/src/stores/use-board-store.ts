@@ -1,61 +1,10 @@
+import type { GroupBoardThreadState, OneOnOneRemindersThreadState, BoardState } from "./types";
+export type { GroupBoardThreadState, OneOnOneRemindersThreadState, BoardState } from "./types";
+import { PERSONAL_TODOS_SCOPE } from "./constants";
+export { PERSONAL_TODOS_SCOPE } from "./constants";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import type {
-  BoardTopic,
-  OneOnOneReminder,
-  PersonalTodo,
-  PinnedTopicEntry,
-  ReminderResponses,
-} from "@/shared/types/ipc.generated";
-
-export const PERSONAL_TODOS_SCOPE = "personal_todos";
-
-export interface GroupBoardThreadState {
-  topics: BoardTopic[];
-  pinnedTopics: PinnedTopicEntry[];
-  boardVersion: number;
-  totalCount: number;
-  loaded: boolean;
-}
-
-export interface OneOnOneRemindersThreadState {
-  reminders: OneOnOneReminder[];
-  loaded: boolean;
-}
-
-export interface BoardState {
-  groupBoardByThread: Record<string, GroupBoardThreadState>;
-  oneOnOneRemindersByThread: Record<string, OneOnOneRemindersThreadState>;
-  personalTodos: PersonalTodo[];
-  personalTodosLoaded: boolean;
-  personalTodosScrollId: string;
-  personalTodosDisabled: boolean;
-  reminderResponsesByEvent: Record<string, ReminderResponses>;
-  loadingByScope: Record<string, boolean>;
-  pendingByScope: Record<string, boolean>;
-  lastErrorByScope: Record<string, string | null>;
-
-  setGroupBoardLoaded: (
-    threadId: string,
-    topics: BoardTopic[],
-    pinnedTopics: PinnedTopicEntry[],
-    boardVersion: number,
-    totalCount: number,
-  ) => void;
-  mergeGroupReminders: (threadId: string, reminders: BoardTopic[]) => void;
-  setReminderResponses: (responses: ReminderResponses) => void;
-  setOneOnOneRemindersLoaded: (threadId: string, reminders: OneOnOneReminder[]) => void;
-  setPersonalTodosLoaded: (
-    todos: PersonalTodo[],
-    scrollId: string,
-    featureDisabled?: boolean,
-  ) => void;
-  setLoading: (scopeId: string, loading: boolean) => void;
-  setPending: (scopeId: string, pending: boolean) => void;
-  recordActionFailure: (scopeId: string | null, error: string) => void;
-  clearError: (scopeId: string) => void;
-  resetBoard: () => void;
-}
+import type { PersonalTodo, ReminderResponses } from "@/shared/types/ipc.generated";
 
 const initialState = {
   groupBoardByThread: {} as Record<string, GroupBoardThreadState>,

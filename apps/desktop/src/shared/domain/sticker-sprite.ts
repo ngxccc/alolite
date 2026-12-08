@@ -1,34 +1,24 @@
+import type {
+  StickerSpriteMetadata,
+  SpriteFrameStepResult,
+  SpriteStripBackgroundStyle,
+} from "./sticker-sprite.types";
+export type {
+  StickerSpriteMetadata,
+  SpriteFrameStepResult,
+  SpriteStripBackgroundStyle,
+} from "./sticker-sprite.types";
+import {
+  DEFAULT_STICKER_FRAME_DURATION_MS,
+  MIN_STICKER_FRAME_DURATION_MS,
+  STICKER_EXT_WEBP,
+} from "./sticker-sprite.constants";
+export {
+  DEFAULT_STICKER_FRAME_DURATION_MS,
+  MIN_STICKER_FRAME_DURATION_MS,
+  STICKER_EXT_WEBP,
+} from "./sticker-sprite.constants";
 import type { StickerItem } from "@/shared/types/ipc.generated";
-
-export const DEFAULT_STICKER_FRAME_DURATION_MS = 250;
-export const MIN_STICKER_FRAME_DURATION_MS = 16;
-export const STICKER_EXT_WEBP = 2;
-
-export interface StickerSpriteMetadata {
-  spriteUrl: string | null;
-  thumbUrl: string | null;
-  totalFrames: number;
-  durationMs: number;
-  fps: number;
-  fkey: number;
-  ext: number;
-  isAnimated: boolean;
-  isNativeAnimatedWebp: boolean;
-  isSpriteStrip: boolean;
-}
-
-export interface SpriteFrameStepResult {
-  frameIndex: number;
-  completedLoops: number;
-  stopped: boolean;
-}
-
-export interface SpriteStripBackgroundStyle {
-  backgroundImage: string;
-  backgroundSize: string;
-  backgroundPosition: string;
-  backgroundRepeat: "no-repeat";
-}
 
 function hasUnsafeCssUrlChar(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {

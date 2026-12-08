@@ -1,0 +1,1 @@
+export const PEER_PRESENCE_REFRESH_TTL_MS = 60_000;

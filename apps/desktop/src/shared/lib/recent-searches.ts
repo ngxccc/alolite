@@ -1,10 +1,4 @@
-export interface RecentThreadSearch {
-  id: string;
-  name: string;
-  avatar: string;
-  is_group: boolean;
-}
-
+export type { RecentThreadSearch } from "./recent-searches.types";
 export function recentThreadSearchKey(uin: string | null | undefined): string {
   return `alolite.recent_thread_searches.${uin || "default"}`;
 }

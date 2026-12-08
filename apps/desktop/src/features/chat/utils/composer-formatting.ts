@@ -1,8 +1,8 @@
+import type { ComposerFormatStyle } from "./composer-formatting.types";
+export type { ComposerFormatStyle } from "./composer-formatting.types";
 import type { JSONContent } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { parseRichTextNodes, type RichTextNode } from "@/features/chat/utils/rich-text";
-
-export type ComposerFormatStyle = "bold" | "italic" | "underline" | "strike";
 
 const FORMAT_DELIMITERS: Record<ComposerFormatStyle, string> = {
   bold: "**",

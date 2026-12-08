@@ -7,7 +7,7 @@ export function isSyntheticMessageId(id: string | null | undefined): boolean {
   return !trimmed || trimmed === "0" || trimmed.startsWith("out_") || trimmed.startsWith("local_");
 }
 
-export const GROUP_ADMIN_DELETE_WINDOW_MS = 24 * 60 * 60 * 1000;
+import { GROUP_ADMIN_DELETE_WINDOW_MS } from "./constants";
 
 export function canAdminDeleteMessage(
   thread: Thread,
@@ -49,8 +49,7 @@ export function canAdminDeleteMessage(
   return true;
 }
 
-export type GroupMemberRole = "owner" | "admin" | "member";
-
+import type { GroupMemberRole } from "./types";
 export function getGroupMemberRole(
   thread: Pick<Thread, "is_group" | "presentation">,
   userId: string | null | undefined,

@@ -1,3 +1,5 @@
+import type { LocalHistoryCursor } from "./chat.types";
+export type { LocalHistoryCursor } from "./chat.types";
 import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import { useUIStore } from "@/stores";
 import type {
@@ -112,12 +114,6 @@ export function forwardMessage(
   msg: ChatMessage,
 ): Promise<void> {
   return getIpcClient().forwardMessage(targetId, isGroup, msg);
-}
-
-export interface LocalHistoryCursor {
-  beforeTs?: number | null;
-  beforeMsgId?: string | null;
-  limit?: number | null;
 }
 
 export function loadGroupHistory(

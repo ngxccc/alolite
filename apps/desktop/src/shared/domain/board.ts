@@ -1,3 +1,5 @@
+import type { GroupBoardPermissionContext, PinnedBoardItemKind } from "./board.types";
+export type { GroupBoardPermissionContext, PinnedBoardItemKind } from "./board.types";
 import type {
   BoardTopic,
   ChatMessage,
@@ -6,11 +8,6 @@ import type {
 } from "@/shared/types/ipc.generated";
 import { isCloudThread } from "./threads";
 import { isOaMessage, isRecalledMessage } from "./messages";
-
-export interface GroupBoardPermissionContext {
-  currentUserUin: string;
-  thread?: Pick<Thread, "presentation"> | null;
-}
 
 export function isGroupOwnerOrAdmin(ctx: GroupBoardPermissionContext): boolean {
   const uin = ctx.currentUserUin.trim();
@@ -180,8 +177,6 @@ export function isMessagePinnedInThread(
       (p.poll_id != null && msg.poll_id != null && p.poll_id === msg.poll_id),
   );
 }
-
-export type PinnedBoardItemKind = "note" | "reminder" | "poll" | "message";
 
 export function resolvePinnedBoardKind(pm: ChatMessage): PinnedBoardItemKind {
   const tag = pm.wire_ref?.original_type;

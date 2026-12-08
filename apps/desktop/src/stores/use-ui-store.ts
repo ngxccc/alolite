@@ -7,18 +7,7 @@ import {
   loadAntiPeekingPrefs,
   saveAntiPeekingPrefs,
 } from "@/shared/domain/anti-peeking";
-import type { DevDiagnosticsSnapshot, UpdateCheckResult } from "@/shared/types/ipc.generated";
-import type {
-  GroupBoardTab,
-  ImageViewerState,
-  InfoDrawerMediaTab,
-  InfoDrawerView,
-  NavSection,
-  ProfileModalTarget,
-  SettingsTab,
-  UnsafeUrlPromptState,
-  VideoViewerState,
-} from "./types";
+import type { UIState } from "./types";
 
 let toastSeq = 1;
 const initialAntiPeeking = loadAntiPeekingPrefs();
@@ -51,102 +40,7 @@ export function selectAntiPeekingActive(
   });
 }
 
-export interface UIState {
-  activeSection: NavSection;
-  devMode: boolean;
-  appLogoDataUrl: string;
-  activeDbPath: string;
-  inlineVideoSupported: boolean;
-  inlineVideoReason: string | null;
-  devDiagnostics: DevDiagnosticsSnapshot | null;
-
-  settingsOpen: boolean;
-  activeSettingsTab: SettingsTab;
-  devToolsOpen: boolean;
-  phoneSyncOpen: boolean;
-  profileModalUser: ProfileModalTarget | null;
-  sidebarSearchFocusSeq: number;
-  wipeConfirmOpen: boolean;
-  imageViewerState: ImageViewerState | null;
-  videoViewerState: VideoViewerState | null;
-  infoDrawerView: InfoDrawerView;
-  infoDrawerMediaTab: InfoDrawerMediaTab;
-  groupBoardTab: GroupBoardTab;
-  unsafeUrlPrompt: UnsafeUrlPromptState | null;
-  scanningExternalUrl: string | null;
-
-  inChatSearchOpen: boolean;
-  inChatSearchQuery: string;
-  threadsSidebarOpen: boolean;
-  antiPeekingBlur: boolean;
-  antiPeekingAutoOnUnfocus: boolean;
-  windowBlurred: boolean;
-  screenshotSilentSave: boolean;
-
-  updateChecking: boolean;
-  updateInfo: UpdateCheckResult | null;
-  updateError: string | null;
-  updateDownloading: boolean;
-  updateDownloadMessage: string;
-  updateProgress: { downloaded: number; total: number } | null;
-
-  statusMessage: string;
-  toast: { id?: number; message: string; kind?: "info" | "error" | "success" } | null;
-
-  setActiveSection: (section: NavSection) => void;
-  setDevMode: (devMode: boolean) => void;
-  setAppMeta: (meta: {
-    appLogoDataUrl?: string;
-    activeDbPath?: string;
-    inlineVideoSupported?: boolean;
-    inlineVideoReason?: string | null;
-  }) => void;
-  setDevDiagnostics: (diagnostics: DevDiagnosticsSnapshot | null) => void;
-
-  setSettingsOpen: (open: boolean, tab?: SettingsTab) => void;
-  setActiveSettingsTab: (tab: SettingsTab) => void;
-  setDevToolsOpen: (open: boolean) => void;
-  setPhoneSyncOpen: (open: boolean) => void;
-  setProfileModalUser: (target: ProfileModalTarget | null) => void;
-  requestSidebarSearchFocus: () => void;
-  setWipeConfirmOpen: (open: boolean) => void;
-  setImageViewerState: (viewer: ImageViewerState | null) => void;
-  setVideoViewerState: (viewer: VideoViewerState | null) => void;
-  setInfoDrawerView: (view: InfoDrawerView, mediaTab?: InfoDrawerMediaTab) => void;
-  setGroupBoardTab: (tab: GroupBoardTab) => void;
-  setUnsafeUrlPrompt: (prompt: UnsafeUrlPromptState | null) => void;
-  setScanningExternalUrl: (url: string | null) => void;
-
-  setInChatSearchOpen: (open: boolean) => void;
-  setInChatSearchQuery: (query: string) => void;
-  setThreadsSidebarOpen: (open: boolean) => void;
-  toggleThreadsSidebar: () => void;
-  setAntiPeekingBlur: (enabled: boolean) => void;
-  toggleAntiPeekingBlur: () => void;
-  setAntiPeekingAutoOnUnfocus: (enabled: boolean) => void;
-  setWindowBlurred: (blurred: boolean) => void;
-  setScreenshotSilentSave: (enabled: boolean) => void;
-
-  setUpdateChecking: (checking: boolean) => void;
-  setUpdateCheckFinished: (
-    ok: boolean,
-    info: UpdateCheckResult | null,
-    error: string | null,
-    silent: boolean,
-  ) => void;
-  setUpdateDownloadStatus: (downloading: boolean, message: string) => void;
-  setUpdateDownloadProgress: (progress: { downloaded: number; total: number } | null) => void;
-  setUpdateApplied: (version: string) => void;
-
-  setStatusMessage: (message: string) => void;
-  showToast: (message: string, kind?: "info" | "error" | "success") => void;
-  setToast: (
-    toast: { id?: number; message: string; kind?: "info" | "error" | "success" } | null,
-  ) => void;
-  clearToast: () => void;
-
-  fetchDevDiagnostics: () => Promise<DevDiagnosticsSnapshot | null>;
-}
+export type { UIState } from "./types";
 
 export const useUIStore = create<UIState>()(
   immer((set) => ({

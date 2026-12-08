@@ -1,15 +1,12 @@
+import type { SettingsStoreState } from "./types";
+export type { SetSettingsOptions, SettingsStoreState } from "./types";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import type { ThreadPresentationSettings } from "@/shared/domain/threads";
-import type { AppSettings, AutoReplyRule, CoreEventDto } from "@/shared/types/ipc.generated";
+import type { AppSettings } from "@/shared/types/ipc.generated";
 import { useChatStore } from "./use-chat-store";
 import { useUIStore } from "./use-ui-store";
-
-type MuteEventItem = Extract<
-  CoreEventDto,
-  { type: "MuteEventsReceived" }
->["payload"]["events"][number];
 
 function shallowEqualStringArray(a: readonly string[], b: readonly string[]): boolean {
   if (a === b) return true;
@@ -204,35 +201,6 @@ function stripUnconfirmedThreadFlags(settings: AppSettings): AppSettings {
     archived_threads: archived,
     muted_threads: muted,
   };
-}
-
-export interface SetSettingsOptions {
-  authoritative?: boolean;
-}
-
-export interface SettingsStoreState {
-  settings: AppSettings | null;
-  autoreplyRules: AutoReplyRule[];
-
-  setSettings: (settings: AppSettings | null, options?: SetSettingsOptions) => void;
-  updateSettings: (patch: Partial<AppSettings>) => Promise<boolean>;
-  togglePinThread: (threadId: string, isGroup: boolean) => Promise<void>;
-  muteThread: (
-    threadId: string,
-    isGroup: boolean,
-    durationSec: number,
-    mute: boolean,
-    untilSec: number | null,
-  ) => Promise<void>;
-  hideThread: (threadId: string, isGroup: boolean) => Promise<void>;
-  unhideThread: (threadId: string, isGroup: boolean) => Promise<void>;
-  toggleArchiveThread: (threadId: string, isGroup: boolean) => Promise<void>;
-  syncMuteSnapshot: (mutedThreads: Record<string, number>) => void;
-  applyMuteEvents: (events: MuteEventItem[]) => void;
-
-  loadAutoreplyRules: () => Promise<AutoReplyRule[]>;
-  saveAutoreplyRules: (rules: AutoReplyRule[]) => Promise<void>;
-  resetAccountSettings: () => void;
 }
 
 export const useSettingsStore = create<SettingsStoreState>()(

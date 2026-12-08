@@ -1,0 +1,5 @@
+export const DEFAULT_STICKER_FRAME_DURATION_MS = 250;
+
+export const MIN_STICKER_FRAME_DURATION_MS = 16;
+
+export const STICKER_EXT_WEBP = 2;

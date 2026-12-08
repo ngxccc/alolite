@@ -1,0 +1,4 @@
+export const DEFAULT_LABEL_COLOR = "#64748b";
+export const MAX_ACTIVE_THREAD_MESSAGES = 500;
+export const MAX_ACTIVE_THREAD_BYTES = 4 * 1024 * 1024;
+export const GROUP_ADMIN_DELETE_WINDOW_MS = 24 * 60 * 60 * 1000;

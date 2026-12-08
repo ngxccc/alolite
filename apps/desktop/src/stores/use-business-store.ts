@@ -1,43 +1,7 @@
+import type { BusinessState } from "./types";
+export type { BusinessState } from "./types";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import type {
-  BizAccountProfile,
-  CatalogItem,
-  CatalogListPage,
-  ProductCatalogItem,
-  ProductListPage,
-  QuickMessageItem,
-  QuickMessagesSnapshot,
-  ServerAutoReplyRule,
-  ServerAutoReplySnapshot,
-} from "@/shared/types/ipc.generated";
-
-export interface BusinessState {
-  quickMessages: QuickMessageItem[];
-  quickMessagesVersion: number;
-  ownBizProfile: BizAccountProfile | null;
-  ownBizCheckedForUin: string | null;
-  catalogs: CatalogItem[];
-  catalogsVersion: number;
-  selectedCatalogId: string | null;
-  productsByCatalogId: Record<string, ProductCatalogItem[]>;
-  serverAutoReplyRules: ServerAutoReplyRule[];
-  serverAutoReplyVersion: number;
-
-  setQuickMessages: (snapshot: QuickMessagesSnapshot) => void;
-  setOwnBizProfile: (profile: BizAccountProfile, checkedUin?: string) => void;
-  markOwnBizChecked: (uin: string) => void;
-  clearOwnBizChecked: () => void;
-  setCatalogs: (page: CatalogListPage) => void;
-  upsertCatalog: (item: CatalogItem, version?: number) => void;
-  removeCatalog: (catalogId: string) => void;
-  setSelectedCatalogId: (catalogId: string | null) => void;
-  setCatalogProducts: (catalogId: string, page: ProductListPage) => void;
-  upsertProduct: (item: ProductCatalogItem) => void;
-  removeProducts: (catalogId: string, deletedIds: string[]) => void;
-  setServerAutoReplyRules: (snapshot: ServerAutoReplySnapshot) => void;
-  resetBusiness: () => void;
-}
 
 export const useBusinessStore = create<BusinessState>()(
   immer((set) => ({

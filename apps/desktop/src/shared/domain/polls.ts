@@ -1,3 +1,7 @@
+import type { CollapsedPollActivityInfo, PollTimelineProjection } from "./polls.types";
+export type { CollapsedPollActivityInfo, PollTimelineProjection } from "./polls.types";
+import { MIN_POLL_OPTIONS, MAX_POLL_OPTIONS } from "./polls.constants";
+export { MIN_POLL_OPTIONS, MAX_POLL_OPTIONS } from "./polls.constants";
 import type {
   ChatMessage,
   PollDetail,
@@ -7,9 +11,6 @@ import type {
 } from "@/shared/types/ipc.generated";
 import { resolveMessageDomKey } from "./messages";
 import { normalizeTsMs } from "@/shared/utils/text";
-
-export const MIN_POLL_OPTIONS = 2;
-export const MAX_POLL_OPTIONS = 30;
 
 const DIGITS_ONLY_RE = /^\d+$/;
 
@@ -175,11 +176,6 @@ export function resolvePrimaryPollMessageKeys(
   return primaryByPollId;
 }
 
-export interface CollapsedPollActivityInfo {
-  count: number;
-  multipleActors: boolean;
-}
-
 /**
  * Collapses consecutive non-primary poll activity messages for the same `poll_id` within the
  * same calendar day so the latest item in each run renders one summary pill and earlier items
@@ -243,13 +239,6 @@ export function computePollActivityCollapseMap(
   flushRun();
 
   return { hiddenKeys, summaryByKey };
-}
-
-export interface PollTimelineProjection {
-  readonly primaryPollKeys: Map<number, string>;
-  readonly hiddenPollActivityKeys: Set<string>;
-  readonly pollActivitySummaryByKey: Map<string, CollapsedPollActivityInfo>;
-  readonly pollCountByPollId: Map<number, number>;
 }
 
 export function buildPollTimelineProjection(

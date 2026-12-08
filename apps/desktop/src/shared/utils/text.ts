@@ -1,3 +1,5 @@
+import type { MultiAvatarSlot, MultiAvatarData } from "./text.types";
+export type { MultiAvatarSlot, MultiAvatarData } from "./text.types";
 const DIACRITIC_MAP: Record<string, string> = {
   à: "a",
   á: "a",
@@ -131,16 +133,6 @@ export function extractFirstUrl(text: string): string | null {
 
 export function jxlToJpgUrl(url: string): string {
   return url.replace("/jxl/", "/jpg/").replace(/\.jxl(\?|$)/i, ".jpg$1");
-}
-
-export interface MultiAvatarSlot {
-  name: string;
-  url: string;
-}
-
-export interface MultiAvatarData {
-  totalMembers: number;
-  slots: MultiAvatarSlot[];
 }
 
 export function normalizeAvatarUrl(url: string): string {

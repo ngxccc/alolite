@@ -1,21 +1,7 @@
+import type { PollStoreState } from "./types";
+export type { PollStoreState } from "./types";
 import { create } from "zustand";
 import type { PollDetail, PollRealtimeUpdate } from "@/shared/types/ipc.generated";
-
-export interface PollStoreState {
-  pollsById: Record<number, PollDetail>;
-  loadingById: Record<number, boolean>;
-  pendingById: Record<number, boolean>;
-  activityById: Record<number, PollRealtimeUpdate>;
-  errorById: Record<number, string | null>;
-
-  upsertPoll: (poll: PollDetail) => void;
-  applyRealtimeUpdate: (update: PollRealtimeUpdate) => void;
-  markPollLocked: (pollId: number) => void;
-  setLoading: (pollId: number, loading: boolean) => void;
-  setPending: (pollId: number, pending: boolean) => void;
-  recordActionFailure: (pollId: number | null, error: string) => void;
-  resetPolls: () => void;
-}
 
 const initialState = {
   pollsById: {} as Record<number, PollDetail>,

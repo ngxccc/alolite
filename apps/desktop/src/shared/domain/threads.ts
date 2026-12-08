@@ -32,20 +32,19 @@ export {
   resolveLastValidClientMessageId,
   resolveNewestSeenMessageId,
   estimateMessageBytes,
-  MAX_ACTIVE_THREAD_BYTES,
-  MAX_ACTIVE_THREAD_MESSAGES,
   trimThreadMessagesToBudget,
 } from "./threads/merge";
 export {
   buildThreadLabelMap,
-  DEFAULT_LABEL_COLOR,
   getLabelBadgeForeground,
   resolveGroupThread,
   resolveLabelThreadIds,
 } from "./threads/labels";
+export { canAdminDeleteMessage, getGroupMemberRole } from "./threads/permissions";
 export {
-  canAdminDeleteMessage,
-  getGroupMemberRole,
+  DEFAULT_LABEL_COLOR,
   GROUP_ADMIN_DELETE_WINDOW_MS,
-  type GroupMemberRole,
-} from "./threads/permissions";
+  MAX_ACTIVE_THREAD_BYTES,
+  MAX_ACTIVE_THREAD_MESSAGES,
+} from "./threads/constants";
+export type { GroupMemberRole } from "./threads/types";

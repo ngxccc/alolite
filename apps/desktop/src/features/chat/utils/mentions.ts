@@ -1,22 +1,15 @@
-import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
-
-export const MENTION_ALL_ID = "-1";
-
-export type MessageTextSegment =
-  | {
-      readonly kind: "text";
-      readonly text: string;
-    }
-  | {
-      readonly kind: "mention";
-      readonly text: string;
-      readonly uid?: string;
-      readonly isAll: boolean;
-    };
-
-export type MentionSourceMessage = Pick<ChatMessage, "text" | "wire_ref" | "history_source">;
-
-export type MentionThreadContext = Pick<Thread, "is_group" | "name" | "presentation" | "messages">;
+import type {
+  MessageTextSegment,
+  MentionSourceMessage,
+  MentionThreadContext,
+} from "./mentions.types";
+export type {
+  MessageTextSegment,
+  MentionSourceMessage,
+  MentionThreadContext,
+} from "./mentions.types";
+import { MENTION_ALL_ID } from "./mentions.constants";
+export { MENTION_ALL_ID } from "./mentions.constants";
 
 interface MentionRange {
   readonly start: number;

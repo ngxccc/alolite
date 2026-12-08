@@ -1,41 +1,8 @@
+import type { AuthState } from "./types";
+export type { AuthState } from "./types";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { getIpcClient } from "@/shared/api/ipc";
-import type { AccountProfile } from "@/shared/types/ipc.generated";
-
-export interface AuthState {
-  bootstrapped: boolean;
-  appVersion: string;
-  loggedIn: boolean;
-  uin: string;
-  displayName: string;
-  avatar: string | null;
-  qrDataUrl: string | null;
-  qrLoading: boolean;
-  qrStatus: string;
-  qrScannedName: string | null;
-  qrScannedAvatar: string | null;
-  loginInProgress: boolean;
-  loginError: string;
-  captchaToken: string | null;
-  captchaImg: string | null;
-  savedAccounts: AccountProfile[];
-
-  setBootstrapped: (bootstrapped: boolean, appVersion?: string) => void;
-  setLoggedIn: (profile: { uin: string; displayName: string; avatar?: string | null }) => void;
-  setLoggedOut: () => void;
-  setQrReady: (qrDataUrl: string | null) => void;
-  setQrLoading: (loading: boolean) => void;
-  setQrScanned: (name?: string | null, avatar?: string | null) => void;
-  setQrExpired: (message?: string) => void;
-  setCaptcha: (token: string | null, img: string | null) => void;
-  setLoginProgress: (inProgress: boolean, error?: string) => void;
-  setSavedAccounts: (accounts: AccountProfile[]) => void;
-  deleteSavedAccount: (uin: string) => void;
-
-  refreshSavedAccounts: () => Promise<void>;
-  removeSavedAccount: (uin: string) => Promise<void>;
-}
 
 export const useAuthStore = create<AuthState>()(
   immer((set) => ({

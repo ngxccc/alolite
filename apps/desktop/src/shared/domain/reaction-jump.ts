@@ -1,18 +1,9 @@
+import type { ReactionJumpTarget, ReactionJumpVisibilityInput } from "./reaction-jump.types";
+export type { ReactionJumpTarget, ReactionJumpVisibilityInput } from "./reaction-jump.types";
+export { REACTION_JUMP_AUTO_DISMISS_MS } from "./reaction-jump.constants";
 import type { ChatMessage, Thread, UnreadReactionState } from "@/shared/types/ipc.generated";
 import { resolveMessageDomKey } from "@/shared/domain/messages";
 import { compareNumericIds } from "@/shared/domain/threads";
-
-export const REACTION_JUMP_AUTO_DISMISS_MS = 10_000;
-
-export interface ReactionJumpTarget {
-  readonly index: number;
-  readonly msgKey: string;
-  readonly msgId: string;
-  readonly clientMsgId: string;
-  readonly reactionId: string;
-  readonly reactIcon: string;
-  readonly senderName: string | null;
-}
 
 export function isNewerReactionId(
   reactionId: string | null | undefined,
@@ -82,12 +73,6 @@ export function resolveUnreadReactionJumpTarget(
     reactIcon: (candidate.react_icon ?? "").trim() || "/-heart",
     senderName: candidate.sender_name ?? null,
   };
-}
-
-export interface ReactionJumpVisibilityInput {
-  readonly hasTarget: boolean;
-  readonly unreadJumpVisible: boolean;
-  readonly targetAlreadyVisible: boolean;
 }
 
 export function shouldShowReactionJumpButton(input: ReactionJumpVisibilityInput): boolean {

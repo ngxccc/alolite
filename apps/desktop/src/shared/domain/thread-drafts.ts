@@ -1,27 +1,6 @@
-export interface ThreadDraftMention {
-  readonly uid: string;
-  readonly label: string;
-  readonly start: number;
-  readonly end: number;
-  readonly type: 0 | 1;
-}
-
+import type { ThreadDraft, ThreadDraftInput } from "./thread-drafts.types";
+export type { ThreadDraftMention, ThreadDraft, ThreadDraftInput } from "./thread-drafts.types";
 import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
-
-export interface ThreadDraft {
-  readonly text: string;
-  readonly replyToId: string | null;
-  readonly replyTo: ChatMessage | null;
-  pendingMentions: ThreadDraftMention[];
-  readonly updatedAt: number;
-}
-
-export interface ThreadDraftInput {
-  readonly text: string;
-  readonly replyToId: string | null;
-  readonly replyTo: ChatMessage | null;
-  readonly pendingMentions: readonly ThreadDraftMention[];
-}
 
 export function hasNonEmptyDraftText(text: string): boolean {
   return text.trim().length > 0;
