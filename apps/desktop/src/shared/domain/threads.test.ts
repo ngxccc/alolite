@@ -19,7 +19,6 @@ import {
   buildThreadLabelMap,
   getLabelBadgeForeground,
   resolveLabelThreadIds,
-  resolveThreadLabel,
   sortThreads,
 } from "./threads";
 
@@ -749,16 +748,12 @@ describe("threads hot-path equivalence", () => {
     const t3 = thread("g200", 850);
     const t4 = thread("u_3", 800);
 
-    expect(resolveThreadLabel("u_1", labels)?.text).toBe("Khách hàng");
-    expect(resolveThreadLabel("200", labels)?.id).toBe(1);
-    expect(resolveThreadLabel("g200", labels)?.id).toBe(1);
-    expect(resolveThreadLabel("group_200", labels)?.id).toBe(1);
-    expect(resolveThreadLabel("u_3", labels)).toBeNull();
-
     const lookupMap = buildThreadLabelMap(labels);
-    expect(lookupMap.get("u_1")?.id).toBe(1);
+    expect(lookupMap.get("u_1")?.text).toBe("Khách hàng");
     expect(lookupMap.get("200")?.id).toBe(1);
     expect(lookupMap.get("g200")?.id).toBe(1);
+    expect(lookupMap.get("group_200")?.id).toBe(1);
+    expect(lookupMap.get("u_3")).toBeUndefined();
 
     const ids = resolveLabelThreadIds(labels, 1);
     const filtered = filterVisibleThreads([t1, t2, t3, t4], null, "all", false, "", false, ids);

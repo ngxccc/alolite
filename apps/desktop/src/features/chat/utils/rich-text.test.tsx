@@ -64,6 +64,23 @@ describe("parseRichTextNodes", () => {
     ]);
   });
 
+  it("strips trailing sentence punctuation while preserving balanced Wikipedia parentheses", () => {
+    expect(
+      parseRichTextNodes("Đọc (https://en.wikipedia.org/wiki/Rust_(programming_language))."),
+    ).toEqual([
+      { kind: "text", text: "Đọc (" },
+      {
+        kind: "link",
+        text: "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+        url: "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+      },
+      { kind: "text", text: ")." },
+    ]);
+    expect(parseRichTextNodes("javascript:alert(1)")).toEqual([
+      { kind: "text", text: "javascript:alert(1)" },
+    ]);
+  });
+
   it("renders formatted URLs cleanly without leaking closing markers into href", () => {
     expect(parseRichTextNodes("**https://example.com/a_b**")).toEqual([
       {

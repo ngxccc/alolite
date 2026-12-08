@@ -16,10 +16,6 @@ export function resolveMessageDomKey(
   return msg.id || msg.client_message_id || `${msg.ts}_${fallbackIndex}`;
 }
 
-export function stickerCacheKey(stickerId: number, cateId = 0): string {
-  return `stk_${cateId}_${stickerId}`;
-}
-
 export function stickerThumbnailUrl(item: Pick<StickerItem, "sticker_id" | "cate_id">): string {
   if (item.cate_id === 0 && item.sticker_id >= 1 && item.sticker_id <= 30) {
     return `https://stc-chat.zdn.vn/images/stickers/default/thumb/${item.sticker_id}.png`;

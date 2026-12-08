@@ -5,19 +5,8 @@ export interface RecentThreadSearch {
   is_group: boolean;
 }
 
-export interface RecentPhoneSearch {
-  user_id: string;
-  name: string;
-  avatar: string;
-  phone: string;
-}
-
 export function recentThreadSearchKey(uin: string | null | undefined): string {
   return `alolite.recent_thread_searches.${uin || "default"}`;
-}
-
-export function recentPhoneSearchKey(uin: string | null | undefined): string {
-  return `alolite.recent_phone_searches.${uin || "default"}`;
 }
 
 export function loadRecentSearches<T>(storageKey: string): T[] {

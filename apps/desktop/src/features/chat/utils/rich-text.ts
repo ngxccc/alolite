@@ -1,4 +1,24 @@
-import { trimTrailingPunctuation } from "@/features/chat/utils/links";
+const TRAILING_PUNCTUATION = new Set([".", ",", ";", ":", "!", "?", ")", "]", "}"]);
+
+function trimTrailingPunctuation(raw: string): { url: string; trailing: string } {
+  let end = raw.length;
+  while (end > 0) {
+    const ch = raw[end - 1];
+    if (!ch || !TRAILING_PUNCTUATION.has(ch)) {
+      break;
+    }
+    if (ch === ")") {
+      const slice = raw.slice(0, end);
+      const opens = (slice.match(/\(/g) ?? []).length;
+      const closes = (slice.match(/\)/g) ?? []).length;
+      if (closes <= opens) {
+        break;
+      }
+    }
+    end -= 1;
+  }
+  return { url: raw.slice(0, end), trailing: raw.slice(end) };
+}
 
 export type RichTextNode =
   | { kind: "text"; text: string }
@@ -190,16 +210,4 @@ export function parseRichTextNodes(text: string): RichTextNode[] {
     return [{ kind: "text", text }];
   }
   return parseRichTextNodesInner(text, 0);
-}
-
-export function hasRichTextFormatting(text: string): boolean {
-  const nodes = parseRichTextNodes(text);
-  return nodes.some(
-    (node) =>
-      node.kind === "strong" ||
-      node.kind === "em" ||
-      node.kind === "underline" ||
-      node.kind === "strike" ||
-      node.kind === "code",
-  );
 }

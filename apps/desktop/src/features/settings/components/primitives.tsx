@@ -204,29 +204,3 @@ export function ThemeThumbnail({ mode }: { mode: "light" | "dark" | "system" }) 
     </div>
   );
 }
-
-export function NotifThumbnail({ active }: { active: boolean }) {
-  return (
-    <div
-      className={cn(
-        "relative mx-auto flex h-15 w-20 flex-col items-center justify-center rounded border-2",
-        active ? "border-primary" : "border-border",
-      )}
-    >
-      <div
-        className={cn(
-          "h-8 w-14 rounded-t border-2",
-          active ? "border-primary" : "border-muted-foreground",
-        )}
-      >
-        {active && <div className="mt-1 ml-1 h-2 w-6 rounded-sm bg-primary/40" />}
-      </div>
-      <div
-        className={cn(
-          "h-1.5 w-16 rounded-b border-x-2 border-b-2",
-          active ? "border-primary" : "border-muted-foreground",
-        )}
-      />
-    </div>
-  );
-}

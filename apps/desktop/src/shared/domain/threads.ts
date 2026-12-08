@@ -207,22 +207,6 @@ export function projectThreadWithContext(thread: Thread, ctx: ThreadProjectionCo
   );
 }
 
-export function projectThreadWithSettings(
-  thread: Thread,
-  settings: ThreadPresentationSettings,
-  nowUnix = Math.floor(Date.now() / 1000),
-): Thread {
-  return projectThreadWithSets(
-    thread,
-    new Set(settings.pinned_threads),
-    new Set(settings.hidden_threads),
-    new Set(settings.archived_threads),
-    settings,
-    nowUnix,
-    settings.preserve_recalled_messages ?? false,
-  );
-}
-
 export function projectThreadsWithSettings(
   threads: readonly Thread[],
   settings: ThreadPresentationSettings,
@@ -859,25 +843,6 @@ export function buildThreadLabelMap(
     }
   }
   return map;
-}
-
-export function resolveThreadLabel(
-  threadId: string,
-  labels: readonly ConversationLabel[],
-): ConversationLabel | null {
-  const trimmed = threadId.trim();
-  const normalized = stripGroupLabelPrefix(trimmed);
-  for (const label of labels) {
-    if (
-      label.conversations.some((cid) => {
-        const c = cid.trim();
-        return c === trimmed || (isGroupLabelEntry(c) && stripGroupLabelPrefix(c) === normalized);
-      })
-    ) {
-      return label;
-    }
-  }
-  return null;
 }
 
 export function resolveLabelThreadIds(
