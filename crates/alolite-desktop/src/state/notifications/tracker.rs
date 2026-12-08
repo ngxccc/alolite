@@ -7,8 +7,8 @@ use alolite_core::protocol::messaging::model::MessageKind;
 use alolite_core::protocol::messaging::{ChatMessage, Thread};
 
 use super::{
-    DesktopNotification, NotificationActionTarget, NotificationKind, WindowFocusState,
-    MAX_PREVIEW_CHARS, MAX_SEEN_KEYS,
+    DesktopNotification, DesktopNotificationTracker, NotificationActionTarget, NotificationKind,
+    WindowFocusState, MAX_PREVIEW_CHARS, MAX_SEEN_KEYS,
 };
 use crate::state::thread_policy::ThreadPolicyState;
 
