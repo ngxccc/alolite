@@ -11,7 +11,7 @@ use alolite_core::{
 use tauri::{AppHandle, State};
 
 use crate::notifications::NotificationController;
-use crate::screenshot::ocr::OcrResult;
+use crate::screenshot::ocr::{OcrResult, OcrState};
 use crate::screenshot::{CapturedScreenshot, ScreenshotShortcutInfo};
 use crate::tray::TrayController;
 
@@ -488,8 +488,31 @@ pub fn get_screenshot_shortcut_info(
 }
 
 #[tauri::command]
-pub async fn extract_text_from_image(bytes_base64: String) -> Result<OcrResult, CoreErrorDto> {
-    crate::screenshot::ocr::extract_text_from_base64_png(&bytes_base64)
-        .await
-        .map_err(CoreErrorDto::internal)
+pub async fn extract_text_from_image(
+    app: AppHandle,
+    state: State<'_, OcrState>,
+    bytes_base64: String,
+) -> Result<OcrResult, CoreErrorDto> {
+    use tauri::Emitter;
+
+    let cancel = state.start_request();
+    crate::screenshot::ocr::extract_text_from_base64_png_with_progress(
+        &bytes_base64,
+        cancel,
+        move |progress| {
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort progress event emission to WebView"
+            )]
+            let _ = app.emit("ocr-progress", progress);
+        },
+    )
+    .await
+    .map_err(CoreErrorDto::internal)
+}
+
+#[tauri::command]
+pub fn cancel_ocr_extraction(state: State<'_, OcrState>) -> Result<(), CoreErrorDto> {
+    state.cancel_active();
+    Ok(())
 }

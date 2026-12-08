@@ -1,8 +1,14 @@
 use std::fmt;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use std::future::Future;
 #[cfg(any(target_os = "linux", target_os = "windows", test))]
 use std::path::Path;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 use std::path::PathBuf;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -17,10 +23,55 @@ const OCR_TIMEOUT: Duration = Duration::from_secs(30);
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OcrLineDto {
+    pub text: String,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct OcrResult {
     pub text: String,
     pub engine: String,
+    pub image_width: u32,
+    pub image_height: u32,
+    pub lines: Vec<OcrLineDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OcrProgressDto {
+    pub stage: String,
+    pub model: Option<String>,
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+}
+
+#[derive(Default)]
+pub struct OcrState {
+    active_cancel: Mutex<Option<Arc<AtomicBool>>>,
+}
+
+impl OcrState {
+    pub fn start_request(&self) -> Arc<AtomicBool> {
+        let next = Arc::new(AtomicBool::new(false));
+        if let Ok(mut guard) = self.active_cancel.lock() {
+            if let Some(prev) = guard.replace(Arc::clone(&next)) {
+                prev.store(true, Ordering::Relaxed);
+            }
+        }
+        next
+    }
+
+    pub fn cancel_active(&self) {
+        if let Ok(guard) = self.active_cancel.lock() {
+            if let Some(flag) = guard.as_ref() {
+                flag.store(true, Ordering::Relaxed);
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +79,7 @@ pub enum OcrError {
     InvalidImage(String),
     Unsupported(String),
     Timeout,
+    Cancelled,
     ExecutionFailed(String),
 }
 
@@ -42,6 +94,7 @@ pub fn format_ocr_error_vi(err: &OcrError) -> String {
         OcrError::InvalidImage(msg) => msg.clone(),
         OcrError::Unsupported(hint) => hint.clone(),
         OcrError::Timeout => "Quá thời gian nhận diện văn bản (30 giây).".to_string(),
+        OcrError::Cancelled => "Đã hủy nhận diện văn bản.".to_string(),
         OcrError::ExecutionFailed(msg) => format!("Không thể nhận diện văn bản từ ảnh: {msg}"),
     }
 }
@@ -67,6 +120,30 @@ pub fn normalize_ocr_text(raw: &str) -> String {
     lines.join("\n").trim().to_string()
 }
 
+/// Swappable OCR backend boundary so #372 (in-process ONNX) can replace CLI/OS adapters without touching IPC.
+pub trait OcrBackend: Send + Sync {
+    fn recognize_png<'a>(
+        &'a self,
+        png_bytes: &'a [u8],
+    ) -> Pin<Box<dyn Future<Output = Result<OcrResult, OcrError>> + Send + 'a>>;
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub struct SystemOcrBackend;
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+impl OcrBackend for SystemOcrBackend {
+    fn recognize_png<'a>(
+        &'a self,
+        png_bytes: &'a [u8],
+    ) -> Pin<Box<dyn Future<Output = Result<OcrResult, OcrError>> + Send + 'a>> {
+        Box::pin(async move {
+            let tmp = TempOcrFile::create(png_bytes).await?;
+            run_platform_ocr(tmp.path()).await
+        })
+    }
+}
+
 #[cfg(any(target_os = "linux", test))]
 pub fn build_tesseract_args(image_path: &Path, lang: &str) -> Vec<std::ffi::OsString> {
     vec![
@@ -74,8 +151,12 @@ pub fn build_tesseract_args(image_path: &Path, lang: &str) -> Vec<std::ffi::OsSt
         std::ffi::OsString::from("stdout"),
         std::ffi::OsString::from("-l"),
         std::ffi::OsString::from(lang),
+        std::ffi::OsString::from("--oem"),
+        std::ffi::OsString::from("1"),
         std::ffi::OsString::from("--psm"),
         std::ffi::OsString::from("3"),
+        std::ffi::OsString::from("--dpi"),
+        std::ffi::OsString::from("150"),
     ]
 }
 
@@ -122,9 +203,9 @@ $bitmap = $null
 try {
     $decoder = Await-WinRt ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
     $bitmap = Await-WinRt ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
-    $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+    $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new('vi'))
     if ($null -eq $engine) {
-        $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new('vi'))
+        $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
     }
     if ($null -eq $engine) {
         $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new('en-US'))
@@ -171,13 +252,41 @@ fn build_temp_ocr_png_path() -> PathBuf {
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
-async fn cleanup_temp_file(path: &Path) {
-    #[allow(
-        clippy::let_underscore_must_use,
-        reason = "best-effort cleanup of AloLite-owned temporary OCR image"
-    )]
-    // Ignore missing-file errors if temp file creation failed earlier.
-    let _ = tokio::fs::remove_file(path).await;
+struct TempOcrFile {
+    path: PathBuf,
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+impl TempOcrFile {
+    async fn create(png_bytes: &[u8]) -> Result<Self, OcrError> {
+        let path = build_temp_ocr_png_path();
+        if let Err(err) = tokio::fs::write(&path, png_bytes).await {
+            return Err(OcrError::ExecutionFailed(format!(
+                "Không thể tạo tệp ảnh tạm cho OCR: {err}"
+            )));
+        }
+        Ok(Self { path })
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+impl Drop for TempOcrFile {
+    fn drop(&mut self) {
+        let path = self.path.clone();
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                #[allow(
+                    clippy::let_underscore_must_use,
+                    reason = "best-effort cleanup of AloLite-owned temporary OCR image"
+                )]
+                let _ = tokio::fs::remove_file(path).await;
+            });
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -205,6 +314,9 @@ async fn run_platform_ocr(image_path: &Path) -> Result<OcrResult, OcrError> {
         return Ok(OcrResult {
             text,
             engine: "tesseract (vie+eng)".to_string(),
+            image_width: 0,
+            image_height: 0,
+            lines: Vec::new(),
         });
     }
 
@@ -216,6 +328,9 @@ async fn run_platform_ocr(image_path: &Path) -> Result<OcrResult, OcrError> {
             return Ok(OcrResult {
                 text,
                 engine: "tesseract (eng)".to_string(),
+                image_width: 0,
+                image_height: 0,
+                lines: Vec::new(),
             });
         }
         let fb_err = String::from_utf8_lossy(&fallback.stderr).trim().to_string();
@@ -261,31 +376,58 @@ async fn run_platform_ocr(image_path: &Path) -> Result<OcrResult, OcrError> {
     Ok(OcrResult {
         text,
         engine: "winrt-ocr".to_string(),
+        image_width: 0,
+        image_height: 0,
+        lines: Vec::new(),
     })
 }
 
-pub async fn extract_text_from_base64_png(bytes_base64: &str) -> Result<OcrResult, String> {
+#[cfg(test)]
+pub async fn extract_text_with_backend(
+    bytes_base64: &str,
+    backend: &dyn OcrBackend,
+) -> Result<OcrResult, String> {
     let png_bytes = decode_and_validate_base64_png(bytes_base64).map_err(|err| err.to_string())?;
+    backend
+        .recognize_png(&png_bytes)
+        .await
+        .map_err(|err| err.to_string())
+}
 
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
+pub async fn extract_text_from_base64_png_with_progress<F>(
+    bytes_base64: &str,
+    cancel: Arc<AtomicBool>,
+    on_progress: F,
+) -> Result<OcrResult, String>
+where
+    F: Fn(OcrProgressDto) + Send + Sync,
+{
+    let png_bytes = decode_and_validate_base64_png(bytes_base64).map_err(|err| err.to_string())?;
+    match super::onnx_ocr::OnnxOcrBackend
+        .recognize_png_with_progress(&png_bytes, &cancel, &on_progress)
+        .await
     {
-        let tmp_path = build_temp_ocr_png_path();
-        if let Err(err) = tokio::fs::write(&tmp_path, &png_bytes).await {
-            cleanup_temp_file(&tmp_path).await;
-            return Err(format!("Không thể tạo tệp ảnh tạm cho OCR: {err}"));
+        Ok(res) => Ok(res),
+        Err(OcrError::Cancelled) => Err(OcrError::Cancelled.to_string()),
+        Err(onnx_err) => {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(OcrError::Cancelled.to_string());
+            }
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            {
+                match SystemOcrBackend.recognize_png(&png_bytes).await {
+                    Ok(res) => Ok(res),
+                    Err(sys_err) => {
+                        let _ = sys_err;
+                        Err(onnx_err.to_string())
+                    }
+                }
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+            {
+                Err(onnx_err.to_string())
+            }
         }
-        let result = run_platform_ocr(&tmp_path).await;
-        cleanup_temp_file(&tmp_path).await;
-        result.map_err(|err| err.to_string())
-    }
-
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    {
-        let _ = png_bytes;
-        Err(
-            OcrError::Unsupported("OCR chưa được hỗ trợ trên hệ điều hành này.".to_string())
-                .to_string(),
-        )
     }
 }
 
@@ -310,8 +452,30 @@ mod tests {
             .collect();
         assert_eq!(
             strs,
-            vec!["/tmp/sample.png", "stdout", "-l", "vie+eng", "--psm", "3"]
+            vec![
+                "/tmp/sample.png",
+                "stdout",
+                "-l",
+                "vie+eng",
+                "--oem",
+                "1",
+                "--psm",
+                "3",
+                "--dpi",
+                "150",
+            ]
         );
+    }
+
+    #[test]
+    fn windows_ocr_script_prioritizes_vietnamese_before_profile_fallback() {
+        let vi_idx = WINDOWS_OCR_SCRIPT
+            .find("TryCreateFromLanguage([Windows.Globalization.Language]::new('vi'))")
+            .expect("vi language check");
+        let profile_idx = WINDOWS_OCR_SCRIPT
+            .find("TryCreateFromUserProfileLanguages()")
+            .expect("profile language check");
+        assert!(vi_idx < profile_idx);
     }
 
     #[test]
@@ -348,5 +512,54 @@ mod tests {
                 .to_string(),
         );
         assert!(format_ocr_error_vi(&err).contains("tesseract-ocr-vie"));
+    }
+
+    #[tokio::test]
+    async fn extract_text_with_backend_delegates_validated_png_bytes() {
+        struct MockBackend;
+
+        impl OcrBackend for MockBackend {
+            fn recognize_png<'a>(
+                &'a self,
+                png_bytes: &'a [u8],
+            ) -> std::pin::Pin<
+                Box<dyn std::future::Future<Output = Result<OcrResult, OcrError>> + Send + 'a>,
+            > {
+                Box::pin(async move {
+                    Ok(OcrResult {
+                        text: format!("bytes:{}", png_bytes.len()),
+                        engine: "mock".to_string(),
+                        image_width: 1,
+                        image_height: 1,
+                        lines: Vec::new(),
+                    })
+                })
+            }
+        }
+
+        let mut png = Vec::new();
+        image::DynamicImage::new_rgba8(1, 1)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("encode 1x1 png");
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+        let res = extract_text_with_backend(&b64, &MockBackend)
+            .await
+            .expect("mock ocr");
+        assert_eq!(res.text, format!("bytes:{}", png.len()));
+        assert_eq!(res.engine, "mock");
+    }
+
+    #[test]
+    fn ocr_state_cancels_active_and_previous_requests() {
+        let state = OcrState::default();
+        let first = state.start_request();
+        assert!(!first.load(Ordering::Relaxed));
+
+        let second = state.start_request();
+        assert!(first.load(Ordering::Relaxed));
+        assert!(!second.load(Ordering::Relaxed));
+
+        state.cancel_active();
+        assert!(second.load(Ordering::Relaxed));
     }
 }
