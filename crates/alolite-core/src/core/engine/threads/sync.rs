@@ -16,7 +16,7 @@ use crate::protocol::messaging::polling::{get_cloud_messages, get_last_msgs};
 use crate::protocol::messaging::threads::{fetch_pinned_topics, is_generic_thread_name};
 use crate::protocol::messaging::Thread;
 use crate::protocol::session::{Session, SessionStatus};
-use crate::protocol::social::groups::resolve_thread_names;
+use crate::protocol::social::groups::{fetch_group_profiles, resolve_thread_names_with_removed};
 use crate::protocol::sync::{
     fetch_phone_messages, fetch_thread_history, format_phone_sync_final_message, SyncState,
 };
@@ -568,7 +568,12 @@ impl CoreEngine {
                 || t.presentation.member_count.is_none()
                 || t.presentation.members.is_empty())
         {
-            resolve_thread_names(&s, std::slice::from_mut(&mut t)).await;
+            let removed = resolve_thread_names_with_removed(&s, std::slice::from_mut(&mut t)).await;
+            let clean_gid = crate::protocol::wire::strip_group_prefix(&t.id);
+            if removed.contains(clean_gid) || removed.contains(&t.id) {
+                self.remove_dispersed_or_left_group(uin, epoch, &t.id).await;
+                return;
+            }
         }
         if !is_send2me {
             match fetch_pinned_topics(&s, &group_id, is_group).await {
@@ -576,6 +581,17 @@ impl CoreEngine {
                     crate::core::engine::board::apply_pinned_messages_to_thread(&mut t, pinned);
                 }
                 Err(e) => {
+                    if is_group && e.to_string().contains("error_code=112") {
+                        if let Ok((_, rem_ids)) =
+                            fetch_group_profiles(&s, std::slice::from_ref(&group_id)).await
+                        {
+                            let clean_gid = crate::protocol::wire::strip_group_prefix(&t.id);
+                            if rem_ids.contains(clean_gid) || rem_ids.contains(&t.id) {
+                                self.remove_dispersed_or_left_group(uin, epoch, &t.id).await;
+                                return;
+                            }
+                        }
+                    }
                     crate::logger::log_error("core::fetch_pinned_topics", &e.to_string());
                 }
             }
