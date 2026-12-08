@@ -76,18 +76,13 @@ pub async fn import_local_history(
         .engine
         .import_history_from_path(PathBuf::from(path))
         .await
-        .map_err(CoreErrorDto::from_error)
 }
 
 #[tauri::command]
 pub async fn auto_detect_import_history(
     state: State<'_, AppCoreState>,
 ) -> Result<ImportSummaryDto, CoreErrorDto> {
-    state
-        .engine
-        .auto_detect_and_import_history()
-        .await
-        .map_err(CoreErrorDto::from_error)
+    state.engine.auto_detect_and_import_history().await
 }
 
 #[tauri::command]
@@ -192,11 +187,7 @@ pub async fn scan_url_safety(
 pub async fn fetch_account_settings(
     state: State<'_, AppCoreState>,
 ) -> Result<alolite_core::protocol::session::AccountPrivacySettings, CoreErrorDto> {
-    state
-        .engine
-        .fetch_account_settings()
-        .await
-        .map_err(CoreErrorDto::from_error)
+    state.engine.fetch_account_settings().await
 }
 
 #[tauri::command]
@@ -204,11 +195,7 @@ pub async fn update_account_privacy_setting(
     state: State<'_, AppCoreState>,
     patch: alolite_core::protocol::session::AccountPrivacyPatch,
 ) -> Result<AppSettings, CoreErrorDto> {
-    state
-        .engine
-        .update_account_privacy_setting(patch)
-        .await
-        .map_err(CoreErrorDto::from_error)
+    state.engine.update_account_privacy_setting(patch).await
 }
 
 #[tauri::command]
@@ -225,11 +212,7 @@ pub async fn fetch_recent_searches(
     state: State<'_, AppCoreState>,
     version: i64,
 ) -> Result<alolite_core::protocol::social::RecentSearchState, CoreErrorDto> {
-    state
-        .engine
-        .fetch_recent_searches(version)
-        .await
-        .map_err(CoreErrorDto::from_error)
+    state.engine.fetch_recent_searches(version).await
 }
 
 #[tauri::command]
@@ -238,11 +221,7 @@ pub async fn update_recent_searches(
     items: Vec<alolite_core::protocol::social::RecentSearchEntry>,
     version: i64,
 ) -> Result<alolite_core::protocol::social::RecentSearchState, CoreErrorDto> {
-    state
-        .engine
-        .update_recent_searches(items, version)
-        .await
-        .map_err(CoreErrorDto::from_error)
+    state.engine.update_recent_searches(items, version).await
 }
 
 static CLIPBOARD_HANDLE: OnceLock<Mutex<Option<arboard::Clipboard>>> = OnceLock::new();

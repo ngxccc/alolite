@@ -128,10 +128,10 @@ impl QrLogin {
         };
 
         if out.chk_wait_scan.is_empty() {
-            bail!("reqqr: không có chk_wait_scan");
+            bail!("reqqr: missing chk_wait_scan");
         }
         if out.qr_payload.is_empty() && out.base64_png.is_none() {
-            bail!("reqqr: không có qr_cnt lẫn base64_qr");
+            bail!("reqqr: missing both qr_cnt and base64_qr");
         }
         Ok(out)
     }
@@ -157,7 +157,7 @@ impl QrLogin {
         }
         let payload = self
             .payload()
-            .ok_or_else(|| anyhow::anyhow!("không có qr_cnt lẫn base64_qr để hiển thị"))?;
+            .ok_or_else(|| anyhow::anyhow!("missing both qr_cnt and base64_qr to display"))?;
         let code = qrcode::QrCode::new(payload.as_bytes())
             .map_err(|e| anyhow::anyhow!("QR encode failed: {e:?}"))?;
         let quiet_zone = 4;

@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 
 use super::{BoxFuture, CallManager};
 use crate::clock::now_ms;
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::core::events::CoreEvent;
 use crate::protocol::call::signaling::{
     build_signal_relay_and_p2p_fields, CallSignalCode, CallSignalWireData, ExtendData,
@@ -148,7 +149,12 @@ impl CallManager {
         {
             let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if g.session.state() != CallState::Idle {
-                bail!("Đang có cuộc gọi khác");
+                return Err(TypedCoreError::with_reason(
+                    CoreErrorCode::CallAlreadyActive,
+                    CoreErrorReason::CallAlreadyActive,
+                    "another call is already active",
+                )
+                .into());
             }
         }
 
@@ -174,7 +180,12 @@ impl CallManager {
                         resp.cmd
                     ),
                 );
-                bail!("Thiếu callId từ máy chủ");
+                return Err(TypedCoreError::with_reason(
+                    CoreErrorCode::Protocol,
+                    CoreErrorReason::CallServerMissingId,
+                    "missing callId from server",
+                )
+                .into());
             }
         };
         let sess_id = resp
@@ -231,7 +242,12 @@ impl CallManager {
         let effects = {
             let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let Some(cid) = g.session.call_id() else {
-                bail!("Không có cuộc gọi đến nào đang đổ chuông");
+                return Err(TypedCoreError::with_reason(
+                    CoreErrorCode::InvalidInput,
+                    CoreErrorReason::NoIncomingCallRinging,
+                    "no incoming call is currently ringing",
+                )
+                .into());
             };
             let ev = if accept {
                 CallEvent::AcceptIncoming { call_id: cid }

@@ -406,6 +406,10 @@ pub enum CoreEventDto {
         file_name: Option<String>,
         path: Option<String>,
         error: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<CoreErrorReason>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        params: Option<std::collections::BTreeMap<String, String>>,
     },
     LoggedOut,
     HistoryReachedStart {
@@ -872,18 +876,26 @@ impl From<CoreEvent> for CoreEventDto {
                     params,
                 }
             }
-            CoreEvent::FileDownloaded(res) => match res {
+            CoreEvent::FileDownloaded {
+                result,
+                reason,
+                params,
+            } => match result {
                 Ok((file_name, path)) => Self::FileDownloaded {
                     ok: true,
                     file_name: Some(file_name),
                     path: Some(path),
                     error: None,
+                    reason: None,
+                    params: None,
                 },
                 Err(error) => Self::FileDownloaded {
                     ok: false,
                     file_name: None,
                     path: None,
                     error: Some(error),
+                    reason,
+                    params,
                 },
             },
             CoreEvent::LoggedOut => Self::LoggedOut,
