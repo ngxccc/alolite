@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
+import { parseRustFile } from "./rust-ast.ts";
 import { type ArchitectureViolation, walkFiles } from "./shared.ts";
 import {
   getModuleSpecifiers,
@@ -324,38 +325,35 @@ function pascalToSnake(name: string): string {
 }
 
 function parseRustDeepLinkVariants(rustSource: string): Map<string, string[]> | null {
-  const startMatch = /pub\s+enum\s+DeepLinkAction\s*\{/.exec(rustSource);
-  if (!startMatch) {
+  const parsed = parseRustFile(rustSource);
+  const enumNode = parsed.root.findAll({ rule: { kind: "enum_item" } }).find((node) => {
+    const name = node.field("name")?.text();
+    const isPub = node
+      .children()
+      .some((c) => c.kind() === "visibility_modifier" && c.text().startsWith("pub"));
+    return name === "DeepLinkAction" && isPub;
+  });
+  if (!enumNode) {
     return null;
   }
-  const startIdx = startMatch.index + startMatch[0].length;
-  let depth = 1;
-  let endIdx = -1;
-  for (let i = startIdx; i < rustSource.length; i += 1) {
-    const ch = rustSource[i];
-    if (ch === "{") depth += 1;
-    else if (ch === "}") {
-      depth -= 1;
-      if (depth === 0) {
-        endIdx = i;
-        break;
-      }
-    }
-  }
-  if (endIdx === -1) {
+  const body = enumNode.field("body");
+  if (!body) {
     return null;
   }
-  const body = rustSource.slice(startIdx, endIdx);
   const variants = new Map<string, string[]>();
-  const variantRe = /^\s*([A-Z][A-Za-z0-9_]*)\s*(?:\{([\s\S]*?)\})?\s*,/gm;
-  for (const m of body.matchAll(variantRe)) {
-    const rawName = m[1];
+  for (const variant of body.children()) {
+    if (variant.kind() !== "enum_variant") continue;
+    const rawName = variant.field("name")?.text();
     if (!rawName) continue;
-    const fieldsBlock = m[2] ?? "";
     const fields: string[] = [];
-    for (const fm of fieldsBlock.matchAll(/([a-zA-Z_][a-zA-Z0-9_]*)\s*:/g)) {
-      if (fm[1]) {
-        fields.push(fm[1]);
+    const variantBody = variant.field("body");
+    if (variantBody) {
+      for (const fieldNode of variantBody.children()) {
+        if (fieldNode.kind() !== "field_declaration") continue;
+        const fieldName = fieldNode.field("name")?.text();
+        if (fieldName) {
+          fields.push(fieldName);
+        }
       }
     }
     variants.set(pascalToSnake(rawName), fields.toSorted());
