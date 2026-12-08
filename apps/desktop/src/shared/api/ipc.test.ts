@@ -202,6 +202,32 @@ describe("formatIpcError", () => {
     ).toBe(VI_CORE_ERROR_REASONS.invalid_hidden_chat_pin);
   });
 
+  it("formats desktop command clipboard, profile, and social moderation CoreErrorReason variants", () => {
+    expect(
+      formatIpcError({
+        code: "InvalidInput",
+        reason: "unsupported_image_source_scheme",
+        params: { scheme: "ftp" },
+        message: "unsupported image source scheme 'ftp:'",
+      }),
+    ).toBe("Không hỗ trợ nguồn ảnh 'ftp:'.");
+    expect(
+      formatIpcError({
+        code: "Protocol",
+        reason: "clipboard_image_http_error",
+        params: { status: "403" },
+        message: "clipboard image request failed with HTTP 403",
+      }),
+    ).toBe("Máy chủ trả về mã lỗi HTTP 403.");
+    expect(
+      formatIpcError({
+        code: "Protocol",
+        reason: "block_user_failed",
+        message: "failed to block user",
+      }),
+    ).toBe(VI_CORE_ERROR_REASONS.block_user_failed);
+  });
+
   it("handles standard Error instances and plain strings", () => {
     expect(formatIpcError(new Error("Lỗi bất ngờ"))).toBe("Lỗi bất ngờ");
     expect(formatIpcError("  Lỗi chuỗi  ")).toBe("Lỗi chuỗi");
