@@ -13,7 +13,7 @@ use crate::clock::{normalize_ts_ms, now_ms, unix_now};
 use crate::core::engine::store_handle::StoreError;
 use crate::core::engine::CoreEngine;
 use crate::core::events::CoreEvent;
-use crate::core::ipc::CoreErrorDto;
+use crate::core::ipc::{CoreErrorCode, CoreErrorDto, CoreErrorReason};
 use crate::protocol::messaging::threads::mutations::{reset_hidden_pin, update_hidden_pin};
 use crate::protocol::messaging::threads::{
     delete_conversation, get_archived_conversations, get_hidden_conversations, get_pinned_refs,
@@ -752,10 +752,13 @@ impl CoreEngine {
         let hash = HiddenPinPolicy::validate_and_hash(pin)
             .map_err(|e| CoreErrorDto::from_anyhow(e.into()))?;
         let (_, expected_uin, _, expected_epoch) = self.store.snapshot_location();
-        let ack = transport
-            .update_hidden_pin(&hash)
-            .await
-            .map_err(|e| CoreErrorDto::from_error(format!("Không thể cập nhật mã PIN: {e}")))?;
+        let ack = transport.update_hidden_pin(&hash).await.map_err(|e| {
+            CoreErrorDto::with_reason(
+                CoreErrorCode::Network,
+                CoreErrorReason::HiddenPinUpdateFailed,
+                format!("failed to update hidden chat PIN: {e}"),
+            )
+        })?;
         ensure_ack_ok(ack, "Cập nhật mã PIN").map_err(CoreErrorDto::from_error)?;
         if !self
             .store
@@ -772,9 +775,11 @@ impl CoreEngine {
             Ok(()) => {}
             Err(StoreError::StaleEpoch) => return Ok(()),
             Err(StoreError::Storage(e)) => {
-                return Err(CoreErrorDto::from_error(format!(
-                    "Không thể lưu mã PIN: {e}"
-                )));
+                return Err(CoreErrorDto::with_reason(
+                    CoreErrorCode::Storage,
+                    CoreErrorReason::HiddenPinSaveFailed,
+                    format!("failed to save hidden chat PIN: {e}"),
+                ));
             }
         }
         if !self
@@ -802,10 +807,13 @@ impl CoreEngine {
         transport: &T,
     ) -> Result<(), CoreErrorDto> {
         let (_, expected_uin, _, expected_epoch) = self.store.snapshot_location();
-        let ack = transport
-            .reset_hidden_pin()
-            .await
-            .map_err(|e| CoreErrorDto::from_error(format!("Không thể đặt lại mã PIN: {e}")))?;
+        let ack = transport.reset_hidden_pin().await.map_err(|e| {
+            CoreErrorDto::with_reason(
+                CoreErrorCode::Network,
+                CoreErrorReason::HiddenPinResetFailed,
+                format!("failed to reset hidden chat PIN: {e}"),
+            )
+        })?;
         ensure_ack_ok(ack, "Đặt lại mã PIN").map_err(CoreErrorDto::from_error)?;
         if !self
             .store
@@ -874,7 +882,11 @@ impl CoreEngine {
             }
         };
         if !HiddenPinPolicy::verify(&stored, pin) {
-            return Err(CoreErrorDto::invalid_input("Mã PIN không đúng"));
+            return Err(CoreErrorDto::with_reason(
+                CoreErrorCode::InvalidInput,
+                CoreErrorReason::IncorrectHiddenChatPin,
+                "incorrect hidden chat PIN",
+            ));
         }
         Ok(())
     }

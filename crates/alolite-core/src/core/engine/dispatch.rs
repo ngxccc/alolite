@@ -34,7 +34,7 @@ impl CoreEngine {
             CoreCommand::DeleteSavedAccount { uin } => {
                 self.delete_saved_account(&uin)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::WipeLocalData => self.wipe_local_data().await,
             CoreCommand::RefreshThreads { manual } => {
@@ -250,13 +250,13 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.pin_thread(&thread_id, is_group, pin)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::CreateGroup { name, member_ids } => {
                 self.require_authenticated().await?;
                 self.create_group(name, member_ids)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::InviteGroupMembers {
                 group_id,
@@ -265,7 +265,7 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.invite_group_members(group_id, member_ids)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::RemoveGroupMember {
                 group_id,
@@ -274,19 +274,19 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.remove_group_member(group_id, member_id)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::UpdateGroupName { group_id, name } => {
                 self.require_authenticated().await?;
                 self.update_group_name(group_id, name)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::UpdateGroupSettings { group_id, settings } => {
                 self.require_authenticated().await?;
                 self.update_group_settings(group_id, settings)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::AddGroupAdmin {
                 group_id,
@@ -295,7 +295,7 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.add_group_admin(group_id, member_id)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::RemoveGroupAdmin {
                 group_id,
@@ -304,7 +304,7 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.remove_group_admin(group_id, member_id)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::ChangeGroupOwner {
                 group_id,
@@ -313,19 +313,19 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.change_group_owner(group_id, new_owner_id)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::LeaveGroup { group_id, silent } => {
                 self.require_authenticated().await?;
                 self.leave_group(group_id, silent)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::DisperseGroup { group_id } => {
                 self.require_authenticated().await?;
                 self.disperse_group(group_id)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::MarkThreadUnread {
                 thread_id,
@@ -344,7 +344,7 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.mute_thread(&thread_id, is_group, duration_sec, mute)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::HideThread {
                 thread_id,
@@ -354,7 +354,7 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.hide_thread(&thread_id, is_group, hide)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::ArchiveThread {
                 thread_id,
@@ -364,7 +364,7 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.archive_thread(&thread_id, is_group, archived)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::SetHiddenChatPin { pin } => {
                 self.require_authenticated().await?;
@@ -426,7 +426,7 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.sync_conversation_labels()
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::SetThreadLabel {
                 thread_id,
@@ -436,7 +436,7 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.set_thread_label(thread_id, is_group, label_id)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::SaveLabelDefinition {
                 id,
@@ -453,7 +453,7 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.delete_label_definition(id)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::DismissRecommendation { user_id } => {
                 self.require_authenticated().await?;
@@ -566,22 +566,22 @@ impl CoreEngine {
                     .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::EndCall => {
-                self.end_call().await.map_err(CoreErrorDto::from_error)?;
+                self.end_call().await.map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::SetCallMuted { muted } => {
                 self.set_call_muted(muted)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::SetCallHeld { held } => {
                 self.set_call_held(held)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::SetCallDevices { mic_id, speaker_id } => {
                 self.set_call_devices(mic_id, speaker_id)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::SetCallVolume {
                 mic_pct,

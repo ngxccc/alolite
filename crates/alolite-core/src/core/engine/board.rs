@@ -56,8 +56,32 @@ impl CoreEngine {
             action: action.into(),
             scope_id,
             error: error.clone(),
+            reason: None,
+            params: None,
         });
         CoreErrorDto::invalid_input(error)
+    }
+
+    fn emit_board_invalid_reason(
+        &self,
+        action: &str,
+        scope_id: Option<String>,
+        reason: crate::common::error::CoreErrorReason,
+        msg: impl Into<String>,
+    ) -> CoreErrorDto {
+        let error = msg.into();
+        self.emit(CoreEvent::BoardActionFailed {
+            action: action.into(),
+            scope_id,
+            error: error.clone(),
+            reason: Some(reason),
+            params: None,
+        });
+        CoreErrorDto::with_reason(
+            crate::common::error::CoreErrorCode::InvalidInput,
+            reason,
+            error,
+        )
     }
 
     async fn handle_board_rpc_error(
@@ -68,20 +92,22 @@ impl CoreEngine {
         start_epoch: u64,
         err: &anyhow::Error,
     ) -> CoreErrorDto {
-        let err_s = err.to_string();
-        crate::logger::log_error(&format!("core::{action}"), &err_s);
+        let dto = CoreErrorDto::from_anyhow_ref(err);
+        crate::logger::log_error(&format!("core::{action}"), &err.to_string());
         if self.store.matches_account_epoch(start_uin, start_epoch) {
             self.emit(CoreEvent::BoardActionFailed {
                 action: action.into(),
                 scope_id,
-                error: err_s.clone(),
+                error: dto.message.clone(),
+                reason: dto.reason,
+                params: dto.params.clone(),
             });
             // Best-effort session expiry transition; error is already returned to caller.
             let _ = self
                 .handle_rpc_expiry_if_needed(start_uin, start_epoch, err, BOARD_EXPIRY_NOTICE)
                 .await;
         }
-        CoreErrorDto::from_error(&err_s)
+        dto
     }
 
     pub(super) async fn refresh_group_board_and_pins(
@@ -276,10 +302,11 @@ impl CoreEngine {
     ) -> Result<(), CoreErrorDto> {
         let scope_id = Some(group_id.clone());
         if strip_group_prefix(group_id.trim()).is_empty() || topic_id.trim().is_empty() {
-            return Err(self.emit_board_invalid_input(
+            return Err(self.emit_board_invalid_reason(
                 "remove_group_topic",
                 scope_id,
-                "Mã nhóm hoặc mã mục bảng tin không hợp lệ",
+                crate::common::error::CoreErrorReason::InvalidBoardTopicId,
+                "invalid group id or board topic id",
             ));
         }
 
@@ -394,10 +421,11 @@ impl CoreEngine {
     ) -> Result<ReminderResponses, CoreErrorDto> {
         let scope_id = Some(event_id.clone());
         if event_id.trim().is_empty() {
-            return Err(self.emit_board_invalid_input(
+            return Err(self.emit_board_invalid_reason(
                 "list_reminder_responses",
                 scope_id,
-                "Mã nhắc hẹn không hợp lệ",
+                crate::common::error::CoreErrorReason::InvalidReminderId,
+                "invalid reminder id",
             ));
         }
 
@@ -431,10 +459,11 @@ impl CoreEngine {
     ) -> Result<(), CoreErrorDto> {
         let scope_id = Some(group_id.clone());
         if group_id.trim().is_empty() || event_id.trim().is_empty() {
-            return Err(self.emit_board_invalid_input(
+            return Err(self.emit_board_invalid_reason(
                 "respond_to_reminder",
                 scope_id,
-                "Mã nhóm hoặc nhắc hẹn không hợp lệ",
+                crate::common::error::CoreErrorReason::InvalidReminderId,
+                "invalid group id or reminder id",
             ));
         }
 
@@ -550,10 +579,11 @@ impl CoreEngine {
     ) -> Result<Vec<OneOnOneReminder>, CoreErrorDto> {
         let scope_id = Some(thread_id.clone());
         if thread_id.trim().is_empty() {
-            return Err(self.emit_board_invalid_input(
+            return Err(self.emit_board_invalid_reason(
                 "list_oneone_reminders",
                 scope_id,
-                "Mã hội thoại 1:1 không hợp lệ",
+                crate::common::error::CoreErrorReason::InvalidOneOnOneThreadId,
+                "invalid 1:1 conversation id",
             ));
         }
         let (s, start_uin, start_epoch) = self.session_rpc_context();
@@ -667,10 +697,11 @@ impl CoreEngine {
     ) -> Result<(), CoreErrorDto> {
         let scope_id = Some(thread_id.clone());
         if thread_id.trim().is_empty() || reminder_id.trim().is_empty() {
-            return Err(self.emit_board_invalid_input(
+            return Err(self.emit_board_invalid_reason(
                 "remove_oneone_reminder",
                 scope_id,
-                "Mã hội thoại hoặc mã nhắc hẹn không hợp lệ",
+                crate::common::error::CoreErrorReason::InvalidReminderId,
+                "invalid thread id or reminder id",
             ));
         }
         let (s, start_uin, start_epoch) = self.session_rpc_context();
@@ -758,17 +789,19 @@ impl CoreEngine {
     ) -> Result<(), CoreErrorDto> {
         let scope_id = Some(PERSONAL_TODOS_SCOPE.to_string());
         if task_id.trim().is_empty() {
-            return Err(self.emit_board_invalid_input(
+            return Err(self.emit_board_invalid_reason(
                 "update_personal_todo_status",
                 scope_id,
-                "Mã việc cần làm không hợp lệ",
+                crate::common::error::CoreErrorReason::InvalidTodoId,
+                "invalid todo task id",
             ));
         }
         if !matches!(status, 0 | 1) {
-            return Err(self.emit_board_invalid_input(
+            return Err(self.emit_board_invalid_reason(
                 "update_personal_todo_status",
                 scope_id,
-                "Trạng thái việc cần làm không hợp lệ",
+                crate::common::error::CoreErrorReason::InvalidTodoStatus,
+                "invalid todo status",
             ));
         }
         let (s, start_uin, start_epoch) = self.session_rpc_context();
@@ -796,10 +829,11 @@ impl CoreEngine {
     ) -> Result<(), CoreErrorDto> {
         let scope_id = Some(PERSONAL_TODOS_SCOPE.to_string());
         if task_id.trim().is_empty() {
-            return Err(self.emit_board_invalid_input(
+            return Err(self.emit_board_invalid_reason(
                 "delete_personal_todo",
                 scope_id,
-                "Mã việc cần làm không hợp lệ",
+                crate::common::error::CoreErrorReason::InvalidTodoId,
+                "invalid todo task id",
             ));
         }
         let (s, start_uin, start_epoch) = self.session_rpc_context();

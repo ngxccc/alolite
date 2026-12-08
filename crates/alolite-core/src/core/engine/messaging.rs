@@ -286,7 +286,11 @@ impl CoreEngine {
         let res =
             forward_message_with_client_id(&s, &target_id, target_is_group, &msg, client_id).await;
         if self.store.current_epoch() != start_epoch {
-            return Err(CoreErrorDto::from_error("Phiên đăng nhập đã thay đổi."));
+            return Err(CoreErrorDto::with_reason(
+                crate::common::error::CoreErrorCode::NotLoggedIn,
+                crate::common::error::CoreErrorReason::SessionChanged,
+                "session changed",
+            ));
         }
         match res {
             Ok(receipt) if receipt.is_ok() => {
@@ -601,7 +605,11 @@ impl CoreEngine {
             delete_message(&s, &to_id, is_group, &msg, target).await
         };
         if self.store.current_epoch() != start_epoch {
-            return Err(CoreErrorDto::from_error("Phiên đăng nhập đã thay đổi."));
+            return Err(CoreErrorDto::with_reason(
+                crate::common::error::CoreErrorCode::NotLoggedIn,
+                crate::common::error::CoreErrorReason::SessionChanged,
+                "session changed",
+            ));
         }
         match res {
             Ok(ack) if ack.is_ok() => {
@@ -615,7 +623,11 @@ impl CoreEngine {
                         Ok(())
                     }
                     Err(super::store_handle::StoreError::StaleEpoch) => {
-                        Err(CoreErrorDto::from_error("Phiên đăng nhập đã thay đổi."))
+                        Err(CoreErrorDto::with_reason(
+                            crate::common::error::CoreErrorCode::NotLoggedIn,
+                            crate::common::error::CoreErrorReason::SessionChanged,
+                            "session changed",
+                        ))
                     }
                     Err(e) => {
                         let user_msg = format!("Xóa tin nhắn cục bộ thất bại: {e}");

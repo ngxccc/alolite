@@ -440,6 +440,8 @@ pub enum CoreEvent {
         action: String,
         scope_id: Option<String>,
         error: String,
+        reason: Option<crate::common::error::CoreErrorReason>,
+        params: Option<std::collections::BTreeMap<String, String>>,
     },
 }
 
