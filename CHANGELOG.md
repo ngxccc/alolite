@@ -3,6 +3,107 @@
 Generated at release time from merged pull requests, by `bun run release`.
 Do not edit by hand; the sections come from the same generator as the GitHub release.
 
+## 0.6.0 - 2026-12-08
+
+<!-- Release notes generated using configuration in .github/release.yml at fd63416d8eb1a8107c2cce91919d3511d06231ef -->
+
+## What's Changed
+
+### Features
+
+- feat(core,ui): add scanURL link safety check before opening URLs by @ngxccc in https://github.com/ngxccc/alolite/pull/308
+- feat(sync,store): import Zalo PC .zl.zip backup archives with media (#253) by @ngxccc in https://github.com/ngxccc/alolite/pull/309
+- feat(auth,ui): sync account privacy and 2FA settings (#295) by @ngxccc in https://github.com/ngxccc/alolite/pull/310
+- feat(chat): support group admin delete and conversation delete anchors (#255) by @ngxccc in https://github.com/ngxccc/alolite/pull/311
+- feat(core,ui): sync conversation labels with Zalo server by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/304
+- feat(core,store): offline-first startup and conflict-safe mutation outbox by @ngxccc in https://github.com/ngxccc/alolite/pull/314
+- feat(stickers): support animated sticker sprite sheets (#254) by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/300
+- feat(core,protocol): sync zBusiness auto-reply rules with Zalo server (#294) by @ngxccc in https://github.com/ngxccc/alolite/pull/316
+- feat(core,protocol): add Zalo Polls wire models, endpoints, and CoreCommand/CoreEvent by @ngxccc in https://github.com/ngxccc/alolite/pull/315
+- feat(ui,chat): render interactive Zalo Poll cards and activity messages by @ngxccc in https://github.com/ngxccc/alolite/pull/319
+- feat(chat,core): add Priority/Other conversation tabs via archivedchat (#256) by @ngxccc in https://github.com/ngxccc/alolite/pull/322
+- feat(core,protocol): add zBusiness profile lookup, catalog/product APIs, and IPC by @ngxccc in https://github.com/ngxccc/alolite/pull/320
+- feat(core,protocol): sync quick messages CRUD with Zalo server by @ngxccc in https://github.com/ngxccc/alolite/pull/321
+- feat(ui): add Quick Messages CRUD + /keyword composer popup and zBusiness settings tab by @ngxccc in https://github.com/ngxccc/alolite/pull/324
+- feat(chat,core): preserve recalled messages locally with indicator by @ngxccc in https://github.com/ngxccc/alolite/pull/323
+- feat(chat): add unread-reaction jump button and remove duplicate typing toggle by @ngxccc in https://github.com/ngxccc/alolite/pull/326
+- feat(chat,ui): parse and render rich message cards (location, e-card, OA, bank card) by @ngxccc in https://github.com/ngxccc/alolite/pull/342
+- feat(chat,ui): render rich-text (rtf) formatting and add composer styling (#330) by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/347
+- feat(desktop): unslop UI audit fixes, Cobalt brand accent, and single contacts search by @ngxccc in https://github.com/ngxccc/alolite/pull/352
+- feat(chat,ui): persist per-thread unsent message drafts and show [Nháp] indicator by @ngxccc in https://github.com/ngxccc/alolite/pull/353
+- feat(chat): add multi-select message mode (#331) by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/357
+- feat(chat): add incoming typing indicator and privacy toggles (#335) by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/358
+- feat(ui): add anti-peeking blur mode for sidebar and chat (#337) by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/355
+- feat(core,ui): support group board notes, reminders, and pinned topics (#297) by @ngxccc in https://github.com/ngxccc/alolite/pull/348
+- feat(core,ui): add 1:1 reminders and personal todos in InfoDrawer (#297) by @ngxccc in https://github.com/ngxccc/alolite/pull/349
+- feat(desktop,ui): add cross-platform region screenshot capture and Ctrl+Alt+S shortcut by @ngxccc in https://github.com/ngxccc/alolite/pull/343
+- feat(ui): add built-in canvas annotation editor for screenshots and images by @ngxccc in https://github.com/ngxccc/alolite/pull/344
+- feat(desktop,ui): add cross-platform on-device OCR for screenshots by @ngxccc in https://github.com/ngxccc/alolite/pull/345
+
+### Bug Fixes
+
+- fix(auth,ui): unblock QR login finalization and surface auth failures by @ngxccc in https://github.com/ngxccc/alolite/pull/312
+- fix(chat,protocol): stop defaulting peer presence to online by @ngxccc in https://github.com/ngxccc/alolite/pull/313
+- fix(desktop): use synchronous main with tauri::async_runtime::set by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/325
+- fix(chat,core): fix reply quote sync, auto-focus composer, and hover background by @ngxccc in https://github.com/ngxccc/alolite/pull/354
+- fix(ui): register Windows AUMID and suspend active thread when closed to tray by @ngxccc in https://github.com/ngxccc/alolite/pull/351
+- fix(desktop): use XDG themed app_icon and ImagePath fallback on Linux by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/356
+- fix(ci): bundle WebKitGTK and GTK3 runtime libs in Linux AppImage by @ngxccc in https://github.com/ngxccc/alolite/pull/378
+- fix(ui): restore uint8ArrayToBase64 export used by OCR modal by @ngxccc in https://github.com/ngxccc/alolite/pull/383
+- fix(core,ui): filter dissolved groups, exclude hidden unread, and add app reset by @ngxccc in https://github.com/ngxccc/alolite/pull/397
+
+### Performance
+
+- perf(core,build): serialize OS keyring ops on bounded worker and optimize dev codec/crypto crates by @ngxccc in https://github.com/ngxccc/alolite/pull/393
+- perf(ui): add active thread window budget, inactive thread eviction, and threadGeneration by @ngxccc in https://github.com/ngxccc/alolite/pull/394
+- perf(build,bench): enable fat LTO release profile and add active-window navigation benchmarks by @ngxccc in https://github.com/ngxccc/alolite/pull/395
+
+### Refactors
+
+- refactor(core,ui): typed core errors, explicit event stages, and architecture guardrails by @ngxccc in https://github.com/ngxccc/alolite/pull/359
+- refactor(core,ui): typed CoreErrorReason with params interpolation and product.rs migration by @ngxccc in https://github.com/ngxccc/alolite/pull/361
+- refactor(core): extract frontend error-dictionary and migrate protocol/business errors (ratchet 114 -> 87) by @ngxccc in https://github.com/ngxccc/alolite/pull/362
+- refactor(core): migrate social, session, sync, and wire errors to CoreErrorReason (ratchet 62 -> 33) by @ngxccc in https://github.com/ngxccc/alolite/pull/370
+- refactor(core): eliminate remaining Vietnamese error constructors (ratchet 33 -> 0) by @ngxccc in https://github.com/ngxccc/alolite/pull/371
+- refactor(core): close typed error pipeline and harden dispatch/constructor guardrails by @ngxccc in https://github.com/ngxccc/alolite/pull/373
+- refactor(desktop): decompose chat composer into focused subcomponents and triggers hook by @ngxccc in https://github.com/ngxccc/alolite/pull/374
+- refactor(core): split core/ipc.rs into focused submodules by @ngxccc in https://github.com/ngxccc/alolite/pull/375
+- refactor(desktop): decompose threads-sidebar into search hook, header, search results, and thread row by @ngxccc in https://github.com/ngxccc/alolite/pull/376
+- refactor(core): split core/engine/sync_pipeline.rs into focused submodules by @ngxccc in https://github.com/ngxccc/alolite/pull/377
+- refactor(core): split core/engine/store_handle.rs into focused submodules by @ngxccc in https://github.com/ngxccc/alolite/pull/379
+- refactor(desktop): prune legacy internal APIs and dead exports by @ngxccc in https://github.com/ngxccc/alolite/pull/380
+- refactor(core): prune dead pre-Tauri and superseded internal APIs by @ngxccc in https://github.com/ngxccc/alolite/pull/381
+- refactor(core): prune dead protocol and call internal APIs by @ngxccc in https://github.com/ngxccc/alolite/pull/382
+- refactor(core): deduplicate ws_ingest stale outcome, offline outbox enqueue, and thread summary sync by @ngxccc in https://github.com/ngxccc/alolite/pull/384
+- refactor(arch): migrate TS/TSX guardrails and TS comment check to TypeScript AST by @ngxccc in https://github.com/ngxccc/alolite/pull/385
+- refactor(arch): migrate Rust guardrails and Rust comment check to Tree-sitter AST by @ngxccc in https://github.com/ngxccc/alolite/pull/386
+- refactor(ui): decompose user-profile-modal and shared/domain/threads into focused submodules by @ngxccc in https://github.com/ngxccc/alolite/pull/388
+- refactor(core,desktop): split state/notifications and threads/mutations into focused submodules by @ngxccc in https://github.com/ngxccc/alolite/pull/389
+- refactor(core): split call_media/engine and messaging/send into focused submodules by @ngxccc in https://github.com/ngxccc/alolite/pull/390
+- refactor(core,ui,checks): deduplicate shared helpers and enforce AST anti-duplication guards by @ngxccc in https://github.com/ngxccc/alolite/pull/391
+- refactor(core,checks): consolidate http url helpers, add AST rules, and remove legacy hidden PIN migration by @ngxccc in https://github.com/ngxccc/alolite/pull/392
+- refactor(ui,checks): separate frontend types and constants into dedicated files with AST guard by @ngxccc in https://github.com/ngxccc/alolite/pull/396
+- refactor(core): separate types and constants in heavy Rust modules by @ngxccc in https://github.com/ngxccc/alolite/pull/398
+
+### Maintenance
+
+- chore(harness): add QC Gates and drop area dropdown in issue templates by @ngxccc in https://github.com/ngxccc/alolite/pull/318
+- ci(linux): upgrade CI container and GitHub Actions runners to Ubuntu 24.04 by @ngxccc in https://github.com/ngxccc/alolite/pull/387
+
+### Documentation
+
+- docs(re-notes): document ZaloCap helper IPC, annotation UX, and ZOCRPIP1 OCR protocol by @ngxccc in https://github.com/ngxccc/alolite/pull/261
+- docs(re-notes): document multi-device call sync, screen-share signaling, and rich card schemas by @ngxccc in https://github.com/ngxccc/alolite/pull/263
+- docs(re-notes): document animated sticker sprites, delete anchors, and priority/archived tabs by @ngxccc in https://github.com/ngxccc/alolite/pull/268
+- docs(re-notes): document Zalo PC .zl.zip backup container format and key derivation by @ngxccc in https://github.com/ngxccc/alolite/pull/269
+- docs(re-notes): add remaining RE specs for polls/board, business/scanURL, E2EE attachments, and labels/privacy by @ngxccc in https://github.com/ngxccc/alolite/pull/271
+
+### Other Changes
+
+- refactor(core): migrate protocol/messaging errors to CoreErrorReason (ratchet 87 -> 62) by @ngxccc in https://github.com/ngxccc/alolite/pull/363
+
+**Full Changelog**: https://github.com/ngxccc/alolite/compare/v0.5.0...v0.6.0
+
 ## 0.5.0 - 2026-12-05
 
 <!-- Release notes generated using configuration in .github/release.yml at b0719a3f0e74adc50946a544c492e7b21304d3ee -->
