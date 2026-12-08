@@ -1,5 +1,6 @@
 use super::CoreEngine;
 use crate::core::events::CoreEvent;
+use crate::core::ipc::{CoreErrorCode, CoreErrorDto, CoreErrorReason};
 use crate::protocol::social::friends::{
     accept_friend_request, block_user, check_friendship_status, dismiss_friend_recommendation,
     find_user_by_phone, get_incoming_friend_requests, get_user_online_status, get_user_profile,
@@ -50,39 +51,62 @@ impl CoreEngine {
         }
     }
 
-    pub async fn block_user(&self, user_id: String) -> Result<(), String> {
+    pub async fn block_user(&self, user_id: String) -> Result<(), CoreErrorDto> {
         let s = self.session_snapshot();
-        let ack = block_user(&s, &user_id).await.map_err(|e| e.to_string())?;
+        let ack = block_user(&s, &user_id)
+            .await
+            .map_err(CoreErrorDto::from_anyhow)?;
         if !ack.is_ok() {
-            return Err(ack
-                .error_message
-                .unwrap_or_else(|| "Không thể chặn người dùng".into()));
+            return Err(match ack.error_message {
+                Some(msg) if !msg.trim().is_empty() => {
+                    CoreErrorDto::new(CoreErrorCode::Protocol, msg)
+                }
+                _ => CoreErrorDto::with_reason(
+                    CoreErrorCode::Protocol,
+                    CoreErrorReason::BlockUserFailed,
+                    "failed to block user",
+                ),
+            });
         }
         Ok(())
     }
 
-    pub async fn unblock_user(&self, user_id: String) -> Result<(), String> {
+    pub async fn unblock_user(&self, user_id: String) -> Result<(), CoreErrorDto> {
         let s = self.session_snapshot();
         let ack = unblock_user(&s, &user_id)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(CoreErrorDto::from_anyhow)?;
         if !ack.is_ok() {
-            return Err(ack
-                .error_message
-                .unwrap_or_else(|| "Không thể bỏ chặn".into()));
+            return Err(match ack.error_message {
+                Some(msg) if !msg.trim().is_empty() => {
+                    CoreErrorDto::new(CoreErrorCode::Protocol, msg)
+                }
+                _ => CoreErrorDto::with_reason(
+                    CoreErrorCode::Protocol,
+                    CoreErrorReason::UnblockUserFailed,
+                    "failed to unblock user",
+                ),
+            });
         }
         Ok(())
     }
 
-    pub async fn remove_friend(&self, user_id: String) -> Result<(), String> {
+    pub async fn remove_friend(&self, user_id: String) -> Result<(), CoreErrorDto> {
         let s = self.session_snapshot();
         let ack = remove_friend(&s, &user_id)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(CoreErrorDto::from_anyhow)?;
         if !ack.is_ok() {
-            return Err(ack
-                .error_message
-                .unwrap_or_else(|| "Không thể xóa kết bạn".into()));
+            return Err(match ack.error_message {
+                Some(msg) if !msg.trim().is_empty() => {
+                    CoreErrorDto::new(CoreErrorCode::Protocol, msg)
+                }
+                _ => CoreErrorDto::with_reason(
+                    CoreErrorCode::Protocol,
+                    CoreErrorReason::RemoveFriendFailed,
+                    "failed to remove friend",
+                ),
+            });
         }
         self.emit(CoreEvent::FriendStatusChecked {
             user_id,
@@ -97,15 +121,22 @@ impl CoreEngine {
         user_id: String,
         reason: i64,
         content: Option<String>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CoreErrorDto> {
         let s = self.session_snapshot();
         let ack = report_user(&s, &user_id, reason, content.as_deref())
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(CoreErrorDto::from_anyhow)?;
         if !ack.is_ok() {
-            return Err(ack
-                .error_message
-                .unwrap_or_else(|| "Không thể gửi báo cáo".into()));
+            return Err(match ack.error_message {
+                Some(msg) if !msg.trim().is_empty() => {
+                    CoreErrorDto::new(CoreErrorCode::Protocol, msg)
+                }
+                _ => CoreErrorDto::with_reason(
+                    CoreErrorCode::Protocol,
+                    CoreErrorReason::ReportUserFailed,
+                    "failed to report user",
+                ),
+            });
         }
         Ok(())
     }

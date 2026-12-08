@@ -1147,10 +1147,8 @@ impl CoreEngine {
             .unwrap_or_default()
     }
 
-    pub async fn delete_saved_account(&self, uin: &str) -> Result<(), String> {
-        let valid_uin = crate::common::data_dir::validate_account_id(uin)
-            .map_err(|e| e.to_string())?
-            .to_string();
+    pub async fn delete_saved_account(&self, uin: &str) -> anyhow::Result<()> {
+        let valid_uin = crate::common::data_dir::validate_account_id(uin)?.to_string();
         if self.store.active_uin() == valid_uin {
             self.store.bump_epoch();
         }
@@ -1158,9 +1156,9 @@ impl CoreEngine {
         let paths = self.paths.clone();
         tokio::task::spawn_blocking(move || {
             store.invalidate_pool_for_uin_blocking(&valid_uin);
-            svc_delete_saved_account(&paths, &valid_uin).map_err(|e| e.to_string())
+            svc_delete_saved_account(&paths, &valid_uin)
         })
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| anyhow::anyhow!("delete saved account task failed: {e}"))?
     }
 }

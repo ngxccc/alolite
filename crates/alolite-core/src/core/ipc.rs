@@ -501,6 +501,10 @@ pub enum CoreEventDto {
         action: String,
         scope_id: Option<String>,
         error: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<CoreErrorReason>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        params: Option<std::collections::BTreeMap<String, String>>,
     },
 }
 
@@ -1022,10 +1026,14 @@ impl From<CoreEvent> for CoreEventDto {
                 action,
                 scope_id,
                 error,
+                reason,
+                params,
             } => Self::BoardActionFailed {
                 action,
                 scope_id,
                 error,
+                reason,
+                params,
             },
         }
     }
@@ -1099,6 +1107,32 @@ mod tests {
         let diag = engine.dev_diagnostics();
         assert_eq!(diag.crypto.zpw_ver, crate::session::ZPW_VER);
         assert_eq!(diag.crypto.param_cipher_key_len, 32);
+    }
+
+    #[test]
+    fn core_error_dto_with_reason_and_not_logged_in_preserve_typed_fields() {
+        let dto = CoreErrorDto::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::UnsupportedImageSourceScheme,
+            "unsupported image source scheme 'ftp:'",
+        )
+        .with_param("scheme", "ftp");
+        assert_eq!(dto.code, CoreErrorCode::InvalidInput);
+        assert_eq!(
+            dto.reason,
+            Some(CoreErrorReason::UnsupportedImageSourceScheme)
+        );
+        assert_eq!(
+            dto.params
+                .as_ref()
+                .and_then(|p| p.get("scheme"))
+                .map(String::as_str),
+            Some("ftp")
+        );
+
+        let not_logged_in = CoreErrorDto::not_logged_in();
+        assert_eq!(not_logged_in.code, CoreErrorCode::NotLoggedIn);
+        assert_eq!(not_logged_in.reason, Some(CoreErrorReason::NotLoggedIn));
     }
 
     #[test]
@@ -1255,11 +1289,32 @@ impl CoreErrorDto {
         }
     }
 
+    pub fn with_reason(
+        code: CoreErrorCode,
+        reason: CoreErrorReason,
+        message: impl Into<String>,
+    ) -> Self {
+        let raw = message.into();
+        Self {
+            code,
+            message: sanitize_user_error_message(&raw),
+            reason: Some(reason),
+            params: None,
+        }
+    }
+
+    pub fn with_param(mut self, key: impl Into<String>, value: impl ToString) -> Self {
+        self.params
+            .get_or_insert_with(std::collections::BTreeMap::new)
+            .insert(key.into(), value.to_string());
+        self
+    }
+
     pub fn not_logged_in() -> Self {
         Self {
             code: CoreErrorCode::NotLoggedIn,
-            message: "Chưa đăng nhập".to_string(),
-            reason: None,
+            message: "not logged in".to_string(),
+            reason: Some(CoreErrorReason::NotLoggedIn),
             params: None,
         }
     }

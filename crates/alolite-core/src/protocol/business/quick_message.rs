@@ -669,10 +669,19 @@ pub async fn list_quick_messages(
                     cursor: 0,
                 });
             }
-            return Err(map_quick_message_api_error(
-                e,
-                "Không thể tải danh sách tin nhắn nhanh",
-            ));
+            let mapped = map_quick_message_api_error(e, "failed to load quick messages");
+            if mapped
+                .downcast_ref::<SessionError>()
+                .is_some_and(|se| se.message == "failed to load quick messages")
+            {
+                return Err(TypedCoreError::with_reason(
+                    CoreErrorCode::Protocol,
+                    CoreErrorReason::QuickMessagesLoadFailed,
+                    "failed to load quick messages",
+                )
+                .into());
+            }
+            return Err(mapped);
         }
     };
     parse_list_response(&resp, local_version)
