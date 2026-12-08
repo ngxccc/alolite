@@ -85,16 +85,6 @@ impl CoreErrorDto {
         }
     }
 
-    /// `INV-7` single active call guard.
-    pub fn call_already_active(message: impl Into<String>) -> Self {
-        Self {
-            code: CoreErrorCode::CallAlreadyActive,
-            message: message.into(),
-            reason: None,
-            params: None,
-        }
-    }
-
     pub fn invalid_input(message: impl Into<String>) -> Self {
         Self {
             code: CoreErrorCode::InvalidInput,

@@ -9,9 +9,7 @@ pub use contact::{
     avatar_file_key, avatar_http_url_count, avatar_url_time, is_generic_thread_name,
     should_replace_avatar, threads_represent_same_contact,
 };
-pub use entity::{
-    sidebar_sender_id, GroupSettings, SidebarFontStyle, SidebarMember, SidebarPresentation, Thread,
-};
+pub use entity::{GroupSettings, SidebarMember, SidebarPresentation, Thread};
 pub use labels::{ConversationLabel, ConversationLabelsSnapshot};
 pub(super) use merge::MessageIdentityIndex;
 pub use merge::{deduplicate_threads, merge_sent_message, merge_thread_into};

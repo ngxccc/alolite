@@ -168,18 +168,6 @@ impl Session {
         Ok(self.maybe_decrypt(resp, self.session_key_bytes()).await)
     }
 
-    pub async fn api_get_id(&self, command_id: u32, params: Option<&Value>) -> Result<Value> {
-        let spec = crate::protocol::registry::lookup_command(command_id)
-            .ok_or_else(|| anyhow::anyhow!("unknown Zalo HTTP commandId: {command_id}"))?;
-        self.api_get(spec, params).await
-    }
-
-    pub async fn api_post_id(&self, command_id: u32, params: Option<&Value>) -> Result<Value> {
-        let spec = crate::protocol::registry::lookup_command(command_id)
-            .ok_or_else(|| anyhow::anyhow!("unknown Zalo HTTP commandId: {command_id}"))?;
-        self.api_post(spec, params).await
-    }
-
     /// Execute an authenticated multipart `POST` with AES-encrypted `params` in the query string (`INV-1`, `INV-2`).
     pub async fn api_post_multipart(
         &self,

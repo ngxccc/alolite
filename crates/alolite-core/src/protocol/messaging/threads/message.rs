@@ -3,8 +3,6 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::endpoints;
-use crate::protocol::messaging::attachments::extract_link_info;
 use crate::protocol::messaging::model::{
     CallOutcome, DeliveryState, MessageKind, UnreadPolicy, WireMessageRef,
 };
@@ -12,7 +10,6 @@ use crate::protocol::messaging::reactions::{
     legacy_emojis, merge_untracked_snapshot, parse_reactions, ReactionEvent,
     ReactionSnapshotProvenance, ReactionSummary, ReactionVersion,
 };
-use crate::protocol::wire::{val_i64, WireData};
 
 pub const RECALLED_PLACEHOLDER: &str = "[Tin nhắn đã thu hồi]";
 
@@ -107,29 +104,6 @@ pub struct ChatMessage {
     pub history_source: Option<Value>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub resolved_mention_uids: BTreeMap<String, String>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct HistoryMediaWireData {
-    #[serde(rename = "msgType")]
-    pub msg_type: Option<Value>,
-    #[serde(rename = "meta")]
-    pub meta: Option<Value>,
-}
-
-impl HistoryMediaWireData {
-    pub fn source_kind(&self) -> Option<&'static str> {
-        match val_i64(self.msg_type.as_ref()) {
-            Some(2..=4) => Some("Hình ảnh Zalo"),
-            Some(19) => Some("Video Zalo"),
-            _ => None,
-        }
-    }
-
-    pub fn first_attachment(&self) -> Option<&Value> {
-        self.meta.as_ref()?.get("attachsList")?.as_array()?.first()
-    }
 }
 
 impl ChatMessage {
@@ -346,51 +320,6 @@ impl ChatMessage {
         changed
     }
 
-    /// Repair cached media metadata without changing captions or signed URL bytes.
-    pub fn hydrate_media_metadata(&mut self) -> bool {
-        if self.text == "[Tin nhắn đã thu hồi]" {
-            return false;
-        }
-        let before = (
-            self.link_url.clone(),
-            self.link_thumb.clone(),
-            self.link_src.clone(),
-        );
-        let media = self
-            .history_source
-            .as_ref()
-            .map(HistoryMediaWireData::from_value);
-        let source_kind = media.as_ref().and_then(HistoryMediaWireData::source_kind);
-        if let Some(media) = &media {
-            if let Some(attachment) = media.first_attachment() {
-                let (url, _, _, thumb, _) = extract_link_info(attachment);
-                if self.link_url.is_none() {
-                    self.link_url = url;
-                }
-                if self.link_thumb.is_none() {
-                    self.link_thumb = thumb;
-                }
-            }
-        }
-        let label_kind = match self.text.trim() {
-            "[Photo]" | "[Hình ảnh]" => Some("Hình ảnh Zalo"),
-            "[Video]" => Some("Video Zalo"),
-            _ => None,
-        };
-        if let Some(kind) = source_kind.or(label_kind) {
-            self.link_src = Some(kind.into());
-            if kind == "Hình ảnh Zalo" && self.link_thumb.is_none() {
-                self.link_thumb = self.link_url.clone();
-            }
-        }
-        before
-            != (
-                self.link_url.clone(),
-                self.link_thumb.clone(),
-                self.link_src.clone(),
-            )
-    }
-
     pub fn is_recalled_message(&self) -> bool {
         self.is_recalled
             || self.kind == MessageKind::Recall
@@ -499,32 +428,5 @@ impl ChatMessage {
         }
         self.is_pinned = self.is_pinned || msg.is_pinned;
         self.is_starred = self.is_starred || msg.is_starred;
-    }
-
-    pub fn sticker_image_url(&self) -> Option<String> {
-        let sid = self.sticker_id?;
-        if sid == 0 {
-            return None;
-        }
-        if self.sticker_cate_id == Some(0) && (1..=30).contains(&sid) {
-            Some(format!(
-                "{}/{sid}.png",
-                endpoints::STICKER_DEFAULT_THUMB_BASE
-            ))
-        } else {
-            Some(format!(
-                "{}?eid={sid}&size=130",
-                endpoints::STICKER_WEBPC_BASE
-            ))
-        }
-    }
-
-    pub fn sticker_cache_key(&self) -> Option<String> {
-        let sid = self.sticker_id?;
-        if sid == 0 {
-            return None;
-        }
-        let cid = self.sticker_cate_id.unwrap_or(0);
-        Some(format!("stk_{cid}_{sid}"))
     }
 }

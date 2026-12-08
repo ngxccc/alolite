@@ -433,18 +433,6 @@ impl StoreHandle {
         .flatten()
     }
 
-    pub async fn load_group_history_for(
-        &self,
-        uin: &str,
-        group_id: &str,
-        is_group: bool,
-        limit: usize,
-    ) -> Option<Thread> {
-        self.load_thread_history_page_for(uin, group_id, is_group, None, limit)
-            .await
-            .map(|(thread, _, _)| thread)
-    }
-
     pub async fn persist_single_thread_for(
         &self,
         uin: &str,

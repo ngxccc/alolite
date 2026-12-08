@@ -16,20 +16,10 @@ use crate::core::stickers::{
     builtin_pack_stickers, load_custom_sticker_packs, FEATURED_PACK_TABS, ONION_STICKERS,
     POPULAR_STICKERS,
 };
-use crate::services::native_notifications::{request_if_user_action, status as notif_status};
 use crate::services::updater::{apply_github_release_update, fetch_github_latest_release};
 use crate::storage::MessageStore;
 
 impl CoreEngine {
-    pub async fn read_notification_auth(&self, request_id: u64, request: bool) {
-        let result = if request {
-            request_if_user_action(true).await
-        } else {
-            notif_status().await
-        };
-        self.emit(CoreEvent::NotificationAuthorization { request_id, result });
-    }
-
     pub async fn check_for_updates(&self, silent: bool) {
         let res = fetch_github_latest_release().await;
         self.emit(CoreEvent::UpdateCheckFinished {
