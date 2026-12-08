@@ -134,10 +134,32 @@ export interface ScreenshotShortcutInfo {
   cli_command: string;
 }
 
+// Mirrors `OcrLineDto` in `crates/alolite-desktop/src/screenshot/ocr.rs`.
+export interface OcrLineDto {
+  text: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 // Mirrors `OcrResult` in `crates/alolite-desktop/src/screenshot/ocr.rs`.
 export interface OcrResult {
   text: string;
   engine: string;
+  image_width: number;
+  image_height: number;
+  lines: OcrLineDto[];
+}
+
+export const OCR_PROGRESS_EVENT = "ocr-progress";
+
+// Mirrors `OcrProgressDto` in `crates/alolite-desktop/src/screenshot/ocr.rs`.
+export interface OcrProgressDto {
+  stage: "downloading" | "recognizing";
+  model: string | null;
+  downloaded_bytes: number;
+  total_bytes: number | null;
 }
 
 // Mirrors `DeepLinkAction` in `crates/alolite-desktop/src/deep_link.rs`.
@@ -234,6 +256,12 @@ export const ipc = {
         }),
   extractTextFromImage: (bytesBase64: string): Promise<OcrResult> =>
     call<OcrResult>("extract_text_from_image", { bytesBase64 }),
+  cancelOcrExtraction: (): Promise<void> =>
+    isTauriRuntime() ? call<void>("cancel_ocr_extraction") : Promise.resolve(),
+  listenOcrProgress: (cb: (progress: OcrProgressDto) => void): Promise<UnlistenFn> =>
+    isTauriRuntime()
+      ? listen<OcrProgressDto>(OCR_PROGRESS_EVENT, (event) => cb(event.payload))
+      : Promise.resolve(() => undefined),
 
   bootstrapState: () => call<CoreBootstrapSnapshot>("bootstrap_state"),
   requestQr: () => dispatch({ type: "RequestQr" }),

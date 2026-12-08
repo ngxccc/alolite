@@ -361,11 +361,23 @@ describe("shared/commands stateless IPC dispatchers", () => {
       ...getIpcClient(),
       extractTextFromImage: (bytesBase64) => {
         received = bytesBase64;
-        return Promise.resolve({ text: "Xin chào AloLite", engine: "tesseract (vie+eng)" });
+        return Promise.resolve({
+          text: "Xin chào AloLite",
+          engine: "tesseract (vie+eng)",
+          image_width: 0,
+          image_height: 0,
+          lines: [],
+        });
       },
     });
     const res = await extractTextFromImage("iVBORw0KGgo=");
     expect(received).toBe("iVBORw0KGgo=");
-    expect(res).toEqual({ text: "Xin chào AloLite", engine: "tesseract (vie+eng)" });
+    expect(res).toEqual({
+      text: "Xin chào AloLite",
+      engine: "tesseract (vie+eng)",
+      image_width: 0,
+      image_height: 0,
+      lines: [],
+    });
   });
 });

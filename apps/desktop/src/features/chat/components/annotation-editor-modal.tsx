@@ -32,7 +32,14 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { extractTextFromImage, formatIpcError } from "@/shared/commands";
+import {
+  cancelOcrExtraction,
+  extractTextFromImage,
+  formatIpcError,
+  listenOcrProgress,
+  type OcrLineDto,
+  type OcrProgressDto,
+} from "@/shared/commands";
 import { Button } from "@/shared/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/shared/ui/dialog";
 import { Input } from "@/shared/ui/input";
@@ -190,7 +197,9 @@ export function AnnotationEditorModal({
   const [isPanning, setIsPanning] = useState<boolean>(false);
   const [exporting, setExporting] = useState<boolean>(false);
   const [ocrLoading, setOcrLoading] = useState<boolean>(false);
+  const [ocrProgress, setOcrProgress] = useState<OcrProgressDto | null>(null);
   const [ocrText, setOcrText] = useState<string | null>(null);
+  const [ocrLines, setOcrLines] = useState<OcrLineDto[]>([]);
   const [ocrEngine, setOcrEngine] = useState<string>("");
 
   const setTextDraft = useCallback(
@@ -232,7 +241,9 @@ export function AnnotationEditorModal({
         setZoom(1);
         setPan({ x: 0, y: 0 });
         setOcrText(null);
+        setOcrLines([]);
         setOcrEngine("");
+        setOcrProgress(null);
       },
       { once: true },
     );
@@ -240,12 +251,34 @@ export function AnnotationEditorModal({
     return () => {
       cancelled = true;
       ocrRequestIdRef.current += 1;
+      void cancelOcrExtraction();
+      setOcrLoading(false);
+      setOcrProgress(null);
       if (cacheCanvasRef.current) {
         cacheCanvasRef.current.width = 0;
         cacheCanvasRef.current.height = 0;
       }
     };
   }, [open, attachment.previewUrl, attachment.fileName, setTextDraft]);
+
+  useEffect(() => {
+    if (!open || !ocrLoading) return;
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    void listenOcrProgress((progress) => {
+      if (active) setOcrProgress(progress);
+    }).then((fn) => {
+      if (active) {
+        unlisten = fn;
+      } else {
+        fn();
+      }
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [open, ocrLoading]);
 
   // Layer 1: Rebuild offscreen cache ONLY when committed ops, hiddenOpIndex, or image changes
   useEffect(() => {
@@ -823,12 +856,22 @@ export function AnnotationEditorModal({
 
   const resolvedFileName = sanitizeFileName(fileNameDraft, attachment.fileName || "screenshot.png");
 
+  const handleCancelOcr = () => {
+    if (!ocrLoading) return;
+    ocrRequestIdRef.current += 1;
+    setOcrLoading(false);
+    setOcrProgress(null);
+    void cancelOcrExtraction();
+    useUIStore.getState().showToast("Đã hủy nhận diện văn bản.", "info");
+  };
+
   const handleRunOcr = async () => {
     const img = imageRef.current;
     if (!img || ocrLoading) return;
     const reqId = ocrRequestIdRef.current + 1;
     ocrRequestIdRef.current = reqId;
     setOcrLoading(true);
+    setOcrProgress(null);
     try {
       const opsToExport = resolveOpsWithActiveTextDraft();
       const { bytes } = await exportAnnotatedPngBlob(img, opsToExport, appliedCrop);
@@ -837,10 +880,20 @@ export function AnnotationEditorModal({
       const extracted = result.text.trim();
       if (!extracted) {
         setOcrText(null);
+        setOcrLines([]);
         useUIStore.getState().showToast("Không tìm thấy văn bản trong ảnh.", "info");
         return;
       }
+      const offsetX = appliedCrop?.x ?? 0;
+      const offsetY = appliedCrop?.y ?? 0;
       setOcrText(extracted);
+      setOcrLines(
+        result.lines.map((line) => ({
+          ...line,
+          x: line.x + offsetX,
+          y: line.y + offsetY,
+        })),
+      );
       setOcrEngine(result.engine);
     } catch (err) {
       if (ocrRequestIdRef.current !== reqId) return;
@@ -848,6 +901,7 @@ export function AnnotationEditorModal({
     } finally {
       if (ocrRequestIdRef.current === reqId) {
         setOcrLoading(false);
+        setOcrProgress(null);
       }
     }
   };
@@ -1279,6 +1333,65 @@ export function AnnotationEditorModal({
                     : "cursor-crosshair",
               )}
             />
+            {ocrLines.length > 0 && imageSize ? (
+              <div
+                aria-label="Lớp văn bản OCR trên ảnh"
+                onPointerDown={(e) => {
+                  if (!spacePressed) {
+                    e.stopPropagation();
+                  }
+                }}
+                className={cn(
+                  "absolute inset-0 z-10",
+                  spacePressed ? "pointer-events-none" : "pointer-events-auto",
+                )}
+              >
+                {ocrLines.map((line, index) => {
+                  const rawCanvasWidth = canvasRef.current?.clientWidth ?? 0;
+                  const rawCanvasHeight = canvasRef.current?.clientHeight ?? 0;
+                  const canvasWidth = rawCanvasWidth > 0 ? rawCanvasWidth : imageSize.width;
+                  const canvasHeight = rawCanvasHeight > 0 ? rawCanvasHeight : imageSize.height;
+                  const scaledFontSize = Math.max(
+                    8,
+                    Math.round(line.height * 0.55 * (canvasHeight / imageSize.height)),
+                  );
+                  const boxCssWidth = line.width * (canvasWidth / imageSize.width);
+                  const ctx = canvasRef.current?.getContext("2d");
+                  let scaleX = 1;
+                  if (ctx && boxCssWidth > 0) {
+                    ctx.font = `${scaledFontSize}px sans-serif`;
+                    const measured = ctx.measureText(line.text).width;
+                    if (measured > 0) {
+                      scaleX = boxCssWidth / measured;
+                    }
+                  }
+                  return (
+                    <div
+                      key={`${index}-${Math.round(line.x)}-${Math.round(line.y)}`}
+                      title={line.text}
+                      style={{
+                        left: `${(line.x / imageSize.width) * 100}%`,
+                        top: `${(line.y / imageSize.height) * 100}%`,
+                        width: `${(line.width / imageSize.width) * 100}%`,
+                        height: `${(line.height / imageSize.height) * 100}%`,
+                      }}
+                      className="absolute flex cursor-text items-center overflow-hidden rounded-[3px] border border-primary/40 bg-primary/5 transition-colors hover:border-primary hover:bg-primary/15"
+                    >
+                      <span
+                        style={{
+                          fontSize: `${scaledFontSize}px`,
+                          fontFamily: "sans-serif",
+                          transform: `scaleX(${scaleX})`,
+                        }}
+                        className="inline-block origin-left leading-none whitespace-pre text-transparent select-text selection:bg-primary/35 selection:text-transparent"
+                      >
+                        {line.text}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
           </div>
 
           {/* Crop action bar */}
@@ -1407,9 +1520,76 @@ export function AnnotationEditorModal({
           ) : null}
         </div>
 
-        {/* Floating OCR result panel */}
-        {ocrText !== null ? (
-          <div className="fixed right-4 bottom-20 z-30 flex w-80 max-w-[92vw] flex-col gap-2 rounded-xl border border-border bg-popover/95 p-3 shadow-2xl backdrop-blur-md">
+        {/* Floating OCR progress & cancel banner */}
+        {ocrLoading ? (
+          <div className="fixed top-16 right-4 z-30 flex items-center gap-3 rounded-xl border border-border bg-popover/95 px-3 py-2 text-xs text-foreground shadow-2xl backdrop-blur-md">
+            <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" aria-hidden="true" />
+            <span className="tabular-nums">
+              {ocrProgress?.stage === "downloading"
+                ? (() => {
+                    const dlMb = (ocrProgress.downloaded_bytes / (1024 * 1024)).toFixed(1);
+                    if (ocrProgress.total_bytes && ocrProgress.total_bytes > 0) {
+                      const totalMb = (ocrProgress.total_bytes / (1024 * 1024)).toFixed(1);
+                      const pct = Math.min(
+                        100,
+                        Math.round((ocrProgress.downloaded_bytes / ocrProgress.total_bytes) * 100),
+                      );
+                      return `Đang tải model OCR (${ocrProgress.model ?? ""}): ${dlMb}/${totalMb} MB (${pct}%)`;
+                    }
+                    return `Đang tải model OCR (${ocrProgress.model ?? ""}): ${dlMb} MB`;
+                  })()
+                : "Đang nhận diện văn bản..."}
+            </span>
+            <Button type="button" variant="outline" size="xs" onClick={handleCancelOcr}>
+              Hủy
+            </Button>
+          </div>
+        ) : null}
+
+        {/* Floating OCR result bar / fallback panel */}
+        {ocrText !== null && ocrLines.length > 0 ? (
+          <div className="fixed top-16 right-4 z-30 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-popover/95 px-3 py-2 shadow-2xl backdrop-blur-md">
+            <span className="text-xs font-medium text-foreground tabular-nums">
+              Đã nhận diện {ocrLines.length} dòng — kéo chuột trên ảnh để bôi đen
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => void handleCopyOcrText()}
+            >
+              <Copy className="mr-1 size-3.5" aria-hidden="true" />
+              Sao chép tất cả
+            </Button>
+            {onInsertOcrText ? (
+              <Button
+                type="button"
+                variant="default"
+                size="xs"
+                onClick={() => {
+                  onInsertOcrText(ocrText);
+                  useUIStore.getState().showToast("Đã chèn văn bản vào tin nhắn.", "info");
+                }}
+              >
+                <CornerDownLeft className="mr-1 size-3.5" aria-hidden="true" />
+                Chèn tất cả
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Đóng lớp kết quả OCR"
+              onClick={() => {
+                setOcrText(null);
+                setOcrLines([]);
+              }}
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </Button>
+          </div>
+        ) : ocrText !== null ? (
+          <div className="fixed top-16 right-4 z-30 flex w-80 max-w-[92vw] flex-col gap-2 rounded-xl border border-border bg-popover/95 p-3 shadow-2xl backdrop-blur-md">
             <div className="flex items-center justify-between gap-2">
               <div className="text-xs font-semibold text-foreground">
                 Văn bản đã nhận diện{ocrEngine ? ` (${ocrEngine})` : ""}
@@ -1443,7 +1623,10 @@ export function AnnotationEditorModal({
                   variant="ghost"
                   size="icon-xs"
                   aria-label="Đóng khung kết quả OCR"
-                  onClick={() => setOcrText(null)}
+                  onClick={() => {
+                    setOcrText(null);
+                    setOcrLines([]);
+                  }}
                 >
                   <X className="size-3.5" aria-hidden="true" />
                 </Button>
