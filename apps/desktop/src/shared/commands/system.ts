@@ -1,15 +1,25 @@
 import {
   getIpcClient,
   type CapturedScreenshot,
+  type OcrLineDto,
+  type OcrProgressDto,
   type OcrResult,
   type ScreenshotShortcutInfo,
 } from "@/shared/api/ipc";
 import type { ImportSummaryDto } from "@/shared/types/ipc.generated";
 
-export type { CapturedScreenshot, OcrResult, ScreenshotShortcutInfo };
+export type { CapturedScreenshot, OcrLineDto, OcrProgressDto, OcrResult, ScreenshotShortcutInfo };
 
 export function extractTextFromImage(bytesBase64: string): Promise<OcrResult> {
   return getIpcClient().extractTextFromImage(bytesBase64);
+}
+
+export function cancelOcrExtraction(): Promise<void> {
+  return getIpcClient().cancelOcrExtraction();
+}
+
+export function listenOcrProgress(cb: (progress: OcrProgressDto) => void): Promise<() => void> {
+  return getIpcClient().listenOcrProgress(cb);
 }
 
 export function captureRegionScreenshot(): Promise<CapturedScreenshot | null> {
