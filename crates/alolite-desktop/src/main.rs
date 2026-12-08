@@ -20,6 +20,7 @@ use alolite_core::{data_dir, logger, CoreEngine};
 use commands::AppCoreState;
 use deep_link::PendingDeepLinkState;
 use events::TauriEventSink;
+use screenshot::ocr::OcrState;
 use screenshot::ScreenshotState;
 use state::tray::{parse_profile_arg, parse_start_hidden_flag};
 use tauri::{Manager, RunEvent, WindowEvent};
@@ -115,6 +116,7 @@ fn main() -> anyhow::Result<()> {
         )
         .manage(PendingDeepLinkState::default())
         .manage(ScreenshotState::default())
+        .manage(OcrState::default())
         .setup(move |app| {
             let tray = match TrayController::new(app.handle(), profile_name, !start_hidden) {
                 Ok(ctrl) => Some(ctrl),
@@ -411,6 +413,7 @@ fn main() -> anyhow::Result<()> {
             commands::set_screenshot_silent_save,
             commands::get_screenshot_shortcut_info,
             commands::extract_text_from_image,
+            commands::cancel_ocr_extraction,
         ])
         .build(tauri::generate_context!())
         .map_err(|e| anyhow::anyhow!("Không thể khởi chạy AloLite Tauri: {e}"))?;
