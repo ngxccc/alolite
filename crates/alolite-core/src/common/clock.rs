@@ -79,6 +79,14 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Return the current Unix timestamp in nanoseconds (`0` if system clock precedes `UNIX_EPOCH`).
+pub fn now_nanos() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
+}
+
 /// Return the current Unix timestamp in seconds (`0` if system clock precedes `UNIX_EPOCH`).
 pub fn unix_now() -> i64 {
     std::time::SystemTime::now()

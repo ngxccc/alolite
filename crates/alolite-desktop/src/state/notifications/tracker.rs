@@ -401,7 +401,7 @@ fn format_message_body(is_group: bool, msg: &ChatMessage) -> String {
 pub fn format_message_preview(msg: &ChatMessage) -> String {
     let normalized: String = msg.text.split_whitespace().collect::<Vec<_>>().join(" ");
     if !normalized.is_empty() {
-        return truncate_chars(&normalized, MAX_PREVIEW_CHARS);
+        return alolite_core::common::truncate_chars(&normalized, MAX_PREVIEW_CHARS);
     }
     match msg.kind {
         MessageKind::Photo => "[Hình ảnh]".to_string(),
@@ -417,22 +417,12 @@ pub fn format_message_preview(msg: &ChatMessage) -> String {
             .filter(|s| !s.is_empty())
             .map_or_else(
                 || "[Liên kết]".to_string(),
-                |title| truncate_chars(title, MAX_PREVIEW_CHARS),
+                |title| alolite_core::common::truncate_chars(title, MAX_PREVIEW_CHARS),
             ),
         MessageKind::Location => "[Vị trí]".to_string(),
         MessageKind::Contact => "[Danh thiếp]".to_string(),
         MessageKind::Call => "[Cuộc gọi]".to_string(),
         MessageKind::Poll => "[Bình chọn]".to_string(),
         _ => "Tin nhắn mới".to_string(),
-    }
-}
-
-fn truncate_chars(input: &str, max_chars: usize) -> String {
-    let mut chars = input.chars();
-    let prefix: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{prefix}…")
-    } else {
-        prefix
     }
 }

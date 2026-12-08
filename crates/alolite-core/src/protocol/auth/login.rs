@@ -39,13 +39,8 @@ pub fn encrypt_password(phone: &str, imei: &str, password: &str, salt: &str) -> 
 }
 
 pub fn random_salt() -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
     const ALPHA: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
-    let mut seed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(1)
-        ^ ((std::process::id() as u64) << 17);
+    let mut seed = (crate::clock::now_nanos() as u64).max(1) ^ ((std::process::id() as u64) << 17);
     let mut out = String::with_capacity(8);
     for _ in 0..8 {
         seed = seed

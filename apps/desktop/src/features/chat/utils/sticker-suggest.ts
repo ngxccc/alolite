@@ -1,3 +1,5 @@
+import { foldVnSearch } from "@/shared/utils/text";
+
 export function normalizeStickerKeyword(input: string): string {
   return input
     .replace(/\u00a0/g, " ")
@@ -6,13 +8,6 @@ export function normalizeStickerKeyword(input: string): string {
     .filter(Boolean)
     .join(" ")
     .toLowerCase();
-}
-
-export function stripVietnameseDiacritics(input: string): string {
-  return input
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[đĐ]/g, (ch) => (ch === "Đ" ? "D" : "d"));
 }
 
 export function matchStickerSuggestKeyword(
@@ -34,7 +29,7 @@ export function matchStickerSuggestKeyword(
   if (keywordSet.has(normalized)) {
     return normalized;
   }
-  const stripped = stripVietnameseDiacritics(normalized);
+  const stripped = foldVnSearch(normalized);
   if (stripped && keywordSet.has(stripped)) {
     return stripped;
   }

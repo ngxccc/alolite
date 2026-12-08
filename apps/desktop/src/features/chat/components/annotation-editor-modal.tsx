@@ -1,3 +1,4 @@
+import { clampZoom } from "@/shared/lib/zoom";
 import {
   useCallback,
   useEffect,
@@ -73,7 +74,6 @@ import {
   appendPenPoint,
   canRedo,
   canUndo,
-  clampZoom,
   clientToCanvasPoint,
   commitOp,
   createHistory,

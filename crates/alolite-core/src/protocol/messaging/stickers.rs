@@ -1,7 +1,6 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -134,10 +133,7 @@ fn data_array(dec: &Value) -> Vec<Value> {
 }
 
 fn unix_now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    u64::try_from(crate::clock::unix_now()).unwrap_or(0)
 }
 
 /// Sticker catalog bootstrap payload (`category/list/v2`); upgrades `dataUrl` to HTTPS.

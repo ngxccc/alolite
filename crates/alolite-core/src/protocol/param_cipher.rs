@@ -9,12 +9,7 @@ pub const PARAM_CIPHER_KEY: &[u8] = b"3FC4F0D2AB50057BCE0D90D9187A22B1";
 const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
 
 pub fn random_hex(len: usize) -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let mut seed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(1)
-        ^ (std::process::id() as u64) << 23;
+    let mut seed = (crate::clock::now_nanos() as u64).max(1) ^ (std::process::id() as u64) << 23;
     const HEX: &[u8] = b"0123456789abcdef";
     let mut out = String::with_capacity(len);
     for _ in 0..len {

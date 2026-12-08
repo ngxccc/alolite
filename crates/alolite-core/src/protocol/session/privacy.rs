@@ -123,12 +123,7 @@ pub fn urlencode(s: &str) -> String {
 }
 
 pub fn truncate(s: &str, n: usize) -> String {
-    if s.chars().count() <= n {
-        s.to_string()
-    } else {
-        let t: String = s.chars().take(n).collect();
-        format!("{t}…")
-    }
+    crate::common::truncate_chars(s, n)
 }
 
 #[cfg(test)]

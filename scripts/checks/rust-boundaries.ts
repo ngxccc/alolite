@@ -1477,3 +1477,79 @@ export function checkNoFromErrorInDispatch(repoRoot: string): ArchitectureViolat
   const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
   return evaluateNoFromErrorInDispatch(rel, readFileSync(filePath, "utf8"));
 }
+
+export function evaluateNoDuplicateCommonHelpers(
+  relPath: string,
+  source: string,
+): ArchitectureViolation[] {
+  const normalized = relPath.replaceAll("\\", "/");
+  if (!normalized.endsWith(".rs") || /\/tests\.rs$|\/tests\//.test(normalized)) {
+    return [];
+  }
+  const violations: ArchitectureViolation[] = [];
+  const parsed = parseRustFile(source);
+
+  if (normalized !== "crates/alolite-core/src/common/clock.rs") {
+    const reportedLines = new Set<number>();
+    for (const node of findProdNodes(parsed, ["call_expression"])) {
+      const text = compactText(node);
+      const line = lineOf(node);
+      if (
+        !reportedLines.has(line) &&
+        text.includes("SystemTime::now()") &&
+        text.includes("duration_since") &&
+        text.includes("UNIX_EPOCH")
+      ) {
+        reportedLines.add(line);
+        violations.push({
+          rule: "no-raw-unix-epoch-outside-clock",
+          location: `${normalized}:${line}`,
+          message:
+            "Do not call `SystemTime::now().duration_since(UNIX_EPOCH)` directly; use `alolite_core::clock::{unix_now, now_ms, now_nanos}`.",
+        });
+      }
+    }
+  }
+
+  if (normalized !== "crates/alolite-core/src/common/mod.rs") {
+    for (const node of findProdNodes(parsed, ["macro_invocation"])) {
+      const text = compactText(node);
+      if (
+        (text.startsWith("format!(") || text.startsWith("write!(")) &&
+        (text.includes('"{:02x}"') || text.includes('"{:02X}"'))
+      ) {
+        violations.push({
+          rule: "no-handrolled-hex-format",
+          location: `${normalized}:${lineOf(node)}`,
+          message:
+            "Do not hand-roll hex formatting with `{:02x}`; use `alolite_core::common::hex_lower`.",
+        });
+      }
+    }
+
+    for (const node of findProdNodes(parsed, ["function_item"])) {
+      const nameNode = node.field("name");
+      const fnName = nameNode?.text() ?? "";
+      if (fnName === "strip_vn_diacritics" || fnName === "is_combining_mark") {
+        violations.push({
+          rule: "no-duplicate-vn-diacritics",
+          location: `${normalized}:${lineOf(node)}`,
+          message: `Do not re-implement \`${fnName}\`; use \`alolite_core::common::strip_vn_diacritics\`.`,
+        });
+      }
+    }
+  }
+
+  return violations;
+}
+
+export function checkNoDuplicateCommonHelpers(repoRoot: string): ArchitectureViolation[] {
+  const cratesDir = path.join(repoRoot, "crates");
+  if (!existsSync(cratesDir)) return [];
+  const violations: ArchitectureViolation[] = [];
+  for (const filePath of walkFiles(cratesDir, (p) => p.endsWith(".rs"))) {
+    const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
+    violations.push(...evaluateNoDuplicateCommonHelpers(rel, readFileSync(filePath, "utf8")));
+  }
+  return violations;
+}

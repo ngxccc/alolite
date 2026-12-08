@@ -10,7 +10,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 #[cfg(any(target_os = "linux", target_os = "windows"))]
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use base64::Engine;
 use serde::Serialize;
@@ -243,10 +243,7 @@ pub fn decode_and_validate_base64_png(bytes_base64: &str) -> Result<Vec<u8>, Ocr
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 fn build_temp_ocr_png_path() -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+    let nanos = alolite_core::clock::now_nanos();
     let pid = std::process::id();
     std::env::temp_dir().join(format!("alolite_ocr_{pid}_{nanos}.png"))
 }

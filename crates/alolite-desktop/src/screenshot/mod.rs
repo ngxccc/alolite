@@ -8,7 +8,7 @@ mod windows;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use alolite_core::logger;
 use base64::Engine;
@@ -121,10 +121,7 @@ pub fn validate_and_encode_png(bytes: &[u8]) -> Result<CapturedScreenshot, Strin
 }
 
 fn generate_screenshot_file_name() -> String {
-    let millis = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
+    let millis = alolite_core::clock::now_ms();
     format!("screenshot_{millis}.png")
 }
 
