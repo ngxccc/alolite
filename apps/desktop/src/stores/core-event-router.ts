@@ -793,7 +793,9 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
 
     case "BoardActionFailed": {
-      const friendly = formatBoardErrorMessage(event.payload.error);
+      const friendly = event.payload.reason
+        ? formatCoreErrorReason(event.payload.reason, event.payload.params)
+        : formatBoardErrorMessage(event.payload.error);
       useBoardStore.getState().recordActionFailure(event.payload.scope_id, friendly);
       ui.showToast(friendly, "error");
       return;
