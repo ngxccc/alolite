@@ -420,7 +420,7 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.set_contact_alias(friend_id, alias)
                     .await
-                    .map_err(CoreErrorDto::from_error)?;
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::SyncConversationLabels => {
                 self.require_authenticated().await?;

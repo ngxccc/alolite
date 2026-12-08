@@ -1,3 +1,4 @@
+import { formatIpcError } from "@/shared/api/ipc";
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/shared/ui/button";
 import {
@@ -59,7 +60,7 @@ export function ContactAliasDialog({
       await onSave(friendId, nextAlias);
       onOpenChange(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(formatIpcError(err));
     } finally {
       setSaving(false);
     }

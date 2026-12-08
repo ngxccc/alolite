@@ -279,7 +279,7 @@ export function UserProfileModal() {
         showToast(`Đã chặn tin nhắn và cuộc gọi từ ${displayName}`);
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), "error");
+      showToast(formatIpcError(err), "error");
     } finally {
       setBusyAction(null);
     }
@@ -293,7 +293,7 @@ export function UserProfileModal() {
       setConfirmRemoveOpen(false);
       showToast(`Đã xóa kết bạn với ${displayName}`);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), "error");
+      showToast(formatIpcError(err), "error");
     } finally {
       setBusyAction(null);
     }
@@ -318,7 +318,7 @@ export function UserProfileModal() {
       setShareFilter("");
       showToast(`Đã chia sẻ danh thiếp tới ${targetName}`);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), "error");
+      showToast(formatIpcError(err), "error");
     } finally {
       setBusyAction(null);
     }
@@ -337,7 +337,7 @@ export function UserProfileModal() {
       setReportContent("");
       showToast(`Đã gửi báo cáo tài khoản ${displayName}`);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), "error");
+      showToast(formatIpcError(err), "error");
     } finally {
       setBusyAction(null);
     }
@@ -506,7 +506,7 @@ export function UserProfileModal() {
                           showToast("Đã cập nhật thông tin tài khoản", "success");
                         })
                         .catch((err) => {
-                          showToast(err instanceof Error ? err.message : String(err), "error");
+                          showToast(formatIpcError(err), "error");
                         })
                         .finally(() => setSavingProfile(false));
                     }}

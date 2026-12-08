@@ -518,8 +518,13 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
 
     case "PhoneSyncFinished": {
+      const resolvedPhoneSyncErr = event.payload.reason
+        ? formatCoreErrorReason(event.payload.reason, event.payload.params)
+        : event.payload.code
+          ? VI_CORE_ERRORS[event.payload.code]
+          : event.payload.error;
       const msg = event.payload.error
-        ? `Đồng bộ điện thoại lỗi: ${event.payload.code ? VI_CORE_ERRORS[event.payload.code] : event.payload.error}`
+        ? `Đồng bộ điện thoại lỗi: ${resolvedPhoneSyncErr}`
         : event.payload.cancelled
           ? event.payload.added > 0
             ? `Đã dừng đồng bộ (${event.payload.added} tin nhắn)`
@@ -608,12 +613,16 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
     }
 
-    case "PhoneLookupFailed":
-      contacts.setPhoneLookupError(event.payload.error);
+    case "PhoneLookupFailed": {
+      const msg = event.payload.reason
+        ? formatCoreErrorReason(event.payload.reason, event.payload.params)
+        : event.payload.error;
+      contacts.setPhoneLookupError(msg);
       if (consumePendingDeepLinkPhoneLookup()) {
-        ui.showToast(event.payload.error, "error");
+        ui.showToast(msg, "error");
       }
       return;
+    }
 
     case "FriendStatusChecked":
       contacts.setFriendStatus(event.payload.user_id, event.payload.status);
