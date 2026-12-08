@@ -692,4 +692,97 @@ describe("rust boundary guardrails", () => {
     expect(hits[0]?.rule).toBe("no-from-error-in-dispatch");
     expect(hits[0]?.location).toBe("crates/alolite-core/src/core/engine/dispatch.rs:2");
   });
+
+  it("AST precision regressions: ignores string/block-comment traps and helper calls inside Err(...)", () => {
+    const asyncFs = [
+      "pub async fn ok() {",
+      "  /* std::fs::remove_file(&p); */",
+      '  let msg = "std::fs::remove_file(&p)";',
+      "}",
+    ].join("\n");
+    expect(evaluateCoreAsyncBlockingFs("core/engine/sample.rs", asyncFs)).toEqual([]);
+
+    const dropStd = [
+      "fn f() {",
+      "  drop(self.guard.take());",
+      "  std::mem::drop(do_work());",
+      "}",
+    ].join("\n");
+    expect(evaluateDropCallSwallowing("core/sample.rs", dropStd).map((h) => h.location)).toEqual([
+      "core/sample.rs:3",
+    ]);
+
+    const tauriStdString = [
+      "#[tauri::command]",
+      "#[allow(clippy::too_many_arguments)]",
+      "pub async fn bad_std_string() -> Result<(), std::string::String> {",
+      "  Ok(())",
+      "}",
+    ].join("\n");
+    expect(
+      evaluateTypedTauriCommandErrors("crates/alolite-desktop/src/commands.rs", tauriStdString).map(
+        (h) => h.location,
+      ),
+    ).toEqual(["crates/alolite-desktop/src/commands.rs:1"]);
+
+    const errHelper = [
+      'let _ = Err(self.handle_poll_rpc_error("create_poll", &err, "Không thể tạo bình chọn").await);',
+      'let _ = Err(format!("Không thể tạo bình chọn"));',
+    ].join("\n");
+    expect(
+      evaluateVietnameseInErrorConstructors(
+        "crates/alolite-core/src/core/engine/polls.rs",
+        errHelper,
+      ).map((h) => h.location),
+    ).toEqual(["crates/alolite-core/src/core/engine/polls.rs:2"]);
+  });
+
+  it("handles leading :: paths, nested sync fn vs async blocks, turbofish drop, compound Err(...), and inner #![cfg(test)]", () => {
+    const asyncCases = [
+      "pub async fn outer(p: &std::path::Path) {",
+      "  fn sync_helper(p: &std::path::Path) {",
+      "    let _ = std::fs::remove_file(p);",
+      "  }",
+      "}",
+      "pub fn spawn_async(p: std::path::PathBuf) {",
+      "  let _ = async move { let _ = ::std::fs::remove_file(&p); };",
+      "}",
+    ].join("\n");
+    expect(
+      evaluateCoreAsyncBlockingFs("core/engine/sample.rs", asyncCases).map((h) => h.location),
+    ).toEqual(["core/engine/sample.rs:7"]);
+
+    const turboDrop = [
+      "fn f() {",
+      "  drop::<Result<(), ()>>(do_work());",
+      "  ::std::mem::drop(do_work());",
+      "}",
+    ].join("\n");
+    expect(evaluateDropCallSwallowing("core/sample.rs", turboDrop).map((h) => h.location)).toEqual([
+      "core/sample.rs:2",
+      "core/sample.rs:3",
+    ]);
+
+    const compoundErr = [
+      'let _ = Err(if cond { "Lỗi mạng".into() } else { "ok".into() });',
+      '::anyhow::bail!("Lỗi kết nối");',
+    ].join("\n");
+    expect(
+      evaluateVietnameseInErrorConstructors(
+        "crates/alolite-core/src/core/sample.rs",
+        compoundErr,
+      ).map((h) => h.location),
+    ).toEqual([
+      "crates/alolite-core/src/core/sample.rs:1",
+      "crates/alolite-core/src/core/sample.rs:2",
+    ]);
+
+    const innerCfgTest = [
+      "#![cfg(test)]",
+      'let _ = ::std::fs::read_to_string("session.json");',
+    ].join("\n");
+    expect(
+      evaluateAppPathsRules("crates/alolite-core/src/test_only.rs", innerCfgTest, false),
+    ).toEqual([]);
+  });
 });

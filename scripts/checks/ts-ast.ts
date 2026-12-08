@@ -1,5 +1,8 @@
 import ts from "typescript";
 
+const MAX_TS_CACHE_ENTRIES = 512;
+const TS_PARSE_CACHE = new Map<string, ts.SourceFile>();
+
 export function parseTsSource(filePath: string, source: string): ts.SourceFile {
   const lower = filePath.toLowerCase();
   const scriptKind =
@@ -8,7 +11,17 @@ export function parseTsSource(filePath: string, source: string): ts.SourceFile {
       : lower.endsWith(".js") || lower.endsWith(".mjs") || lower.endsWith(".cjs")
         ? ts.ScriptKind.JS
         : ts.ScriptKind.TS;
-  return ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true, scriptKind);
+  const cacheKey = `${scriptKind}:${source}`;
+  const cached = TS_PARSE_CACHE.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+  const sf = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true, scriptKind);
+  if (TS_PARSE_CACHE.size >= MAX_TS_CACHE_ENTRIES) {
+    TS_PARSE_CACHE.clear();
+  }
+  TS_PARSE_CACHE.set(cacheKey, sf);
+  return sf;
 }
 
 export function lineOf(sf: ts.SourceFile, node: ts.Node): number {
