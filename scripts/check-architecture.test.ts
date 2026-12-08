@@ -69,12 +69,22 @@ describe("check-architecture guardrails", () => {
       export const MAX_ITEMS = 10;
       export type { Baz } from "./foo.types";
     `;
-    const hits = evaluateNoMixedTypesOrConstantsInLogic("apps/desktop/src/shared/domain/foo.ts", bad);
+    const hits = evaluateNoMixedTypesOrConstantsInLogic(
+      "apps/desktop/src/shared/domain/foo.ts",
+      bad,
+    );
     expect(hits.map((h) => h.rule)).toEqual([
       "no-mixed-types-or-constants-in-logic",
       "no-mixed-types-or-constants-in-logic",
     ]);
-    expect(evaluateNoMixedTypesOrConstantsInLogic("apps/desktop/src/shared/domain/foo.types.ts", bad)).toEqual([]);
-    expect(evaluateNoMixedTypesOrConstantsInLogic("apps/desktop/src/shared/domain/foo.constants.ts", bad)).toEqual([]);
+    expect(
+      evaluateNoMixedTypesOrConstantsInLogic("apps/desktop/src/shared/domain/foo.types.ts", bad),
+    ).toEqual([]);
+    expect(
+      evaluateNoMixedTypesOrConstantsInLogic(
+        "apps/desktop/src/shared/domain/foo.constants.ts",
+        bad,
+      ),
+    ).toEqual([]);
   });
 });

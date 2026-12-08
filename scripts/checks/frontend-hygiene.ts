@@ -1387,7 +1387,9 @@ export function checkNoMixedTypesOrConstantsInLogic(repoRoot: string): Architect
       /^apps\/desktop\/src\/features\/[^/]+\/utils\//.test(rel) ||
       rel === "apps/desktop/src/features/settings/account-privacy.ts"
     ) {
-      violations.push(...evaluateNoMixedTypesOrConstantsInLogic(rel, readFileSync(filePath, "utf8")));
+      violations.push(
+        ...evaluateNoMixedTypesOrConstantsInLogic(rel, readFileSync(filePath, "utf8")),
+      );
     }
   }
   return violations;
