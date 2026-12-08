@@ -33,7 +33,7 @@ afterEach(() => {
 });
 
 describe("rust boundary guardrails", () => {
-  it("checks StoreHandle boundaries in core/engine, bin/alolite-mcp.rs, and alolite-desktop/src while exempting store_handle.rs and tests.rs", () => {
+  it("checks StoreHandle boundaries in core/engine, bin/alolite-mcp.rs, and alolite-desktop/src while exempting store_handle/ and tests.rs", () => {
     const fakeRepo = mkdtempSync(path.join(tmpdir(), "alolite-arch-"));
     tempRepos.push(fakeRepo);
     mkdirSync(path.join(fakeRepo, "crates/alolite-core/src/core/engine"), { recursive: true });
@@ -46,6 +46,13 @@ describe("rust boundary guardrails", () => {
     );
     writeFileSync(
       path.join(fakeRepo, "crates/alolite-core/src/core/engine/store_handle.rs"),
+      "let _ = MessageStore::open(&db);\n",
+    );
+    mkdirSync(path.join(fakeRepo, "crates/alolite-core/src/core/engine/store_handle"), {
+      recursive: true,
+    });
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-core/src/core/engine/store_handle/sync.rs"),
       "let _ = MessageStore::open(&db);\n",
     );
     writeFileSync(
