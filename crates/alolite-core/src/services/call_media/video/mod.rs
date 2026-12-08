@@ -3,83 +3,12 @@ use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{bail, Result};
 
-pub const VIDEO_KEY_PT: u8 = 98;
-pub const VIDEO_DELTA_PT: u8 = 97;
-pub const VIDEO_FEC_PT: u8 = 100;
-pub const MAX_VIDEO_CHUNK: usize = 1_068;
-pub const REORDER_FRAMES: usize = 3;
-pub const REORDER_MS: u64 = 200;
-pub const MAX_PENDING_FRAMES: usize = 30;
-pub const DEFAULT_VIDEO_WIDTH: u32 = 640;
-pub const DEFAULT_VIDEO_HEIGHT: u32 = 480;
-pub const DEFAULT_VIDEO_FPS: u32 = 24;
-pub const DEFAULT_VIDEO_BITRATE_BPS: u32 = 500_000;
+pub mod constants;
+pub mod types;
 
-const START_CODE: [u8; 4] = [0, 0, 0, 1];
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct I420Frame {
-    pub width: u32,
-    pub height: u32,
-    pub data: Vec<u8>,
-    pub timestamp_ms: u64,
-}
-
-impl I420Frame {
-    #[must_use]
-    pub fn expected_len(width: u32, height: u32) -> usize {
-        let y = (width as usize).saturating_mul(height as usize);
-        let uv = (width as usize / 2).saturating_mul(height as usize / 2);
-        y.saturating_add(uv.saturating_mul(2))
-    }
-
-    #[must_use]
-    pub fn black(width: u32, height: u32, timestamp_ms: u64) -> Self {
-        let y_len = (width as usize).saturating_mul(height as usize);
-        let total = Self::expected_len(width, height);
-        let mut data = vec![128u8; total];
-        if y_len <= data.len() {
-            data[..y_len].fill(16);
-        }
-        Self {
-            width,
-            height,
-            data,
-            timestamp_ms,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EncodedVideoFrame {
-    pub is_keyframe: bool,
-    pub annex_b: Vec<u8>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AssembledVideoFrame {
-    pub key: bool,
-    pub data: Vec<u8>,
-    pub ts: u32,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct VideoAssemblerStats {
-    pub frames: u64,
-    pub dropped: u64,
-    pub keys: u64,
-    pub gaps: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VideoRtpPacket {
-    pub ts: u32,
-    pub pt: u8,
-    pub marker: bool,
-    pub payload: Vec<u8>,
-    pub seq: u16,
-    pub roc: u32,
-}
+use self::constants::START_CODE;
+pub use constants::*;
+pub use types::*;
 
 #[must_use]
 pub fn is_video_fragment(payload: &[u8]) -> bool {
@@ -725,36 +654,6 @@ impl VideoAssembler {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct VideoQualityTier {
-    pub width: u32,
-    pub height: u32,
-    pub fps: u32,
-    pub target_bitrate_bps: u32,
-}
-
-/// Standard ZRTC 1-1 camera quality ladder (from clean-room behavioral spec).
-pub const DEFAULT_VIDEO_LADDER: [VideoQualityTier; 3] = [
-    VideoQualityTier {
-        width: 352,
-        height: 288,
-        fps: 15,
-        target_bitrate_bps: 180_000,
-    },
-    VideoQualityTier {
-        width: 640,
-        height: 480,
-        fps: 24,
-        target_bitrate_bps: 500_000,
-    },
-    VideoQualityTier {
-        width: 1280,
-        height: 720,
-        fps: 30,
-        target_bitrate_bps: 1_200_000,
-    },
-];
-
 /// Computes `B_target = clamp(B_est * (1 - headroom), B_min, B_max)` in bps.
 #[must_use]
 pub fn compute_target_bitrate(
@@ -788,16 +687,6 @@ pub fn select_video_tier(
         }
     }
     chosen
-}
-
-pub trait VideoEncoderBackend: Send {
-    fn encode_i420(&mut self, frame: &I420Frame) -> Result<Option<EncodedVideoFrame>>;
-    fn force_keyframe(&mut self);
-    fn set_bitrate(&mut self, _bitrate_bps: u32) {}
-}
-
-pub trait VideoDecoderBackend: Send {
-    fn decode_annex_b(&mut self, annex_b: &[u8]) -> Result<Option<I420Frame>>;
 }
 
 #[derive(Debug, Default)]
@@ -856,16 +745,6 @@ impl VideoDecoderBackend for NullVideoDecoder {
         };
         Ok(Some(I420Frame::black(w, h, 0)))
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CameraDeviceInfo {
-    pub id: String,
-    pub name: String,
-}
-
-pub trait CameraBackend: Send {
-    fn read_i420_frame(&mut self) -> Result<Option<I420Frame>>;
 }
 
 #[derive(Debug, Default)]
