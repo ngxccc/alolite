@@ -1,48 +1,12 @@
+pub mod types;
+pub use types::*;
+
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::protocol::wire::WireData;
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(default)]
-pub struct ReactionSummary {
-    pub emoji: String,
-    pub count: u64,
-    pub reactor_ids: Vec<String>,
-    pub r_type: Option<i32>,
-    pub count_is_lower_bound: bool,
-    pub reactor_counts: BTreeMap<String, u64>,
-}
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(default)]
-pub struct ReactionEvent {
-    pub message_id: String,
-    pub client_message_id: String,
-    pub thread_id: String,
-    pub sender_id: String,
-    pub event_id: String,
-    pub client_event_id: String,
-    pub r_type: i32,
-    pub emoji: String,
-    pub ts: i64,
-    pub historical: bool,
-}
-
-/// Persisted per-reactor ledger. IDs deduplicate replay; chronological replay handles old pages.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(default)]
-pub struct ReactionVersion {
-    pub ts: i64,
-    pub event_id: String,
-    pub client_event_id: String,
-    pub events: Vec<ReactionEvent>,
-    pub covered_events: Vec<ReactionEvent>,
-    pub baseline: BTreeMap<i32, u64>,
-    pub ledger_initialized: bool,
-    pub snapshot_baseline: bool,
-}
 fn known_id(id: &str) -> bool {
     !id.is_empty() && id != "0"
 }
@@ -269,16 +233,6 @@ fn add(
     }
 }
 
-/// Legacy reaction list entry; absent `count` means a single reaction.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct LegacyReactionWireData {
-    #[serde(rename = "rIcon")]
-    pub r_icon: Option<Value>,
-    #[serde(rename = "count")]
-    pub count: Option<Value>,
-}
-
 impl LegacyReactionWireData {
     pub fn icon(&self) -> Option<&str> {
         self.r_icon.as_ref().and_then(Value::as_str)
@@ -289,16 +243,6 @@ impl LegacyReactionWireData {
     }
 }
 
-/// Both `gMsgID` and `cMsgID` are retained because either may be the only local match.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ReactionTargetWireData {
-    #[serde(rename = "gMsgID")]
-    pub global_msg_id: Option<Value>,
-    #[serde(rename = "cMsgID")]
-    pub client_msg_id: Option<Value>,
-}
-
 impl ReactionTargetWireData {
     pub fn message_id(&self) -> String {
         id(self.global_msg_id.as_ref())
@@ -307,18 +251,6 @@ impl ReactionTargetWireData {
     pub fn client_message_id(&self) -> String {
         id(self.client_msg_id.as_ref())
     }
-}
-
-/// Reaction content payload; `rType == -1` clears all reactions from the sender.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ReactionContentWireData {
-    #[serde(rename = "rType")]
-    pub r_type: Option<Value>,
-    #[serde(rename = "rMsg")]
-    pub r_msg: Option<Vec<Value>>,
-    #[serde(rename = "rIcon")]
-    pub r_icon: Option<Value>,
 }
 
 impl ReactionContentWireData {
@@ -336,36 +268,6 @@ impl ReactionContentWireData {
     pub fn r_icon(&self) -> Option<&str> {
         self.r_icon.as_ref().and_then(Value::as_str)
     }
-}
-
-/// Reaction event envelope; nested `content.params` selects `msgKey` for the thread id instead of `idTo`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ReactionEventWireData {
-    #[serde(rename = "uidFrom")]
-    pub uid_from: Option<Value>,
-    #[serde(rename = "msgKey")]
-    pub msg_key: Option<Value>,
-    #[serde(rename = "idTo")]
-    pub id_to: Option<Value>,
-    #[serde(rename = "actionId")]
-    pub action_id: Option<Value>,
-    #[serde(rename = "msgId")]
-    pub msg_id: Option<Value>,
-    #[serde(rename = "cliMsgId")]
-    pub cli_msg_id: Option<Value>,
-    #[serde(rename = "ts")]
-    pub ts: Option<Value>,
-    #[serde(rename = "content")]
-    pub content: Option<Value>,
-    #[serde(rename = "reacts")]
-    pub reacts: Option<Vec<Value>>,
-    #[serde(rename = "reactGroups")]
-    pub react_groups: Option<Vec<Value>>,
-    #[serde(rename = "reactions")]
-    pub reactions: Option<Vec<Value>>,
-    #[serde(rename = "messages")]
-    pub messages: Option<Vec<Value>>,
 }
 
 impl ReactionEventWireData {
@@ -629,13 +531,6 @@ pub fn apply_reaction_event(summaries: &mut Vec<ReactionSummary>, event: &Reacti
             Some(&event.sender_id),
         );
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReactSeenOutcome {
-    Ack,
-    TerminalStop(i64),
-    Retryable(i64),
 }
 
 pub fn classify_react_seen_ack(ack: &crate::protocol::wire::ActionAck) -> ReactSeenOutcome {
@@ -905,13 +800,6 @@ mod tests {
     }
 }
 
-/// Persist source and capture watermark independently of the transient network-fresh bit.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(default)]
-pub struct ReactionSnapshotProvenance {
-    pub source: String,
-    pub captured_at_ms: i64,
-}
 impl ReactionSnapshotProvenance {
     /// A stale baseline cannot erase a newer live event or a clear tombstone.
     pub fn accepts_snapshot(
@@ -937,12 +825,6 @@ impl ReactionSnapshotProvenance {
     }
 }
 
-/// Persist unresolved events to avoid reporting complete reaction coverage after a missed lookup.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ReactionCoverage {
-    pub unresolved: Vec<ReactionEvent>,
-}
 impl ReactionCoverage {
     pub fn record_unresolved(&mut self, event: &ReactionEvent) {
         if !self.unresolved.iter().any(|old| {

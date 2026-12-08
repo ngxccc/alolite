@@ -75,7 +75,7 @@ Standard response envelope: `{"error_code": 0, "error_message": "...", "data": .
 
 ## 3. Message Reaction Protocol (1:1 & Group) [O, V]
 
-Implemented in `crates/alolite-core/src/protocol/messaging/reactions.rs`.
+Implemented in `crates/alolite-core/src/protocol/messaging/reactions/mod.rs`.
 
 | Channel         | Identifier                         | Path                                          | Purpose                                                                            |
 | :-------------- | :--------------------------------- | :-------------------------------------------- | :--------------------------------------------------------------------------------- |

@@ -16,6 +16,7 @@ import {
   evaluateDropCallSwallowing,
   evaluateRustLineRules,
   evaluateNoFromErrorInDispatch,
+  evaluateNoMixedRustTypesOrConstantsInLogic,
   evaluateNoStringErrorClassification,
   evaluateTypedTauriCommandErrors,
   evaluateVietnameseInErrorConstructors,
@@ -783,6 +784,44 @@ describe("rust boundary guardrails", () => {
     ].join("\n");
     expect(
       evaluateAppPathsRules("crates/alolite-core/src/test_only.rs", innerCfgTest, false),
+    ).toEqual([]);
+  });
+});
+
+describe("evaluateNoMixedRustTypesOrConstantsInLogic", () => {
+  it("flags heavy logic file with >= 4 pub const or >= 8 pure public DTOs", () => {
+    const padding = "\n".repeat(405);
+    const withConsts = `${padding}pub const A: u8 = 1;\npub const B: u8 = 2;\npub const C: u8 = 3;\npub const D: u8 = 4;\n`;
+    const hitsConsts = evaluateNoMixedRustTypesOrConstantsInLogic(
+      "crates/alolite-core/src/protocol/example.rs",
+      withConsts,
+    );
+    expect(hitsConsts).toHaveLength(1);
+    expect(hitsConsts[0]?.rule).toBe("no-mixed-rust-types-or-constants-in-logic");
+
+    const withTypes = `${padding}${Array.from({ length: 8 }, (_, i) => `pub struct Dto${i} { pub id: String }`).join("\n")}\n`;
+    const hitsTypes = evaluateNoMixedRustTypesOrConstantsInLogic(
+      "crates/alolite-core/src/protocol/example.rs",
+      withTypes,
+    );
+    expect(hitsTypes).toHaveLength(1);
+    expect(hitsTypes[0]?.rule).toBe("no-mixed-rust-types-or-constants-in-logic");
+  });
+
+  it("ignores dedicated types.rs/constants.rs and stateful structs with private fields", () => {
+    const padding = "\n".repeat(405);
+    const stateful = `${padding}${Array.from({ length: 8 }, (_, i) => `pub struct State${i} { inner: String }`).join("\n")}\n`;
+    expect(
+      evaluateNoMixedRustTypesOrConstantsInLogic(
+        "crates/alolite-core/src/protocol/example.rs",
+        stateful,
+      ),
+    ).toEqual([]);
+    expect(
+      evaluateNoMixedRustTypesOrConstantsInLogic(
+        "crates/alolite-core/src/protocol/example/types.rs",
+        `${padding}${Array.from({ length: 8 }, (_, i) => `pub struct Dto${i} { pub id: String }`).join("\n")}\n`,
+      ),
     ).toEqual([]);
   });
 });

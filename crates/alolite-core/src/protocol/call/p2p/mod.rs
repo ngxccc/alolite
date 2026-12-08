@@ -1,3 +1,6 @@
+pub mod constants;
+pub use constants::*;
+
 use std::fmt;
 use std::net::{Ipv4Addr, SocketAddr};
 
@@ -5,16 +8,6 @@ use super::zrtp::{
     P2pBody, P2pKind, P2pSignalSubCmd, ReqForwardSubCmd, ZRTPPacket, ZrtpCmd, MSG_AUDIO_RTCP_UP,
     MSG_AUDIO_RTP_UP, MSG_VIDEO_RTCP_UP, MSG_VIDEO_RTP_UP,
 };
-
-pub const RELAY_STREAK_TEARDOWN_THRESHOLD: u32 = 25;
-
-pub const P2P_MIN_UPTIME_FOR_STREAK_MS: u64 = 5_000;
-
-pub const CHANGE_ADDRESS_RETRY_MS: u64 = 3_000;
-
-pub const MAX_CHANGE_ADDRESS_ATTEMPTS: u32 = 5;
-
-pub const HANDOVER_STOP_REDUNDANCY: u32 = 3;
 
 /// Direct P2P path state; `peer_addr` is redacted in [`fmt::Debug`] (`INV-8`).
 #[derive(Clone, Copy, PartialEq, Eq)]

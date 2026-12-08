@@ -1,5 +1,7 @@
+pub mod types;
+pub use types::*;
+
 use anyhow::Result;
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::groups::{get_groups, resolve_thread_names};
@@ -12,112 +14,11 @@ use crate::protocol::wire::{
     is_group_flag, obj, require_login, unwrap_data, val_i64, ActionAck, WireData,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
-pub enum FriendshipStatus {
-    #[default]
-    Unknown,
-    Friend,
-    OutgoingPending,
-    IncomingPending,
-    Stranger,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
-pub struct PhoneLookupResult {
-    pub user_id: String,
-    pub display_name: String,
-    pub zalo_name: String,
-    pub phone: String,
-    pub avatar: String,
-    pub status: String,
-    #[serde(default)]
-    pub friendship: FriendshipStatus,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
-pub struct UserProfileDetail {
-    pub user_id: String,
-    pub display_name: String,
-    pub zalo_name: String,
-    pub avatar: String,
-    pub full_avatar: String,
-    pub feed_photos: Vec<String>,
-    pub cover: String,
-    pub gender: i64,
-    pub sdob: String,
-    pub status: String,
-    pub biz_pkg_id: i32,
-    pub biz_desc: String,
-    pub biz_cate: String,
-    pub biz_addr: String,
-    pub biz_website: String,
-    pub biz_email: String,
-    pub is_online: bool,
-    pub last_online_label: String,
-    pub phone_number: String,
-    pub is_friend: bool,
-    pub is_blocked: bool,
-}
-
-/// One incoming friend request from `/api/friend/requested/list` (cmd `12203`).
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
-pub struct IncomingFriendRequest {
-    pub user_id: String,
-    pub display_name: String,
-    pub zalo_name: String,
-    pub avatar: String,
-    pub message: String,
-    pub created_at: i64,
-    #[serde(default)]
-    pub recomm_type: i64,
-}
-
 /// Ordered alias lookup over optional wire fields, mirroring [`crate::protocol::wire::pick_str`] semantics.
 fn pick_alias(fields: &[&Option<Value>]) -> Option<String> {
     fields
         .iter()
         .find_map(|field| crate::protocol::wire::field_str(field.as_ref()))
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct FriendWireData {
-    #[serde(rename = "userId")]
-    pub user_id: Option<Value>,
-    #[serde(rename = "uid")]
-    pub uid: Option<Value>,
-    #[serde(rename = "id")]
-    pub id: Option<Value>,
-    #[serde(rename = "friendId")]
-    pub friend_id: Option<Value>,
-    #[serde(rename = "globalId")]
-    pub global_id: Option<Value>,
-    #[serde(rename = "displayName")]
-    pub display_name_camel: Option<Value>,
-    #[serde(rename = "zaloName")]
-    pub zalo_name: Option<Value>,
-    #[serde(rename = "display_name")]
-    pub display_name_snake: Option<Value>,
-    #[serde(rename = "name")]
-    pub name: Option<Value>,
-    #[serde(rename = "profile_displayName")]
-    pub profile_display_name: Option<Value>,
-    #[serde(rename = "profile")]
-    pub profile: Option<Value>,
-    #[serde(rename = "avatar")]
-    pub avatar_url: Option<Value>,
-    #[serde(rename = "avt")]
-    pub avt: Option<Value>,
-    #[serde(rename = "profile_avatar")]
-    pub profile_avatar: Option<Value>,
-    #[serde(rename = "phoneNumber")]
-    pub phone_number_camel: Option<Value>,
-    #[serde(rename = "phone_number")]
-    pub phone_number_snake: Option<Value>,
-    #[serde(rename = "phone")]
-    pub phone: Option<Value>,
-    #[serde(rename = "lastActionTime")]
-    pub last_action_time: Option<Value>,
 }
 
 impl FriendWireData {
@@ -160,33 +61,6 @@ impl FriendWireData {
         .map(|p| p.trim().to_string())
         .filter(|p| !p.is_empty())
     }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct PhoneProfileWireData {
-    #[serde(rename = "uid")]
-    pub uid: Option<Value>,
-    #[serde(rename = "userId")]
-    pub user_id: Option<Value>,
-    #[serde(rename = "id")]
-    pub id: Option<Value>,
-    #[serde(rename = "globalId")]
-    pub global_id: Option<Value>,
-    #[serde(rename = "display_name")]
-    pub display_name_snake: Option<Value>,
-    #[serde(rename = "displayName")]
-    pub display_name_camel: Option<Value>,
-    #[serde(rename = "zalo_name")]
-    pub zalo_name_snake: Option<Value>,
-    #[serde(rename = "zaloName")]
-    pub zalo_name_camel: Option<Value>,
-    #[serde(rename = "avatar")]
-    pub avatar_url: Option<Value>,
-    #[serde(rename = "avt")]
-    pub avt: Option<Value>,
-    #[serde(rename = "status")]
-    pub status: Option<Value>,
 }
 
 impl PhoneProfileWireData {
@@ -313,17 +187,6 @@ where
     Ok(threads)
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct FriendReqStatusWireData {
-    #[serde(alias = "is_friend")]
-    pub is_friend: Option<Value>,
-    #[serde(alias = "is_requesting")]
-    pub is_requesting: Option<Value>,
-    #[serde(alias = "is_requested")]
-    pub is_requested: Option<Value>,
-}
-
 impl FriendReqStatusWireData {
     pub fn to_status(&self) -> FriendshipStatus {
         let flag = |v: Option<&Value>| {
@@ -363,14 +226,6 @@ pub async fn get_friend_request_status(s: &Session, fid: &str) -> Result<Value> 
         .await
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
-pub struct UserProfilePrivacySettings {
-    /// Kept as `Option<Value>` because Zalo returns both boolean (`true`/`false`) and numeric (`1`/`0`).
-    #[serde(rename = "show_online_status", alias = "showOnlineStatus")]
-    pub show_online_status: Option<Value>,
-}
-
 impl UserProfilePrivacySettings {
     /// Fails closed (`false`) when the key is missing or unparseable inside a present `settings` object.
     pub fn show_online_status_enabled(&self) -> bool {
@@ -388,14 +243,6 @@ impl UserProfilePrivacySettings {
             _ => false,
         }
     }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct LastOnlineWireData {
-    #[serde(rename = "lastOnline")]
-    pub last_online: Option<Value>,
-    pub settings: Option<UserProfilePrivacySettings>,
 }
 
 impl LastOnlineWireData {

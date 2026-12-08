@@ -1,6 +1,9 @@
 //! Clean-room `.zl.zip` / `.zip` Zalo PC backup container decryption, TAR streaming, and NDJSON parsing (`INV-5`).
 //! Strictly protocol/crypto only: zero `rusqlite` or `Session`/HTTP imports.
 
+pub mod types;
+pub use types::*;
+
 use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, Read};
@@ -11,7 +14,7 @@ use cbc::cipher::{BlockModeDecrypt, KeyIvInit};
 use md5::Md5;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::Zeroize;
 
 use crate::protocol::auth::login::LoginConfigWireData;
 use crate::protocol::messaging::attachments::jxl_to_jpg_url;
@@ -24,14 +27,6 @@ const MAX_EXTENDED_HEADER_BYTES: u64 = 64 * 1024;
 const TAR_BLOCK_SIZE: usize = 512;
 const AES_BLOCK_SIZE: usize = 16;
 const STREAM_CHUNK_BYTES: usize = 64 * 1024;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ZlZipVersion {
-    /// Current `.zl.zip` container (SHA-256 key, `"zie" + dkey[0..13]` IV).
-    V2,
-    /// Legacy `.zip` container (OpenSSL `EVP_BytesToKey` MD5 over SHA-256(dkey)).
-    V1,
-}
 
 impl ZlZipVersion {
     #[must_use]
@@ -49,23 +44,6 @@ impl ZlZipVersion {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ZlZipDumpFormat {
-    /// Legacy `.zb` NDJSON with per-message UTF-16 XOR obfuscation.
-    V0Zb,
-    /// Current `.zdb` plaintext UTF-8 NDJSON inside AES-256-CBC container.
-    V4Zdb,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ZlZipMediaKind {
-    Picture,
-    Video,
-    File,
-    FileNoise,
-    Cache,
-}
-
 impl ZlZipMediaKind {
     fn from_segment(seg: &str) -> Option<Self> {
         match seg {
@@ -77,51 +55,6 @@ impl ZlZipMediaKind {
             _ => None,
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ZlZipEntryKind {
-    MessageDump {
-        uid: String,
-        format: ZlZipDumpFormat,
-    },
-    ConversationDump {
-        uid: String,
-        format: ZlZipDumpFormat,
-    },
-    MediaV2 {
-        uid: String,
-        conv_id: String,
-        kind: ZlZipMediaKind,
-        rel_path: String,
-        file_name: String,
-    },
-    MediaV1 {
-        uid: String,
-        kind: ZlZipMediaKind,
-        rel_path: String,
-        file_name: String,
-    },
-    Other {
-        uid: String,
-        rel_path: String,
-    },
-}
-
-/// Typed error taxonomy matching Zalo PC backup restore error codes (`IMPORT_*`).
-#[derive(Debug)]
-pub enum ZlZipError {
-    InvalidPassphrase,
-    DecryptionFailed,
-    InvalidArchive(String),
-    NoSpace,
-    WrongUserId {
-        expected: String,
-        found: Option<String>,
-    },
-    MediaNotCompatible,
-    DatabaseImport(String),
-    Io(io::Error),
 }
 
 impl ZlZipError {
@@ -208,12 +141,6 @@ fn is_enospc(err: &io::Error) -> bool {
         let _ = err;
         false
     }
-}
-
-#[derive(Clone, Zeroize, ZeroizeOnDrop)]
-pub struct ZlZipCipherParams {
-    pub key: [u8; 32],
-    pub iv: [u8; 16],
 }
 
 impl fmt::Debug for ZlZipCipherParams {
@@ -452,13 +379,6 @@ fn validate_pkcs7_padding(data: &[u8]) -> Option<usize> {
     } else {
         None
     }
-}
-
-#[derive(Debug, Clone)]
-pub struct TarEntryHeader {
-    pub path: String,
-    pub size: u64,
-    pub is_dir: bool,
 }
 
 /// Streams a POSIX/USTAR/PAX/GNU TAR archive, invoking `on_entry` for each regular file.
@@ -899,34 +819,6 @@ pub fn xor_decode_zb_message(raw: &str, dkey: &str) -> String {
         .map(|(i, unit)| unit ^ key_units[i % key_units.len()])
         .collect();
     String::from_utf16_lossy(&decoded)
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ZlZipConversationRecord {
-    pub user_id: String,
-    pub display_name: Option<String>,
-    pub is_group: bool,
-    pub first_sms_local_id: Option<String>,
-    pub last_sms_local_id: Option<String>,
-    pub responded_by_me: bool,
-    pub num_msg: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ZlZipMessageRecord {
-    pub msg_id: String,
-    pub cli_msg_id: Option<String>,
-    pub from_uid: String,
-    pub to_uid: String,
-    pub sender_name: String,
-    pub msg_type: String,
-    pub ts_ms: i64,
-    pub text: String,
-    pub is_starred: bool,
-    pub local_path: Option<String>,
-    pub remote_urls: Vec<String>,
-    pub media_file_hints: Vec<String>,
-    pub meta: Map<String, Value>,
 }
 
 fn value_as_nonempty_string(v: Option<&Value>) -> Option<String> {

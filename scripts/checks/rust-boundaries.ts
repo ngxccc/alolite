@@ -1586,3 +1586,109 @@ export function checkNoDuplicateCommonHelpers(repoRoot: string): ArchitectureVio
   }
   return violations;
 }
+
+const RUST_TYPE_OR_CONST_DEDICATED_FILES = new Set([
+  "mod.rs",
+  "lib.rs",
+  "main.rs",
+  "types.rs",
+  "constants.rs",
+  "model.rs",
+  "models.rs",
+  "error.rs",
+  "ipc.rs",
+  "events.rs",
+  "settings.rs",
+  "commands.rs",
+  "endpoints.rs",
+]);
+
+function isPurePublicRustStruct(node: SgNode): boolean {
+  const hasPubVis = node.children().some((c) => c.kind() === "visibility_modifier");
+  if (!hasPubVis) return false;
+  const fieldList = node.children().find((c) => c.kind() === "field_declaration_list");
+  if (fieldList) {
+    const fields = fieldList.children().filter((c) => c.kind() === "field_declaration");
+    return (
+      fields.length > 0 &&
+      fields.every((f) => f.children().some((c) => c.kind() === "visibility_modifier"))
+    );
+  }
+  const orderedList = node.children().find((c) => c.kind() === "ordered_field_declaration_list");
+  if (orderedList) {
+    return orderedList.text().includes("pub ");
+  }
+  return true;
+}
+
+export function evaluateNoMixedRustTypesOrConstantsInLogic(
+  relPath: string,
+  source: string,
+): ArchitectureViolation[] {
+  const normalized = relPath.replaceAll("\\", "/");
+  const base = path.posix.basename(normalized);
+  if (
+    !normalized.endsWith(".rs") ||
+    RUST_TYPE_OR_CONST_DEDICATED_FILES.has(base) ||
+    normalized.includes("/registry/") ||
+    normalized.endsWith("/registry.rs") ||
+    normalized.endsWith("/tests.rs") ||
+    normalized.endsWith("_tests.rs") ||
+    normalized.includes("/tests/")
+  ) {
+    return [];
+  }
+  const lineCount = source.split("\n").length;
+  if (lineCount <= 350) {
+    return [];
+  }
+
+  const parsed = parseRustFile(source);
+  const pubConsts = findProdNodes(parsed, ["const_item"]).filter(
+    (n) =>
+      n.parent()?.kind() === "source_file" &&
+      n.children().some((c) => c.kind() === "visibility_modifier"),
+  );
+  const pubStructs = findProdNodes(parsed, ["struct_item"]).filter(
+    (n) => n.parent()?.kind() === "source_file" && isPurePublicRustStruct(n),
+  );
+  const pubEnums = findProdNodes(parsed, ["enum_item"]).filter(
+    (n) =>
+      n.parent()?.kind() === "source_file" &&
+      n.children().some((c) => c.kind() === "visibility_modifier"),
+  );
+  const pureTypeCount = pubStructs.length + pubEnums.length;
+
+  const violations: ArchitectureViolation[] = [];
+  if (pubConsts.length >= 4) {
+    violations.push({
+      rule: "no-mixed-rust-types-or-constants-in-logic",
+      location: `${normalized}:${lineOf(pubConsts[0]!)}`,
+      message: `Heavy Rust logic file (${lineCount} lines) defines ${pubConsts.length} \`pub const\` items; move them to a sibling \`constants.rs\` and re-export from \`mod.rs\`.`,
+    });
+  }
+  if (lineCount > 400 && pureTypeCount >= 8) {
+    const firstType = [...pubStructs, ...pubEnums].sort(
+      (a, b) => a.range().start.index - b.range().start.index,
+    )[0]!;
+    violations.push({
+      rule: "no-mixed-rust-types-or-constants-in-logic",
+      location: `${normalized}:${lineOf(firstType)}`,
+      message: `Heavy Rust logic file (${lineCount} lines) defines ${pureTypeCount} pure public DTO/wire types; move them to a sibling \`types.rs\` and re-export from \`mod.rs\`.`,
+    });
+  }
+  return violations;
+}
+
+export function checkNoMixedRustTypesOrConstantsInLogic(repoRoot: string): ArchitectureViolation[] {
+  const cratesDir = path.join(repoRoot, "crates");
+  if (!existsSync(cratesDir)) return [];
+  const violations: ArchitectureViolation[] = [];
+  for (const filePath of walkFiles(cratesDir, (p) => p.endsWith(".rs"))) {
+    const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
+    violations.push(
+      ...evaluateNoMixedRustTypesOrConstantsInLogic(rel, readFileSync(filePath, "utf8")),
+    );
+  }
+  return violations;
+}
