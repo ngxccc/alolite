@@ -728,9 +728,9 @@ export function checkNoStringErrorClassification(repoRoot: string): Architecture
 const ERROR_CTOR_START_RE =
   /(?:\b(?:anyhow::)?(?:bail|anyhow)!\s*\(|\.(?:with_)?context\s*\(|\bErr\s*\(\s*(?:format!\s*\(|"[^"]*))/;
 
-// Shrinking ratchet for pre-existing Vietnamese literals inside backend error constructors.
-// Lower this cap as legacy call sites are migrated to TypedCoreError / CoreErrorCode.
-export const VIETNAMESE_ERROR_CONSTRUCTOR_RATCHET_MAX = 33;
+// Zero-tolerance cap for Vietnamese literals inside backend error constructors.
+// All legacy call sites have been migrated to TypedCoreError / CoreErrorReason / English diagnostics.
+export const VIETNAMESE_ERROR_CONSTRUCTOR_RATCHET_MAX = 0;
 
 export function evaluateVietnameseInErrorConstructors(
   relPath: string,
