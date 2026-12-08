@@ -1013,10 +1013,6 @@ pub async fn fetch_sticker_suggest_keyword_set(s: &Session) -> Result<StickerSug
     Ok(result)
 }
 
-pub async fn fetch_sticker_suggest_keywords(s: &Session) -> Result<Vec<String>> {
-    Ok(fetch_sticker_suggest_keyword_set(s).await?.keywords)
-}
-
 struct ScoredStickerMatch {
     cate_id: u64,
     sticker_id: u64,

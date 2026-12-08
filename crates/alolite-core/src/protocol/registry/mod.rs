@@ -187,13 +187,6 @@ pub fn lookup_command_by_path(path: &str) -> Option<CommandSpec> {
         .find(|spec| spec.path == path)
 }
 
-pub fn commands_in_domain(domain: ApiDomain) -> impl Iterator<Item = CommandSpec> {
-    COMMAND_REGISTRY
-        .iter()
-        .copied()
-        .filter(move |spec| spec.domain == domain)
-}
-
 pub mod auth {
     use super::{ApiDomain, CommandSpec};
 

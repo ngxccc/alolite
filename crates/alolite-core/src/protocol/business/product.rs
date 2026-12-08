@@ -43,18 +43,6 @@ pub struct ProductListQuery {
     pub last_product_id: Option<String>,
 }
 
-impl ProductListQuery {
-    pub fn for_catalog(catalog_id: impl Into<String>) -> Self {
-        Self {
-            catalog_id: catalog_id.into(),
-            limit: 100,
-            page: 0,
-            version_catalog: 0,
-            last_product_id: None,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub struct ProductListPage {
     pub items: Vec<ProductCatalogItem>,

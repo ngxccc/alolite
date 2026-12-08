@@ -39,23 +39,6 @@ pub enum CallOutcome {
     Cancelled,
 }
 impl MessageKind {
-    /// Internal UI codes; distinct from archive and live protocol numeric codes.
-    pub fn from_original_internal_code(code: i64) -> Self {
-        match code {
-            1 => Self::Text,
-            2 | 11 => Self::Photo,
-            3 => Self::Voice,
-            4 => Self::Sticker,
-            6 => Self::Contact,
-            7 => Self::Gif,
-            17 => Self::Location,
-            18 => Self::Video,
-            19 => Self::File,
-            20 => Self::Recall,
-            _ => Self::Unknown,
-        }
-    }
-
     /// Archive numeric codes; distinct from internal UI and live protocol numeric codes.
     pub fn from_archive_code(code: i64) -> Self {
         match code {

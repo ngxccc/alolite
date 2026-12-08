@@ -117,14 +117,6 @@ pub struct JsDeviceList {
 }
 
 impl JsDeviceList {
-    pub fn from_json(json: &str) -> Result<Self> {
-        #[allow(
-            clippy::map_err_ignore,
-            reason = "TrustError parity requires fixed device_list_struct message"
-        )]
-        serde_json::from_str(json).map_err(|_| TrustError::device_list_struct())
-    }
-
     // Error precedence and 2nd-pass enum mapping mirror reference client; keyed by companionId (last wins, sorted).
     fn to_wire(&self) -> Result<DeviceList> {
         let decode = |field: &str, text: &str| {
