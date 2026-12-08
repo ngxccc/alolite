@@ -89,7 +89,7 @@ gh issue list --state open --label status:needs-split --limit 100 \
 | An issue, spec, or scope decision          | `docs/standards/issue-tracker.md`                 |
 | A glossary term, domain model, or ADR      | `docs/standards/domain-docs.md`                   |
 | A workflow, release, or packaging rule     | `docs/standards/ci-and-release.md`                |
-| Reviewing a branch, diff, or PR            | `docs/standards/code-review.md`                   |
+| Reviewing a PR or writing lint/arch checks | `docs/standards/code-review.md`                   |
 | Clean-room RE, IP, or licensing boundaries | `docs/standards/compliance-and-ip.md`             |
 
 Protocol for every implementation task:
