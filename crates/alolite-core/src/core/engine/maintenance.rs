@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use super::CoreEngine;
 use crate::clock::unix_now;
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::core::events::CoreEvent;
 use crate::core::ipc::{
     detect_inline_video_support, embedded_app_logo_data_url, CoreBootstrapSnapshot, DevCryptoInfo,
@@ -422,15 +423,18 @@ impl CoreEngine {
 
     pub async fn fetch_account_settings(
         &self,
-    ) -> std::result::Result<crate::protocol::session::AccountPrivacySettings, String> {
+    ) -> std::result::Result<
+        crate::protocol::session::AccountPrivacySettings,
+        crate::core::ipc::CoreErrorDto,
+    > {
         let session = self.session_snapshot();
         if !session.has_live_credentials() {
-            return Err("Chưa đăng nhập tài khoản Zalo.".into());
+            return Err(not_logged_in_dto());
         }
         let remote = session
             .fetch_account_settings()
             .await
-            .map_err(|e| format!("Không thể tải cài đặt quyền riêng tư: {e}"))?;
+            .map_err(crate::core::ipc::CoreErrorDto::from_anyhow)?;
         if let Some(updated) = self
             .settings
             .update_if_changed(|current| current.apply_account_privacy_settings(&remote))
@@ -445,15 +449,15 @@ impl CoreEngine {
     pub async fn update_account_privacy_setting(
         &self,
         patch: crate::protocol::session::AccountPrivacyPatch,
-    ) -> std::result::Result<AppSettings, String> {
+    ) -> std::result::Result<AppSettings, crate::core::ipc::CoreErrorDto> {
         let session = self.session_snapshot();
         if !session.has_live_credentials() {
-            return Err("Chưa đăng nhập tài khoản Zalo.".into());
+            return Err(not_logged_in_dto());
         }
         session
             .update_account_settings(&patch)
             .await
-            .map_err(|e| format!("Không thể cập nhật cài đặt quyền riêng tư: {e}"))?;
+            .map_err(crate::core::ipc::CoreErrorDto::from_anyhow)?;
         let saved = self.update_settings_with(|current| {
             current.apply_account_privacy_patch(&patch);
         });
@@ -467,15 +471,18 @@ impl CoreEngine {
         &self,
         enabled: bool,
         otp: Option<String>,
-    ) -> std::result::Result<crate::protocol::session::TwoFactorUpdateOutcome, String> {
+    ) -> std::result::Result<
+        crate::protocol::session::TwoFactorUpdateOutcome,
+        crate::core::ipc::CoreErrorDto,
+    > {
         let session = self.session_snapshot();
         if !session.has_live_credentials() {
-            return Err("Chưa đăng nhập tài khoản Zalo.".into());
+            return Err(not_logged_in_dto());
         }
         session
             .update_two_factor_setting(enabled, otp.as_deref())
             .await
-            .map_err(|e| format!("Không thể cập nhật bảo mật hai lớp (2FA): {e}"))
+            .map_err(crate::core::ipc::CoreErrorDto::from_anyhow)
     }
 
     pub async fn export_custom_stickers_template(&self) -> std::result::Result<String, String> {
@@ -504,28 +511,34 @@ impl CoreEngine {
     pub async fn fetch_recent_searches(
         &self,
         version: i64,
-    ) -> std::result::Result<crate::protocol::social::RecentSearchState, String> {
+    ) -> std::result::Result<
+        crate::protocol::social::RecentSearchState,
+        crate::core::ipc::CoreErrorDto,
+    > {
         let session = self.session_snapshot();
         if !session.has_live_credentials() {
-            return Err("Chưa đăng nhập tài khoản Zalo.".into());
+            return Err(not_logged_in_dto());
         }
         crate::protocol::social::recent_search::fetch_recent_searches(&session, version)
             .await
-            .map_err(|e| format!("Không thể tải lịch sử tìm kiếm: {e}"))
+            .map_err(crate::core::ipc::CoreErrorDto::from_anyhow)
     }
 
     pub async fn update_recent_searches(
         &self,
         items: Vec<crate::protocol::social::RecentSearchEntry>,
         version: i64,
-    ) -> std::result::Result<crate::protocol::social::RecentSearchState, String> {
+    ) -> std::result::Result<
+        crate::protocol::social::RecentSearchState,
+        crate::core::ipc::CoreErrorDto,
+    > {
         let session = self.session_snapshot();
         if !session.has_live_credentials() {
-            return Err("Chưa đăng nhập tài khoản Zalo.".into());
+            return Err(not_logged_in_dto());
         }
         crate::protocol::social::recent_search::update_recent_searches(&session, &items, version)
             .await
-            .map_err(|e| format!("Không thể cập nhật lịch sử tìm kiếm: {e}"))
+            .map_err(crate::core::ipc::CoreErrorDto::from_anyhow)
     }
 
     pub async fn open_path_in_os(&self, path: PathBuf) -> std::result::Result<(), String> {
@@ -562,11 +575,17 @@ impl CoreEngine {
     pub async fn import_zl_zip_backup(
         &self,
         archive_path: PathBuf,
-    ) -> std::result::Result<crate::storage::ZlZipImportReport, String> {
+    ) -> std::result::Result<crate::storage::ZlZipImportReport, crate::core::ipc::CoreErrorDto>
+    {
         if !archive_path.is_file() {
-            return Err(format!(
-                "Tệp sao lưu không tồn tại: {}",
-                archive_path.display()
+            return Err(crate::core::ipc::CoreErrorDto::from_anyhow(
+                TypedCoreError::with_reason(
+                    CoreErrorCode::NotFound,
+                    CoreErrorReason::BackupArchiveNotFound,
+                    format!("backup archive not found: {}", archive_path.display()),
+                )
+                .with_param("path", archive_path.display())
+                .into(),
             ));
         }
         let (uid, dkey) = {
@@ -576,9 +595,7 @@ impl CoreEngine {
             (uid, dkey)
         };
         if uid.is_empty() || dkey.is_empty() {
-            return Err(
-                "Cần đăng nhập tài khoản trước khi nhập bản sao lưu Zalo PC (.zl.zip).".into(),
-            );
+            return Err(not_logged_in_dto());
         }
         let opts = crate::storage::ZlZipImportOptions {
             uid,
@@ -591,7 +608,7 @@ impl CoreEngine {
             .store
             .import_zl_zip_backup(archive_path, opts)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(crate::core::ipc::CoreErrorDto::from_anyhow)?;
 
         let threads = self.list_threads(MessageStore::PRELOAD_MSGS).await;
         self.emit(CoreEvent::ThreadsUpdated(threads));
@@ -612,9 +629,17 @@ impl CoreEngine {
     pub async fn import_history_from_path(
         &self,
         src_path: PathBuf,
-    ) -> std::result::Result<ImportSummaryDto, String> {
+    ) -> std::result::Result<ImportSummaryDto, crate::core::ipc::CoreErrorDto> {
         if !src_path.exists() {
-            return Err(format!("Đường dẫn không tồn tại: {}", src_path.display()));
+            return Err(crate::core::ipc::CoreErrorDto::from_anyhow(
+                TypedCoreError::with_reason(
+                    CoreErrorCode::NotFound,
+                    CoreErrorReason::ImportPathNotFound,
+                    format!("import path not found: {}", src_path.display()),
+                )
+                .with_param("path", src_path.display())
+                .into(),
+            ));
         }
         let src_display = src_path.display().to_string();
         if is_zl_zip_backup_file(&src_path) {
@@ -629,7 +654,7 @@ impl CoreEngine {
             .store
             .import_history_from_path(src_path)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(crate::core::ipc::CoreErrorDto::from_anyhow)?;
 
         let threads = self.list_threads(MessageStore::PRELOAD_MSGS).await;
         self.emit(CoreEvent::ThreadsUpdated(threads));
@@ -647,13 +672,20 @@ impl CoreEngine {
 
     pub async fn auto_detect_and_import_history(
         &self,
-    ) -> std::result::Result<ImportSummaryDto, String> {
+    ) -> std::result::Result<ImportSummaryDto, crate::core::ipc::CoreErrorDto> {
         for cand in zalo_history_candidates() {
             if cand.exists() {
                 return self.import_history_from_path(cand).await;
             }
         }
-        Err("Không tìm thấy thư mục Zalo mặc định. Vui lòng nhập đường dẫn thủ công.".into())
+        Err(crate::core::ipc::CoreErrorDto::from_anyhow(
+            TypedCoreError::with_reason(
+                CoreErrorCode::NotFound,
+                CoreErrorReason::DefaultZaloDirNotFound,
+                "default Zalo directory not found",
+            )
+            .into(),
+        ))
     }
 
     pub fn dev_diagnostics(&self) -> DevDiagnosticsSnapshot {
@@ -670,6 +702,17 @@ impl CoreEngine {
             },
         }
     }
+}
+
+fn not_logged_in_dto() -> crate::core::ipc::CoreErrorDto {
+    crate::core::ipc::CoreErrorDto::from_anyhow(
+        TypedCoreError::with_reason(
+            CoreErrorCode::NotLoggedIn,
+            CoreErrorReason::NotLoggedIn,
+            "not logged in",
+        )
+        .into(),
+    )
 }
 
 fn is_zl_zip_backup_file(path: &Path) -> bool {

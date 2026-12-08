@@ -55,7 +55,7 @@ pub(crate) fn reqqr_url(
     for k in ORDER {
         let v = body
             .get(k)
-            .ok_or_else(|| anyhow::anyhow!("reqqr: thiếu tham số {k}"))?;
+            .ok_or_else(|| anyhow::anyhow!("reqqr: missing parameter {k}"))?;
         let val = match v {
             Value::String(s) => s.clone(),
             other => other.to_string(),
@@ -85,7 +85,7 @@ async fn reqqr(s: &Session, params: Map<String, Value>, tag: &str) -> Result<QrL
     }
     let v: Value = serde_json::from_str(&text).map_err(|e| {
         anyhow::anyhow!(
-            "{tag}: không phải JSON ({e}): {}",
+            "{tag}: response is not valid JSON ({e}): {}",
             crate::session::truncate(&text, 200)
         )
     })?;
@@ -110,9 +110,9 @@ pub async fn request_qr_plain(s: &Session, language: &str) -> Result<QrLogin> {
 /// Dormant in production while servers keep `qr_format_trust_device` at `0`.
 pub async fn request_qr_trusted(s: &Session, language: &str) -> Result<QrLogin> {
     let identity_key = super::trust::generate_identity_key_pair()
-        .map_err(|e| anyhow::anyhow!("Không sinh được cặp khoá Curve25519: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("failed to generate Curve25519 key pair: {e}"))?;
     let linking_secret = super::trust::generate_linking_secret_key()
-        .map_err(|e| anyhow::anyhow!("Không sinh được linking secret: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("failed to generate linking secret: {e}"))?;
 
     let mut q = reqqr(s, req_qr_params_form(s, language, 1, 1), "reqqr (trusted)").await?;
 
@@ -125,7 +125,7 @@ pub async fn request_qr_trusted(s: &Session, language: &str) -> Result<QrLogin> 
         super::trust::Platform::Pc,
         None,
     )
-    .map_err(|e| anyhow::anyhow!("Không tạo được mã QR2 liên kết thiết bị tin cậy: {e}"))?;
+    .map_err(|e| anyhow::anyhow!("failed to build trusted-device QR2 payload: {e}"))?;
 
     q.qr_payload = qr2_payload;
     q.companion_state = Some(CompanionState {

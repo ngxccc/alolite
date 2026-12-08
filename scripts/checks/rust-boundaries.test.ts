@@ -15,6 +15,7 @@ import {
   evaluateCoreAsyncBlockingFs,
   evaluateDropCallSwallowing,
   evaluateRustLineRules,
+  evaluateNoFromErrorInDispatch,
   evaluateNoStringErrorClassification,
   evaluateTypedTauriCommandErrors,
   evaluateVietnameseInErrorConstructors,
@@ -32,7 +33,7 @@ afterEach(() => {
 });
 
 describe("rust boundary guardrails", () => {
-  it("checks StoreHandle boundaries in core/engine, bin/alolite-mcp.rs, and alolite-desktop/src while exempting store_handle.rs and tests.rs", () => {
+  it("checks StoreHandle boundaries in core/engine, bin/alolite-mcp.rs, and alolite-desktop/src while exempting store_handle/ and tests.rs", () => {
     const fakeRepo = mkdtempSync(path.join(tmpdir(), "alolite-arch-"));
     tempRepos.push(fakeRepo);
     mkdirSync(path.join(fakeRepo, "crates/alolite-core/src/core/engine"), { recursive: true });
@@ -45,6 +46,13 @@ describe("rust boundary guardrails", () => {
     );
     writeFileSync(
       path.join(fakeRepo, "crates/alolite-core/src/core/engine/store_handle.rs"),
+      "let _ = MessageStore::open(&db);\n",
+    );
+    mkdirSync(path.join(fakeRepo, "crates/alolite-core/src/core/engine/store_handle"), {
+      recursive: true,
+    });
+    writeFileSync(
+      path.join(fakeRepo, "crates/alolite-core/src/core/engine/store_handle/sync.rs"),
       "let _ = MessageStore::open(&db);\n",
     );
     writeFileSync(
@@ -634,11 +642,20 @@ describe("rust boundary guardrails", () => {
     expect(hits[0]?.location).toBe("crates/alolite-core/src/core/ipc.rs:1");
   });
 
-  it("evaluateVietnameseInErrorConstructors flags Vietnamese bail!/Err literals while ignoring non-error strings", () => {
+  it("evaluateVietnameseInErrorConstructors flags Vietnamese bail!/Err/CoreErrorDto/TypedCoreError literals while ignoring non-error strings", () => {
     const source = [
       'let label = "[Tập tin]";',
       'anyhow::bail!("ID không hợp lệ");',
       'anyhow::bail!("invalid id");',
+      'return Err(CoreErrorDto::invalid_input("Đường dẫn ảnh trống."));',
+      "return Err(CoreErrorDto::new(",
+      "  CoreErrorCode::Storage,",
+      '  format!("Không thể đọc tệp: {e}"),',
+      "));",
+      'let _ = TypedCoreError::new(CoreErrorCode::Internal, "Lỗi nội bộ");',
+      "return Err(ack",
+      "  .error_message",
+      '  .unwrap_or_else(|| "Không thể chặn người dùng".into()));',
       "#[cfg(test)]",
       "mod tests {",
       '  fn t() -> anyhow::Result<()> { anyhow::bail!("Lỗi test"); }',
@@ -648,8 +665,31 @@ describe("rust boundary guardrails", () => {
       "crates/alolite-core/src/protocol/business/product.rs",
       source,
     );
+    expect(hits.map((h) => h.location)).toEqual([
+      "crates/alolite-core/src/protocol/business/product.rs:2",
+      "crates/alolite-core/src/protocol/business/product.rs:4",
+      "crates/alolite-core/src/protocol/business/product.rs:5",
+      "crates/alolite-core/src/protocol/business/product.rs:9",
+      "crates/alolite-core/src/protocol/business/product.rs:10",
+    ]);
+  });
+
+  it("evaluateNoFromErrorInDispatch flags CoreErrorDto::from_error and allows from_anyhow", () => {
+    const source = [
+      "// CoreErrorDto::from_error in comment is ignored",
+      "self.pin_thread().await.map_err(CoreErrorDto::from_error)?;",
+      "self.pin_thread().await.map_err(CoreErrorDto::from_anyhow)?;",
+      "#[cfg(test)]",
+      "mod tests {",
+      "  fn t() { let _ = CoreErrorDto::from_error; }",
+      "}",
+    ].join("\n");
+    const hits = evaluateNoFromErrorInDispatch(
+      "crates/alolite-core/src/core/engine/dispatch.rs",
+      source,
+    );
     expect(hits).toHaveLength(1);
-    expect(hits[0]?.rule).toBe("no-vietnamese-in-error-constructors");
-    expect(hits[0]?.location).toBe("crates/alolite-core/src/protocol/business/product.rs:2");
+    expect(hits[0]?.rule).toBe("no-from-error-in-dispatch");
+    expect(hits[0]?.location).toBe("crates/alolite-core/src/core/engine/dispatch.rs:2");
   });
 });

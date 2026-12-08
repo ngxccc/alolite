@@ -7,6 +7,7 @@ use reqwest::cookie::Jar;
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::common::keyring_store::{EncryptedBlob, MasterKeyStore};
 
 use super::domains::{default_lp_chat, default_lp_control, default_ws, Domains};
@@ -345,7 +346,7 @@ impl Session {
         let secrets_json = Zeroizing::new(serde_json::to_vec(&secrets)?);
         let encrypted_secrets = key_store
             .seal_bytes(&secrets_json)
-            .context("mã hóa bí mật phiên trước khi lưu session.json")?;
+            .context("failed to encrypt session secrets before saving session.json")?;
 
         // Keep only non-secret account metadata in `login` so `account_manager` can list
         // saved accounts without writing plaintext `zpw_enk`/`zpw_sek` to `session.json`.
@@ -409,9 +410,9 @@ impl Session {
         let mut secrets = if let Some(blob) = saved.encrypted_secrets.take() {
             let plain = key_store
                 .open_bytes(&blob)
-                .context("giải mã bí mật phiên từ session.json")?;
+                .context("failed to decrypt session secrets from session.json")?;
             serde_json::from_slice::<SessionSecretsPayload>(&plain)
-                .context("phân tích payload bí mật phiên đã giải mã")?
+                .context("failed to parse decrypted session secrets payload")?
         } else {
             SessionSecretsPayload {
                 secret_key_b64: saved.secret_key_b64.take(),
@@ -435,7 +436,13 @@ impl Session {
             .filter(|s| !s.is_empty())
             .or_else(|| saved.login.as_ref().map(|l| l.zpw_sek.clone()))
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| anyhow::anyhow!("session.json thiếu mã xác thực zpw_sek"))?;
+            .ok_or_else(|| {
+                TypedCoreError::with_reason(
+                    CoreErrorCode::NotLoggedIn,
+                    CoreErrorReason::SessionMissingCredentials,
+                    "session.json missing zpw_sek credential",
+                )
+            })?;
 
         self.reset_account_state()?;
 

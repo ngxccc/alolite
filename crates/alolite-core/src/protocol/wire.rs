@@ -5,12 +5,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::clock::now_ms;
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::protocol::session::{LoginInfo, Session};
 
 pub fn require_login(s: &Session) -> Result<&LoginInfo> {
-    s.login
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("chưa đăng nhập"))
+    s.login.as_ref().ok_or_else(|| {
+        TypedCoreError::with_reason(
+            CoreErrorCode::NotLoggedIn,
+            CoreErrorReason::NotLoggedIn,
+            "not logged in",
+        )
+        .into()
+    })
 }
 
 pub fn obj(pairs: &[(&str, Value)]) -> Value {

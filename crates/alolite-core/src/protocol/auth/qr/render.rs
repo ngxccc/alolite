@@ -11,7 +11,7 @@ pub fn render_terminal(q: &QrLogin) -> Result<String> {
 
     let payload = q
         .payload()
-        .ok_or_else(|| anyhow::anyhow!("không có payload để vẽ"))?;
+        .ok_or_else(|| anyhow::anyhow!("missing QR payload to render"))?;
     let code = qrcode::QrCode::new(payload.as_bytes())
         .map_err(|e| anyhow::anyhow!("QR encode failed: {e:?}"))?;
     Ok(code
@@ -57,7 +57,7 @@ fn render_terminal_png(q: &QrLogin, cols: u32) -> Result<String> {
 pub fn save_png(q: &QrLogin, path: impl AsRef<std::path::Path>) -> Result<()> {
     use base64::{engine::general_purpose::STANDARD as B64, Engine};
     let Some(b64) = q.base64_png.as_deref() else {
-        bail!("không có ảnh PNG để lưu");
+        bail!("missing QR PNG image to save");
     };
     let raw = B64.decode(b64.trim())?;
     std::fs::write(path.as_ref(), raw)?;

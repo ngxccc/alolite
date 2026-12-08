@@ -5,6 +5,7 @@ use anyhow::Result;
 use tokio::sync::mpsc;
 
 use super::CallManager;
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::core::events::CoreEvent;
 use crate::protocol::call::{CallDirection, CallEvent, CallState};
 use crate::services::call_media::engine::{
@@ -92,7 +93,12 @@ impl CallManager {
         {
             let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if g.session.state() != CallState::Idle {
-                anyhow::bail!("Không thể thử micro khi đang có cuộc gọi");
+                return Err(TypedCoreError::with_reason(
+                    CoreErrorCode::CallAlreadyActive,
+                    CoreErrorReason::CallMicTestBlockedDuringCall,
+                    "cannot test microphone while a call is active",
+                )
+                .into());
             }
         }
         self.levels.auto_mic_agc.store(auto_mic, Ordering::Relaxed);

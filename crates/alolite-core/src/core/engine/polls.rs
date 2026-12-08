@@ -27,6 +27,7 @@ impl CoreEngine {
         &self,
         action: &str,
         poll_id: Option<i64>,
+        reason: crate::common::error::CoreErrorReason,
         msg: impl Into<String>,
     ) -> CoreErrorDto {
         let error = msg.into();
@@ -34,10 +35,14 @@ impl CoreEngine {
             action: action.into(),
             poll_id,
             error: error.clone(),
-            reason: None,
+            reason: Some(reason),
             params: None,
         });
-        CoreErrorDto::invalid_input(error)
+        CoreErrorDto::with_reason(
+            crate::common::error::CoreErrorCode::InvalidInput,
+            reason,
+            error,
+        )
     }
 
     fn emit_poll_typed_error(
@@ -169,7 +174,8 @@ impl CoreEngine {
             return Err(self.emit_poll_invalid_input(
                 "get_poll_detail",
                 Some(poll_id),
-                "Mã bình chọn không hợp lệ",
+                crate::common::error::CoreErrorReason::InvalidPollId,
+                "invalid poll id",
             ));
         }
 
@@ -203,7 +209,8 @@ impl CoreEngine {
             return Err(self.emit_poll_invalid_input(
                 "vote_poll",
                 Some(poll_id),
-                "Mã bình chọn không hợp lệ",
+                crate::common::error::CoreErrorReason::InvalidPollId,
+                "invalid poll id",
             ));
         }
 
@@ -243,7 +250,8 @@ impl CoreEngine {
             return Err(self.emit_poll_invalid_input(
                 "add_poll_option",
                 Some(poll_id),
-                "Phương án bình chọn không hợp lệ",
+                crate::common::error::CoreErrorReason::InvalidPollNewOption,
+                "invalid poll option",
             ));
         }
 
@@ -278,7 +286,8 @@ impl CoreEngine {
             return Err(self.emit_poll_invalid_input(
                 "share_poll",
                 Some(poll_id),
-                "Mã bình chọn không hợp lệ",
+                crate::common::error::CoreErrorReason::InvalidPollId,
+                "invalid poll id",
             ));
         }
 
@@ -308,7 +317,8 @@ impl CoreEngine {
             return Err(self.emit_poll_invalid_input(
                 "lock_poll",
                 Some(poll_id),
-                "Mã bình chọn không hợp lệ",
+                crate::common::error::CoreErrorReason::InvalidPollId,
+                "invalid poll id",
             ));
         }
 

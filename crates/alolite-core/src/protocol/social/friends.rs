@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 
 use super::groups::{get_groups, resolve_thread_names};
 use crate::clock::{message_time, unix_now};
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::protocol::messaging::threads::{merge_thread_into, Thread};
 use crate::protocol::registry::{self, CommandSpec};
 use crate::protocol::session::Session;
@@ -267,7 +268,7 @@ where
             "friends::get_friends::encoded_params",
         )
         .await
-        .map_err(|e| e.context("không tải được danh sách bạn bè"))?;
+        .map_err(|e| e.context("failed to load friend list"))?;
     let data_root = resp.get("data").unwrap_or(&resp);
     let mut threads: Vec<Thread> = match data_root {
         Value::Array(items) => items.iter().filter_map(parse_thread).collect(),
@@ -626,7 +627,7 @@ pub async fn get_incoming_friend_requests(s: &Session) -> Result<Vec<IncomingFri
             "friends::get_incoming_friend_requests::encoded_params",
         )
         .await
-        .map_err(|e| e.context("không tải được danh sách lời mời kết bạn"))?;
+        .map_err(|e| e.context("failed to load incoming friend requests"))?;
     let data_root = resp.get("data").unwrap_or(&resp);
     let mut requests: Vec<IncomingFriendRequest> = match data_root {
         Value::Array(arr) => arr
@@ -681,7 +682,12 @@ pub async fn find_user_by_phone(s: &Session, raw_phone: &str) -> Result<PhoneLoo
     require_login(s)?;
     let normalized = normalize_phone_for_lookup(raw_phone);
     if normalized.len() < 8 {
-        anyhow::bail!("Số điện thoại không hợp lệ (cần ít nhất 9 chữ số)");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidPhoneNumber,
+            "invalid phone number (requires at least 9 digits)",
+        )
+        .into());
     }
     let body = obj(&[
         ("phone", json!(normalized)),
@@ -697,20 +703,36 @@ pub async fn find_user_by_phone(s: &Session, raw_phone: &str) -> Result<PhoneLoo
     let code = env.code();
     if code != 0 {
         if code == 216 {
-            anyhow::bail!(
-                "Số điện thoại chưa đăng ký Zalo hoặc người dùng đã chặn tìm kiếm qua SĐT (mã 216)"
-            );
+            return Err(TypedCoreError::with_reason(
+                CoreErrorCode::NotFound,
+                CoreErrorReason::PhoneLookupBlockedOrUnregistered,
+                "phone number not registered or search blocked (code=216)",
+            )
+            .into());
         }
-        let err_msg = match env.message() {
-            "" => "Không tìm thấy tài khoản",
-            msg => msg,
-        };
-        anyhow::bail!("{err_msg} (mã {code})");
+        let server_msg = env.message().trim();
+        if server_msg.is_empty() {
+            return Err(TypedCoreError::with_reason(
+                CoreErrorCode::Protocol,
+                CoreErrorReason::PhoneLookupServerError,
+                format!("phone lookup failed (code={code})"),
+            )
+            .with_param("code", code)
+            .into());
+        }
+        return Err(
+            TypedCoreError::new(CoreErrorCode::Protocol, format!("{server_msg} ({code})")).into(),
+        );
     }
 
     let wire = PhoneProfileWireData::from_value(dec.get("data").unwrap_or(&dec));
     let Some(uid) = wire.uid() else {
-        anyhow::bail!("Không tìm thấy tài khoản Zalo ứng với số điện thoại này");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::NotFound,
+            CoreErrorReason::PhoneLookupNotFound,
+            "no Zalo account found for phone number",
+        )
+        .into());
     };
     let display_name = wire
         .display_name()
@@ -899,7 +921,12 @@ pub async fn get_user_profile(s: &Session, uid: &str) -> Result<UserProfileDetai
     require_login(s)?;
     let clean_uid = uid.trim();
     if clean_uid.is_empty() {
-        anyhow::bail!("Thiếu mã người dùng");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidUserId,
+            "missing user id",
+        )
+        .into());
     }
     let versioned = if clean_uid.contains('_') {
         clean_uid.to_string()
@@ -920,11 +947,19 @@ pub async fn get_user_profile(s: &Session, uid: &str) -> Result<UserProfileDetai
     let env = crate::protocol::wire::ErrorEnvelopeWireData::parse(&dec);
     let code = env.code();
     if code != 0 {
-        let err_msg = match env.message() {
-            "" => "Không thể tải thông tin tài khoản",
-            msg => msg,
-        };
-        anyhow::bail!("{err_msg} (mã {code})");
+        let server_msg = env.message().trim();
+        if server_msg.is_empty() {
+            return Err(TypedCoreError::with_reason(
+                CoreErrorCode::Protocol,
+                CoreErrorReason::UserProfileServerError,
+                format!("failed to load user profile (code={code})"),
+            )
+            .with_param("code", code)
+            .into());
+        }
+        return Err(
+            TypedCoreError::new(CoreErrorCode::Protocol, format!("{server_msg} ({code})")).into(),
+        );
     }
     let mut detail = parse_user_profile_detail(clean_uid, &dec)?;
     let avatar_body = obj(&[("fid", json!(clean_uid)), ("imei", json!(s.imei))]);
@@ -991,14 +1026,25 @@ pub async fn get_user_profile(s: &Session, uid: &str) -> Result<UserProfileDetai
 }
 
 fn parse_dob_part(part: &str) -> Result<u32> {
-    part.parse()
-        .map_err(|err| anyhow::anyhow!("Ngày sinh không hợp lệ: {err}"))
+    part.parse().map_err(|err| {
+        TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidProfileDob,
+            format!("invalid date of birth component: {err}"),
+        )
+        .into()
+    })
 }
 
 pub fn normalize_profile_dob(raw: &str) -> Result<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.contains('•') {
-        anyhow::bail!("Vui lòng chọn ngày sinh hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidProfileDob,
+            "date of birth must not be empty",
+        )
+        .into());
     }
     if let Some((d, rest)) = trimmed.split_once('/') {
         if let Some((m, y)) = rest.split_once('/') {
@@ -1020,7 +1066,12 @@ pub fn normalize_profile_dob(raw: &str) -> Result<String> {
             return Ok(format!("{year:04}-{month:02}-{day:02}"));
         }
     }
-    anyhow::bail!("Ngày sinh không hợp lệ (cần YYYY-MM-DD hoặc DD/MM/YYYY)")
+    Err(TypedCoreError::with_reason(
+        CoreErrorCode::InvalidInput,
+        CoreErrorReason::InvalidProfileDob,
+        "invalid date of birth format (expected YYYY-MM-DD or DD/MM/YYYY)",
+    )
+    .into())
 }
 
 pub async fn update_my_profile(
@@ -1033,10 +1084,20 @@ pub async fn update_my_profile(
     require_login(s)?;
     let clean_name = name.trim();
     if clean_name.is_empty() {
-        anyhow::bail!("Tên hiển thị không được để trống");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::ProfileNameEmpty,
+            "display name must not be empty",
+        )
+        .into());
     }
     if gender != 0 && gender != 1 {
-        anyhow::bail!("Giới tính không hợp lệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidProfileGender,
+            "invalid profile gender",
+        )
+        .into());
     }
     let iso_dob = normalize_profile_dob(dob)?;
     let profile_json = serde_json::to_string(&json!({

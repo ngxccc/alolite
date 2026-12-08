@@ -466,14 +466,18 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       media.setLinkMetadata(event.payload.meta.url, event.payload.meta);
       return;
 
-    case "FileDownloaded":
+    case "FileDownloaded": {
+      const downloadError = event.payload.reason
+        ? formatCoreErrorReason(event.payload.reason, event.payload.params)
+        : (event.payload.error ?? "không xác định");
       ui.showToast(
         event.payload.ok
           ? `Đã lưu tệp: ${event.payload.file_name} (${event.payload.path})`
-          : `Tải tệp thất bại: ${event.payload.error ?? "không xác định"}`,
+          : `Tải tệp thất bại: ${downloadError}`,
         event.payload.ok ? "success" : "error",
       );
       return;
+    }
 
     case "LocalDataWiped":
       chat.clearAllMessagesLocal();
@@ -518,8 +522,13 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
 
     case "PhoneSyncFinished": {
+      const resolvedPhoneSyncErr = event.payload.reason
+        ? formatCoreErrorReason(event.payload.reason, event.payload.params)
+        : event.payload.code
+          ? VI_CORE_ERRORS[event.payload.code]
+          : event.payload.error;
       const msg = event.payload.error
-        ? `Đồng bộ điện thoại lỗi: ${event.payload.code ? VI_CORE_ERRORS[event.payload.code] : event.payload.error}`
+        ? `Đồng bộ điện thoại lỗi: ${resolvedPhoneSyncErr}`
         : event.payload.cancelled
           ? event.payload.added > 0
             ? `Đã dừng đồng bộ (${event.payload.added} tin nhắn)`
@@ -608,12 +617,16 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
     }
 
-    case "PhoneLookupFailed":
-      contacts.setPhoneLookupError(event.payload.error);
+    case "PhoneLookupFailed": {
+      const msg = event.payload.reason
+        ? formatCoreErrorReason(event.payload.reason, event.payload.params)
+        : event.payload.error;
+      contacts.setPhoneLookupError(msg);
       if (consumePendingDeepLinkPhoneLookup()) {
-        ui.showToast(event.payload.error, "error");
+        ui.showToast(msg, "error");
       }
       return;
+    }
 
     case "FriendStatusChecked":
       contacts.setFriendStatus(event.payload.user_id, event.payload.status);
@@ -780,7 +793,9 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
 
     case "BoardActionFailed": {
-      const friendly = formatBoardErrorMessage(event.payload.error);
+      const friendly = event.payload.reason
+        ? formatCoreErrorReason(event.payload.reason, event.payload.params)
+        : formatBoardErrorMessage(event.payload.error);
       useBoardStore.getState().recordActionFailure(event.payload.scope_id, friendly);
       ui.showToast(friendly, "error");
       return;

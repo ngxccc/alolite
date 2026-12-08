@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use anyhow::Result;
 use serde_json::{json, Value};
 
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::protocol::messaging::Thread;
 use crate::protocol::registry;
 use crate::protocol::session::Session;
@@ -112,14 +113,40 @@ pub async fn fetch_contact_aliases(s: &Session, src: i32) -> Result<HashMap<Stri
     Ok(all)
 }
 
-fn map_alias_mutation_error(code: i64, fallback_msg: Option<String>, action: &str) -> String {
+fn map_alias_mutation_error(
+    code: i64,
+    fallback_msg: Option<String>,
+    fallback_reason: CoreErrorReason,
+    action: &str,
+) -> TypedCoreError {
     match code {
-        237 => "Danh sách biệt danh đã đạt giới hạn tối đa".to_string(),
-        221 => "Thao tác quá nhanh, vui lòng thử lại sau".to_string(),
-        239 => "Không thể đặt biệt danh cho người lạ".to_string(),
-        _ => fallback_msg
-            .filter(|m| !m.trim().is_empty())
-            .unwrap_or_else(|| format!("{action} thất bại (mã {code})")),
+        237 => TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::AliasLimitReached,
+            "contact alias list limit reached (code=237)",
+        ),
+        221 => TypedCoreError::with_reason(
+            CoreErrorCode::RateLimited,
+            CoreErrorReason::AliasRateLimited,
+            "contact alias mutation rate limited (code=221)",
+        ),
+        239 => TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::AliasStrangerForbidden,
+            "cannot set contact alias for stranger (code=239)",
+        ),
+        _ => {
+            if let Some(msg) = fallback_msg.filter(|m| !m.trim().is_empty()) {
+                TypedCoreError::new(CoreErrorCode::Protocol, msg)
+            } else {
+                TypedCoreError::with_reason(
+                    CoreErrorCode::Protocol,
+                    fallback_reason,
+                    format!("{action} failed (code={code})"),
+                )
+                .with_param("code", code)
+            }
+        }
     }
 }
 
@@ -128,10 +155,20 @@ pub async fn update_contact_alias(s: &Session, friend_id: &str, alias: &str) -> 
     let fid = friend_id.trim();
     let trimmed_alias = alias.trim();
     if fid.is_empty() {
-        anyhow::bail!("Thiếu ID liên hệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidUserId,
+            "missing contact id",
+        )
+        .into());
     }
     if trimmed_alias.is_empty() {
-        anyhow::bail!("Biệt danh không được để trống");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::ContactAliasEmpty,
+            "contact alias must not be empty",
+        )
+        .into());
     }
     let body = build_alias_update_params(fid, trimmed_alias, &s.imei);
     let resp = s
@@ -140,10 +177,13 @@ pub async fn update_contact_alias(s: &Session, friend_id: &str, alias: &str) -> 
     let ack = ActionAck::from_wire(&resp);
     if !ack.is_ok() {
         let code = ack.err_code().unwrap_or(-1);
-        anyhow::bail!(
-            "{}",
-            map_alias_mutation_error(code, ack.error_message, "Cập nhật biệt danh")
-        );
+        return Err(map_alias_mutation_error(
+            code,
+            ack.error_message,
+            CoreErrorReason::AliasUpdateFailed,
+            "update contact alias",
+        )
+        .into());
     }
     Ok(ack)
 }
@@ -152,7 +192,12 @@ pub async fn remove_contact_alias(s: &Session, friend_id: &str) -> Result<Action
     require_login(s)?;
     let fid = friend_id.trim();
     if fid.is_empty() {
-        anyhow::bail!("Thiếu ID liên hệ");
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidUserId,
+            "missing contact id",
+        )
+        .into());
     }
     let body = build_alias_remove_params(fid);
     let resp = s
@@ -161,10 +206,13 @@ pub async fn remove_contact_alias(s: &Session, friend_id: &str) -> Result<Action
     let ack = ActionAck::from_wire(&resp);
     if !ack.is_ok() {
         let code = ack.err_code().unwrap_or(-1);
-        anyhow::bail!(
-            "{}",
-            map_alias_mutation_error(code, ack.error_message, "Xóa biệt danh")
-        );
+        return Err(map_alias_mutation_error(
+            code,
+            ack.error_message,
+            CoreErrorReason::AliasRemoveFailed,
+            "remove contact alias",
+        )
+        .into());
     }
     Ok(ack)
 }
@@ -446,25 +494,45 @@ mod tests {
 
     #[test]
     fn maps_alias_mutation_error_codes_and_fallbacks() {
+        let err_237 =
+            map_alias_mutation_error(237, None, CoreErrorReason::AliasUpdateFailed, "update");
+        assert_eq!(err_237.code, CoreErrorCode::InvalidInput);
+        assert_eq!(err_237.reason, Some(CoreErrorReason::AliasLimitReached));
+
+        let err_221 =
+            map_alias_mutation_error(221, None, CoreErrorReason::AliasUpdateFailed, "update");
+        assert_eq!(err_221.code, CoreErrorCode::RateLimited);
+        assert_eq!(err_221.reason, Some(CoreErrorReason::AliasRateLimited));
+
+        let err_239 =
+            map_alias_mutation_error(239, None, CoreErrorReason::AliasUpdateFailed, "update");
+        assert_eq!(err_239.code, CoreErrorCode::InvalidInput);
         assert_eq!(
-            map_alias_mutation_error(237, None, "Cập nhật"),
-            "Danh sách biệt danh đã đạt giới hạn tối đa"
+            err_239.reason,
+            Some(CoreErrorReason::AliasStrangerForbidden)
         );
-        assert_eq!(
-            map_alias_mutation_error(221, None, "Cập nhật"),
-            "Thao tác quá nhanh, vui lòng thử lại sau"
+
+        let err_custom = map_alias_mutation_error(
+            500,
+            Some("Server busy".into()),
+            CoreErrorReason::AliasUpdateFailed,
+            "update",
         );
+        assert_eq!(err_custom.code, CoreErrorCode::Protocol);
+        assert_eq!(err_custom.reason, None);
+        assert_eq!(err_custom.message, "Server busy");
+
+        let err_remove =
+            map_alias_mutation_error(500, None, CoreErrorReason::AliasRemoveFailed, "remove");
+        assert_eq!(err_remove.code, CoreErrorCode::Protocol);
+        assert_eq!(err_remove.reason, Some(CoreErrorReason::AliasRemoveFailed));
         assert_eq!(
-            map_alias_mutation_error(239, None, "Cập nhật"),
-            "Không thể đặt biệt danh cho người lạ"
-        );
-        assert_eq!(
-            map_alias_mutation_error(500, Some("Server busy".into()), "Cập nhật"),
-            "Server busy"
-        );
-        assert_eq!(
-            map_alias_mutation_error(500, None, "Xóa biệt danh"),
-            "Xóa biệt danh thất bại (mã 500)"
+            err_remove
+                .params
+                .as_ref()
+                .and_then(|m| m.get("code"))
+                .map(String::as_str),
+            Some("500")
         );
     }
 

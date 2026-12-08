@@ -144,6 +144,90 @@ describe("formatIpcError", () => {
     ).toBe(VI_CORE_ERROR_REASONS.forward_oa_unsupported);
   });
 
+  it("formats social, alias, session, and phone sync CoreErrorReason variants", () => {
+    expect(
+      formatIpcError({
+        code: "Protocol",
+        reason: "alias_update_failed",
+        params: { code: "500" },
+        message: "update contact alias failed (code=500)",
+      }),
+    ).toBe("Cập nhật biệt danh thất bại (mã 500).");
+    expect(
+      formatIpcError({
+        code: "NotFound",
+        reason: "phone_lookup_blocked_or_unregistered",
+        message: "phone lookup blocked (code=216)",
+      }),
+    ).toBe(VI_CORE_ERROR_REASONS.phone_lookup_blocked_or_unregistered);
+    expect(
+      formatIpcError({
+        code: "Network",
+        reason: "phone_sync_confirmation_timeout",
+        message: "timed out waiting for phone sync confirmation (90s)",
+      }),
+    ).toBe(VI_CORE_ERROR_REASONS.phone_sync_confirmation_timeout);
+  });
+
+  it("formats engine, call, maintenance, media, label, and PIN CoreErrorReason variants", () => {
+    expect(
+      formatIpcError({
+        code: "NotFound",
+        reason: "backup_archive_not_found",
+        params: { path: "/tmp/backup.zl.zip" },
+        message: "backup archive not found: /tmp/backup.zl.zip",
+      }),
+    ).toBe("Tệp sao lưu không tồn tại: /tmp/backup.zl.zip");
+    expect(
+      formatIpcError({
+        code: "Network",
+        reason: "file_download_http_error",
+        params: { status: "404" },
+        message: "file download failed with HTTP 404",
+      }),
+    ).toBe("Máy chủ trả về mã lỗi HTTP 404");
+    expect(
+      formatIpcError({
+        code: "CallAlreadyActive",
+        reason: "call_already_active",
+        message: "another call is already active",
+      }),
+    ).toBe(VI_CORE_ERROR_REASONS.call_already_active);
+    expect(
+      formatIpcError({
+        code: "InvalidInput",
+        reason: "invalid_hidden_chat_pin",
+        message: "hidden chat PIN must be exactly 4 digits",
+      }),
+    ).toBe(VI_CORE_ERROR_REASONS.invalid_hidden_chat_pin);
+  });
+
+  it("formats desktop command clipboard, profile, and social moderation CoreErrorReason variants", () => {
+    expect(
+      formatIpcError({
+        code: "InvalidInput",
+        reason: "unsupported_image_source_scheme",
+        params: { scheme: "ftp" },
+        message: "unsupported image source scheme 'ftp:'",
+      }),
+    ).toBe("Không hỗ trợ nguồn ảnh 'ftp:'.");
+    expect(
+      formatIpcError({
+        code: "Protocol",
+        reason: "clipboard_image_http_error",
+        params: { status: "403" },
+        message: "clipboard image request failed with HTTP 403",
+      }),
+    ).toBe("Máy chủ trả về mã lỗi HTTP 403.");
+    expect(
+      formatIpcError({
+        code: "Protocol",
+        reason: "block_user_failed",
+        message: "failed to block user",
+      }),
+    ).toBe(VI_CORE_ERROR_REASONS.block_user_failed);
+  });
+
   it("handles standard Error instances and plain strings", () => {
     expect(formatIpcError(new Error("Lỗi bất ngờ"))).toBe("Lỗi bất ngờ");
     expect(formatIpcError("  Lỗi chuỗi  ")).toBe("Lỗi chuỗi");

@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import {
   clearRecentSearches,
   loadRecentSearches,
-  recentPhoneSearchKey,
   recentThreadSearchKey,
   recordRecentSearch,
   removeRecentSearch,
@@ -11,7 +10,7 @@ import {
 describe("recent-searches helpers", () => {
   test("keys are scoped by account uin", () => {
     expect(recentThreadSearchKey("123")).toBe("alolite.recent_thread_searches.123");
-    expect(recentPhoneSearchKey(null)).toBe("alolite.recent_phone_searches.default");
+    expect(recentThreadSearchKey(null)).toBe("alolite.recent_thread_searches.default");
   });
 
   test("records, deduplicates, caps, removes, and clears items in localStorage", () => {

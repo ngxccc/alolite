@@ -7,6 +7,7 @@ use anyhow::Result;
 
 use super::store_handle::StoreHandle;
 use super::CoreEngine;
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::core::events::{CallPhase, CoreEvent, CoreEventSink, NoopEventSink};
 use crate::protocol::call::signaling::{
     CallSignalCode, CallSignalWireData, RelayServerAddr, SrtpKeyMaterial,
@@ -283,11 +284,12 @@ impl CallManager {
         if self.audio_mode == CallAudioMode::System
             && !crate::services::call_media::is_voice_call_supported()
         {
-            let (_, reason) = crate::services::call_media::voice_call_capability();
-            anyhow::bail!(
-                "{}",
-                reason.unwrap_or_else(|| "Gọi thoại hiện chưa hỗ trợ trên nền tảng này.".into())
-            );
+            return Err(TypedCoreError::with_reason(
+                CoreErrorCode::Internal,
+                CoreErrorReason::VoiceCallUnsupported,
+                "voice calling is not supported on this platform",
+            )
+            .into());
         }
         Ok(())
     }

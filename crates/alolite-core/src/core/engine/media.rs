@@ -886,15 +886,35 @@ impl CoreEngine {
     ) -> std::result::Result<(), CoreErrorDto> {
         let Ok(_permit) = self.media_pipeline.acquire_permit().await else {
             let err = "Tác vụ tải tệp đã bị hủy".to_string();
-            self.emit(CoreEvent::FileDownloaded(Err(err.clone())));
+            self.emit(CoreEvent::FileDownloaded {
+                result: Err(err.clone()),
+                reason: None,
+                params: None,
+            });
             return Err(CoreErrorDto::from_error(err));
         };
         let client = self.lock_session().http.clone();
         let res =
             download_attachment_with_original_name(&client, &url, &file_name, &download_dir).await;
-        let out = res.as_ref().map(|_| ()).map_err(CoreErrorDto::from_error);
-        self.emit(CoreEvent::FileDownloaded(res));
-        out
+        match res {
+            Ok(saved) => {
+                self.emit(CoreEvent::FileDownloaded {
+                    result: Ok(saved),
+                    reason: None,
+                    params: None,
+                });
+                Ok(())
+            }
+            Err(err) => {
+                let dto = CoreErrorDto::from_anyhow_ref(&err);
+                self.emit(CoreEvent::FileDownloaded {
+                    result: Err(dto.message.clone()),
+                    reason: dto.reason,
+                    params: dto.params.clone(),
+                });
+                Err(dto)
+            }
+        }
     }
 }
 
@@ -903,14 +923,22 @@ async fn download_attachment_with_original_name(
     url: &str,
     file_name: &str,
     download_dir: &str,
-) -> std::result::Result<(String, String), String> {
-    let resp = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| format!("Không thể kết nối tải tệp: {e}"))?;
+) -> anyhow::Result<(String, String)> {
+    let resp = client.get(url).send().await.map_err(|e| {
+        crate::common::error::TypedCoreError::with_reason(
+            crate::common::error::CoreErrorCode::Network,
+            crate::common::error::CoreErrorReason::FileDownloadNetworkError,
+            format!("network error downloading attachment: {e}"),
+        )
+    })?;
     if !resp.status().is_success() {
-        return Err(format!("Máy chủ trả về mã lỗi HTTP {}", resp.status()));
+        return Err(crate::common::error::TypedCoreError::with_reason(
+            crate::common::error::CoreErrorCode::Network,
+            crate::common::error::CoreErrorReason::FileDownloadHttpError,
+            format!("file download failed with HTTP {}", resp.status()),
+        )
+        .with_param("status", resp.status().as_u16())
+        .into());
     }
 
     let mut resolved_name = file_name.to_string();
@@ -938,10 +966,13 @@ async fn download_attachment_with_original_name(
         }
     }
 
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| format!("Lỗi nhận dữ liệu tệp: {e}"))?;
+    let bytes = resp.bytes().await.map_err(|e| {
+        crate::common::error::TypedCoreError::with_reason(
+            crate::common::error::CoreErrorCode::Network,
+            crate::common::error::CoreErrorReason::FileDownloadReadError,
+            format!("failed reading attachment bytes: {e}"),
+        )
+    })?;
 
     let dir = PathBuf::from(download_dir);
     let resolved_name_clone = resolved_name.clone();
@@ -976,11 +1007,23 @@ async fn download_attachment_with_original_name(
             .unwrap_or(&resolved_name_clone)
             .to_string();
 
-        std::fs::write(&dest_path, &bytes).map_err(|e| format!("Lỗi ghi tệp xuống máy: {e}"))?;
+        std::fs::write(&dest_path, &bytes).map_err(|e| {
+            crate::common::error::TypedCoreError::with_reason(
+                crate::common::error::CoreErrorCode::Storage,
+                crate::common::error::CoreErrorReason::FileDownloadWriteError,
+                format!("failed writing downloaded file: {e}"),
+            )
+        })?;
         Ok((final_name, dest_path.display().to_string()))
     })
     .await
-    .map_err(|e| format!("Lỗi tác vụ lưu file: {e}"))?
+    .map_err(|e| {
+        crate::common::error::TypedCoreError::with_reason(
+            crate::common::error::CoreErrorCode::Storage,
+            crate::common::error::CoreErrorReason::FileDownloadWriteError,
+            format!("file save task failed: {e}"),
+        )
+    })?
 }
 
 #[cfg(test)]

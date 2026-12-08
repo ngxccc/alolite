@@ -1,5 +1,6 @@
 use super::CoreEngine;
 use crate::core::events::CoreEvent;
+use crate::core::ipc::{CoreErrorCode, CoreErrorDto, CoreErrorReason};
 use crate::protocol::social::friends::{
     accept_friend_request, block_user, check_friendship_status, dismiss_friend_recommendation,
     find_user_by_phone, get_incoming_friend_requests, get_user_online_status, get_user_profile,
@@ -8,11 +9,14 @@ use crate::protocol::social::friends::{
 };
 
 impl CoreEngine {
-    pub async fn fetch_user_profile(&self, user_id: String) -> Result<UserProfileDetail, String> {
+    pub async fn fetch_user_profile(
+        &self,
+        user_id: String,
+    ) -> Result<UserProfileDetail, crate::core::ipc::CoreErrorDto> {
         let s = self.session_snapshot();
         get_user_profile(&s, &user_id)
             .await
-            .map_err(|e| e.to_string())
+            .map_err(crate::core::ipc::CoreErrorDto::from_anyhow)
     }
 
     pub async fn update_my_profile(
@@ -21,7 +25,7 @@ impl CoreEngine {
         gender: i64,
         dob: String,
         status: Option<String>,
-    ) -> Result<(), String> {
+    ) -> Result<(), crate::core::ipc::CoreErrorDto> {
         let s = self.session_snapshot();
         let ack = crate::protocol::social::friends::update_my_profile(
             &s,
@@ -31,7 +35,7 @@ impl CoreEngine {
             status.as_deref(),
         )
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(crate::core::ipc::CoreErrorDto::from_anyhow)?;
         let code = ack.error_code.unwrap_or(0);
         if code == 0 {
             Ok(())
@@ -43,43 +47,66 @@ impl CoreEngine {
                 .filter(|m| !m.is_empty())
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("Cập nhật thông tin thất bại (mã {code})"));
-            Err(msg)
+            Err(crate::core::ipc::CoreErrorDto::from_error(msg))
         }
     }
 
-    pub async fn block_user(&self, user_id: String) -> Result<(), String> {
+    pub async fn block_user(&self, user_id: String) -> Result<(), CoreErrorDto> {
         let s = self.session_snapshot();
-        let ack = block_user(&s, &user_id).await.map_err(|e| e.to_string())?;
+        let ack = block_user(&s, &user_id)
+            .await
+            .map_err(CoreErrorDto::from_anyhow)?;
         if !ack.is_ok() {
-            return Err(ack
-                .error_message
-                .unwrap_or_else(|| "Không thể chặn người dùng".into()));
+            return Err(match ack.error_message {
+                Some(msg) if !msg.trim().is_empty() => {
+                    CoreErrorDto::new(CoreErrorCode::Protocol, msg)
+                }
+                _ => CoreErrorDto::with_reason(
+                    CoreErrorCode::Protocol,
+                    CoreErrorReason::BlockUserFailed,
+                    "failed to block user",
+                ),
+            });
         }
         Ok(())
     }
 
-    pub async fn unblock_user(&self, user_id: String) -> Result<(), String> {
+    pub async fn unblock_user(&self, user_id: String) -> Result<(), CoreErrorDto> {
         let s = self.session_snapshot();
         let ack = unblock_user(&s, &user_id)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(CoreErrorDto::from_anyhow)?;
         if !ack.is_ok() {
-            return Err(ack
-                .error_message
-                .unwrap_or_else(|| "Không thể bỏ chặn".into()));
+            return Err(match ack.error_message {
+                Some(msg) if !msg.trim().is_empty() => {
+                    CoreErrorDto::new(CoreErrorCode::Protocol, msg)
+                }
+                _ => CoreErrorDto::with_reason(
+                    CoreErrorCode::Protocol,
+                    CoreErrorReason::UnblockUserFailed,
+                    "failed to unblock user",
+                ),
+            });
         }
         Ok(())
     }
 
-    pub async fn remove_friend(&self, user_id: String) -> Result<(), String> {
+    pub async fn remove_friend(&self, user_id: String) -> Result<(), CoreErrorDto> {
         let s = self.session_snapshot();
         let ack = remove_friend(&s, &user_id)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(CoreErrorDto::from_anyhow)?;
         if !ack.is_ok() {
-            return Err(ack
-                .error_message
-                .unwrap_or_else(|| "Không thể xóa kết bạn".into()));
+            return Err(match ack.error_message {
+                Some(msg) if !msg.trim().is_empty() => {
+                    CoreErrorDto::new(CoreErrorCode::Protocol, msg)
+                }
+                _ => CoreErrorDto::with_reason(
+                    CoreErrorCode::Protocol,
+                    CoreErrorReason::RemoveFriendFailed,
+                    "failed to remove friend",
+                ),
+            });
         }
         self.emit(CoreEvent::FriendStatusChecked {
             user_id,
@@ -94,15 +121,22 @@ impl CoreEngine {
         user_id: String,
         reason: i64,
         content: Option<String>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CoreErrorDto> {
         let s = self.session_snapshot();
         let ack = report_user(&s, &user_id, reason, content.as_deref())
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(CoreErrorDto::from_anyhow)?;
         if !ack.is_ok() {
-            return Err(ack
-                .error_message
-                .unwrap_or_else(|| "Không thể gửi báo cáo".into()));
+            return Err(match ack.error_message {
+                Some(msg) if !msg.trim().is_empty() => {
+                    CoreErrorDto::new(CoreErrorCode::Protocol, msg)
+                }
+                _ => CoreErrorDto::with_reason(
+                    CoreErrorCode::Protocol,
+                    CoreErrorReason::ReportUserFailed,
+                    "failed to report user",
+                ),
+            });
         }
         Ok(())
     }
@@ -212,7 +246,12 @@ impl CoreEngine {
             Ok(profile) => self.emit(CoreEvent::PhoneLookupSuccess(profile)),
             Err(e) => {
                 crate::logger::log_error("core::lookup_phone", &e.to_string());
-                self.emit(CoreEvent::PhoneLookupFailed(e.to_string()));
+                let dto = crate::core::ipc::CoreErrorDto::from_anyhow(e);
+                self.emit(CoreEvent::PhoneLookupFailed {
+                    error: dto.message,
+                    reason: dto.reason,
+                    params: dto.params,
+                });
             }
         }
     }
@@ -438,7 +477,12 @@ impl CoreEngine {
     pub async fn set_contact_alias(&self, friend_id: String, alias: String) -> anyhow::Result<()> {
         let friend_id = friend_id.trim().to_string();
         if friend_id.is_empty() {
-            anyhow::bail!("Thiếu ID liên hệ");
+            return Err(crate::common::error::TypedCoreError::with_reason(
+                crate::common::error::CoreErrorCode::InvalidInput,
+                crate::common::error::CoreErrorReason::InvalidUserId,
+                "missing contact id",
+            )
+            .into());
         }
         let trimmed = alias.trim().to_string();
         let _alias_guard = self.alias_sync_lock.lock().await;

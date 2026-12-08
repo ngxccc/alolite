@@ -1,3 +1,21 @@
+fn format_sync_container_error_vi(err: &anyhow::Error) -> String {
+    match err
+        .downcast_ref::<crate::common::error::TypedCoreError>()
+        .and_then(|t| t.reason)
+    {
+        Some(crate::common::error::CoreErrorReason::SyncKeysMissing) => {
+            "Không tìm thấy khóa RSA cho phiên đồng bộ hiện tại".to_string()
+        }
+        Some(crate::common::error::CoreErrorReason::SyncContainerDecompressFailed) => {
+            "Không thể giải nén gói dữ liệu đồng bộ".to_string()
+        }
+        Some(crate::common::error::CoreErrorReason::SyncChunkDecodeFailed) => {
+            "Không thể giải mã cấu trúc dữ liệu đồng bộ".to_string()
+        }
+        _ => err.to_string(),
+    }
+}
+
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
@@ -827,8 +845,9 @@ impl CoreEngine {
                             if !engine.store.matches_account_epoch(&uin, epoch) {
                                 return;
                             }
+                            let detail = format_sync_container_error_vi(&e);
                             let err_note =
-                                format!("Không thể giải mã gói đồng bộ ({file_name}): {e}");
+                                format!("Không thể giải mã gói đồng bộ ({file_name}): {detail}");
                             engine
                                 .sync_state
                                 .set_last_mobile_sync_status(Some(err_note.clone()));
@@ -919,7 +938,8 @@ impl CoreEngine {
                                 if !engine.store.matches_account_epoch(&uin, epoch) {
                                     return;
                                 }
-                                let err = format!("Lỗi giải mã tin nhắn Sync v2 ({sync_id}): {e}");
+                                let detail = format_sync_container_error_vi(&e);
+                                let err = format!("Lỗi giải mã tin nhắn Sync v2 ({sync_id}): {detail}");
                                 engine
                                     .sync_state
                                     .set_last_mobile_sync_status(Some(err.clone()));

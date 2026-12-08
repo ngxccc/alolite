@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use alolite_core::core::ipc::{CoreCommand, CoreErrorCode, CoreErrorDto};
+use alolite_core::core::ipc::{CoreCommand, CoreErrorCode, CoreErrorDto, CoreErrorReason};
 use alolite_core::services::account_manager::AccountProfile;
 use alolite_core::{
     AppSettings, CoreBootstrapSnapshot, CoreEngine, DevDiagnosticsSnapshot, ImportSummaryDto,
@@ -77,18 +77,13 @@ pub async fn import_local_history(
         .engine
         .import_history_from_path(PathBuf::from(path))
         .await
-        .map_err(CoreErrorDto::from_error)
 }
 
 #[tauri::command]
 pub async fn auto_detect_import_history(
     state: State<'_, AppCoreState>,
 ) -> Result<ImportSummaryDto, CoreErrorDto> {
-    state
-        .engine
-        .auto_detect_and_import_history()
-        .await
-        .map_err(CoreErrorDto::from_error)
+    state.engine.auto_detect_and_import_history().await
 }
 
 #[tauri::command]
@@ -157,8 +152,10 @@ pub async fn open_path_in_os(
 pub fn spawn_multi_profile(profile: String) -> Result<(), CoreErrorDto> {
     let clean = profile.trim();
     if clean.is_empty() {
-        return Err(CoreErrorDto::invalid_input(
-            "Tên profile không được để trống",
+        return Err(CoreErrorDto::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::MultiProfileNameEmpty,
+            "multi-profile name must not be empty",
         ));
     }
     let exe = std::env::current_exe().map_err(|e| CoreErrorDto::internal(e.to_string()))?;
@@ -193,11 +190,7 @@ pub async fn scan_url_safety(
 pub async fn fetch_account_settings(
     state: State<'_, AppCoreState>,
 ) -> Result<alolite_core::protocol::session::AccountPrivacySettings, CoreErrorDto> {
-    state
-        .engine
-        .fetch_account_settings()
-        .await
-        .map_err(CoreErrorDto::from_error)
+    state.engine.fetch_account_settings().await
 }
 
 #[tauri::command]
@@ -205,11 +198,7 @@ pub async fn update_account_privacy_setting(
     state: State<'_, AppCoreState>,
     patch: alolite_core::protocol::session::AccountPrivacyPatch,
 ) -> Result<AppSettings, CoreErrorDto> {
-    state
-        .engine
-        .update_account_privacy_setting(patch)
-        .await
-        .map_err(CoreErrorDto::from_error)
+    state.engine.update_account_privacy_setting(patch).await
 }
 
 #[tauri::command]
@@ -218,11 +207,7 @@ pub async fn update_two_factor_setting(
     enabled: bool,
     otp: Option<String>,
 ) -> Result<alolite_core::protocol::session::TwoFactorUpdateOutcome, CoreErrorDto> {
-    state
-        .engine
-        .update_two_factor_setting(enabled, otp)
-        .await
-        .map_err(CoreErrorDto::from_error)
+    state.engine.update_two_factor_setting(enabled, otp).await
 }
 
 #[tauri::command]
@@ -230,11 +215,7 @@ pub async fn fetch_recent_searches(
     state: State<'_, AppCoreState>,
     version: i64,
 ) -> Result<alolite_core::protocol::social::RecentSearchState, CoreErrorDto> {
-    state
-        .engine
-        .fetch_recent_searches(version)
-        .await
-        .map_err(CoreErrorDto::from_error)
+    state.engine.fetch_recent_searches(version).await
 }
 
 #[tauri::command]
@@ -243,11 +224,7 @@ pub async fn update_recent_searches(
     items: Vec<alolite_core::protocol::social::RecentSearchEntry>,
     version: i64,
 ) -> Result<alolite_core::protocol::social::RecentSearchState, CoreErrorDto> {
-    state
-        .engine
-        .update_recent_searches(items, version)
-        .await
-        .map_err(CoreErrorDto::from_error)
+    state.engine.update_recent_searches(items, version).await
 }
 
 static CLIPBOARD_HANDLE: OnceLock<Mutex<Option<arboard::Clipboard>>> = OnceLock::new();
@@ -255,16 +232,23 @@ static CLIPBOARD_HANDLE: OnceLock<Mutex<Option<arboard::Clipboard>>> = OnceLock:
 fn resolve_local_asset_path(raw: &str) -> Result<Option<PathBuf>, CoreErrorDto> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err(CoreErrorDto::invalid_input("Đường dẫn ảnh trống."));
+        return Err(CoreErrorDto::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::ImagePathEmpty,
+            "image path must not be empty",
+        ));
     }
     let Ok(parsed) = url::Url::parse(trimmed) else {
         return Ok(Some(PathBuf::from(trimmed)));
     };
     match parsed.scheme() {
-        "file" => parsed
-            .to_file_path()
-            .map(Some)
-            .map_err(|()| CoreErrorDto::invalid_input("Đường dẫn tệp ảnh không hợp lệ.")),
+        "file" => parsed.to_file_path().map(Some).map_err(|()| {
+            CoreErrorDto::with_reason(
+                CoreErrorCode::InvalidInput,
+                CoreErrorReason::InvalidImageFilePath,
+                "invalid image file path",
+            )
+        }),
         "asset" => {
             let p = PathBuf::from(parsed.path());
             Ok(Some(p))
@@ -282,9 +266,12 @@ fn resolve_local_asset_path(raw: &str) -> Result<Option<PathBuf>, CoreErrorDto> 
             Ok(Some(path))
         }
         "http" | "https" => Ok(None),
-        other => Err(CoreErrorDto::invalid_input(format!(
-            "Không hỗ trợ nguồn ảnh '{other}:'."
-        ))),
+        other => Err(CoreErrorDto::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::UnsupportedImageSourceScheme,
+            format!("unsupported image source scheme '{other}:'"),
+        )
+        .with_param("scheme", other)),
     }
 }
 
@@ -293,11 +280,7 @@ pub async fn fetch_user_profile(
     state: State<'_, AppCoreState>,
     user_id: String,
 ) -> Result<alolite_core::protocol::social::friends::UserProfileDetail, CoreErrorDto> {
-    state
-        .engine
-        .fetch_user_profile(user_id)
-        .await
-        .map_err(CoreErrorDto::from_error)
+    state.engine.fetch_user_profile(user_id).await
 }
 
 #[tauri::command]
@@ -312,7 +295,6 @@ pub async fn update_my_profile(
         .engine
         .update_my_profile(name, gender, dob, status)
         .await
-        .map_err(CoreErrorDto::from_error)
 }
 
 #[tauri::command]
@@ -329,11 +311,7 @@ pub async fn block_user(
     state: State<'_, AppCoreState>,
     user_id: String,
 ) -> Result<(), CoreErrorDto> {
-    state
-        .engine
-        .block_user(user_id)
-        .await
-        .map_err(CoreErrorDto::from_error)
+    state.engine.block_user(user_id).await
 }
 
 #[tauri::command]
@@ -341,11 +319,7 @@ pub async fn unblock_user(
     state: State<'_, AppCoreState>,
     user_id: String,
 ) -> Result<(), CoreErrorDto> {
-    state
-        .engine
-        .unblock_user(user_id)
-        .await
-        .map_err(CoreErrorDto::from_error)
+    state.engine.unblock_user(user_id).await
 }
 
 #[tauri::command]
@@ -353,11 +327,7 @@ pub async fn remove_friend(
     state: State<'_, AppCoreState>,
     user_id: String,
 ) -> Result<(), CoreErrorDto> {
-    state
-        .engine
-        .remove_friend(user_id)
-        .await
-        .map_err(CoreErrorDto::from_error)
+    state.engine.remove_friend(user_id).await
 }
 
 #[tauri::command]
@@ -367,20 +337,17 @@ pub async fn report_user(
     reason: i64,
     content: Option<String>,
 ) -> Result<(), CoreErrorDto> {
-    state
-        .engine
-        .report_user(user_id, reason, content)
-        .await
-        .map_err(CoreErrorDto::from_error)
+    state.engine.report_user(user_id, reason, content).await
 }
 
 #[tauri::command]
 pub async fn copy_image_to_clipboard(url: String) -> Result<(), CoreErrorDto> {
     let bytes = match resolve_local_asset_path(&url)? {
         Some(path) => tokio::fs::read(&path).await.map_err(|e| {
-            CoreErrorDto::new(
+            CoreErrorDto::with_reason(
                 CoreErrorCode::Storage,
-                format!("Không thể đọc tệp ảnh: {e}"),
+                CoreErrorReason::ClipboardImageReadFailed,
+                format!("failed to read image file: {e}"),
             )
         })?,
         None => {
@@ -388,26 +355,34 @@ pub async fn copy_image_to_clipboard(url: String) -> Result<(), CoreErrorDto> {
                 .timeout(Duration::from_secs(15))
                 .build()
                 .map_err(|e| {
-                    CoreErrorDto::internal(format!("Không thể khởi tạo HTTP client: {e}"))
+                    CoreErrorDto::with_reason(
+                        CoreErrorCode::Internal,
+                        CoreErrorReason::ClipboardImageDownloadFailed,
+                        format!("failed to build HTTP client for clipboard image: {e}"),
+                    )
                 })?;
             let resp = client.get(url.trim()).send().await.map_err(|e| {
-                CoreErrorDto::new(
+                CoreErrorDto::with_reason(
                     CoreErrorCode::Network,
-                    format!("Không thể tải ảnh để sao chép: {e}"),
+                    CoreErrorReason::ClipboardImageDownloadFailed,
+                    format!("failed to download image for clipboard: {e}"),
                 )
             })?;
             if !resp.status().is_success() {
-                return Err(CoreErrorDto::new(
+                return Err(CoreErrorDto::with_reason(
                     CoreErrorCode::Protocol,
-                    format!("Máy chủ trả về mã lỗi {}", resp.status()),
-                ));
+                    CoreErrorReason::ClipboardImageHttpError,
+                    format!("clipboard image request failed with HTTP {}", resp.status()),
+                )
+                .with_param("status", resp.status().as_u16()));
             }
             resp.bytes()
                 .await
                 .map_err(|e| {
-                    CoreErrorDto::new(
+                    CoreErrorDto::with_reason(
                         CoreErrorCode::Network,
-                        format!("Không thể đọc dữ liệu ảnh: {e}"),
+                        CoreErrorReason::ClipboardImageDownloadFailed,
+                        format!("failed to read clipboard image response bytes: {e}"),
                     )
                 })?
                 .to_vec()
@@ -415,8 +390,13 @@ pub async fn copy_image_to_clipboard(url: String) -> Result<(), CoreErrorDto> {
     };
 
     tokio::task::spawn_blocking(move || {
-        let img = image::load_from_memory(&bytes)
-            .map_err(|e| CoreErrorDto::internal(format!("Không thể giải mã hình ảnh: {e}")))?;
+        let img = image::load_from_memory(&bytes).map_err(|e| {
+            CoreErrorDto::with_reason(
+                CoreErrorCode::Internal,
+                CoreErrorReason::ClipboardImageDecodeFailed,
+                format!("failed to decode clipboard image: {e}"),
+            )
+        })?;
         let rgba = img.to_rgba8();
         let (width, height) = rgba.dimensions();
         let lock = CLIPBOARD_HANDLE.get_or_init(|| Mutex::new(None));
@@ -425,22 +405,42 @@ pub async fn copy_image_to_clipboard(url: String) -> Result<(), CoreErrorDto> {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.is_none() {
             let cb = arboard::Clipboard::new().map_err(|e| {
-                CoreErrorDto::internal(format!("Không thể mở clipboard hệ thống: {e}"))
+                CoreErrorDto::with_reason(
+                    CoreErrorCode::Internal,
+                    CoreErrorReason::ClipboardWriteFailed,
+                    format!("failed to open system clipboard: {e}"),
+                )
             })?;
             *guard = Some(cb);
         }
-        let cb = guard
-            .as_mut()
-            .ok_or_else(|| CoreErrorDto::internal("Không thể truy cập clipboard."))?;
+        let cb = guard.as_mut().ok_or_else(|| {
+            CoreErrorDto::with_reason(
+                CoreErrorCode::Internal,
+                CoreErrorReason::ClipboardWriteFailed,
+                "system clipboard handle unavailable",
+            )
+        })?;
         cb.set_image(arboard::ImageData {
             width: width as usize,
             height: height as usize,
             bytes: Cow::Owned(rgba.into_raw()),
         })
-        .map_err(|e| CoreErrorDto::internal(format!("Không thể sao chép ảnh vào clipboard: {e}")))
+        .map_err(|e| {
+            CoreErrorDto::with_reason(
+                CoreErrorCode::Internal,
+                CoreErrorReason::ClipboardWriteFailed,
+                format!("failed to write image to clipboard: {e}"),
+            )
+        })
     })
     .await
-    .map_err(|e| CoreErrorDto::internal(format!("Lỗi tác vụ sao chép ảnh: {e}")))?
+    .map_err(|e| {
+        CoreErrorDto::with_reason(
+            CoreErrorCode::Internal,
+            CoreErrorReason::ClipboardWriteFailed,
+            format!("clipboard copy task failed: {e}"),
+        )
+    })?
 }
 
 #[cfg(test)]
