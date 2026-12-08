@@ -22,6 +22,15 @@ These repository overrides and structural invariants apply during `/code-review`
 - **Minimize reader load and subtract first.** Remove dead weight before adding abstractions, collapse one-caller wrappers, and shrink mutable scope.
 - **Clean cutover.** When introducing a new internal API or target architecture, migrate all callers and delete legacy APIs or throwaway compatibility shims in the same wave.
 
+## Writing architecture checks and lint rules
+
+When adding or updating a guardrail in `scripts/checks/` (`bun run check:arch`), prefer AST-based analysis over regex or brace-counting text scanners:
+
+- **TypeScript / TSX rules:** Parse with the TypeScript Compiler API via `scripts/checks/ts-ast.ts` (`parseTsSource`, `walkTsAst`, `getModuleSpecifiers`, `extractTsCommentLines`). Do not write ad-hoc comment strippers, delimiter counters, or regex import/call-site matchers for `.ts`/`.tsx` files.
+- **Rust rules:** Prefer structural AST matching (e.g., Tree-sitter / `@ast-grep/napi` or `syn`) over regex or line-by-line brace scanning whenever inspecting Rust syntax, imports, calls, or comments.
+- **When AST is not required:** Skip AST parsing only when the target cannot be expressed via a code AST or does not need one — for example JSON/YAML/TOML/Markdown checks (`package.json`, `.github/**`, `AGENTS.md`, `re-notes/**`), filesystem or lockfile hygiene, or plain token/Unicode scans inside already AST-extracted string literals or comments.
+- **Regression tests:** Every new or migrated rule must include positive (violation detected) and negative (false-positive guard, e.g., string, regex, or comment traps) unit tests in `scripts/checks/*.test.ts`.
+
 ## Rule to enforcer map
 
 | Rule / invariant                                                                                        | Automated enforcer                                                                     |
