@@ -1510,6 +1510,54 @@ async fn wipe_local_data_preserves_login_while_draining_tasks_and_resetting_poll
 }
 
 #[tokio::test]
+async fn reset_app_data_removes_all_files_and_resets_session_to_logged_out() {
+    use crate::common::data_dir::AppPaths;
+    use crate::protocol::session::LoginInfo;
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(dir.path());
+    let mut session = Session::new(paths.clone(), false, false).unwrap();
+    session.zpw_sek = Some("sek_a".into());
+    session.secret_key = Some(vec![1u8; 32]);
+    session.login = Some(LoginInfo {
+        uin: "1001".into(),
+        display_name: "Account A".into(),
+        avatar: String::new(),
+        zpw_enk: "enk_a".into(),
+        zpw_sek: "sek_a".into(),
+        send2me_id: String::new(),
+    });
+    std::fs::write(paths.session_file(), b"keep-session").unwrap();
+    std::fs::write(paths.settings_file(), b"{}").unwrap();
+    std::fs::create_dir_all(paths.accounts_dir()).unwrap();
+    std::fs::write(paths.account_hidden_pin_file("1001"), b"hash").unwrap();
+
+    let events = Arc::new(std::sync::Mutex::new(Vec::<CoreEvent>::new()));
+    let sink: Arc<dyn CoreEventSink> = Arc::new(TestEventSink(Arc::clone(&events)));
+    let engine = CoreEngine::builder(session)
+        .sink(sink)
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
+    engine.store.switch_account("1001");
+    engine.set_session_verified(true);
+
+    engine.reset_app_data().await;
+
+    assert_eq!(engine.store.active_uin(), "");
+    assert!(!engine.is_session_verified());
+    assert!(!engine.lock_session().has_live_credentials());
+    assert!(!paths.session_file().exists());
+    assert!(!paths.settings_file().exists());
+    assert!(!paths.accounts_dir().exists());
+    assert!(events
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|e| matches!(e, CoreEvent::AppDataReset)));
+}
+
+#[tokio::test]
 async fn apply_login_info_guarded_hydrates_qr_confirm_session_before_secret_key_exists() {
     use serde_json::json;
 

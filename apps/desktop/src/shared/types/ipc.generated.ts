@@ -421,7 +421,7 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	target_uin: string,
 } } | { type: "AddNewAccount" } | { type: "DeleteSavedAccount"; payload: {
 	uin: string,
-} } | { type: "WipeLocalData" } | { type: "RefreshThreads"; payload: {
+} } | { type: "WipeLocalData" } | { type: "ResetAppData" } | { type: "RefreshThreads"; payload: {
 	manual: boolean,
 } } | { type: "LoadGroupHistory"; payload: {
 	group_id: string,
@@ -903,7 +903,7 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 } } | { type: "SessionUnreachable"; payload: {
 	message: string,
 	code: CoreErrorCode,
-} } | { type: "LocalDataWiped" } | { type: "StatusUpdate"; payload: {
+} } | { type: "LocalDataWiped" } | { type: "AppDataReset" } | { type: "StatusUpdate"; payload: {
 	message: string,
 	code: CoreErrorCode | null,
 } } | { type: "RefreshFinished"; payload: {

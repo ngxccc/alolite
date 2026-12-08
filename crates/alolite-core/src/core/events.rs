@@ -306,6 +306,7 @@ pub enum CoreEvent {
     SessionExpired(String),
     SessionUnreachable(String),
     LocalDataWiped,
+    AppDataReset,
     StatusUpdate(String),
     RefreshFinished {
         threads: usize,
