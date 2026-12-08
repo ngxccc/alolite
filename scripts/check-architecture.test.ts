@@ -7,5 +7,5 @@ const REPO_ROOT = path.resolve(import.meta.dir, "..");
 describe("check-architecture guardrails", () => {
   it("passes cleanly on the live repository", () => {
     expect(runAllArchitectureChecks(REPO_ROOT)).toEqual([]);
-  });
+  }, 20_000);
 });

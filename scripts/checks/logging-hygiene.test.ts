@@ -135,4 +135,43 @@ describe("logging hygiene guardrails", () => {
       "crates/alolite-core/src/protocol/auth/login.rs:2",
     ]);
   });
+
+  it("continues scanning production code after inline #[cfg(test)] and allows metadata-only secret length logs", () => {
+    const sample = [
+      "#[cfg(test)]",
+      "mod tests {",
+      '    fn t() { println!("ok in test"); }',
+      "}",
+      "pub fn prod(s: &Session) {",
+      '    logger::log_tag("auth", LogLevel::Debug, &format!("zpw_sek={} chars", s.zpw_sek.as_ref().map_or(0, |v| v.len())));',
+      '    logger::log_tag("auth", LogLevel::Info, "Loaded zpw_enk session key");',
+      '    println!("leaked after cfg(test)");',
+      "}",
+    ].join("\n");
+    const hits = evaluateLoggingHygiene("crates/alolite-core/src/protocol/auth/login.rs", sample);
+    expect(hits.map((h) => h.location)).toEqual([
+      "crates/alolite-core/src/protocol/auth/login.rs:8",
+    ]);
+  });
+
+  it("catches unredacted secrets beside sibling .len() args, method-style log calls, and honors #[expect] and match-arm #[cfg(test)]", () => {
+    const sample = [
+      'logger::log_tag("auth", LogLevel::Debug, &format!("n={} leak={}", other.len(), s.zpw_sek.as_ref().unwrap()));',
+      'self.emit_tag("auth", LogLevel::Debug, &format!("sek={zpw_sek}"));',
+      '#[expect(clippy::print_stdout, reason = "explicit CLI output")]',
+      'fn ok_expect() { println!("ok"); }',
+      "fn ok_match(x: u8) {",
+      "  match x {",
+      "    #[cfg(test)]",
+      '    1 => println!("test arm"),',
+      "    _ => {}",
+      "  }",
+      "}",
+    ].join("\n");
+    const hits = evaluateLoggingHygiene("crates/alolite-core/src/protocol/auth/login.rs", sample);
+    expect(hits.map((h) => h.location)).toEqual([
+      "crates/alolite-core/src/protocol/auth/login.rs:1",
+      "crates/alolite-core/src/protocol/auth/login.rs:2",
+    ]);
+  });
 });

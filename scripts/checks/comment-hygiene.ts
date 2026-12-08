@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { extractRustCommentLines } from "./rust-ast.ts";
 import { type ArchitectureViolation, VN_DIACRITIC_RE, walkFiles } from "./shared.ts";
 import { extractTsCommentLines } from "./ts-ast.ts";
 
@@ -26,27 +27,6 @@ const RUSTDOC_BLOAT_HEADING_RE =
 const TS_SUPPRESSION_RE =
   /\b(?:eslint-disable|oxlint-disable|@ts-ignore|@ts-nocheck)\b|@ts-ignore|@ts-nocheck/;
 const MAX_RUSTDOC_BLOCK_LINES = 6;
-
-function extractRustCommentBody(trimmed: string): { body: string; isRustDoc: boolean } | null {
-  if (trimmed.startsWith("///")) {
-    return { body: trimmed.slice(3).trim(), isRustDoc: true };
-  }
-  if (trimmed.startsWith("//!")) {
-    return { body: trimmed.slice(3).trim(), isRustDoc: true };
-  }
-  if (trimmed.startsWith("//")) {
-    return { body: trimmed.slice(2).trim(), isRustDoc: false };
-  }
-  if (trimmed.startsWith("/*")) {
-    const inner = trimmed.slice(2).replace(/\*\/$/, "").trim();
-    return { body: inner, isRustDoc: false };
-  }
-  if (trimmed.startsWith("* ") || trimmed === "*") {
-    const inner = trimmed.slice(1).replace(/\*\/$/, "").trim();
-    return { body: inner, isRustDoc: false };
-  }
-  return null;
-}
 
 function checkCommonCommentLine(
   violations: ArchitectureViolation[],
@@ -147,10 +127,10 @@ export function evaluateCommentHygiene(
     return violations;
   }
 
-  const lines = source.split(/\r?\n/);
   let rustDocRunStart = -1;
-  let rustDocRunPrefix = "";
+  let rustDocRunPrefix: "///" | "//!" | "/**" | "/*!" | null = null;
   let rustDocRunCount = 0;
+  let rustDocLastLine = -1;
 
   const flushRustDocRun = () => {
     if (rustDocRunCount > MAX_RUSTDOC_BLOCK_LINES) {
@@ -161,41 +141,42 @@ export function evaluateCommentHygiene(
       });
     }
     rustDocRunStart = -1;
-    rustDocRunPrefix = "";
+    rustDocRunPrefix = null;
     rustDocRunCount = 0;
+    rustDocLastLine = -1;
   };
 
-  for (let i = 0; i < lines.length; i += 1) {
-    const lineNum = i + 1;
-    const trimmed = (lines[i] ?? "").trim();
-
-    const parsed = extractRustCommentBody(trimmed);
-    if (!parsed) {
-      if (rustDocRunCount > 0) {
-        flushRustDocRun();
-      }
-      continue;
-    }
-
-    const { body, isRustDoc } = parsed;
-
-    if (isRustDoc) {
-      const prefix = trimmed.slice(0, 3);
-      if (rustDocRunCount > 0 && prefix === rustDocRunPrefix) {
+  for (const comment of extractRustCommentLines(source)) {
+    if (comment.docPrefix !== null) {
+      if (
+        rustDocRunCount > 0 &&
+        comment.docPrefix === rustDocRunPrefix &&
+        comment.line === rustDocLastLine + 1
+      ) {
         rustDocRunCount += 1;
+        rustDocLastLine = comment.line;
       } else {
         if (rustDocRunCount > 0) {
           flushRustDocRun();
         }
-        rustDocRunStart = lineNum;
-        rustDocRunPrefix = prefix;
+        rustDocRunStart = comment.line;
+        rustDocRunPrefix = comment.docPrefix;
         rustDocRunCount = 1;
+        rustDocLastLine = comment.line;
       }
     } else if (rustDocRunCount > 0) {
       flushRustDocRun();
     }
 
-    checkCommonCommentLine(violations, location, lineNum, trimmed, body, "rust", isRustDoc);
+    checkCommonCommentLine(
+      violations,
+      location,
+      comment.line,
+      comment.raw,
+      comment.body,
+      "rust",
+      comment.isRustDoc,
+    );
   }
 
   if (rustDocRunCount > 0) {

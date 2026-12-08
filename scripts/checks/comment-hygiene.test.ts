@@ -77,4 +77,35 @@ describe("comment hygiene guardrails", () => {
       "apps/desktop/src/features/chat/box.tsx:3",
     ]);
   });
+
+  it("ignores Rust string/raw-string literals containing comment-like sequences and catches multi-line block comments", () => {
+    const rustCode = [
+      'const S: &str = "// TODO not a comment";',
+      'const RAW: &str = r#"/* Ghi chú tiếng Việt */"#;',
+      "const MULT: usize = 2",
+      "  * 3;",
+      "/*",
+      " * TODO untracked block comment",
+      " */",
+    ].join("\n");
+    const hits = evaluateCommentHygiene("crates/alolite-core/src/sample.rs", rustCode, "rust");
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.location).toBe("crates/alolite-core/src/sample.rs:6");
+  });
+
+  it("enforces the 6-line doc cap on multi-line /** ... */ block doc comments", () => {
+    const blockDoc = [
+      "/**",
+      " * Line 2",
+      " * Line 3",
+      " * Line 4",
+      " * Line 5",
+      " * Line 6",
+      " * Line 7",
+      " */",
+      "pub fn bloated() {}",
+    ].join("\n");
+    const hits = evaluateCommentHygiene("crates/alolite-core/src/block_doc.rs", blockDoc, "rust");
+    expect(hits.some((h) => h.message.includes("max 6"))).toBe(true);
+  });
 });
