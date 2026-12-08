@@ -266,6 +266,10 @@ pub enum CoreEventDto {
     },
     PhoneLookupFailed {
         error: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<CoreErrorReason>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        params: Option<std::collections::BTreeMap<String, String>>,
     },
     FriendStatusChecked {
         user_id: String,
@@ -392,6 +396,10 @@ pub enum CoreEventDto {
         cancelled: bool,
         error: Option<String>,
         code: Option<CoreErrorCode>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<CoreErrorReason>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        params: Option<std::collections::BTreeMap<String, String>>,
     },
     FileDownloaded {
         ok: bool,
@@ -666,7 +674,15 @@ impl From<CoreEvent> for CoreEventDto {
             },
             CoreEvent::LinkPreviewReady(meta) => Self::LinkPreviewReady { meta },
             CoreEvent::PhoneLookupSuccess(profile) => Self::PhoneLookupSuccess { profile },
-            CoreEvent::PhoneLookupFailed(error) => Self::PhoneLookupFailed { error },
+            CoreEvent::PhoneLookupFailed {
+                error,
+                reason,
+                params,
+            } => Self::PhoneLookupFailed {
+                error,
+                reason,
+                params,
+            },
             CoreEvent::FriendStatusChecked {
                 user_id,
                 status,
@@ -841,6 +857,8 @@ impl From<CoreEvent> for CoreEventDto {
                 active_threads,
                 cancelled,
                 error,
+                reason,
+                params,
             } => {
                 let code = error.as_deref().map(CoreErrorCode::classify);
                 Self::PhoneSyncFinished {
@@ -850,6 +868,8 @@ impl From<CoreEvent> for CoreEventDto {
                     cancelled,
                     error,
                     code,
+                    reason,
+                    params,
                 }
             }
             CoreEvent::FileDownloaded(res) => match res {

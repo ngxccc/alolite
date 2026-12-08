@@ -8,11 +8,14 @@ use crate::protocol::social::friends::{
 };
 
 impl CoreEngine {
-    pub async fn fetch_user_profile(&self, user_id: String) -> Result<UserProfileDetail, String> {
+    pub async fn fetch_user_profile(
+        &self,
+        user_id: String,
+    ) -> Result<UserProfileDetail, crate::core::ipc::CoreErrorDto> {
         let s = self.session_snapshot();
         get_user_profile(&s, &user_id)
             .await
-            .map_err(|e| e.to_string())
+            .map_err(crate::core::ipc::CoreErrorDto::from_anyhow)
     }
 
     pub async fn update_my_profile(
@@ -21,7 +24,7 @@ impl CoreEngine {
         gender: i64,
         dob: String,
         status: Option<String>,
-    ) -> Result<(), String> {
+    ) -> Result<(), crate::core::ipc::CoreErrorDto> {
         let s = self.session_snapshot();
         let ack = crate::protocol::social::friends::update_my_profile(
             &s,
@@ -31,7 +34,7 @@ impl CoreEngine {
             status.as_deref(),
         )
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(crate::core::ipc::CoreErrorDto::from_anyhow)?;
         let code = ack.error_code.unwrap_or(0);
         if code == 0 {
             Ok(())
@@ -43,7 +46,7 @@ impl CoreEngine {
                 .filter(|m| !m.is_empty())
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("Cập nhật thông tin thất bại (mã {code})"));
-            Err(msg)
+            Err(crate::core::ipc::CoreErrorDto::from_error(msg))
         }
     }
 
@@ -212,7 +215,12 @@ impl CoreEngine {
             Ok(profile) => self.emit(CoreEvent::PhoneLookupSuccess(profile)),
             Err(e) => {
                 crate::logger::log_error("core::lookup_phone", &e.to_string());
-                self.emit(CoreEvent::PhoneLookupFailed(e.to_string()));
+                let dto = crate::core::ipc::CoreErrorDto::from_anyhow(e);
+                self.emit(CoreEvent::PhoneLookupFailed {
+                    error: dto.message,
+                    reason: dto.reason,
+                    params: dto.params,
+                });
             }
         }
     }

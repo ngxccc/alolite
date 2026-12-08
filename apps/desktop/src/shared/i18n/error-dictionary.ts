@@ -108,6 +108,28 @@ export const VI_CORE_ERROR_REASONS: Record<CoreErrorReason, string> = {
   group_admin_delete_requires_group: "Xóa tin nhắn với quyền quản trị chỉ áp dụng cho nhóm.",
   group_admin_delete_recalled_unsupported: "Không thể xóa tin nhắn đã thu hồi bằng quyền quản trị.",
   invalid_delete_thread_anchor: "Xóa hội thoại yêu cầu thông tin tin nhắn neo hợp lệ.",
+  not_logged_in: "Chưa đăng nhập tài khoản Zalo.",
+  invalid_otp_code: "Mã OTP không được để trống.",
+  invalid_phone_number: "Số điện thoại không hợp lệ (cần ít nhất 9 chữ số).",
+  phone_lookup_blocked_or_unregistered:
+    "Số điện thoại chưa đăng ký Zalo hoặc người dùng đã chặn tìm kiếm qua SĐT (mã 216).",
+  phone_lookup_server_error: "Tìm kiếm số điện thoại thất bại (mã {code}).",
+  phone_lookup_not_found: "Không tìm thấy tài khoản Zalo ứng với số điện thoại này.",
+  user_profile_server_error: "Không tải được thông tin người dùng (mã {code}).",
+  invalid_profile_dob: "Ngày sinh không hợp lệ (cần YYYY-MM-DD hoặc DD/MM/YYYY).",
+  profile_name_empty: "Tên hiển thị không được để trống.",
+  invalid_profile_gender: "Giới tính không hợp lệ.",
+  contact_alias_empty: "Biệt danh không được để trống.",
+  alias_limit_reached: "Danh sách biệt danh đã đạt giới hạn tối đa.",
+  alias_rate_limited: "Thao tác quá nhanh, vui lòng thử lại sau.",
+  alias_stranger_forbidden: "Không thể đặt biệt danh cho người lạ.",
+  alias_update_failed: "Cập nhật biệt danh thất bại (mã {code}).",
+  alias_remove_failed: "Xóa biệt danh thất bại (mã {code}).",
+  sync_keys_missing: "Không tìm thấy khóa RSA cho phiên đồng bộ hiện tại.",
+  sync_container_decompress_failed: "Không thể giải nén gói dữ liệu đồng bộ.",
+  sync_chunk_decode_failed: "Không thể giải mã cấu trúc dữ liệu đồng bộ.",
+  phone_sync_confirmation_timeout:
+    "Hết thời gian chờ xác nhận trên điện thoại (90s) — không nhận được phản hồi từ thiết bị di động.",
 };
 
 export function formatCoreErrorReason(

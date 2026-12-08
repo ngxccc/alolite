@@ -3,6 +3,7 @@ use anyhow::Result;
 use super::v2_proto::{parse_sync_chunk, ParsedProtoPartition};
 use super::zdb4::decrypt_and_unpack_zdb4_container;
 use super::SyncState;
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::protocol::session::{Session, ZALO_UA};
 
 #[derive(Debug)]
@@ -26,9 +27,13 @@ pub async fn fetch_mobile_backup_container(
         anyhow::bail!("encrypted_key is empty");
     }
 
-    let (priv_key, pub_key_b64) = sync_state
-        .get_sync_keys()
-        .ok_or_else(|| anyhow::anyhow!("Không tìm thấy khoá RSA phiên đồng bộ hiện tại"))?;
+    let (priv_key, pub_key_b64) = sync_state.get_sync_keys().ok_or_else(|| {
+        TypedCoreError::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::SyncKeysMissing,
+            "missing RSA keypair for active sync session",
+        )
+    })?;
 
     let my_uid = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
     let sek = s.zpw_sek.clone().unwrap_or_default();
@@ -100,10 +105,18 @@ pub async fn fetch_sync_v2_messages(s: &Session, url: &str) -> Result<Vec<Parsed
 
     let bytes = resp.bytes().await?;
     let decompressed = zstd::decode_all(std::io::Cursor::new(&bytes)).map_err(|err| {
-        anyhow::anyhow!(
-            "Gói Sync v2 đang mã hoá zprotoSync2 (hãy dùng luồng đồng bộ tiêu chuẩn pull_mobile_msg): {err}"
+        TypedCoreError::with_reason(
+            CoreErrorCode::Protocol,
+            CoreErrorReason::SyncContainerDecompressFailed,
+            format!("Sync v2 container decompression failed (zprotoSync2): {err}"),
         )
     })?;
-    parse_sync_chunk(&decompressed)
-        .ok_or_else(|| anyhow::anyhow!("Không giải mã được cấu trúc SyncChunk của gói Sync v2"))
+    parse_sync_chunk(&decompressed).ok_or_else(|| {
+        TypedCoreError::with_reason(
+            CoreErrorCode::Protocol,
+            CoreErrorReason::SyncChunkDecodeFailed,
+            "failed to decode SyncChunk payload from Sync v2 container",
+        )
+        .into()
+    })
 }

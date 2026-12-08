@@ -247,7 +247,11 @@ pub enum CoreEvent {
     },
     LinkPreviewReady(LinkMetadata),
     PhoneLookupSuccess(PhoneLookupResult),
-    PhoneLookupFailed(String),
+    PhoneLookupFailed {
+        error: String,
+        reason: Option<crate::common::error::CoreErrorReason>,
+        params: Option<std::collections::BTreeMap<String, String>>,
+    },
     FriendStatusChecked {
         user_id: String,
         status: FriendshipStatus,
@@ -342,6 +346,8 @@ pub enum CoreEvent {
         active_threads: usize,
         cancelled: bool,
         error: Option<String>,
+        reason: Option<crate::common::error::CoreErrorReason>,
+        params: Option<std::collections::BTreeMap<String, String>>,
     },
     FileDownloaded(Result<(String, String), String>),
     LoggedOut,

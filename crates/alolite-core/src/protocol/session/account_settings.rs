@@ -4,6 +4,7 @@ use serde_json::{Map, Value};
 
 use super::status::{SessionError, SessionStatus};
 use super::Session;
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::protocol::registry;
 use crate::protocol::wire::{self, ErrorEnvelopeWireData, WireData};
 
@@ -401,7 +402,12 @@ pub fn build_two_factor_update_params(enabled: bool, otp: Option<&str>) -> Resul
         Some(raw) => {
             let trimmed = raw.trim();
             if trimmed.is_empty() {
-                bail!("Mã OTP không được để trống");
+                return Err(TypedCoreError::with_reason(
+                    CoreErrorCode::InvalidInput,
+                    CoreErrorReason::InvalidOtpCode,
+                    "OTP code must not be empty",
+                )
+                .into());
             }
             Ok(wire::obj(&[
                 ("updateType", Value::from(update_type)),

@@ -638,6 +638,8 @@ impl CoreEngine {
                         "Tiến trình đồng bộ từ điện thoại khác đang chạy, vui lòng đợi hoặc bấm 'Dừng đồng bộ'."
                             .to_string(),
                     ),
+                    reason: None,
+                    params: None,
                 });
             }
             return;
@@ -723,15 +725,20 @@ impl CoreEngine {
                         active_threads,
                         cancelled,
                         error: None,
+                        reason: None,
+                        params: None,
                     });
                 }
                 Err(e) => {
+                    let dto = crate::core::ipc::CoreErrorDto::from_anyhow(e);
                     self.emit(CoreEvent::PhoneSyncFinished {
                         threads: Vec::new(),
                         added: 0,
                         active_threads: 0,
                         cancelled,
-                        error: Some(e.to_string()),
+                        error: Some(dto.message),
+                        reason: dto.reason,
+                        params: dto.params,
                     });
                 }
             }

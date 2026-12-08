@@ -217,11 +217,7 @@ pub async fn update_two_factor_setting(
     enabled: bool,
     otp: Option<String>,
 ) -> Result<alolite_core::protocol::session::TwoFactorUpdateOutcome, CoreErrorDto> {
-    state
-        .engine
-        .update_two_factor_setting(enabled, otp)
-        .await
-        .map_err(CoreErrorDto::from_error)
+    state.engine.update_two_factor_setting(enabled, otp).await
 }
 
 #[tauri::command]
@@ -292,11 +288,7 @@ pub async fn fetch_user_profile(
     state: State<'_, AppCoreState>,
     user_id: String,
 ) -> Result<alolite_core::protocol::social::friends::UserProfileDetail, CoreErrorDto> {
-    state
-        .engine
-        .fetch_user_profile(user_id)
-        .await
-        .map_err(CoreErrorDto::from_error)
+    state.engine.fetch_user_profile(user_id).await
 }
 
 #[tauri::command]
@@ -311,7 +303,6 @@ pub async fn update_my_profile(
         .engine
         .update_my_profile(name, gender, dob, status)
         .await
-        .map_err(CoreErrorDto::from_error)
 }
 
 #[tauri::command]

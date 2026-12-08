@@ -6,6 +6,7 @@ use anyhow::Result;
 use super::controls::{cancel_phone_sync, request_phone_sync_with_temp_key};
 use super::history::PAGE;
 use super::{next_cursor, PhoneSyncStage, SyncState};
+use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::protocol::messaging::polling::{
     get_chat_from_polling, get_cloud_messages, get_last_msgs, PollState,
 };
@@ -219,9 +220,12 @@ where
                 reason = "best-effort phone sync cancellation signal"
             )]
             let _ = cancel_phone_sync(s, &pub_key).await;
-            return Err(anyhow::anyhow!(
-                "Hết thời gian chờ xác nhận trên điện thoại (90s) — không nhận được phản hồi từ thiết bị di động."
-            ));
+            return Err(TypedCoreError::with_reason(
+                CoreErrorCode::Network,
+                CoreErrorReason::PhoneSyncConfirmationTimeout,
+                "timed out waiting for phone sync confirmation (90s)",
+            )
+            .into());
         }
     }
 

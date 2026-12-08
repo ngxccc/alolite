@@ -144,6 +144,31 @@ describe("formatIpcError", () => {
     ).toBe(VI_CORE_ERROR_REASONS.forward_oa_unsupported);
   });
 
+  it("formats social, alias, session, and phone sync CoreErrorReason variants", () => {
+    expect(
+      formatIpcError({
+        code: "Protocol",
+        reason: "alias_update_failed",
+        params: { code: "500" },
+        message: "update contact alias failed (code=500)",
+      }),
+    ).toBe("Cập nhật biệt danh thất bại (mã 500).");
+    expect(
+      formatIpcError({
+        code: "NotFound",
+        reason: "phone_lookup_blocked_or_unregistered",
+        message: "phone lookup blocked (code=216)",
+      }),
+    ).toBe(VI_CORE_ERROR_REASONS.phone_lookup_blocked_or_unregistered);
+    expect(
+      formatIpcError({
+        code: "Network",
+        reason: "phone_sync_confirmation_timeout",
+        message: "timed out waiting for phone sync confirmation (90s)",
+      }),
+    ).toBe(VI_CORE_ERROR_REASONS.phone_sync_confirmation_timeout);
+  });
+
   it("handles standard Error instances and plain strings", () => {
     expect(formatIpcError(new Error("Lỗi bất ngờ"))).toBe("Lỗi bất ngờ");
     expect(formatIpcError("  Lỗi chuỗi  ")).toBe("Lỗi chuỗi");

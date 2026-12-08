@@ -467,15 +467,25 @@ impl CoreEngine {
         &self,
         enabled: bool,
         otp: Option<String>,
-    ) -> std::result::Result<crate::protocol::session::TwoFactorUpdateOutcome, String> {
+    ) -> std::result::Result<
+        crate::protocol::session::TwoFactorUpdateOutcome,
+        crate::core::ipc::CoreErrorDto,
+    > {
         let session = self.session_snapshot();
         if !session.has_live_credentials() {
-            return Err("Chưa đăng nhập tài khoản Zalo.".into());
+            return Err(crate::core::ipc::CoreErrorDto::from_anyhow(
+                crate::common::error::TypedCoreError::with_reason(
+                    crate::common::error::CoreErrorCode::NotLoggedIn,
+                    crate::common::error::CoreErrorReason::NotLoggedIn,
+                    "not logged in",
+                )
+                .into(),
+            ));
         }
         session
             .update_two_factor_setting(enabled, otp.as_deref())
             .await
-            .map_err(|e| format!("Không thể cập nhật bảo mật hai lớp (2FA): {e}"))
+            .map_err(crate::core::ipc::CoreErrorDto::from_anyhow)
     }
 
     pub async fn export_custom_stickers_template(&self) -> std::result::Result<String, String> {
