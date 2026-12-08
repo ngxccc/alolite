@@ -1,7 +1,9 @@
+pub mod types;
+pub use types::*;
+
 use std::collections::HashSet;
 
 use anyhow::{bail, Result};
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
@@ -19,22 +21,6 @@ const GIF_SEND_TYPE_CHUNKED: u8 = 1;
 const GIF_DEFAULT_SOURCE: i32 = -1;
 const GIF_CHUNK_SIZE: usize = 512_000;
 pub const MAX_EXTERNAL_GIF_BYTES: usize = 15 * 1024 * 1024;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-pub struct GifItem {
-    pub id: String,
-    pub url: String,
-    pub thumb_url: String,
-    pub width: u32,
-    pub height: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-pub struct GifCategory {
-    pub id: u64,
-    pub name: String,
-    pub thumb_url: String,
-}
 
 fn normalize_https_url(val: Option<&Value>) -> Option<String> {
     let raw = opt_url_str(val)?;
@@ -69,17 +55,6 @@ pub fn is_zalo_direct_gif_url(url: &str) -> bool {
         || h.ends_with(".zalo.me")
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct GiphyVariantWireData {
-    #[serde(rename = "url")]
-    pub url: Option<Value>,
-    #[serde(rename = "width")]
-    pub width: Option<Value>,
-    #[serde(rename = "height")]
-    pub height: Option<Value>,
-}
-
 impl GiphyVariantWireData {
     fn url_https(&self) -> Option<String> {
         normalize_https_url(self.url.as_ref())
@@ -92,21 +67,6 @@ impl GiphyVariantWireData {
     fn height(&self) -> Option<u32> {
         val_u64(self.height.as_ref()).and_then(|n| u32::try_from(n).ok())
     }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct GiphyItemWireData {
-    #[serde(rename = "id")]
-    pub id: Option<Value>,
-    #[serde(rename = "original")]
-    pub original: Option<GiphyVariantWireData>,
-    #[serde(rename = "normal")]
-    pub normal: Option<GiphyVariantWireData>,
-    #[serde(rename = "hd")]
-    pub hd: Option<GiphyVariantWireData>,
-    #[serde(rename = "preview")]
-    pub preview: Option<GiphyVariantWireData>,
 }
 
 impl GiphyItemWireData {
@@ -165,13 +125,6 @@ impl GiphyItemWireData {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct GiphyListWireData {
-    #[serde(rename = "data_list", alias = "dataList")]
-    pub data_list: Vec<GiphyItemWireData>,
-}
-
 impl GiphyListWireData {
     pub fn into_items(self) -> Vec<GifItem> {
         let mut seen = HashSet::new();
@@ -181,17 +134,6 @@ impl GiphyListWireData {
             .filter(|item| seen.insert(item.id.clone()))
             .collect()
     }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct GiphyCategoryWireData {
-    #[serde(rename = "id", alias = "cate_id")]
-    pub id: Option<Value>,
-    #[serde(rename = "name", alias = "title")]
-    pub name: Option<Value>,
-    #[serde(rename = "thumb", alias = "icon")]
-    pub thumb: Option<Value>,
 }
 
 impl GiphyCategoryWireData {
@@ -208,13 +150,6 @@ impl GiphyCategoryWireData {
             thumb_url,
         })
     }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct GiphyCategoryListWireData {
-    #[serde(rename = "data_list", alias = "dataList")]
-    pub data_list: Vec<GiphyCategoryWireData>,
 }
 
 impl GiphyCategoryListWireData {
@@ -512,13 +447,6 @@ async fn upload_gif_thumb(
     let data = unwrap_json_data(&dec, &mut parsed_str);
     normalize_https_url(data.get("url"))
         .ok_or_else(|| anyhow::anyhow!("Thumbnail upload response missing URL"))
-}
-
-pub struct UploadedGifReceipt {
-    pub receipt: SendMessageReceipt,
-    pub thumb_url: String,
-    pub width: u32,
-    pub height: u32,
 }
 
 pub async fn send_gif_bytes_chunked(

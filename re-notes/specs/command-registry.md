@@ -761,7 +761,7 @@ Long-polling fallback transport.
 | Sync V1 (`ZDB4.0` / `BinNet`), Sync V2 & Signal E2EE                                                  | `re-notes/specs/sync-and-e2ee.md`                                                                                                                                                     |
 | VoIP Signaling, ZRTC UDP & Audio/Video                                                                | `re-notes/specs/calls-and-zrtc.md`                                                                                                                                                    |
 | Shared Envelopes (`ZaloWireEnvelope`, `SendMessageReceipt`, `ActionAck`)                              | `crates/alolite-core/src/protocol/wire.rs`                                                                                                                                            |
-| Social & Messaging Wire Entities (`ChatMessage`, `Thread`, `LastOnlineWireData`, `PhoneLookupResult`) | `crates/alolite-core/src/protocol/social/friends.rs`, `crates/alolite-core/src/protocol/messaging/threads/entity.rs`, `crates/alolite-core/src/protocol/messaging/threads/message.rs` |
+| Social & Messaging Wire Entities (`ChatMessage`, `Thread`, `LastOnlineWireData`, `PhoneLookupResult`) | `crates/alolite-core/src/protocol/social/friends/mod.rs`, `crates/alolite-core/src/protocol/messaging/threads/entity.rs`, `crates/alolite-core/src/protocol/messaging/threads/message.rs` |
 
 ---
 

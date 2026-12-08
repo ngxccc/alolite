@@ -38,7 +38,7 @@ Implemented in `crates/alolite-core/src/protocol/call/signaling.rs`.
 
 ---
 
-## 2. ZRTC Outer Wire Framing (`crates/alolite-core/src/protocol/call/zrtp.rs`) [O, V]
+## 2. ZRTC Outer Wire Framing (`crates/alolite-core/src/protocol/call/zrtp/mod.rs`) [O, V]
 
 ### 2.1 Media Datagrams (`msgType` Byte 0)
 
@@ -82,7 +82,7 @@ Offset  Type    Field     Notes
 
 ## 3. Direct Peer-to-Peer (`msgType = 0x7f`) & Network Handover [O, V]
 
-Implemented in `crates/alolite-core/src/protocol/call/p2p.rs`.
+Implemented in `crates/alolite-core/src/protocol/call/p2p/mod.rs`.
 
 - **9-Byte P2P Header**: `[u8 0x7f][u8 magic][u8 senderRole (0=caller, 1=callee)][u32 LE callId][u16 LE kind]`.
 - **`kind` Table (`1..9`)**: `1 = BIND` (`15 B`), `2 = BIND_PEER` (`"ip|port" + 0xff`), `3 = BIND_ANSWER`, `4 = KEEPALIVE` (`subCmd 1=ping, 2=pong`), `5 = SIGNAL` (`subCmd 1=start, 2=stop`), `6 = AUDIO` (`9 + SRTP`), `7 = AUDIO_RTCP`, `8 = VIDEO` (`9 + SRTP`), `9 = VIDEO_RTCP`.

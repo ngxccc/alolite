@@ -1,0 +1,11 @@
+pub const DEFAULT_QUICK_MESSAGE_LANG: i32 = 0;
+
+pub const QUICK_MESSAGE_TYPE_TEXT: i32 = 0;
+
+pub const QUICK_MESSAGE_TYPE_MEDIA: i32 = 1;
+
+pub const ERROR_CODE_ITEM_NOT_FOUND: i64 = 212;
+
+pub const ERROR_CODE_DATA_UP_TO_DATE: i64 = 265;
+
+pub const ERROR_CODE_QUOTA_EXCEEDED: i64 = 821;

@@ -1,3 +1,8 @@
+pub mod constants;
+pub use constants::*;
+pub mod types;
+pub use types::*;
+
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -6,81 +11,6 @@ use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::protocol::registry;
 use crate::protocol::session::{Session, SessionError};
 use crate::protocol::wire::{require_login, unwrap_data, val_i64, ErrorEnvelopeWireData, WireData};
-
-pub const DEFAULT_QUICK_MESSAGE_LANG: i32 = 0;
-pub const QUICK_MESSAGE_TYPE_TEXT: i32 = 0;
-pub const QUICK_MESSAGE_TYPE_MEDIA: i32 = 1;
-pub const ERROR_CODE_ITEM_NOT_FOUND: i64 = 212;
-pub const ERROR_CODE_DATA_UP_TO_DATE: i64 = 265;
-pub const ERROR_CODE_QUOTA_EXCEEDED: i64 = 821;
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-pub struct QuickMessageItem {
-    pub id: i64,
-    pub keyword: String,
-    pub title: String,
-    #[serde(default)]
-    pub message_params: Option<String>,
-    pub msg_type: i32,
-    #[serde(default)]
-    pub media_json: Option<String>,
-    #[serde(skip)]
-    pub raw_json: String,
-    pub created_ts: i64,
-    pub updated_ts: i64,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-pub struct QuickMessagesSnapshot {
-    pub items: Vec<QuickMessageItem>,
-    pub version: i64,
-    #[serde(default)]
-    pub cursor: i64,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-pub struct QuickMessageCreateDraft {
-    pub keyword: String,
-    pub title: String,
-    #[serde(default)]
-    pub media_json: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(tag = "mode", content = "media_json", rename_all = "snake_case")]
-pub enum QuickMessageMediaUpdate {
-    #[default]
-    PreserveExisting,
-    Clear,
-    Replace(String),
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-pub struct QuickMessageUpdateDraft {
-    pub keyword: String,
-    pub title: String,
-    #[serde(default)]
-    pub media: QuickMessageMediaUpdate,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum QuickMessageListResult {
-    NotModified { version: i64, cursor: i64 },
-    FullSnapshot(QuickMessagesSnapshot),
-    AmbiguousOrRegressed { server_version: i64 },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct QuickMessageMutationResult {
-    pub item: QuickMessageItem,
-    pub version: Option<i64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct QuickMessageDeleteResult {
-    pub item_ids: Vec<i64>,
-    pub version: Option<i64>,
-}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
