@@ -258,6 +258,9 @@ runs:
         if ! command -v gpg >/dev/null 2>&1 && ! command -v gpg2 >/dev/null 2>&1; then
           missing_pkgs+=(gnupg2)
         fi
+        if ! pkg-config --exists gobject-introspection-1.0; then
+          missing_pkgs+=(libgirepository1.0-dev)
+        fi
         if [ "${#missing_pkgs[@]}" -gt 0 ]; then
           if [ "$(id -u)" -eq 0 ]; then
             apt-get update -qq
