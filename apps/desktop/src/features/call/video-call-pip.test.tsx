@@ -29,6 +29,12 @@ describe("VideoCallPip and video call store state (#198)", () => {
       height: 2,
       rgba_b64: "AAAAAAAAAAAAAAAAAAAAAA==",
     });
+    useCallStore.getState().applyVideoFrame({
+      is_local: true,
+      width: 4,
+      height: 4,
+      rgba_b64: "AAAAAAAAAAAAAAAAAAAAAA==",
+    });
 
     const s = useCallStore.getState();
     expect(s.isVideo).toBe(true);
@@ -37,6 +43,7 @@ describe("VideoCallPip and video call store state (#198)", () => {
     expect(s.pipExpanded).toBe(true);
     expect(s.selectedCameraId).toBe("/dev/video0");
     expect(s.remoteVideoFrame?.width).toBe(2);
+    expect(s.localVideoFrame?.width).toBe(4);
 
     // Switching to ending clears stale video frame and rejects late frames.
     useCallStore.getState().applyCallState({
@@ -55,6 +62,7 @@ describe("VideoCallPip and video call store state (#198)", () => {
       end_reason: null,
     });
     expect(useCallStore.getState().remoteVideoFrame).toBeNull();
+    expect(useCallStore.getState().localVideoFrame).toBeNull();
     useCallStore.getState().applyVideoFrame({
       is_local: false,
       width: 2,
@@ -71,6 +79,7 @@ describe("VideoCallPip and video call store state (#198)", () => {
     expect(after.pipDismissed).toBe(false);
     expect(after.pipExpanded).toBe(false);
     expect(after.remoteVideoFrame).toBeNull();
+    expect(after.localVideoFrame).toBeNull();
   });
 
   it("evaluates VideoCallPip visibility across call phases, dismiss, and media flags", () => {

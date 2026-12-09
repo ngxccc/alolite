@@ -195,6 +195,7 @@ impl CallManager {
             init_mic,
             init_spk,
             init_camera,
+            init_camera_enabled,
         ) = {
             let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             (
@@ -211,6 +212,7 @@ impl CallManager {
                 g.selected_mic_id.clone(),
                 g.selected_speaker_id.clone(),
                 g.selected_camera_id.clone(),
+                g.session.is_camera_enabled() || g.session.is_video(),
             )
         };
         if already_running {
@@ -251,6 +253,7 @@ impl CallManager {
             init_mic,
             init_spk,
             init_camera,
+            init_camera_enabled,
             echo_timeout: self.echo_probe_timeout,
             watchdog_timeout: self.media_watchdog_timeout,
             audio_mode,
@@ -265,7 +268,8 @@ impl CallManager {
         let event_task = tokio::spawn(async move {
             const MIN_VIDEO_FRAME_INTERVAL: std::time::Duration =
                 std::time::Duration::from_millis(66);
-            let mut last_video_emit: Option<std::time::Instant> = None;
+            let mut last_local_video_emit: Option<std::time::Instant> = None;
+            let mut last_remote_video_emit: Option<std::time::Instant> = None;
             while let Some(ev) = event_rx.recv().await {
                 match ev {
                     MediaLoopEvent::RelaySelected {
@@ -319,13 +323,19 @@ impl CallManager {
                         });
                     }
                     MediaLoopEvent::VideoFrame {
+                        is_local,
                         width,
                         height,
                         i420,
                         is_keyframe: _,
                     } => {
                         let now = std::time::Instant::now();
-                        if last_video_emit
+                        let last_emit = if is_local {
+                            &mut last_local_video_emit
+                        } else {
+                            &mut last_remote_video_emit
+                        };
+                        if last_emit
                             .is_some_and(|prev| now.duration_since(prev) < MIN_VIDEO_FRAME_INTERVAL)
                         {
                             continue;
@@ -339,10 +349,10 @@ impl CallManager {
                         };
                         if let Some(rgba) = crate::services::call_media::video::i420_to_rgba(&frame)
                         {
-                            last_video_emit = Some(now);
+                            *last_emit = Some(now);
                             let rgba_b64 = base64::engine::general_purpose::STANDARD.encode(rgba);
                             mgr.sink.emit(CoreEvent::CallVideoFrame {
-                                is_local: false,
+                                is_local,
                                 width,
                                 height,
                                 rgba_b64,

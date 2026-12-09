@@ -217,6 +217,9 @@ impl CallManager {
                 srtp_mode,
             })?;
             g.session.set_video(is_video);
+            if is_video {
+                g.session.set_camera_enabled(true);
+            }
             g.peer_camera_enabled = false;
             g.peer_name = peer_name;
             g.peer_avatar = peer_avatar;
@@ -711,7 +714,8 @@ impl CallManager {
                     server_addr,
                     extra_info,
                     ..ExtendData::default()
-                },
+                }
+                .with_video(g.session.is_video()),
             )
         };
         if call_id == 0 || peer_id.is_empty() {
