@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { CalendarIcon, Check, ChevronsUpDown, FolderOpen, Search, Trash2 } from "lucide-react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { CalendarIcon, FolderOpen, Trash2 } from "lucide-react";
 import { clearLogs, formatIpcError, openLogsDir, previewLogCleanup } from "@/shared/commands";
 import type {
   LogCategory,
@@ -9,10 +9,20 @@ import type {
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { Calendar } from "@/shared/ui/calendar";
-import { Input } from "@/shared/ui/input";
+import {
+  Combobox,
+  ComboboxChip,
+  ComboboxChips,
+  ComboboxChipsInput,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxValue,
+  useComboboxAnchor,
+} from "@/shared/ui/combobox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
-import { Separator } from "@/shared/ui/separator";
 import { useUIStore } from "@/stores";
 import { cn } from "cn";
 
@@ -27,12 +37,14 @@ const TIME_PRESETS: readonly { id: TimePreset; label: string; secs: number | nul
   { id: "custom", label: "Trước ngày tùy chọn", secs: null },
 ];
 
-const CATEGORY_OPTIONS: readonly {
+interface CategoryOption {
   id: LogCategory;
   label: string;
   shortLabel: string;
   hint: string;
-}[] = [
+}
+
+const CATEGORY_OPTIONS: readonly CategoryOption[] = [
   { id: "app", label: "Ứng dụng", shortLabel: "Ứng dụng", hint: "logs/app/" },
   { id: "call", label: "Cuộc gọi", shortLabel: "Cuộc gọi", hint: "logs/call/" },
   { id: "crash", label: "Lỗi Crash", shortLabel: "Lỗi Crash", hint: "logs/crash/" },
@@ -79,11 +91,10 @@ export function LogCleanupPanel({ onCleared, compact = false }: LogCleanupPanelP
   const [customDate, setCustomDate] = useState<Date | undefined>(undefined);
   const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [selectedCategories, setSelectedCategories] = useState<LogCategory[]>(DEFAULT_CATEGORIES);
-  const [categoryOpen, setCategoryOpen] = useState(false);
-  const [categoryQuery, setCategoryQuery] = useState("");
   const [preview, setPreview] = useState<LogCleanupSummary | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const comboboxAnchor = useComboboxAnchor();
 
   const selectedPreset = useMemo(
     () =>
@@ -95,27 +106,10 @@ export function LogCleanupPanel({ onCleared, compact = false }: LogCleanupPanelP
     [preset],
   );
 
-  const filteredCategories = useMemo(() => {
-    const q = categoryQuery.trim().toLowerCase();
-    if (!q) return CATEGORY_OPTIONS;
-    return CATEGORY_OPTIONS.filter(
-      (opt) =>
-        opt.label.toLowerCase().includes(q) ||
-        opt.shortLabel.toLowerCase().includes(q) ||
-        opt.hint.toLowerCase().includes(q) ||
-        opt.id.toLowerCase().includes(q),
-    );
-  }, [categoryQuery]);
-
-  const categorySummary = useMemo(() => {
-    if (selectedCategories.length === 0) return "Chọn loại log…";
-    if (selectedCategories.length === ALL_CATEGORIES.length) {
-      return `Tất cả loại log (${ALL_CATEGORIES.length}/${ALL_CATEGORIES.length})`;
-    }
-    return CATEGORY_OPTIONS.filter((opt) => selectedCategories.includes(opt.id))
-      .map((opt) => opt.shortLabel)
-      .join(", ");
-  }, [selectedCategories]);
+  const selectedCategoryItems = useMemo(
+    () => CATEGORY_OPTIONS.filter((opt) => selectedCategories.includes(opt.id)),
+    [selectedCategories],
+  );
 
   const request = useMemo<LogCleanupRequest | null>(() => {
     if (selectedCategories.length === 0) return null;
@@ -164,12 +158,6 @@ export function LogCleanupPanel({ onCleared, compact = false }: LogCleanupPanelP
   useEffect(() => {
     void refreshPreview(request);
   }, [request, refreshPreview]);
-
-  const toggleCategory = (cat: LogCategory) => {
-    setSelectedCategories((prev) =>
-      prev.includes(cat) ? prev.filter((c) => c !== cat) : [...prev, cat],
-    );
-  };
 
   const allSelected = selectedCategories.length === ALL_CATEGORIES.length;
 
@@ -297,128 +285,44 @@ export function LogCleanupPanel({ onCleared, compact = false }: LogCleanupPanelP
           </div>
         </div>
 
-        <Popover
-          open={categoryOpen}
-          onOpenChange={(open) => {
-            setCategoryOpen(open);
-            if (!open) setCategoryQuery("");
+        <Combobox
+          multiple
+          autoHighlight
+          items={CATEGORY_OPTIONS}
+          value={selectedCategoryItems}
+          itemToStringValue={(item) => item.label}
+          isItemEqualToValue={(item, value) => item.id === value.id}
+          onValueChange={(nextItems) => {
+            setSelectedCategories(nextItems.map((item) => item.id));
           }}
         >
-          <PopoverTrigger
-            render={
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                role="combobox"
-                aria-expanded={categoryOpen}
-                aria-label="Chọn loại log cần xóa"
-                className="h-8 w-full max-w-sm justify-between gap-2 text-xs font-normal"
-              />
-            }
-          >
-            <span
-              className={cn(
-                "truncate",
-                selectedCategories.length === 0 ? "text-muted-foreground" : "text-foreground",
+          <ComboboxChips ref={comboboxAnchor} className="w-full max-w-md text-xs">
+            <ComboboxValue>
+              {(values: CategoryOption[]) => (
+                <Fragment>
+                  {values.map((item) => (
+                    <ComboboxChip key={item.id}>{item.shortLabel}</ComboboxChip>
+                  ))}
+                  <ComboboxChipsInput
+                    placeholder={values.length === 0 ? "Chọn loại log cần xóa…" : "Thêm…"}
+                    aria-label="Chọn loại log cần xóa"
+                  />
+                </Fragment>
               )}
-            >
-              {categorySummary}
-            </span>
-            <ChevronsUpDown
-              className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
-              aria-hidden="true"
-            />
-          </PopoverTrigger>
-          <PopoverContent className="w-72 p-0" align="start">
-            <div className="border-b border-border p-2">
-              <div className="relative">
-                <Search
-                  className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                <Input
-                  value={categoryQuery}
-                  onChange={(e) => setCategoryQuery(e.target.value)}
-                  placeholder="Tìm loại log…"
-                  className="h-7 pl-8 text-xs"
-                />
-              </div>
-            </div>
-            <div className="flex flex-col gap-0.5 p-1">
-              {filteredCategories.length === 0 ? (
-                <div className="px-2 py-3 text-center text-xs text-muted-foreground">
-                  Không tìm thấy loại log phù hợp.
-                </div>
-              ) : (
-                filteredCategories.map((opt) => {
-                  const selected = selectedCategories.includes(opt.id);
-                  return (
-                    <Button
-                      key={opt.id}
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className={cn(
-                        "h-8 w-full justify-between gap-2 px-2 text-xs font-normal",
-                        selected ? "bg-accent/60 text-accent-foreground" : "text-foreground",
-                      )}
-                      onClick={() => toggleCategory(opt.id)}
-                    >
-                      <span className="flex min-w-0 items-center gap-2 truncate">
-                        <Check
-                          className={cn(
-                            "h-3.5 w-3.5 shrink-0 text-primary",
-                            selected ? "opacity-100" : "opacity-0",
-                          )}
-                          aria-hidden="true"
-                        />
-                        <span className="truncate">{opt.label}</span>
-                      </span>
-                      <span className="shrink-0 text-[11px] text-muted-foreground">{opt.hint}</span>
-                    </Button>
-                  );
-                })
+            </ComboboxValue>
+          </ComboboxChips>
+          <ComboboxContent anchor={comboboxAnchor}>
+            <ComboboxEmpty>Không tìm thấy loại log phù hợp.</ComboboxEmpty>
+            <ComboboxList>
+              {(item: CategoryOption) => (
+                <ComboboxItem key={item.id} value={item} className="text-xs">
+                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  <span className="shrink-0 text-[11px] text-muted-foreground">{item.hint}</span>
+                </ComboboxItem>
               )}
-            </div>
-            <Separator />
-            <div className="flex items-center justify-between gap-1 p-1">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-7 px-2 text-xs text-muted-foreground"
-                onClick={() => setSelectedCategories(DEFAULT_CATEGORIES)}
-              >
-                Mặc định
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-7 px-2 text-xs text-muted-foreground"
-                onClick={() => setSelectedCategories(allSelected ? [] : ALL_CATEGORIES)}
-              >
-                {allSelected ? "Bỏ chọn hết" : "Chọn tất cả"}
-              </Button>
-            </div>
-          </PopoverContent>
-        </Popover>
-
-        {selectedCategories.length > 0 ? (
-          <div className="flex flex-wrap gap-1 pt-0.5">
-            {CATEGORY_OPTIONS.filter((opt) => selectedCategories.includes(opt.id)).map((opt) => (
-              <Badge
-                key={opt.id}
-                variant="secondary"
-                className="text-[11px] font-normal"
-                title={opt.hint}
-              >
-                {opt.shortLabel}
-              </Badge>
-            ))}
-          </div>
-        ) : null}
+            </ComboboxList>
+          </ComboboxContent>
+        </Combobox>
       </div>
 
       <div className="flex flex-wrap items-center gap-2 pt-0.5">
