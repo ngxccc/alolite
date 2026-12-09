@@ -122,6 +122,7 @@ pub struct CallAudioLevelState {
     pub speaker_volume_pct: Arc<AtomicU8>,
     pub auto_mic_agc: Arc<AtomicBool>,
     pub auto_speaker_agc: Arc<AtomicBool>,
+    pub ai_noise_suppression: Arc<AtomicBool>,
     pub live_mic_level: Arc<AtomicU8>,
     pub live_spk_level: Arc<AtomicU8>,
     pub live_mic_gain_pct: Arc<AtomicU8>,
@@ -135,6 +136,7 @@ impl Default for CallAudioLevelState {
             speaker_volume_pct: Arc::new(AtomicU8::new(100)),
             auto_mic_agc: Arc::new(AtomicBool::new(true)),
             auto_speaker_agc: Arc::new(AtomicBool::new(true)),
+            ai_noise_suppression: Arc::new(AtomicBool::new(false)),
             live_mic_level: Arc::new(AtomicU8::new(0)),
             live_spk_level: Arc::new(AtomicU8::new(0)),
             live_mic_gain_pct: Arc::new(AtomicU8::new(100)),
@@ -199,6 +201,7 @@ where
         let stop_flag = Arc::new(AtomicBool::new(false));
         let stop_worker = Arc::clone(&stop_flag);
         let auto_flag = Arc::clone(&levels.auto_mic_agc);
+        let ai_ns_flag = Arc::clone(&levels.ai_noise_suppression);
         let vol_pct = Arc::clone(&levels.mic_volume_pct);
         let spk_gain = Arc::clone(&levels.live_spk_gain_pct);
         let thread = std::thread::Builder::new()
@@ -211,6 +214,7 @@ where
                 let apm = Apm::new(SAMPLE_RATE_HZ as i32, CHANNELS as i32, false, true, true).ok();
                 let mut leveler = AudioLeveler::new(LevelerConfig::mic(), None);
                 let mut limiter = PcmGainLimiter::default();
+                let mut dfn: Option<alolite_deepfilternet::DeepFilterNet16k> = None;
                 let mut buf = [0i16; FRAME_SAMPLES];
                 let mut last_emit = std::time::Instant::now();
                 while !stop_worker.load(Ordering::Relaxed) {
@@ -220,6 +224,13 @@ where
                     }
                     if let Some(ref a) = apm {
                         a.process_capture(&mut buf);
+                    }
+                    if ai_ns_flag.load(Ordering::Relaxed) {
+                        let filter =
+                            dfn.get_or_insert_with(alolite_deepfilternet::DeepFilterNet16k::new);
+                        filter.process_i16(&mut buf);
+                    } else if let Some(ref mut d) = dfn {
+                        d.reset();
                     }
                     let gain_pct = if auto_flag.load(Ordering::Relaxed) {
                         leveler.process(&mut buf);
@@ -475,6 +486,7 @@ impl CallMediaEngine {
                 speaker_volume_pct: Arc::clone(&levels.speaker_volume_pct),
                 auto_mic_agc: Arc::clone(&levels.auto_mic_agc),
                 auto_speaker_agc: Arc::clone(&levels.auto_speaker_agc),
+                ai_noise_suppression: Arc::clone(&levels.ai_noise_suppression),
                 live_mic_level: Arc::clone(&levels.live_mic_level),
                 live_spk_level: Arc::clone(&levels.live_spk_level),
                 live_mic_gain_pct: Arc::clone(&levels.live_mic_gain_pct),

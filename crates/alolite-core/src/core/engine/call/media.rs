@@ -65,6 +65,9 @@ impl CallManager {
         self.levels
             .auto_speaker_agc
             .store(settings.auto_speaker_agc, Ordering::Relaxed);
+        self.levels
+            .ai_noise_suppression
+            .store(settings.ai_noise_suppression, Ordering::Relaxed);
         self.set_volume(mic_pct, spk_pct);
 
         let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());

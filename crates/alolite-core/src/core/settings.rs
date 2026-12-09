@@ -48,6 +48,8 @@ pub struct AppSettings {
     pub speaker_gain_percent: u32,
     pub auto_mic_agc: bool,
     pub auto_speaker_agc: bool,
+    #[serde(default)]
+    pub ai_noise_suppression: bool,
     pub call_ringtone_enabled: bool,
     pub call_ringtone_volume_percent: u32,
     pub pinned_threads: Vec<String>,
@@ -128,6 +130,7 @@ impl Default for AppSettings {
             speaker_gain_percent: 100,
             auto_mic_agc: true,
             auto_speaker_agc: true,
+            ai_noise_suppression: false,
             call_ringtone_enabled: true,
             call_ringtone_volume_percent: 80,
             pinned_threads: Vec::new(),

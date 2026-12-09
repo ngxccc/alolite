@@ -91,6 +91,7 @@ export type AppSettings = {
 	speaker_gain_percent: number,
 	auto_mic_agc: boolean,
 	auto_speaker_agc: boolean,
+	ai_noise_suppression: boolean,
 	call_ringtone_enabled: boolean,
 	call_ringtone_volume_percent: number,
 	pinned_threads: string[],

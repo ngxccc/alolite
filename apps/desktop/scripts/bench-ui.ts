@@ -139,6 +139,7 @@ function makeSettings(): AppSettings {
     speaker_gain_percent: 100,
     auto_mic_agc: true,
     auto_speaker_agc: true,
+    ai_noise_suppression: false,
     call_ringtone_enabled: true,
     call_ringtone_volume_percent: 80,
     pinned_threads: ["thread_0", "thread_1"],

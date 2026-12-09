@@ -87,6 +87,7 @@ pub(super) struct AudioThreadsConfig {
     pub(super) speaker_volume_pct: Arc<AtomicU8>,
     pub(super) auto_mic_agc: Arc<AtomicBool>,
     pub(super) auto_speaker_agc: Arc<AtomicBool>,
+    pub(super) ai_noise_suppression: Arc<AtomicBool>,
     pub(super) live_mic_level: Arc<AtomicU8>,
     pub(super) live_spk_level: Arc<AtomicU8>,
     pub(super) live_mic_gain_pct: Arc<AtomicU8>,
@@ -119,6 +120,7 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
         speaker_volume_pct,
         auto_mic_agc,
         auto_speaker_agc,
+        ai_noise_suppression,
         live_mic_level,
         live_spk_level,
         live_mic_gain_pct,
@@ -188,6 +190,7 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
         let mut mic_leveler =
             AudioLeveler::new(LevelerConfig::mic(), Some(Arc::clone(&cap_far_active)));
         let mut mic_limiter = PcmGainLimiter::default();
+        let mut dfn: Option<alolite_deepfilternet::DeepFilterNet16k> = None;
         let mut cap_buf = [0i16; FRAME_SAMPLES];
         let silence = [0i16; FRAME_SAMPLES];
         let mut last_stats_at = std::time::Instant::now();
@@ -206,6 +209,9 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
                     .clone();
                 drop(capture);
                 mic_limiter.reset();
+                if let Some(ref mut d) = dfn {
+                    d.reset();
+                }
                 capture = open_cap(mic.as_deref());
             }
 
@@ -241,6 +247,13 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
                             .unwrap_or_else(|e| e.into_inner())
                             .process_capture(&mut cap_buf);
                     }
+                    if ai_noise_suppression.load(Ordering::Relaxed) {
+                        let filter =
+                            dfn.get_or_insert_with(alolite_deepfilternet::DeepFilterNet16k::new);
+                        filter.process_i16(&mut cap_buf);
+                    } else if let Some(ref mut d) = dfn {
+                        d.reset();
+                    }
                     if auto_mic_agc.load(Ordering::Relaxed) {
                         mic_leveler.process(&mut cap_buf);
                         mic_limiter.limit_unity(&mut cap_buf);
@@ -265,6 +278,9 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
                     }
                 } else {
                     mic_limiter.reset();
+                    if let Some(ref mut d) = dfn {
+                        d.reset();
+                    }
                     live_mic_level.store(0, Ordering::Relaxed);
                     if let Some(ref tx) = cap_wav_tx {
                         let _ = tx.try_send(WavDumpMsg::Capture {
