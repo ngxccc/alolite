@@ -34,6 +34,8 @@ cp target/release/alolite-desktop "$APPDIR/usr/bin/alolite-desktop"
 cp packaging/linux/alolite.desktop "$APPDIR/usr/share/applications/alolite.desktop"
 cp packaging/linux/io.github.ngxccc.alolite.metainfo.xml \
   "$APPDIR/usr/share/metainfo/io.github.ngxccc.alolite.metainfo.xml"
+cp packaging/linux/io.github.ngxccc.alolite.metainfo.xml \
+  "$APPDIR/usr/share/metainfo/alolite.appdata.xml"
 cp assets/app_icon.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/alolite.png"
 cp assets/app_icon.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/io.github.ngxccc.alolite.png"
 
