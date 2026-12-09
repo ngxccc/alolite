@@ -66,6 +66,7 @@ export function startDesktopRuntime(deps: DesktopRuntimeDeps): () => void {
   let unlistenScreenshotCaptured: (() => void) | undefined;
   let unlistenScreenshotError: (() => void) | undefined;
   let unlistenScreenshotSaved: (() => void) | undefined;
+  let unlistenSystemIdle: (() => void) | undefined;
   let stopHostSync: (() => void) | undefined;
 
   const isActive = () => active;
@@ -82,6 +83,8 @@ export function startDesktopRuntime(deps: DesktopRuntimeDeps): () => void {
     unlistenScreenshotError = undefined;
     unlistenScreenshotSaved?.();
     unlistenScreenshotSaved = undefined;
+    unlistenSystemIdle?.();
+    unlistenSystemIdle = undefined;
     stopHostSync?.();
     stopHostSync = undefined;
   };
@@ -167,16 +170,31 @@ export function startDesktopRuntime(deps: DesktopRuntimeDeps): () => void {
       unlistenScreenshotSaved = fn;
     });
 
+  const registerSystemIdle = client
+    .onSystemIdle((idle) => {
+      if (isActive()) {
+        useUIStore.getState().setSystemIdle(idle);
+      }
+    })
+    .then((fn) => {
+      if (!isActive()) {
+        fn();
+        return;
+      }
+      unlistenSystemIdle = fn;
+    });
+
   void client.setScreenshotSilentSave(useUIStore.getState().screenshotSilentSave);
 
   void (async () => {
     try {
-      const [, , , , , snapshot] = await Promise.all([
+      const [, , , , , , snapshot] = await Promise.all([
         registerCore,
         registerDeepLink,
         registerScreenshotCaptured,
         registerScreenshotError,
         registerScreenshotSaved,
+        registerSystemIdle,
         client.bootstrapState(),
       ]);
       if (!isActive()) return;

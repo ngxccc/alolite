@@ -105,10 +105,13 @@ impl CoreEngine {
     pub async fn send_message_or_link(
         self: &Arc<Self>,
         to_id: String,
-        text: String,
+        mut text: String,
         is_group: bool,
-        mentions: Vec<OutgoingMention>,
+        mut mentions: Vec<OutgoingMention>,
     ) {
+        if self.settings().clean_outgoing_links {
+            text = crate::common::clean_links::clean_text_urls(&text, &mut mentions);
+        }
         let (s, start_uin, start_epoch) = self.session_rpc_context();
         let client_id = next_client_message_id();
         if let Some(found_url) = extract_first_url(&text) {
@@ -237,11 +240,14 @@ impl CoreEngine {
     pub async fn send_quote(
         &self,
         to_id: String,
-        text: String,
+        mut text: String,
         quoted: ChatMessage,
         is_group: bool,
-        mentions: Vec<OutgoingMention>,
+        mut mentions: Vec<OutgoingMention>,
     ) {
+        if self.settings().clean_outgoing_links {
+            text = crate::common::clean_links::clean_text_urls(&text, &mut mentions);
+        }
         let s = self.session_snapshot();
         let start_epoch = self.store.current_epoch();
         let client_id = next_client_message_id();

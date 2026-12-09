@@ -107,6 +107,7 @@ export type AppSettings = {
 	display_on_recommend_friend: boolean,
 	show_stranger_msg_directly: boolean,
 	preserve_recalled_messages: boolean,
+	clean_outgoing_links: boolean,
 };
 
 export type AudioDeviceInfo = {

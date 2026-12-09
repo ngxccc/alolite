@@ -196,6 +196,13 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
           onChange={(v) => updateSettings({ show_typing_indicator: v })}
         />
         <RowDivider />
+        <SwitchRow
+          label="Tự động xóa tham số theo dõi trong liên kết gửi đi"
+          desc="Gọt bỏ utm_*, fbclid, gclid, si… khỏi các link Facebook, YouTube, TikTok, Shopee trước khi gửi (xử lý hoàn toàn cục bộ)."
+          checked={settings.clean_outgoing_links}
+          onChange={(v) => updateSettings({ clean_outgoing_links: v })}
+        />
+        <RowDivider />
         <SelectRow
           label="Cho phép nhắn tin từ"
           value={normalizeSelectValue(settings.allow_message_from, ALLOW_MESSAGE_OPTIONS)}
@@ -338,7 +345,7 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
         <RowDivider />
         <SwitchRow
           label="Tự động làm mờ khi rời cửa sổ"
-          desc="Tự động làm mờ nội dung khi cửa sổ AloLite mất tiêu điểm."
+          desc="Tự động làm mờ nội dung khi cửa sổ AloLite mất tiêu điểm, khóa màn hình hoặc không thao tác sau 3 phút."
           checked={antiPeekingAutoOnUnfocus}
           onChange={setAntiPeekingAutoOnUnfocus}
         />

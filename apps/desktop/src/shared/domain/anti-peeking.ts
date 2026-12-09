@@ -54,7 +54,9 @@ export function saveAntiPeekingPrefs(
 }
 
 export function isAntiPeekingActive(state: AntiPeekingState): boolean {
-  return state.blurEnabled || (state.autoOnUnfocus && state.windowBlurred);
+  return (
+    state.blurEnabled || (state.autoOnUnfocus && (state.windowBlurred || Boolean(state.systemIdle)))
+  );
 }
 
 export function isDocumentUnfocused(

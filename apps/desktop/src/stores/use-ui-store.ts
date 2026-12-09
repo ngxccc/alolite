@@ -31,12 +31,16 @@ function persistAntiPeekingState(
 }
 
 export function selectAntiPeekingActive(
-  state: Pick<UIState, "antiPeekingBlur" | "antiPeekingAutoOnUnfocus" | "windowBlurred">,
+  state: Pick<
+    UIState,
+    "antiPeekingBlur" | "antiPeekingAutoOnUnfocus" | "windowBlurred" | "systemIdle"
+  >,
 ): boolean {
   return isAntiPeekingActive({
     blurEnabled: state.antiPeekingBlur,
     autoOnUnfocus: state.antiPeekingAutoOnUnfocus,
     windowBlurred: state.windowBlurred,
+    systemIdle: state.systemIdle,
   });
 }
 
@@ -74,6 +78,7 @@ export const useUIStore = create<UIState>()(
     antiPeekingBlur: initialAntiPeeking.blurEnabled,
     antiPeekingAutoOnUnfocus: initialAntiPeeking.autoOnUnfocus,
     windowBlurred: isDocumentUnfocused(),
+    systemIdle: false,
     screenshotSilentSave: loadScreenshotSilentSavePref(),
 
     updateChecking: false,
@@ -227,6 +232,11 @@ export const useUIStore = create<UIState>()(
     setWindowBlurred: (blurred) =>
       set((state) => {
         state.windowBlurred = blurred;
+      }),
+
+    setSystemIdle: (idle) =>
+      set((state) => {
+        state.systemIdle = idle;
       }),
 
     setScreenshotSilentSave: (enabled) => {
