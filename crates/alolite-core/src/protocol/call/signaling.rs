@@ -469,12 +469,23 @@ impl CallSignalWireData {
         wire::val_i64(self.is_video.as_ref()).unwrap_or(0) != 0
     }
 
-    /// Parses `extendData`, defaulting to `ExtendData::default()` (`srtpMode: 1` per `INV-8`).
+    /// Parses `extendData`, falling back to `zrtc_config.srtpMode` and `ExtendData::default()` (`srtpMode: 1` per `INV-8`).
     pub fn parsed_extend_data(&self) -> ExtendData {
-        self.extend_data
+        if let Some(ext) = self
+            .extend_data
             .as_ref()
             .and_then(|v| ExtendData::from_value(v).ok())
-            .unwrap_or_default()
+        {
+            return ext;
+        }
+        let mut ext = ExtendData::default();
+        if let Some(zrtc) = parse_json_object_field(self.zrtc_config.as_ref()) {
+            if let Some(mode) = wire::val_u64(zrtc.get("srtpMode")).and_then(|m| u8::try_from(m).ok())
+            {
+                ext.srtp_mode = mode;
+            }
+        }
+        ext
     }
 
     pub fn relay_servers(&self) -> Vec<RelayServerAddr> {
@@ -604,7 +615,9 @@ impl CallSignalWireData {
         let required_len = crate::protocol::call::SRTP_MASTER_KEY_LEN
             + crate::protocol::call::SRTP_MASTER_SALT_LEN;
 
-        if let Some(raw) = wire::field_str(self.srtp_key.as_ref()) {
+        let zrtc_srtp = parse_json_object_field(self.zrtc_config.as_ref())
+            .and_then(|m| wire::field_str(m.get("srtpKey")));
+        if let Some(raw) = wire::field_str(self.srtp_key.as_ref()).or(zrtc_srtp) {
             if let Ok(decoded) = STANDARD.decode(raw.as_bytes()) {
                 if decoded.len() >= required_len {
                     return Some(SrtpKeyMaterial::from_bytes(decoded));
@@ -690,7 +703,11 @@ pub fn build_request_call_params(
     call_type: u8,
     _extend_data: &ExtendData,
 ) -> Result<Value> {
-    let type_request = if call_type == 0 { 1 } else { call_type };
+    let type_request = match call_type {
+        0 => 1,
+        1 => 3,
+        other => other,
+    };
     Ok(wire::obj(&[
         ("calleeId", Value::String(callee_id.to_string())),
         ("callId", Value::from(next_client_call_id())),
@@ -1174,6 +1191,9 @@ mod tests {
         assert_eq!(req["typeRequest"], 1);
         assert_eq!(req["codec"], "[]");
 
+        let video_req = build_request_call_params("user-2", 1, &ext).unwrap();
+        assert_eq!(video_req["typeRequest"], 3);
+
         let req_init = build_request_params("user-2", 464564007, "sess-1", &ext).unwrap();
         assert_eq!(req_init["callId"], 464564007);
         assert_eq!(req_init["subCommand"], 3);
@@ -1332,5 +1352,26 @@ mod tests {
         assert_eq!(cands[0], "198.51.100.1:50000".parse().unwrap());
         assert_eq!(cands[1], "198.51.100.2:50001".parse().unwrap());
         assert_eq!(cands[2], "198.51.100.3:50002".parse().unwrap());
+    }
+    #[test]
+    fn call_signal_wire_data_prefers_zrtc_config_srtp_key_over_sess_id_fallback() {
+        let sess_154 = "0123456789abcdef0123456789ABCD".to_string() + &"x".repeat(124);
+        let zrtc_key = "ZRTC_30BYTE_MASTER_KEY_SALT_01";
+        assert_eq!(zrtc_key.len(), 30);
+        let resp_11300 = serde_json::json!({
+            "error_code": 0,
+            "data": {
+                "id": 520977790,
+                "sessId": sess_154,
+                "zrtc_config": {
+                    "srtpKey": zrtc_key,
+                    "srtpMode": 1
+                }
+            }
+        });
+        let parsed = CallSignalWireData::from_value(&resp_11300);
+        let key = parsed.srtp_key_material().expect("zrtc_config srtpKey");
+        assert_eq!(key.as_bytes(), zrtc_key.as_bytes());
+        assert_eq!(parsed.parsed_extend_data().srtp_mode, 1);
     }
 }
