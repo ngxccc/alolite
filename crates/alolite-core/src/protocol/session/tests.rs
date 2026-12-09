@@ -560,8 +560,15 @@ fn dump_exchange_writes_into_injected_app_paths_dump_dir() {
         r#"{"error_code":0}"#,
     );
 
-    let dump_file = paths.dump_dir().join("01-social-profile-me.json");
+    let session_dump_dir = s.dump_session_dir();
+    assert!(session_dump_dir.starts_with(paths.dump_dir()));
+    assert_ne!(session_dump_dir, paths.dump_dir());
+    let dump_file = session_dump_dir.join("01-social-profile-me.json");
     assert!(dump_file.exists());
+    let raw = std::fs::read_to_string(&dump_file).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert!(parsed["timestamp"].as_str().is_some_and(|t| !t.is_empty()));
+    assert_eq!(parsed["status"], 200);
     drop(std::fs::remove_dir_all(&root));
 }
 

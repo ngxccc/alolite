@@ -241,6 +241,13 @@ impl AppPaths {
     }
 
     #[must_use]
+    pub fn dump_session_dir(&self, date_slug: &str, time_slug: &str, pid: u32) -> PathBuf {
+        self.dump_dir()
+            .join(date_slug)
+            .join(format!("{time_slug}-pid{pid}"))
+    }
+
+    #[must_use]
     pub fn latest_app_log_file(&self) -> PathBuf {
         self.logs_dir().join("latest.log")
     }

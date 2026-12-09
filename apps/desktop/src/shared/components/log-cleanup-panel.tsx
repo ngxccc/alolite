@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { FolderOpen, Trash2 } from "lucide-react";
+import { CalendarIcon, Check, ChevronsUpDown, FolderOpen, Search, Trash2 } from "lucide-react";
 import { clearLogs, formatIpcError, openLogsDir, previewLogCleanup } from "@/shared/commands";
 import type {
   LogCategory,
@@ -8,7 +8,11 @@ import type {
 } from "@/shared/types/ipc.generated";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
+import { Calendar } from "@/shared/ui/calendar";
 import { Input } from "@/shared/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
+import { Separator } from "@/shared/ui/separator";
 import { useUIStore } from "@/stores";
 import { cn } from "cn";
 
@@ -20,15 +24,25 @@ const TIME_PRESETS: readonly { id: TimePreset; label: string; secs: number | nul
   { id: "24h", label: "Cũ hơn 24 giờ", secs: 86_400 },
   { id: "7d", label: "Cũ hơn 7 ngày", secs: 7 * 86_400 },
   { id: "30d", label: "Cũ hơn 30 ngày", secs: 30 * 86_400 },
-  { id: "custom", label: "Trước ngày…", secs: null },
+  { id: "custom", label: "Trước ngày tùy chọn", secs: null },
 ];
 
-const CATEGORY_OPTIONS: readonly { id: LogCategory; label: string; hint: string }[] = [
-  { id: "app", label: "Ứng dụng", hint: "logs/app/" },
-  { id: "call", label: "Cuộc gọi", hint: "logs/call/" },
-  { id: "crash", label: "Lỗi Crash", hint: "logs/crash/" },
-  { id: "diagnostics", label: "Báo cáo chẩn đoán", hint: "logs/diagnostics/" },
-  { id: "dump", label: "Gói HTTP Dump", hint: "logs/dump/" },
+const CATEGORY_OPTIONS: readonly {
+  id: LogCategory;
+  label: string;
+  shortLabel: string;
+  hint: string;
+}[] = [
+  { id: "app", label: "Ứng dụng", shortLabel: "Ứng dụng", hint: "logs/app/" },
+  { id: "call", label: "Cuộc gọi", shortLabel: "Cuộc gọi", hint: "logs/call/" },
+  { id: "crash", label: "Lỗi Crash", shortLabel: "Lỗi Crash", hint: "logs/crash/" },
+  {
+    id: "diagnostics",
+    label: "Báo cáo chẩn đoán",
+    shortLabel: "Chẩn đoán",
+    hint: "logs/diagnostics/",
+  },
+  { id: "dump", label: "Gói HTTP Dump", shortLabel: "HTTP Dump", hint: "logs/dump/" },
 ];
 
 const DEFAULT_CATEGORIES: LogCategory[] = ["app", "call", "crash"];
@@ -47,6 +61,13 @@ function formatBytes(bytes: number): string {
   return `${bytes} B`;
 }
 
+function formatDateVi(date: Date): string {
+  const dd = String(date.getDate()).padStart(2, "0");
+  const mm = String(date.getMonth() + 1).padStart(2, "0");
+  const yyyy = date.getFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+}
+
 export interface LogCleanupPanelProps {
   onCleared?: (summary: LogCleanupSummary) => void;
   compact?: boolean;
@@ -55,33 +76,74 @@ export interface LogCleanupPanelProps {
 export function LogCleanupPanel({ onCleared, compact = false }: LogCleanupPanelProps) {
   const showToast = useUIStore((s) => s.showToast);
   const [preset, setPreset] = useState<TimePreset>("all");
-  const [customDate, setCustomDate] = useState<string>("");
+  const [customDate, setCustomDate] = useState<Date | undefined>(undefined);
+  const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [selectedCategories, setSelectedCategories] = useState<LogCategory[]>(DEFAULT_CATEGORIES);
+  const [categoryOpen, setCategoryOpen] = useState(false);
+  const [categoryQuery, setCategoryQuery] = useState("");
   const [preview, setPreview] = useState<LogCleanupSummary | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [clearing, setClearing] = useState(false);
+
+  const selectedPreset = useMemo(
+    () =>
+      TIME_PRESETS.find((item) => item.id === preset) ?? {
+        id: "all" as const,
+        label: "Tất cả",
+        secs: null,
+      },
+    [preset],
+  );
+
+  const filteredCategories = useMemo(() => {
+    const q = categoryQuery.trim().toLowerCase();
+    if (!q) return CATEGORY_OPTIONS;
+    return CATEGORY_OPTIONS.filter(
+      (opt) =>
+        opt.label.toLowerCase().includes(q) ||
+        opt.shortLabel.toLowerCase().includes(q) ||
+        opt.hint.toLowerCase().includes(q) ||
+        opt.id.toLowerCase().includes(q),
+    );
+  }, [categoryQuery]);
+
+  const categorySummary = useMemo(() => {
+    if (selectedCategories.length === 0) return "Chọn loại log…";
+    if (selectedCategories.length === ALL_CATEGORIES.length) {
+      return `Tất cả loại log (${ALL_CATEGORIES.length}/${ALL_CATEGORIES.length})`;
+    }
+    return CATEGORY_OPTIONS.filter((opt) => selectedCategories.includes(opt.id))
+      .map((opt) => opt.shortLabel)
+      .join(", ");
+  }, [selectedCategories]);
 
   const request = useMemo<LogCleanupRequest | null>(() => {
     if (selectedCategories.length === 0) return null;
     if (preset === "custom") {
       if (!customDate) return null;
-      const ms = new Date(`${customDate}T00:00:00`).getTime();
-      if (Number.isNaN(ms)) return null;
+      const startOfDay = new Date(
+        customDate.getFullYear(),
+        customDate.getMonth(),
+        customDate.getDate(),
+        0,
+        0,
+        0,
+        0,
+      );
       return {
         categories: selectedCategories,
         older_than_secs: null,
-        before_unix_secs: Math.floor(ms / 1000),
+        before_unix_secs: Math.floor(startOfDay.getTime() / 1000),
         clear_active_session: true,
       };
     }
-    const found = TIME_PRESETS.find((p) => p.id === preset);
     return {
       categories: selectedCategories,
-      older_than_secs: found?.secs ?? null,
+      older_than_secs: selectedPreset.secs,
       before_unix_secs: null,
       clear_active_session: true,
     };
-  }, [preset, customDate, selectedCategories]);
+  }, [preset, customDate, selectedCategories, selectedPreset]);
 
   const refreshPreview = useCallback(async (req: LogCleanupRequest | null) => {
     if (!req) {
@@ -110,6 +172,15 @@ export function LogCleanupPanel({ onCleared, compact = false }: LogCleanupPanelP
   };
 
   const allSelected = selectedCategories.length === ALL_CATEGORIES.length;
+
+  const handlePresetChange = (value: string | null) => {
+    if (!value) return;
+    const next = value as TimePreset;
+    setPreset(next);
+    if (next === "custom" && !customDate) {
+      setDatePickerOpen(true);
+    }
+  };
 
   const handleClear = async () => {
     if (!request) return;
@@ -148,37 +219,61 @@ export function LogCleanupPanel({ onCleared, compact = false }: LogCleanupPanelP
             </Badge>
           ) : null}
         </div>
-        <div className="flex flex-wrap gap-1.5">
-          {TIME_PRESETS.map((item) => (
-            <Button
-              key={item.id}
-              type="button"
-              size="sm"
-              variant={preset === item.id ? "default" : "outline"}
-              className="h-7 px-2.5 text-xs"
-              onClick={() => setPreset(item.id)}
-            >
-              {item.label}
-            </Button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <Select value={preset} onValueChange={handlePresetChange}>
+            <SelectTrigger size="sm" aria-label="Mốc thời gian cần xóa" className="w-48 text-xs">
+              <SelectValue>{selectedPreset.label}</SelectValue>
+            </SelectTrigger>
+            <SelectContent align="start">
+              {TIME_PRESETS.map((item) => (
+                <SelectItem key={item.id} value={item.id} className="text-xs">
+                  {item.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          {preset === "custom" ? (
+            <Popover open={datePickerOpen} onOpenChange={setDatePickerOpen}>
+              <PopoverTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 min-w-36 justify-between gap-2 text-xs font-normal tabular-nums"
+                  />
+                }
+              >
+                <span className={customDate ? "text-foreground" : "text-muted-foreground"}>
+                  {customDate ? formatDateVi(customDate) : "Chọn ngày…"}
+                </span>
+                <CalendarIcon
+                  className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+              </PopoverTrigger>
+              <PopoverContent className="w-auto p-0" align="start">
+                <Calendar
+                  mode="single"
+                  selected={customDate}
+                  onSelect={(day) => {
+                    setCustomDate(day);
+                    if (day) {
+                      setDatePickerOpen(false);
+                    }
+                  }}
+                />
+              </PopoverContent>
+            </Popover>
+          ) : null}
         </div>
-        {preset === "custom" ? (
-          <div className="flex items-center gap-2 pt-1">
-            <span className="text-xs text-muted-foreground">Xóa tệp sửa đổi trước ngày:</span>
-            <Input
-              type="date"
-              value={customDate}
-              onChange={(e) => setCustomDate(e.target.value)}
-              className="h-7 w-44 text-xs"
-            />
-          </div>
-        ) : null}
       </div>
 
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-medium text-foreground">Loại log cần xóa</span>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1">
             <Button
               type="button"
               variant="ghost"
@@ -201,27 +296,129 @@ export function LogCleanupPanel({ onCleared, compact = false }: LogCleanupPanelP
             </Button>
           </div>
         </div>
-        <div className="flex flex-wrap gap-1.5">
-          {CATEGORY_OPTIONS.map((opt) => {
-            const active = selectedCategories.includes(opt.id);
-            return (
+
+        <Popover
+          open={categoryOpen}
+          onOpenChange={(open) => {
+            setCategoryOpen(open);
+            if (!open) setCategoryQuery("");
+          }}
+        >
+          <PopoverTrigger
+            render={
               <Button
-                key={opt.id}
                 type="button"
+                variant="outline"
                 size="sm"
-                variant={active ? "secondary" : "outline"}
-                className={cn(
-                  "h-7 gap-1.5 px-2.5 text-xs",
-                  active ? "border-primary/40 bg-primary/10 text-primary" : "text-muted-foreground",
-                )}
-                title={opt.hint}
-                onClick={() => toggleCategory(opt.id)}
+                role="combobox"
+                aria-expanded={categoryOpen}
+                aria-label="Chọn loại log cần xóa"
+                className="h-8 w-full max-w-sm justify-between gap-2 text-xs font-normal"
+              />
+            }
+          >
+            <span
+              className={cn(
+                "truncate",
+                selectedCategories.length === 0 ? "text-muted-foreground" : "text-foreground",
+              )}
+            >
+              {categorySummary}
+            </span>
+            <ChevronsUpDown
+              className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+              aria-hidden="true"
+            />
+          </PopoverTrigger>
+          <PopoverContent className="w-72 p-0" align="start">
+            <div className="border-b border-border p-2">
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <Input
+                  value={categoryQuery}
+                  onChange={(e) => setCategoryQuery(e.target.value)}
+                  placeholder="Tìm loại log…"
+                  className="h-7 pl-8 text-xs"
+                />
+              </div>
+            </div>
+            <div className="flex flex-col gap-0.5 p-1">
+              {filteredCategories.length === 0 ? (
+                <div className="px-2 py-3 text-center text-xs text-muted-foreground">
+                  Không tìm thấy loại log phù hợp.
+                </div>
+              ) : (
+                filteredCategories.map((opt) => {
+                  const selected = selectedCategories.includes(opt.id);
+                  return (
+                    <Button
+                      key={opt.id}
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className={cn(
+                        "h-8 w-full justify-between gap-2 px-2 text-xs font-normal",
+                        selected ? "bg-accent/60 text-accent-foreground" : "text-foreground",
+                      )}
+                      onClick={() => toggleCategory(opt.id)}
+                    >
+                      <span className="flex min-w-0 items-center gap-2 truncate">
+                        <Check
+                          className={cn(
+                            "h-3.5 w-3.5 shrink-0 text-primary",
+                            selected ? "opacity-100" : "opacity-0",
+                          )}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{opt.label}</span>
+                      </span>
+                      <span className="shrink-0 text-[11px] text-muted-foreground">{opt.hint}</span>
+                    </Button>
+                  );
+                })
+              )}
+            </div>
+            <Separator />
+            <div className="flex items-center justify-between gap-1 p-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-xs text-muted-foreground"
+                onClick={() => setSelectedCategories(DEFAULT_CATEGORIES)}
               >
-                <span>{opt.label}</span>
+                Mặc định
               </Button>
-            );
-          })}
-        </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-xs text-muted-foreground"
+                onClick={() => setSelectedCategories(allSelected ? [] : ALL_CATEGORIES)}
+              >
+                {allSelected ? "Bỏ chọn hết" : "Chọn tất cả"}
+              </Button>
+            </div>
+          </PopoverContent>
+        </Popover>
+
+        {selectedCategories.length > 0 ? (
+          <div className="flex flex-wrap gap-1 pt-0.5">
+            {CATEGORY_OPTIONS.filter((opt) => selectedCategories.includes(opt.id)).map((opt) => (
+              <Badge
+                key={opt.id}
+                variant="secondary"
+                className="text-[11px] font-normal"
+                title={opt.hint}
+              >
+                {opt.shortLabel}
+              </Badge>
+            ))}
+          </div>
+        ) : null}
       </div>
 
       <div className="flex flex-wrap items-center gap-2 pt-0.5">

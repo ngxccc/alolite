@@ -972,6 +972,16 @@ pub fn format_local_filename_slug(unix_secs: i64) -> String {
     )
 }
 
+pub fn format_local_date_and_time_slugs(unix_secs: i64) -> (String, String) {
+    let instant =
+        jiff::Timestamp::from_millisecond(unix_secs.saturating_mul(1000)).unwrap_or_default();
+    let dt = instant.to_zoned_datetime(jiff::tz::TimeZone::system());
+    (
+        format!("{:04}-{:02}-{:02}", dt.year(), dt.month(), dt.day()),
+        format!("{:02}{:02}{:02}", dt.hour(), dt.minute(), dt.second()),
+    )
+}
+
 pub fn format_session_start_banner(app_name: &str, pid: u32, unix_secs: i64) -> String {
     format!(
         "=== SESSION START | local={} | utc={} | app={} | version={} | pid={} ===",

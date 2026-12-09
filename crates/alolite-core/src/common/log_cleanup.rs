@@ -262,6 +262,19 @@ fn file_mtime_secs(path: &Path) -> Option<i64> {
     Some(dur.as_secs() as i64)
 }
 
+fn prune_empty_subdirs(dir: &Path, remove_self: bool) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+            prune_empty_subdirs(&path, true);
+        }
+    }
+    if remove_self && std::fs::remove_dir(dir).is_err() {}
+}
+
 fn collect_files_in_dir(dir: &Path, recursive: bool, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -447,6 +460,11 @@ pub fn execute_log_cleanup_at(
                 summary.skipped_files = summary.skipped_files.saturating_add(1);
             }
         }
+    }
+
+    if categories.contains(&LogCategory::Dump) {
+        prune_empty_subdirs(&paths.dump_dir(), false);
+        prune_empty_subdirs(&paths.legacy_dump_dir(), false);
     }
 
     // Remove dangling `logs/latest.log` if all app logs were removed and no active app sink exists.
@@ -671,7 +689,9 @@ mod tests {
         let legacy_app = paths.data_dir().join("alolite.log");
         let call_file = paths.call_logs_dir().join("call-20261209-100000-pid1.log");
         let diag_file = paths.diagnostics_dir().join("alolite-diagnostics-1.log");
-        let dump_file = paths.dump_dir().join("01-http.json");
+        let dump_session = paths.dump_session_dir("2026-12-09", "231500", 42);
+        std::fs::create_dir_all(&dump_session).unwrap();
+        let dump_file = dump_session.join("01-http.json");
 
         std::fs::write(&app_file, "app log").unwrap();
         std::fs::write(&legacy_app, "legacy app log").unwrap();
@@ -699,6 +719,8 @@ mod tests {
         assert_eq!(all_res.deleted_files, 2);
         assert!(!diag_file.exists());
         assert!(!dump_file.exists());
+        assert!(!dump_session.exists());
+        assert!(!paths.dump_dir().join("2026-12-09").exists());
     }
 
     #[test]
