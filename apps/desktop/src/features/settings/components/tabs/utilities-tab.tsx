@@ -31,6 +31,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/shared/ui/switch";
 import { Textarea } from "@/shared/ui/textarea";
 import { cn } from "cn";
+import { LogCleanupPanel } from "@/features/devtools/components/log-cleanup-panel";
 import { RowDivider, SectionHeading, SettingCard, SettingsSubView, SwitchRow } from "../primitives";
 import type { SettingsTabProps } from "../types";
 
@@ -694,11 +695,9 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
       <SettingCard>
         <div className="flex flex-col gap-3 px-4 py-3">
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Xuất tệp báo cáo chỉ gồm nhật ký{" "}
-            <code className="rounded bg-muted px-1">alolite.log</code> và{" "}
-            <code className="rounded bg-muted px-1">crash.log</code> đã ẩn token/cookie, tuyệt đối
-            không kèm <code className="rounded bg-muted px-1">session.json</code> hay lịch sử trò
-            chuyện.
+            Xuất tệp báo cáo từ thư mục <code className="rounded bg-muted px-1">logs/</code> (nhật
+            ký ứng dụng và crash theo phiên) đã ẩn token/cookie, tuyệt đối không kèm{" "}
+            <code className="rounded bg-muted px-1">session.json</code> hay lịch sử trò chuyện.
           </p>
           <div className="flex flex-wrap gap-2">
             <Button
@@ -744,6 +743,9 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
               </code>
             </div>
           ) : null}
+          <div className="border-t border-border pt-3">
+            <LogCleanupPanel />
+          </div>
         </div>
       </SettingCard>
     </>

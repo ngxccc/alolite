@@ -1194,6 +1194,31 @@ export type LocationCard = {
 	source_id: number,
 };
 
+export type LogCategory = "app" | "call" | "crash" | "diagnostics" | "dump";
+
+export type LogCleanupRequest = {
+	/**  Categories to clean. Empty defaults to `[App, Call, Crash]`. */
+	categories: LogCategory[],
+	/**  Delete files modified strictly older than `now - older_than_secs`. */
+	older_than_secs: number | null,
+	/**  Delete files modified strictly before this Unix timestamp (seconds). */
+	before_unix_secs: number | null,
+	/**
+	 *  When true and active session logs match the filter, rotate handles cleanly before deleting
+	 *  and clear in-memory DevTools HTTP entries.
+	 */
+	clear_active_session: boolean,
+};
+
+export type LogCleanupSummary = {
+	matched_files: number,
+	deleted_files: number,
+	skipped_files: number,
+	freed_bytes: number,
+	rotated_active_session: boolean,
+	cleared_memory_entries: boolean,
+};
+
 export type LogEntry = {
 	id: number,
 	timestamp: string,

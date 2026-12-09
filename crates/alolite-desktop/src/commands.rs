@@ -115,6 +115,39 @@ pub async fn open_diagnostics_dir(state: State<'_, AppCoreState>) -> Result<(), 
 }
 
 #[tauri::command]
+pub async fn open_logs_dir(state: State<'_, AppCoreState>) -> Result<(), CoreErrorDto> {
+    state
+        .engine
+        .open_logs_dir()
+        .await
+        .map_err(CoreErrorDto::from_error)
+}
+
+#[tauri::command]
+pub async fn preview_log_cleanup(
+    state: State<'_, AppCoreState>,
+    request: alolite_core::logger::LogCleanupRequest,
+) -> Result<alolite_core::logger::LogCleanupSummary, CoreErrorDto> {
+    state
+        .engine
+        .preview_log_cleanup(request)
+        .await
+        .map_err(CoreErrorDto::from_error)
+}
+
+#[tauri::command]
+pub async fn clear_logs(
+    state: State<'_, AppCoreState>,
+    request: alolite_core::logger::LogCleanupRequest,
+) -> Result<alolite_core::logger::LogCleanupSummary, CoreErrorDto> {
+    state
+        .engine
+        .clear_logs(request)
+        .await
+        .map_err(CoreErrorDto::from_error)
+}
+
+#[tauri::command]
 pub fn get_autoreply_rules(
     state: State<'_, AppCoreState>,
 ) -> Result<Vec<alolite_core::core::AutoReplyRule>, CoreErrorDto> {

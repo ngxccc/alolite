@@ -55,15 +55,19 @@ fn main() -> anyhow::Result<()> {
         write_cli_stdout(&paths.data_dir().display().to_string());
         return Ok(());
     }
-    logger::install_panic_hook(paths.crash_log_file());
+    if let Some(clear_req) = logger::parse_clear_logs_cli_args(&args)? {
+        let summary = logger::execute_log_cleanup(&paths, &clear_req);
+        write_cli_stdout(&logger::format_clear_logs_cli_summary(&summary));
+        return Ok(());
+    }
+    logger::install_session_panic_hook(&paths);
 
     let (dump, dump_raw) = logger::parse_http_dump_flags(&args);
     let _log_guard = logger::init_desktop_logging(&args, &paths)?;
     #[cfg(windows)]
     windows_aumid::bind_process_aumid(windows_aumid::DEFAULT_WINDOWS_AUMID);
 
-    let call_log_path = paths.call_debug_log_file();
-    if logger::enable_call_log_from_env(&call_log_path) {
+    if let Some(call_log_path) = logger::enable_call_log_from_env_in_dir(&paths) {
         logger::log_tag(
             "call",
             logger::LogLevel::Info,
@@ -408,6 +412,9 @@ fn main() -> anyhow::Result<()> {
             commands::export_custom_stickers_tpl,
             commands::export_diagnostic_report,
             commands::open_diagnostics_dir,
+            commands::open_logs_dir,
+            commands::preview_log_cleanup,
+            commands::clear_logs,
             commands::get_autoreply_rules,
             commands::get_dev_diagnostics,
             commands::list_audio_devices,
@@ -518,17 +525,22 @@ CÁC CỜ LỆNH:\n\
         --dev                 Bật chế độ DevTools (log mặc định *:info)\n\
     -v, --verbose             Bật log debug chi tiết (*:debug)\n\
         --log <SPEC>          Lọc log theo tag/level (ưu tiên hơn ALOLITE_LOG)\n\
-        --log-file <PATH|auto|0> Ghi log ra tệp xoay vòng 5 MiB (mặc định: auto -> <data_dir>/alolite.log)\n\
-        --dump-http           Lưu gói HTTP đã giải mã vào <data_dir>/dump/ (alias: -d, --dump)\n\
-        --dump-http-raw       Lưu gói HTTP nguyên bản vào <data_dir>/dump/ (alias: --dump-raw)\n\
+        --log-file <PATH|auto|0> Ghi log theo phiên vào <data_dir>/logs/app/ (mặc định: auto, kèm logs/latest.log)\n\
+        --clear-logs          Xóa log cũ theo bộ lọc và thoát (mặc định: app,call,crash)\n\
+        --older-than <DUR>    Chỉ xóa log cũ hơn thời lượng (vd: 30m, 6h, 1d, 7d; dùng với --clear-logs)\n\
+        --before <DATE|ISO>   Chỉ xóa log trước mốc thời gian (vd: 2026-12-01; dùng với --clear-logs)\n\
+        --log-types <LIST>    Chọn loại log cần xóa: app,call,crash,diagnostics,dump hoặc all\n\
+        --all                 Xóa tất cả 5 loại log (tương đương --log-types all)\n\
+        --dump-http           Lưu gói HTTP đã giải mã vào <data_dir>/logs/dump/ (alias: -d, --dump)\n\
+        --dump-http-raw       Lưu gói HTTP nguyên bản vào <data_dir>/logs/dump/ (alias: --dump-raw)\n\
         --api-port <PORT>     Mở local HTTP API trên cổng chỉ định\n\
         --screenshot          Chụp ảnh màn hình và đính kèm vào khung chat\n\
         --screenshot-save     Chụp ảnh màn hình và lưu tệp\n\n\
 BIẾN MÔI TRƯỜNG:\n\
     ALOLITE_LOG=<SPEC>               Lọc log theo tag/level (vd: *:trace hoặc call:trace,ws:trace,*:debug)\n\
-    ALOLITE_LOG_FILE=<PATH|auto|1|0> Ghi log ra tệp ('auto'/'1' -> <data_dir>/alolite.log; '0' tắt)\n\
-    ALOLITE_CALL_DEBUG=<1|0>         Ghi log chi tiết cuộc gọi ra <data_dir>/call_debug.log\n\
-    ALOLITE_CALL_DUMP_WAV=<1|0>      Bật dump âm thanh WAV khi gọi (kèm call_debug.log)\n\
+    ALOLITE_LOG_FILE=<PATH|auto|1|0> Ghi log ra tệp ('auto'/'1' -> <data_dir>/logs/app/; '0' tắt)\n\
+    ALOLITE_CALL_DEBUG=<1|0>         Ghi log chi tiết cuộc gọi theo phiên vào <data_dir>/logs/call/\n\
+    ALOLITE_CALL_DUMP_WAV=<1|0>      Bật dump âm thanh WAV khi gọi (kèm log cuộc gọi)\n\
     ALOLITE_API_PORT=<PORT>          Cổng local HTTP API (nếu không truyền --api-port)"
     )
 }
@@ -549,5 +561,8 @@ mod cli_tests {
         assert!(help.contains("--dump-http"));
         assert!(help.contains("ALOLITE_LOG"));
         assert!(help.contains("ALOLITE_CALL_DEBUG"));
+        assert!(help.contains("--clear-logs"));
+        assert!(help.contains("--older-than"));
+        assert!(help.contains("--log-types"));
     }
 }

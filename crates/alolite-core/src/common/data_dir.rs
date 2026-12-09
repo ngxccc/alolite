@@ -150,7 +150,9 @@ impl AppPaths {
         vec![
             self.accounts_dir(),
             self.stickers_cache_dir(),
-            self.data_dir.join("dump"),
+            self.logs_dir(),
+            self.legacy_dump_dir(),
+            self.legacy_diagnostics_dir(),
         ]
     }
 
@@ -207,8 +209,84 @@ impl AppPaths {
     }
 
     #[must_use]
+    pub fn logs_dir(&self) -> PathBuf {
+        self.data_dir.join("logs")
+    }
+
+    #[must_use]
+    pub fn app_logs_dir(&self) -> PathBuf {
+        self.logs_dir().join("app")
+    }
+
+    #[must_use]
+    pub fn call_logs_dir(&self) -> PathBuf {
+        self.logs_dir().join("call")
+    }
+
+    #[must_use]
+    pub fn crash_logs_dir(&self) -> PathBuf {
+        self.logs_dir().join("crash")
+    }
+
+    #[must_use]
+    pub fn diagnostics_dir(&self) -> PathBuf {
+        self.logs_dir().join("diagnostics")
+    }
+
+    #[must_use]
     pub fn dump_dir(&self) -> PathBuf {
+        self.logs_dir().join("dump")
+    }
+
+    #[must_use]
+    pub fn latest_app_log_file(&self) -> PathBuf {
+        self.logs_dir().join("latest.log")
+    }
+
+    #[must_use]
+    pub fn app_session_log_file(&self, app_name: &str, timestamp_slug: &str, pid: u32) -> PathBuf {
+        self.app_logs_dir()
+            .join(format!("{app_name}-{timestamp_slug}-pid{pid}.log"))
+    }
+
+    #[must_use]
+    pub fn call_session_log_file(&self, timestamp_slug: &str, pid: u32) -> PathBuf {
+        self.call_logs_dir()
+            .join(format!("call-{timestamp_slug}-pid{pid}.log"))
+    }
+
+    #[must_use]
+    pub fn crash_session_log_file(&self, timestamp_slug: &str, pid: u32) -> PathBuf {
+        self.crash_logs_dir()
+            .join(format!("crash-{timestamp_slug}-pid{pid}.log"))
+    }
+
+    #[must_use]
+    pub fn legacy_diagnostics_dir(&self) -> PathBuf {
+        self.data_dir.join("diagnostics")
+    }
+
+    #[must_use]
+    pub fn legacy_dump_dir(&self) -> PathBuf {
         self.data_dir.join("dump")
+    }
+
+    #[must_use]
+    pub fn legacy_app_log_files(&self) -> [PathBuf; 2] {
+        [
+            self.data_dir.join("alolite.log"),
+            self.data_dir.join("alolite.log.1"),
+        ]
+    }
+
+    #[must_use]
+    pub fn legacy_call_debug_log_file(&self) -> PathBuf {
+        self.data_dir.join("call-debug.log")
+    }
+
+    #[must_use]
+    pub fn legacy_crash_log_file(&self) -> PathBuf {
+        self.data_dir.join("crash.log")
     }
 
     #[must_use]
@@ -218,22 +296,17 @@ impl AppPaths {
 
     #[must_use]
     pub fn crash_log_file(&self) -> PathBuf {
-        self.data_dir.join("crash.log")
+        self.crash_logs_dir().join("crash.log")
     }
 
     #[must_use]
     pub fn call_debug_log_file(&self) -> PathBuf {
-        self.data_dir.join("call-debug.log")
+        self.call_logs_dir().join("call-debug.log")
     }
 
     #[must_use]
     pub fn app_log_file(&self) -> PathBuf {
-        self.data_dir.join("alolite.log")
-    }
-
-    #[must_use]
-    pub fn diagnostics_dir(&self) -> PathBuf {
-        self.data_dir.join("diagnostics")
+        self.latest_app_log_file()
     }
 
     #[must_use]
