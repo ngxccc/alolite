@@ -103,8 +103,8 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
     use crate::services::call_media::{
         normalize_device_id,
         wav_dump::{self, WavDumpMsg},
-        Apm, AudioLeveler, LevelerConfig, PopOutcome, PulseCapture, PulsePlayback, CHANNELS,
-        SAMPLE_RATE_HZ,
+        Apm, AudioLeveler, LevelerConfig, PcmGainLimiter, PopOutcome, PulseCapture, PulsePlayback,
+        CHANNELS, SAMPLE_RATE_HZ,
     };
 
     let AudioThreadsConfig {
@@ -187,6 +187,7 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
         let mut capture = open_cap(init_mic.as_deref());
         let mut mic_leveler =
             AudioLeveler::new(LevelerConfig::mic(), Some(Arc::clone(&cap_far_active)));
+        let mut mic_limiter = PcmGainLimiter::default();
         let mut cap_buf = [0i16; FRAME_SAMPLES];
         let silence = [0i16; FRAME_SAMPLES];
         let mut last_stats_at = std::time::Instant::now();
@@ -204,6 +205,7 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
                     .0
                     .clone();
                 drop(capture);
+                mic_limiter.reset();
                 capture = open_cap(mic.as_deref());
             }
 
@@ -241,10 +243,11 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
                     }
                     if auto_mic_agc.load(Ordering::Relaxed) {
                         mic_leveler.process(&mut cap_buf);
+                        mic_limiter.limit_unity(&mut cap_buf);
                         live_mic_gain_pct.store(mic_leveler.gain_pct(), Ordering::Relaxed);
                     } else {
                         let pct = mic_volume_pct.load(Ordering::Relaxed);
-                        scale_pcm_pct(&mut cap_buf, pct);
+                        mic_limiter.process_pct(&mut cap_buf, pct);
                         live_mic_gain_pct.store(pct, Ordering::Relaxed);
                     }
                     live_mic_level.store(pcm_level_pct(&cap_buf), Ordering::Relaxed);
@@ -261,6 +264,7 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
                         tx_up_drop += 1;
                     }
                 } else {
+                    mic_limiter.reset();
                     live_mic_level.store(0, Ordering::Relaxed);
                     if let Some(ref tx) = cap_wav_tx {
                         let _ = tx.try_send(WavDumpMsg::Capture {
@@ -319,6 +323,7 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
 
         let mut playback = open_pb(init_spk.as_deref());
         let mut spk_leveler = AudioLeveler::new(LevelerConfig::speaker(), None);
+        let mut spk_limiter = PcmGainLimiter::default();
         let mut last_far_speech = std::time::Instant::now()
             .checked_sub(Duration::from_secs(1))
             .unwrap_or_else(std::time::Instant::now);
@@ -340,10 +345,12 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
                     .1
                     .clone();
                 drop(playback);
+                spk_limiter.reset();
                 playback = open_pb(spk.as_deref());
             }
 
             let frame = if held.load(Ordering::Relaxed) {
+                spk_limiter.reset();
                 far_active.store(false, Ordering::Relaxed);
                 live_spk_level.store(0, Ordering::Relaxed);
                 silence
@@ -359,10 +366,11 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
                         play_ok += 1;
                         if auto_speaker_agc.load(Ordering::Relaxed) {
                             spk_leveler.process(&mut play_buf);
+                            spk_limiter.limit_unity(&mut play_buf);
                             live_spk_gain_pct.store(spk_leveler.gain_pct(), Ordering::Relaxed);
                         } else {
                             let pct = speaker_volume_pct.load(Ordering::Relaxed);
-                            scale_pcm_pct(&mut play_buf, pct);
+                            spk_limiter.process_pct(&mut play_buf, pct);
                             live_spk_gain_pct.store(pct, Ordering::Relaxed);
                         }
                         live_spk_level.store(pcm_level_pct(&play_buf), Ordering::Relaxed);
@@ -383,10 +391,11 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
                         play_plc += 1;
                         if auto_speaker_agc.load(Ordering::Relaxed) {
                             spk_leveler.process(&mut play_buf);
+                            spk_limiter.limit_unity(&mut play_buf);
                             live_spk_gain_pct.store(spk_leveler.gain_pct(), Ordering::Relaxed);
                         } else {
                             let pct = speaker_volume_pct.load(Ordering::Relaxed);
-                            scale_pcm_pct(&mut play_buf, pct);
+                            spk_limiter.process_pct(&mut play_buf, pct);
                             live_spk_gain_pct.store(pct, Ordering::Relaxed);
                         }
                         live_spk_level.store(pcm_level_pct(&play_buf), Ordering::Relaxed);
@@ -398,7 +407,7 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
                         if last_far_speech.elapsed() >= Duration::from_millis(300) {
                             far_active.store(false, Ordering::Relaxed);
                         }
-                        silence
+                        spk_limiter.finish_pcm().unwrap_or(silence)
                     }
                     Err(e) => {
                         play_err += 1;
