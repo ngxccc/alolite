@@ -56,7 +56,11 @@ pub fn tune_allocator() {
                 })
                 .is_ok()
             {
-                drop(TRIM_SIGNAL.set(signal));
+                #[allow(
+                    clippy::let_underscore_must_use,
+                    reason = "OnceLock is initialized inside std::sync::Once"
+                )]
+                let _ = TRIM_SIGNAL.set(signal);
             }
         });
     }
