@@ -1,39 +1,22 @@
-use std::os::raw::{c_int, c_void};
 use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::Mutex;
 
-extern "C" {
-    fn alolite_apm_create(
-        sample_rate_hz: c_int,
-        channels: c_int,
-        aec_enabled: c_int,
-        ns_enabled: c_int,
-        hpf_enabled: c_int,
-    ) -> *mut c_void;
+use sonora::config::{EchoCanceller, HighPassFilter, NoiseSuppression, NoiseSuppressionLevel};
+use sonora::{AudioProcessing, Config, StreamConfig};
 
-    fn alolite_apm_process_render(
-        handle: *mut c_void,
-        pcm: *const i16,
-        num_samples: c_int,
-    ) -> c_int;
+const MIN_SAMPLE_RATE_HZ: i32 = 8_000;
+const MAX_SAMPLE_RATE_HZ: i32 = 384_000;
 
-    fn alolite_apm_process_capture(
-        handle: *mut c_void,
-        pcm: *mut i16,
-        num_samples: c_int,
-        delay_ms: c_int,
-    ) -> c_int;
-
-    fn alolite_apm_destroy(handle: *mut c_void);
+struct ApmInner {
+    apm: AudioProcessing,
+    chunk_samples: usize,
+    scratch: Vec<i16>,
 }
 
 pub struct Apm {
-    raw: *mut c_void,
+    inner: Mutex<ApmInner>,
     delay_ms: AtomicI32,
 }
-
-// SAFETY: `Apm` owns a raw C handle that is not thread-bound; it is moved into
-// the single dedicated audio thread (`INV-9`).
-unsafe impl Send for Apm {}
 
 impl Apm {
     pub fn new(
@@ -43,71 +26,96 @@ impl Apm {
         ns_enabled: bool,
         hpf_enabled: bool,
     ) -> Result<Self, String> {
-        // SAFETY: `alolite_apm_create` takes only scalars and returns null on failure.
-        let raw = unsafe {
-            alolite_apm_create(
-                sample_rate_hz as c_int,
-                channels as c_int,
-                i32::from(aec_enabled),
-                i32::from(ns_enabled),
-                i32::from(hpf_enabled),
-            )
-        };
-
-        if raw.is_null() {
-            return Err("WebRTC AudioProcessing unavailable".to_string());
+        if !(MIN_SAMPLE_RATE_HZ..=MAX_SAMPLE_RATE_HZ).contains(&sample_rate_hz) {
+            return Err(format!(
+                "WebRTC AudioProcessing unavailable: invalid sample rate {sample_rate_hz}"
+            ));
+        }
+        if channels <= 0 || channels > i32::from(u16::MAX) {
+            return Err(format!(
+                "WebRTC AudioProcessing unavailable: invalid channel count {channels}"
+            ));
         }
 
+        let rate = sample_rate_hz as u32;
+        let ch = channels as u16;
+        let stream_config = StreamConfig::new(rate, ch);
+        let chunk_samples = stream_config.num_frames() * usize::from(ch);
+        if chunk_samples == 0 {
+            return Err("WebRTC AudioProcessing unavailable: empty 10ms frame".to_string());
+        }
+
+        let config = Config {
+            echo_canceller: aec_enabled.then(EchoCanceller::default),
+            high_pass_filter: hpf_enabled.then(HighPassFilter::default),
+            noise_suppression: ns_enabled.then(|| NoiseSuppression {
+                level: NoiseSuppressionLevel::High,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let apm = AudioProcessing::builder()
+            .config(config)
+            .capture_config(stream_config)
+            .render_config(stream_config)
+            .build();
+
         Ok(Self {
-            raw,
+            inner: Mutex::new(ApmInner {
+                apm,
+                chunk_samples,
+                scratch: vec![0i16; chunk_samples],
+            }),
             delay_ms: AtomicI32::new(60),
         })
     }
 
     pub fn process_render(&self, pcm: &[i16]) {
-        if self.raw.is_null() || pcm.is_empty() {
+        if pcm.is_empty() {
             return;
         }
-        // SAFETY: `self.raw` is valid until `Drop` and `pcm` is readable for `pcm.len()` samples.
-        unsafe {
-            alolite_apm_process_render(
-                self.raw,
-                pcm.as_ptr(),
-                i32::try_from(pcm.len()).unwrap_or(c_int::MAX),
-            );
+        let Ok(mut inner) = self.inner.lock() else {
+            return;
+        };
+        let ApmInner {
+            apm,
+            chunk_samples,
+            scratch,
+        } = &mut *inner;
+        for chunk in pcm.chunks_exact(*chunk_samples) {
+            if let Err(_err) = apm.process_render_i16(chunk, scratch) {
+                break;
+            }
         }
     }
 
     pub fn process_capture(&self, pcm: &mut [i16]) {
-        if self.raw.is_null() || pcm.is_empty() {
+        if pcm.is_empty() {
             return;
         }
         let delay = self.delay_ms.load(Ordering::Relaxed);
-        // SAFETY: `self.raw` is valid until `Drop` and `pcm` is exclusively borrowed for `pcm.len()`.
-        unsafe {
-            alolite_apm_process_capture(
-                self.raw,
-                pcm.as_mut_ptr(),
-                i32::try_from(pcm.len()).unwrap_or(c_int::MAX),
-                delay as c_int,
-            );
+        let Ok(mut inner) = self.inner.lock() else {
+            return;
+        };
+        let ApmInner {
+            apm,
+            chunk_samples,
+            scratch,
+        } = &mut *inner;
+        if delay >= 0 && apm.set_stream_delay_ms(delay).is_err() {
+            // Sonora clamps out-of-range delay values internally.
+        }
+        for chunk in pcm.chunks_exact_mut(*chunk_samples) {
+            scratch.copy_from_slice(chunk);
+            if let Err(_err) = apm.process_capture_i16(scratch, chunk) {
+                break;
+            }
         }
     }
 
     pub fn set_delay_ms(&self, delay_ms: i32) {
         self.delay_ms.store(delay_ms, Ordering::Relaxed);
-    }
-}
-
-impl Drop for Apm {
-    fn drop(&mut self) {
-        if !self.raw.is_null() {
-            // SAFETY: `raw` was returned by `alolite_apm_create` and is destroyed once here.
-            unsafe {
-                alolite_apm_destroy(self.raw);
-            }
-            self.raw = std::ptr::null_mut();
-        }
     }
 }
 
@@ -117,17 +125,15 @@ mod tests {
 
     #[test]
     fn apm_lifecycle_or_graceful_fallback() {
-        match Apm::new(16_000, 1, true, true, true) {
-            Ok(apm) => {
-                let render = vec![500i16; 320];
-                apm.process_render(&render);
-                let mut capture = vec![500i16; 320];
-                apm.process_capture(&mut capture);
-                assert_eq!(capture.len(), 320);
-            }
-            Err(err) => {
-                assert!(err.contains("WebRTC AudioProcessing"));
-            }
-        }
+        let apm_res = Apm::new(16_000, 1, true, true, true);
+        assert!(apm_res.is_ok());
+        let Ok(apm) = apm_res else {
+            return;
+        };
+        let render = vec![500i16; 320];
+        apm.process_render(&render);
+        let mut capture = vec![500i16; 320];
+        apm.process_capture(&mut capture);
+        assert_eq!(capture.len(), 320);
     }
 }

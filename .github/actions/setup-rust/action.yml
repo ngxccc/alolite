@@ -231,11 +231,6 @@ runs:
         if ! pkg-config --exists libpulse-simple; then
           missing_pkgs+=(libpulse-dev)
         fi
-        need_webrtc_apm=false
-        if ! pkg-config --exists webrtc-audio-processing-1; then
-          need_webrtc_apm=true
-          missing_pkgs+=(meson ninja-build libabsl-dev)
-        fi
         if ! pkg-config --exists openh264; then
           missing_pkgs+=(libopenh264-dev)
         fi
@@ -244,19 +239,6 @@ runs:
           sudo apt-get install -y --no-install-recommends "${missing_pkgs[@]}"
         else
           echo "WebKitGTK and call audio dependencies already present (container or system)."
-        fi
-        if [ "$need_webrtc_apm" = "true" ]; then
-          WEBRTC_APM_VERSION="1.3"
-          WEBRTC_APM_SHA256="95552fc17faa0202133707bbb3727e8c2cf64d4266fe31bfdb2298d769c1db75"
-          curl -fsSL -o "/tmp/webrtc-audio-processing-${WEBRTC_APM_VERSION}.tar.gz" \
-            "https://freedesktop.org/software/pulseaudio/webrtc-audio-processing/webrtc-audio-processing-${WEBRTC_APM_VERSION}.tar.gz"
-          echo "${WEBRTC_APM_SHA256}  /tmp/webrtc-audio-processing-${WEBRTC_APM_VERSION}.tar.gz" | sha256sum -c -
-          tar -xzf "/tmp/webrtc-audio-processing-${WEBRTC_APM_VERSION}.tar.gz" -C /tmp
-          meson setup "/tmp/webrtc-audio-processing-${WEBRTC_APM_VERSION}/build" "/tmp/webrtc-audio-processing-${WEBRTC_APM_VERSION}" \
-            --prefix=/usr/local --buildtype=release -Ddefault_library=static
-          ninja -C "/tmp/webrtc-audio-processing-${WEBRTC_APM_VERSION}/build"
-          sudo ninja -C "/tmp/webrtc-audio-processing-${WEBRTC_APM_VERSION}/build" install
-          rm -rf "/tmp/webrtc-audio-processing-${WEBRTC_APM_VERSION}" "/tmp/webrtc-audio-processing-${WEBRTC_APM_VERSION}.tar.gz"
         fi
 
     - name: Install Linux packaging tools
