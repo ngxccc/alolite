@@ -192,7 +192,10 @@ where
             let _ = (norm_mic, levels, on_levels);
             return None;
         }
-        use super::{Apm, AudioLeveler, LevelerConfig, PulseCapture, CHANNELS, SAMPLE_RATE_HZ};
+        use super::{
+            Apm, AudioLeveler, LevelerConfig, PcmGainLimiter, PulseCapture, CHANNELS,
+            SAMPLE_RATE_HZ,
+        };
         let stop_flag = Arc::new(AtomicBool::new(false));
         let stop_worker = Arc::clone(&stop_flag);
         let auto_flag = Arc::clone(&levels.auto_mic_agc);
@@ -207,6 +210,7 @@ where
                 };
                 let apm = Apm::new(SAMPLE_RATE_HZ as i32, CHANNELS as i32, false, true, true).ok();
                 let mut leveler = AudioLeveler::new(LevelerConfig::mic(), None);
+                let mut limiter = PcmGainLimiter::default();
                 let mut buf = [0i16; FRAME_SAMPLES];
                 let mut last_emit = std::time::Instant::now();
                 while !stop_worker.load(Ordering::Relaxed) {
@@ -219,10 +223,11 @@ where
                     }
                     let gain_pct = if auto_flag.load(Ordering::Relaxed) {
                         leveler.process(&mut buf);
+                        limiter.limit_unity(&mut buf);
                         leveler.gain_pct()
                     } else {
                         let pct = vol_pct.load(Ordering::Relaxed);
-                        scale_pcm_pct(&mut buf, pct);
+                        limiter.process_pct(&mut buf, pct);
                         pct
                     };
                     if last_emit.elapsed() >= Duration::from_millis(100) {

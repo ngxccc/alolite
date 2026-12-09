@@ -3,6 +3,7 @@ pub mod apm;
 pub mod audio_backend;
 pub mod engine;
 pub mod leveler;
+pub mod limiter;
 pub mod neteq;
 pub mod opus_codec;
 pub mod video;
@@ -42,6 +43,7 @@ pub use audio_backend::{
 #[cfg(alolite_call_native)]
 pub use audio_backend::{PulseAudioBackend, PulseCapture, PulsePlayback};
 pub use leveler::{AudioLeveler, LevelerConfig};
+pub use limiter::{GainRamp, LookaheadLimiter, PcmGainLimiter, LIMITER_BLOCK_SAMPLES};
 pub use neteq::{NetEq, NetEqConfig, PopOutcome};
 #[cfg(alolite_call_native)]
 pub use opus_codec::{LibOpusDecoder, LibOpusEncoder};
