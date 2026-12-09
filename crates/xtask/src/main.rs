@@ -7,6 +7,7 @@
 mod builder;
 mod linux;
 mod verify;
+mod windows;
 
 use std::env;
 use std::path::PathBuf;
@@ -17,8 +18,10 @@ use linux::PackageFormat;
 
 const USAGE: &str = "\
 Usage:
-  cargo xtask package-linux [--format all|deb|rpm|appimage|tarball] [--version <ver>] [--skip-build] [--verify]
-  cargo xtask verify-linux  [--format all|deb|rpm|appimage|tarball] [--version <ver>] [--dist-dir <dir>]
+  cargo xtask package-linux   [--format all|deb|rpm|appimage|tarball] [--version <ver>] [--skip-build] [--verify]
+  cargo xtask verify-linux    [--format all|deb|rpm|appimage|tarball] [--version <ver>] [--dist-dir <dir>]
+  cargo xtask package-windows [--version <ver>] [--skip-build] [--verify]
+  cargo xtask verify-windows  [--version <ver>] [--dist-dir <dir>]
 ";
 
 fn main() -> ExitCode {
@@ -55,6 +58,20 @@ fn run(args: Vec<String>) -> Result<(), String> {
             let opts = parse_options(args.get(1..).unwrap_or_default())?;
             let ctx = BuildContext::discover(opts.version, opts.dist_dir)?;
             verify::run_verify(&ctx, opts.format)
+        }
+        "package-windows" => {
+            let opts = parse_options(args.get(1..).unwrap_or_default())?;
+            let ctx = BuildContext::discover(opts.version, opts.dist_dir)?;
+            windows::run_package_windows(&ctx, opts.skip_build)?;
+            if opts.verify {
+                windows::verify_windows(&ctx)?;
+            }
+            Ok(())
+        }
+        "verify-windows" => {
+            let opts = parse_options(args.get(1..).unwrap_or_default())?;
+            let ctx = BuildContext::discover(opts.version, opts.dist_dir)?;
+            windows::verify_windows(&ctx)
         }
         other => Err(format!("unknown subcommand `{other}`\n\n{USAGE}")),
     }

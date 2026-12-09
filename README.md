@@ -195,7 +195,7 @@ cargo run -p alolite-desktop --bin alolite-desktop -- --api-port 18128   # Deskt
 | Format                                                  | `cargo fmt --all`                                                     |
 | Lint                                                    | `cargo clippy --workspace --all-targets -- -D warnings`               |
 | Linux packages (`.deb`, `.rpm`, `.AppImage`, `.tar.gz`) | `make package`                                                        |
-| Windows NSIS installer                                  | `pwsh -NoProfile -File ./packaging/windows/package-windows.ps1`       |
+| Windows NSIS installer                                  | `cargo xtask package-windows --verify`                                |
 
 `make help` lists every available command.
 
