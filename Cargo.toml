@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/alolite-core", "crates/alolite-desktop", "crates/xtask"]
+members = ["crates/alolite-core", "crates/alolite-deepfilternet", "crates/alolite-desktop", "crates/xtask"]
 
 [workspace.package]
 version = "0.6.0"
@@ -24,6 +24,9 @@ panic = "abort"
 debug = "line-tables-only"
 
 # Keep real-time codecs, image decoding, crypto, and SQLCipher fast in dev builds.
+[profile.dev.package.alolite-deepfilternet]
+opt-level = 3
+
 [profile.dev.package.image]
 opt-level = 3
 

@@ -166,6 +166,14 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
           />
         </div>
         <Separator />
+        <SwitchRow
+          label="Khử nhiễu AI (DeepFilterNet3)"
+          desc="Dùng mạng nơ-ron chạy cục bộ để lọc tiếng quạt, gõ phím và tạp âm nền khi gọi thoại"
+          checked={settings.ai_noise_suppression}
+          disabled={!voiceCallSupported}
+          onChange={(v) => updateSettings({ ai_noise_suppression: v })}
+        />
+        <Separator />
         <div className="flex items-center justify-between gap-2 px-4 py-3">
           <div className="flex items-center gap-2 text-sm text-foreground">
             <Mic className="h-4 w-4 text-muted-foreground" aria-hidden="true" />

@@ -1,0 +1,16 @@
+[package]
+publish = false
+name = "alolite-deepfilternet"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license = "Apache-2.0"
+description = "Pure-Rust DeepFilterNet3 neural noise suppression (48 kHz + 16 kHz bridge), adapted from Serein"
+
+[dependencies]
+bytemuck = "1.25"
+realfft = "3.5"
+
+[lints]
+workspace = true

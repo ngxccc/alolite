@@ -11,7 +11,7 @@ description = "UI-independent Zalo protocol, CoreEngine, SQLite store, and MCP r
 
 [features]
 default = []
-call = ["dep:pkg-config", "dep:cc", "dep:sonora"]
+call = ["dep:pkg-config", "dep:cc", "dep:sonora", "dep:alolite-deepfilternet"]
 
 [[bin]]
 name = "alolite-mcp"
@@ -84,6 +84,7 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = [
 reqwest = { version = "0.13", default-features = false, features = ["cookies", "json", "rustls"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 
+alolite-deepfilternet = { path = "../alolite-deepfilternet", optional = true }
 sonora = { version = "0.3", optional = true }
 
 # Local SQLite Storage
