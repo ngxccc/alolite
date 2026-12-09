@@ -161,6 +161,7 @@ pub(super) fn decode_video_rtp_packet(
     for assembled in assembler.push(&pkt, now_ms) {
         if let Ok(Some(frame)) = decoder.decode_annex_b(&assembled.data) {
             let _ = event_tx.send(MediaLoopEvent::VideoFrame {
+                is_local: false,
                 width: frame.width,
                 height: frame.height,
                 i420: frame.data,

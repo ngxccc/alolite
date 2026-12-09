@@ -23,6 +23,57 @@ export function isVideoCallPipVisible(state: {
   return !state.pipDismissed && (state.isVideo || state.isCameraEnabled);
 }
 
+interface VideoFrameBuffer {
+  width: number;
+  height: number;
+  bytes: Uint8ClampedArray<ArrayBuffer>;
+  imageData: ImageData;
+}
+
+function drawRgbaFrameToCanvas(
+  canvas: HTMLCanvasElement | null,
+  frame: { width: number; height: number; rgba_b64: string } | null,
+  frameBufRef: { current: VideoFrameBuffer | null },
+) {
+  if (!canvas || !frame) {
+    return;
+  }
+  const { width, height, rgba_b64 } = frame;
+  if (width <= 0 || height <= 0 || !rgba_b64) {
+    return;
+  }
+  if (canvas.width !== width) {
+    canvas.width = width;
+  }
+  if (canvas.height !== height) {
+    canvas.height = height;
+  }
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    return;
+  }
+  try {
+    const bin = window.atob(rgba_b64);
+    const expected = width * height * 4;
+    if (bin.length < expected) {
+      return;
+    }
+    let buf = frameBufRef.current;
+    if (!buf || buf.width !== width || buf.height !== height) {
+      const bytes = new Uint8ClampedArray(new ArrayBuffer(expected));
+      buf = { width, height, bytes, imageData: new ImageData(bytes, width, height) };
+      frameBufRef.current = buf;
+    }
+    const { bytes, imageData } = buf;
+    for (let i = 0; i < expected; i += 1) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    ctx.putImageData(imageData, 0, 0);
+  } catch {
+    // Ignore malformed base64 frame
+  }
+}
+
 interface VideoCallPipProps {
   elapsedSecs: number;
 }
@@ -39,15 +90,13 @@ export function VideoCallPip({ elapsedSecs }: VideoCallPipProps) {
   const pipDismissed = useCallStore((s) => s.pipDismissed);
   const pipExpanded = useCallStore((s) => s.pipExpanded);
   const remoteVideoFrame = useCallStore((s) => s.remoteVideoFrame);
+  const localVideoFrame = useCallStore((s) => s.localVideoFrame);
   const setPip = useCallStore((s) => s.setPip);
   const setPipExpanded = useCallStore((s) => s.setPipExpanded);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const frameBufRef = useRef<{
-    width: number;
-    height: number;
-    bytes: Uint8ClampedArray<ArrayBuffer>;
-    imageData: ImageData;
-  } | null>(null);
+  const localCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const frameBufRef = useRef<VideoFrameBuffer | null>(null);
+  const localFrameBufRef = useRef<VideoFrameBuffer | null>(null);
   const avatarSrc = useMediaCacheStore((s) =>
     peerAvatar ? (s.mediaCache[peerAvatar] ?? peerAvatar) : null,
   );
@@ -61,49 +110,23 @@ export function VideoCallPip({ elapsedSecs }: VideoCallPipProps) {
     isCameraEnabled,
   });
 
+  const activeLocalFrame = isCameraEnabled ? localVideoFrame : null;
+  const mainVideoFrame = remoteVideoFrame ?? activeLocalFrame;
+  const showLocalCornerPip = Boolean(remoteVideoFrame && activeLocalFrame);
+
   useEffect(() => {
     if (!visible) {
       return;
     }
-    const canvas = canvasRef.current;
-    if (!canvas || !remoteVideoFrame) {
+    drawRgbaFrameToCanvas(canvasRef.current, mainVideoFrame, frameBufRef);
+  }, [visible, mainVideoFrame]);
+
+  useEffect(() => {
+    if (!visible || !showLocalCornerPip) {
       return;
     }
-    const { width, height, rgba_b64 } = remoteVideoFrame;
-    if (width <= 0 || height <= 0 || !rgba_b64) {
-      return;
-    }
-    if (canvas.width !== width) {
-      canvas.width = width;
-    }
-    if (canvas.height !== height) {
-      canvas.height = height;
-    }
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      return;
-    }
-    try {
-      const bin = window.atob(rgba_b64);
-      const expected = width * height * 4;
-      if (bin.length < expected) {
-        return;
-      }
-      let buf = frameBufRef.current;
-      if (!buf || buf.width !== width || buf.height !== height) {
-        const bytes = new Uint8ClampedArray(new ArrayBuffer(expected));
-        buf = { width, height, bytes, imageData: new ImageData(bytes, width, height) };
-        frameBufRef.current = buf;
-      }
-      const { bytes, imageData } = buf;
-      for (let i = 0; i < expected; i += 1) {
-        bytes[i] = bin.charCodeAt(i);
-      }
-      ctx.putImageData(imageData, 0, 0);
-    } catch {
-      // Ignore malformed base64 frame
-    }
-  }, [visible, remoteVideoFrame]);
+    drawRgbaFrameToCanvas(localCanvasRef.current, activeLocalFrame, localFrameBufRef);
+  }, [visible, showLocalCornerPip, activeLocalFrame]);
 
   if (!visible) {
     return null;
@@ -151,11 +174,13 @@ export function VideoCallPip({ elapsedSecs }: VideoCallPipProps) {
           pipExpanded ? "h-56" : "h-40"
         }`}
       >
-        {remoteVideoFrame ? (
+        {mainVideoFrame ? (
           <canvas
             ref={canvasRef}
-            className="absolute inset-0 h-full w-full object-cover"
-            aria-label="Luồng video đối phương"
+            className={`absolute inset-0 h-full w-full object-cover ${
+              remoteVideoFrame ? "" : "-scale-x-100"
+            }`}
+            aria-label={remoteVideoFrame ? "Luồng video đối phương" : "Camera của bạn"}
           />
         ) : (
           <UserAvatar
@@ -167,9 +192,17 @@ export function VideoCallPip({ elapsedSecs }: VideoCallPipProps) {
           />
         )}
 
+        {showLocalCornerPip ? (
+          <canvas
+            ref={localCanvasRef}
+            className="absolute right-2 bottom-2 z-20 h-14 w-20 -scale-x-100 rounded-md border border-white/30 object-cover shadow-md"
+            aria-label="Camera của bạn"
+          />
+        ) : null}
+
         <div
           className={
-            remoteVideoFrame
+            mainVideoFrame
               ? "absolute inset-x-0 bottom-0 z-10 flex flex-col items-center bg-linear-to-t from-black/75 via-black/40 to-transparent px-3 pt-4 pb-2 text-white"
               : "mt-2 flex max-w-full flex-col items-center"
           }
@@ -177,7 +210,7 @@ export function VideoCallPip({ elapsedSecs }: VideoCallPipProps) {
           <div className="max-w-full truncate text-xs font-semibold">{displayName}</div>
           <div
             className={`text-[11px] tabular-nums ${
-              remoteVideoFrame ? "text-white/80" : "text-muted-foreground"
+              mainVideoFrame ? "text-white/80" : "text-muted-foreground"
             }`}
           >
             {phase === "active" ? formatCallDuration(elapsedSecs) : "Đang kết nối video…"}

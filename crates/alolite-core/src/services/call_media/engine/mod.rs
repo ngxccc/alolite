@@ -110,6 +110,7 @@ pub enum MediaLoopEvent {
         speaker_gain_pct: u8,
     },
     VideoFrame {
+        is_local: bool,
         width: u32,
         height: u32,
         i420: Vec<u8>,
@@ -158,6 +159,7 @@ pub struct CallMediaConfig {
     pub init_mic: Option<String>,
     pub init_spk: Option<String>,
     pub init_camera: Option<String>,
+    pub init_camera_enabled: bool,
     pub echo_timeout: Duration,
     pub watchdog_timeout: Duration,
     pub audio_mode: CallAudioMode,
@@ -353,6 +355,7 @@ impl CallMediaEngine {
             init_mic,
             init_spk,
             init_camera,
+            init_camera_enabled,
             echo_timeout,
             watchdog_timeout,
             audio_mode,
@@ -469,7 +472,7 @@ impl CallMediaEngine {
 
         let muted_flag = Arc::new(AtomicBool::new(false));
         let held_flag = Arc::new(AtomicBool::new(false));
-        let camera_flag = Arc::new(AtomicBool::new(false));
+        let camera_flag = Arc::new(AtomicBool::new(init_camera_enabled));
         let mut video_assembler = super::video::VideoAssembler::new(false);
         let reopen_mic_flag = Arc::new(AtomicBool::new(false));
         let reopen_spk_flag = Arc::new(AtomicBool::new(false));
@@ -527,8 +530,10 @@ impl CallMediaEngine {
             .as_ref()
             .and_then(|k| SrtpContext::from_combined(k.as_bytes()).ok());
         let mut video_decoder = create_video_decoder();
-        let mut video_encoder: Option<Box<dyn super::video::VideoEncoderBackend>> = None;
-        let mut video_camera: Option<Box<dyn super::video::CameraBackend>> = None;
+        let mut video_encoder: Option<Box<dyn super::video::VideoEncoderBackend>> =
+            init_camera_enabled.then(create_video_encoder);
+        let mut video_camera: Option<Box<dyn super::video::CameraBackend>> =
+            init_camera_enabled.then(|| create_video_camera(audio_mode, init_camera.as_deref()));
         let mut selected_camera_id = init_camera;
         let mut video_tx_seq: u16 = 1;
         let mut video_tx_ts: u32 = 0;
@@ -877,6 +882,13 @@ impl CallMediaEngine {
                     if camera_flag.load(Ordering::Relaxed) && !held_flag.load(Ordering::Relaxed) {
                         if let (Some(cam), Some(enc)) = (video_camera.as_mut(), video_encoder.as_mut()) {
                             if let Ok(Some(frame)) = cam.read_i420_frame() {
+                                let _ = event_tx.send(MediaLoopEvent::VideoFrame {
+                                    is_local: true,
+                                    width: frame.width,
+                                    height: frame.height,
+                                    i420: frame.data.clone(),
+                                    is_keyframe: true,
+                                });
                                 if let Ok(Some(encoded)) = enc.encode_i420(&frame) {
                                     let pt = if encoded.is_keyframe {
                                         super::video::VIDEO_KEY_PT

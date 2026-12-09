@@ -67,6 +67,7 @@ async fn media_engine_emits_watchdog_timeout_when_relay_echo_fails() {
         init_mic: None,
         init_spk: None,
         init_camera: None,
+        init_camera_enabled: false,
         echo_timeout: Duration::from_millis(20),
         watchdog_timeout: Duration::from_millis(50),
         audio_mode: CallAudioMode::Null,
@@ -137,6 +138,7 @@ async fn media_engine_completes_zrtp_handshake_and_stops_cleanly() {
         init_mic: None,
         init_spk: None,
         init_camera: None,
+        init_camera_enabled: false,
         echo_timeout: Duration::from_millis(200),
         watchdog_timeout: Duration::from_secs(5),
         audio_mode: CallAudioMode::Null,
@@ -261,11 +263,13 @@ fn decode_video_rtp_packet_with_srtp_emits_video_frame() {
     let ev = ev_rx.try_recv().expect("expected VideoFrame event");
     match ev {
         MediaLoopEvent::VideoFrame {
+            is_local,
             width,
             height,
             is_keyframe,
             ..
         } => {
+            assert!(!is_local);
             assert_eq!(width, 320);
             assert_eq!(height, 240);
             assert!(is_keyframe);

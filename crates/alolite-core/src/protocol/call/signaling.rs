@@ -73,6 +73,36 @@ impl Default for CodecEntry {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VideoCodecEntry {
+    pub name: String,
+    pub payload: u8,
+}
+
+impl Default for VideoCodecEntry {
+    fn default() -> Self {
+        Self {
+            name: "h264".to_string(),
+            payload: 97,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VideoExtendData {
+    pub codec: Vec<VideoCodecEntry>,
+}
+
+impl Default for VideoExtendData {
+    fn default() -> Self {
+        Self {
+            codec: vec![VideoCodecEntry::default()],
+        }
+    }
+}
+
 /// `extendData` negotiation payload; `srtp_mode` defaults to `1` (`AES-128-CM + HMAC-SHA1-80`) per `INV-8`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -98,6 +128,8 @@ pub struct ExtendData {
     pub sp_tcp: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio_codec: Option<Vec<CodecEntry>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video: Option<VideoExtendData>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server_addr: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -128,6 +160,7 @@ impl Default for ExtendData {
             tp_type: 0,
             sp_tcp: 0,
             audio_codec: Some(vec![CodecEntry::default()]),
+            video: None,
             server_addr: None,
             select_2side: None,
             extra_info: None,
@@ -137,6 +170,16 @@ impl Default for ExtendData {
 }
 
 impl ExtendData {
+    pub fn with_video(mut self, is_video: bool) -> Self {
+        if is_video {
+            self.call_type = 1;
+            if self.video.is_none() {
+                self.video = Some(VideoExtendData::default());
+            }
+        }
+        self
+    }
+
     pub fn to_json_string(&self) -> Result<String> {
         Ok(serde_json::to_string(self)?)
     }
@@ -1374,5 +1417,18 @@ mod tests {
         let key = parsed.srtp_key_material().expect("zrtc_config srtpKey");
         assert_eq!(key.as_bytes(), zrtc_key.as_bytes());
         assert_eq!(parsed.parsed_extend_data().srtp_mode, 1);
+    }
+    #[test]
+    fn extend_data_with_video_sets_call_type_1_and_h264_codec() {
+        let audio_ext = ExtendData::default().with_video(false);
+        assert_eq!(audio_ext.call_type, 0);
+        assert!(audio_ext.video.is_none());
+
+        let video_ext = ExtendData::default().with_video(true);
+        assert_eq!(video_ext.call_type, 1);
+        let v: Value = serde_json::from_str(&video_ext.to_json_string().unwrap()).unwrap();
+        assert_eq!(v["callType"], 1);
+        assert_eq!(v["video"]["codec"][0]["name"], "h264");
+        assert_eq!(v["video"]["codec"][0]["payload"], 97);
     }
 }

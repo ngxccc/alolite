@@ -22,6 +22,7 @@ interface CallStoreState {
   pipDismissed: boolean;
   pipExpanded: boolean;
   remoteVideoFrame: { width: number; height: number; rgba_b64: string } | null;
+  localVideoFrame: { width: number; height: number; rgba_b64: string } | null;
   selectedCameraId: string | null;
   peerMuted: boolean;
   startedAtMs: number | null;
@@ -96,6 +97,7 @@ export const useCallStore = create<CallStoreState>()(
     pipDismissed: false,
     pipExpanded: false,
     remoteVideoFrame: null,
+    localVideoFrame: null,
     selectedCameraId: null,
     peerMuted: false,
     startedAtMs: null,
@@ -128,6 +130,9 @@ export const useCallStore = create<CallStoreState>()(
         state.isCameraEnabled = snap.is_camera_enabled;
         if (snap.phase === "idle" || snap.phase === "ending" || callChanged) {
           state.remoteVideoFrame = null;
+          state.localVideoFrame = null;
+        } else if (!snap.is_camera_enabled) {
+          state.localVideoFrame = null;
         }
         if (snap.phase === "idle" || callChanged) {
           state.isPip = false;
@@ -144,7 +149,13 @@ export const useCallStore = create<CallStoreState>()(
         if (state.phase === "idle" || state.phase === "ending") {
           return;
         }
-        if (!frame.is_local) {
+        if (frame.is_local) {
+          state.localVideoFrame = {
+            width: frame.width,
+            height: frame.height,
+            rgba_b64: frame.rgba_b64,
+          };
+        } else {
           state.remoteVideoFrame = {
             width: frame.width,
             height: frame.height,
@@ -213,6 +224,7 @@ export const useCallStore = create<CallStoreState>()(
         state.pipDismissed = false;
         state.pipExpanded = false;
         state.remoteVideoFrame = null;
+        state.localVideoFrame = null;
         state.peerMuted = false;
         state.startedAtMs = null;
         state.endReason = null;
