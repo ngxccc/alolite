@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Bug, Check, Copy, RefreshCw, ShieldAlert, Terminal, Trash2 } from "lucide-react";
-import { LogCleanupPanel } from "./log-cleanup-panel";
+import { LogCleanupPanel } from "@/shared/components/log-cleanup-panel";
 import type { DevDiagnosticsSnapshot, LogEntry } from "@/shared/types/ipc.generated";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";

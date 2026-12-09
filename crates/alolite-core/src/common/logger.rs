@@ -352,7 +352,7 @@ fn session_part_path(base_path: &Path, part_index: u32) -> PathBuf {
     parent.join(format!("{stem}.part{part_index}.{ext}"))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "internal log writer loop state")]
 fn write_and_rotate(
     base_path: &Path,
     active_path: &mut PathBuf,
@@ -403,7 +403,7 @@ fn write_and_rotate(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "internal log writer loop state")]
 fn run_log_writer(
     mut base_path: PathBuf,
     initial_file: File,

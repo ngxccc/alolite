@@ -45,7 +45,7 @@ impl LogCategory {
             "call" | "call-debug" | "call_debug" => Ok(Self::Call),
             "crash" | "panic" => Ok(Self::Crash),
             "diagnostics" | "diagnostic" | "diag" => Ok(Self::Diagnostics),
-            "dump" | "http" | "http-dump" => Ok(Self::Dump),
+            AppPaths::DUMP_DIR_NAME | "http" | "http-dump" => Ok(Self::Dump),
             other => bail!(
                 "Loại log không hợp lệ '{other}'. Hỗ trợ: app, call, crash, diagnostics, dump, all"
             ),
@@ -455,9 +455,7 @@ pub fn execute_log_cleanup_at(
         collect_files_in_dir(&paths.app_logs_dir(), false, &mut remaining);
         if remaining.is_empty() {
             let latest = paths.latest_app_log_file();
-            if latest.symlink_metadata().is_ok() {
-                let _ = std::fs::remove_file(&latest);
-            }
+            if latest.symlink_metadata().is_ok() && std::fs::remove_file(&latest).is_err() {}
         }
     }
 

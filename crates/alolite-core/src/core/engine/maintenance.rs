@@ -596,7 +596,11 @@ impl CoreEngine {
 
     pub async fn open_logs_dir(&self) -> std::result::Result<(), String> {
         let dir = self.paths.logs_dir();
-        let _ = std::fs::create_dir_all(&dir);
+        let dir_to_create = dir.clone();
+        tokio::task::spawn_blocking(move || std::fs::create_dir_all(&dir_to_create))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
         self.open_path_in_os(dir).await
     }
 
