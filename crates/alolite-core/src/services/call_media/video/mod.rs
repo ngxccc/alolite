@@ -5,12 +5,15 @@ use anyhow::{bail, Result};
 
 pub mod constants;
 pub mod mf_camera;
+pub mod mf_h264;
 pub mod types;
 
 use self::constants::START_CODE;
 pub use constants::*;
 #[cfg(target_os = "windows")]
 pub use mf_camera::{list_mf_camera_devices, MfCameraBackend};
+#[cfg(target_os = "windows")]
+pub use mf_h264::{MfH264Decoder, MfH264Encoder};
 pub use types::*;
 
 #[must_use]

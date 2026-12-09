@@ -173,6 +173,10 @@ pub(super) fn decode_video_rtp_packet(
 
 pub(super) fn create_video_decoder(
 ) -> Box<dyn crate::services::call_media::video::VideoDecoderBackend> {
+    #[cfg(target_os = "windows")]
+    if let Ok(dec) = crate::services::call_media::video::MfH264Decoder::new() {
+        return Box::new(dec);
+    }
     #[cfg(alolite_call_native)]
     if crate::services::call_media::video::is_openh264_available() {
         if let Ok(dec) = crate::services::call_media::video::OpenH264Decoder::new() {
@@ -184,6 +188,15 @@ pub(super) fn create_video_decoder(
 
 pub(super) fn create_video_encoder(
 ) -> Box<dyn crate::services::call_media::video::VideoEncoderBackend> {
+    #[cfg(target_os = "windows")]
+    if let Ok(enc) = crate::services::call_media::video::MfH264Encoder::new(
+        crate::services::call_media::video::DEFAULT_VIDEO_WIDTH,
+        crate::services::call_media::video::DEFAULT_VIDEO_HEIGHT,
+        500_000,
+        crate::services::call_media::video::DEFAULT_VIDEO_FPS,
+    ) {
+        return Box::new(enc);
+    }
     #[cfg(alolite_call_native)]
     if crate::services::call_media::video::is_openh264_available() {
         if let Ok(enc) = crate::services::call_media::video::OpenH264Encoder::new(
