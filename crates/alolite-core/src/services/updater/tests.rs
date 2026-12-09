@@ -121,6 +121,26 @@ fn resolve_portable_target_path_prefers_appimage_env_on_linux() {
 }
 
 #[test]
+fn windows_installer_launch_plan_uses_passive_mode_and_exits_for_nsis_setup() {
+    assert_eq!(
+        super::windows_installer_launch_plan("alolite-0.7.0-setup-windows-x86_64.exe"),
+        (&["/P"][..], true)
+    );
+    assert_eq!(
+        super::windows_installer_launch_plan("AloLite_0.7.0_x64-setup.EXE"),
+        (&["/P"][..], true)
+    );
+    assert_eq!(
+        super::windows_installer_launch_plan("alolite-0.7.0-x64.msi"),
+        (&[][..], false)
+    );
+    assert_eq!(
+        super::windows_installer_launch_plan("alolite-0.7.0-portable-windows-x86_64.exe"),
+        (&[][..], false)
+    );
+}
+
+#[test]
 fn linux_install_method_detection_and_asset_scoring() {
     use std::ffi::OsStr;
     use std::path::Path;
