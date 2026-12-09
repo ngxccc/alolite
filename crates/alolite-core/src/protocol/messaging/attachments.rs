@@ -524,6 +524,31 @@ pub fn dispatch_file_done_controls(s: &Session, data_node: &Value) {
     s.file_done.dispatch_controls(data_node);
 }
 
+/// Generates a random anonymous filename (`file_<16hex>[.<ext>]`) while preserving
+/// a sanitized ASCII alphanumeric extension from `original`.
+#[must_use]
+pub fn anonymise_file_name(original: &str) -> String {
+    use std::collections::hash_map::RandomState;
+    use std::hash::BuildHasher;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let token = RandomState::new().hash_one((seq, crate::clock::unix_now(), original.len()));
+
+    let ext = Path::new(original)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::trim)
+        .filter(|e| !e.is_empty() && e.len() <= 10 && e.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .map(str::to_ascii_lowercase);
+
+    match ext {
+        Some(ext) => format!("file_{token:016x}.{ext}"),
+        None => format!("file_{token:016x}"),
+    }
+}
+
 pub async fn send_attachment(
     s: &Session,
     to_id: &str,
@@ -531,12 +556,29 @@ pub async fn send_attachment(
     file_path: &Path,
     caption: &str,
 ) -> Result<ChatMessage> {
+    send_attachment_with_name(s, to_id, is_group, file_path, caption, None).await
+}
+
+pub async fn send_attachment_with_name(
+    s: &Session,
+    to_id: &str,
+    is_group: bool,
+    file_path: &Path,
+    caption: &str,
+    file_name_override: Option<&str>,
+) -> Result<ChatMessage> {
     require_login(s)?;
-    let file_name = file_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("attachment.bin")
-        .to_string();
+    let file_name = file_name_override
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| {
+            file_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("attachment.bin")
+                .to_string()
+        });
     let ext = file_path
         .extension()
         .and_then(|e| e.to_str())
@@ -1005,5 +1047,24 @@ mod tests {
             .unwrap()
             .waiters
             .contains_key("test_fd_none"));
+    }
+
+    #[test]
+    fn anonymise_file_name_strips_original_name_and_preserves_safe_extension() {
+        let anon_pdf = anonymise_file_name("Secret_Salary_2026.PDF");
+        assert!(anon_pdf.starts_with("file_"));
+        assert!(anon_pdf.ends_with(".pdf"));
+        assert!(!anon_pdf.to_lowercase().contains("secret"));
+        assert!(!anon_pdf.to_lowercase().contains("salary"));
+
+        let anon_no_ext = anonymise_file_name("README");
+        assert!(anon_no_ext.starts_with("file_"));
+        assert!(!anon_no_ext.contains('.'));
+
+        let anon_bad_ext = anonymise_file_name("report.tar gz!");
+        assert!(!anon_bad_ext.contains('.'));
+
+        let other = anonymise_file_name("Secret_Salary_2026.PDF");
+        assert_ne!(anon_pdf, other);
     }
 }

@@ -203,6 +203,13 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
           onChange={(v) => updateSettings({ clean_outgoing_links: v })}
         />
         <RowDivider />
+        <SwitchRow
+          label="Ẩn danh tên tệp đính kèm khi gửi"
+          desc="Thay tên tệp gốc bằng mã ngẫu nhiên (giữ nguyên phần mở rộng) trước khi tải lên."
+          checked={settings.anonymise_file_names}
+          onChange={(v) => updateSettings({ anonymise_file_names: v })}
+        />
+        <RowDivider />
         <SelectRow
           label="Cho phép nhắn tin từ"
           value={normalizeSelectValue(settings.allow_message_from, ALLOW_MESSAGE_OPTIONS)}
