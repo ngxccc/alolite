@@ -21,6 +21,7 @@ interface CallStoreState {
   isPip: boolean;
   pipDismissed: boolean;
   pipExpanded: boolean;
+  pipFullView: boolean;
   remoteVideoFrame: { width: number; height: number; rgba_b64: string } | null;
   localVideoFrame: { width: number; height: number; rgba_b64: string } | null;
   selectedCameraId: string | null;
@@ -57,6 +58,7 @@ interface CallStoreState {
   setSelectedCamera: (cameraId: string | null) => void;
   setPip: (pip: boolean) => void;
   setPipExpanded: (expanded: boolean) => void;
+  setPipFullView: (fullView: boolean) => void;
   setAudioConfig: (
     autoMic: boolean,
     autoSpeaker: boolean,
@@ -96,6 +98,7 @@ export const useCallStore = create<CallStoreState>()(
     isPip: false,
     pipDismissed: false,
     pipExpanded: false,
+    pipFullView: false,
     remoteVideoFrame: null,
     localVideoFrame: null,
     selectedCameraId: null,
@@ -138,6 +141,7 @@ export const useCallStore = create<CallStoreState>()(
           state.isPip = false;
           state.pipDismissed = false;
           state.pipExpanded = false;
+          state.pipFullView = false;
         }
         state.peerMuted = snap.peer_muted;
         state.startedAtMs = snap.started_at_ms;
@@ -193,11 +197,19 @@ export const useCallStore = create<CallStoreState>()(
       set((state) => {
         state.isPip = pip;
         state.pipDismissed = !pip;
+        if (!pip) {
+          state.pipFullView = false;
+        }
       }),
 
     setPipExpanded: (expanded) =>
       set((state) => {
         state.pipExpanded = expanded;
+      }),
+
+    setPipFullView: (fullView) =>
+      set((state) => {
+        state.pipFullView = fullView;
       }),
 
     setAudioConfig: (autoMic, autoSpeaker, micVolume, speakerVolume) =>
@@ -223,6 +235,7 @@ export const useCallStore = create<CallStoreState>()(
         state.isPip = false;
         state.pipDismissed = false;
         state.pipExpanded = false;
+        state.pipFullView = false;
         state.remoteVideoFrame = null;
         state.localVideoFrame = null;
         state.peerMuted = false;

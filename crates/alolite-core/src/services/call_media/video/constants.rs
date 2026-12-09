@@ -7,10 +7,10 @@ pub const MAX_VIDEO_CHUNK: usize = 1_068;
 pub const REORDER_FRAMES: usize = 3;
 pub const REORDER_MS: u64 = 200;
 pub const MAX_PENDING_FRAMES: usize = 30;
-pub const DEFAULT_VIDEO_WIDTH: u32 = 640;
-pub const DEFAULT_VIDEO_HEIGHT: u32 = 480;
+pub const DEFAULT_VIDEO_WIDTH: u32 = 1280;
+pub const DEFAULT_VIDEO_HEIGHT: u32 = 720;
 pub const DEFAULT_VIDEO_FPS: u32 = 24;
-pub const DEFAULT_VIDEO_BITRATE_BPS: u32 = 500_000;
+pub const DEFAULT_VIDEO_BITRATE_BPS: u32 = 1_500_000;
 
 pub(super) const START_CODE: [u8; 4] = [0, 0, 0, 1];
 

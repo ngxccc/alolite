@@ -17,9 +17,9 @@ use audio::{create_neteq, create_opus_encoder};
 use audio::{spawn_audio_threads, AudioThreadsConfig};
 use rtp::{
     build_audio_rtcp_sr_sdes, build_rtcp_pli, create_video_camera, create_video_decoder,
-    create_video_encoder, decode_and_queue_audio, decode_video_rtp_packet, dispatch_p2p_outbound,
-    is_init_response_ok, is_rtcp_keyframe_request, parse_init_response_public_addr,
-    probe_local_ipv4, select_relay_with_echo,
+    create_video_encoder, create_video_encoder_with_size, decode_and_queue_audio,
+    decode_video_rtp_packet, dispatch_p2p_outbound, is_init_response_ok, is_rtcp_keyframe_request,
+    parse_init_response_public_addr, probe_local_ipv4, select_relay_with_echo,
 };
 
 use std::future::Future;
@@ -537,6 +537,11 @@ impl CallMediaEngine {
         let mut selected_camera_id = init_camera;
         let mut video_tx_seq: u16 = 1;
         let mut video_tx_ts: u32 = 0;
+        let mut video_tx_frames: u64 = 0;
+        let mut video_enc_dims: (u32, u32) = (
+            super::video::DEFAULT_VIDEO_WIDTH,
+            super::video::DEFAULT_VIDEO_HEIGHT,
+        );
 
         let mut encoder = create_opus_encoder();
         let mut opus_out_buf = [0u8; 512];
@@ -601,6 +606,11 @@ impl CallMediaEngine {
                                     selected_camera_id.as_deref(),
                                 ));
                                 video_encoder = Some(create_video_encoder());
+                                video_enc_dims = (
+                                    super::video::DEFAULT_VIDEO_WIDTH,
+                                    super::video::DEFAULT_VIDEO_HEIGHT,
+                                );
+                                video_tx_frames = 0;
                             } else if !enabled && prev {
                                 video_camera = None;
                                 video_encoder = None;
@@ -880,7 +890,7 @@ impl CallMediaEngine {
                 }
                 _ = video_tick.tick() => {
                     if camera_flag.load(Ordering::Relaxed) && !held_flag.load(Ordering::Relaxed) {
-                        if let (Some(cam), Some(enc)) = (video_camera.as_mut(), video_encoder.as_mut()) {
+                        if let Some(cam) = video_camera.as_mut() {
                             if let Ok(Some(frame)) = cam.read_i420_frame() {
                                 let _ = event_tx.send(MediaLoopEvent::VideoFrame {
                                     is_local: true,
@@ -889,7 +899,29 @@ impl CallMediaEngine {
                                     i420: frame.data.clone(),
                                     is_keyframe: true,
                                 });
+                                if relay_addr.is_none() && p2p.active_peer().is_none() {
+                                    continue;
+                                }
+                                if (frame.width, frame.height) != video_enc_dims {
+                                    video_encoder = Some(create_video_encoder_with_size(
+                                        frame.width,
+                                        frame.height,
+                                    ));
+                                    video_enc_dims = (frame.width, frame.height);
+                                    video_tx_frames = 0;
+                                }
+                                let Some(enc) = video_encoder.as_mut() else {
+                                    continue;
+                                };
+                                if video_tx_frames == 0
+                                    || video_tx_frames == 12
+                                    || video_tx_frames == 36
+                                    || video_tx_frames.is_multiple_of(48)
+                                {
+                                    enc.force_keyframe();
+                                }
                                 if let Ok(Some(encoded)) = enc.encode_i420(&frame) {
+                                    video_tx_frames = video_tx_frames.saturating_add(1);
                                     let pt = if encoded.is_keyframe {
                                         super::video::VIDEO_KEY_PT
                                     } else {

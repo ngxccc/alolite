@@ -23,6 +23,7 @@ describe("VideoCallPip and video call store state (#198)", () => {
     });
     useCallStore.getState().setPip(true);
     useCallStore.getState().setPipExpanded(true);
+    useCallStore.getState().setPipFullView(true);
     useCallStore.getState().applyVideoFrame({
       is_local: false,
       width: 2,
@@ -41,6 +42,7 @@ describe("VideoCallPip and video call store state (#198)", () => {
     expect(s.isCameraEnabled).toBe(true);
     expect(s.isPip).toBe(true);
     expect(s.pipExpanded).toBe(true);
+    expect(s.pipFullView).toBe(true);
     expect(s.selectedCameraId).toBe("/dev/video0");
     expect(s.remoteVideoFrame?.width).toBe(2);
     expect(s.localVideoFrame?.width).toBe(4);
@@ -78,6 +80,7 @@ describe("VideoCallPip and video call store state (#198)", () => {
     expect(after.isPip).toBe(false);
     expect(after.pipDismissed).toBe(false);
     expect(after.pipExpanded).toBe(false);
+    expect(after.pipFullView).toBe(false);
     expect(after.remoteVideoFrame).toBeNull();
     expect(after.localVideoFrame).toBeNull();
   });

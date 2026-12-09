@@ -1,5 +1,16 @@
 import { useEffect, useRef } from "react";
-import { Maximize2, Mic, MicOff, Minimize2, PhoneOff, Video, VideoOff, X } from "lucide-react";
+import {
+  Expand,
+  Maximize2,
+  Mic,
+  MicOff,
+  Minimize2,
+  PhoneOff,
+  Shrink,
+  Video,
+  VideoOff,
+  X,
+} from "lucide-react";
 import { endCall, setCallCameraEnabled, setCallMuted } from "@/shared/commands";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
@@ -89,10 +100,12 @@ export function VideoCallPip({ elapsedSecs }: VideoCallPipProps) {
   const isPip = useCallStore((s) => s.isPip);
   const pipDismissed = useCallStore((s) => s.pipDismissed);
   const pipExpanded = useCallStore((s) => s.pipExpanded);
+  const pipFullView = useCallStore((s) => s.pipFullView);
   const remoteVideoFrame = useCallStore((s) => s.remoteVideoFrame);
   const localVideoFrame = useCallStore((s) => s.localVideoFrame);
   const setPip = useCallStore((s) => s.setPip);
   const setPipExpanded = useCallStore((s) => s.setPipExpanded);
+  const setPipFullView = useCallStore((s) => s.setPipFullView);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const localCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const frameBufRef = useRef<VideoFrameBuffer | null>(null);
@@ -127,6 +140,19 @@ export function VideoCallPip({ elapsedSecs }: VideoCallPipProps) {
     }
     drawRgbaFrameToCanvas(localCanvasRef.current, activeLocalFrame, localFrameBufRef);
   }, [visible, showLocalCornerPip, activeLocalFrame]);
+
+  useEffect(() => {
+    if (!visible || !pipFullView) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setPipFullView(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [visible, pipFullView, setPipFullView]);
 
   if (!visible) {
     return null;
@@ -163,142 +189,174 @@ export function VideoCallPip({ elapsedSecs }: VideoCallPipProps) {
   };
 
   return (
-    <aside
-      aria-label="Cửa sổ video nổi"
-      className={`fixed right-4 bottom-4 z-40 flex max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-border bg-background/95 shadow-2xl backdrop-blur-sm transition-[width] duration-150 ${
-        pipExpanded ? "w-96" : "w-72"
-      }`}
-    >
-      <div
-        className={`relative flex flex-col items-center justify-center overflow-hidden bg-muted/60 px-3 transition-[height] duration-150 ${
-          pipExpanded ? "h-56" : "h-40"
-        }`}
+    <>
+      {pipFullView ? (
+        <div className="fixed inset-0 z-40 bg-black/75 backdrop-blur-xs" aria-hidden="true" />
+      ) : null}
+      <aside
+        aria-label="Cửa sổ video nổi"
+        className={
+          pipFullView
+            ? "fixed inset-4 z-50 flex flex-col overflow-hidden rounded-2xl border border-border bg-black shadow-2xl"
+            : `fixed right-4 bottom-4 z-40 flex max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-border bg-background/95 shadow-2xl backdrop-blur-sm transition-[width] duration-150 ${
+                pipExpanded ? "w-96" : "w-72"
+              }`
+        }
       >
-        {mainVideoFrame ? (
-          <canvas
-            ref={canvasRef}
-            className={`absolute inset-0 h-full w-full object-cover ${
-              remoteVideoFrame ? "" : "-scale-x-100"
-            }`}
-            aria-label={remoteVideoFrame ? "Luồng video đối phương" : "Camera của bạn"}
-          />
-        ) : (
-          <UserAvatar
-            id={peerId ?? "pip-peer"}
-            name={displayName}
-            avatarUrl={avatarSrc}
-            isGroup={false}
-            size={pipExpanded ? 64 : 56}
-          />
-        )}
-
-        {showLocalCornerPip ? (
-          <canvas
-            ref={localCanvasRef}
-            className="absolute right-2 bottom-2 z-20 h-14 w-20 -scale-x-100 rounded-md border border-white/30 object-cover shadow-md"
-            aria-label="Camera của bạn"
-          />
-        ) : null}
-
         <div
+          onDoubleClick={() => setPipFullView(!pipFullView)}
           className={
-            mainVideoFrame
-              ? "absolute inset-x-0 bottom-0 z-10 flex flex-col items-center bg-linear-to-t from-black/75 via-black/40 to-transparent px-3 pt-4 pb-2 text-white"
-              : "mt-2 flex max-w-full flex-col items-center"
+            pipFullView
+              ? "relative flex flex-1 flex-col items-center justify-center overflow-hidden bg-black px-4"
+              : `relative flex flex-col items-center justify-center overflow-hidden px-3 transition-[height] duration-150 ${
+                  mainVideoFrame ? "bg-black" : "bg-muted/60"
+                } ${pipExpanded ? "h-56" : "h-40"}`
           }
         >
-          <div className="max-w-full truncate text-xs font-semibold">{displayName}</div>
+          {mainVideoFrame ? (
+            <canvas
+              ref={canvasRef}
+              className={`absolute inset-0 h-full w-full object-contain ${
+                remoteVideoFrame ? "" : "-scale-x-100"
+              }`}
+              aria-label={remoteVideoFrame ? "Luồng video đối phương" : "Camera của bạn"}
+            />
+          ) : (
+            <UserAvatar
+              id={peerId ?? "pip-peer"}
+              name={displayName}
+              avatarUrl={avatarSrc}
+              isGroup={false}
+              size={pipFullView ? 96 : pipExpanded ? 64 : 56}
+            />
+          )}
+
+          {showLocalCornerPip ? (
+            <canvas
+              ref={localCanvasRef}
+              className={`absolute z-20 -scale-x-100 rounded-md border border-white/30 object-cover shadow-md ${
+                pipFullView ? "right-4 bottom-4 h-32 w-48" : "right-2 bottom-2 h-14 w-20"
+              }`}
+              aria-label="Camera của bạn"
+            />
+          ) : null}
+
           <div
-            className={`text-[11px] tabular-nums ${
-              mainVideoFrame ? "text-white/80" : "text-muted-foreground"
-            }`}
+            className={
+              mainVideoFrame
+                ? "absolute inset-x-0 bottom-0 z-10 flex flex-col items-center bg-linear-to-t from-black/75 via-black/40 to-transparent px-3 pt-4 pb-2 text-white"
+                : "mt-2 flex max-w-full flex-col items-center"
+            }
           >
-            {phase === "active" ? formatCallDuration(elapsedSecs) : "Đang kết nối video…"}
+            <div className="max-w-full truncate text-xs font-semibold">{displayName}</div>
+            <div
+              className={`text-[11px] tabular-nums ${
+                mainVideoFrame ? "text-white/80" : "text-muted-foreground"
+              }`}
+            >
+              {phase === "active" ? formatCallDuration(elapsedSecs) : "Đang kết nối video…"}
+            </div>
+          </div>
+
+          <div className="absolute top-2 left-2 z-10 flex flex-wrap gap-1">
+            {isCameraEnabled ? (
+              <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
+                Camera đang bật
+              </Badge>
+            ) : null}
+          </div>
+
+          <div className="absolute top-1.5 right-1.5 z-10 flex items-center gap-0.5">
+            {!pipFullView ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label={pipExpanded ? "Thu gọn cửa sổ video" : "Mở rộng cửa sổ video"}
+                className="h-7 w-7"
+                onClick={() => setPipExpanded(!pipExpanded)}
+              >
+                {pipExpanded ? (
+                  <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={pipFullView ? "Thoát toàn màn hình" : "Xem toàn màn hình"}
+              className="h-7 w-7"
+              onClick={() => setPipFullView(!pipFullView)}
+            >
+              {pipFullView ? (
+                <Shrink className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <Expand className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Ẩn cửa sổ video nổi"
+              className="h-7 w-7"
+              onClick={() => setPip(false)}
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
           </div>
         </div>
 
-        <div className="absolute top-2 left-2 z-10 flex flex-wrap gap-1">
-          {isCameraEnabled ? (
-            <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
-              Camera đang bật
-            </Badge>
-          ) : null}
-        </div>
-
-        <div className="absolute top-1.5 right-1.5 z-10 flex items-center gap-0.5">
+        <div className="flex items-center justify-center gap-1.5 border-t border-border bg-card px-2.5 py-2">
           <Button
             type="button"
-            variant="ghost"
+            variant={isMuted ? "secondary" : "ghost"}
             size="icon"
-            aria-label={pipExpanded ? "Thu gọn cửa sổ video" : "Mở rộng cửa sổ video"}
-            className="h-7 w-7"
-            onClick={() => setPipExpanded(!pipExpanded)}
+            aria-label={isMuted ? "Bật mic" : "Tắt mic"}
+            aria-pressed={isMuted}
+            disabled={!controlsReady}
+            className="h-8 w-8"
+            onClick={() => void handleToggleMute()}
           >
-            {pipExpanded ? (
-              <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
+            {isMuted ? (
+              <MicOff className="h-4 w-4 text-destructive" aria-hidden="true" />
             ) : (
-              <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <Mic className="h-4 w-4" aria-hidden="true" />
             )}
           </Button>
+
           <Button
             type="button"
-            variant="ghost"
+            variant={isCameraEnabled ? "secondary" : "ghost"}
             size="icon"
-            aria-label="Ẩn cửa sổ video nổi"
-            className="h-7 w-7"
-            onClick={() => setPip(false)}
+            aria-label={isCameraEnabled ? "Tắt camera" : "Bật camera"}
+            aria-pressed={isCameraEnabled}
+            disabled={!controlsReady}
+            className="h-8 w-8"
+            onClick={() => void handleToggleCamera()}
           >
-            <X className="h-3.5 w-3.5" aria-hidden="true" />
+            {isCameraEnabled ? (
+              <Video className="h-4 w-4 text-primary" aria-hidden="true" />
+            ) : (
+              <VideoOff className="h-4 w-4" aria-hidden="true" />
+            )}
+          </Button>
+
+          <Button
+            type="button"
+            variant="destructive"
+            size="icon"
+            aria-label="Kết thúc cuộc gọi"
+            className="h-8 w-8"
+            onClick={() => void handleEndCall()}
+          >
+            <PhoneOff className="h-4 w-4" aria-hidden="true" />
           </Button>
         </div>
-      </div>
-
-      <div className="flex items-center justify-center gap-1.5 border-t border-border bg-card px-2.5 py-2">
-        <Button
-          type="button"
-          variant={isMuted ? "secondary" : "ghost"}
-          size="icon"
-          aria-label={isMuted ? "Bật mic" : "Tắt mic"}
-          aria-pressed={isMuted}
-          disabled={!controlsReady}
-          className="h-8 w-8"
-          onClick={() => void handleToggleMute()}
-        >
-          {isMuted ? (
-            <MicOff className="h-4 w-4 text-destructive" aria-hidden="true" />
-          ) : (
-            <Mic className="h-4 w-4" aria-hidden="true" />
-          )}
-        </Button>
-
-        <Button
-          type="button"
-          variant={isCameraEnabled ? "secondary" : "ghost"}
-          size="icon"
-          aria-label={isCameraEnabled ? "Tắt camera" : "Bật camera"}
-          aria-pressed={isCameraEnabled}
-          disabled={!controlsReady}
-          className="h-8 w-8"
-          onClick={() => void handleToggleCamera()}
-        >
-          {isCameraEnabled ? (
-            <Video className="h-4 w-4 text-primary" aria-hidden="true" />
-          ) : (
-            <VideoOff className="h-4 w-4" aria-hidden="true" />
-          )}
-        </Button>
-
-        <Button
-          type="button"
-          variant="destructive"
-          size="icon"
-          aria-label="Kết thúc cuộc gọi"
-          className="h-8 w-8"
-          onClick={() => void handleEndCall()}
-        >
-          <PhoneOff className="h-4 w-4" aria-hidden="true" />
-        </Button>
-      </div>
-    </aside>
+      </aside>
+    </>
   );
 }
