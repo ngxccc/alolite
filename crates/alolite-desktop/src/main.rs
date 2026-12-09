@@ -36,12 +36,25 @@ const WINDOW_STATE_FLAGS: StateFlags = StateFlags::SIZE
     .union(StateFlags::MAXIMIZED);
 
 fn main() -> anyhow::Result<()> {
-    memory::tune_allocator();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        print_help();
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        write_cli_stdout(&format!("alolite-desktop v{}", env!("CARGO_PKG_VERSION")));
+        return Ok(());
+    }
+
+    memory::tune_allocator();
     let start_hidden = parse_start_hidden_flag(&args);
     let profile_name = parse_profile_arg(&args);
 
     let paths = data_dir::initialize(&args)?;
+    if args.iter().any(|a| a == "--print-data-dir") {
+        write_cli_stdout(&paths.data_dir().display().to_string());
+        return Ok(());
+    }
     logger::install_panic_hook(paths.crash_log_file());
 
     let (dump, dump_raw) = logger::parse_http_dump_flags(&args);
@@ -478,4 +491,63 @@ fn main() -> anyhow::Result<()> {
     });
 
     Ok(())
+}
+
+#[allow(
+    clippy::print_stdout,
+    reason = "explicit CLI stdout for --help, --version, --print-data-dir"
+)]
+fn write_cli_stdout(text: &str) {
+    println!("{text}");
+}
+
+fn format_help_text() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    format!(
+        "alolite-desktop v{version}\n\
+Ứng dụng desktop AloLite (Tauri v2 + Rust Core).\n\n\
+CÁCH DÙNG:\n\
+    alolite-desktop [TÙY CHỌN]\n\n\
+CÁC CỜ LỆNH:\n\
+    -h, --help                Hiển thị thông tin trợ giúp này và thoát\n\
+    -V, --version             Hiển thị phiên bản ứng dụng\n\
+        --data-dir <PATH>     Chỉ định thư mục lưu trữ dữ liệu phiên\n\
+        --profile <NAME>      Chọn hồ sơ tài khoản riêng biệt\n\
+        --print-data-dir      In đường dẫn thư mục lưu trữ và thoát\n\
+        --start-hidden        Khởi động ẩn vào khay hệ thống (alias: --hidden)\n\
+        --dev                 Bật chế độ DevTools (log mặc định *:info)\n\
+    -v, --verbose             Bật log debug chi tiết (*:debug)\n\
+        --log <SPEC>          Lọc log theo tag/level (ưu tiên hơn ALOLITE_LOG)\n\
+        --log-file <PATH|auto|0> Ghi log ra tệp xoay vòng 5 MiB (mặc định: auto -> <data_dir>/alolite.log)\n\
+        --dump-http           Lưu gói HTTP đã giải mã vào <data_dir>/dump/ (alias: -d, --dump)\n\
+        --dump-http-raw       Lưu gói HTTP nguyên bản vào <data_dir>/dump/ (alias: --dump-raw)\n\
+        --api-port <PORT>     Mở local HTTP API trên cổng chỉ định\n\
+        --screenshot          Chụp ảnh màn hình và đính kèm vào khung chat\n\
+        --screenshot-save     Chụp ảnh màn hình và lưu tệp\n\n\
+BIẾN MÔI TRƯỜNG:\n\
+    ALOLITE_LOG=<SPEC>               Lọc log theo tag/level (vd: *:trace hoặc call:trace,ws:trace,*:debug)\n\
+    ALOLITE_LOG_FILE=<PATH|auto|1|0> Ghi log ra tệp ('auto'/'1' -> <data_dir>/alolite.log; '0' tắt)\n\
+    ALOLITE_CALL_DEBUG=<1|0>         Ghi log chi tiết cuộc gọi ra <data_dir>/call_debug.log\n\
+    ALOLITE_CALL_DUMP_WAV=<1|0>      Bật dump âm thanh WAV khi gọi (kèm call_debug.log)\n\
+    ALOLITE_API_PORT=<PORT>          Cổng local HTTP API (nếu không truyền --api-port)"
+    )
+}
+
+fn print_help() {
+    write_cli_stdout(&format_help_text());
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::format_help_text;
+
+    #[test]
+    fn help_text_lists_logging_and_call_debug_flags() {
+        let help = format_help_text();
+        assert!(help.contains("--help"));
+        assert!(help.contains("--version"));
+        assert!(help.contains("--dump-http"));
+        assert!(help.contains("ALOLITE_LOG"));
+        assert!(help.contains("ALOLITE_CALL_DEBUG"));
+    }
 }
