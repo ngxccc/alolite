@@ -105,7 +105,7 @@ Priority: optional\n\
 Architecture: amd64\n\
 Depends: libc6 (>= 2.38), libgtk-3-0, libwebkit2gtk-4.1-0, libsoup-3.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-libav\n\
 Recommends: zenity, xclip, wl-clipboard, fonts-noto-core, gstreamer1.0-plugins-bad\n\
-Maintainer: ngxc <ngoc.dev@gmail.com>\n\
+Maintainer: ngxc <ngxc.dev@gmail.com>\n\
 Description: Lightweight native desktop messaging client written in Rust + Tauri\n"
     )
 }
