@@ -52,6 +52,9 @@ impl OpusEncoderBackend for NullOpusEncoder {
     }
 }
 
+#[cfg(all(alolite_call_native, target_os = "windows"))]
+extern crate opusic_sys;
+
 #[cfg(alolite_call_native)]
 mod libopus {
     use super::*;

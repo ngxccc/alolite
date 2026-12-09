@@ -9,6 +9,7 @@ mod memory;
 mod notifications;
 mod screenshot;
 mod state;
+mod system_theme;
 mod tray;
 mod tray_host;
 #[cfg(any(windows, test))]
@@ -261,6 +262,7 @@ fn main() -> anyhow::Result<()> {
 
             screenshot::register_global_shortcut(app.handle());
             idle::spawn_idle_watcher(app.handle().clone());
+            system_theme::spawn_theme_watcher(app.handle().clone());
 
             #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
             if !has_custom_profile {
@@ -460,6 +462,15 @@ fn main() -> anyhow::Result<()> {
                     reason = "bounded wait for CoreEngine::shutdown during RunEvent::Exit"
                 )]
                 let _ = done_rx.recv_timeout(Duration::from_millis(800));
+            }
+            if !alolite_core::services::call_media::teardown::wait_for_media_threads(
+                Duration::from_millis(800),
+            ) {
+                logger::log_tag(
+                    "call",
+                    logger::LogLevel::Warn,
+                    "media worker threads did not finish within 800ms during exit",
+                );
             }
             logger::flush_log_file();
         }

@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { toast as sonnerToast } from "sonner";
 import {
@@ -91,15 +92,45 @@ export function App() {
     typeof navigator === "undefined" ? true : navigator.onLine,
   );
 
+  const [osTheme, setOsTheme] = useState<"dark" | "light" | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const mq = window.matchMedia("(prefers-color-scheme: light)");
+    const onMqChange = (e: MediaQueryListEvent) => {
+      if (active) setOsTheme(e.matches ? "light" : "dark");
+    };
+    mq.addEventListener("change", onMqChange);
+
+    let unlisten: (() => void) | undefined;
+    void listen<"dark" | "light">("alolite://system-theme", (event) => {
+      if (active) {
+        setOsTheme(event.payload);
+      }
+    }).then((fn) => {
+      if (active) {
+        unlisten = fn;
+      } else {
+        fn();
+      }
+    });
+
+    return () => {
+      active = false;
+      mq.removeEventListener("change", onMqChange);
+      unlisten?.();
+    };
+  }, []);
+
   useEffect(() => {
     const resolved =
-      themeMode === "system" && window.matchMedia("(prefers-color-scheme: light)").matches
+      themeMode === "light"
         ? "light"
-        : themeMode === "light"
-          ? "light"
-          : "dark";
+        : themeMode === "dark"
+          ? "dark"
+          : osTheme ?? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
     document.documentElement.setAttribute("data-theme", resolved);
-  }, [themeMode]);
+  }, [themeMode, osTheme]);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-font-size", fontSize);

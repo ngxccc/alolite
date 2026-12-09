@@ -1068,21 +1068,21 @@ mod native_openh264 {
 #[cfg(alolite_call_native)]
 pub use native_openh264::{is_openh264_available, OpenH264Decoder, OpenH264Encoder};
 
-#[cfg(alolite_call_native)]
+#[cfg(all(alolite_call_native, target_os = "linux"))]
 fn is_valid_v4l2_device_id(device_id: &str) -> bool {
     device_id
         .strip_prefix("/dev/video")
         .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
 }
 
-#[cfg(alolite_call_native)]
+#[cfg(all(alolite_call_native, target_os = "linux"))]
 pub struct V4l2FfmpegCamera {
     stop_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
     rx: std::sync::mpsc::Receiver<I420Frame>,
     reader_thread: Option<std::thread::JoinHandle<()>>,
 }
 
-#[cfg(alolite_call_native)]
+#[cfg(all(alolite_call_native, target_os = "linux"))]
 impl V4l2FfmpegCamera {
     pub fn open(device_id: &str, width: u32, height: u32, fps: u32) -> Result<Self> {
         use std::io::Read;
@@ -1143,9 +1143,11 @@ impl V4l2FfmpegCamera {
         let expected_len = I420Frame::expected_len(width, height);
         let frame_step_ms = u64::from(1000 / fps.max(1));
 
+        let cam_thread_guard = crate::services::call_media::teardown::track_thread();
         let reader_thread = std::thread::Builder::new()
             .name("alolite-v4l2-cam".to_string())
             .spawn(move || {
+                let _thread_guard = cam_thread_guard;
                 let mut buf = vec![0u8; expected_len];
                 let mut frame_index: u64 = 0;
                 while !stop_clone.load(std::sync::atomic::Ordering::Acquire) {
@@ -1185,7 +1187,7 @@ impl V4l2FfmpegCamera {
     }
 }
 
-#[cfg(alolite_call_native)]
+#[cfg(all(alolite_call_native, target_os = "linux"))]
 impl Drop for V4l2FfmpegCamera {
     fn drop(&mut self) {
         self.stop_flag
@@ -1200,7 +1202,7 @@ impl Drop for V4l2FfmpegCamera {
     }
 }
 
-#[cfg(alolite_call_native)]
+#[cfg(all(alolite_call_native, target_os = "linux"))]
 impl CameraBackend for V4l2FfmpegCamera {
     fn read_i420_frame(&mut self) -> Result<Option<I420Frame>> {
         match self.rx.try_recv() {

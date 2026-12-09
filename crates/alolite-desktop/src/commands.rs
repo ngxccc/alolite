@@ -390,13 +390,26 @@ pub async fn copy_image_to_clipboard(url: String) -> Result<(), CoreErrorDto> {
     };
 
     tokio::task::spawn_blocking(move || {
-        let img = image::load_from_memory(&bytes).map_err(|e| {
-            CoreErrorDto::with_reason(
-                CoreErrorCode::Internal,
-                CoreErrorReason::ClipboardImageDecodeFailed,
-                format!("failed to decode clipboard image: {e}"),
-            )
-        })?;
+        let img = match image::load_from_memory(&bytes) {
+            Ok(img) => img,
+            Err(e) if alolite_core::services::heic::is_heif_brand(&bytes) => {
+                alolite_core::services::heic::decode_heic_to_dynamic_image(&bytes, 8_192, 8_192)
+                    .map_err(|_| {
+                        CoreErrorDto::with_reason(
+                            CoreErrorCode::Internal,
+                            CoreErrorReason::ClipboardImageDecodeFailed,
+                            format!("failed to decode clipboard HEIC image: {e}"),
+                        )
+                    })?
+            }
+            Err(e) => {
+                return Err(CoreErrorDto::with_reason(
+                    CoreErrorCode::Internal,
+                    CoreErrorReason::ClipboardImageDecodeFailed,
+                    format!("failed to decode clipboard image: {e}"),
+                ));
+            }
+        };
         let rgba = img.to_rgba8();
         let (width, height) = rgba.dimensions();
         let lock = CLIPBOARD_HANDLE.get_or_init(|| Mutex::new(None));
