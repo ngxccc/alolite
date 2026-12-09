@@ -104,9 +104,11 @@ pub fn start_at_path(
     let (tx, rx) = mpsc::sync_channel::<WavDumpMsg>(CHANNEL_CAPACITY);
     let tx_render = tx.clone();
 
+    let wav_thread_guard = super::teardown::track_thread();
     let handle = std::thread::Builder::new()
         .name("alolite-wav-dump".to_string())
         .spawn(move || {
+            let _thread_guard = wav_thread_guard;
             let mut writer = BufWriter::new(file);
             let mut cap_q: VecDeque<([i16; FRAME_SAMPLES], [i16; FRAME_SAMPLES])> = VecDeque::new();
             let mut ren_q: VecDeque<[i16; FRAME_SAMPLES]> = VecDeque::new();

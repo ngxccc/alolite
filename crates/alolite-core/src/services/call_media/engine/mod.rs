@@ -195,8 +195,8 @@ where
             return None;
         }
         use super::{
-            Apm, AudioLeveler, LevelerConfig, PcmGainLimiter, PulseCapture, CHANNELS,
-            SAMPLE_RATE_HZ,
+            media_timer, teardown, Apm, AudioLeveler, LevelerConfig, NativeCapture, PcmGainLimiter,
+            CHANNELS, SAMPLE_RATE_HZ,
         };
         let stop_flag = Arc::new(AtomicBool::new(false));
         let stop_worker = Arc::clone(&stop_flag);
@@ -204,10 +204,13 @@ where
         let ai_ns_flag = Arc::clone(&levels.ai_noise_suppression);
         let vol_pct = Arc::clone(&levels.mic_volume_pct);
         let spk_gain = Arc::clone(&levels.live_spk_gain_pct);
+        let mic_thread_guard = teardown::track_thread();
         let thread = std::thread::Builder::new()
             .name("alolite-mic-test".to_string())
             .spawn(move || {
-                let mut cap = match PulseCapture::open(norm_mic.as_deref()) {
+                let _thread_guard = mic_thread_guard;
+                let _media_timer = media_timer::acquire();
+                let mut cap = match NativeCapture::open(norm_mic.as_deref()) {
                     Ok(c) => c,
                     Err(_) => return,
                 };

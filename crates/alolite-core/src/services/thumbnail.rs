@@ -67,6 +67,19 @@ fn bounded_reader(bytes: &[u8]) -> Result<ImageReader<Cursor<&[u8]>>, MediaError
 
 /// Decodes an image with strict dimension/allocation limits and applies EXIF orientation.
 pub fn decode_bounded_image(bytes: &[u8]) -> Result<DynamicImage, MediaError> {
+    if bytes.is_empty() {
+        return Err(MediaError::Decoder);
+    }
+    if bytes.len() > PREVIEW_LIMIT {
+        return Err(MediaError::TooLarge);
+    }
+    if crate::services::heic::is_heif_brand(bytes) {
+        return crate::services::heic::decode_heic_to_dynamic_image(
+            bytes,
+            MAX_SOURCE_DIMENSION,
+            MAX_SOURCE_DIMENSION,
+        );
+    }
     let reader = bounded_reader(bytes)?;
     let mut decoder = reader.into_decoder().map_err(map_image_err)?;
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);

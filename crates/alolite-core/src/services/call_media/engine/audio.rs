@@ -102,10 +102,10 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
     use std::sync::atomic::AtomicI32;
 
     use crate::services::call_media::{
-        normalize_device_id,
+        media_timer, normalize_device_id, teardown,
         wav_dump::{self, WavDumpMsg},
-        Apm, AudioLeveler, LevelerConfig, PcmGainLimiter, PopOutcome, PulseCapture, PulsePlayback,
-        CHANNELS, SAMPLE_RATE_HZ,
+        Apm, AudioLeveler, LevelerConfig, NativeCapture, NativePlayback, PcmGainLimiter,
+        PopOutcome, CHANNELS, SAMPLE_RATE_HZ,
     };
 
     let AudioThreadsConfig {
@@ -162,9 +162,12 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
     let cap_apm = apm.as_ref().map(Arc::clone);
     let cap_lat_out = Arc::clone(&cap_latency_ms);
     let cap_far_active = Arc::clone(&far_active);
+    let cap_thread_guard = teardown::track_thread();
     let cap_handle = std::thread::spawn(move || {
-        let open_cap = |mic: Option<&str>| -> Option<PulseCapture> {
-            match PulseCapture::open(normalize_device_id(mic)) {
+        let _thread_guard = cap_thread_guard;
+        let _media_timer = media_timer::acquire();
+        let open_cap = |mic: Option<&str>| -> Option<NativeCapture> {
+            match NativeCapture::open(normalize_device_id(mic)) {
                 Ok(c) => {
                     crate::logger::call_debug(&format!(
                         "[DEBUG-call] capture_open ok mic={:?}",
@@ -179,7 +182,7 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
                     ));
                     crate::logger::log_error(
                         "call::audio",
-                        &format!("PulseCapture open failed: {e}"),
+                        &format!("NativeCapture open failed: {e}"),
                     );
                     None
                 }
@@ -295,7 +298,7 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
             }
 
             if last_stats_at.elapsed() >= Duration::from_secs(1) {
-                if let Some(us) = capture.as_ref().and_then(PulseCapture::latency_us) {
+                if let Some(us) = capture.as_ref().and_then(NativeCapture::latency_us) {
                     let ms = i32::try_from((us / 1000).min(200)).unwrap_or(20);
                     cap_lat_out.store(ms, Ordering::Relaxed);
                 }
@@ -313,9 +316,12 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
     });
 
     let pb_pending = Arc::clone(&pending_devices);
+    let pb_thread_guard = teardown::track_thread();
     let pb_handle = std::thread::spawn(move || {
-        let open_pb = |spk: Option<&str>| -> Option<PulsePlayback> {
-            match PulsePlayback::open(normalize_device_id(spk)) {
+        let _thread_guard = pb_thread_guard;
+        let _media_timer = media_timer::acquire();
+        let open_pb = |spk: Option<&str>| -> Option<NativePlayback> {
+            match NativePlayback::open(normalize_device_id(spk)) {
                 Ok(p) => {
                     crate::logger::call_debug(&format!(
                         "[DEBUG-call] playback_open ok spk={:?}",
@@ -330,7 +336,7 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
                     ));
                     crate::logger::log_error(
                         "call::audio",
-                        &format!("PulsePlayback open failed: {e}"),
+                        &format!("NativePlayback open failed: {e}"),
                     );
                     None
                 }
@@ -468,7 +474,7 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
             }
 
             if last_stats_at.elapsed() >= Duration::from_secs(1) {
-                if let Some(us) = playback.as_ref().and_then(PulsePlayback::latency_us) {
+                if let Some(us) = playback.as_ref().and_then(NativePlayback::latency_us) {
                     let ms = i32::try_from((us / 1000).min(200)).unwrap_or(60);
                     pb_latency_ms.store(ms, Ordering::Relaxed);
                 }

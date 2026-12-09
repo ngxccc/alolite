@@ -201,7 +201,7 @@ pub(super) fn create_video_encoder(
 pub(super) fn create_video_camera(
     audio_mode: CallAudioMode,
 ) -> Box<dyn crate::services::call_media::video::CameraBackend> {
-    #[cfg(alolite_call_native)]
+    #[cfg(all(alolite_call_native, target_os = "linux"))]
     if audio_mode == CallAudioMode::System {
         if let Some(dev) = crate::services::call_media::video::list_camera_devices()
             .into_iter()

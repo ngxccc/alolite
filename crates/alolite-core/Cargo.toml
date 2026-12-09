@@ -11,7 +11,7 @@ description = "UI-independent Zalo protocol, CoreEngine, SQLite store, and MCP r
 
 [features]
 default = []
-call = ["dep:pkg-config", "dep:cc", "dep:sonora", "dep:alolite-deepfilternet"]
+call = ["dep:pkg-config", "dep:cc", "dep:sonora", "dep:alolite-deepfilternet", "dep:opusic-sys"]
 
 [[bin]]
 name = "alolite-mcp"
@@ -90,6 +90,14 @@ sonora = { version = "0.3", optional = true }
 # Local SQLite Storage
 rusqlite = { version = "0.43", default-features = false, features = ["bundled-sqlcipher", "cache"] }
 specta = { version = "2.0.0-rc.28", features = ["derive", "serde_json"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+opusic-sys = { version = "0.7.9", optional = true }
+windows = { version = "0.62", features = [
+  "Win32_System_Com",
+  "Win32_Graphics_Imaging",
+  "Win32_System_Com_StructuredStorage",
+] }
 
 [dev-dependencies]
 specta-serde = "0.0.15"

@@ -11,21 +11,22 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(alolite_call_native)");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_CALL");
 
-    let is_linux = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux");
-    if std::env::var_os("CARGO_FEATURE_CALL").is_some() && is_linux {
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let is_supported_os = matches!(target_os.as_str(), "linux" | "windows");
+    if std::env::var_os("CARGO_FEATURE_CALL").is_some() && is_supported_os {
         println!("cargo:rustc-cfg=alolite_call_native");
         #[cfg(feature = "call")]
-        link_call_media_libs();
+        link_call_media_libs(&target_os);
     }
 }
 
 #[cfg(feature = "call")]
-fn link_call_media_libs() {
-    pkg_config::Config::new()
-        .probe("opus")
-        .expect("system library `opus` (libopus-dev) is required when feature `call` is enabled");
+fn link_call_media_libs(target_os: &str) {
+    if target_os == "linux" {
+        pkg_config::Config::new().probe("opus").expect(
+            "system library `opus` (libopus-dev) is required when feature `call` is enabled",
+        );
 
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
         pkg_config::Config::new()
             .probe("libpulse-simple")
             .expect(
