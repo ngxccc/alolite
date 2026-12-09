@@ -111,6 +111,7 @@ function makeSettings(): AppSettings {
     block_typing: false,
     block_delivered: false,
     block_seen: false,
+    anonymise_file_names: false,
     allow_call_from: "Bạn bè",
     allow_search_by_phone: true,
     friend_src_qr: true,

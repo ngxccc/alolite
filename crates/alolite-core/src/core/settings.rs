@@ -74,6 +74,9 @@ pub struct AppSettings {
     pub preserve_recalled_messages: bool,
     #[serde(default)]
     pub clean_outgoing_links: bool,
+    /// Replace original attachment filenames with a random hex name (preserving extension) before upload.
+    #[serde(default)]
+    pub anonymise_file_names: bool,
 }
 
 impl Default for AppSettings {
@@ -148,6 +151,7 @@ impl Default for AppSettings {
             show_stranger_msg_directly: true,
             preserve_recalled_messages: true,
             clean_outgoing_links: false,
+            anonymise_file_names: false,
         }
     }
 }

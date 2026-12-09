@@ -7,7 +7,6 @@ use super::CoreEngine;
 use crate::clock::unix_now;
 use crate::core::events::CoreEvent;
 use crate::core::ipc::CoreErrorDto;
-use crate::protocol::messaging::attachments::send_attachment;
 use crate::protocol::messaging::gifs::{
     send_gif_bytes_chunked_with_meta, send_gif_with_client_id, MAX_EXTERNAL_GIF_BYTES,
 };
@@ -960,7 +959,19 @@ impl CoreEngine {
             return;
         }
         let s = self.session_snapshot();
-        let res = send_attachment(&s, &to_id, is_group, &path, &caption).await;
+        let anon_name = self
+            .settings()
+            .anonymise_file_names
+            .then(|| crate::protocol::messaging::attachments::anonymise_file_name(&fname));
+        let res = crate::protocol::messaging::attachments::send_attachment_with_name(
+            &s,
+            &to_id,
+            is_group,
+            &path,
+            &caption,
+            anon_name.as_deref(),
+        )
+        .await;
         if self.store.current_epoch() != start_epoch {
             return;
         }

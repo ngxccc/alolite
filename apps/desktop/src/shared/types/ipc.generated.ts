@@ -109,6 +109,8 @@ export type AppSettings = {
 	show_stranger_msg_directly: boolean,
 	preserve_recalled_messages: boolean,
 	clean_outgoing_links: boolean,
+	/**  Replace original attachment filenames with a random hex name (preserving extension) before upload. */
+	anonymise_file_names: boolean,
 };
 
 export type AudioDeviceInfo = {

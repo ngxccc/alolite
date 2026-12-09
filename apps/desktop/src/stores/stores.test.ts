@@ -312,6 +312,7 @@ function sampleSettings(overrides: Partial<AppSettings> = {}): AppSettings {
     auto_check_updates: true,
     auto_install_updates: false,
     clean_outgoing_links: false,
+    anonymise_file_names: false,
     skipped_update_version: "",
     multi_profile_name: "",
     info_drawer_open: false,
