@@ -36,6 +36,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libopus-dev \
     libpulse-dev \
     libwebrtc-audio-processing-dev \
+    libopenh264-dev \
     # WebKitGTK and GUI desktop dependencies for Tauri v2
     libwebkit2gtk-4.1-dev \
     libsoup-3.0-dev \
