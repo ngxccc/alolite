@@ -167,8 +167,8 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
         </div>
         <Separator />
         <SwitchRow
-          label="Khử nhiễu AI (DeepFilterNet3)"
-          desc="Dùng mạng nơ-ron chạy cục bộ để lọc tiếng quạt, gõ phím và tạp âm nền khi gọi thoại"
+          label="Khử nhiễu AI"
+          desc="Tự động lọc tiếng quạt, gõ phím và tạp âm nền khi gọi thoại"
           checked={settings.ai_noise_suppression}
           disabled={!voiceCallSupported}
           onChange={(v) => updateSettings({ ai_noise_suppression: v })}
