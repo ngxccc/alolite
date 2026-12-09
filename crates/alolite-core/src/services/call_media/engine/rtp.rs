@@ -187,13 +187,15 @@ pub(super) fn create_video_decoder(
     Box::new(crate::services::call_media::video::NullVideoDecoder::default())
 }
 
-pub(super) fn create_video_encoder(
+pub(super) fn create_video_encoder_with_size(
+    width: u32,
+    height: u32,
 ) -> Box<dyn crate::services::call_media::video::VideoEncoderBackend> {
     #[cfg(target_os = "windows")]
     if let Ok(enc) = crate::services::call_media::video::MfH264Encoder::new(
-        crate::services::call_media::video::DEFAULT_VIDEO_WIDTH,
-        crate::services::call_media::video::DEFAULT_VIDEO_HEIGHT,
-        500_000,
+        width,
+        height,
+        crate::services::call_media::video::DEFAULT_VIDEO_BITRATE_BPS,
         crate::services::call_media::video::DEFAULT_VIDEO_FPS,
     ) {
         return Box::new(enc);
@@ -201,15 +203,24 @@ pub(super) fn create_video_encoder(
     #[cfg(alolite_call_native)]
     if crate::services::call_media::video::is_openh264_available() {
         if let Ok(enc) = crate::services::call_media::video::OpenH264Encoder::new(
-            crate::services::call_media::video::DEFAULT_VIDEO_WIDTH,
-            crate::services::call_media::video::DEFAULT_VIDEO_HEIGHT,
-            500_000,
+            width,
+            height,
+            crate::services::call_media::video::DEFAULT_VIDEO_BITRATE_BPS,
             crate::services::call_media::video::DEFAULT_VIDEO_FPS,
         ) {
             return Box::new(enc);
         }
     }
+    let _ = (width, height);
     Box::new(crate::services::call_media::video::NullVideoEncoder::default())
+}
+
+pub(super) fn create_video_encoder(
+) -> Box<dyn crate::services::call_media::video::VideoEncoderBackend> {
+    create_video_encoder_with_size(
+        crate::services::call_media::video::DEFAULT_VIDEO_WIDTH,
+        crate::services::call_media::video::DEFAULT_VIDEO_HEIGHT,
+    )
 }
 
 pub(super) fn create_video_camera(
