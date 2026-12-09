@@ -480,7 +480,8 @@ impl CallSignalWireData {
         }
         let mut ext = ExtendData::default();
         if let Some(zrtc) = parse_json_object_field(self.zrtc_config.as_ref()) {
-            if let Some(mode) = wire::val_u64(zrtc.get("srtpMode")).and_then(|m| u8::try_from(m).ok())
+            if let Some(mode) =
+                wire::val_u64(zrtc.get("srtpMode")).and_then(|m| u8::try_from(m).ok())
             {
                 ext.srtp_mode = mode;
             }
