@@ -41,10 +41,21 @@ fn link_call_media_libs() {
 fn compile_webrtc_apm() {
     println!("cargo:rerun-if-changed=src/services/call_media/c_apm.cpp");
 
-    let has_webrtc = std::process::Command::new("pkg-config")
+    let pkg_name = if std::process::Command::new("pkg-config")
         .args(["--exists", "webrtc-audio-processing-1"])
         .status()
-        .is_ok_and(|s| s.success());
+        .is_ok_and(|s| s.success())
+    {
+        Some(("webrtc-audio-processing-1", false))
+    } else if std::process::Command::new("pkg-config")
+        .args(["--exists", "webrtc-audio-processing"])
+        .status()
+        .is_ok_and(|s| s.success())
+    {
+        Some(("webrtc-audio-processing", true))
+    } else {
+        None
+    };
 
     let mut build = cc::Build::new();
     build
@@ -53,9 +64,9 @@ fn compile_webrtc_apm() {
         .warnings(false)
         .file("src/services/call_media/c_apm.cpp");
 
-    if has_webrtc {
+    if let Some((pkg, is_v03)) = pkg_name {
         let cflags_out = std::process::Command::new("pkg-config")
-            .args(["--cflags", "webrtc-audio-processing-1"])
+            .args(["--cflags", pkg])
             .output()
             .ok();
         let mut added_include = false;
@@ -71,9 +82,16 @@ fn compile_webrtc_apm() {
             }
         }
         if !added_include {
-            build.include("/usr/include/webrtc-audio-processing-1");
+            build.include(if is_v03 {
+                "/usr/include/webrtc_audio_processing"
+            } else {
+                "/usr/include/webrtc-audio-processing-1"
+            });
         }
 
+        if is_v03 {
+            build.define("HAS_WEBRTC_APM_03", None);
+        }
         build
             .define("HAS_WEBRTC_APM", None)
             .define("WEBRTC_POSIX", None)
@@ -82,7 +100,7 @@ fn compile_webrtc_apm() {
         build.compile("alolite_apm");
 
         let libdir = std::process::Command::new("pkg-config")
-            .args(["--variable=libdir", "webrtc-audio-processing-1"])
+            .args(["--variable=libdir", pkg])
             .output()
             .ok()
             .filter(|o| o.status.success())
@@ -91,16 +109,16 @@ fn compile_webrtc_apm() {
             });
         let is_static = !libdir.is_empty()
             && std::path::Path::new(&libdir)
-                .join("libwebrtc-audio-processing-1.a")
+                .join(format!("lib{pkg}.a"))
                 .exists()
             && !std::path::Path::new(&libdir)
-                .join("libwebrtc-audio-processing-1.so")
+                .join(format!("lib{pkg}.so"))
                 .exists();
 
         let libs_args = if is_static {
-            vec!["--libs", "--static", "webrtc-audio-processing-1"]
+            vec!["--libs", "--static", pkg]
         } else {
-            vec!["--libs", "webrtc-audio-processing-1"]
+            vec!["--libs", pkg]
         };
         let libs_out = std::process::Command::new("pkg-config")
             .args(&libs_args)
@@ -112,7 +130,7 @@ fn compile_webrtc_apm() {
                 if let Some(dir) = flag.strip_prefix("-L") {
                     println!("cargo:rustc-link-search=native={dir}");
                 } else if let Some(lib) = flag.strip_prefix("-l") {
-                    if is_static && lib == "webrtc-audio-processing-1" {
+                    if is_static && lib == pkg {
                         println!("cargo:rustc-link-lib=static={lib}");
                     } else {
                         println!("cargo:rustc-link-lib={lib}");
@@ -122,11 +140,11 @@ fn compile_webrtc_apm() {
             }
         }
         if !added_lib {
-            println!("cargo:rustc-link-lib=webrtc-audio-processing-1");
+            println!("cargo:rustc-link-lib={pkg}");
         }
     } else {
         println!(
-            "cargo:warning=webrtc-audio-processing-1 not found via pkg-config; compiling APM stubs"
+            "cargo:warning=webrtc-audio-processing-1 / webrtc-audio-processing not found via pkg-config; compiling APM stubs"
         );
         build.compile("alolite_apm");
     }
@@ -143,12 +161,18 @@ fn compile_openh264() {
         .std("c++17")
         .file("src/services/call_media/c_openh264.cpp");
 
-    if let Ok(lib) = pkg_config::Config::new().probe("openh264") {
+    if let Ok(lib) = pkg_config::Config::new()
+        .cargo_metadata(false)
+        .probe("openh264")
+    {
         for inc in &lib.include_paths {
             build.include(inc);
         }
         build.define("HAS_OPENH264", None);
         build.compile("alolite_openh264");
+        if let Err(err) = pkg_config::Config::new().probe("openh264") {
+            println!("cargo:warning=failed to emit openh264 link metadata: {err}");
+        }
     } else {
         println!("cargo:warning=openh264 not found via pkg-config; compiling OpenH264 stubs");
         build.compile("alolite_openh264");
