@@ -64,7 +64,7 @@ impl Session {
     }
 
     pub(crate) fn dump_exchange(&self, method: &str, url: &str, status: u16, body: &str) {
-        let dir = self.paths.dump_dir();
+        let dir = self.dump_session_dir();
         if let Err(e) = std::fs::create_dir_all(&dir) {
             crate::logger::log_tag(
                 "http",
@@ -87,6 +87,7 @@ impl Session {
         let body_json =
             serde_json::from_str::<Value>(body).unwrap_or_else(|_| Value::String(body.to_string()));
         let doc = serde_json::json!({
+            "timestamp": crate::logger::format_local_iso_timestamp(crate::clock::unix_now()),
             "method": method,
             "url": self.logged_url(url).as_str(),
             "status": status,

@@ -68,6 +68,12 @@ pub struct Session {
     /// Skip URL redaction in dumps (needed to reproduce signature failures).
     #[zeroize(skip)]
     pub dump_raw: bool,
+    /// Local date slug (`YYYY-MM-DD`) fixed at session creation so HTTP dumps group by day.
+    #[zeroize(skip)]
+    pub(crate) dump_session_date: String,
+    /// Local time slug (`HHMMSS`) fixed at session creation so HTTP dumps group by run.
+    #[zeroize(skip)]
+    pub(crate) dump_session_time: String,
     /// `Some(epoch)` once the server has refused these credentials (#21).
     #[zeroize(skip)]
     pub expired_at: Option<i64>,
@@ -95,6 +101,8 @@ impl Session {
     pub fn new(paths: AppPaths, dump: bool, dump_raw: bool) -> Result<Self> {
         let jar = Arc::new(Jar::default());
         let http = build_http_client(&jar)?;
+        let (dump_session_date, dump_session_time) =
+            crate::logger::format_local_date_and_time_slugs(crate::clock::unix_now());
         Ok(Self {
             paths,
             http,
@@ -110,6 +118,8 @@ impl Session {
             backup_dkey: None,
             dump,
             dump_raw,
+            dump_session_date,
+            dump_session_time,
             expired_at: None,
             companion_ik: None,
             companion_priv: None,
@@ -130,6 +140,16 @@ impl Session {
 
     pub(crate) fn set_paths(&mut self, paths: AppPaths) {
         self.paths = paths;
+    }
+
+    /// Per-session HTTP dump directory: `<data_dir>/logs/dump/<YYYY-MM-DD>/<HHMMSS>-pid<N>`.
+    #[must_use]
+    pub fn dump_session_dir(&self) -> std::path::PathBuf {
+        self.paths.dump_session_dir(
+            &self.dump_session_date,
+            &self.dump_session_time,
+            std::process::id(),
+        )
     }
 
     /// Returns raw `data.dkey` when available, falling back to `login.uin` for `.zl.zip` decryption.
