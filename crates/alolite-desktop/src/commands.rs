@@ -178,6 +178,73 @@ pub async fn list_camera_devices(
 }
 
 #[tauri::command]
+pub async fn subscribe_call_video_stream(
+    state: State<'_, AppCoreState>,
+    prefer_h264_passthrough: bool,
+    on_frame: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>,
+) -> Result<(), CoreErrorDto> {
+    let hub = state.engine.call_video_hub();
+    let mut sub = hub.subscribe(prefer_h264_passthrough);
+    let generation = sub.generation;
+
+    tokio::spawn(async move {
+        if let Some(frame) = sub.local_yuv.borrow_and_update().clone() {
+            if on_frame
+                .send(tauri::ipc::InvokeResponseBody::Raw((*frame).clone()))
+                .is_err()
+            {
+                return;
+            }
+        }
+        if let Some(frame) = sub.remote_yuv.borrow_and_update().clone() {
+            if on_frame
+                .send(tauri::ipc::InvokeResponseBody::Raw((*frame).clone()))
+                .is_err()
+            {
+                return;
+            }
+        }
+        loop {
+            if !hub.is_current_generation(generation) {
+                break;
+            }
+            tokio::select! {
+                res = sub.local_yuv.changed() => {
+                    if res.is_err() {
+                        break;
+                    }
+                    if let Some(frame) = sub.local_yuv.borrow_and_update().clone() {
+                        if on_frame.send(tauri::ipc::InvokeResponseBody::Raw((*frame).clone())).is_err() {
+                            break;
+                        }
+                    }
+                }
+                res = sub.remote_yuv.changed() => {
+                    if res.is_err() {
+                        break;
+                    }
+                    if let Some(frame) = sub.remote_yuv.borrow_and_update().clone() {
+                        if on_frame.send(tauri::ipc::InvokeResponseBody::Raw((*frame).clone())).is_err() {
+                            break;
+                        }
+                    }
+                }
+                maybe_h264 = sub.remote_h264.recv() => {
+                    let Some(frame) = maybe_h264 else {
+                        break;
+                    };
+                    if on_frame.send(tauri::ipc::InvokeResponseBody::Raw(frame)).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn open_path_in_os(
     state: State<'_, AppCoreState>,
     path: String,

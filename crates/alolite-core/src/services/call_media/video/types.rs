@@ -1,5 +1,17 @@
 use anyhow::Result;
 
+use super::constants::{
+    MAX_VIDEO_FRAME_DIM, MAX_VIDEO_WIRE_H264_BYTES, VIDEO_WIRE_FLAG_KEYFRAME,
+    VIDEO_WIRE_HEADER_LEN, VIDEO_WIRE_MAGIC, VIDEO_WIRE_VERSION,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum VideoPixelFormat {
+    I420 = 0,
+    Nv12 = 1,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct I420Frame {
     pub width: u32,
@@ -33,57 +45,250 @@ impl I420Frame {
     }
 }
 
-/// Maximum frame width or height accepted for RGBA IPC conversion (1080p cap).
-pub const MAX_VIDEO_FRAME_DIM: u32 = 1920;
+/// Raw YUV 4:2:0 video frame supporting both planar `I420` and semi-planar `NV12`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoFrame {
+    pub width: u32,
+    pub height: u32,
+    pub format: VideoPixelFormat,
+    pub data: Vec<u8>,
+    pub timestamp_ms: u64,
+}
 
-/// Converts a planar `I420` (`YUV420p`) frame into tightly packed `RGBA8` bytes (BT.601).
-///
-/// Rejects zero, odd, or oversized (`> MAX_VIDEO_FRAME_DIM`) dimensions to prevent
-/// chroma misindexing and unbounded RGBA/Base64 allocations over IPC.
-#[must_use]
-pub fn i420_to_rgba(frame: &I420Frame) -> Option<Vec<u8>> {
-    if frame.width == 0
-        || frame.height == 0
-        || frame.width > MAX_VIDEO_FRAME_DIM
-        || frame.height > MAX_VIDEO_FRAME_DIM
-        || !frame.width.is_multiple_of(2)
-        || !frame.height.is_multiple_of(2)
-    {
-        return None;
-    }
-    let w = usize::try_from(frame.width).ok()?;
-    let h = usize::try_from(frame.height).ok()?;
-    let y_len = w.checked_mul(h)?;
-    let cw = w / 2;
-    let ch = h / 2;
-    let uv_len = cw.checked_mul(ch)?;
-    let needed = y_len.checked_add(uv_len.checked_mul(2)?)?;
-    if frame.data.len() < needed {
-        return None;
-    }
-    let y_plane = &frame.data[..y_len];
-    let u_plane = &frame.data[y_len..y_len + uv_len];
-    let v_plane = &frame.data[y_len + uv_len..needed];
-
-    let mut rgba = vec![255u8; y_len.checked_mul(4)?];
-    for row in 0..h {
-        let uv_row = row / 2;
-        for col in 0..w {
-            let y = i32::from(y_plane[row * w + col]);
-            let uv_idx = uv_row * cw + (col / 2);
-            let u = i32::from(u_plane[uv_idx]) - 128;
-            let v = i32::from(v_plane[uv_idx]) - 128;
-            let c = y - 16;
-            let r = ((298 * c + 409 * v + 128) >> 8).clamp(0, 255) as u8;
-            let g = ((298 * c - 100 * u - 208 * v + 128) >> 8).clamp(0, 255) as u8;
-            let b = ((298 * c + 516 * u + 128) >> 8).clamp(0, 255) as u8;
-            let out_idx = (row * w + col) * 4;
-            rgba[out_idx] = r;
-            rgba[out_idx + 1] = g;
-            rgba[out_idx + 2] = b;
+impl VideoFrame {
+    #[must_use]
+    pub fn from_i420(frame: I420Frame) -> Self {
+        Self {
+            width: frame.width,
+            height: frame.height,
+            format: VideoPixelFormat::I420,
+            data: frame.data,
+            timestamp_ms: frame.timestamp_ms,
         }
     }
-    Some(rgba)
+
+    #[must_use]
+    pub fn expected_len(width: u32, height: u32) -> usize {
+        I420Frame::expected_len(width, height)
+    }
+
+    #[must_use]
+    pub fn into_i420(self) -> Option<I420Frame> {
+        match self.format {
+            VideoPixelFormat::I420 => Some(I420Frame {
+                width: self.width,
+                height: self.height,
+                data: self.data,
+                timestamp_ms: self.timestamp_ms,
+            }),
+            VideoPixelFormat::Nv12 => super::mf_h264::nv12_to_i420_frame(
+                &self.data,
+                self.width,
+                self.height,
+                self.timestamp_ms,
+            ),
+        }
+    }
+
+    #[must_use]
+    pub fn to_i420(&self) -> Option<I420Frame> {
+        match self.format {
+            VideoPixelFormat::I420 => Some(I420Frame {
+                width: self.width,
+                height: self.height,
+                data: self.data.clone(),
+                timestamp_ms: self.timestamp_ms,
+            }),
+            VideoPixelFormat::Nv12 => super::mf_h264::nv12_to_i420_frame(
+                &self.data,
+                self.width,
+                self.height,
+                self.timestamp_ms,
+            ),
+        }
+    }
+
+    #[must_use]
+    pub fn to_nv12_bytes(&self) -> Option<Vec<u8>> {
+        match self.format {
+            VideoPixelFormat::Nv12 => {
+                let needed = Self::expected_len(self.width, self.height);
+                if self.width == 0
+                    || self.height == 0
+                    || !self.width.is_multiple_of(2)
+                    || !self.height.is_multiple_of(2)
+                    || self.data.len() < needed
+                {
+                    return None;
+                }
+                Some(self.data[..needed].to_vec())
+            }
+            VideoPixelFormat::I420 => {
+                let i420 = I420Frame {
+                    width: self.width,
+                    height: self.height,
+                    data: self.data.clone(),
+                    timestamp_ms: self.timestamp_ms,
+                };
+                super::mf_h264::i420_to_nv12(&i420)
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum VideoWireStream {
+    Remote = 0,
+    Local = 1,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum VideoWireFormat {
+    I420 = 0,
+    Nv12 = 1,
+    H264AnnexB = 2,
+}
+
+/// 16-byte little-endian header prefixed to every binary video frame pushed over Tauri IPC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VideoWireHeader {
+    pub stream: VideoWireStream,
+    pub format: VideoWireFormat,
+    pub is_keyframe: bool,
+    pub width: u16,
+    pub height: u16,
+    pub timestamp_ms: u32,
+}
+
+impl VideoWireHeader {
+    #[must_use]
+    pub fn encode(self) -> [u8; VIDEO_WIRE_HEADER_LEN] {
+        let mut buf = [0u8; VIDEO_WIRE_HEADER_LEN];
+        buf[0..2].copy_from_slice(&VIDEO_WIRE_MAGIC);
+        buf[2] = VIDEO_WIRE_VERSION;
+        buf[3] = self.stream as u8;
+        buf[4] = self.format as u8;
+        buf[5] = if self.is_keyframe {
+            VIDEO_WIRE_FLAG_KEYFRAME
+        } else {
+            0
+        };
+        buf[6..8].copy_from_slice(&self.width.to_le_bytes());
+        buf[8..10].copy_from_slice(&self.height.to_le_bytes());
+        buf[10..14].copy_from_slice(&self.timestamp_ms.to_le_bytes());
+        buf[14..16].copy_from_slice(&0u16.to_le_bytes());
+        buf
+    }
+
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Option<(Self, &[u8])> {
+        if bytes.len() < VIDEO_WIRE_HEADER_LEN {
+            return None;
+        }
+        if bytes[0..2] != VIDEO_WIRE_MAGIC || bytes[2] != VIDEO_WIRE_VERSION {
+            return None;
+        }
+        let stream = match bytes[3] {
+            0 => VideoWireStream::Remote,
+            1 => VideoWireStream::Local,
+            _ => return None,
+        };
+        let format = match bytes[4] {
+            0 => VideoWireFormat::I420,
+            1 => VideoWireFormat::Nv12,
+            2 => VideoWireFormat::H264AnnexB,
+            _ => return None,
+        };
+        let is_keyframe = (bytes[5] & VIDEO_WIRE_FLAG_KEYFRAME) != 0;
+        let width = u16::from_le_bytes([bytes[6], bytes[7]]);
+        let height = u16::from_le_bytes([bytes[8], bytes[9]]);
+        let timestamp_ms = u32::from_le_bytes([bytes[10], bytes[11], bytes[12], bytes[13]]);
+        let payload = &bytes[VIDEO_WIRE_HEADER_LEN..];
+
+        match format {
+            VideoWireFormat::I420 | VideoWireFormat::Nv12 => {
+                let w = u32::from(width);
+                let h = u32::from(height);
+                if w == 0
+                    || h == 0
+                    || w > MAX_VIDEO_FRAME_DIM
+                    || h > MAX_VIDEO_FRAME_DIM
+                    || !w.is_multiple_of(2)
+                    || !h.is_multiple_of(2)
+                {
+                    return None;
+                }
+                let expected = I420Frame::expected_len(w, h);
+                if payload.len() != expected {
+                    return None;
+                }
+            }
+            VideoWireFormat::H264AnnexB => {
+                if u32::from(width) > MAX_VIDEO_FRAME_DIM
+                    || u32::from(height) > MAX_VIDEO_FRAME_DIM
+                    || payload.is_empty()
+                    || payload.len() > MAX_VIDEO_WIRE_H264_BYTES
+                {
+                    return None;
+                }
+            }
+        }
+
+        Some((
+            Self {
+                stream,
+                format,
+                is_keyframe,
+                width,
+                height,
+                timestamp_ms,
+            },
+            payload,
+        ))
+    }
+}
+
+/// Encodes a validated binary video wire frame (`16-byte LE header + payload`).
+#[must_use]
+pub fn encode_video_wire_frame(header: VideoWireHeader, payload: &[u8]) -> Option<Vec<u8>> {
+    match header.format {
+        VideoWireFormat::I420 | VideoWireFormat::Nv12 => {
+            let w = u32::from(header.width);
+            let h = u32::from(header.height);
+            if w == 0
+                || h == 0
+                || w > MAX_VIDEO_FRAME_DIM
+                || h > MAX_VIDEO_FRAME_DIM
+                || !w.is_multiple_of(2)
+                || !h.is_multiple_of(2)
+            {
+                return None;
+            }
+            let expected = I420Frame::expected_len(w, h);
+            if payload.len() < expected {
+                return None;
+            }
+            let mut out = Vec::with_capacity(VIDEO_WIRE_HEADER_LEN + expected);
+            out.extend_from_slice(&header.encode());
+            out.extend_from_slice(&payload[..expected]);
+            Some(out)
+        }
+        VideoWireFormat::H264AnnexB => {
+            if u32::from(header.width) > MAX_VIDEO_FRAME_DIM
+                || u32::from(header.height) > MAX_VIDEO_FRAME_DIM
+                || payload.is_empty()
+                || payload.len() > MAX_VIDEO_WIRE_H264_BYTES
+            {
+                return None;
+            }
+            let mut out = Vec::with_capacity(VIDEO_WIRE_HEADER_LEN + payload.len());
+            out.extend_from_slice(&header.encode());
+            out.extend_from_slice(payload);
+            Some(out)
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,12 +332,27 @@ pub struct VideoQualityTier {
 
 pub trait VideoEncoderBackend: Send {
     fn encode_i420(&mut self, frame: &I420Frame) -> Result<Option<EncodedVideoFrame>>;
+    fn encode_frame(&mut self, frame: &VideoFrame) -> Result<Option<EncodedVideoFrame>> {
+        let Some(i420) = frame.to_i420() else {
+            return Ok(None);
+        };
+        self.encode_i420(&i420)
+    }
     fn force_keyframe(&mut self);
     fn set_bitrate(&mut self, _bitrate_bps: u32) {}
+    fn backend_name(&self) -> &'static str {
+        "unknown"
+    }
 }
 
 pub trait VideoDecoderBackend: Send {
     fn decode_annex_b(&mut self, annex_b: &[u8]) -> Result<Option<I420Frame>>;
+    fn decode_annex_b_frame(&mut self, annex_b: &[u8]) -> Result<Option<VideoFrame>> {
+        Ok(self.decode_annex_b(annex_b)?.map(VideoFrame::from_i420))
+    }
+    fn backend_name(&self) -> &'static str {
+        "unknown"
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
@@ -143,4 +363,7 @@ pub struct CameraDeviceInfo {
 
 pub trait CameraBackend: Send {
     fn read_i420_frame(&mut self) -> Result<Option<I420Frame>>;
+    fn read_frame(&mut self) -> Result<Option<VideoFrame>> {
+        Ok(self.read_i420_frame()?.map(VideoFrame::from_i420))
+    }
 }

@@ -260,16 +260,14 @@ impl CallManager {
             levels: self.levels.clone(),
             srtp_drop_count: Arc::clone(&self.srtp_drop_count),
             dump_dir: self.dump_dir.clone(),
+            video_hub: Arc::clone(&self.video_hub),
         };
 
+        self.video_hub.reset();
         let (event_tx, mut event_rx) = mpsc::unbounded_channel::<MediaLoopEvent>();
         let handle = CallMediaEngine::start(config, event_tx);
         let mgr = Arc::clone(self);
         let event_task = tokio::spawn(async move {
-            const MIN_VIDEO_FRAME_INTERVAL: std::time::Duration =
-                std::time::Duration::from_millis(66);
-            let mut last_local_video_emit: Option<std::time::Instant> = None;
-            let mut last_remote_video_emit: Option<std::time::Instant> = None;
             while let Some(ev) = event_rx.recv().await {
                 match ev {
                     MediaLoopEvent::RelaySelected {
@@ -322,43 +320,6 @@ impl CallManager {
                             speaker_gain_pct,
                         });
                     }
-                    MediaLoopEvent::VideoFrame {
-                        is_local,
-                        width,
-                        height,
-                        i420,
-                        is_keyframe: _,
-                    } => {
-                        let now = std::time::Instant::now();
-                        let last_emit = if is_local {
-                            &mut last_local_video_emit
-                        } else {
-                            &mut last_remote_video_emit
-                        };
-                        if last_emit
-                            .is_some_and(|prev| now.duration_since(prev) < MIN_VIDEO_FRAME_INTERVAL)
-                        {
-                            continue;
-                        }
-                        use base64::Engine as _;
-                        let frame = crate::services::call_media::I420Frame {
-                            width,
-                            height,
-                            data: i420,
-                            timestamp_ms: 0,
-                        };
-                        if let Some(rgba) = crate::services::call_media::video::i420_to_rgba(&frame)
-                        {
-                            *last_emit = Some(now);
-                            let rgba_b64 = base64::engine::general_purpose::STANDARD.encode(rgba);
-                            mgr.sink.emit(CoreEvent::CallVideoFrame {
-                                is_local,
-                                width,
-                                height,
-                                rgba_b64,
-                            });
-                        }
-                    }
                 }
             }
         });
@@ -369,6 +330,7 @@ impl CallManager {
     }
 
     pub(super) async fn stop_media_loop(&self, send_end_call_pkt: bool) {
+        self.video_hub.reset();
         let (handle, event_task) = {
             let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             (g.media_handle.take(), g.media_event_task.take())

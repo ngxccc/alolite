@@ -1,4 +1,7 @@
-use super::rtp::{build_rtcp_pli, decode_video_rtp_packet, is_rtcp_keyframe_request};
+use super::rtp::{
+    assemble_video_rtp_packet, build_rtcp_pli, is_rtcp_keyframe_request,
+    route_assembled_video_frames, PliCooldown,
+};
 use super::*;
 
 struct FakeMediaTransport {
@@ -74,6 +77,7 @@ async fn media_engine_emits_watchdog_timeout_when_relay_echo_fails() {
         levels: CallAudioLevelState::default(),
         srtp_drop_count: Arc::new(AtomicU64::new(0)),
         dump_dir: std::env::temp_dir(),
+        video_hub: Arc::new(super::super::video::VideoFrameHub::new()),
     };
 
     CallMediaEngine::run(config, transport, cmd_rx, ev_tx, stop).await;
@@ -145,6 +149,7 @@ async fn media_engine_completes_zrtp_handshake_and_stops_cleanly() {
         levels: CallAudioLevelState::default(),
         srtp_drop_count: Arc::new(AtomicU64::new(0)),
         dump_dir: std::env::temp_dir(),
+        video_hub: Arc::new(super::super::video::VideoFrameHub::new()),
     };
 
     let run_task = tokio::spawn(async move {
@@ -228,17 +233,15 @@ fn rtcp_pli_roundtrip_and_detection() {
 }
 
 #[test]
-fn decode_video_rtp_packet_with_srtp_emits_video_frame() {
+fn assemble_video_rtp_packet_routes_to_h264_passthrough_and_decode_worker() {
     let key_bytes = [0x42u8; 30];
     let mut srtp_tx = SrtpContext::from_combined(&key_bytes).unwrap();
     let mut srtp_rx = SrtpContext::from_combined(&key_bytes).unwrap();
     let mut assembler = super::super::video::VideoAssembler::new(false);
-    let mut decoder = super::super::video::NullVideoDecoder {
-        width: 320,
-        height: 240,
-    };
-    let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
     let drops = AtomicU64::new(0);
+    let hub = super::super::video::VideoFrameHub::new();
+    let mut sub = hub.subscribe(true);
+    let (dec_tx, dec_rx) = std::sync::mpsc::sync_channel(4);
 
     let rtp = build_video_rtp(
         1,
@@ -249,31 +252,85 @@ fn decode_video_rtp_packet_with_srtp_emits_video_frame() {
         &[0x00, 0x00, 0x00, 0x01, 0x65, 0x88],
     );
     let protected = srtp_tx.protect_rtp(&rtp).unwrap();
-    let ok = decode_video_rtp_packet(
-        &protected,
+    let frames =
+        assemble_video_rtp_packet(&protected, Some(&mut srtp_rx), &mut assembler, &drops, 1000)
+            .expect("assembled video frames");
+    assert_eq!(drops.load(Ordering::Relaxed), 0);
+    route_assembled_video_frames(frames, &hub, &dec_tx);
+
+    let raw = sub
+        .remote_h264
+        .try_recv()
+        .expect("expected H.264 passthrough frame");
+    let (hdr, payload) = super::super::video::VideoWireHeader::decode(&raw).expect("wire header");
+    assert_eq!(hdr.stream, super::super::video::VideoWireStream::Remote);
+    assert_eq!(hdr.format, super::super::video::VideoWireFormat::H264AnnexB);
+    assert!(hdr.is_keyframe);
+    assert_eq!(payload, &[0x00, 0x00, 0x00, 0x01, 0x65, 0x88]);
+    assert!(dec_rx.try_recv().is_err());
+
+    // Flip to Rust decode fallback and confirm frame routes to decode worker.
+    hub.set_h264_passthrough(false);
+    let rtp2 = build_video_rtp(
+        2,
+        93_750,
+        super::super::video::VIDEO_DELTA_PT,
+        true,
+        1001,
+        &[0x00, 0x00, 0x00, 0x01, 0x41, 0x9a],
+    );
+    let protected2 = srtp_tx.protect_rtp(&rtp2).unwrap();
+    let frames2 = assemble_video_rtp_packet(
+        &protected2,
         Some(&mut srtp_rx),
         &mut assembler,
-        &mut decoder,
-        &ev_tx,
         &drops,
-        1000,
+        1040,
+    )
+    .expect("assembled delta frame");
+    route_assembled_video_frames(frames2, &hub, &dec_tx);
+    assert_eq!(
+        dec_rx.try_recv().expect("decode worker job"),
+        vec![0x00, 0x00, 0x00, 0x01, 0x41, 0x9a]
     );
-    assert!(ok);
-    assert_eq!(drops.load(Ordering::Relaxed), 0);
-    let ev = ev_rx.try_recv().expect("expected VideoFrame event");
-    match ev {
-        MediaLoopEvent::VideoFrame {
-            is_local,
-            width,
-            height,
-            is_keyframe,
-            ..
-        } => {
-            assert!(!is_local);
-            assert_eq!(width, 320);
-            assert_eq!(height, 240);
-            assert!(is_keyframe);
-        }
-        other => panic!("unexpected event: {other:?}"),
-    }
+}
+
+#[test]
+fn pli_cooldown_suppresses_duplicate_requests_within_window() {
+    let mut cooldown = PliCooldown::new(super::super::video::PLI_COOLDOWN_MS);
+    assert!(cooldown.try_trigger(1_000));
+    assert!(!cooldown.try_trigger(1_200));
+    assert!(!cooldown.try_trigger(1_499));
+    assert!(cooldown.try_trigger(1_500));
+}
+
+#[test]
+fn route_assembled_video_frames_parses_annex_b_sps_and_converts_90khz_ts_to_ms() {
+    let hub = crate::services::call_media::video::VideoFrameHub::new();
+    let mut sub = hub.subscribe(true);
+    let (dec_tx, _dec_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(4);
+
+    // Baseline 640x480 SPS wrapped in Annex-B 4-byte start code + IDR slice.
+    let annex_b = vec![
+        0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0xc0, 0x1e, 0xf4, 0x05, 0x01, 0xec, 0x80, 0x00, 0x00,
+        0x00, 0x01, 0x65, 0x88, 0x84,
+    ];
+    let frame = crate::services::call_media::video::AssembledVideoFrame {
+        data: annex_b,
+        key: true,
+        ts: 90_000,
+    };
+    route_assembled_video_frames(vec![frame], &hub, &dec_tx);
+
+    let pkt = sub.remote_h264.try_recv().expect("routed wire frame");
+    let (hdr, _) =
+        crate::services::call_media::video::VideoWireHeader::decode(&pkt).expect("header");
+    assert_eq!(hdr.width, 640);
+    assert_eq!(hdr.height, 480);
+    assert_eq!(hdr.timestamp_ms, 1000);
+    assert!(hdr.is_keyframe);
+    assert_eq!(
+        crate::services::call_media::video::KEYFRAME_INTERVAL_FRAMES,
+        120
+    );
 }

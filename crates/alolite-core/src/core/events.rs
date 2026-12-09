@@ -385,12 +385,6 @@ pub enum CoreEvent {
         started_at_ms: Option<i64>,
         end_reason: Option<String>,
     },
-    CallVideoFrame {
-        is_local: bool,
-        width: u32,
-        height: u32,
-        rgba_b64: String,
-    },
     CallAudioLevels {
         mic_level: u8,
         speaker_level: u8,

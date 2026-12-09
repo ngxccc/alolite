@@ -129,6 +129,7 @@ pub struct CallManager {
     pub(super) store: Option<StoreHandle>,
     pub(super) sink: Arc<dyn CoreEventSink>,
     pub(super) dump_dir: std::path::PathBuf,
+    pub(super) video_hub: Arc<crate::services::call_media::VideoFrameHub>,
 }
 
 pub type CallCoordinator = CallManager;
@@ -153,6 +154,7 @@ impl CallManager {
             store: None,
             sink: Arc::new(NoopEventSink),
             dump_dir: std::env::temp_dir(),
+            video_hub: Arc::new(crate::services::call_media::VideoFrameHub::new()),
         }
     }
 
@@ -177,6 +179,7 @@ impl CallManager {
             store,
             sink,
             dump_dir: std::env::temp_dir(),
+            video_hub: Arc::new(crate::services::call_media::VideoFrameHub::new()),
         }
     }
 
@@ -189,6 +192,15 @@ impl CallManager {
     #[must_use]
     pub fn audio_mode(&self) -> CallAudioMode {
         self.audio_mode
+    }
+
+    #[must_use]
+    pub fn video_hub(&self) -> Arc<crate::services::call_media::VideoFrameHub> {
+        Arc::clone(&self.video_hub)
+    }
+
+    pub fn set_video_passthrough(&self, enabled: bool) {
+        self.video_hub.set_h264_passthrough(enabled);
     }
 
     /// Count of SRTP packets dropped due to authentication failure (`ADV-3`).
@@ -354,6 +366,15 @@ impl CoreEngine {
     /// `None` or `"default"` selects the first available camera device.
     pub fn set_call_camera_device(&self, camera_id: Option<String>) {
         self.call_manager.set_camera_device(camera_id);
+    }
+
+    #[must_use]
+    pub fn call_video_hub(&self) -> Arc<crate::services::call_media::VideoFrameHub> {
+        self.call_manager.video_hub()
+    }
+
+    pub fn set_call_video_passthrough(&self, enabled: bool) {
+        self.call_manager.set_video_passthrough(enabled);
     }
 
     /// `None` or `"default"` selects the system default device.

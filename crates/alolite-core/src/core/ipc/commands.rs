@@ -364,6 +364,9 @@ pub enum CoreCommand {
     SetCallCameraEnabled {
         enabled: bool,
     },
+    SetCallVideoPassthrough {
+        enabled: bool,
+    },
     SetCallCameraDevice {
         camera_id: Option<String>,
     },

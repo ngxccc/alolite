@@ -670,6 +670,8 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	held: boolean,
 } } | { type: "SetCallCameraEnabled"; payload: {
 	enabled: boolean,
+} } | { type: "SetCallVideoPassthrough"; payload: {
+	enabled: boolean,
 } } | { type: "SetCallCameraDevice"; payload: {
 	camera_id: string | null,
 } } | { type: "SetCallDevices"; payload: {
@@ -1000,11 +1002,6 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	peer_muted: boolean,
 	started_at_ms: number | null,
 	end_reason: string | null,
-} } | { type: "CallVideoFrame"; payload: {
-	is_local: boolean,
-	width: number,
-	height: number,
-	rgba_b64: string,
 } } | { type: "CallAudioLevels"; payload: {
 	mic_level: number,
 	speaker_level: number,

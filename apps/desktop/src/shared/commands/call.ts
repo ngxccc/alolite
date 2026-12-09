@@ -21,6 +21,17 @@ export function setCallCameraDevice(cameraId: string | null): Promise<void> {
   return getIpcClient().setCallCameraDevice(cameraId);
 }
 
+export function setCallVideoPassthrough(enabled: boolean): Promise<void> {
+  return getIpcClient().setCallVideoPassthrough(enabled);
+}
+
+export function subscribeCallVideoStream(
+  preferH264Passthrough: boolean,
+  onFrame: (bytes: Uint8Array) => void,
+): Promise<() => void> {
+  return getIpcClient().subscribeCallVideoStream(preferH264Passthrough, onFrame);
+}
+
 export function listAudioDevices(): Promise<AudioDeviceList> {
   return getIpcClient().listAudioDevices();
 }

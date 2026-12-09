@@ -22,8 +22,8 @@ interface CallStoreState {
   pipDismissed: boolean;
   pipExpanded: boolean;
   pipFullView: boolean;
-  remoteVideoFrame: { width: number; height: number; rgba_b64: string } | null;
-  localVideoFrame: { width: number; height: number; rgba_b64: string } | null;
+  hasRemoteVideo: boolean;
+  hasLocalVideo: boolean;
   selectedCameraId: string | null;
   peerMuted: boolean;
   startedAtMs: number | null;
@@ -41,12 +41,7 @@ interface CallStoreState {
   voiceCallSupported: boolean;
   voiceCallReason: string | null;
   applyCallState: (snap: CallStateSnapshot) => void;
-  applyVideoFrame: (frame: {
-    is_local: boolean;
-    width: number;
-    height: number;
-    rgba_b64: string;
-  }) => void;
+  setVideoStreamActive: (isLocal: boolean, active: boolean) => void;
   applyAudioLevels: (levels: {
     mic_level: number;
     speaker_level: number;
@@ -99,8 +94,8 @@ export const useCallStore = create<CallStoreState>()(
     pipDismissed: false,
     pipExpanded: false,
     pipFullView: false,
-    remoteVideoFrame: null,
-    localVideoFrame: null,
+    hasRemoteVideo: false,
+    hasLocalVideo: false,
     selectedCameraId: null,
     peerMuted: false,
     startedAtMs: null,
@@ -132,10 +127,10 @@ export const useCallStore = create<CallStoreState>()(
         state.isVideo = snap.is_video;
         state.isCameraEnabled = snap.is_camera_enabled;
         if (snap.phase === "idle" || snap.phase === "ending" || callChanged) {
-          state.remoteVideoFrame = null;
-          state.localVideoFrame = null;
+          state.hasRemoteVideo = false;
+          state.hasLocalVideo = false;
         } else if (!snap.is_camera_enabled) {
-          state.localVideoFrame = null;
+          state.hasLocalVideo = false;
         }
         if (snap.phase === "idle" || callChanged) {
           state.isPip = false;
@@ -148,23 +143,15 @@ export const useCallStore = create<CallStoreState>()(
         state.endReason = snap.end_reason;
       }),
 
-    applyVideoFrame: (frame) =>
+    setVideoStreamActive: (isLocal, active) =>
       set((state) => {
-        if (state.phase === "idle" || state.phase === "ending") {
+        if (active && (state.phase === "idle" || state.phase === "ending")) {
           return;
         }
-        if (frame.is_local) {
-          state.localVideoFrame = {
-            width: frame.width,
-            height: frame.height,
-            rgba_b64: frame.rgba_b64,
-          };
+        if (isLocal) {
+          state.hasLocalVideo = active && state.isCameraEnabled;
         } else {
-          state.remoteVideoFrame = {
-            width: frame.width,
-            height: frame.height,
-            rgba_b64: frame.rgba_b64,
-          };
+          state.hasRemoteVideo = active;
         }
       }),
 
@@ -236,8 +223,8 @@ export const useCallStore = create<CallStoreState>()(
         state.pipDismissed = false;
         state.pipExpanded = false;
         state.pipFullView = false;
-        state.remoteVideoFrame = null;
-        state.localVideoFrame = null;
+        state.hasRemoteVideo = false;
+        state.hasLocalVideo = false;
         state.peerMuted = false;
         state.startedAtMs = null;
         state.endReason = null;

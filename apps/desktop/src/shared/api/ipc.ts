@@ -24,7 +24,7 @@ export type {
 import { OCR_PROGRESS_EVENT } from "./ipc.constants";
 export { OCR_PROGRESS_EVENT } from "./ipc.constants";
 
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -743,6 +743,38 @@ export const ipc = {
     dispatchStrict({ type: "SetCallCameraEnabled", payload: { enabled } }),
   setCallCameraDevice: (cameraId: string | null) =>
     dispatchStrict({ type: "SetCallCameraDevice", payload: { camera_id: cameraId } }),
+  setCallVideoPassthrough: (enabled: boolean) =>
+    dispatchStrict({ type: "SetCallVideoPassthrough", payload: { enabled } }),
+  async subscribeCallVideoStream(
+    preferH264Passthrough: boolean,
+    onFrame: (bytes: Uint8Array) => void,
+  ): Promise<() => void> {
+    if (!isTauriRuntime()) {
+      return () => undefined;
+    }
+    let active = true;
+    const channel = new Channel<ArrayBuffer | Uint8Array | number[]>();
+    channel.onmessage = (payload) => {
+      if (!active) {
+        return;
+      }
+      if (payload instanceof Uint8Array) {
+        onFrame(payload);
+      } else if (payload instanceof ArrayBuffer) {
+        onFrame(new Uint8Array(payload));
+      } else if (Array.isArray(payload)) {
+        onFrame(new Uint8Array(payload));
+      }
+    };
+    await invoke<void>("subscribe_call_video_stream", {
+      preferH264Passthrough,
+      onFrame: channel,
+    });
+    return () => {
+      active = false;
+      channel.onmessage = () => undefined;
+    };
+  },
   listAudioDevices: () => call<AudioDeviceList>("list_audio_devices"),
   listCameraDevices: () => call<CameraDeviceInfo[]>("list_camera_devices"),
   setCallDevices: (micId: string | null, speakerId: string | null) =>
