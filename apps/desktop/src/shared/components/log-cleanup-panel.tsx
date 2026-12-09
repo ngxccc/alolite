@@ -24,8 +24,8 @@ const TIME_PRESETS: readonly { id: TimePreset; label: string; secs: number | nul
 ];
 
 const CATEGORY_OPTIONS: readonly { id: LogCategory; label: string; hint: string }[] = [
-  { id: "app", label: "Ứng dụng (App)", hint: "logs/app/" },
-  { id: "call", label: "Cuộc gọi (Call)", hint: "logs/call/" },
+  { id: "app", label: "Ứng dụng", hint: "logs/app/" },
+  { id: "call", label: "Cuộc gọi", hint: "logs/call/" },
   { id: "crash", label: "Lỗi Crash", hint: "logs/crash/" },
   { id: "diagnostics", label: "Báo cáo chẩn đoán", hint: "logs/diagnostics/" },
   { id: "dump", label: "Gói HTTP Dump", hint: "logs/dump/" },
