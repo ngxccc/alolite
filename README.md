@@ -29,6 +29,18 @@ AloLite is a desktop messaging client written in Rust and Tauri v2. It connects 
 
 ---
 
+## Screenshots
+
+|                                  Chat & Thread Management                                  |                                           Contacts                                            |
+| :----------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------------: |
+| <img src=".github/assets/screenshot-chat.png" alt="AloLite chat interface" width="100%" /> | <img src=".github/assets/screenshot-contacts.png" alt="AloLite contacts view" width="100%" /> |
+
+|                                            Settings                                             |                                        Sign-in & Account Switcher                                         |
+| :---------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------------------------: |
+| <img src=".github/assets/screenshot-settings.png" alt="AloLite settings dialog" width="100%" /> | <img src=".github/assets/screenshot-login.png" alt="AloLite QR sign-in and saved accounts" width="320" /> |
+
+---
+
 ## Features
 
 **Sign-in and session**
