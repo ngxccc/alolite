@@ -35,7 +35,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libasound2-dev \
     libopus-dev \
     libpulse-dev \
-    libwebrtc-audio-processing-dev \
+    meson \
+    ninja-build \
+    libabsl-dev \
     libopenh264-dev \
     # WebKitGTK and GUI desktop dependencies for Tauri v2
     libwebkit2gtk-4.1-dev \
@@ -62,6 +64,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && echo "runner ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers \
     && mkdir -p /workspace /usr/local/cargo /usr/local/rustup \
     && chown -R runner:runner /workspace /usr/local/cargo /usr/local/rustup
+
+# 1b. Build and install webrtc-audio-processing 1.3 (static) from source
+#     Ubuntu 24.04 apt only ships 0.3; 1.3 provides AEC3 + AGC2 and avoids runtime .so deps.
+ARG WEBRTC_APM_VERSION=1.3
+ARG WEBRTC_APM_SHA256=95552fc17faa0202133707bbb3727e8c2cf64d4266fe31bfdb2298d769c1db75
+RUN curl -fsSL -o /tmp/webrtc-audio-processing-${WEBRTC_APM_VERSION}.tar.gz \
+      "https://freedesktop.org/software/pulseaudio/webrtc-audio-processing/webrtc-audio-processing-${WEBRTC_APM_VERSION}.tar.gz" \
+    && echo "${WEBRTC_APM_SHA256}  /tmp/webrtc-audio-processing-${WEBRTC_APM_VERSION}.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/webrtc-audio-processing-${WEBRTC_APM_VERSION}.tar.gz -C /tmp \
+    && meson setup /tmp/webrtc-audio-processing-${WEBRTC_APM_VERSION}/build /tmp/webrtc-audio-processing-${WEBRTC_APM_VERSION} \
+      --prefix=/usr/local --buildtype=release -Ddefault_library=static \
+    && ninja -C /tmp/webrtc-audio-processing-${WEBRTC_APM_VERSION}/build \
+    && ninja -C /tmp/webrtc-audio-processing-${WEBRTC_APM_VERSION}/build install \
+    && rm -rf /tmp/webrtc-audio-processing-${WEBRTC_APM_VERSION} /tmp/webrtc-audio-processing-${WEBRTC_APM_VERSION}.tar.gz
 
 # 2. Install Rust stable toolchain + components directly as runner (avoids duplicate chown layer)
 #    and strip HTML docs (~250-300 MB) to shrink image pull/extract time.
