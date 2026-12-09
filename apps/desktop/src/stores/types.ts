@@ -141,6 +141,7 @@ export interface UIState {
   antiPeekingBlur: boolean;
   antiPeekingAutoOnUnfocus: boolean;
   windowBlurred: boolean;
+  systemIdle: boolean;
   screenshotSilentSave: boolean;
 
   updateChecking: boolean;
@@ -186,6 +187,7 @@ export interface UIState {
   toggleAntiPeekingBlur: () => void;
   setAntiPeekingAutoOnUnfocus: (enabled: boolean) => void;
   setWindowBlurred: (blurred: boolean) => void;
+  setSystemIdle: (idle: boolean) => void;
   setScreenshotSilentSave: (enabled: boolean) => void;
 
   setUpdateChecking: (checking: boolean) => void;

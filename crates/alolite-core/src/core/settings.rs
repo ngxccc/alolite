@@ -70,6 +70,8 @@ pub struct AppSettings {
     pub show_stranger_msg_directly: bool,
     #[serde(default = "default_true")]
     pub preserve_recalled_messages: bool,
+    #[serde(default)]
+    pub clean_outgoing_links: bool,
 }
 
 impl Default for AppSettings {
@@ -142,6 +144,7 @@ impl Default for AppSettings {
             display_on_recommend_friend: true,
             show_stranger_msg_directly: true,
             preserve_recalled_messages: true,
+            clean_outgoing_links: false,
         }
     }
 }

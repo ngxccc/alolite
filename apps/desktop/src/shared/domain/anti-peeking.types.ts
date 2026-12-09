@@ -5,4 +5,5 @@ export interface AntiPeekingPrefs {
 
 export interface AntiPeekingState extends AntiPeekingPrefs {
   windowBlurred: boolean;
+  systemIdle?: boolean;
 }

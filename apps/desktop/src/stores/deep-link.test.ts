@@ -102,6 +102,7 @@ function makeSettings(overrides: Partial<AppSettings> = {}): AppSettings {
     thread_labels: {},
     auto_check_updates: true,
     auto_install_updates: false,
+    clean_outgoing_links: false,
     skipped_update_version: "",
     multi_profile_name: "",
     info_drawer_open: true,

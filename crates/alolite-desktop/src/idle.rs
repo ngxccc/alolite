@@ -1,0 +1,312 @@
+//! OS session-lock and user-idle detection for automatic anti-peeking protection.
+//!
+//! - Windows: direct Win32 FFI (`WTSQuerySessionInformationW` + `GetLastInputInfo`).
+//! - Linux: session D-Bus (`org.freedesktop.ScreenSaver`, `org.gnome.ScreenSaver`,
+//!   `org.gnome.Mutter.IdleMonitor`) via `zbus`.
+//! - Other platforms: gracefully reports unavailable without failing.
+
+use std::time::Duration;
+use tauri::{AppHandle, Emitter};
+
+pub const SYSTEM_IDLE_EVENT: &str = "system-idle";
+const IDLE_POLL_INTERVAL: Duration = Duration::from_secs(5);
+const DEFAULT_IDLE_BLUR_THRESHOLD_SECS: u64 = 180;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IdleSnapshot {
+    pub session_locked: bool,
+    pub idle_secs: Option<u64>,
+}
+
+impl IdleSnapshot {
+    #[allow(dead_code, reason = "used on targets without native idle probes")]
+    pub const fn unavailable() -> Self {
+        Self {
+            session_locked: false,
+            idle_secs: None,
+        }
+    }
+}
+
+/// Returns `true` when the OS session is locked or user input has been idle for at least
+/// `idle_threshold_secs`.
+pub fn should_blur_for_idle(snapshot: IdleSnapshot, idle_threshold_secs: u64) -> bool {
+    snapshot.session_locked
+        || snapshot
+            .idle_secs
+            .is_some_and(|secs| secs >= idle_threshold_secs)
+}
+
+/// Spawns a lightweight background loop that polls OS lock/idle state and emits
+/// `system-idle` (`bool`) to the frontend only when the state transitions.
+pub fn spawn_idle_watcher(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut last_idle: Option<bool> = None;
+        let mut interval = tokio::time::interval(IDLE_POLL_INTERVAL);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+        loop {
+            interval.tick().await;
+            let snapshot = probe_system_idle().await;
+            let is_idle = should_blur_for_idle(snapshot, DEFAULT_IDLE_BLUR_THRESHOLD_SECS);
+            if last_idle != Some(is_idle) {
+                last_idle = Some(is_idle);
+                drop(app.emit(SYSTEM_IDLE_EVENT, is_idle));
+            }
+        }
+    });
+}
+
+#[cfg(target_os = "windows")]
+async fn probe_system_idle() -> IdleSnapshot {
+    tokio::task::spawn_blocking(win32::probe_sync)
+        .await
+        .unwrap_or_else(|_| IdleSnapshot::unavailable())
+}
+
+#[cfg(target_os = "linux")]
+async fn probe_system_idle() -> IdleSnapshot {
+    linux::probe_dbus().await
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+async fn probe_system_idle() -> IdleSnapshot {
+    IdleSnapshot::unavailable()
+}
+
+#[cfg(target_os = "windows")]
+mod win32 {
+    use super::IdleSnapshot;
+    use std::ffi::c_void;
+
+    const WTS_CURRENT_SERVER_HANDLE: *mut c_void = std::ptr::null_mut();
+    const WTS_CURRENT_SESSION: u32 = u32::MAX;
+    const WTS_SESSION_INFO_EX: u32 = 25;
+    const WTS_SESSIONSTATE_LOCK: i32 = 0;
+
+    #[repr(C)]
+    #[allow(dead_code, reason = "Win32 LASTINPUTINFO FFI layout")]
+    struct LastInputInfo {
+        cb_size: u32,
+        dw_time: u32,
+    }
+
+    #[repr(C)]
+    #[allow(dead_code, reason = "Win32 WTSINFOEX_LEVEL1_W FFI header layout")]
+    struct WtsInfoExLevel1WHeader {
+        session_id: u32,
+        session_state: i32,
+        session_flags: i32,
+    }
+
+    #[repr(C)]
+    struct WtsInfoExWHeader {
+        level: u32,
+        data: WtsInfoExLevel1WHeader,
+    }
+
+    #[link(name = "wtsapi32")]
+    extern "system" {
+        fn WTSQuerySessionInformationW(
+            h_server: *mut c_void,
+            session_id: u32,
+            wts_info_class: u32,
+            pp_buffer: *mut *mut c_void,
+            p_bytes_returned: *mut u32,
+        ) -> i32;
+        fn WTSFreeMemory(p_memory: *mut c_void);
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetLastInputInfo(plii: *mut LastInputInfo) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetTickCount() -> u32;
+    }
+
+    fn session_locked() -> bool {
+        let mut buffer: *mut c_void = std::ptr::null_mut();
+        let mut bytes_returned: u32 = 0;
+        // SAFETY: Win32 fills `buffer` with a WTS-allocated WTSINFOEXW struct of size
+        // `bytes_returned`; we verify length before unaligned read and always free via WTSFreeMemory.
+        unsafe {
+            let ok = WTSQuerySessionInformationW(
+                WTS_CURRENT_SERVER_HANDLE,
+                WTS_CURRENT_SESSION,
+                WTS_SESSION_INFO_EX,
+                &mut buffer,
+                &mut bytes_returned,
+            );
+            if ok == 0 || buffer.is_null() {
+                return false;
+            }
+            let locked = (bytes_returned as usize) >= std::mem::size_of::<WtsInfoExWHeader>() && {
+                let header = buffer.cast::<WtsInfoExWHeader>().read_unaligned();
+                header.level == 1 && header.data.session_flags == WTS_SESSIONSTATE_LOCK
+            };
+            WTSFreeMemory(buffer);
+            locked
+        }
+    }
+
+    fn input_idle_secs() -> Option<u64> {
+        let mut info = LastInputInfo {
+            cb_size: std::mem::size_of::<LastInputInfo>() as u32,
+            dw_time: 0,
+        };
+        // SAFETY: `info` is properly initialized with its exact struct size for GetLastInputInfo.
+        let ok = unsafe { GetLastInputInfo(&mut info) };
+        if ok == 0 {
+            return None;
+        }
+        // SAFETY: `GetTickCount` takes no pointers and returns monotonic millisecond ticks.
+        let now_ms = unsafe { GetTickCount() };
+        let elapsed_ms = now_ms.wrapping_sub(info.dw_time);
+        Some(u64::from(elapsed_ms / 1000))
+    }
+
+    pub(super) fn probe_sync() -> IdleSnapshot {
+        let locked = session_locked();
+        let idle_secs = if locked { None } else { input_idle_secs() };
+        IdleSnapshot {
+            session_locked: locked,
+            idle_secs,
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::IdleSnapshot;
+    use std::time::Duration;
+
+    const DBUS_TIMEOUT: Duration = Duration::from_secs(2);
+
+    pub(super) async fn probe_dbus() -> IdleSnapshot {
+        let Ok(Ok(conn)) = tokio::time::timeout(DBUS_TIMEOUT, zbus::Connection::session()).await
+        else {
+            return IdleSnapshot::unavailable();
+        };
+
+        let locked = match query_screensaver_active(
+            &conn,
+            "org.freedesktop.ScreenSaver",
+            "/org/freedesktop/ScreenSaver",
+            "org.freedesktop.ScreenSaver",
+        )
+        .await
+        {
+            Some(active) => active,
+            None => query_screensaver_active(
+                &conn,
+                "org.gnome.ScreenSaver",
+                "/org/gnome/ScreenSaver",
+                "org.gnome.ScreenSaver",
+            )
+            .await
+            .unwrap_or(false),
+        };
+
+        if locked {
+            return IdleSnapshot {
+                session_locked: true,
+                idle_secs: None,
+            };
+        }
+
+        let idle_secs = match query_mutter_idle_secs(&conn).await {
+            Some(secs) => Some(secs),
+            None => query_freedesktop_idle_secs(&conn).await,
+        };
+        IdleSnapshot {
+            session_locked: false,
+            idle_secs,
+        }
+    }
+
+    async fn query_screensaver_active(
+        conn: &zbus::Connection,
+        dest: &str,
+        path: &str,
+        iface: &str,
+    ) -> Option<bool> {
+        let reply = tokio::time::timeout(
+            DBUS_TIMEOUT,
+            conn.call_method(Some(dest), path, Some(iface), "GetActive", &()),
+        )
+        .await
+        .ok()?
+        .ok()?;
+        reply.body().deserialize::<bool>().ok()
+    }
+
+    async fn query_mutter_idle_secs(conn: &zbus::Connection) -> Option<u64> {
+        let reply = tokio::time::timeout(
+            DBUS_TIMEOUT,
+            conn.call_method(
+                Some("org.gnome.Mutter.IdleMonitor"),
+                "/org/gnome/Mutter/IdleMonitor/Core",
+                Some("org.gnome.Mutter.IdleMonitor"),
+                "GetIdletime",
+                &(),
+            ),
+        )
+        .await
+        .ok()?
+        .ok()?;
+        let idle_ms = reply.body().deserialize::<u64>().ok()?;
+        Some(idle_ms / 1000)
+    }
+
+    async fn query_freedesktop_idle_secs(conn: &zbus::Connection) -> Option<u64> {
+        let reply = tokio::time::timeout(
+            DBUS_TIMEOUT,
+            conn.call_method(
+                Some("org.freedesktop.ScreenSaver"),
+                "/org/freedesktop/ScreenSaver",
+                Some("org.freedesktop.ScreenSaver"),
+                "GetSessionIdleTime",
+                &(),
+            ),
+        )
+        .await
+        .ok()?
+        .ok()?;
+        let idle_secs = reply.body().deserialize::<u32>().ok()?;
+        Some(u64::from(idle_secs))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_blur_when_locked_or_idle_past_threshold() {
+        assert!(!should_blur_for_idle(IdleSnapshot::unavailable(), 180));
+        assert!(!should_blur_for_idle(
+            IdleSnapshot {
+                session_locked: false,
+                idle_secs: Some(179),
+            },
+            180
+        ));
+        assert!(should_blur_for_idle(
+            IdleSnapshot {
+                session_locked: false,
+                idle_secs: Some(180),
+            },
+            180
+        ));
+        assert!(should_blur_for_idle(
+            IdleSnapshot {
+                session_locked: true,
+                idle_secs: Some(0),
+            },
+            180
+        ));
+    }
+}

@@ -3,7 +3,9 @@
 mod commands;
 mod deep_link;
 mod events;
+mod idle;
 mod launcher_badge;
+mod memory;
 mod notifications;
 mod screenshot;
 mod state;
@@ -33,6 +35,7 @@ const WINDOW_STATE_FLAGS: StateFlags = StateFlags::SIZE
     .union(StateFlags::MAXIMIZED);
 
 fn main() -> anyhow::Result<()> {
+    memory::tune_allocator();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let start_hidden = parse_start_hidden_flag(&args);
     let profile_name = parse_profile_arg(&args);
@@ -257,6 +260,7 @@ fn main() -> anyhow::Result<()> {
             });
 
             screenshot::register_global_shortcut(app.handle());
+            idle::spawn_idle_watcher(app.handle().clone());
 
             #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
             if !has_custom_profile {
@@ -354,6 +358,7 @@ fn main() -> anyhow::Result<()> {
                                     );
                                 }
                                 tray.hide_main_window();
+                                memory::request_trim();
                                 return;
                             }
                         }

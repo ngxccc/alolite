@@ -37,6 +37,22 @@ describe("anti-peeking domain helpers (#337)", () => {
     expect(
       isAntiPeekingActive({ blurEnabled: false, autoOnUnfocus: true, windowBlurred: true }),
     ).toBe(true);
+    expect(
+      isAntiPeekingActive({
+        blurEnabled: false,
+        autoOnUnfocus: true,
+        windowBlurred: false,
+        systemIdle: true,
+      }),
+    ).toBe(true);
+    expect(
+      isAntiPeekingActive({
+        blurEnabled: false,
+        autoOnUnfocus: false,
+        windowBlurred: false,
+        systemIdle: true,
+      }),
+    ).toBe(false);
   });
 
   it("persists and loads preferences across valid, corrupt, missing, and throwing storage", () => {

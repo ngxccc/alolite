@@ -170,6 +170,12 @@ export const ipc = {
     }
     return listen<DeepLinkAction>("deep-link", (ev) => handler(ev.payload));
   },
+  onSystemIdle(handler: (idle: boolean) => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return Promise.resolve(() => undefined);
+    }
+    return listen<boolean>("system-idle", (ev) => handler(Boolean(ev.payload)));
+  },
   takePendingDeepLink: (): Promise<DeepLinkAction | null> =>
     isTauriRuntime()
       ? call<DeepLinkAction | null>("take_pending_deep_link")
