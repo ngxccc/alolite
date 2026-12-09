@@ -1,7 +1,22 @@
 import { useEffect, useState } from "react";
-import { Mic, MicOff, PhoneCall, PhoneOff, SlidersHorizontal } from "lucide-react";
-import { endCall, listAudioDevices, setCallMuted } from "@/shared/commands";
-import type { AudioDeviceList, CallPhase } from "@/shared/types/ipc.generated";
+import {
+  Mic,
+  MicOff,
+  PhoneCall,
+  PhoneOff,
+  PictureInPicture2,
+  SlidersHorizontal,
+  Video,
+  VideoOff,
+} from "lucide-react";
+import {
+  endCall,
+  listAudioDevices,
+  listCameraDevices,
+  setCallCameraEnabled,
+  setCallMuted,
+} from "@/shared/commands";
+import type { AudioDeviceList, CallPhase, CameraDeviceInfo } from "@/shared/types/ipc.generated";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { CallAudioControls } from "@/shared/ui/call-audio-controls";
@@ -12,10 +27,12 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@/shared/ui/popover";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { formatCallDuration } from "@/shared/utils/text";
-import { useCallStore, useUIStore } from "@/stores";
+import { useCallStore, useMediaCacheStore, useUIStore } from "@/stores";
+import { VideoCallPip, isVideoCallPipVisible } from "./video-call-pip";
 
 export function getCallStatusText(phase: CallPhase, elapsedSecs: number, isMuted = false): string {
   if (phase === "outgoing_ringing") {
@@ -134,9 +151,11 @@ function CallAudioMeters({ devices }: { devices: AudioDeviceList }) {
 
 function CallAudioSettingsPopover() {
   const showToast = useUIStore((s) => s.showToast);
+  const selectedCameraId = useCallStore((s) => s.selectedCameraId);
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [loadingDevices, setLoadingDevices] = useState(false);
   const [devices, setDevices] = useState<AudioDeviceList>({ inputs: [], outputs: [] });
+  const [cameras, setCameras] = useState<CameraDeviceInfo[]>([]);
 
   const handleDevicesPopoverChange = async (open: boolean) => {
     setDevicesOpen(open);
@@ -145,13 +164,23 @@ function CallAudioSettingsPopover() {
     }
     setLoadingDevices(true);
     try {
-      const list = await listAudioDevices();
+      const [list, camList] = await Promise.all([listAudioDevices(), listCameraDevices()]);
       setDevices(list);
+      setCameras(camList);
     } catch (err) {
-      console.error("Failed to list audio devices:", err);
-      showToast("Không thể tải danh sách thiết bị âm thanh", "error");
+      console.error("Failed to list call devices:", err);
+      showToast("Không thể tải danh sách thiết bị cuộc gọi", "error");
     } finally {
       setLoadingDevices(false);
+    }
+  };
+
+  const handleCameraChange = async (cameraId: string | null) => {
+    try {
+      await useCallStore.getState().setCallCameraDevice(cameraId);
+    } catch (err) {
+      console.error("Failed to change camera device:", err);
+      showToast("Không thể đổi camera", "error");
     }
   };
 
@@ -163,8 +192,8 @@ function CallAudioSettingsPopover() {
             type="button"
             variant="ghost"
             size="icon"
-            aria-label="Chọn thiết bị âm thanh"
-            title="Thiết bị âm thanh"
+            aria-label="Chọn thiết bị cuộc gọi"
+            title="Thiết bị cuộc gọi"
             className="h-8 w-8"
           />
         }
@@ -176,12 +205,43 @@ function CallAudioSettingsPopover() {
         className="w-auto max-w-[min(36rem,calc(100vw-2rem))] min-w-80 gap-3 p-3.5"
       >
         <PopoverHeader>
-          <PopoverTitle className="text-xs font-semibold">Thiết bị âm thanh</PopoverTitle>
+          <PopoverTitle className="text-xs font-semibold">Thiết bị cuộc gọi</PopoverTitle>
         </PopoverHeader>
         {loadingDevices ? (
           <p className="text-xs text-muted-foreground">Đang tải thiết bị…</p>
         ) : devicesOpen ? (
-          <CallAudioMeters devices={devices} />
+          <>
+            <CallAudioMeters devices={devices} />
+            {cameras.length > 0 ? (
+              <div className="flex flex-col gap-1 border-t border-border pt-2">
+                <span className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                  <Video className="h-3 w-3" aria-hidden="true" />
+                  Camera
+                </span>
+                <Select
+                  value={selectedCameraId ?? cameras[0]?.id ?? ""}
+                  onValueChange={(val) => void handleCameraChange(val ? String(val) : null)}
+                >
+                  <SelectTrigger size="sm" className="w-full min-w-0" aria-label="Chọn camera">
+                    <SelectValue placeholder="Camera mặc định">
+                      {cameras.find((c) => c.id === (selectedCameraId ?? cameras[0]?.id))?.name ??
+                        "Camera mặc định"}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent
+                    align="start"
+                    className="w-max max-w-[min(36rem,calc(100vw-2rem))] min-w-(--anchor-width)"
+                  >
+                    {cameras.map((cam) => (
+                      <SelectItem key={cam.id} value={cam.id} title={cam.name}>
+                        {cam.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
+          </>
         ) : null}
       </PopoverContent>
     </Popover>
@@ -195,6 +255,11 @@ export function ActiveCallBar() {
   const peerAvatar = useCallStore((s) => s.peerAvatar);
   const isIncoming = useCallStore((s) => s.isIncoming);
   const isMuted = useCallStore((s) => s.isMuted);
+  const isVideo = useCallStore((s) => s.isVideo);
+  const isCameraEnabled = useCallStore((s) => s.isCameraEnabled);
+  const isPip = useCallStore((s) => s.isPip);
+  const pipDismissed = useCallStore((s) => s.pipDismissed);
+  const setPip = useCallStore((s) => s.setPip);
   const peerMuted = useCallStore((s) => s.peerMuted);
   const startedAtMs = useCallStore((s) => s.startedAtMs);
   const showToast = useUIStore((s) => s.showToast);
@@ -214,13 +279,24 @@ export function ActiveCallBar() {
     return () => window.clearInterval(timer);
   }, [phase, startedAtMs]);
 
+  const avatarSrc = useMediaCacheStore((s) =>
+    peerAvatar ? (s.mediaCache[peerAvatar] ?? peerAvatar) : null,
+  );
+
   if (phase === "idle" || phase === "incoming_ringing") {
     return null;
   }
 
-  const _directionHint = isIncoming ? "Cuộc gọi đến" : "Cuộc gọi đi";
+  const directionHint = isIncoming ? "Cuộc gọi đến" : "Cuộc gọi đi";
   const displayName = peerName || peerId || "Người dùng Zalo";
   const statusText = getCallStatusText(phase, elapsedSecs, isMuted);
+  const pipVisible = isVideoCallPipVisible({
+    phase,
+    isPip,
+    pipDismissed,
+    isVideo,
+    isCameraEnabled,
+  });
 
   const handleToggleMute = async () => {
     try {
@@ -228,6 +304,15 @@ export function ActiveCallBar() {
     } catch (err) {
       console.error("Failed to toggle call mute:", err);
       showToast("Không thể đổi trạng thái mic", "error");
+    }
+  };
+
+  const handleToggleCamera = async () => {
+    try {
+      await setCallCameraEnabled(!isCameraEnabled);
+    } catch (err) {
+      console.error("Failed to toggle camera:", err);
+      showToast("Không thể bật/tắt camera", "error");
     }
   };
 
@@ -241,84 +326,132 @@ export function ActiveCallBar() {
   };
 
   return (
-    <div
-      role="region"
-      aria-label="Thanh cuộc gọi đang hoạt động"
-      title={_directionHint}
-      className="flex w-full shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-4 py-2"
-    >
-      <div className="flex min-w-0 items-center gap-2.5">
-        <UserAvatar
-          id={peerId ?? "active-peer"}
-          name={displayName}
-          avatarUrl={peerAvatar}
-          isGroup={false}
-          size={36}
-        />
-        <div className="min-w-0">
-          <div className="max-w-56 truncate text-xs font-semibold whitespace-nowrap text-foreground">
-            {displayName}
-          </div>
-          <div
-            className={`flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap tabular-nums ${
-              isMuted ? "text-destructive" : "text-online"
-            }`}
-          >
-            <PhoneCall className="h-3 w-3 shrink-0" aria-hidden="true" />
-            <span>{statusText}</span>
-            {peerMuted ? (
-              <Badge
-                variant="secondary"
-                className="h-auto rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
-              >
-                <MicOff className="h-2.5 w-2.5" aria-hidden="true" />
-                Đối phương tắt mic
-              </Badge>
-            ) : null}
+    <>
+      <div
+        role="region"
+        aria-label="Thanh cuộc gọi đang hoạt động"
+        title={directionHint}
+        className="flex w-full shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-4 py-2"
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          <UserAvatar
+            id={peerId ?? "active-peer"}
+            name={displayName}
+            avatarUrl={avatarSrc}
+            isGroup={false}
+            size={36}
+          />
+          <div className="min-w-0">
+            <div className="max-w-56 truncate text-xs font-semibold whitespace-nowrap text-foreground">
+              {displayName}
+            </div>
+            <div
+              className={`flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap tabular-nums ${
+                isMuted ? "text-destructive" : "text-online"
+              }`}
+            >
+              <PhoneCall className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>{statusText}</span>
+              {peerMuted ? (
+                <Badge
+                  variant="secondary"
+                  className="h-auto rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                >
+                  <MicOff className="h-2.5 w-2.5" aria-hidden="true" />
+                  Đối phương tắt mic
+                </Badge>
+              ) : null}
+            </div>
           </div>
         </div>
+
+        <div className="ml-2 flex shrink-0 items-center gap-1.5">
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant={isMuted ? "secondary" : "ghost"}
+                  size="sm"
+                  aria-label={isMuted ? "Bật mic" : "Tắt mic"}
+                  aria-pressed={isMuted}
+                  className="h-8 gap-1.5 px-2.5 text-xs"
+                  disabled={phase !== "active" && phase !== "connecting"}
+                  onClick={() => void handleToggleMute()}
+                >
+                  {isMuted ? (
+                    <MicOff className="h-3.5 w-3.5 text-destructive" aria-hidden="true" />
+                  ) : (
+                    <Mic className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span className="hidden md:inline">{isMuted ? "Bật mic" : "Tắt mic"}</span>
+                </Button>
+              }
+            />
+            <TooltipContent>{isMuted ? "Bật mic" : "Tắt mic"}</TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant={isCameraEnabled ? "secondary" : "ghost"}
+                  size="icon"
+                  aria-label={isCameraEnabled ? "Tắt camera" : "Bật camera"}
+                  aria-pressed={isCameraEnabled}
+                  className="h-8 w-8"
+                  disabled={phase !== "active" && phase !== "connecting"}
+                  onClick={() => void handleToggleCamera()}
+                >
+                  {isCameraEnabled ? (
+                    <Video className="h-4 w-4 text-primary" aria-hidden="true" />
+                  ) : (
+                    <VideoOff className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </Button>
+              }
+            />
+            <TooltipContent>{isCameraEnabled ? "Tắt camera" : "Bật camera"}</TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant={pipVisible ? "secondary" : "ghost"}
+                  size="icon"
+                  aria-label={pipVisible ? "Ẩn cửa sổ video nổi" : "Hiện cửa sổ video nổi"}
+                  aria-pressed={pipVisible}
+                  className="h-8 w-8"
+                  onClick={() => setPip(!pipVisible)}
+                >
+                  <PictureInPicture2 className="h-4 w-4" aria-hidden="true" />
+                </Button>
+              }
+            />
+            <TooltipContent>
+              {pipVisible ? "Ẩn cửa sổ video nổi" : "Hiện cửa sổ video nổi"}
+            </TooltipContent>
+          </Tooltip>
+
+          <CallAudioSettingsPopover />
+
+          <Button
+            type="button"
+            variant="destructive"
+            size="sm"
+            aria-label="Kết thúc cuộc gọi"
+            className="h-8 gap-1.5 px-3"
+            onClick={() => void handleEndCall()}
+          >
+            <PhoneOff className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Kết thúc</span>
+          </Button>
+        </div>
       </div>
-
-      <div className="ml-2 flex shrink-0 items-center gap-1.5">
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant={isMuted ? "secondary" : "ghost"}
-                size="sm"
-                aria-label={isMuted ? "Bật mic" : "Tắt mic"}
-                aria-pressed={isMuted}
-                className="h-8 gap-1.5 px-2.5 text-xs"
-                disabled={phase !== "active" && phase !== "connecting"}
-                onClick={() => void handleToggleMute()}
-              >
-                {isMuted ? (
-                  <MicOff className="h-3.5 w-3.5 text-destructive" aria-hidden="true" />
-                ) : (
-                  <Mic className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-                <span className="hidden md:inline">{isMuted ? "Bật mic" : "Tắt mic"}</span>
-              </Button>
-            }
-          />
-          <TooltipContent>{isMuted ? "Bật mic" : "Tắt mic"}</TooltipContent>
-        </Tooltip>
-
-        <CallAudioSettingsPopover />
-
-        <Button
-          type="button"
-          variant="destructive"
-          size="sm"
-          aria-label="Kết thúc cuộc gọi"
-          className="h-8 gap-1.5 px-3"
-          onClick={() => void handleEndCall()}
-        >
-          <PhoneOff className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Kết thúc</span>
-        </Button>
-      </div>
-    </div>
+      <VideoCallPip elapsedSecs={elapsedSecs} />
+    </>
   );
 }

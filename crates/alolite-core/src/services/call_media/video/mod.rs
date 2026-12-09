@@ -772,6 +772,13 @@ impl CameraBackend for NullCameraBackend {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn is_valid_v4l2_device_id(device_id: &str) -> bool {
+    device_id
+        .strip_prefix("/dev/video")
+        .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
+}
+
 #[must_use]
 pub fn list_camera_devices() -> Vec<CameraDeviceInfo> {
     #[cfg(target_os = "linux")]
@@ -782,16 +789,14 @@ pub fn list_camera_devices() -> Vec<CameraDeviceInfo> {
         let mut devices = Vec::new();
         for entry in entries.flatten() {
             let dev_name = entry.file_name().to_string_lossy().into_owned();
-            if !dev_name.starts_with("video") {
+            let id = format!("/dev/{dev_name}");
+            if !is_valid_v4l2_device_id(&id) {
                 continue;
             }
             let name_file = entry.path().join("name");
             let label = std::fs::read_to_string(name_file)
                 .map_or_else(|_| dev_name.clone(), |s| s.trim().to_string());
-            devices.push(CameraDeviceInfo {
-                id: format!("/dev/{dev_name}"),
-                name: label,
-            });
+            devices.push(CameraDeviceInfo { id, name: label });
         }
         devices.sort_by(|a, b| a.id.cmp(&b.id));
         devices
@@ -1067,13 +1072,6 @@ mod native_openh264 {
 
 #[cfg(alolite_call_native)]
 pub use native_openh264::{is_openh264_available, OpenH264Decoder, OpenH264Encoder};
-
-#[cfg(all(alolite_call_native, target_os = "linux"))]
-fn is_valid_v4l2_device_id(device_id: &str) -> bool {
-    device_id
-        .strip_prefix("/dev/video")
-        .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
-}
 
 #[cfg(all(alolite_call_native, target_os = "linux"))]
 pub struct V4l2FfmpegCamera {
@@ -1677,5 +1675,35 @@ mod tests {
         );
         let tier = pipe.adapt_quality(300_000, 5, 120_000, 1_500_000);
         assert!(tier.target_bitrate_bps >= 120_000 && tier.target_bitrate_bps <= 1_500_000);
+    }
+
+    #[test]
+    fn i420_to_rgba_converts_black_frame_and_enforces_bounds() {
+        let frame = I420Frame::black(4, 4, 0);
+        let rgba = i420_to_rgba(&frame).expect("rgba");
+        assert_eq!(rgba.len(), 4 * 4 * 4);
+        assert_eq!(&rgba[..4], &[0, 0, 0, 255]);
+
+        // Odd dimensions rejected
+        let odd = I420Frame::black(3, 4, 0);
+        assert!(i420_to_rgba(&odd).is_none());
+
+        // Oversized dimensions rejected (OOM guard)
+        let huge = I420Frame {
+            width: MAX_VIDEO_FRAME_DIM + 2,
+            height: 2,
+            data: vec![0; ((MAX_VIDEO_FRAME_DIM + 2) as usize) * 3],
+            timestamp_ms: 0,
+        };
+        assert!(i420_to_rgba(&huge).is_none());
+
+        // Truncated buffer rejected
+        let truncated = I420Frame {
+            width: 4,
+            height: 4,
+            data: vec![16; 10],
+            timestamp_ms: 0,
+        };
+        assert!(i420_to_rgba(&truncated).is_none());
     }
 }

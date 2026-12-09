@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Phone, PhoneOff } from "lucide-react";
+import { Phone, PhoneOff, Video } from "lucide-react";
 import { answerCall } from "@/shared/commands";
 import { startIncomingRingtone } from "@/shared/lib/ringtone";
 import { Button } from "@/shared/ui/button";
@@ -18,6 +18,7 @@ export function IncomingCallModal() {
   const peerId = useCallStore((s) => s.peerId);
   const peerName = useCallStore((s) => s.peerName);
   const peerAvatar = useCallStore((s) => s.peerAvatar);
+  const isVideo = useCallStore((s) => s.isVideo);
   const voiceCallSupported = useCallStore((s) => s.voiceCallSupported);
   const voiceCallReason = useCallStore((s) => s.voiceCallReason);
   const ringtoneEnabled = useSettingsStore((s) => s.settings?.call_ringtone_enabled ?? true);
@@ -83,7 +84,9 @@ export function IncomingCallModal() {
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
             {voiceCallSupported
-              ? "Cuộc gọi thoại đến · Đang đổ chuông…"
+              ? isVideo
+                ? "Cuộc gọi video đến · Đang đổ chuông…"
+                : "Cuộc gọi thoại đến · Đang đổ chuông…"
               : `${voiceCallReason ?? "Gọi thoại hiện chưa hỗ trợ trên nền tảng này."} Hãy nghe máy trên điện thoại.`}
           </DialogDescription>
         </DialogHeader>
@@ -105,7 +108,11 @@ export function IncomingCallModal() {
             className="gap-2 bg-online text-online-foreground hover:bg-online/90"
             onClick={() => void handleAnswer(true)}
           >
-            <Phone className="h-4 w-4" aria-hidden="true" />
+            {isVideo ? (
+              <Video className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <Phone className="h-4 w-4" aria-hidden="true" />
+            )}
             <span>Nghe máy</span>
           </Button>
         </div>

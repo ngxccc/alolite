@@ -143,12 +143,14 @@ impl DesktopNotificationTracker {
                 peer_id,
                 peer_name,
                 is_incoming: true,
+                is_video,
                 ..
             } => self
                 .build_incoming_call_notification(
                     *call_id,
                     peer_id.as_deref().unwrap_or_default(),
                     peer_name.as_deref().unwrap_or_default(),
+                    *is_video,
                     focus,
                     now_unix,
                 )
@@ -295,6 +297,7 @@ impl DesktopNotificationTracker {
         call_id: Option<u32>,
         peer_id: &str,
         peer_name: &str,
+        is_video: bool,
         focus: WindowFocusState,
         now_unix: i64,
     ) -> Option<DesktopNotification> {
@@ -342,7 +345,11 @@ impl DesktopNotificationTracker {
             dedup_key,
             kind: NotificationKind::IncomingCall,
             title,
-            body: "Cuộc gọi thoại đến".to_string(),
+            body: if is_video {
+                "Cuộc gọi video đến".to_string()
+            } else {
+                "Cuộc gọi thoại đến".to_string()
+            },
             play_sound: self.play_notification_sound,
             show_avatar: self.notification_show_avatar,
             avatar_url,

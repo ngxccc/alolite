@@ -40,6 +40,7 @@ import type {
   AppSettings,
   AudioDeviceList,
   AutoReplyRule,
+  CameraDeviceInfo,
   BusinessCommand,
   QuickMessageCreateDraft,
   QuickMessageUpdateDraft,
@@ -719,11 +720,25 @@ export const ipc = {
         peer_avatar: peerAvatar ?? null,
       },
     }),
+  startVideoCall: (peerId: string, peerName?: string | null, peerAvatar?: string | null) =>
+    dispatchStrict({
+      type: "StartVideoCall",
+      payload: {
+        peer_id: peerId,
+        peer_name: peerName ?? null,
+        peer_avatar: peerAvatar ?? null,
+      },
+    }),
   answerCall: (accept: boolean) => dispatchStrict({ type: "AnswerCall", payload: { accept } }),
   endCall: () => dispatchStrict({ type: "EndCall" }),
   setCallMuted: (muted: boolean) => dispatchStrict({ type: "SetCallMuted", payload: { muted } }),
   setCallHeld: (held: boolean) => dispatch({ type: "SetCallHeld", payload: { held } }),
+  setCallCameraEnabled: (enabled: boolean) =>
+    dispatchStrict({ type: "SetCallCameraEnabled", payload: { enabled } }),
+  setCallCameraDevice: (cameraId: string | null) =>
+    dispatchStrict({ type: "SetCallCameraDevice", payload: { camera_id: cameraId } }),
   listAudioDevices: () => call<AudioDeviceList>("list_audio_devices"),
+  listCameraDevices: () => call<CameraDeviceInfo[]>("list_camera_devices"),
   setCallDevices: (micId: string | null, speakerId: string | null) =>
     dispatchStrict({
       type: "SetCallDevices",

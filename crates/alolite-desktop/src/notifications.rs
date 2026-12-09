@@ -283,6 +283,7 @@ impl NotificationController {
         if matches!(
             event,
             CoreEvent::CallAudioLevels { .. }
+                | CoreEvent::CallVideoFrame { .. }
                 | CoreEvent::StickerImageReady { .. }
                 | CoreEvent::TypingStatusReceived { .. }
                 | CoreEvent::MessageDeliveryUpdated { .. }

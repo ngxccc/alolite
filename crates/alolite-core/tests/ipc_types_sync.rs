@@ -63,7 +63,9 @@ use alolite_core::protocol::session::account_settings::{
 };
 use alolite_core::protocol::social::friends::{FriendshipStatus, PhoneLookupResult};
 use alolite_core::services::account_manager::AccountProfile;
-use alolite_core::services::call_media::{AudioDeviceInfo, AudioDeviceKind, AudioDeviceList};
+use alolite_core::services::call_media::{
+    AudioDeviceInfo, AudioDeviceKind, AudioDeviceList, CameraDeviceInfo,
+};
 use alolite_core::services::updater::UpdateCheckResult;
 
 use specta::datatype::{DataType, Fields, NamedReferenceType, Primitive, Reference};
@@ -211,6 +213,7 @@ pub fn generate_ipc_typescript() -> String {
         .register::<AudioDeviceKind>()
         .register::<AudioDeviceInfo>()
         .register::<AudioDeviceList>()
+        .register::<CameraDeviceInfo>()
         .register::<alolite_core::core::AutoReplyRule>()
         .register::<ServerAutoReplyScope>()
         .register::<ServerAutoReplyRule>()

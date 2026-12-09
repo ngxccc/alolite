@@ -346,6 +346,11 @@ pub enum CoreCommand {
         peer_name: Option<String>,
         peer_avatar: Option<String>,
     },
+    StartVideoCall {
+        peer_id: String,
+        peer_name: Option<String>,
+        peer_avatar: Option<String>,
+    },
     AnswerCall {
         accept: bool,
     },
@@ -355,6 +360,12 @@ pub enum CoreCommand {
     },
     SetCallHeld {
         held: bool,
+    },
+    SetCallCameraEnabled {
+        enabled: bool,
+    },
+    SetCallCameraDevice {
+        camera_id: Option<String>,
     },
     SetCallDevices {
         mic_id: Option<String>,

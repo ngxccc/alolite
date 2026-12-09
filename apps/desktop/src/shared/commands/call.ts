@@ -1,5 +1,5 @@
 import { getIpcClient } from "@/shared/api/ipc";
-import type { AudioDeviceList } from "@/shared/types/ipc.generated";
+import type { AudioDeviceList, CameraDeviceInfo } from "@/shared/types/ipc.generated";
 
 export function answerCall(accept: boolean): Promise<void> {
   return getIpcClient().answerCall(accept);
@@ -13,8 +13,20 @@ export function setCallMuted(muted: boolean): Promise<void> {
   return getIpcClient().setCallMuted(muted);
 }
 
+export function setCallCameraEnabled(enabled: boolean): Promise<void> {
+  return getIpcClient().setCallCameraEnabled(enabled);
+}
+
+export function setCallCameraDevice(cameraId: string | null): Promise<void> {
+  return getIpcClient().setCallCameraDevice(cameraId);
+}
+
 export function listAudioDevices(): Promise<AudioDeviceList> {
   return getIpcClient().listAudioDevices();
+}
+
+export function listCameraDevices(): Promise<CameraDeviceInfo[]> {
+  return getIpcClient().listCameraDevices();
 }
 
 export function startCallMicTest(

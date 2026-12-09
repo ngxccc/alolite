@@ -200,15 +200,22 @@ pub(super) fn create_video_encoder(
 
 pub(super) fn create_video_camera(
     audio_mode: CallAudioMode,
+    selected_camera_id: Option<&str>,
 ) -> Box<dyn crate::services::call_media::video::CameraBackend> {
     #[cfg(all(alolite_call_native, target_os = "linux"))]
     if audio_mode == CallAudioMode::System {
-        if let Some(dev) = crate::services::call_media::video::list_camera_devices()
-            .into_iter()
-            .next()
-        {
+        let mut candidates: Vec<String> = Vec::new();
+        if let Some(id) = selected_camera_id {
+            candidates.push(id.to_string());
+        }
+        for dev in crate::services::call_media::video::list_camera_devices() {
+            if !candidates.iter().any(|c| c == &dev.id) {
+                candidates.push(dev.id);
+            }
+        }
+        for dev_id in candidates {
             if let Ok(cam) = crate::services::call_media::video::V4l2FfmpegCamera::open(
-                &dev.id,
+                &dev_id,
                 crate::services::call_media::video::DEFAULT_VIDEO_WIDTH,
                 crate::services::call_media::video::DEFAULT_VIDEO_HEIGHT,
                 crate::services::call_media::video::DEFAULT_VIDEO_FPS,
@@ -217,7 +224,7 @@ pub(super) fn create_video_camera(
             }
         }
     }
-    let _ = audio_mode;
+    let _ = (audio_mode, selected_camera_id);
     Box::new(crate::services::call_media::video::NullCameraBackend::default())
 }
 
