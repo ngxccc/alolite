@@ -29,6 +29,9 @@ pub enum PopOutcome {
     Plc,
 }
 
+/// Sustained high-water ticks before shedding one excess packet per tick (~100 ms at 20 ms/tick).
+const SHED_HOLD_TICKS: usize = 5;
+
 pub struct NetEq<D: OpusDecoderBackend> {
     decoder: D,
     config: NetEqConfig,
@@ -39,6 +42,8 @@ pub struct NetEq<D: OpusDecoderBackend> {
     last_rx_idx: Option<u64>,
     primed: bool,
     consecutive_plc: usize,
+    excess_depth_ticks: usize,
+    shed_packets: u64,
 }
 
 impl<D: OpusDecoderBackend> NetEq<D> {
@@ -56,7 +61,13 @@ impl<D: OpusDecoderBackend> NetEq<D> {
             last_rx_idx: None,
             primed: false,
             consecutive_plc: 0,
+            excess_depth_ticks: 0,
+            shed_packets: 0,
         }
+    }
+
+    pub fn shed_packets(&self) -> u64 {
+        self.shed_packets
     }
 
     pub fn queued_packets(&self) -> usize {
@@ -78,6 +89,8 @@ impl<D: OpusDecoderBackend> NetEq<D> {
         self.last_rx_idx = None;
         self.primed = false;
         self.consecutive_plc = 0;
+        self.excess_depth_ticks = 0;
+        self.shed_packets = 0;
     }
 
     pub fn push(&mut self, seq: u16, payload: Vec<u8>) {
@@ -121,6 +134,26 @@ impl<D: OpusDecoderBackend> NetEq<D> {
                     self.next_idx = Some(oldest);
                 }
             }
+        }
+
+        // Delay shedding: if sustained backlog stays above high-water mark after a network burst,
+        // shed one oldest packet per tick to smoothly converge back to low-latency playout.
+        let shed_target = self.config.min_delay_packets.max(2);
+        let shed_high_water = (shed_target + 3).min(self.config.max_depth);
+        if self.config.max_depth > shed_target + 2 && self.queue.len() >= shed_high_water {
+            self.excess_depth_ticks = self.excess_depth_ticks.saturating_add(1);
+            if self.excess_depth_ticks >= SHED_HOLD_TICKS && self.queue.len() > shed_target {
+                if let Some((oldest_key, _)) = self.queue.pop_first() {
+                    self.shed_packets = self.shed_packets.saturating_add(1);
+                    if let Some(&new_oldest) = self.queue.keys().next() {
+                        if self.next_idx.is_some_and(|next| next <= oldest_key) {
+                            self.next_idx = Some(new_oldest);
+                        }
+                    }
+                }
+            }
+        } else {
+            self.excess_depth_ticks = 0;
         }
 
         let Some(cur_idx) = self.next_idx else {
@@ -466,5 +499,50 @@ mod tests {
             neteq.pop_frame(&mut out).expect("seq 2"),
             PopOutcome::Decoded { samples: 320 }
         );
+    }
+
+    #[test]
+    fn sustained_burst_triggers_gradual_delay_shedding_without_starving_playout() {
+        let mut neteq = NetEq::new(FakeOpusDecoder::new(), NetEqConfig::default());
+        let mut out = [0i16; FRAME_SAMPLES];
+
+        // Simulate a burst of 7 packets (140 ms backlog >= high-water 5).
+        for seq in 1u16..=7 {
+            neteq.push(seq, vec![seq as u8, 1]);
+        }
+
+        // Feed steady 1-in / 1-out for 10 ticks so backlog stays high until shedding kicks in.
+        for next_seq in 8u16..18 {
+            let outcome = neteq.pop_frame(&mut out).unwrap();
+            assert!(matches!(outcome, PopOutcome::Decoded { .. }));
+            neteq.push(next_seq, vec![next_seq as u8, 1]);
+        }
+
+        assert!(
+            neteq.shed_packets() > 0,
+            "expected sustained backlog to shed excess packets"
+        );
+        assert!(
+            neteq.queued_packets() <= 5,
+            "expected queue depth to converge down after shedding, got {}",
+            neteq.queued_packets()
+        );
+    }
+
+    #[test]
+    fn normal_jitter_below_high_water_never_sheds_packets() {
+        let mut neteq = NetEq::new(FakeOpusDecoder::new(), NetEqConfig::default());
+        let mut out = [0i16; FRAME_SAMPLES];
+
+        for seq in 1u16..=3 {
+            neteq.push(seq, vec![seq as u8, 1]);
+        }
+        for seq in 4u16..=15 {
+            let outcome = neteq.pop_frame(&mut out).unwrap();
+            assert!(matches!(outcome, PopOutcome::Decoded { .. }));
+            neteq.push(seq, vec![seq as u8, 1]);
+        }
+
+        assert_eq!(neteq.shed_packets(), 0);
     }
 }
