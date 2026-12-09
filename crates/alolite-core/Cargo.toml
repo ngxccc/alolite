@@ -64,10 +64,10 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # Compression
 flate2 = "1"
 lzma-rs = "0.3.0"
-zstd = "0.14.5"
+zstd = { version = "0.14.5", default-features = false }
 
 # Networking & Async Runtime
-tokio = { version = "1", features = [
+tokio = { version = "1", default-features = false, features = [
   "rt-multi-thread",
   "macros",
   "time",
@@ -87,7 +87,7 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 sonora = { version = "0.3", optional = true }
 
 # Local SQLite Storage
-rusqlite = { version = "0.43", features = ["bundled-sqlcipher"] }
+rusqlite = { version = "0.43", default-features = false, features = ["bundled-sqlcipher", "cache"] }
 specta = { version = "2.0.0-rc.28", features = ["derive", "serde_json"] }
 
 [dev-dependencies]

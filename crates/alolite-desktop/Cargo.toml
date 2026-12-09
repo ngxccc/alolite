@@ -38,7 +38,7 @@ tauri-plugin-global-shortcut = "2"
 tauri-plugin-notification = "2.8"
 tauri-plugin-opener = "2"
 tauri-plugin-window-state = "2"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "fs"] }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "sync", "time", "process", "fs"] }
 url = "2"
 
 tauri-plugin-deep-link = "2"
@@ -49,7 +49,7 @@ arboard = { version = "3.7.0", default-features = false, features = [
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-notify-rust = { version = "4", features = ["images_no_default_features"] }
+notify-rust = { version = "4", default-features = false, features = ["z", "images_no_default_features"] }
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 
 [dev-dependencies]
