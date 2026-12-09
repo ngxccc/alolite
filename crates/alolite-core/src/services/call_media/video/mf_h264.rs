@@ -133,9 +133,9 @@ mod win_impl {
         eAVEncH264VProfile_Base, ICodecAPI, IMFActivate, IMFMediaEventGenerator, IMFSample,
         IMFTransform, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video,
         MFShutdown, MFStartup, MFTEnumEx, MFVideoFormat_H264, MFVideoFormat_I420,
-        MFVideoFormat_NV12, MFVideoInterlace_Progressive, MFSTARTUP_NOSOCKET,
-        MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER,
-        MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
+        MFVideoFormat_NV12, MFVideoInterlace_Progressive, MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS,
+        MFSTARTUP_NOSOCKET, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE,
+        MFT_ENUM_FLAG_SORTANDFILTER, MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
         MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_OUTPUT_DATA_BUFFER,
         MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
         MFT_REGISTER_TYPE_INFO, MF_API_VERSION, MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE,
@@ -496,6 +496,7 @@ mod win_impl {
         force_key: bool,
         is_hardware: bool,
         is_async: bool,
+        need_input_tokens: u32,
     }
 
     impl MfH264Encoder {
@@ -522,6 +523,7 @@ mod win_impl {
                         force_key: true,
                         is_hardware: true,
                         is_async,
+                        need_input_tokens: 0,
                     });
                 }
             }
@@ -543,6 +545,7 @@ mod win_impl {
                 force_key: true,
                 is_hardware: false,
                 is_async: false,
+                need_input_tokens: 0,
             })
         }
 
@@ -631,9 +634,9 @@ mod win_impl {
 
                 for _ in 0..16 {
                     let flags = if input_sent && out_frame.is_some() {
-                        MF_EVENT_FLAG_NO_WAIT
+                        MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS(1)
                     } else {
-                        MF_EVENT_FLAG_NONE
+                        MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS(0)
                     };
                     // SAFETY: polls async MFT event queue with valid `MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS`.
                     let ev = match unsafe { events.GetEvent(flags) } {
