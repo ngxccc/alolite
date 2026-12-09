@@ -1,10 +1,13 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use alolite_core::{CoreEvent, CoreEventSink};
 use tauri::{AppHandle, Emitter};
 
 use crate::notifications::NotificationController;
 use crate::tray::TrayController;
+
+const UPDATE_RESTART_EXIT_DELAY: Duration = Duration::from_millis(400);
 
 pub struct TauriEventSink {
     pub app: AppHandle,
@@ -14,6 +17,7 @@ pub struct TauriEventSink {
 
 impl CoreEventSink for TauriEventSink {
     fn emit(&self, event: CoreEvent) {
+        let should_exit_for_restart = matches!(event, CoreEvent::UpdateAppliedAndRestarting(_));
         if let Some(tray) = &self.tray {
             tray.handle_core_event(&event);
         }
@@ -24,6 +28,13 @@ impl CoreEventSink for TauriEventSink {
                 reason = "best-effort Tauri event emit; webview may be closing"
             )]
             let _ = self.app.emit("core-event", dto);
+        }
+        if should_exit_for_restart {
+            let app = self.app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(UPDATE_RESTART_EXIT_DELAY).await;
+                app.exit(0);
+            });
         }
     }
 }

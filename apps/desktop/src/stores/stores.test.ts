@@ -309,6 +309,7 @@ function sampleSettings(overrides: Partial<AppSettings> = {}): AppSettings {
     archived_threads: [],
     thread_labels: {},
     auto_check_updates: true,
+    auto_install_updates: false,
     skipped_update_version: "",
     multi_profile_name: "",
     info_drawer_open: false,

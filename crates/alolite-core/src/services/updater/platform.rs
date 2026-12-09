@@ -5,6 +5,25 @@ use std::time::Duration;
 use super::download::{download_release, DownloadLimits, DownloadRequest};
 use super::install::{install_release, InstallTarget};
 
+use std::ffi::OsStr;
+use std::path::Path;
+
+/// Resolves the writable portable binary path to replace during self-update.
+/// On Linux AppImage builds, `current_exe()` points inside the read-only FUSE mount,
+/// so `APPIMAGE` takes precedence when non-empty.
+pub fn resolve_portable_target_path(
+    target_os: &str,
+    appimage_env: Option<&OsStr>,
+    current_exe: Option<&Path>,
+) -> Option<PathBuf> {
+    if target_os == "linux" {
+        if let Some(appimage) = appimage_env.filter(|v| !v.is_empty()) {
+            return Some(PathBuf::from(appimage));
+        }
+    }
+    current_exe.map(Path::to_path_buf)
+}
+
 pub fn notify_os_new_update(latest_version: &str, current_version: &str, release_title: &str) {
     let title = format!("AloLite — Có bản cập nhật mới v{latest_version}");
     let body = if release_title.trim().is_empty() {
@@ -118,7 +137,13 @@ where
             || (cfg!(target_os = "linux") && name_low.ends_with(".appimage"));
 
     if is_portable_bin {
-        if let Ok(exe_path) = std::env::current_exe() {
+        let current_exe = std::env::current_exe().ok();
+        let appimage_env = std::env::var_os("APPIMAGE");
+        if let Some(exe_path) = resolve_portable_target_path(
+            std::env::consts::OS,
+            appimage_env.as_deref(),
+            current_exe.as_deref(),
+        ) {
             #[cfg(target_os = "windows")]
             {
                 let new_path = exe_path.with_extension("exe.new");

@@ -437,14 +437,14 @@ impl CoreEngine {
                     tokio::select! {
                         _ = wait_cancelled(&mut root_rx) => break,
                         _ = ticker.tick() => {
+                            if !engine.settings().auto_check_updates {
+                                continue;
+                            }
                             let res = tokio::select! {
                                 _ = wait_cancelled(&mut root_rx) => break,
                                 r = fetch_github_latest_release() => r,
                             };
-                            engine.emit(CoreEvent::UpdateCheckFinished {
-                                result: res,
-                                silent: true,
-                            });
+                            engine.handle_update_check_result(res, true).await;
                         }
                     }
                 }

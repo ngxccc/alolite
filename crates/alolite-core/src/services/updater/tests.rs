@@ -81,3 +81,100 @@ abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789  alolite-0.0.4-
         Some("2222222222222222222222222222222222222222222222222222222222222222")
     );
 }
+
+#[test]
+fn resolve_portable_target_path_prefers_appimage_env_on_linux() {
+    use std::ffi::OsStr;
+    use std::path::Path;
+
+    let resolved = super::resolve_portable_target_path(
+        "linux",
+        Some(OsStr::new("/home/user/Applications/AloLite.AppImage")),
+        Some(Path::new("/tmp/.mount_alolit123/usr/bin/alolite-desktop")),
+    );
+    assert_eq!(
+        resolved,
+        Some(std::path::PathBuf::from(
+            "/home/user/Applications/AloLite.AppImage"
+        ))
+    );
+
+    let fallback = super::resolve_portable_target_path(
+        "linux",
+        Some(OsStr::new("")),
+        Some(Path::new("/usr/bin/alolite-desktop")),
+    );
+    assert_eq!(
+        fallback,
+        Some(std::path::PathBuf::from("/usr/bin/alolite-desktop"))
+    );
+
+    let win = super::resolve_portable_target_path(
+        "windows",
+        Some(OsStr::new("/ignored/AppImage")),
+        Some(Path::new("C:\\AloLite\\alolite-desktop.exe")),
+    );
+    assert_eq!(
+        win,
+        Some(std::path::PathBuf::from("C:\\AloLite\\alolite-desktop.exe"))
+    );
+}
+
+#[test]
+fn linux_install_method_detection_and_asset_scoring() {
+    use std::ffi::OsStr;
+    use std::path::Path;
+
+    assert_eq!(
+        super::detect_linux_install_method_from(
+            Some(OsStr::new("/opt/AloLite.AppImage")),
+            Some(Path::new("/tmp/.mount/usr/bin/alolite-desktop")),
+            true,
+            false,
+        ),
+        super::LinuxInstallMethod::AppImage
+    );
+    assert_eq!(
+        super::detect_linux_install_method_from(
+            None,
+            Some(Path::new("/usr/bin/alolite-desktop")),
+            true,
+            false,
+        ),
+        super::LinuxInstallMethod::Deb
+    );
+    assert_eq!(
+        super::detect_linux_install_method_from(
+            None,
+            Some(Path::new("/usr/bin/alolite-desktop")),
+            false,
+            true,
+        ),
+        super::LinuxInstallMethod::Rpm
+    );
+
+    let deb_score = super::select_platform_asset_score_with_method(
+        "alolite_0.7.0_amd64.deb",
+        "linux",
+        "x86_64",
+        super::LinuxInstallMethod::Deb,
+    );
+    let appimage_score = super::select_platform_asset_score_with_method(
+        "alolite-0.7.0-x86_64.AppImage",
+        "linux",
+        "x86_64",
+        super::LinuxInstallMethod::Deb,
+    );
+    assert!(deb_score > appimage_score);
+
+    // Mismatched architecture on Linux should be rejected (score 0)
+    assert_eq!(
+        super::select_platform_asset_score_with_method(
+            "alolite-0.7.0-aarch64.AppImage",
+            "linux",
+            "x86_64",
+            super::LinuxInstallMethod::AppImage,
+        ),
+        0
+    );
+}
