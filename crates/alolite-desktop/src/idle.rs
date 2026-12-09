@@ -51,7 +51,11 @@ pub fn spawn_idle_watcher(app: AppHandle) {
             let is_idle = should_blur_for_idle(snapshot, DEFAULT_IDLE_BLUR_THRESHOLD_SECS);
             if last_idle != Some(is_idle) {
                 last_idle = Some(is_idle);
-                drop(app.emit(SYSTEM_IDLE_EVENT, is_idle));
+                #[allow(
+                    clippy::let_underscore_must_use,
+                    reason = "best-effort UI notification on OS idle state change"
+                )]
+                let _ = app.emit(SYSTEM_IDLE_EVENT, is_idle);
             }
         }
     });
