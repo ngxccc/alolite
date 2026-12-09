@@ -31,7 +31,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/shared/ui/switch";
 import { Textarea } from "@/shared/ui/textarea";
 import { cn } from "cn";
-import { LogCleanupPanel } from "@/features/devtools/components/log-cleanup-panel";
+import { LogCleanupPanel } from "@/shared/components/log-cleanup-panel";
 import { RowDivider, SectionHeading, SettingCard, SettingsSubView, SwitchRow } from "../primitives";
 import type { SettingsTabProps } from "../types";
 

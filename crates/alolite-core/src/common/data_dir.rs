@@ -233,9 +233,11 @@ impl AppPaths {
         self.logs_dir().join("diagnostics")
     }
 
+    pub const DUMP_DIR_NAME: &'static str = "dump";
+
     #[must_use]
     pub fn dump_dir(&self) -> PathBuf {
-        self.logs_dir().join("dump")
+        self.logs_dir().join(Self::DUMP_DIR_NAME)
     }
 
     #[must_use]
