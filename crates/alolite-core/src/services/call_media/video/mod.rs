@@ -4,16 +4,20 @@ use std::collections::{BTreeMap, HashMap};
 use anyhow::{bail, Result};
 
 pub mod constants;
+pub mod hub;
 pub mod mf_camera;
 pub mod mf_h264;
+pub mod pacer;
 pub mod types;
 
 use self::constants::START_CODE;
 pub use constants::*;
+pub use hub::{VideoFrameHub, VideoFrameSubscription, VideoHubStats};
 #[cfg(target_os = "windows")]
 pub use mf_camera::{list_mf_camera_devices, MfCameraBackend};
 #[cfg(target_os = "windows")]
 pub use mf_h264::{MfH264Decoder, MfH264Encoder};
+pub use pacer::RtpPacer;
 pub use types::*;
 
 #[must_use]
@@ -693,6 +697,29 @@ pub fn select_video_tier(
         }
     }
     chosen
+}
+
+/// Computes target H.264 bitrate from resolution and frame rate (480p->4K ladder, 1.5x at 60 fps, capped at 20 Mbps).
+#[must_use]
+pub fn bitrate_for_resolution_fps(width: u32, height: u32, fps: u32) -> u32 {
+    let pixels = u64::from(width).saturating_mul(u64::from(height));
+    let base_30fps: u64 = if pixels >= 3840 * 2160 {
+        14_000_000
+    } else if pixels >= 2560 * 1440 {
+        10_000_000
+    } else if pixels >= 1920 * 1080 {
+        7_000_000
+    } else if pixels >= 1280 * 720 {
+        4_000_000
+    } else {
+        2_500_000
+    };
+    let scaled = if fps >= 50 {
+        base_30fps.saturating_mul(3) / 2
+    } else {
+        base_30fps
+    };
+    u32::try_from(scaled.min(u64::from(MAX_VIDEO_BITRATE_BPS))).unwrap_or(MAX_VIDEO_BITRATE_BPS)
 }
 
 #[derive(Debug, Default)]
@@ -1688,32 +1715,39 @@ mod tests {
     }
 
     #[test]
-    fn i420_to_rgba_converts_black_frame_and_enforces_bounds() {
-        let frame = I420Frame::black(4, 4, 0);
-        let rgba = i420_to_rgba(&frame).expect("rgba");
-        assert_eq!(rgba.len(), 4 * 4 * 4);
-        assert_eq!(&rgba[..4], &[0, 0, 0, 255]);
+    fn bitrate_ladder_scales_through_1080p_and_4k60() {
+        assert_eq!(bitrate_for_resolution_fps(640, 480, 30), 2_500_000);
+        assert_eq!(bitrate_for_resolution_fps(1280, 720, 30), 4_000_000);
+        assert_eq!(bitrate_for_resolution_fps(1920, 1080, 30), 7_000_000);
+        assert_eq!(bitrate_for_resolution_fps(1920, 1080, 60), 10_500_000);
+        assert_eq!(bitrate_for_resolution_fps(2560, 1440, 30), 10_000_000);
+        assert_eq!(bitrate_for_resolution_fps(3840, 2160, 30), 14_000_000);
+        assert_eq!(bitrate_for_resolution_fps(3840, 2160, 60), 20_000_000);
 
-        // Odd dimensions rejected
-        let odd = I420Frame::black(3, 4, 0);
-        assert!(i420_to_rgba(&odd).is_none());
+        let tier_1080p30 = select_video_tier(7_000_000, 1920, 1080, 30);
+        assert_eq!(
+            (tier_1080p30.width, tier_1080p30.height, tier_1080p30.fps),
+            (1920, 1080, 30)
+        );
+        let tier_1080p60 = select_video_tier(12_000_000, 1920, 1080, 60);
+        assert_eq!(
+            (tier_1080p60.width, tier_1080p60.height, tier_1080p60.fps),
+            (1920, 1080, 60)
+        );
+    }
 
-        // Oversized dimensions rejected (OOM guard)
-        let huge = I420Frame {
-            width: MAX_VIDEO_FRAME_DIM + 2,
-            height: 2,
-            data: vec![0; ((MAX_VIDEO_FRAME_DIM + 2) as usize) * 3],
-            timestamp_ms: 0,
-        };
-        assert!(i420_to_rgba(&huge).is_none());
-
-        // Truncated buffer rejected
-        let truncated = I420Frame {
+    #[test]
+    fn video_frame_converts_between_i420_and_nv12() {
+        let i420 = I420Frame::black(4, 4, 42);
+        let vf = VideoFrame::from_i420(i420.clone());
+        let nv12 = vf.to_nv12_bytes().expect("i420 -> nv12");
+        let vf_nv12 = VideoFrame {
             width: 4,
             height: 4,
-            data: vec![16; 10],
-            timestamp_ms: 0,
+            format: VideoPixelFormat::Nv12,
+            data: nv12,
+            timestamp_ms: 42,
         };
-        assert!(i420_to_rgba(&truncated).is_none());
+        assert_eq!(vf_nv12.into_i420().expect("nv12 -> i420"), i420);
     }
 }

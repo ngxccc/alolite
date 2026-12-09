@@ -8,9 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
-use tokio::sync::mpsc;
-
-use super::{CallAudioMode, MediaLoopEvent, MediaTransport};
+use super::{CallAudioMode, MediaTransport};
 use crate::clock::unix_now;
 use crate::protocol::call::zrtp::{ControlBody, ZRTPPacket, ZrtpCmd};
 use crate::protocol::call::{extract_rtp_payload, P2pOutbound, RelayServerAddr, SrtpContext};
@@ -135,41 +133,70 @@ pub fn parse_video_rtp(rtp: &[u8]) -> Option<crate::services::call_media::video:
     })
 }
 
-pub(super) fn decode_video_rtp_packet(
+pub(super) struct PliCooldown {
+    last_sent_ms: Option<u64>,
+    cooldown_ms: u64,
+}
+
+impl PliCooldown {
+    pub(super) fn new(cooldown_ms: u64) -> Self {
+        Self {
+            last_sent_ms: None,
+            cooldown_ms,
+        }
+    }
+
+    pub(super) fn try_trigger(&mut self, now_ms: u64) -> bool {
+        if let Some(prev) = self.last_sent_ms {
+            if now_ms.saturating_sub(prev) < self.cooldown_ms {
+                return false;
+            }
+        }
+        self.last_sent_ms = Some(now_ms);
+        true
+    }
+}
+
+pub(super) fn assemble_video_rtp_packet(
     payload: &[u8],
     srtp_rx: Option<&mut SrtpContext>,
     assembler: &mut crate::services::call_media::video::VideoAssembler,
-    decoder: &mut dyn crate::services::call_media::video::VideoDecoderBackend,
-    event_tx: &mpsc::UnboundedSender<MediaLoopEvent>,
     srtp_drop_count: &AtomicU64,
     now_ms: u64,
-) -> bool {
+) -> Option<Vec<crate::services::call_media::video::AssembledVideoFrame>> {
     let rtp_bytes = if let Some(ctx) = srtp_rx {
         match ctx.unprotect_rtp(payload) {
             Ok(plain) => plain,
             Err(_) => {
                 srtp_drop_count.fetch_add(1, Ordering::Relaxed);
-                return false;
+                return None;
             }
         }
     } else {
         payload.to_vec()
     };
-    let Some(pkt) = parse_video_rtp(&rtp_bytes) else {
-        return false;
-    };
-    for assembled in assembler.push(&pkt, now_ms) {
-        if let Ok(Some(frame)) = decoder.decode_annex_b(&assembled.data) {
-            let _ = event_tx.send(MediaLoopEvent::VideoFrame {
-                is_local: false,
-                width: frame.width,
-                height: frame.height,
-                i420: frame.data,
-                is_keyframe: assembled.key,
-            });
+    let pkt = parse_video_rtp(&rtp_bytes)?;
+    Some(assembler.push(&pkt, now_ms))
+}
+
+pub(super) fn route_assembled_video_frames(
+    frames: Vec<crate::services::call_media::video::AssembledVideoFrame>,
+    video_hub: &crate::services::call_media::video::VideoFrameHub,
+    decode_tx: &std::sync::mpsc::SyncSender<Vec<u8>>,
+) {
+    for assembled in frames {
+        if video_hub.is_h264_passthrough() {
+            let (w, h) = crate::services::call_media::video::nal_units(&assembled.data)
+                .into_iter()
+                .find_map(crate::services::call_media::video::sps_size)
+                .unwrap_or((0, 0));
+            let timestamp_ms = (u64::from(assembled.ts) / 90) as u32;
+            let _ =
+                video_hub.publish_remote_h264(&assembled.data, assembled.key, w, h, timestamp_ms);
+        } else {
+            let _ = decode_tx.try_send(assembled.data);
         }
     }
-    true
 }
 
 pub(super) fn create_video_decoder(
@@ -190,12 +217,13 @@ pub(super) fn create_video_decoder(
 pub(super) fn create_video_encoder_with_size(
     width: u32,
     height: u32,
+    bitrate_bps: u32,
 ) -> Box<dyn crate::services::call_media::video::VideoEncoderBackend> {
     #[cfg(target_os = "windows")]
     if let Ok(enc) = crate::services::call_media::video::MfH264Encoder::new(
         width,
         height,
-        crate::services::call_media::video::DEFAULT_VIDEO_BITRATE_BPS,
+        bitrate_bps,
         crate::services::call_media::video::DEFAULT_VIDEO_FPS,
     ) {
         return Box::new(enc);
@@ -205,22 +233,14 @@ pub(super) fn create_video_encoder_with_size(
         if let Ok(enc) = crate::services::call_media::video::OpenH264Encoder::new(
             width,
             height,
-            crate::services::call_media::video::DEFAULT_VIDEO_BITRATE_BPS,
+            bitrate_bps,
             crate::services::call_media::video::DEFAULT_VIDEO_FPS,
         ) {
             return Box::new(enc);
         }
     }
-    let _ = (width, height);
+    let _ = (width, height, bitrate_bps);
     Box::new(crate::services::call_media::video::NullVideoEncoder::default())
-}
-
-pub(super) fn create_video_encoder(
-) -> Box<dyn crate::services::call_media::video::VideoEncoderBackend> {
-    create_video_encoder_with_size(
-        crate::services::call_media::video::DEFAULT_VIDEO_WIDTH,
-        crate::services::call_media::video::DEFAULT_VIDEO_HEIGHT,
-    )
 }
 
 pub(super) fn create_video_camera(

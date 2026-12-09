@@ -52,15 +52,29 @@ AloliteH264Encoder* alolite_h264_encoder_create_with_usage(
     if (WelsCreateSVCEncoder(&enc) != 0 || enc == nullptr) {
         return nullptr;
     }
-    SEncParamBase param;
+    SEncParamExt param;
     std::memset(&param, 0, sizeof(param));
+    enc->GetDefaultParams(&param);
     param.iUsageType =
         (screen_content != 0) ? SCREEN_CONTENT_REAL_TIME : CAMERA_VIDEO_REAL_TIME;
     param.fMaxFrameRate = static_cast<float>(fps > 0 ? fps : 24);
     param.iPicWidth = width;
     param.iPicHeight = height;
-    param.iTargetBitrate = bitrate_bps > 0 ? bitrate_bps : 500000;
-    if (enc->Initialize(&param) != cmResultSuccess) {
+    const int target_bps = bitrate_bps > 0 ? bitrate_bps : 500000;
+    param.iTargetBitrate = target_bps;
+    param.iMaxBitrate = target_bps + (target_bps / 2);
+    param.iRCMode = RC_BITRATE_MODE;
+    param.uiIntraPeriod = 120;
+    param.iMultipleThreadIdc = 2;
+    param.bEnableFrameSkip = true;
+    param.bPrefixNalAddingCtrl = false;
+    param.iSpatialLayerNum = 1;
+    param.sSpatialLayers[0].iVideoWidth = width;
+    param.sSpatialLayers[0].iVideoHeight = height;
+    param.sSpatialLayers[0].fFrameRate = param.fMaxFrameRate;
+    param.sSpatialLayers[0].iSpatialBitrate = target_bps;
+    param.sSpatialLayers[0].iMaxSpatialBitrate = param.iMaxBitrate;
+    if (enc->InitializeExt(&param) != cmResultSuccess) {
         WelsDestroySVCEncoder(enc);
         return nullptr;
     }

@@ -344,12 +344,6 @@ pub enum CoreEventDto {
         started_at_ms: Option<i64>,
         end_reason: Option<String>,
     },
-    CallVideoFrame {
-        is_local: bool,
-        width: u32,
-        height: u32,
-        rgba_b64: String,
-    },
     CallAudioLevels {
         mic_level: u8,
         speaker_level: u8,
@@ -866,17 +860,6 @@ impl From<CoreEvent> for CoreEventDto {
                 peer_muted,
                 started_at_ms,
                 end_reason,
-            },
-            CoreEvent::CallVideoFrame {
-                is_local,
-                width,
-                height,
-                rgba_b64,
-            } => Self::CallVideoFrame {
-                is_local,
-                width,
-                height,
-                rgba_b64,
             },
             CoreEvent::CallAudioLevels {
                 mic_level,

@@ -604,6 +604,9 @@ impl CoreEngine {
                     .await
                     .map_err(CoreErrorDto::from_anyhow)?;
             }
+            CoreCommand::SetCallVideoPassthrough { enabled } => {
+                self.set_call_video_passthrough(enabled);
+            }
             CoreCommand::SetCallCameraDevice { camera_id } => {
                 self.set_call_camera_device(camera_id);
             }
