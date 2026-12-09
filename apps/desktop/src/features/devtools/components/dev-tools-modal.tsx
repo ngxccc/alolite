@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Bug, Check, Copy, RefreshCw, ShieldAlert, Terminal } from "lucide-react";
+import { Bug, Check, Copy, RefreshCw, ShieldAlert, Terminal, Trash2 } from "lucide-react";
+import { LogCleanupPanel } from "./log-cleanup-panel";
 import type { DevDiagnosticsSnapshot, LogEntry } from "@/shared/types/ipc.generated";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
@@ -15,7 +16,7 @@ export function DevToolsModal() {
   const setDevToolsOpen = useUIStore((s) => s.setDevToolsOpen);
   const fetchDevDiagnostics = useUIStore((s) => s.fetchDevDiagnostics);
   const showToast = useUIStore((s) => s.showToast);
-  const [tab, setTab] = useState<"logs" | "scanner" | "crypto">("logs");
+  const [tab, setTab] = useState<"logs" | "scanner" | "crypto" | "cleanup">("logs");
   const [diag, setDiag] = useState<DevDiagnosticsSnapshot | null>(null);
   const [selectedLog, setSelectedLog] = useState<LogEntry | null>(null);
   const [copiedId, setCopiedId] = useState<number | null>(null);
@@ -62,7 +63,7 @@ export function DevToolsModal() {
 
         <Tabs
           value={tab}
-          onValueChange={(v) => setTab(v as "logs" | "scanner" | "crypto")}
+          onValueChange={(v) => setTab(v as "logs" | "scanner" | "crypto" | "cleanup")}
           className="flex min-h-0 flex-1 flex-col gap-3 p-4"
         >
           <TabsList className="w-fit">
@@ -75,6 +76,9 @@ export function DevToolsModal() {
               {diag?.findings.length ?? 0})
             </TabsTrigger>
             <TabsTrigger value="crypto">Tham số giao thức</TabsTrigger>
+            <TabsTrigger value="cleanup" className="gap-1.5">
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" /> Dọn log
+            </TabsTrigger>
           </TabsList>
 
           <TabsContent value="logs" className="flex min-h-0 flex-1 gap-3 overflow-hidden">
@@ -190,6 +194,20 @@ export function DevToolsModal() {
                     </code>
                   </div>
                 ))}
+              </Card>
+            </ScrollArea>
+          </TabsContent>
+
+          <TabsContent value="cleanup" className="min-h-0 flex-1 overflow-hidden">
+            <ScrollArea className="h-full">
+              <Card className="rounded-lg p-4">
+                <LogCleanupPanel
+                  compact
+                  onCleared={() => {
+                    setSelectedLog(null);
+                    void load();
+                  }}
+                />
               </Card>
             </ScrollArea>
           </TabsContent>

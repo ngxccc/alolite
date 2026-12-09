@@ -6,7 +6,11 @@ import {
   type OcrResult,
   type ScreenshotShortcutInfo,
 } from "@/shared/api/ipc";
-import type { ImportSummaryDto } from "@/shared/types/ipc.generated";
+import type {
+  ImportSummaryDto,
+  LogCleanupRequest,
+  LogCleanupSummary,
+} from "@/shared/types/ipc.generated";
 
 export type { CapturedScreenshot, OcrLineDto, OcrProgressDto, OcrResult, ScreenshotShortcutInfo };
 
@@ -44,6 +48,18 @@ export function exportDiagnosticReport(): Promise<string> {
 
 export function openDiagnosticsDir(): Promise<void> {
   return getIpcClient().openDiagnosticsDir();
+}
+
+export function openLogsDir(): Promise<void> {
+  return getIpcClient().openLogsDir();
+}
+
+export function previewLogCleanup(request: LogCleanupRequest): Promise<LogCleanupSummary> {
+  return getIpcClient().previewLogCleanup(request);
+}
+
+export function clearLogs(request: LogCleanupRequest): Promise<LogCleanupSummary> {
+  return getIpcClient().clearLogs(request);
 }
 
 export function spawnMultiProfile(profileName: string): Promise<void> {

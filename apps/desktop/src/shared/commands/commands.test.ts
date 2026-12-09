@@ -14,7 +14,10 @@ import {
   lockPoll,
   lookupPhone,
   markThreadReadLocal,
+  clearLogs,
   openDiagnosticsDir,
+  openLogsDir,
+  previewLogCleanup,
   openExternalUrl,
   openSafeExternalUrl,
   pickAndSendAttachment,
@@ -122,25 +125,62 @@ describe("shared/commands stateless IPC dispatchers", () => {
     expect(sent).toEqual(["u1:false:/tmp/photo.png:cap"]);
   });
 
-  it("forwards exportDiagnosticReport and openDiagnosticsDir to IpcClient", async () => {
+  it("forwards exportDiagnosticReport, openDiagnosticsDir, and log cleanup commands to IpcClient", async () => {
     const calls: string[] = [];
+    const summary = {
+      matched_files: 2,
+      deleted_files: 2,
+      skipped_files: 0,
+      freed_bytes: 1024,
+      rotated_active_session: true,
+      cleared_memory_entries: true,
+    };
     setIpcClient({
       ...getIpcClient(),
       exportDiagnosticReport: () => {
         calls.push("exportDiagnosticReport");
-        return Promise.resolve("/tmp/diagnostics/alolite-diagnostics-1.log");
+        return Promise.resolve("/tmp/logs/diagnostics/alolite-diagnostics-1.log");
       },
       openDiagnosticsDir: () => {
         calls.push("openDiagnosticsDir");
         return Promise.resolve();
       },
+      openLogsDir: () => {
+        calls.push("openLogsDir");
+        return Promise.resolve();
+      },
+      previewLogCleanup: () => {
+        calls.push("previewLogCleanup");
+        return Promise.resolve(summary);
+      },
+      clearLogs: () => {
+        calls.push("clearLogs");
+        return Promise.resolve(summary);
+      },
     });
 
+    const req = {
+      categories: ["app" as const, "call" as const],
+      older_than_secs: 3600,
+      before_unix_secs: null,
+      clear_active_session: true,
+    };
     const reportPath = await exportDiagnosticReport();
     await openDiagnosticsDir();
+    await openLogsDir();
+    const preview = await previewLogCleanup(req);
+    const cleared = await clearLogs(req);
 
-    expect(reportPath).toBe("/tmp/diagnostics/alolite-diagnostics-1.log");
-    expect(calls).toEqual(["exportDiagnosticReport", "openDiagnosticsDir"]);
+    expect(reportPath).toBe("/tmp/logs/diagnostics/alolite-diagnostics-1.log");
+    expect(preview.matched_files).toBe(2);
+    expect(cleared.deleted_files).toBe(2);
+    expect(calls).toEqual([
+      "exportDiagnosticReport",
+      "openDiagnosticsDir",
+      "openLogsDir",
+      "previewLogCleanup",
+      "clearLogs",
+    ]);
   });
 
   it("forwards setContactAlias to IpcClient and propagates rejections", async () => {

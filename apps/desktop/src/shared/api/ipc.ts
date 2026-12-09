@@ -63,6 +63,8 @@ import type {
   GifItem,
   GroupSettings,
   ImportSummaryDto,
+  LogCleanupRequest,
+  LogCleanupSummary,
   MessageDeleteTarget,
   OutgoingMention,
   TwoFactorUpdateOutcome,
@@ -688,6 +690,10 @@ export const ipc = {
   exportCustomStickersTemplate: () => call<string>("export_custom_stickers_tpl"),
   exportDiagnosticReport: () => call<string>("export_diagnostic_report"),
   openDiagnosticsDir: () => call<void>("open_diagnostics_dir"),
+  openLogsDir: () => call<void>("open_logs_dir"),
+  previewLogCleanup: (request: LogCleanupRequest) =>
+    call<LogCleanupSummary>("preview_log_cleanup", { request }),
+  clearLogs: (request: LogCleanupRequest) => call<LogCleanupSummary>("clear_logs", { request }),
   getAutoreplyRules: () => call<AutoReplyRule[]>("get_autoreply_rules"),
   saveAutoreplyRules: (rules: AutoReplyRule[]) =>
     dispatchStrict({ type: "SaveAutoreplyRules", payload: { rules } }),

@@ -594,6 +594,32 @@ impl CoreEngine {
         self.open_path_in_os(self.paths.diagnostics_dir()).await
     }
 
+    pub async fn open_logs_dir(&self) -> std::result::Result<(), String> {
+        let dir = self.paths.logs_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        self.open_path_in_os(dir).await
+    }
+
+    pub async fn preview_log_cleanup(
+        &self,
+        req: crate::logger::LogCleanupRequest,
+    ) -> std::result::Result<crate::logger::LogCleanupSummary, String> {
+        let paths = self.paths.clone();
+        tokio::task::spawn_blocking(move || crate::logger::preview_log_cleanup(&paths, &req))
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    pub async fn clear_logs(
+        &self,
+        req: crate::logger::LogCleanupRequest,
+    ) -> std::result::Result<crate::logger::LogCleanupSummary, String> {
+        let paths = self.paths.clone();
+        tokio::task::spawn_blocking(move || crate::logger::execute_log_cleanup(&paths, &req))
+            .await
+            .map_err(|e| e.to_string())
+    }
+
     pub async fn fetch_recent_searches(
         &self,
         version: i64,
@@ -871,20 +897,65 @@ fn build_diagnostic_report(
         crate::logger::dropped_log_lines()
     ));
 
+    let mut candidates: Vec<(PathBuf, usize)> = Vec::new();
+    let collect_newest =
+        |out: &mut Vec<(PathBuf, usize)>, dir: PathBuf, limit: usize, max_bytes: usize| {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            let mut items: Vec<(PathBuf, std::time::SystemTime)> = entries
+                .flatten()
+                .filter_map(|e| {
+                    let p = e.path();
+                    if !e.file_type().ok()?.is_file() {
+                        return None;
+                    }
+                    let mtime = e
+                        .metadata()
+                        .ok()
+                        .and_then(|m| m.modified().ok())
+                        .unwrap_or(std::time::UNIX_EPOCH);
+                    Some((p, mtime))
+                })
+                .collect();
+            items.sort_by(|a, b| {
+                b.1.cmp(&a.1)
+                    .then_with(|| b.0.file_name().cmp(&a.0.file_name()))
+            });
+            for (p, _) in items.into_iter().take(limit).rev() {
+                out.push((p, max_bytes));
+            }
+        };
+    collect_newest(&mut candidates, paths.crash_logs_dir(), 2, 128 * 1024);
+    if paths.legacy_crash_log_file().is_file() {
+        candidates.push((paths.legacy_crash_log_file(), 128 * 1024));
+    }
+    collect_newest(&mut candidates, paths.app_logs_dir(), 2, 512 * 1024);
     let log_file = paths.app_log_file();
     let rotated_log = crate::common::data_dir::AppPaths::rotated_log_file(&log_file);
-    let crash_log = paths.crash_log_file();
-    let mut sections = 0usize;
-    for (path, max_bytes) in [
-        (&crash_log, 128 * 1024),
-        (&rotated_log, 256 * 1024),
-        (&log_file, 512 * 1024),
+    for (p, limit) in [
+        (rotated_log, 256 * 1024),
+        (log_file, 512 * 1024),
+        (paths.legacy_app_log_files()[1].clone(), 256 * 1024),
+        (paths.legacy_app_log_files()[0].clone(), 512 * 1024),
     ] {
+        if p.is_file() {
+            candidates.push((p, limit));
+        }
+    }
+
+    let mut seen_canonical: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    let mut sections = 0usize;
+    for (path, max_bytes) in candidates {
+        let key = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if !seen_canonical.insert(key) {
+            continue;
+        }
         let label = path
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("diagnostic.log");
-        if let Some(body) = read_scrubbed_tail(path, max_bytes) {
+        if let Some(body) = read_scrubbed_tail(&path, max_bytes) {
             sections += 1;
             report.push_str(&format!("--- {label} ---\n"));
             report.push_str(&body);

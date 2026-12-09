@@ -276,7 +276,10 @@ pub fn generate_ipc_typescript() -> String {
         .register::<PersonalTodo>()
         .register::<PersonalTodoVerifyPage>()
         .register::<SaveOneOnOneReminderRequest>()
-        .register::<SavePersonalTodoRequest>();
+        .register::<SavePersonalTodoRequest>()
+        .register::<alolite_core::logger::LogCategory>()
+        .register::<alolite_core::logger::LogCleanupRequest>()
+        .register::<alolite_core::logger::LogCleanupSummary>();
 
     let types = specta_serde::Format
         .map_types(&types)
