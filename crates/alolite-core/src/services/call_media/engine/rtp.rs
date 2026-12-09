@@ -224,6 +224,28 @@ pub(super) fn create_video_camera(
             }
         }
     }
+    #[cfg(target_os = "windows")]
+    if audio_mode == CallAudioMode::System {
+        let mut candidates: Vec<String> = Vec::new();
+        if let Some(id) = selected_camera_id {
+            candidates.push(id.to_string());
+        }
+        for dev in crate::services::call_media::video::list_camera_devices() {
+            if !candidates.iter().any(|c| c == &dev.id) {
+                candidates.push(dev.id);
+            }
+        }
+        for dev_id in candidates {
+            if let Ok(cam) = crate::services::call_media::video::MfCameraBackend::open(
+                &dev_id,
+                crate::services::call_media::video::DEFAULT_VIDEO_WIDTH,
+                crate::services::call_media::video::DEFAULT_VIDEO_HEIGHT,
+                crate::services::call_media::video::DEFAULT_VIDEO_FPS,
+            ) {
+                return Box::new(cam);
+            }
+        }
+    }
     let _ = (audio_mode, selected_camera_id);
     Box::new(crate::services::call_media::video::NullCameraBackend::default())
 }
