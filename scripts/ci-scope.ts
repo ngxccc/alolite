@@ -140,6 +140,10 @@ export function classifyChangedPaths(paths: readonly string[]): CiScope {
       windowsCheck = true;
     }
 
+    if (filePath.startsWith("crates/xtask/")) {
+      coreMcp = true;
+    }
+
     if (filePath.startsWith("crates/alolite-desktop/")) {
       desktopCheck = true;
       windowsCheck = true;

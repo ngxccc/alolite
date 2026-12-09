@@ -12,6 +12,7 @@ on:
   pull_request:
     paths:
       - "packaging/**"
+      - "crates/xtask/**"
       - "crates/alolite-desktop/tauri.conf.json"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -61,7 +62,7 @@ jobs:
         uses: ./.github/actions/setup-bun
 
       - name: Package
-        run: ./packaging/linux/package-all.sh
+        run: cargo xtask package-linux --verify
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

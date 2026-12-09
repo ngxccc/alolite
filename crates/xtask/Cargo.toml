@@ -1,0 +1,12 @@
+[package]
+publish = false
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license-file.workspace = true
+description = "Workspace automation and Linux packaging/verification tasks for AloLite"
+
+[lints]
+workspace = true

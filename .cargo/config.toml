@@ -5,3 +5,6 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 [env]
 # Keep FTS5 for local message search; drop unused SQLite extensions from bundled SQLCipher.
 LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_FTS3 -USQLITE_ENABLE_FTS3_PARENTHESIS -USQLITE_ENABLE_RTREE -USQLITE_ENABLE_DBSTAT_VTAB -USQLITE_ENABLE_STAT4 -USQLITE_SOUNDEX"
+
+[alias]
+xtask = "run --package xtask --"

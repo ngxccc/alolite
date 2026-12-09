@@ -58,7 +58,7 @@ docs:
 	cargo doc -p alolite-core --no-deps --document-private-items --open
 
 package:
-	./packaging/linux/package-all.sh
+	cargo xtask package-linux --verify
 
 clean:
 	cargo clean

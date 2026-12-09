@@ -60,6 +60,22 @@ describe("classifyChangedPaths", () => {
     });
   });
 
+  test("xtask-only change runs core_mcp and arch checks without frontend or desktop", () => {
+    const scope = classifyChangedPaths(["crates/xtask/src/linux.rs"]);
+    expect(scope).toEqual({
+      run_all: false,
+      repo_checks: true,
+      version_check: false,
+      arch_check: true,
+      scripts_check: false,
+      format_check: false,
+      core_mcp: true,
+      frontend: false,
+      desktop_check: false,
+      windows_check: false,
+    });
+  });
+
   test("frontend-only change skips all Rust jobs", () => {
     const scope = classifyChangedPaths(["apps/desktop/src/features/contacts/ContactsView.svelte"]);
     expect(scope).toEqual({
