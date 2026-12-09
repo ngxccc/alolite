@@ -1,12 +1,10 @@
+use std::ffi::OsStr;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::download::{download_release, DownloadLimits, DownloadRequest};
 use super::install::{install_release, InstallTarget};
-
-use std::ffi::OsStr;
-use std::path::Path;
 
 /// Resolves the writable portable binary path to replace during self-update.
 /// On Linux AppImage builds, `current_exe()` points inside the read-only FUSE mount,
@@ -22,6 +20,20 @@ pub fn resolve_portable_target_path(
         }
     }
     current_exe.map(Path::to_path_buf)
+}
+
+/// Determines the command-line flags and whether the running app should exit
+/// immediately after spawning a Windows installer so it can overwrite locked binaries.
+///
+/// Tauri NSIS installers (`*-setup*.exe`) support `/P` (passive progress bar without
+/// interactive wizard prompts).
+pub fn windows_installer_launch_plan(asset_name: &str) -> (&'static [&'static str], bool) {
+    let name_low = asset_name.to_ascii_lowercase();
+    if name_low.ends_with(".exe") && name_low.contains("setup") {
+        (&["/P"], true)
+    } else {
+        (&[], false)
+    }
 }
 
 pub fn notify_os_new_update(latest_version: &str, current_version: &str, release_title: &str) {
@@ -206,6 +218,11 @@ where
     let _ = fs::create_dir_all(&dl_dir);
     let dest_path = dl_dir.join(asset_name);
 
+    #[cfg(target_os = "windows")]
+    let (win_args, should_exit_after_spawn) = windows_installer_launch_plan(asset_name);
+    #[cfg(not(target_os = "windows"))]
+    let should_exit_after_spawn = false;
+
     install_release(
         &bytes,
         &InstallTarget::Installer(dest_path),
@@ -213,6 +230,7 @@ where
             #[cfg(target_os = "windows")]
             {
                 std::process::Command::new(installer_path)
+                    .args(win_args)
                     .spawn()
                     .map(|_| ())
                     .map_err(|e| e.to_string())
@@ -235,5 +253,5 @@ where
             }
         },
     )?;
-    Ok(false)
+    Ok(should_exit_after_spawn)
 }

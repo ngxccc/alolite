@@ -20,4 +20,5 @@ pub use install::{
 };
 pub use platform::{
     apply_github_release_update, notify_os_new_update, resolve_portable_target_path,
+    windows_installer_launch_plan,
 };
