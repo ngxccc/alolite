@@ -561,6 +561,26 @@ impl CoreEngine {
                     .await
                     .map_err(CoreErrorDto::from_anyhow)?;
             }
+            CoreCommand::StartVideoCall {
+                peer_id,
+                peer_name,
+                peer_avatar,
+            } => {
+                self.require_authenticated().await?;
+                if self.call_snapshot().phase != crate::core::events::CallPhase::Idle {
+                    return Err(CoreErrorDto::from_anyhow(
+                        crate::common::error::TypedCoreError::with_reason(
+                            crate::common::error::CoreErrorCode::CallAlreadyActive,
+                            crate::common::error::CoreErrorReason::CallAlreadyActive,
+                            "another call is already active",
+                        )
+                        .into(),
+                    ));
+                }
+                self.start_video_call(peer_id, peer_name, peer_avatar)
+                    .await
+                    .map_err(CoreErrorDto::from_anyhow)?;
+            }
             CoreCommand::AnswerCall { accept } => {
                 self.answer_call(accept)
                     .await
@@ -578,6 +598,14 @@ impl CoreEngine {
                 self.set_call_held(held)
                     .await
                     .map_err(CoreErrorDto::from_anyhow)?;
+            }
+            CoreCommand::SetCallCameraEnabled { enabled } => {
+                self.set_call_camera_enabled(enabled)
+                    .await
+                    .map_err(CoreErrorDto::from_anyhow)?;
+            }
+            CoreCommand::SetCallCameraDevice { camera_id } => {
+                self.set_call_camera_device(camera_id);
             }
             CoreCommand::SetCallDevices { mic_id, speaker_id } => {
                 self.set_call_devices(mic_id, speaker_id)

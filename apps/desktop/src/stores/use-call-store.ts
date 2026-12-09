@@ -16,6 +16,13 @@ interface CallStoreState {
   isIncoming: boolean;
   isMuted: boolean;
   isHeld: boolean;
+  isVideo: boolean;
+  isCameraEnabled: boolean;
+  isPip: boolean;
+  pipDismissed: boolean;
+  pipExpanded: boolean;
+  remoteVideoFrame: { width: number; height: number; rgba_b64: string } | null;
+  selectedCameraId: string | null;
   peerMuted: boolean;
   startedAtMs: number | null;
   endReason: string | null;
@@ -32,6 +39,12 @@ interface CallStoreState {
   voiceCallSupported: boolean;
   voiceCallReason: string | null;
   applyCallState: (snap: CallStateSnapshot) => void;
+  applyVideoFrame: (frame: {
+    is_local: boolean;
+    width: number;
+    height: number;
+    rgba_b64: string;
+  }) => void;
   applyAudioLevels: (levels: {
     mic_level: number;
     speaker_level: number;
@@ -40,6 +53,9 @@ interface CallStoreState {
   }) => void;
   setVoiceCallSupport: (supported: boolean, reason: string | null) => void;
   setSelectedDevices: (micId: string | null, speakerId: string | null) => void;
+  setSelectedCamera: (cameraId: string | null) => void;
+  setPip: (pip: boolean) => void;
+  setPipExpanded: (expanded: boolean) => void;
   setAudioConfig: (
     autoMic: boolean,
     autoSpeaker: boolean,
@@ -49,6 +65,12 @@ interface CallStoreState {
   resetCall: () => void;
 
   startCall: (peerId: string, peerName: string | null, peerAvatar: string | null) => Promise<void>;
+  startVideoCall: (
+    peerId: string,
+    peerName: string | null,
+    peerAvatar: string | null,
+  ) => Promise<void>;
+  setCallCameraDevice: (cameraId: string | null) => Promise<void>;
   setCallDevices: (micId: string | null, speakerId: string | null) => Promise<void>;
   setCallAudioConfig: (
     autoMic: boolean,
@@ -68,6 +90,13 @@ export const useCallStore = create<CallStoreState>()(
     isIncoming: false,
     isMuted: false,
     isHeld: false,
+    isVideo: false,
+    isCameraEnabled: false,
+    isPip: false,
+    pipDismissed: false,
+    pipExpanded: false,
+    remoteVideoFrame: null,
+    selectedCameraId: null,
     peerMuted: false,
     startedAtMs: null,
     endReason: null,
@@ -86,6 +115,7 @@ export const useCallStore = create<CallStoreState>()(
 
     applyCallState: (snap) =>
       set((state) => {
+        const callChanged = state.callId !== snap.call_id;
         state.phase = snap.phase;
         state.callId = snap.call_id;
         state.peerId = snap.peer_id;
@@ -94,9 +124,33 @@ export const useCallStore = create<CallStoreState>()(
         state.isIncoming = snap.is_incoming;
         state.isMuted = snap.is_muted;
         state.isHeld = snap.is_held;
+        state.isVideo = snap.is_video;
+        state.isCameraEnabled = snap.is_camera_enabled;
+        if (snap.phase === "idle" || snap.phase === "ending" || callChanged) {
+          state.remoteVideoFrame = null;
+        }
+        if (snap.phase === "idle" || callChanged) {
+          state.isPip = false;
+          state.pipDismissed = false;
+          state.pipExpanded = false;
+        }
         state.peerMuted = snap.peer_muted;
         state.startedAtMs = snap.started_at_ms;
         state.endReason = snap.end_reason;
+      }),
+
+    applyVideoFrame: (frame) =>
+      set((state) => {
+        if (state.phase === "idle" || state.phase === "ending") {
+          return;
+        }
+        if (!frame.is_local) {
+          state.remoteVideoFrame = {
+            width: frame.width,
+            height: frame.height,
+            rgba_b64: frame.rgba_b64,
+          };
+        }
       }),
 
     applyAudioLevels: (levels) =>
@@ -119,6 +173,22 @@ export const useCallStore = create<CallStoreState>()(
         state.selectedSpeakerId = speakerId;
       }),
 
+    setSelectedCamera: (cameraId) =>
+      set((state) => {
+        state.selectedCameraId = cameraId;
+      }),
+
+    setPip: (pip) =>
+      set((state) => {
+        state.isPip = pip;
+        state.pipDismissed = !pip;
+      }),
+
+    setPipExpanded: (expanded) =>
+      set((state) => {
+        state.pipExpanded = expanded;
+      }),
+
     setAudioConfig: (autoMic, autoSpeaker, micVolume, speakerVolume) =>
       set((state) => {
         state.autoMic = autoMic;
@@ -137,6 +207,12 @@ export const useCallStore = create<CallStoreState>()(
         state.isIncoming = false;
         state.isMuted = false;
         state.isHeld = false;
+        state.isVideo = false;
+        state.isCameraEnabled = false;
+        state.isPip = false;
+        state.pipDismissed = false;
+        state.pipExpanded = false;
+        state.remoteVideoFrame = null;
         state.peerMuted = false;
         state.startedAtMs = null;
         state.endReason = null;
@@ -150,6 +226,28 @@ export const useCallStore = create<CallStoreState>()(
       } catch (err) {
         useUIStore.getState().showToast(formatIpcError(err), "error");
       }
+    },
+
+    startVideoCall: async (peerId, peerName, peerAvatar) => {
+      try {
+        await getIpcClient().startVideoCall(peerId, peerName, peerAvatar);
+      } catch (err) {
+        useUIStore.getState().showToast(formatIpcError(err), "error");
+      }
+    },
+
+    setCallCameraDevice: (cameraId) => {
+      set((state) => {
+        state.selectedCameraId = cameraId;
+      });
+      const curSettings = useSettingsStore.getState().settings;
+      if (curSettings) {
+        useSettingsStore.getState().setSettings({
+          ...curSettings,
+          selected_camera_device: cameraId ?? "",
+        });
+      }
+      return getIpcClient().setCallCameraDevice(cameraId);
     },
 
     setCallDevices: (micId, speakerId) => {

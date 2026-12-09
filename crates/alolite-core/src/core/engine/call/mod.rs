@@ -75,6 +75,7 @@ pub(super) struct CallManagerState {
     pub(super) media_event_task: Option<tokio::task::JoinHandle<()>>,
     pub(super) selected_mic_id: Option<String>,
     pub(super) selected_speaker_id: Option<String>,
+    pub(super) selected_camera_id: Option<String>,
     pub(super) peer_muted: bool,
     pub(super) peer_camera_enabled: bool,
     pub(super) mic_test_handle: Option<MicTestHandle>,
@@ -288,6 +289,8 @@ impl CallManager {
             is_incoming: snap.is_incoming,
             is_muted: snap.is_muted,
             is_held: snap.is_held,
+            is_video: snap.is_video,
+            is_camera_enabled: snap.is_camera_enabled,
             peer_muted: snap.peer_muted,
             started_at_ms: snap.started_at_ms,
             end_reason: snap.end_reason,
@@ -342,6 +345,15 @@ impl CoreEngine {
         self.call_manager
             .start_video_call(peer_id, resolved_name, resolved_avatar)
             .await
+    }
+
+    pub async fn set_call_camera_enabled(self: &Arc<Self>, enabled: bool) -> Result<()> {
+        self.call_manager.set_camera_enabled(enabled).await
+    }
+
+    /// `None` or `"default"` selects the first available camera device.
+    pub fn set_call_camera_device(&self, camera_id: Option<String>) {
+        self.call_manager.set_camera_device(camera_id);
     }
 
     /// `None` or `"default"` selects the system default device.

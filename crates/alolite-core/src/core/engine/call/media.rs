@@ -28,6 +28,15 @@ impl CallManager {
         }
     }
 
+    pub fn set_camera_device(&self, camera_id: Option<String>) {
+        let norm_cam = normalize_device_id(camera_id.as_deref()).map(ToString::to_string);
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        g.selected_camera_id = norm_cam.clone();
+        if let Some(ref handle) = g.media_handle {
+            handle.send_cmd(MediaLoopCmd::SetCameraDevice(norm_cam));
+        }
+    }
+
     pub fn set_volume(&self, mic_pct: u8, speaker_pct: u8) {
         self.levels
             .mic_volume_pct
@@ -185,6 +194,7 @@ impl CallManager {
             srtp_key,
             init_mic,
             init_spk,
+            init_camera,
         ) = {
             let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             (
@@ -200,6 +210,7 @@ impl CallManager {
                 g.srtp_key.clone(),
                 g.selected_mic_id.clone(),
                 g.selected_speaker_id.clone(),
+                g.selected_camera_id.clone(),
             )
         };
         if already_running {
@@ -239,6 +250,7 @@ impl CallManager {
             srtp_key,
             init_mic,
             init_spk,
+            init_camera,
             echo_timeout: self.echo_probe_timeout,
             watchdog_timeout: self.media_watchdog_timeout,
             audio_mode,
@@ -251,6 +263,9 @@ impl CallManager {
         let handle = CallMediaEngine::start(config, event_tx);
         let mgr = Arc::clone(self);
         let event_task = tokio::spawn(async move {
+            const MIN_VIDEO_FRAME_INTERVAL: std::time::Duration =
+                std::time::Duration::from_millis(66);
+            let mut last_video_emit: Option<std::time::Instant> = None;
             while let Some(ev) = event_rx.recv().await {
                 match ev {
                     MediaLoopEvent::RelaySelected {
@@ -307,9 +322,32 @@ impl CallManager {
                         width,
                         height,
                         i420,
-                        is_keyframe,
+                        is_keyframe: _,
                     } => {
-                        let _ = (width, height, i420, is_keyframe);
+                        let now = std::time::Instant::now();
+                        if last_video_emit
+                            .is_some_and(|prev| now.duration_since(prev) < MIN_VIDEO_FRAME_INTERVAL)
+                        {
+                            continue;
+                        }
+                        use base64::Engine as _;
+                        let frame = crate::services::call_media::I420Frame {
+                            width,
+                            height,
+                            data: i420,
+                            timestamp_ms: 0,
+                        };
+                        if let Some(rgba) = crate::services::call_media::video::i420_to_rgba(&frame)
+                        {
+                            last_video_emit = Some(now);
+                            let rgba_b64 = base64::engine::general_purpose::STANDARD.encode(rgba);
+                            mgr.sink.emit(CoreEvent::CallVideoFrame {
+                                is_local: false,
+                                width,
+                                height,
+                                rgba_b64,
+                            });
+                        }
                     }
                 }
             }

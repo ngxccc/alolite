@@ -282,6 +282,11 @@ export type CallOutcome = "completed" | "missed" | "rejected" | "cancelled";
 /**  Single active 1-1 ZRTC audio call lifecycle phase (`INV-7`). */
 export type CallPhase = "idle" | "outgoing_ringing" | "incoming_ringing" | "connecting" | "active" | "ending";
 
+export type CameraDeviceInfo = {
+	id: string,
+	name: string,
+};
+
 export type CaptchaChallenge = {
 	token: string,
 	captcha_img: string,
@@ -651,12 +656,20 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	peer_id: string,
 	peer_name: string | null,
 	peer_avatar: string | null,
+} } | { type: "StartVideoCall"; payload: {
+	peer_id: string,
+	peer_name: string | null,
+	peer_avatar: string | null,
 } } | { type: "AnswerCall"; payload: {
 	accept: boolean,
 } } | { type: "EndCall" } | { type: "SetCallMuted"; payload: {
 	muted: boolean,
 } } | { type: "SetCallHeld"; payload: {
 	held: boolean,
+} } | { type: "SetCallCameraEnabled"; payload: {
+	enabled: boolean,
+} } | { type: "SetCallCameraDevice"; payload: {
+	camera_id: string | null,
 } } | { type: "SetCallDevices"; payload: {
 	mic_id: string | null,
 	speaker_id: string | null,
@@ -980,9 +993,16 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	is_incoming: boolean,
 	is_muted: boolean,
 	is_held: boolean,
+	is_video: boolean,
+	is_camera_enabled: boolean,
 	peer_muted: boolean,
 	started_at_ms: number | null,
 	end_reason: string | null,
+} } | { type: "CallVideoFrame"; payload: {
+	is_local: boolean,
+	width: number,
+	height: number,
+	rgba_b64: string,
 } } | { type: "CallAudioLevels"; payload: {
 	mic_level: number,
 	speaker_level: number,

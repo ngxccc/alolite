@@ -460,6 +460,8 @@ describe("coreEventRouter + feature domain invariants", () => {
         is_incoming: true,
         is_muted: false,
         is_held: false,
+        is_video: false,
+        is_camera_enabled: false,
         peer_muted: false,
         started_at_ms: null,
         end_reason: null,

@@ -137,6 +137,14 @@ pub async fn list_audio_devices(
 }
 
 #[tauri::command]
+pub async fn list_camera_devices(
+) -> Result<Vec<alolite_core::services::call_media::CameraDeviceInfo>, CoreErrorDto> {
+    tokio::task::spawn_blocking(alolite_core::services::call_media::list_camera_devices)
+        .await
+        .map_err(|e| CoreErrorDto::internal(e.to_string()))
+}
+
+#[tauri::command]
 pub async fn open_path_in_os(
     state: State<'_, AppCoreState>,
     path: String,

@@ -85,6 +85,7 @@ pub enum MediaLoopCmd {
     SetMuted(bool),
     SetHeld(bool),
     SetCameraEnabled(bool),
+    SetCameraDevice(Option<String>),
     SetDevices {
         mic_id: Option<String>,
         speaker_id: Option<String>,
@@ -156,6 +157,7 @@ pub struct CallMediaConfig {
     pub srtp_key: Option<SrtpKeyMaterial>,
     pub init_mic: Option<String>,
     pub init_spk: Option<String>,
+    pub init_camera: Option<String>,
     pub echo_timeout: Duration,
     pub watchdog_timeout: Duration,
     pub audio_mode: CallAudioMode,
@@ -350,6 +352,7 @@ impl CallMediaEngine {
             srtp_key,
             init_mic,
             init_spk,
+            init_camera,
             echo_timeout,
             watchdog_timeout,
             audio_mode,
@@ -526,6 +529,7 @@ impl CallMediaEngine {
         let mut video_decoder = create_video_decoder();
         let mut video_encoder: Option<Box<dyn super::video::VideoEncoderBackend>> = None;
         let mut video_camera: Option<Box<dyn super::video::CameraBackend>> = None;
+        let mut selected_camera_id = init_camera;
         let mut video_tx_seq: u16 = 1;
         let mut video_tx_ts: u32 = 0;
 
@@ -587,11 +591,24 @@ impl CallMediaEngine {
                         MediaLoopCmd::SetCameraEnabled(enabled) => {
                             let prev = camera_flag.swap(enabled, Ordering::Relaxed);
                             if enabled && !prev {
-                                video_camera = Some(create_video_camera(audio_mode));
+                                video_camera = Some(create_video_camera(
+                                    audio_mode,
+                                    selected_camera_id.as_deref(),
+                                ));
                                 video_encoder = Some(create_video_encoder());
                             } else if !enabled && prev {
                                 video_camera = None;
                                 video_encoder = None;
+                            }
+                        }
+                        MediaLoopCmd::SetCameraDevice(camera_id) => {
+                            let changed = selected_camera_id != camera_id;
+                            selected_camera_id = camera_id;
+                            if changed && camera_flag.load(Ordering::Relaxed) {
+                                video_camera = Some(create_video_camera(
+                                    audio_mode,
+                                    selected_camera_id.as_deref(),
+                                ));
                             }
                         }
                         MediaLoopCmd::SetDevices { mic_id, speaker_id } => {
