@@ -37,6 +37,7 @@ import {
   useUIStore,
 } from "@/stores";
 import { startDesktopRuntime } from "./desktop-runtime";
+import { UpdateBanner } from "./update-banner";
 
 const SettingsModal = lazy(() =>
   import("@/features/settings/components/settings-modal").then((m) => ({
@@ -212,6 +213,7 @@ export function App() {
               <span>Không có kết nối mạng. Đang chờ kết nối lại…</span>
             </div>
           ) : null}
+          <UpdateBanner />
           <ActiveCallBar />
           <div className="flex min-h-0 flex-1 overflow-hidden">
             <NavRail />

@@ -99,6 +99,7 @@ export type AppSettings = {
 	archived_threads: string[],
 	thread_labels: { [key in string]: string },
 	auto_check_updates: boolean,
+	auto_install_updates: boolean,
 	skipped_update_version: string,
 	multi_profile_name: string,
 	info_drawer_open: boolean,

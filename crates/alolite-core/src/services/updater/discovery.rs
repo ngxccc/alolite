@@ -189,9 +189,77 @@ pub fn is_newer_semver(remote: &str, current: &str) -> bool {
 }
 
 /// Returns `<= 0` when the asset is incompatible with the target platform.
-pub fn select_platform_asset_score(name: &str, target_os: &str, target_arch: &str) -> i32 {
-    let n_low = name.to_ascii_lowercase();
-    if n_low.is_empty()
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinuxInstallMethod {
+    AppImage,
+    Deb,
+    Rpm,
+    Tarball,
+    Unknown,
+}
+
+pub fn detect_linux_install_method_from(
+    appimage_env: Option<&std::ffi::OsStr>,
+    exe_path: Option<&std::path::Path>,
+    has_dpkg: bool,
+    has_rpm: bool,
+) -> LinuxInstallMethod {
+    if appimage_env.is_some_and(|v| !v.is_empty()) {
+        return LinuxInstallMethod::AppImage;
+    }
+    if let Some(exe) = exe_path {
+        let exe_str = exe.to_string_lossy();
+        if exe_str.starts_with("/usr/bin/") || exe_str.starts_with("/usr/local/bin/") {
+            if has_dpkg {
+                return LinuxInstallMethod::Deb;
+            }
+            if has_rpm {
+                return LinuxInstallMethod::Rpm;
+            }
+        }
+        if exe.parent().is_some_and(|dir| {
+            dir.join("uninstall.sh").is_file() || dir.join("install.sh").is_file()
+        }) {
+            return LinuxInstallMethod::Tarball;
+        }
+    }
+    LinuxInstallMethod::Unknown
+}
+
+pub fn detect_linux_install_method() -> LinuxInstallMethod {
+    #[cfg(target_os = "linux")]
+    {
+        let appimage = std::env::var_os("APPIMAGE");
+        let exe = std::env::current_exe().ok();
+        let has_dpkg = std::path::Path::new("/var/lib/dpkg/status").is_file();
+        let has_rpm = std::path::Path::new("/var/lib/rpm").is_dir();
+        detect_linux_install_method_from(appimage.as_deref(), exe.as_deref(), has_dpkg, has_rpm)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        LinuxInstallMethod::Unknown
+    }
+}
+
+fn linux_arch_matches(n_low: &str, target_arch: &str) -> bool {
+    let mentions_arm = n_low.contains("arm64") || n_low.contains("aarch64");
+    let mentions_x64 = n_low.contains("x86_64") || n_low.contains("amd64");
+    match target_arch {
+        "aarch64" => !mentions_x64 || mentions_arm,
+        "x86_64" => !mentions_arm || mentions_x64,
+        _ => true,
+    }
+}
+
+pub fn select_platform_asset_score_with_method(
+    name: &str,
+    target_os: &str,
+    target_arch: &str,
+    linux_method: LinuxInstallMethod,
+) -> i32 {
+    let n_low = name.to_lowercase();
+    if n_low.contains("sha256")
         || n_low.ends_with(".txt")
         || n_low.ends_with(".json")
         || n_low.ends_with(".sig")
@@ -231,19 +299,91 @@ pub fn select_platform_asset_score(name: &str, target_os: &str, target_arch: &st
             }
         }
         _ => {
-            if n_low.ends_with(".appimage") {
-                100
-            } else if n_low.ends_with(".deb") && !n_low.contains("legacy") {
-                90
-            } else if n_low.ends_with(".tar.gz") && !n_low.contains("legacy") {
-                80
-            } else if n_low.ends_with(".rpm") {
-                70
-            } else {
-                0
+            if !linux_arch_matches(&n_low, target_arch) {
+                return 0;
+            }
+            let is_appimage = n_low.ends_with(".appimage");
+            let is_deb = n_low.ends_with(".deb") && !n_low.contains("legacy");
+            let is_tarball = n_low.ends_with(".tar.gz") && !n_low.contains("legacy");
+            let is_rpm = n_low.ends_with(".rpm");
+            match linux_method {
+                LinuxInstallMethod::AppImage => {
+                    if is_appimage {
+                        120
+                    } else if is_tarball {
+                        80
+                    } else if is_deb {
+                        70
+                    } else if is_rpm {
+                        60
+                    } else {
+                        0
+                    }
+                }
+                LinuxInstallMethod::Deb => {
+                    if is_deb {
+                        120
+                    } else if is_appimage {
+                        90
+                    } else if is_tarball {
+                        80
+                    } else if is_rpm {
+                        60
+                    } else {
+                        0
+                    }
+                }
+                LinuxInstallMethod::Rpm => {
+                    if is_rpm {
+                        120
+                    } else if is_appimage {
+                        90
+                    } else if is_tarball {
+                        80
+                    } else if is_deb {
+                        60
+                    } else {
+                        0
+                    }
+                }
+                LinuxInstallMethod::Tarball => {
+                    if is_tarball {
+                        120
+                    } else if is_appimage {
+                        90
+                    } else if is_deb {
+                        70
+                    } else if is_rpm {
+                        60
+                    } else {
+                        0
+                    }
+                }
+                LinuxInstallMethod::Unknown => {
+                    if is_appimage {
+                        100
+                    } else if is_deb {
+                        90
+                    } else if is_tarball {
+                        80
+                    } else if is_rpm {
+                        70
+                    } else {
+                        0
+                    }
+                }
             }
         }
     }
+}
+
+pub fn select_platform_asset_score(name: &str, target_os: &str, target_arch: &str) -> i32 {
+    select_platform_asset_score_with_method(
+        name,
+        target_os,
+        target_arch,
+        LinuxInstallMethod::Unknown,
+    )
 }
 
 pub fn parse_sha256sums_for_asset(sha256sums_text: &str, asset_name: &str) -> Option<String> {
@@ -268,6 +408,24 @@ pub fn parse_github_release_value(
     repo_slug: &str,
     target_os: &str,
     target_arch: &str,
+) -> GitHubReleaseMetadata {
+    parse_github_release_value_with_method(
+        rel,
+        current_ver,
+        repo_slug,
+        target_os,
+        target_arch,
+        LinuxInstallMethod::Unknown,
+    )
+}
+
+pub fn parse_github_release_value_with_method(
+    rel: &serde_json::Value,
+    current_ver: &str,
+    repo_slug: &str,
+    target_os: &str,
+    target_arch: &str,
+    linux_method: LinuxInstallMethod,
 ) -> GitHubReleaseMetadata {
     let release = GitHubReleaseWireData::from_value(rel);
     let raw_tag = release.tag().unwrap_or(current_ver);
@@ -306,7 +464,8 @@ pub fn parse_github_release_value(
         if name.is_empty() || dl.is_empty() {
             continue;
         }
-        let score = select_platform_asset_score(name, target_os, target_arch);
+        let score =
+            select_platform_asset_score_with_method(name, target_os, target_arch, linux_method);
         if score > best_score {
             best_score = score;
             best_url = Some(dl.to_string());
@@ -418,12 +577,13 @@ pub async fn fetch_github_latest_release() -> Result<UpdateCheckResult, String> 
         return Err("Không truy cập được máy chủ GitHub Releases API".into());
     };
 
-    let mut meta = parse_github_release_value(
+    let mut meta = parse_github_release_value_with_method(
         &rel,
         &current_ver,
         GITHUB_REPO,
         std::env::consts::OS,
         std::env::consts::ARCH,
+        detect_linux_install_method(),
     );
 
     if meta.expected_sha256.is_none() {

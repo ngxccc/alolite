@@ -149,6 +149,7 @@ export interface UIState {
   updateDownloading: boolean;
   updateDownloadMessage: string;
   updateProgress: { downloaded: number; total: number } | null;
+  dismissedUpdateVersion: string | null;
 
   statusMessage: string;
   toast: { id?: number; message: string; kind?: "info" | "error" | "success" } | null;
@@ -197,6 +198,7 @@ export interface UIState {
   setUpdateDownloadStatus: (downloading: boolean, message: string) => void;
   setUpdateDownloadProgress: (progress: { downloaded: number; total: number } | null) => void;
   setUpdateApplied: (version: string) => void;
+  dismissUpdateBanner: (version: string) => void;
 
   setStatusMessage: (message: string) => void;
   showToast: (message: string, kind?: "info" | "error" | "success") => void;

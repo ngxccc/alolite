@@ -16,16 +16,108 @@ use crate::core::stickers::{
     builtin_pack_stickers, load_custom_sticker_packs, FEATURED_PACK_TABS, ONION_STICKERS,
     POPULAR_STICKERS,
 };
-use crate::services::updater::{apply_github_release_update, fetch_github_latest_release};
+use crate::services::updater::{
+    apply_github_release_update, fetch_github_latest_release, notify_os_new_update,
+    UpdateCheckResult,
+};
 use crate::storage::MessageStore;
+
+#[derive(Default)]
+pub(super) struct UpdateCoordinator {
+    last_notified_version: Option<String>,
+    last_auto_install_version: Option<String>,
+}
+
+impl UpdateCoordinator {
+    pub(super) fn should_notify(&mut self, version: &str) -> bool {
+        if self.last_notified_version.as_deref() == Some(version) {
+            return false;
+        }
+        self.last_notified_version = Some(version.to_string());
+        true
+    }
+
+    pub(super) fn should_auto_install(&mut self, version: &str) -> bool {
+        if self.last_auto_install_version.as_deref() == Some(version) {
+            return false;
+        }
+        self.last_auto_install_version = Some(version.to_string());
+        true
+    }
+}
+
+struct UpdateDownloadGuard {
+    flag: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl UpdateDownloadGuard {
+    fn try_acquire(flag: &Arc<std::sync::atomic::AtomicBool>) -> Option<Self> {
+        flag.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| Self {
+                flag: Arc::clone(flag),
+            })
+    }
+}
+
+impl Drop for UpdateDownloadGuard {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::Release);
+    }
+}
 
 impl CoreEngine {
     pub async fn check_for_updates(&self, silent: bool) {
         let res = fetch_github_latest_release().await;
+        self.handle_update_check_result(res, silent).await;
+    }
+
+    pub(super) async fn handle_update_check_result(
+        &self,
+        res: Result<UpdateCheckResult, String>,
+        silent: bool,
+    ) {
+        let auto_action = match &res {
+            Ok(info) if silent && info.has_update => {
+                let settings = self.settings();
+                let mut coord = self
+                    .update_coordinator
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if !self.sink.is_headless() && coord.should_notify(&info.latest_version) {
+                    notify_os_new_update(
+                        &info.latest_version,
+                        &info.current_version,
+                        &info.release_title,
+                    );
+                }
+                if settings.auto_install_updates && coord.should_auto_install(&info.latest_version)
+                {
+                    match (info.download_url.clone(), info.asset_name.clone()) {
+                        (Some(url), Some(asset)) if !url.is_empty() && !asset.is_empty() => Some((
+                            url,
+                            asset,
+                            info.latest_version.clone(),
+                            info.expected_sha256.clone(),
+                        )),
+                        _ => None,
+                    }
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+
         self.emit(CoreEvent::UpdateCheckFinished {
             result: res,
             silent,
         });
+
+        if let Some((url, asset, target_version, expected_sha256)) = auto_action {
+            self.download_and_apply_update(url, asset, target_version, expected_sha256)
+                .await;
+        }
     }
 
     pub async fn download_and_apply_update(
@@ -35,6 +127,10 @@ impl CoreEngine {
         target_version: String,
         expected_sha256: Option<String>,
     ) {
+        let Some(_download_guard) = UpdateDownloadGuard::try_acquire(&self.update_downloading)
+        else {
+            return;
+        };
         self.emit(CoreEvent::UpdateDownloadStatus {
             downloading: true,
             message: format!("Đang tải bản cập nhật v{target_version}…"),
@@ -848,5 +944,33 @@ fn zalo_history_candidates() -> Vec<PathBuf> {
             home_p.join(crate::data_dir::LEGACY_HISTORY_DB_FILENAME),
             home_p.join(crate::data_dir::THREADS_CACHE_FILENAME),
         ]
+    }
+}
+
+#[cfg(test)]
+mod updater_coordinator_tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn coordinator_deduplicates_notifications_and_auto_install_per_version() {
+        let mut coord = UpdateCoordinator::default();
+        assert!(coord.should_notify("0.7.0"));
+        assert!(!coord.should_notify("0.7.0"));
+        assert!(coord.should_notify("0.8.0"));
+
+        assert!(coord.should_auto_install("0.7.0"));
+        assert!(!coord.should_auto_install("0.7.0"));
+        assert!(coord.should_auto_install("0.8.0"));
+    }
+
+    #[test]
+    fn download_guard_blocks_concurrent_acquisition_and_releases_on_drop() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let first = UpdateDownloadGuard::try_acquire(&flag);
+        assert!(first.is_some());
+        assert!(UpdateDownloadGuard::try_acquire(&flag).is_none());
+        drop(first);
+        assert!(UpdateDownloadGuard::try_acquire(&flag).is_some());
     }
 }

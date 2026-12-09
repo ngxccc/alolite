@@ -82,6 +82,7 @@ export const useUIStore = create<UIState>()(
     updateDownloading: false,
     updateDownloadMessage: "",
     updateProgress: null,
+    dismissedUpdateVersion: null,
 
     statusMessage: "Trực tuyến · Sẵn sàng",
     toast: null,
@@ -265,6 +266,9 @@ export const useUIStore = create<UIState>()(
       set((state) => {
         state.updateDownloading = downloading;
         state.updateDownloadMessage = message;
+        if (!downloading) {
+          state.updateProgress = null;
+        }
       }),
 
     setUpdateDownloadProgress: (progress) =>
@@ -275,9 +279,15 @@ export const useUIStore = create<UIState>()(
     setUpdateApplied: (version) =>
       set((state) => {
         state.updateDownloading = false;
+        state.updateProgress = null;
         state.updateDownloadMessage = `Đã cập nhật lên v${version} — đang khởi động lại…`;
         toastSeq += 1;
         state.toast = { id: toastSeq, message: `Đã cập nhật v${version}`, kind: "success" };
+      }),
+
+    dismissUpdateBanner: (version) =>
+      set((state) => {
+        state.dismissedUpdateVersion = version;
       }),
 
     setStatusMessage: (message) =>

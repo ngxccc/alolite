@@ -57,6 +57,8 @@ pub struct AppSettings {
     pub archived_threads: HashSet<String>,
     pub thread_labels: HashMap<String, String>,
     pub auto_check_updates: bool,
+    #[serde(default)]
+    pub auto_install_updates: bool,
     pub skipped_update_version: String,
     pub multi_profile_name: String,
     pub info_drawer_open: bool,
@@ -132,6 +134,7 @@ impl Default for AppSettings {
             archived_threads: HashSet::new(),
             thread_labels: HashMap::new(),
             auto_check_updates: true,
+            auto_install_updates: false,
             skipped_update_version: String::new(),
             multi_profile_name: "acc2".into(),
             info_drawer_open: false,
