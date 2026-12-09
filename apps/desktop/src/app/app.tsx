@@ -128,7 +128,8 @@ export function App() {
         ? "light"
         : themeMode === "dark"
           ? "dark"
-          : osTheme ?? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+          : (osTheme ??
+            (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"));
     document.documentElement.setAttribute("data-theme", resolved);
   }, [themeMode, osTheme]);
 
