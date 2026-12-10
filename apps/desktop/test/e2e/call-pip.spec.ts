@@ -160,13 +160,13 @@ describe("Native Call PiP Window E2E (?window=call-pip)", () => {
     const afterControls = await getRecordedCalls(page);
     expect(
       afterControls.some((c) => {
-        const action = c.args.action as
+        const dispatched = c.args.cmd as
           | { type?: string; payload?: { muted?: boolean } }
           | undefined;
         return (
-          c.cmd === "dispatch_action" &&
-          action?.type === "SetCallMuted" &&
-          action.payload?.muted === true
+          c.cmd === "dispatch_command" &&
+          dispatched?.type === "SetCallMuted" &&
+          dispatched.payload?.muted === true
         );
       }),
     ).toBe(true);
