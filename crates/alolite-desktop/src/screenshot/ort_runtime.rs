@@ -12,6 +12,10 @@ use super::ocr::{OcrError, OcrProgressDto};
 const RUNTIME_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(180);
 const ORT_RUNTIME_VERSION: &str = "v1.20.1";
 
+#[allow(
+    dead_code,
+    reason = "each target_os cfg constructs only its platform archive variant"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ArchiveKind {
     TarGz,
