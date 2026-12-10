@@ -23,6 +23,7 @@ const PORT = 4179;
 const BASE_URL = `http://127.0.0.1:${PORT}`;
 
 interface BrowserE2EResult {
+  glRenderer: string;
   webgl2I420Rgb: [number, number, number];
   webgl2Nv12Rgb: [number, number, number];
   webcodecsSupported: boolean;
@@ -150,7 +151,7 @@ async function main(): Promise<void> {
     const browser = await playwright.chromium.launch({
       headless: true,
       ...(executablePath ? { executablePath } : {}),
-      args: ["--use-gl=angle", "--enable-webgl", "--ignore-gpu-blocklist"],
+      args: ["--enable-webgl", "--enable-unsafe-swiftshader"],
     });
 
     try {
@@ -216,6 +217,7 @@ async function main(): Promise<void> {
         document.body.append(canvas);
         const renderer = new WebGlYuvRenderer(canvas);
         const gl = canvas.getContext("webgl2");
+        const glRenderer = gl ? String(gl.getParameter(gl.RENDERER)) : "2d-fallback";
 
         // 1. I420 pure red (Y=82, U=90, V=240 in BT.601 limited range).
         const i420 = new Uint8Array((64 * 64 * 3) / 2);
@@ -340,6 +342,7 @@ async function main(): Promise<void> {
         renderer.dispose();
 
         return {
+          glRenderer,
           webgl2I420Rgb,
           webgl2Nv12Rgb,
           webcodecsSupported,
