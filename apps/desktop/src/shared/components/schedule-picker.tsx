@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { CalendarIcon, X } from "lucide-react";
 import { Button } from "@/shared/ui/button";
-import { Calendar } from "@/shared/ui/calendar";
+
+const Calendar = lazy(() => import("@/shared/ui/calendar").then((m) => ({ default: m.Calendar })));
 import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
 import { formatBoardTimestamp, formatReminderRelativeTime } from "@/shared/domain/board";
@@ -91,7 +92,11 @@ export function SchedulePicker({
           <CalendarIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
         </PopoverTrigger>
         <PopoverContent className="w-auto p-0" align="start">
-          <Calendar mode="single" selected={value ?? undefined} onSelect={handleSelectDate} />
+          {open ? (
+            <Suspense fallback={<div className="h-74 w-63" />}>
+              <Calendar mode="single" selected={value ?? undefined} onSelect={handleSelectDate} />
+            </Suspense>
+          ) : null}
           <div className="flex items-center justify-between gap-2 border-t border-border p-3">
             <span className="text-xs text-muted-foreground">{timeLabel}</span>
             <div className="flex items-center gap-1.5">

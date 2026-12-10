@@ -12,23 +12,18 @@ import { attachContextMenuGuard } from "@/shared/lib/context-menu-guard";
 import { WifiOff } from "lucide-react";
 import { Button } from "@/shared/ui/button";
 import { Card } from "@/shared/ui/card";
-import { ImageViewerModal } from "@/shared/ui/image-viewer-modal";
-import { VideoViewerModal } from "@/shared/ui/video-viewer-modal";
 import { Toaster } from "@/shared/ui/sonner";
 import { TooltipProvider } from "@/shared/ui/tooltip";
 import { LoginView } from "@/features/auth/components/login-view";
 import { NavRail } from "@/features/navigation/components/nav-rail";
 import { ThreadsSidebar } from "@/features/threads/components/threads-sidebar";
-import { InfoDrawer } from "@/features/threads/components/info-drawer";
 import { ChatArea } from "@/features/chat/components/chat-area";
-import { ContactsView } from "@/features/contacts/components/contacts-view";
 import { UserProfileModal } from "@/features/contacts/components/user-profile-modal";
 import { PhoneSyncBar } from "@/features/sync/components/phone-sync-bar";
 import { WipeConfirmModal } from "@/features/settings/components/wipe-confirm-modal";
 import { UnsafeLinkDialog } from "@/features/chat/components/unsafe-link-dialog";
 import { ActiveCallBar } from "@/features/call/components/active-call-bar";
 import { IncomingCallModal } from "@/features/call/components/incoming-call-modal";
-import { AnnotationEditorModal } from "@/features/chat/components/annotation-editor-modal";
 import {
   canAttachScreenshotToChat,
   triggerRegionScreenshot,
@@ -58,6 +53,31 @@ const ForwardModal = lazy(() =>
 const PhoneSyncModal = lazy(() =>
   import("@/features/sync/components/phone-sync-modal").then((m) => ({
     default: m.PhoneSyncModal,
+  })),
+);
+const ContactsView = lazy(() =>
+  import("@/features/contacts/components/contacts-view").then((m) => ({
+    default: m.ContactsView,
+  })),
+);
+const InfoDrawer = lazy(() =>
+  import("@/features/threads/components/info-drawer").then((m) => ({
+    default: m.InfoDrawer,
+  })),
+);
+const AnnotationEditorModal = lazy(() =>
+  import("@/features/chat/components/annotation-editor-modal").then((m) => ({
+    default: m.AnnotationEditorModal,
+  })),
+);
+const ImageViewerModal = lazy(() =>
+  import("@/shared/ui/image-viewer-modal").then((m) => ({
+    default: m.ImageViewerModal,
+  })),
+);
+const VideoViewerModal = lazy(() =>
+  import("@/shared/ui/video-viewer-modal").then((m) => ({
+    default: m.VideoViewerModal,
   })),
 );
 
@@ -250,12 +270,16 @@ export function App() {
           <div className="flex min-h-0 flex-1 overflow-hidden">
             <NavRail />
             {activeSection === "contacts" ? (
-              <ContactsView />
+              <Suspense fallback={null}>
+                <ContactsView />
+              </Suspense>
             ) : (
               <>
                 <ThreadsSidebar />
                 <ChatArea />
-                <InfoDrawer />
+                <Suspense fallback={null}>
+                  <InfoDrawer />
+                </Suspense>
               </>
             )}
           </div>
@@ -273,49 +297,55 @@ export function App() {
       <WipeConfirmModal />
       <UnsafeLinkDialog />
       <IncomingCallModal />
-      {annotationEditorOpen &&
-      pendingAttachment &&
-      pendingAttachment.previewUrl &&
-      (!loggedIn || !selectedThreadId || activeSection !== "chat") ? (
-        <AnnotationEditorModal
-          open={annotationEditorOpen}
-          attachment={pendingAttachment}
-          canAttachToChat={canAttachScreenshotToChat()}
-          onConfirm={(next) => {
-            setPendingAttachment(next);
-            setAnnotationEditorOpen(false);
-          }}
-          onClose={() => setAnnotationEditorOpen(false)}
-        />
-      ) : null}
-      <ImageViewerModal
-        viewer={imageViewer}
-        downloadDir={downloadDir}
-        onDownload={(url, fileName, dir) =>
-          void downloadFile(url, fileName, dir).catch(() => undefined)
-        }
-        onCopyImage={async (url) => {
-          try {
-            await copyImageToClipboard(url);
-            useUIStore.getState().showToast("Đã sao chép ảnh vào clipboard", "success");
-          } catch (err) {
-            useUIStore
-              .getState()
-              .showToast(`Không thể sao chép ảnh: ${formatIpcError(err)}`, "error");
-            throw err;
-          }
-        }}
-        onClose={() => setImageViewerState(null)}
-      />
-      <VideoViewerModal
-        viewer={videoViewer}
-        downloadDir={downloadDir}
-        onDownload={(url, fileName, dir) =>
-          void downloadFile(url, fileName, dir).catch(() => undefined)
-        }
-        onOpenExternal={(url) => void openExternalUrl(url)}
-        onClose={() => setVideoViewerState(null)}
-      />
+      <Suspense fallback={null}>
+        {annotationEditorOpen &&
+        pendingAttachment &&
+        pendingAttachment.previewUrl &&
+        (!loggedIn || !selectedThreadId || activeSection !== "chat") ? (
+          <AnnotationEditorModal
+            open={annotationEditorOpen}
+            attachment={pendingAttachment}
+            canAttachToChat={canAttachScreenshotToChat()}
+            onConfirm={(next) => {
+              setPendingAttachment(next);
+              setAnnotationEditorOpen(false);
+            }}
+            onClose={() => setAnnotationEditorOpen(false)}
+          />
+        ) : null}
+        {imageViewer ? (
+          <ImageViewerModal
+            viewer={imageViewer}
+            downloadDir={downloadDir}
+            onDownload={(url, fileName, dir) =>
+              void downloadFile(url, fileName, dir).catch(() => undefined)
+            }
+            onCopyImage={async (url) => {
+              try {
+                await copyImageToClipboard(url);
+                useUIStore.getState().showToast("Đã sao chép ảnh vào clipboard", "success");
+              } catch (err) {
+                useUIStore
+                  .getState()
+                  .showToast(`Không thể sao chép ảnh: ${formatIpcError(err)}`, "error");
+                throw err;
+              }
+            }}
+            onClose={() => setImageViewerState(null)}
+          />
+        ) : null}
+        {videoViewer ? (
+          <VideoViewerModal
+            viewer={videoViewer}
+            downloadDir={downloadDir}
+            onDownload={(url, fileName, dir) =>
+              void downloadFile(url, fileName, dir).catch(() => undefined)
+            }
+            onOpenExternal={(url) => void openExternalUrl(url)}
+            onClose={() => setVideoViewerState(null)}
+          />
+        ) : null}
+      </Suspense>
 
       <Toaster
         theme={themeMode === "light" || themeMode === "dark" ? themeMode : "system"}
