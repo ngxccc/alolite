@@ -11,6 +11,7 @@
  *
  * Usage (on local workstation):
  *   bun scripts/e2e-video-local.ts
+ *   HEADED=1 bun scripts/e2e-video-local.ts  # real GPU + WebCodecs H.264 decode check
  */
 
 import { existsSync } from "node:fs";
@@ -147,11 +148,12 @@ async function main(): Promise<void> {
 
   try {
     await waitForServer(BASE_URL, 20_000);
+    const headed = process.env.HEADED === "1" || process.env.HEADED === "true";
     const executablePath = findLocalBrowserExecutable();
     const browser = await playwright.chromium.launch({
-      headless: true,
+      headless: !headed,
       ...(executablePath ? { executablePath } : {}),
-      args: ["--enable-webgl", "--enable-unsafe-swiftshader"],
+      args: headed ? ["--enable-webgl"] : ["--enable-webgl", "--enable-unsafe-swiftshader"],
     });
 
     try {
@@ -366,6 +368,11 @@ async function main(): Promise<void> {
       const [r2, g2, b2] = result.webgl2Nv12Rgb;
       if (!(b2 > 200 && r2 < 50 && g2 < 50)) {
         throw new Error(`WebGL2 NV12 blue check failed: got rgb(${r2},${g2},${b2})`);
+      }
+      if (headed && result.webcodecsSupported && !result.webcodecsDecodedRgb) {
+        throw new Error(
+          `HEADED=1 expected WebCodecs H.264 decode to render a frame, got null (glRenderer=${result.glRenderer})`,
+        );
       }
       if (result.webcodecsDecodedRgb) {
         const [r3, g3, b3] = result.webcodecsDecodedRgb;
