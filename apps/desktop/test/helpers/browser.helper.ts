@@ -4,7 +4,14 @@ import path from "node:path";
 
 export interface E2ePage {
   goto: (url: string, opts?: Record<string, unknown>) => Promise<unknown>;
-  evaluate: <T>(fn: () => Promise<T>) => Promise<T>;
+  evaluate: <T, A = void>(fn: (arg: A) => Promise<T> | T, arg?: A) => Promise<T>;
+  addInitScript: (script: string | (() => void)) => Promise<void>;
+  waitForSelector: (selector: string, opts?: Record<string, unknown>) => Promise<unknown>;
+  click: (selector: string) => Promise<void>;
+  keyboard: {
+    press: (key: string) => Promise<void>;
+  };
+  close: () => Promise<void>;
 }
 
 export interface E2eBrowser {
@@ -72,14 +79,21 @@ export function findLocalBrowserExecutable(): string | undefined {
 }
 
 export async function loadPlaywright(): Promise<PlaywrightModule> {
-  const globalBunModules = path.join(os.homedir(), ".bun", "install", "global", "node_modules");
+  const globalModuleRoots = [
+    ...(process.env.BUN_INSTALL
+      ? [path.join(process.env.BUN_INSTALL, "install", "global", "node_modules")]
+      : []),
+    path.join(os.homedir(), ".bun", "install", "global", "node_modules"),
+  ];
   const specifiers: readonly string[] = [
     "playwright-core",
     "playwright",
-    path.join(globalBunModules, "playwright-core", "index.mjs"),
-    path.join(globalBunModules, "playwright-core", "index.js"),
-    path.join(globalBunModules, "playwright", "index.mjs"),
-    path.join(globalBunModules, "playwright", "index.js"),
+    ...globalModuleRoots.flatMap((root) => [
+      path.join(root, "playwright-core", "index.mjs"),
+      path.join(root, "playwright-core", "index.js"),
+      path.join(root, "playwright", "index.mjs"),
+      path.join(root, "playwright", "index.js"),
+    ]),
   ];
 
   for (const specifier of specifiers) {
