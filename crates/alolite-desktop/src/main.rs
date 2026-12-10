@@ -37,7 +37,11 @@ const WINDOW_STATE_FLAGS: StateFlags = StateFlags::SIZE
     .union(StateFlags::MAXIMIZED);
 
 fn main() -> anyhow::Result<()> {
+    let argv0 = std::env::args().next().unwrap_or_default();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(mcp_args) = alolite_core::mcp::extract_mcp_invocation_args(&argv0, &args) {
+        return alolite_core::mcp::run_mcp_cli_blocking(&mcp_args);
+    }
     if args.iter().any(|a| a == "--help" || a == "-h") {
         print_help();
         return Ok(());
@@ -549,7 +553,8 @@ CÁC CỜ LỆNH:\n\
         --dump-http-raw       Lưu gói HTTP nguyên bản vào <data_dir>/logs/dump/ (alias: --dump-raw)\n\
         --api-port <PORT>     Mở local HTTP API trên cổng chỉ định\n\
         --screenshot          Chụp ảnh màn hình và đính kèm vào khung chat\n\
-        --screenshot-save     Chụp ảnh màn hình và lưu tệp\n\n\
+        --screenshot-save     Chụp ảnh màn hình và lưu tệp\n\
+        --mcp [TÙY CHỌN]      Chạy chế độ MCP JSON-RPC stdio server (tương đương alolite-mcp)\n\n\
 BIẾN MÔI TRƯỜNG:\n\
     ALOLITE_LOG=<SPEC>               Lọc log theo tag/level (vd: *:trace hoặc call:trace,ws:trace,*:debug)\n\
     ALOLITE_LOG_FILE=<PATH|auto|1|0> Ghi log ra tệp ('auto'/'1' -> <data_dir>/logs/app/; '0' tắt)\n\
