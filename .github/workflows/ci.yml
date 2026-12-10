@@ -156,7 +156,7 @@ jobs:
         working-directory: apps/desktop
         run: |
           bun run check
-          bun test
+          bun run test
           bun run build
 
       - name: Upload Frontend Artifact

@@ -22,7 +22,9 @@
     "format:scripts:check": "oxfmt --config .oxfmtrc.json --check scripts/",
     "format:config": "oxfmt --config .oxfmtrc.json --no-error-on-unmatched-pattern '**/*.json' '**/*.toml' '**/*.yml' '**/*.yaml'",
     "format:config:check": "oxfmt --config .oxfmtrc.json --check --no-error-on-unmatched-pattern '**/*.json' '**/*.toml' '**/*.yml' '**/*.yaml'",
-    "prepare": "bun scripts/setup-git-hooks.ts"
+    "prepare": "bun scripts/setup-git-hooks.ts",
+    "test:e2e": "cd apps/desktop && bun run test:e2e",
+    "test:e2e:rust": "cargo test --locked -p alolite-core --test video_pipeline_e2e -- --include-ignored --nocapture"
   },
   "devDependencies": {
     "@ast-grep/lang-rust": "^0.0.7",

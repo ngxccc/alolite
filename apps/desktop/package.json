@@ -14,8 +14,10 @@
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
     "check": "bun run typecheck && bun run lint && bun run lint:tailwind && bun run lint:hygiene && bun run format:check",
-    "test": "bun test",
-    "bench": "bun scripts/bench-ui.ts"
+    "test": "bun test src/",
+    "bench": "bun scripts/bench-ui.ts",
+    "test:e2e": "bun test test/e2e/",
+    "test:all": "bun run test && bun run test:e2e"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
