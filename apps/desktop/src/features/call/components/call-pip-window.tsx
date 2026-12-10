@@ -507,7 +507,7 @@ export function CallPipWindow() {
               variant="ghost"
               size="icon"
               aria-label={expanded ? "Thu gọn cửa sổ nổi" : "Mở rộng cửa sổ nổi"}
-              className="h-7 w-7 text-white hover:bg-white/15 hover:text-white"
+              className="h-7 w-7 text-white hover:bg-accent hover:text-accent-foreground"
               onClick={() => setExpanded((prev) => !prev)}
             >
               {expanded ? (
@@ -522,7 +522,7 @@ export function CallPipWindow() {
               size="icon"
               aria-label="Thu về cửa sổ chính"
               title="Thu về cửa sổ chính"
-              className="h-7 w-7 text-white hover:bg-white/15 hover:text-white"
+              className="h-7 w-7 text-white hover:bg-accent hover:text-accent-foreground"
               onClick={() => void returnFromCallPip()}
             >
               <ArrowUpLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -532,7 +532,7 @@ export function CallPipWindow() {
               variant="ghost"
               size="icon"
               aria-label="Đóng cửa sổ nổi"
-              className="h-7 w-7 text-white hover:bg-white/15 hover:text-white"
+              className="h-7 w-7 text-white hover:bg-accent hover:text-accent-foreground"
               onClick={() => void closeCallPipWindow()}
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -549,7 +549,7 @@ export function CallPipWindow() {
             aria-pressed={isMuted}
             disabled={!controlsReady}
             className={`h-8 w-8 rounded-full ${
-              isMuted ? "" : "bg-white/15 text-white hover:bg-white/25 hover:text-white"
+              isMuted ? "" : "bg-white/15 text-white hover:bg-accent hover:text-accent-foreground"
             }`}
             onClick={() => void setCallMuted(!isMuted)}
           >
@@ -568,7 +568,9 @@ export function CallPipWindow() {
             aria-pressed={isCameraEnabled}
             disabled={!controlsReady}
             className={`h-8 w-8 rounded-full ${
-              isCameraEnabled ? "" : "bg-white/15 text-white hover:bg-white/25 hover:text-white"
+              isCameraEnabled
+                ? ""
+                : "bg-white/15 text-white hover:bg-accent hover:text-accent-foreground"
             }`}
             onClick={() => void setCallCameraEnabled(!isCameraEnabled)}
           >
