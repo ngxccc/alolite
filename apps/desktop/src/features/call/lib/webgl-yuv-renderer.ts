@@ -213,6 +213,10 @@ export class WebGlYuvRenderer {
 
     if (this.gl && this.program && this.texY && this.texU && this.texV && this.texUv) {
       const gl = this.gl;
+      if (gl.isContextLost()) {
+        this.contextLost = true;
+        return false;
+      }
       gl.viewport(0, 0, width, height);
       gl.useProgram(this.program);
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -379,8 +383,13 @@ export class WebGlYuvRenderer {
 
     if (this.gl && this.program && this.texRgba) {
       const gl = this.gl;
+      if (gl.isContextLost()) {
+        this.contextLost = true;
+        return false;
+      }
       gl.viewport(0, 0, width, height);
       gl.useProgram(this.program);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
       gl.activeTexture(gl.TEXTURE4);
       gl.bindTexture(gl.TEXTURE_2D, this.texRgba);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame);
