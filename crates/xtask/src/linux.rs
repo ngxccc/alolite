@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -110,7 +111,7 @@ Description: Lightweight native desktop messaging client written in Rust + Tauri
     )
 }
 
-pub fn render_rpm_spec(version: &str, root: &Path, mcp_bin: &Path, desktop_bin: &Path) -> String {
+pub fn render_rpm_spec(version: &str, root: &Path, desktop_bin: &Path) -> String {
     let desktop = root.join("packaging/linux/alolite.desktop");
     let icon = root.join("assets/app_icon.png");
     let metainfo = root.join("packaging/linux/io.github.ngxccc.alolite.metainfo.xml");
@@ -134,8 +135,8 @@ mkdir -p %{{buildroot}}/usr/bin\n\
 mkdir -p %{{buildroot}}/usr/share/applications\n\
 mkdir -p %{{buildroot}}/usr/share/icons/hicolor/256x256/apps\n\
 mkdir -p %{{buildroot}}/usr/share/metainfo\n\
-install -m 755 \"{}\" %{{buildroot}}/usr/bin/alolite-mcp\n\
 install -m 755 \"{}\" %{{buildroot}}/usr/bin/alolite-desktop\n\
+ln -sf alolite-desktop %{{buildroot}}/usr/bin/alolite-mcp\n\
 install -m 644 \"{}\" %{{buildroot}}/usr/share/applications/alolite.desktop\n\
 install -m 644 \"{}\" %{{buildroot}}/usr/share/icons/hicolor/256x256/apps/alolite.png\n\
 install -m 644 \"{}\" %{{buildroot}}/usr/share/metainfo/io.github.ngxccc.alolite.metainfo.xml\n\
@@ -146,7 +147,6 @@ install -m 644 \"{}\" %{{buildroot}}/usr/share/metainfo/io.github.ngxccc.alolite
 /usr/share/applications/alolite.desktop\n\
 /usr/share/icons/hicolor/256x256/apps/alolite.png\n\
 /usr/share/metainfo/io.github.ngxccc.alolite.metainfo.xml\n",
-        mcp_bin.display(),
         desktop_bin.display(),
         desktop.display(),
         icon.display(),
@@ -168,7 +168,10 @@ if [ -d \"${HERE}/apprun-hooks\" ]; then\n\
   done\n\
 fi\n\
 cd \"${HERE}/usr\" || exit 1\n\
-exec \"${HERE}/usr/bin/alolite-desktop\" \"$@\"\n"
+case \"$(basename \"${ARGV0:-$0}\")\" in\n\
+  alolite-mcp*) exec \"${HERE}/usr/bin/alolite-mcp\" \"$@\" ;;\n\
+  *) exec \"${HERE}/usr/bin/alolite-desktop\" \"$@\" ;;\n\
+esac\n"
 }
 
 /// Rewrite compile-time `/usr/lib` (8 bytes) or `/usr/libexec` (12 bytes) prefixes in bundled
@@ -214,8 +217,8 @@ pub fn package_tarball(ctx: &BuildContext) -> Result<PathBuf, String> {
     let install_dst = stage_dir.join("install.sh");
     let uninstall_dst = stage_dir.join("uninstall.sh");
 
-    copy_file(&ctx.mcp_binary(), &mcp_dst)?;
     copy_file(&ctx.desktop_binary(), &desktop_dst)?;
+    create_relative_symlink("alolite-desktop", &mcp_dst)?;
     copy_file(&ctx.root.join("packaging/linux/install.sh"), &install_dst)?;
     copy_file(
         &ctx.root.join("packaging/linux/uninstall.sh"),
@@ -237,7 +240,6 @@ pub fn package_tarball(ctx: &BuildContext) -> Result<PathBuf, String> {
     copy_file(&ctx.root.join("README.md"), &stage_dir.join("README.md"))?;
     copy_file(&ctx.root.join("LICENSE"), &stage_dir.join("LICENSE"))?;
 
-    set_executable(&mcp_dst)?;
     set_executable(&desktop_dst)?;
     set_executable(&install_dst)?;
     set_executable(&uninstall_dst)?;
@@ -273,10 +275,9 @@ pub fn package_deb(ctx: &BuildContext) -> Result<PathBuf, String> {
 
     let mcp_dst = pkg_root.join("usr/bin/alolite-mcp");
     let desktop_dst = pkg_root.join("usr/bin/alolite-desktop");
-    copy_file(&ctx.mcp_binary(), &mcp_dst)?;
     copy_file(&ctx.desktop_binary(), &desktop_dst)?;
-    set_executable(&mcp_dst)?;
     set_executable(&desktop_dst)?;
+    create_relative_symlink("alolite-desktop", &mcp_dst)?;
 
     copy_file(
         &ctx.root.join("packaging/linux/alolite.desktop"),
@@ -324,12 +325,7 @@ pub fn package_rpm(ctx: &BuildContext) -> Result<PathBuf, String> {
     }
 
     let spec_path = topdir.join("SPECS/alolite.spec");
-    let spec_contents = render_rpm_spec(
-        &ctx.version,
-        &ctx.root,
-        &ctx.mcp_binary(),
-        &ctx.desktop_binary(),
-    );
+    let spec_contents = render_rpm_spec(&ctx.version, &ctx.root, &ctx.desktop_binary());
     fs::write(&spec_path, spec_contents)
         .map_err(|err| format!("failed to write {}: {err}", spec_path.display()))?;
 
@@ -360,10 +356,9 @@ pub fn package_appimage(ctx: &BuildContext) -> Result<PathBuf, String> {
 
     let mcp_dst = appdir.join("usr/bin/alolite-mcp");
     let desktop_dst = appdir.join("usr/bin/alolite-desktop");
-    copy_file(&ctx.mcp_binary(), &mcp_dst)?;
     copy_file(&ctx.desktop_binary(), &desktop_dst)?;
-    set_executable(&mcp_dst)?;
     set_executable(&desktop_dst)?;
+    create_relative_symlink("alolite-desktop", &mcp_dst)?;
 
     copy_file(
         &ctx.root.join("packaging/linux/alolite.desktop"),
@@ -427,8 +422,6 @@ pub fn package_appimage(ctx: &BuildContext) -> Result<PathBuf, String> {
         .arg(&appdir)
         .arg("--executable")
         .arg(&desktop_dst)
-        .arg("--executable")
-        .arg(&mcp_dst)
         .arg("--desktop-file")
         .arg(appdir.join("usr/share/applications/alolite.desktop"))
         .arg("--icon-file")
@@ -484,11 +477,26 @@ pub fn package_appimage(ctx: &BuildContext) -> Result<PathBuf, String> {
         .map_err(|err| format!("failed to create {}: {err}", ctx.dist_dir.display()))?;
     let out_path = ctx.dist_dir.join(appimage_filename(&ctx.version));
 
+    let pruned_dirs = prune_appdir_bloat(&appdir)?;
+    let (deduped_files, saved_bytes) = deduplicate_shared_libs(&appdir.join("usr/lib"))?;
+    println!(
+        "AppDir cleanup: pruned {pruned_dirs} doc dirs, deduplicated {deduped_files} shared libs ({:.1} MB saved uncompressed)",
+        saved_bytes as f64 / 1_048_576.0
+    );
+
     run_checked(
         Command::new(&appimagetool)
             .env("ARCH", "x86_64")
             .env("APPIMAGE_EXTRACT_AND_RUN", "1")
-            .arg("--appimage-extract-and-run")
+            .args([
+                "--appimage-extract-and-run",
+                "--comp",
+                "zstd",
+                "--mksquashfs-opt",
+                "-Xcompression-level",
+                "--mksquashfs-opt",
+                "19",
+            ])
             .arg(&appdir)
             .arg(&out_path),
         "appimagetool",
@@ -628,6 +636,108 @@ fn find_first_with_ext(dir: &Path, ext: &str) -> Result<Option<PathBuf>, String>
     Ok(None)
 }
 
+#[cfg(unix)]
+fn create_relative_symlink(target_name: &str, link_path: &Path) -> Result<(), String> {
+    if let Some(parent) = link_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|err| format!("failed to create {}: {err}", parent.display()))?;
+    }
+    if link_path.symlink_metadata().is_ok() {
+        fs::remove_file(link_path)
+            .map_err(|err| format!("failed to replace {}: {err}", link_path.display()))?;
+    }
+    std::os::unix::fs::symlink(target_name, link_path)
+        .map_err(|err| format!("failed to create symlink {}: {err}", link_path.display()))
+}
+
+#[cfg(not(unix))]
+fn create_relative_symlink(target_name: &str, link_path: &Path) -> Result<(), String> {
+    let target = link_path
+        .parent()
+        .map(|p| p.join(target_name))
+        .unwrap_or_else(|| PathBuf::from(target_name));
+    copy_file(&target, link_path)
+}
+
+/// Removes non-runtime documentation directories from an AppDir before SquashFS packing.
+pub fn prune_appdir_bloat(appdir: &Path) -> Result<usize, String> {
+    let mut removed = 0usize;
+    for rel in [
+        "usr/share/doc",
+        "usr/share/man",
+        "usr/share/gtk-doc",
+        "usr/share/info",
+    ] {
+        let dir = appdir.join(rel);
+        if dir.exists() {
+            fs::remove_dir_all(&dir)
+                .map_err(|err| format!("failed to remove {}: {err}", dir.display()))?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+/// Replaces identical regular `.so*` files in `usr_lib_dir` with relative symlinks pointing
+/// to the longest versioned filename in each identical-content group (e.g. `libfoo.so` and
+/// `libfoo.so.1` -> `libfoo.so.1.2.3`).
+pub fn deduplicate_shared_libs(usr_lib_dir: &Path) -> Result<(usize, u64), String> {
+    if !usr_lib_dir.is_dir() {
+        return Ok((0, 0));
+    }
+
+    let mut by_size: BTreeMap<u64, Vec<PathBuf>> = BTreeMap::new();
+    let entries = fs::read_dir(usr_lib_dir)
+        .map_err(|err| format!("failed to read {}: {err}", usr_lib_dir.display()))?;
+    for entry_res in entries {
+        let entry = entry_res.map_err(|err| format!("failed to read entry: {err}"))?;
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if !name_str.contains(".so") {
+            continue;
+        }
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path)
+            .map_err(|err| format!("failed to lstat {}: {err}", path.display()))?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            continue;
+        }
+        by_size.entry(meta.len()).or_default().push(path);
+    }
+
+    let mut deduped = 0usize;
+    let mut saved_bytes = 0u64;
+
+    for (size, mut paths) in by_size {
+        if paths.len() < 2 {
+            continue;
+        }
+        // Sort longest filename first (tie-break lexicographically) so the most specific
+        // versioned SONAME (e.g. librsvg-2.so.2.50.0) is chosen as the canonical file.
+        paths.sort_by(|a, b| {
+            let len_a = a.file_name().map(|n| n.len()).unwrap_or(0);
+            let len_b = b.file_name().map(|n| n.len()).unwrap_or(0);
+            len_b.cmp(&len_a).then_with(|| a.cmp(b))
+        });
+
+        let mut canonicals: Vec<(String, Vec<u8>)> = Vec::new();
+        for path in paths {
+            let bytes = fs::read(&path)
+                .map_err(|err| format!("failed to read {}: {err}", path.display()))?;
+            if let Some((canon_name, _)) = canonicals.iter().find(|(_, c_bytes)| *c_bytes == bytes)
+            {
+                create_relative_symlink(canon_name, &path)?;
+                deduped += 1;
+                saved_bytes += size;
+            } else if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                canonicals.push((name.to_owned(), bytes));
+            }
+        }
+    }
+
+    Ok((deduped, saved_bytes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -646,13 +756,76 @@ mod tests {
         let spec = render_rpm_spec(
             "0.6.0",
             Path::new("/repo"),
-            Path::new("/repo/target/release/alolite-mcp"),
             Path::new("/repo/target/release/alolite-desktop"),
         );
         assert!(spec.contains("Version:        0.6.0\n"));
+        assert!(spec.contains("ln -sf alolite-desktop %{buildroot}/usr/bin/alolite-mcp\n"));
         assert!(spec.contains("/usr/bin/alolite-mcp\n"));
         assert!(spec.contains("/usr/bin/alolite-desktop\n"));
         assert!(spec.contains("/usr/share/metainfo/io.github.ngxccc.alolite.metainfo.xml\n"));
+    }
+
+    #[test]
+    fn prunes_appdir_doc_directories() -> Result<(), String> {
+        let temp = TempDir::new("alolite-prune-test")?;
+        let appdir = temp.path();
+        fs::create_dir_all(appdir.join("usr/share/doc/pkg"))
+            .map_err(|err| format!("mkdir failed: {err}"))?;
+        fs::create_dir_all(appdir.join("usr/share/man/man1"))
+            .map_err(|err| format!("mkdir failed: {err}"))?;
+        fs::create_dir_all(appdir.join("usr/share/icons"))
+            .map_err(|err| format!("mkdir failed: {err}"))?;
+        fs::write(appdir.join("usr/share/doc/pkg/README"), b"doc")
+            .map_err(|err| format!("write failed: {err}"))?;
+
+        let removed = prune_appdir_bloat(appdir)?;
+        assert_eq!(removed, 2);
+        assert!(!appdir.join("usr/share/doc").exists());
+        assert!(!appdir.join("usr/share/man").exists());
+        assert!(appdir.join("usr/share/icons").is_dir());
+        Ok(())
+    }
+
+    #[test]
+    fn deduplicates_identical_shared_libs_into_relative_symlinks() -> Result<(), String> {
+        let temp = TempDir::new("alolite-dedup-test")?;
+        let lib_dir = temp.path();
+        let payload = b"ELF-SHARED-LIB-PAYLOAD";
+        fs::write(lib_dir.join("librsvg-2.so.2.50.0"), payload)
+            .map_err(|err| format!("write failed: {err}"))?;
+        fs::write(lib_dir.join("librsvg-2.so.2"), payload)
+            .map_err(|err| format!("write failed: {err}"))?;
+        fs::write(lib_dir.join("librsvg-2.so"), payload)
+            .map_err(|err| format!("write failed: {err}"))?;
+        fs::write(lib_dir.join("libother.so.1"), b"DIFFERENT-LIB-PAYLOAD!")
+            .map_err(|err| format!("write failed: {err}"))?;
+
+        let (deduped, saved) = deduplicate_shared_libs(lib_dir)?;
+        assert_eq!(deduped, 2);
+        assert_eq!(saved, (payload.len() as u64) * 2);
+
+        let canonical_meta = fs::symlink_metadata(lib_dir.join("librsvg-2.so.2.50.0"))
+            .map_err(|err| format!("lstat failed: {err}"))?;
+        assert!(canonical_meta.is_file());
+
+        #[cfg(unix)]
+        {
+            assert_eq!(
+                fs::read_link(lib_dir.join("librsvg-2.so.2"))
+                    .map_err(|err| format!("read_link failed: {err}"))?,
+                Path::new("librsvg-2.so.2.50.0")
+            );
+            assert_eq!(
+                fs::read_link(lib_dir.join("librsvg-2.so"))
+                    .map_err(|err| format!("read_link failed: {err}"))?,
+                Path::new("librsvg-2.so.2.50.0")
+            );
+        }
+
+        let other_meta = fs::symlink_metadata(lib_dir.join("libother.so.1"))
+            .map_err(|err| format!("lstat failed: {err}"))?;
+        assert!(other_meta.is_file());
+        Ok(())
     }
 
     #[test]

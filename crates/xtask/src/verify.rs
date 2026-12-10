@@ -274,8 +274,6 @@ mod tests {
         let dist_dir = temp.path().join("dist");
         fs::create_dir_all(&target_release)
             .map_err(|err| format!("failed to create stub release dir: {err}"))?;
-        fs::write(target_release.join("alolite-mcp"), b"\x7fELFstub-mcp")
-            .map_err(|err| format!("failed to write stub mcp: {err}"))?;
         fs::write(
             target_release.join("alolite-desktop"),
             b"\x7fELFstub-desktop",

@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
 use super::ocr::{normalize_ocr_text, OcrBackend, OcrError, OcrLineDto, OcrProgressDto, OcrResult};
+use super::ort_runtime::{ensure_runtime_dylib, find_cached_runtime_dylib};
 
 const MODEL_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(90);
 const DET_MAX_SIDE: u32 = 960;
@@ -77,7 +78,8 @@ impl OnnxOcrBackend {
         if cancel.load(Ordering::Relaxed) {
             return Err(OcrError::Cancelled);
         }
-        let (det_path, rec_path) = ensure_models_with_progress(cancel, on_progress).await?;
+        let (runtime_path, det_path, rec_path) =
+            ensure_models_with_progress(cancel, on_progress).await?;
         if cancel.load(Ordering::Relaxed) {
             return Err(OcrError::Cancelled);
         }
@@ -88,10 +90,11 @@ impl OnnxOcrBackend {
             total_bytes: None,
         });
         let owned = png_bytes.to_vec();
-        let res =
-            tokio::task::spawn_blocking(move || run_onnx_blocking(&owned, &det_path, &rec_path))
-                .await
-                .map_err(|err| OcrError::ExecutionFailed(err.to_string()))??;
+        let res = tokio::task::spawn_blocking(move || {
+            run_onnx_blocking(&owned, &runtime_path, &det_path, &rec_path)
+        })
+        .await
+        .map_err(|err| OcrError::ExecutionFailed(err.to_string()))??;
         if cancel.load(Ordering::Relaxed) {
             return Err(OcrError::Cancelled);
         }
@@ -149,7 +152,7 @@ pub fn ocr_cache_dir() -> PathBuf {
 async fn ensure_models_with_progress(
     cancel: &AtomicBool,
     on_progress: &(dyn Fn(OcrProgressDto) + Send + Sync),
-) -> Result<(PathBuf, PathBuf), OcrError> {
+) -> Result<(PathBuf, PathBuf, PathBuf), OcrError> {
     if cancel.load(Ordering::Relaxed) {
         return Err(OcrError::Cancelled);
     }
@@ -157,11 +160,13 @@ async fn ensure_models_with_progress(
     let det_path = dir.join(DET_MODEL.filename);
     let rec_path = dir.join(REC_MODEL.filename);
 
-    // Fast path avoids locking or constructing an HTTP client once both models are cached.
-    let det_ok = verify_file_sha256_async(det_path.clone(), DET_MODEL.sha256).await;
-    let rec_ok = verify_file_sha256_async(rec_path.clone(), REC_MODEL.sha256).await;
-    if det_ok && rec_ok {
-        return Ok((det_path, rec_path));
+    // Fast path avoids locking or constructing an HTTP client once runtime and models are cached.
+    if let Some(runtime_path) = find_cached_runtime_dylib(&dir).await {
+        let det_ok = verify_file_sha256_async(det_path.clone(), DET_MODEL.sha256).await;
+        let rec_ok = verify_file_sha256_async(rec_path.clone(), REC_MODEL.sha256).await;
+        if det_ok && rec_ok {
+            return Ok((runtime_path, det_path, rec_path));
+        }
     }
 
     let _guard = DOWNLOAD_LOCK.lock().await;
@@ -172,6 +177,8 @@ async fn ensure_models_with_progress(
         OcrError::ExecutionFailed(format!("Không thể tạo thư mục cache OCR: {err}"))
     })?;
 
+    let runtime_path = ensure_runtime_dylib(&dir, cancel, on_progress).await?;
+
     let client = reqwest::Client::builder()
         .user_agent("alolite-desktop/1.0")
         .timeout(MODEL_DOWNLOAD_TIMEOUT)
@@ -181,7 +188,7 @@ async fn ensure_models_with_progress(
     ensure_model_file(&client, &dir, &DET_MODEL, cancel, on_progress).await?;
     ensure_model_file(&client, &dir, &REC_MODEL, cancel, on_progress).await?;
 
-    Ok((det_path, rec_path))
+    Ok((runtime_path, det_path, rec_path))
 }
 
 async fn verify_file_sha256_async(path: PathBuf, expected_hex: &'static str) -> bool {
@@ -333,13 +340,17 @@ async fn ensure_model_file(
 }
 
 fn get_or_init_sessions(
+    runtime_path: &Path,
     det_path: &Path,
     rec_path: &Path,
 ) -> Result<&'static Mutex<OcrSessions>, OcrError> {
     if let Some(m) = SESSIONS.get() {
         return Ok(m);
     }
-    let env = ort::init()
+    let env = ort::init_from(runtime_path)
+        .map_err(|err| {
+            OcrError::ExecutionFailed(format!("Không thể nạp thư viện ONNX Runtime: {err}"))
+        })?
         .with_name("alolite-ocr")
         .build()
         .map_err(|err| OcrError::ExecutionFailed(format!("Không thể khởi tạo ORT: {err}")))?;
@@ -362,6 +373,7 @@ fn get_or_init_sessions(
 
 fn run_onnx_blocking(
     png_bytes: &[u8],
+    runtime_path: &Path,
     det_path: &Path,
     rec_path: &Path,
 ) -> Result<OcrResult, OcrError> {
@@ -373,7 +385,7 @@ fn run_onnx_blocking(
     let det_tensor = Tensor::from_array(([1usize, 3, det_h as usize, det_w as usize], det_input))
         .map_err(|err| OcrError::ExecutionFailed(err.to_string()))?;
 
-    let sessions_lock = get_or_init_sessions(det_path, rec_path)?;
+    let sessions_lock = get_or_init_sessions(runtime_path, det_path, rec_path)?;
     let mut sessions = sessions_lock
         .lock()
         .map_err(|_poison| OcrError::ExecutionFailed("ONNX session lock poisoned".to_string()))?;

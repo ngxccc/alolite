@@ -16,12 +16,76 @@ repository = "https://github.com/ngxccc/alolite"
 license-file = "LICENSE"
 
 [profile.release]
-opt-level = 3
+opt-level = "s"
 lto = "fat"
 strip = "symbols"
 debug = "line-tables-only"
 codegen-units = 1
 panic = "abort"
+
+# Keep real-time DSP, codecs, image decoding, crypto, and SQLCipher at opt-level 3 in release builds.
+[profile.release.package.alolite-deepfilternet]
+opt-level = 3
+
+[profile.release.package.image]
+opt-level = 3
+
+[profile.release.package.png]
+opt-level = 3
+
+[profile.release.package.gif]
+opt-level = 3
+
+[profile.release.package.zune-jpeg]
+opt-level = 3
+
+[profile.release.package.fdeflate]
+opt-level = 3
+
+[profile.release.package.weezl]
+opt-level = 3
+
+[profile.release.package.aes]
+opt-level = 3
+
+[profile.release.package.aes-gcm]
+opt-level = 3
+
+[profile.release.package.cbc]
+opt-level = 3
+
+[profile.release.package.sha2]
+opt-level = 3
+
+[profile.release.package.hmac]
+opt-level = 3
+
+[profile.release.package.libsqlite3-sys]
+opt-level = 3
+
+[profile.release.package.sqlcipher-src]
+opt-level = 3
+
+[profile.release.package.sonora]
+opt-level = 3
+
+[profile.release.package.sonora-aec3]
+opt-level = 3
+
+[profile.release.package.sonora-agc2]
+opt-level = 3
+
+[profile.release.package.sonora-common-audio]
+opt-level = 3
+
+[profile.release.package.sonora-fft]
+opt-level = 3
+
+[profile.release.package.sonora-ns]
+opt-level = 3
+
+[profile.release.package.sonora-simd]
+opt-level = 3
 
 # Keep file and line numbers in backtraces while staying smaller and faster than full debuginfo.
 # For local variables in a debugger, set CARGO_PROFILE_DEV_DEBUG=full.

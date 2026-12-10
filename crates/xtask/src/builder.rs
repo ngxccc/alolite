@@ -32,10 +32,6 @@ impl BuildContext {
         })
     }
 
-    pub fn mcp_binary(&self) -> PathBuf {
-        self.target_release_dir.join("alolite-mcp")
-    }
-
     pub fn desktop_binary(&self) -> PathBuf {
         self.target_release_dir.join("alolite-desktop")
     }
@@ -122,14 +118,13 @@ pub fn parse_workspace_version(toml_text: &str) -> Option<String> {
 }
 
 pub fn ensure_release_binaries(ctx: &BuildContext, force_build: bool) -> Result<(), String> {
-    let mcp = ctx.mcp_binary();
     let desktop = ctx.desktop_binary();
-    if !force_build && mcp.is_file() && desktop.is_file() {
+    if !force_build && desktop.is_file() {
         return Ok(());
     }
 
     println!(
-        "=== Building frontend and release binaries for AloLite v{} ===",
+        "=== Building frontend and release binary for AloLite v{} ===",
         ctx.version
     );
 
@@ -149,21 +144,13 @@ pub fn ensure_release_binaries(ctx: &BuildContext, force_build: bool) -> Result<
 
     run_checked(
         Command::new("cargo")
-            .args([
-                "build",
-                "--release",
-                "--locked",
-                "--bin",
-                "alolite-mcp",
-                "--bin",
-                "alolite-desktop",
-            ])
+            .args(["build", "--release", "--locked", "--bin", "alolite-desktop"])
             .current_dir(&ctx.root),
         "cargo build --release --locked",
     )?;
 
     if command_exists("strip") {
-        if let Err(err) = Command::new("strip").arg(&mcp).arg(&desktop).status() {
+        if let Err(err) = Command::new("strip").arg(&desktop).status() {
             eprintln!("warning: strip failed: {err}");
         }
     }

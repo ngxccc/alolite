@@ -2,6 +2,7 @@
 mod linux;
 pub mod ocr;
 pub mod onnx_ocr;
+mod ort_runtime;
 #[cfg(target_os = "windows")]
 mod windows;
 

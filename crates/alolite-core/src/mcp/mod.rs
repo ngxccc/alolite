@@ -1,9 +1,11 @@
 mod actions;
+pub mod cli;
 pub mod http;
 pub mod ipc_bridge;
 pub mod jsonrpc;
 pub mod rest;
 
+pub use cli::{extract_mcp_invocation_args, run_mcp_cli, run_mcp_cli_blocking};
 pub use http::{run_local_http_server, serve_http_listener, DEFAULT_API_PORT};
 pub use ipc_bridge::{
     elect_owner_or_attach, run_mcp_io_with_election, run_mcp_stdio_with_election, CoreOwnerLock,
