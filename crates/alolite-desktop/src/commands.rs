@@ -245,6 +245,38 @@ pub async fn subscribe_call_video_stream(
 }
 
 #[tauri::command]
+pub fn open_call_pip_window(app: AppHandle, video_mode: bool) -> Result<(), CoreErrorDto> {
+    crate::call_pip::open_or_focus_window(&app, video_mode).map_err(CoreErrorDto::internal)
+}
+
+#[tauri::command]
+pub fn close_call_pip_window(app: AppHandle) -> Result<(), CoreErrorDto> {
+    crate::call_pip::close_window(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn resize_call_pip_window(app: AppHandle, width: f64, height: f64) -> Result<(), CoreErrorDto> {
+    crate::call_pip::resize_window(&app, width, height).map_err(CoreErrorDto::internal)
+}
+
+#[tauri::command]
+pub fn return_from_call_pip(app: AppHandle) -> Result<(), CoreErrorDto> {
+    crate::call_pip::return_to_main(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_call_pip_snapshot(
+    state: State<'_, AppCoreState>,
+) -> Result<crate::call_pip::CallPipSnapshot, CoreErrorDto> {
+    Ok(crate::call_pip::CallPipSnapshot {
+        call: state.engine.call_snapshot(),
+        theme_mode: state.engine.settings().theme_mode,
+    })
+}
+
+#[tauri::command]
 pub async fn open_path_in_os(
     state: State<'_, AppCoreState>,
     path: String,

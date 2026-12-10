@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "call-pip",
+  "description": "Least-privilege capabilities for the floating AloLite call Picture-in-Picture window",
+  "windows": ["call-pip"],
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
+}

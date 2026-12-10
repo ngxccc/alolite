@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod call_pip;
 mod commands;
 mod deep_link;
 mod events;
@@ -133,6 +134,7 @@ fn main() -> anyhow::Result<()> {
             tauri_plugin_window_state::Builder::new()
                 .with_filename(window_state_filename)
                 .with_state_flags(WINDOW_STATE_FLAGS)
+                .with_denylist(&[call_pip::CALL_PIP_WINDOW_LABEL])
                 .build(),
         )
         .manage(PendingDeepLinkState::default())
@@ -356,6 +358,12 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == call_pip::CALL_PIP_WINDOW_LABEL {
+                if matches!(event, WindowEvent::Destroyed) {
+                    call_pip::notify_main_closed(window.app_handle(), false);
+                }
+                return;
+            }
             if window.label() != "main" {
                 return;
             }
@@ -420,6 +428,11 @@ fn main() -> anyhow::Result<()> {
             commands::list_audio_devices,
             commands::list_camera_devices,
             commands::subscribe_call_video_stream,
+            commands::open_call_pip_window,
+            commands::close_call_pip_window,
+            commands::resize_call_pip_window,
+            commands::return_from_call_pip,
+            commands::get_call_pip_snapshot,
             commands::open_path_in_os,
             commands::spawn_multi_profile,
             commands::take_pending_deep_link,

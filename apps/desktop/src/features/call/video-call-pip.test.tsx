@@ -1,4 +1,9 @@
 import { describe, expect, it } from "bun:test";
+import {
+  CALL_PIP_SIZES,
+  resolveCallPipLayoutMode,
+  resolveCallPipWindowSize,
+} from "@/features/call/components/call-pip-window";
 import { isVideoCallPipVisible } from "@/features/call/components/video-call-pip";
 import {
   MAX_VIDEO_FRAME_DIM,
@@ -413,5 +418,70 @@ describe("VideoCallPip and binary video call pipeline", () => {
         EncodedVideoChunk: origEncodedChunk,
       });
     }
+  });
+
+  it("hides in-app VideoCallPip when native PiP window is open and resolves audio/video PiP layout", () => {
+    expect(
+      isVideoCallPipVisible({
+        phase: "active",
+        isPip: true,
+        pipDismissed: false,
+        isVideo: true,
+        isCameraEnabled: true,
+        nativePipOpen: true,
+      }),
+    ).toBe(false);
+
+    expect(
+      resolveCallPipLayoutMode({
+        isVideo: false,
+        isCameraEnabled: false,
+        hasRemoteVideo: false,
+      }),
+    ).toBe("audio");
+
+    expect(
+      resolveCallPipLayoutMode({
+        isVideo: false,
+        isCameraEnabled: true,
+        hasRemoteVideo: false,
+      }),
+    ).toBe("video");
+
+    expect(
+      resolveCallPipLayoutMode({
+        isVideo: false,
+        isCameraEnabled: false,
+        hasRemoteVideo: true,
+      }),
+    ).toBe("video");
+
+    expect(resolveCallPipWindowSize("audio", false)).toEqual(CALL_PIP_SIZES.audio);
+    expect(resolveCallPipWindowSize("audio", true)).toEqual(CALL_PIP_SIZES.audio);
+    expect(resolveCallPipWindowSize("video", false)).toEqual(CALL_PIP_SIZES.video);
+    expect(resolveCallPipWindowSize("video", true)).toEqual(CALL_PIP_SIZES.videoExpanded);
+
+    useCallStore.getState().resetCall();
+    useCallStore.getState().setPipFullView(true);
+    useCallStore.getState().setNativePipOpen(true);
+    expect(useCallStore.getState().nativePipOpen).toBe(true);
+    expect(useCallStore.getState().pipFullView).toBe(false);
+
+    useCallStore.getState().applyCallState({
+      phase: "idle",
+      call_id: null,
+      peer_id: null,
+      peer_name: null,
+      peer_avatar: null,
+      is_incoming: false,
+      is_muted: false,
+      is_held: false,
+      is_video: false,
+      is_camera_enabled: false,
+      peer_muted: false,
+      started_at_ms: null,
+      end_reason: null,
+    });
+    expect(useCallStore.getState().nativePipOpen).toBe(false);
   });
 });

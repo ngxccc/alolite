@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  ExternalLink,
   Mic,
   MicOff,
   PhoneCall,
@@ -10,9 +11,12 @@ import {
   VideoOff,
 } from "lucide-react";
 import {
+  closeCallPipWindow,
   endCall,
   listAudioDevices,
   listCameraDevices,
+  onCallPipClosed,
+  openCallPipWindow,
   setCallCameraEnabled,
   setCallMuted,
 } from "@/shared/commands";
@@ -259,12 +263,45 @@ export function ActiveCallBar() {
   const isCameraEnabled = useCallStore((s) => s.isCameraEnabled);
   const isPip = useCallStore((s) => s.isPip);
   const pipDismissed = useCallStore((s) => s.pipDismissed);
+  const nativePipOpen = useCallStore((s) => s.nativePipOpen);
   const setPip = useCallStore((s) => s.setPip);
+  const setNativePipOpen = useCallStore((s) => s.setNativePipOpen);
   const peerMuted = useCallStore((s) => s.peerMuted);
   const startedAtMs = useCallStore((s) => s.startedAtMs);
   const showToast = useUIStore((s) => s.showToast);
 
   const [elapsedSecs, setElapsedSecs] = useState(0);
+
+  useEffect(() => {
+    if (phase === "idle" || phase === "incoming_ringing") {
+      return;
+    }
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    void onCallPipClosed((restoreInApp) => {
+      if (!active) {
+        return;
+      }
+      const st = useCallStore.getState();
+      st.setNativePipOpen(false);
+      if (restoreInApp && (st.isVideo || st.isCameraEnabled)) {
+        st.setPip(true);
+      }
+    })
+      .then((fn) => {
+        if (active) {
+          unlisten = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [phase]);
 
   useEffect(() => {
     if (phase !== "active" || startedAtMs == null) {
@@ -296,6 +333,7 @@ export function ActiveCallBar() {
     pipDismissed,
     isVideo,
     isCameraEnabled,
+    nativePipOpen,
   });
 
   const handleToggleMute = async () => {
@@ -313,6 +351,21 @@ export function ActiveCallBar() {
     } catch (err) {
       console.error("Failed to toggle camera:", err);
       showToast("Không thể bật/tắt camera", "error");
+    }
+  };
+
+  const handleToggleNativePip = async () => {
+    try {
+      if (nativePipOpen) {
+        await closeCallPipWindow();
+        setNativePipOpen(false);
+      } else {
+        await openCallPipWindow(isVideo || isCameraEnabled);
+        setNativePipOpen(true);
+      }
+    } catch (err) {
+      console.error("Failed to toggle native call PiP window:", err);
+      showToast("Không thể mở cửa sổ cuộc gọi nổi", "error");
     }
   };
 
@@ -413,6 +466,31 @@ export function ActiveCallBar() {
               }
             />
             <TooltipContent>{isCameraEnabled ? "Tắt camera" : "Bật camera"}</TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant={nativePipOpen ? "secondary" : "ghost"}
+                  size="icon"
+                  aria-label={
+                    nativePipOpen ? "Đóng cửa sổ cuộc gọi nổi" : "Tách ra cửa sổ nổi ngoài ứng dụng"
+                  }
+                  aria-pressed={nativePipOpen}
+                  className="h-8 w-8"
+                  onClick={() => void handleToggleNativePip()}
+                >
+                  <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                </Button>
+              }
+            />
+            <TooltipContent>
+              {nativePipOpen
+                ? "Thu cửa sổ cuộc gọi nổi về ứng dụng"
+                : "Tách ra cửa sổ nổi ngoài ứng dụng"}
+            </TooltipContent>
           </Tooltip>
 
           <Tooltip>
