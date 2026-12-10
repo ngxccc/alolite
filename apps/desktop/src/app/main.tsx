@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "@fontsource-variable/inter";
+import { CallPipWindow } from "@/features/call/components/call-pip-window";
 import { App } from "./app";
 import "./styles/globals.css";
 
@@ -34,8 +35,10 @@ if (typeof document !== "undefined") {
   window.addEventListener("blur", () => setModality("pointer"));
 }
 
+const isCallPipWindow =
+  typeof window !== "undefined" &&
+  new URLSearchParams(window.location.search).get("window") === "call-pip";
+
 createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
+  <StrictMode>{isCallPipWindow ? <CallPipWindow /> : <App />}</StrictMode>,
 );

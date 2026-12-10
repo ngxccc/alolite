@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import {
   Expand,
+  ExternalLink,
   Maximize2,
   Mic,
   MicOff,
@@ -19,6 +20,7 @@ import {
 import { WebGlYuvRenderer } from "@/features/call/lib/webgl-yuv-renderer";
 import {
   endCall,
+  openCallPipWindow,
   setCallCameraEnabled,
   setCallMuted,
   setCallVideoPassthrough,
@@ -36,8 +38,9 @@ export function isVideoCallPipVisible(state: {
   pipDismissed: boolean;
   isVideo: boolean;
   isCameraEnabled: boolean;
+  nativePipOpen?: boolean;
 }): boolean {
-  if (state.phase === "idle" || state.phase === "incoming_ringing") {
+  if (state.phase === "idle" || state.phase === "incoming_ringing" || state.nativePipOpen) {
     return false;
   }
   if (state.isPip) {
@@ -63,11 +66,13 @@ export function VideoCallPip({ elapsedSecs }: VideoCallPipProps) {
   const pipDismissed = useCallStore((s) => s.pipDismissed);
   const pipExpanded = useCallStore((s) => s.pipExpanded);
   const pipFullView = useCallStore((s) => s.pipFullView);
+  const nativePipOpen = useCallStore((s) => s.nativePipOpen);
   const hasRemoteVideo = useCallStore((s) => s.hasRemoteVideo);
   const hasLocalVideo = useCallStore((s) => s.hasLocalVideo);
   const setPip = useCallStore((s) => s.setPip);
   const setPipExpanded = useCallStore((s) => s.setPipExpanded);
   const setPipFullView = useCallStore((s) => s.setPipFullView);
+  const setNativePipOpen = useCallStore((s) => s.setNativePipOpen);
   const setVideoStreamActive = useCallStore((s) => s.setVideoStreamActive);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const localCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -89,6 +94,7 @@ export function VideoCallPip({ elapsedSecs }: VideoCallPipProps) {
     pipDismissed,
     isVideo,
     isCameraEnabled,
+    nativePipOpen,
   });
 
   const activeLocalVideo = isCameraEnabled && hasLocalVideo;
@@ -226,6 +232,16 @@ export function VideoCallPip({ elapsedSecs }: VideoCallPipProps) {
     }
   };
 
+  const handlePopOutNativePip = async () => {
+    try {
+      await openCallPipWindow(true);
+      setNativePipOpen(true);
+    } catch (err) {
+      console.error("Failed to open native call PiP window:", err);
+      showToast("Không thể tách cửa sổ cuộc gọi nổi", "error");
+    }
+  };
+
   const handleEndCall = async () => {
     try {
       await endCall();
@@ -341,6 +357,17 @@ export function VideoCallPip({ elapsedSecs }: VideoCallPipProps) {
               ) : (
                 <Expand className="h-3.5 w-3.5" aria-hidden="true" />
               )}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Tách ra cửa sổ nổi ngoài ứng dụng"
+              title="Tách ra cửa sổ nổi ngoài ứng dụng"
+              className="h-7 w-7"
+              onClick={() => void handlePopOutNativePip()}
+            >
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
             <Button
               type="button"

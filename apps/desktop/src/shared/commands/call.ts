@@ -1,5 +1,5 @@
-import { getIpcClient } from "@/shared/api/ipc";
-import type { AudioDeviceList, CameraDeviceInfo } from "@/shared/types/ipc.generated";
+import { type CallPipSnapshotDto, getIpcClient } from "@/shared/api/ipc";
+import type { AudioDeviceList, CameraDeviceInfo, CoreEventDto } from "@/shared/types/ipc.generated";
 
 export function answerCall(accept: boolean): Promise<void> {
   return getIpcClient().answerCall(accept);
@@ -50,4 +50,36 @@ export function startCallMicTest(
 
 export function stopCallMicTest(): Promise<void> {
   return getIpcClient().stopCallMicTest();
+}
+
+export function openCallPipWindow(videoMode: boolean): Promise<void> {
+  return getIpcClient().openCallPipWindow(videoMode);
+}
+
+export function closeCallPipWindow(): Promise<void> {
+  return getIpcClient().closeCallPipWindow();
+}
+
+export function resizeCallPipWindow(width: number, height: number): Promise<void> {
+  return getIpcClient().resizeCallPipWindow(width, height);
+}
+
+export function returnFromCallPip(): Promise<void> {
+  return getIpcClient().returnFromCallPip();
+}
+
+export function getCallPipSnapshot(): Promise<CallPipSnapshotDto> {
+  return getIpcClient().getCallPipSnapshot();
+}
+
+export function onCallPipClosed(handler: (restoreInApp: boolean) => void): Promise<() => void> {
+  return getIpcClient().onCallPipClosed(handler);
+}
+
+export function startCurrentWindowDragging(): Promise<void> {
+  return getIpcClient().startCurrentWindowDragging();
+}
+
+export function onCoreEvent(handler: (ev: CoreEventDto) => void): Promise<() => void> {
+  return getIpcClient().onCoreEvent(handler);
 }

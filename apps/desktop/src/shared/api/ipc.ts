@@ -1,4 +1,5 @@
 import type {
+  CallPipSnapshotDto,
   CapturedScreenshot,
   DeepLinkAction,
   IpcClient,
@@ -10,6 +11,7 @@ import type {
   UserProfileDetail,
 } from "./ipc.types";
 export type {
+  CallPipSnapshotDto,
   CapturedScreenshot,
   DeepLinkAction,
   IpcClient,
@@ -26,6 +28,7 @@ export { OCR_PROGRESS_EVENT } from "./ipc.constants";
 
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
@@ -777,6 +780,24 @@ export const ipc = {
   },
   listAudioDevices: () => call<AudioDeviceList>("list_audio_devices"),
   listCameraDevices: () => call<CameraDeviceInfo[]>("list_camera_devices"),
+  openCallPipWindow: (videoMode: boolean) => call<void>("open_call_pip_window", { videoMode }),
+  closeCallPipWindow: () => call<void>("close_call_pip_window"),
+  resizeCallPipWindow: (width: number, height: number) =>
+    call<void>("resize_call_pip_window", { width, height }),
+  returnFromCallPip: () => call<void>("return_from_call_pip"),
+  getCallPipSnapshot: () => call<CallPipSnapshotDto>("get_call_pip_snapshot"),
+  onCallPipClosed(handler: (restoreInApp: boolean) => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return Promise.resolve(() => undefined);
+    }
+    return listen<boolean>("call-pip-closed", (ev) => handler(Boolean(ev.payload)));
+  },
+  async startCurrentWindowDragging(): Promise<void> {
+    if (!isTauriRuntime()) {
+      return;
+    }
+    await getCurrentWindow().startDragging();
+  },
   setCallDevices: (micId: string | null, speakerId: string | null) =>
     dispatchStrict({
       type: "SetCallDevices",

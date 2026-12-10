@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use alolite_core::core::CallPhase;
 use alolite_core::{CoreEvent, CoreEventSink};
 use tauri::{AppHandle, Emitter};
 
@@ -18,6 +19,13 @@ pub struct TauriEventSink {
 impl CoreEventSink for TauriEventSink {
     fn emit(&self, event: CoreEvent) {
         let should_exit_for_restart = matches!(event, CoreEvent::UpdateAppliedAndRestarting(_));
+        let should_close_call_pip = matches!(
+            event,
+            CoreEvent::CallStateChanged {
+                phase: CallPhase::Idle,
+                ..
+            } | CoreEvent::LoggedOut
+        );
         if let Some(tray) = &self.tray {
             tray.handle_core_event(&event);
         }
@@ -28,6 +36,9 @@ impl CoreEventSink for TauriEventSink {
                 reason = "best-effort Tauri event emit; webview may be closing"
             )]
             let _ = self.app.emit("core-event", dto);
+        }
+        if should_close_call_pip {
+            crate::call_pip::close_window(&self.app);
         }
         if should_exit_for_restart {
             let app = self.app.clone();

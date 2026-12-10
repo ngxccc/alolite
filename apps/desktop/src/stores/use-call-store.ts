@@ -22,6 +22,7 @@ interface CallStoreState {
   pipDismissed: boolean;
   pipExpanded: boolean;
   pipFullView: boolean;
+  nativePipOpen: boolean;
   hasRemoteVideo: boolean;
   hasLocalVideo: boolean;
   selectedCameraId: string | null;
@@ -54,6 +55,7 @@ interface CallStoreState {
   setPip: (pip: boolean) => void;
   setPipExpanded: (expanded: boolean) => void;
   setPipFullView: (fullView: boolean) => void;
+  setNativePipOpen: (open: boolean) => void;
   setAudioConfig: (
     autoMic: boolean,
     autoSpeaker: boolean,
@@ -94,6 +96,7 @@ export const useCallStore = create<CallStoreState>()(
     pipDismissed: false,
     pipExpanded: false,
     pipFullView: false,
+    nativePipOpen: false,
     hasRemoteVideo: false,
     hasLocalVideo: false,
     selectedCameraId: null,
@@ -137,6 +140,7 @@ export const useCallStore = create<CallStoreState>()(
           state.pipDismissed = false;
           state.pipExpanded = false;
           state.pipFullView = false;
+          state.nativePipOpen = false;
         }
         state.peerMuted = snap.peer_muted;
         state.startedAtMs = snap.started_at_ms;
@@ -199,6 +203,14 @@ export const useCallStore = create<CallStoreState>()(
         state.pipFullView = fullView;
       }),
 
+    setNativePipOpen: (open) =>
+      set((state) => {
+        state.nativePipOpen = open;
+        if (open) {
+          state.pipFullView = false;
+        }
+      }),
+
     setAudioConfig: (autoMic, autoSpeaker, micVolume, speakerVolume) =>
       set((state) => {
         state.autoMic = autoMic;
@@ -223,6 +235,7 @@ export const useCallStore = create<CallStoreState>()(
         state.pipDismissed = false;
         state.pipExpanded = false;
         state.pipFullView = false;
+        state.nativePipOpen = false;
         state.hasRemoteVideo = false;
         state.hasLocalVideo = false;
         state.peerMuted = false;

@@ -82,6 +82,25 @@ export interface RecentSearchState {
   items: RecentSearchEntry[];
 }
 
+export interface CallPipSnapshotDto {
+  call: {
+    phase: import("@/shared/types/ipc.generated").CallPhase;
+    call_id: number | null;
+    peer_id: string | null;
+    peer_name: string | null;
+    peer_avatar: string | null;
+    is_incoming: boolean;
+    is_muted: boolean;
+    is_held: boolean;
+    is_video: boolean;
+    is_camera_enabled: boolean;
+    peer_muted: boolean;
+    started_at_ms: number | null;
+    end_reason: string | null;
+  };
+  theme_mode: string;
+}
+
 export type IpcClient = typeof ipc & {
   isTauriRuntime: () => boolean;
 };
