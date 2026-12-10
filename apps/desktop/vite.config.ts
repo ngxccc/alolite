@@ -5,7 +5,14 @@ import babel from "@rolldown/plugin-babel";
 import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
-  plugins: [react(), babel({ presets: [reactCompilerPreset()] }), tailwindcss()],
+  plugins: [
+    react(),
+    babel({
+      include: [/\.[jt]sx$/, /\/use-[^/]+\.ts$/],
+      presets: [reactCompilerPreset()],
+    }),
+    tailwindcss(),
+  ],
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "./src"),
@@ -21,26 +28,41 @@ export default defineConfig({
     emptyOutDir: true,
     chunkSizeWarningLimit: 600,
     target: ["es2022", "chrome105", "safari15"],
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks(id: string) {
-          if (id.includes("node_modules")) {
-            if (id.includes("react-dom") || id.includes("/react/")) {
-              return "vendor-react";
-            }
-            if (
-              id.includes("@base-ui") ||
-              id.includes("lucide-react") ||
-              id.includes("zustand") ||
-              id.includes("immer")
-            ) {
-              return "vendor-ui";
-            }
-            if (id.includes("@tanstack")) {
-              return "vendor-virtual";
-            }
-          }
-          return undefined;
+        codeSplitting: {
+          groups: [
+            {
+              name: "vendor-react",
+              priority: 40,
+              test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+            },
+            {
+              name: "vendor-editor",
+              priority: 30,
+              test: /[\\/]node_modules[\\/](@tiptap|prosemirror-|linkifyjs|rope-sequence|orderedmap|w3c-keyname|crelt)[\\/]/,
+            },
+            {
+              name: "vendor-calendar",
+              priority: 30,
+              test: /[\\/]node_modules[\\/](react-day-picker|date-fns|@date-fns)[\\/]/,
+            },
+            {
+              name: "vendor-virtual",
+              priority: 25,
+              test: /[\\/]node_modules[\\/]@tanstack[\\/]/,
+            },
+            {
+              name: "vendor-tauri",
+              priority: 25,
+              test: /[\\/]node_modules[\\/]@tauri-apps[\\/]/,
+            },
+            {
+              name: "vendor-ui",
+              priority: 20,
+              test: /[\\/]node_modules[\\/](@base-ui|@floating-ui|lucide-react|zustand|immer|sonner|input-otp|class-variance-authority|clsx|tailwind-merge|cn)[\\/]/,
+            },
+          ],
         },
       },
     },

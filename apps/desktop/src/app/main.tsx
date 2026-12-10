@@ -1,9 +1,14 @@
-import { StrictMode } from "react";
+import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
-import "@fontsource-variable/inter";
-import { CallPipWindow } from "@/features/call/components/call-pip-window";
+import "./styles/inter-font.css";
 import { App } from "./app";
 import "./styles/globals.css";
+
+const CallPipWindow = lazy(() =>
+  import("@/features/call/components/call-pip-window").then((m) => ({
+    default: m.CallPipWindow,
+  })),
+);
 
 if (typeof document !== "undefined") {
   const rootEl = document.documentElement;
@@ -40,5 +45,13 @@ const isCallPipWindow =
   new URLSearchParams(window.location.search).get("window") === "call-pip";
 
 createRoot(document.getElementById("root")!).render(
-  <StrictMode>{isCallPipWindow ? <CallPipWindow /> : <App />}</StrictMode>,
+  <StrictMode>
+    {isCallPipWindow ? (
+      <Suspense fallback={null}>
+        <CallPipWindow />
+      </Suspense>
+    ) : (
+      <App />
+    )}
+  </StrictMode>,
 );

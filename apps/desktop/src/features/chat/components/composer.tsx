@@ -1,4 +1,13 @@
-import { type DragEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  type DragEvent,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Extension } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { StarterKit } from "@tiptap/starter-kit";
@@ -43,7 +52,6 @@ import {
   type PendingComposerMention,
 } from "@/features/chat/utils/composer-mentions";
 import { CreatePollDialog } from "@/shared/components/create-poll-dialog";
-import { AnnotationEditorModal } from "./annotation-editor-modal";
 import { BankCardDialog } from "./bank-card-dialog";
 import { ContactCardDialog } from "./contact-card-dialog";
 import { MentionSuggestionsPopup } from "./mention-suggestions-popup";
@@ -77,6 +85,10 @@ const ParagraphIndent = Extension.create({
     ];
   },
 });
+
+const AnnotationEditorModal = lazy(() =>
+  import("./annotation-editor-modal").then((m) => ({ default: m.AnnotationEditorModal })),
+);
 
 export function Composer({ thread }: ComposerProps) {
   const settings = useSettingsStore((s) => s.settings);
@@ -585,23 +597,25 @@ export function Composer({ thread }: ComposerProps) {
       ) : null}
 
       {annotationEditorOpen && pendingUpload && pendingUpload.previewUrl ? (
-        <AnnotationEditorModal
-          open={annotationEditorOpen}
-          attachment={pendingUpload}
-          onConfirm={(next) => {
-            setPendingAttachment(next);
-            setAnnotationEditorOpen(false);
-          }}
-          onInsertOcrText={(extracted) => {
-            const hasText = text.trim().length > 0;
-            const payload = hasText ? `\n${extracted}` : extracted;
-            editor.chain().focus("end").insertContent(payload).run();
-            window.requestAnimationFrame(() => {
-              editor.commands.focus("end");
-            });
-          }}
-          onClose={() => setAnnotationEditorOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <AnnotationEditorModal
+            open={annotationEditorOpen}
+            attachment={pendingUpload}
+            onConfirm={(next) => {
+              setPendingAttachment(next);
+              setAnnotationEditorOpen(false);
+            }}
+            onInsertOcrText={(extracted) => {
+              const hasText = text.trim().length > 0;
+              const payload = hasText ? `\n${extracted}` : extracted;
+              editor.chain().focus("end").insertContent(payload).run();
+              window.requestAnimationFrame(() => {
+                editor.commands.focus("end");
+              });
+            }}
+            onClose={() => setAnnotationEditorOpen(false)}
+          />
+        </Suspense>
       ) : null}
 
       {thread.is_group ? (
