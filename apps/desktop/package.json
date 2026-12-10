@@ -60,6 +60,7 @@
     "babel-plugin-react-compiler": "^1.0.0",
     "oxlint-config-presets": "^0.1.21",
     "oxlint-tsgolint": "^7.0.2006",
+    "playwright-core": "^1.65.2",
     "typescript": ">=6.0.3 <7.0.0",
     "vite": "^8.4.1"
   }

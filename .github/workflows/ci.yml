@@ -159,6 +159,10 @@ jobs:
           bun run test
           bun run build
 
+      - name: Run Frontend E2E Tests
+        working-directory: apps/desktop
+        run: bun run test:e2e
+
       - name: Upload Frontend Artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
