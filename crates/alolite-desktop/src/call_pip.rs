@@ -1,6 +1,6 @@
 use alolite_core::core::engine::CallSnapshot;
 use alolite_core::logger;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindowBuilder,
 };
@@ -20,7 +20,7 @@ const CALL_PIP_MAX_HEIGHT: f64 = 760.0;
 const CALL_PIP_MARGIN_RIGHT: f64 = 24.0;
 const CALL_PIP_MARGIN_BOTTOM: f64 = 72.0;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct CallPipSnapshot {
     pub call: CallSnapshot,
     pub theme_mode: String,
