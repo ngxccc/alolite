@@ -82,4 +82,4 @@ check:
 
 e2e-video-local:
 	cargo test --locked -p alolite-core --test video_pipeline_e2e -- --include-ignored --nocapture
-	bun scripts/e2e-video-local.ts
+	cd apps/desktop && bun run test:e2e
