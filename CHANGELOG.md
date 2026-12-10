@@ -3,6 +3,56 @@
 Generated at release time from merged pull requests, by `bun run release`.
 Do not edit by hand; the sections come from the same generator as the GitHub release.
 
+## 0.6.1 - 2026-12-10
+
+<!-- Release notes generated using configuration in .github/release.yml at 4935b4b881cabb0cbcba705151737a03e9a2a610 -->
+
+## What's Changed
+
+### Features
+
+- feat(packaging): consolidate Linux & Windows packaging into cargo xtask with verification tests by @ngxccc in https://github.com/ngxccc/alolite/pull/405
+- feat(updater): implement end-to-end auto-update with AppImage target resolution, background coordinator, and desktop UX by @ngxccc in https://github.com/ngxccc/alolite/pull/406
+- feat: add Linux memory tuning, offline link cleaner, and OS idle anti-peeking by @ngxccc in https://github.com/ngxccc/alolite/pull/407
+- feat(call): add smooth gain ramp and 1ms lookahead peak limiter by @ngxccc in https://github.com/ngxccc/alolite/pull/408
+- feat(call): add pure-Rust DeepFilterNet3 AI noise suppression by @ngxccc in https://github.com/ngxccc/alolite/pull/409
+- feat: platform polish (media timer, teardown, HEIC, Linux theme) & Windows 1-1 call by @ngxccc in https://github.com/ngxccc/alolite/pull/410
+- feat(call,ui): 1-1 video call IPC, camera selection, and floating video window (#198) by @ngxccc in https://github.com/ngxccc/alolite/pull/411
+- feat(call): add gradual jitter buffer delay shedding in NetEq by @ngxccc in https://github.com/ngxccc/alolite/pull/412
+- feat(privacy): add anonymise_file_names setting for outgoing attachments by @ngxccc in https://github.com/ngxccc/alolite/pull/413
+- feat(core): add feature-gated memprof process memory diagnostics by @ngxccc in https://github.com/ngxccc/alolite/pull/414
+- feat(call): add Windows Media Foundation camera enumeration and capture by @ngxccc in https://github.com/ngxccc/alolite/pull/415
+- feat(call): add Windows Media Foundation H.264 MFT encoder and decoder by @ngxccc in https://github.com/ngxccc/alolite/pull/416
+- feat(desktop): add --help, --version, and --print-data-dir CLI flags by @ngxccc in https://github.com/ngxccc/alolite/pull/417
+- feat(core): unify session-based logs and add selective log cleanup by @ngxccc in https://github.com/ngxccc/alolite/pull/421
+- feat(call): add native floating call PiP window for video and audio calls by @ngxccc in https://github.com/ngxccc/alolite/pull/423
+
+### Bug Fixes
+
+- fix(call): use typeRequest=3 for 1-1 video calls and extract zrtc_config SRTP key by @ngxccc in https://github.com/ngxccc/alolite/pull/418
+- fix(call): include video extendData and render local camera preview by @ngxccc in https://github.com/ngxccc/alolite/pull/419
+- fix(call): improve video resolution/bitrate, keyframe cadence, and add full-view by @ngxccc in https://github.com/ngxccc/alolite/pull/420
+
+### Performance
+
+- perf(video): binary IPC channel, HW MFT/NV12, worker isolation, and RTP pacing by @ngxccc in https://github.com/ngxccc/alolite/pull/422
+
+### Refactors
+
+- refactor(call_media): replace C++ webrtc-audio-processing with pure-Rust sonora by @ngxccc in https://github.com/ngxccc/alolite/pull/402
+
+### Maintenance
+
+- ci(linux): install libopenh264-dev alongside webrtc-audio-processing by @ngxccc in https://github.com/ngxccc/alolite/pull/400
+- chore(build): use line-tables-only debuginfo for dev and test profiles by @ngxccc in https://github.com/ngxccc/alolite/pull/403
+- chore(build): trim unused SQLite extensions and crate default features by @ngxccc in https://github.com/ngxccc/alolite/pull/404
+
+### Documentation
+
+- docs(readme): add sanitized UI screenshots by @ngxccc in https://github.com/ngxccc/alolite/pull/401
+
+**Full Changelog**: https://github.com/ngxccc/alolite/compare/v0.6.0...v0.6.1
+
 ## 0.6.0 - 2026-12-08
 
 <!-- Release notes generated using configuration in .github/release.yml at fd63416d8eb1a8107c2cce91919d3511d06231ef -->
