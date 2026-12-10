@@ -27,6 +27,11 @@ interface BrowserE2EResult {
   webgl2Nv12Rgb: [number, number, number];
   webcodecsSupported: boolean;
   webcodecsDecodedRgb: [number, number, number] | null;
+  drawVideoFrameOk: boolean | null;
+  postFallbackOk: boolean;
+  contextLost: boolean;
+  glErrorAfterVideoFrame: number | null;
+  glErrorAfterFallback: number | null;
   fallbackTriggeredCount: number;
   postFallbackNv12Rgb: [number, number, number];
 }
@@ -210,6 +215,7 @@ async function main(): Promise<void> {
         canvas.height = 64;
         document.body.append(canvas);
         const renderer = new WebGlYuvRenderer(canvas);
+        const gl = canvas.getContext("webgl2");
 
         // 1. I420 pure red (Y=82, U=90, V=240 in BT.601 limited range).
         const i420 = new Uint8Array((64 * 64 * 3) / 2);
@@ -241,6 +247,8 @@ async function main(): Promise<void> {
         // 3. Real WebCodecs H.264 encode -> wire -> WebCodecsH264Decoder -> drawVideoFrame -> fallback.
         const webcodecsSupported = await isWebCodecsH264Supported();
         let webcodecsDecodedRgb: [number, number, number] | null = null;
+        let drawVideoFrameOk: boolean | null = null;
+        let glErrorAfterVideoFrame: number | null = null;
         let fallbackTriggeredCount = 0;
 
         if (webcodecsSupported && typeof VideoEncoder !== "undefined") {
@@ -286,7 +294,8 @@ async function main(): Promise<void> {
                 const timer = setTimeout(resolve, 2000);
                 const dec = new WebCodecsH264Decoder({
                   onFrame: (decoded) => {
-                    renderer.drawVideoFrame(decoded);
+                    drawVideoFrameOk = renderer.drawVideoFrame(decoded);
+                    glErrorAfterVideoFrame = gl ? gl.getError() : null;
                     webcodecsDecodedRgb = sampleCenterRgb(canvas);
                     clearTimeout(timer);
                     resolve();
@@ -324,7 +333,9 @@ async function main(): Promise<void> {
           greenNv12[i] = 54;
           greenNv12[i + 1] = 34;
         }
-        renderer.drawYuv("nv12", 64, 64, greenNv12);
+        const postFallbackOk = renderer.drawYuv("nv12", 64, 64, greenNv12);
+        const glErrorAfterFallback = gl ? gl.getError() : null;
+        const contextLost = gl ? gl.isContextLost() : false;
         const postFallbackNv12Rgb = sampleCenterRgb(canvas);
         renderer.dispose();
 
@@ -333,6 +344,11 @@ async function main(): Promise<void> {
           webgl2Nv12Rgb,
           webcodecsSupported,
           webcodecsDecodedRgb,
+          drawVideoFrameOk,
+          postFallbackOk,
+          contextLost,
+          glErrorAfterVideoFrame,
+          glErrorAfterFallback,
           fallbackTriggeredCount,
           postFallbackNv12Rgb,
         };
