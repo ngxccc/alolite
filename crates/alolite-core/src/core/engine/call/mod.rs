@@ -37,7 +37,7 @@ pub const DEFAULT_MEDIA_WATCHDOG_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub const DEFAULT_ECHO_PROBE_TIMEOUT: Duration = Duration::from_millis(2000);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct CallSnapshot {
     pub phase: CallPhase,
     pub call_id: Option<u32>,
