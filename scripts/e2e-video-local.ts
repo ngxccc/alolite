@@ -14,6 +14,7 @@
  */
 
 import { existsSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..");
@@ -47,6 +48,10 @@ async function waitForServer(url: string, timeoutMs: number): Promise<void> {
 }
 
 function findLocalBrowserExecutable(): string | undefined {
+  const envPath = process.env.CHROME_PATH ?? process.env.BROWSER_PATH;
+  if (envPath && existsSync(envPath)) {
+    return envPath;
+  }
   const candidates =
     process.platform === "win32"
       ? [
@@ -61,14 +66,34 @@ function findLocalBrowserExecutable(): string | undefined {
           ]
         : [
             "/usr/bin/google-chrome",
+            "/usr/bin/google-chrome-stable",
             "/usr/bin/chromium",
             "/usr/bin/chromium-browser",
             "/usr/bin/microsoft-edge",
+            "/usr/bin/microsoft-edge-stable",
+            "/usr/bin/brave-browser",
           ];
-  return candidates.find((p) => existsSync(p));
+  const found = candidates.find((candidate) => existsSync(candidate));
+  if (found) {
+    return found;
+  }
+  for (const bin of [
+    "google-chrome",
+    "google-chrome-stable",
+    "chromium",
+    "chromium-browser",
+    "microsoft-edge",
+    "brave-browser",
+  ]) {
+    const resolved = Bun.which(bin);
+    if (resolved) {
+      return resolved;
+    }
+  }
+  return undefined;
 }
 
-async function loadPlaywright(): Promise<{
+type PlaywrightModule = {
   chromium: {
     launch: (opts?: Record<string, unknown>) => Promise<{
       newPage: () => Promise<{
@@ -78,14 +103,28 @@ async function loadPlaywright(): Promise<{
       close: () => Promise<void>;
     }>;
   };
-}> {
-  try {
-    return (await import("playwright")) as never;
-  } catch {
-    throw new Error(
-      "Playwright is not installed locally. Install once with `bun add -d playwright` (or run with your system Chrome/Edge + `playwright-core`) and re-run `bun scripts/e2e-video-local.ts`.",
-    );
+};
+
+async function loadPlaywright(): Promise<PlaywrightModule> {
+  const globalBunModules = path.join(os.homedir(), ".bun", "install", "global", "node_modules");
+  const specifiers = [
+    "playwright-core",
+    "playwright",
+    path.join(globalBunModules, "playwright-core", "index.mjs"),
+    path.join(globalBunModules, "playwright-core", "index.js"),
+    path.join(globalBunModules, "playwright", "index.mjs"),
+    path.join(globalBunModules, "playwright", "index.js"),
+  ];
+  for (const specifier of specifiers) {
+    try {
+      return (await import(specifier)) as PlaywrightModule;
+    } catch {
+      // Try next candidate
+    }
   }
+  throw new Error(
+    "Neither `playwright-core` nor `playwright` is installed. Install once with `bun add -g playwright-core` (lightweight, uses your system Chrome/Edge without downloading a browser) and re-run `bun scripts/e2e-video-local.ts`.",
+  );
 }
 
 async function main(): Promise<void> {
