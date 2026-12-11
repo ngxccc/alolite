@@ -9,7 +9,7 @@ use tokio::process::Command;
 use tokio::time::timeout;
 use url::Url;
 use zbus::export::futures_core::Stream;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 
 use super::CAPTURE_TIMEOUT;
 
@@ -168,10 +168,10 @@ async fn capture_via_xdg_portal_uncached() -> BackendOutcome {
         }
     };
 
-    let mut options: HashMap<&str, Value<'_>> = HashMap::new();
-    options.insert("handle_token", Value::from(handle_token.as_str()));
-    options.insert("modal", Value::from(true));
-    options.insert("interactive", Value::from(true));
+    let mut options: HashMap<&str, Variant<'_>> = HashMap::new();
+    options.insert("handle_token", Variant::from(handle_token.as_str()));
+    options.insert("modal", Variant::from(true));
+    options.insert("interactive", Variant::from(true));
 
     let call_res: zbus::Result<OwnedObjectPath> =
         screenshot_proxy.call("Screenshot", &("", options)).await;
@@ -193,7 +193,7 @@ async fn capture_via_xdg_portal_uncached() -> BackendOutcome {
         }
     };
 
-    let (response_code, results): (u32, HashMap<String, OwnedValue>) =
+    let (response_code, results): (u32, HashMap<String, OwnedVariant>) =
         match signal_msg.body().deserialize() {
             Ok(parsed) => parsed,
             Err(err) => {

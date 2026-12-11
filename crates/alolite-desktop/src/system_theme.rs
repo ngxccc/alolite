@@ -17,7 +17,7 @@ mod linux {
     use alolite_core::logger;
     use tauri::Emitter as _;
     use zbus::export::futures_core::Stream as _;
-    use zbus::zvariant::OwnedValue;
+    use zbus::OwnedVariant;
 
     const PORTAL_BUS: &str = "org.freedesktop.portal.Desktop";
     const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
@@ -42,7 +42,7 @@ mod linux {
         .await
         .ok()?
         .ok()?;
-        let reply: OwnedValue = tokio::time::timeout(
+        let reply: OwnedVariant = tokio::time::timeout(
             DBUS_TIMEOUT,
             proxy.call("ReadOne", &(APPEARANCE_NS, COLOR_SCHEME_KEY)),
         )
@@ -128,7 +128,7 @@ mod linux {
         };
 
         while let Some(msg) = next_signal(&mut stream).await {
-            let Ok((ns, key, val)) = msg.body().deserialize::<(String, String, OwnedValue)>()
+            let Ok((ns, key, val)) = msg.body().deserialize::<(String, String, OwnedVariant)>()
             else {
                 continue;
             };

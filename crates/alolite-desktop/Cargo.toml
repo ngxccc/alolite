@@ -58,11 +58,11 @@ arboard = { version = "3.7.0", default-features = false, features = [
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-notify-rust = { version = ">=4.11, <4.19", default-features = false, features = [
+notify-rust = { version = "4", default-features = false, features = [
   "z",
   "images_no_default_features",
 ] }
-zbus = { version = "5", default-features = false, features = ["tokio"] }
+zbus = { version = "6", default-features = false, features = ["tokio", "proxy"] }
 
 [dev-dependencies]
 tempfile = "3"
