@@ -9,7 +9,6 @@ mod windows;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
 use std::time::Duration;
 
 use alolite_core::logger;
@@ -51,60 +50,7 @@ pub struct ScreenshotState {
     global_shortcut_active: AtomicBool,
 }
 
-#[derive(Default)]
-struct PendingScreenshotInner {
-    frontend_ready: bool,
-    pending: Option<CapturedScreenshot>,
-}
-
-#[derive(Default)]
-pub struct PendingScreenshotState {
-    inner: Mutex<PendingScreenshotInner>,
-}
-
-impl PendingScreenshotState {
-    fn queue_or_ready(&self, captured: CapturedScreenshot) -> Option<CapturedScreenshot> {
-        let mut guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.frontend_ready {
-            Some(captured)
-        } else {
-            guard.pending = Some(captured);
-            None
-        }
-    }
-
-    pub fn record_or_emit(&self, app: &AppHandle, captured: CapturedScreenshot) {
-        if let Some(ready) = self.queue_or_ready(captured) {
-            if let Err(emit_err) = app.emit(SCREENSHOT_CAPTURED_EVENT, ready) {
-                logger::log_tag(
-                    "screenshot",
-                    logger::LogLevel::Warn,
-                    &format!("failed to emit screenshot-captured: {emit_err}"),
-                );
-            }
-        }
-    }
-
-    pub fn take_pending(&self) -> Option<CapturedScreenshot> {
-        let mut guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.frontend_ready = true;
-        guard.pending.take()
-    }
-
-    pub fn mark_frontend_unloaded(&self) {
-        let mut guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.frontend_ready = false;
-    }
-}
+pub type PendingScreenshotState = crate::window_shell::FrontendEventGate<CapturedScreenshot>;
 
 pub struct CaptureGuard<'a> {
     flag: &'a AtomicBool,
@@ -342,9 +288,14 @@ pub fn spawn_global_capture_with_options(app: &AppHandle, force_silent_save: boo
 
         match capture_region_screenshot(&handle).await {
             Ok(Some(captured)) => {
-                crate::deep_link::focus_main_window(&handle);
+                crate::window_shell::focus_main_window(&handle);
                 if let Some(pending) = handle.try_state::<PendingScreenshotState>() {
-                    pending.record_or_emit(&handle, captured);
+                    pending.record_or_emit(
+                        &handle,
+                        SCREENSHOT_CAPTURED_EVENT,
+                        "screenshot",
+                        captured,
+                    );
                 } else if let Err(emit_err) = handle.emit(SCREENSHOT_CAPTURED_EVENT, captured) {
                     logger::log_tag(
                         "screenshot",

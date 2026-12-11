@@ -1,5 +1,3 @@
-use std::sync::Mutex;
-
 use alolite_core::logger;
 use tauri::{AppHandle, Emitter, Manager};
 use url::Url;
@@ -17,104 +15,16 @@ pub enum DeepLinkAction {
     Unsupported { raw_url: String, reason: String },
 }
 
-#[derive(Default)]
-struct PendingInner {
-    frontend_ready: bool,
-    pending: Option<DeepLinkAction>,
-}
-
-#[derive(Default)]
-pub struct PendingDeepLinkState {
-    inner: Mutex<PendingInner>,
-}
-
-impl PendingDeepLinkState {
-    /// Buffers `action` while the frontend is booting; once `take_pending` has run,
-    /// returns `Some(action)` so the caller emits it immediately outside the lock.
-    fn queue_or_ready(&self, action: DeepLinkAction) -> Option<DeepLinkAction> {
-        let mut guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.frontend_ready {
-            Some(action)
-        } else {
-            guard.pending = Some(action);
-            None
-        }
-    }
-
-    pub fn record_or_emit(&self, app: &AppHandle, action: DeepLinkAction) {
-        if let Some(ready_action) = self.queue_or_ready(action) {
-            if let Err(err) = app.emit("deep-link", ready_action) {
-                logger::log_error("deep-link", &format!("emit deep-link event: {err}"));
-            }
-        }
-    }
-
-    pub fn take_pending(&self) -> Option<DeepLinkAction> {
-        let mut guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.frontend_ready = true;
-        guard.pending.take()
-    }
-
-    /// Marks the main WebView as unloaded (e.g. tray unload) so subsequent
-    /// deep links buffer again until the recreated WebView calls `take_pending`.
-    pub fn mark_frontend_unloaded(&self) {
-        let mut guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.frontend_ready = false;
-    }
-}
-
-pub fn focus_main_window(app: &AppHandle) {
-    if let Some(state) = app.try_state::<crate::commands::AppCoreState>() {
-        if let Some(tray) = &state.tray {
-            tray.show_main_window();
-            return;
-        }
-    }
-    if let Some(win) = app.get_webview_window("main") {
-        if let Err(err) = win.unminimize() {
-            logger::log_tag(
-                "deep-link",
-                logger::LogLevel::Warn,
-                &format!("unminimize main window: {err}"),
-            );
-        }
-        if let Err(err) = win.show() {
-            logger::log_tag(
-                "deep-link",
-                logger::LogLevel::Warn,
-                &format!("show main window: {err}"),
-            );
-        }
-        if let Err(err) = win.set_focus() {
-            logger::log_tag(
-                "deep-link",
-                logger::LogLevel::Warn,
-                &format!("focus main window: {err}"),
-            );
-        }
-    }
-    if let Some(state) = app.try_state::<crate::commands::AppCoreState>() {
-        state.notifications.on_window_shown();
-    }
-}
+pub type PendingDeepLinkState = crate::window_shell::FrontendEventGate<DeepLinkAction>;
 
 #[must_use = "returns false when the URL is not a recognized zalo:// deep link"]
 pub fn dispatch_deep_link_url(app: &AppHandle, raw_url: &str) -> bool {
     let Some(action) = parse_zalo_deep_link(raw_url) else {
         return false;
     };
-    focus_main_window(app);
+    crate::window_shell::focus_main_window(app);
     if let Some(state) = app.try_state::<PendingDeepLinkState>() {
-        state.record_or_emit(app, action);
+        state.record_or_emit(app, "deep-link", "deep-link", action);
     } else if let Err(err) = app.emit("deep-link", action) {
         logger::log_error("deep-link", &format!("emit deep-link event: {err}"));
     }

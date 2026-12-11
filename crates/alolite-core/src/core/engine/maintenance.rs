@@ -590,17 +590,19 @@ impl CoreEngine {
             .map_err(|e| e.to_string())?
     }
 
-    pub async fn open_diagnostics_dir(&self) -> std::result::Result<(), String> {
+    pub async fn open_diagnostics_dir(
+        &self,
+    ) -> std::result::Result<(), crate::core::ipc::CoreErrorDto> {
         self.open_path_in_os(self.paths.diagnostics_dir()).await
     }
 
-    pub async fn open_logs_dir(&self) -> std::result::Result<(), String> {
+    pub async fn open_logs_dir(&self) -> std::result::Result<(), crate::core::ipc::CoreErrorDto> {
         let dir = self.paths.logs_dir();
         let dir_to_create = dir.clone();
         tokio::task::spawn_blocking(move || std::fs::create_dir_all(&dir_to_create))
             .await
-            .map_err(|e| e.to_string())?
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| crate::core::ipc::CoreErrorDto::internal(e.to_string()))?
+            .map_err(|e| crate::core::ipc::CoreErrorDto::internal(e.to_string()))?;
         self.open_path_in_os(dir).await
     }
 
@@ -657,7 +659,10 @@ impl CoreEngine {
             .map_err(crate::core::ipc::CoreErrorDto::from_anyhow)
     }
 
-    pub async fn open_path_in_os(&self, path: PathBuf) -> std::result::Result<(), String> {
+    pub async fn open_path_in_os(
+        &self,
+        path: PathBuf,
+    ) -> std::result::Result<(), crate::core::ipc::CoreErrorDto> {
         tokio::task::spawn_blocking(move || {
             #[allow(
                 clippy::let_underscore_must_use,
@@ -682,10 +687,12 @@ impl CoreEngine {
                 c.arg(&path);
                 c
             };
-            cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+            cmd.spawn()
+                .map(|_| ())
+                .map_err(|e| crate::core::ipc::CoreErrorDto::internal(e.to_string()))
         })
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| crate::core::ipc::CoreErrorDto::internal(e.to_string()))?
     }
 
     pub async fn import_zl_zip_backup(

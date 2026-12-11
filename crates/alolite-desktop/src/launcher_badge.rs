@@ -7,10 +7,6 @@ use tauri::{AppHandle, Manager};
 #[cfg(target_os = "linux")]
 const DBUS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
-#[cfg(target_os = "linux")]
-static SESSION_BUS: std::sync::OnceLock<tokio::sync::Mutex<Option<zbus::Connection>>> =
-    std::sync::OnceLock::new();
-
 /// Updates the OS taskbar/launcher badge asynchronously (called from a serialized worker).
 pub async fn update_launcher_badge_async(app: &AppHandle, count: u32) {
     #[cfg(target_os = "windows")]
@@ -62,16 +58,7 @@ fn linux_desktop_uri() -> String {
 
 #[cfg(target_os = "linux")]
 async fn emit_unity_launcher_badge(count: u32) {
-    let bus_slot = SESSION_BUS.get_or_init(|| tokio::sync::Mutex::new(None));
-    let mut guard = bus_slot.lock().await;
-    if guard.is_none() {
-        match tokio::time::timeout(DBUS_TIMEOUT, zbus::Connection::session()).await {
-            Ok(Ok(conn)) => *guard = Some(conn),
-            _ => return,
-        }
-    }
-
-    let Some(conn) = guard.as_ref() else {
+    let Some(conn) = crate::linux_dbus::session_connection(DBUS_TIMEOUT).await else {
         return;
     };
 
@@ -93,7 +80,7 @@ async fn emit_unity_launcher_badge(count: u32) {
     )
     .await;
     if !matches!(res, Ok(Ok(()))) {
-        *guard = None;
+        crate::linux_dbus::invalidate_session_connection(&conn).await;
     }
 }
 

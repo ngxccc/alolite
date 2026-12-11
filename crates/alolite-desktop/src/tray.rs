@@ -21,7 +21,7 @@ use tokio::sync::watch;
 
 use crate::commands::AppCoreState;
 use crate::launcher_badge;
-use crate::tray_host::TrayHostMonitor;
+use crate::linux_dbus::TrayHostMonitor;
 
 const TRAY_ID: &str = "alolite-tray";
 const MENU_TOGGLE_ID: &str = "tray-toggle-visibility";
@@ -316,18 +316,7 @@ impl TrayController {
                     )]
                     let _ = win.hide();
                 } else {
-                    if let Some(pending) = self
-                        .app
-                        .try_state::<crate::deep_link::PendingDeepLinkState>()
-                    {
-                        pending.mark_frontend_unloaded();
-                    }
-                    if let Some(pending) = self
-                        .app
-                        .try_state::<crate::screenshot::PendingScreenshotState>()
-                    {
-                        pending.mark_frontend_unloaded();
-                    }
+                    crate::window_shell::mark_all_frontend_gates_unloaded(&self.app);
                 }
             } else {
                 #[allow(

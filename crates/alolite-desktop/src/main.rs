@@ -1,11 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod call_pip;
+mod clipboard;
 mod commands;
 mod deep_link;
 mod events;
 mod idle;
 mod launcher_badge;
+mod linux_dbus;
 mod memory;
 #[cfg(feature = "memprof")]
 mod memprof;
@@ -14,7 +16,7 @@ mod screenshot;
 mod state;
 mod system_theme;
 mod tray;
-mod tray_host;
+mod window_shell;
 #[cfg(any(windows, test))]
 mod windows_aumid;
 
@@ -134,7 +136,7 @@ fn main() -> anyhow::Result<()> {
             } else if screenshot::has_screenshot_flag(&argv) {
                 screenshot::spawn_global_capture(app);
             } else {
-                deep_link::focus_main_window(app);
+                window_shell::focus_main_window(app);
             }
         }));
     }
@@ -435,8 +437,6 @@ fn main() -> anyhow::Result<()> {
             commands::auto_detect_import_history,
             commands::export_custom_stickers_tpl,
             commands::export_diagnostic_report,
-            commands::open_diagnostics_dir,
-            commands::open_logs_dir,
             commands::preview_log_cleanup,
             commands::clear_logs,
             commands::get_autoreply_rules,
@@ -449,7 +449,6 @@ fn main() -> anyhow::Result<()> {
             commands::resize_call_pip_window,
             commands::return_from_call_pip,
             commands::get_call_pip_snapshot,
-            commands::open_path_in_os,
             commands::spawn_multi_profile,
             commands::take_pending_deep_link,
             commands::take_pending_screenshot,
@@ -462,12 +461,7 @@ fn main() -> anyhow::Result<()> {
             commands::fetch_recent_searches,
             commands::update_recent_searches,
             commands::fetch_user_profile,
-            commands::update_my_profile,
             commands::fetch_media_image,
-            commands::block_user,
-            commands::unblock_user,
-            commands::remove_friend,
-            commands::report_user,
             commands::copy_image_to_clipboard,
             commands::capture_region_screenshot,
             commands::set_screenshot_silent_save,
