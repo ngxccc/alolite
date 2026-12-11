@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct QuickMessageItem {
     pub id: i64,
     pub keyword: String,
@@ -16,7 +17,8 @@ pub struct QuickMessageItem {
     pub updated_ts: i64,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct QuickMessagesSnapshot {
     pub items: Vec<QuickMessageItem>,
     pub version: i64,
@@ -24,7 +26,8 @@ pub struct QuickMessagesSnapshot {
     pub cursor: i64,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct QuickMessageCreateDraft {
     pub keyword: String,
     pub title: String,
@@ -32,7 +35,8 @@ pub struct QuickMessageCreateDraft {
     pub media_json: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(tag = "mode", content = "media_json", rename_all = "snake_case")]
 pub enum QuickMessageMediaUpdate {
     #[default]
@@ -41,7 +45,8 @@ pub enum QuickMessageMediaUpdate {
     Replace(String),
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct QuickMessageUpdateDraft {
     pub keyword: String,
     pub title: String,

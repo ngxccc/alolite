@@ -8,21 +8,24 @@ use crate::core::settings::AppSettings;
 use crate::protocol::messaging::{ConversationLabelsSnapshot, StickerItem, Thread};
 use crate::services::account_manager::AccountProfile;
 
-#[derive(Debug, Clone, Serialize, specta::Type)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct PinnedPackMeta {
     pub cate_id: u64,
     pub name: String,
     pub items: Vec<StickerItem>,
 }
 
-#[derive(Debug, Clone, Serialize, specta::Type)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct ImportSummaryDto {
     pub threads_imported: usize,
     pub messages_imported: usize,
     pub source_path: String,
 }
 
-#[derive(Debug, Clone, Serialize, specta::Type)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct DevCryptoInfo {
     pub zpw_ver: &'static str,
     pub zpw_type: &'static str,
@@ -31,7 +34,8 @@ pub struct DevCryptoInfo {
     pub param_cipher_key_len: usize,
 }
 
-#[derive(Debug, Clone, Serialize, specta::Type)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct DevDiagnosticsSnapshot {
     pub dev_mode: bool,
     pub logs: Vec<LogEntry>,
@@ -39,7 +43,8 @@ pub struct DevDiagnosticsSnapshot {
     pub crypto: DevCryptoInfo,
 }
 
-#[derive(Debug, Clone, Serialize, specta::Type)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct CoreBootstrapSnapshot {
     pub app_version: &'static str,
     pub dev_mode: bool,
@@ -72,7 +77,7 @@ fn encode_png_asset(bytes: &[u8]) -> String {
 }
 
 pub fn embedded_app_logo_data_url() -> String {
-    encode_png_asset(include_bytes!("../../../../../assets/app_icon.png"))
+    encode_png_asset(crate::APP_ICON_PNG)
 }
 
 /// Probes host GStreamer elements so `WebKitWebProcess` never crashes on missing codecs.

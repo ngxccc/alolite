@@ -7,6 +7,9 @@ pub mod protocol;
 pub mod services;
 pub mod storage;
 
+/// Shared embedded PNG bytes for the application icon (avoids duplicating across crates).
+pub const APP_ICON_PNG: &[u8] = include_bytes!("../../../assets/app_icon.png");
+
 pub use common::data_dir::AppPaths;
 pub use common::{clock, data_dir, logger};
 pub use core::{

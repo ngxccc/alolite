@@ -13,7 +13,8 @@ use super::send::{send_group_message_with_mentions, send_message_with_client_id}
 use crate::protocol::registry;
 use crate::protocol::session::Session;
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct LinkMetadata {
     pub url: String,
     pub title: String,
@@ -462,7 +463,8 @@ pub async fn send_link_message_with_mentions(
 
 pub const SCAN_URL_CACHE_CAPACITY: usize = 100;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum UrlSafetyVerdict {
     Safe,
@@ -471,7 +473,8 @@ pub enum UrlSafetyVerdict {
     FallbackOpen,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct UrlSafetyCheckResult {
     pub url: String,
     pub verdict: UrlSafetyVerdict,

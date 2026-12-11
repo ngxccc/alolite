@@ -13,6 +13,7 @@ description = "UI-independent Zalo protocol, CoreEngine, SQLite store, and MCP r
 default = []
 call = ["dep:pkg-config", "dep:cc", "dep:sonora", "dep:alolite-deepfilternet", "dep:opusic-sys"]
 memprof = []
+typegen = ["dep:specta"]
 
 [[bin]]
 name = "alolite-mcp"
@@ -21,6 +22,10 @@ path = "src/bin/alolite-mcp.rs"
 [[bench]]
 name = "core_perf"
 harness = false
+
+[[test]]
+name = "ipc_types_sync"
+required-features = ["typegen"]
 
 [build-dependencies]
 cc = { version = "1.11", optional = true }
@@ -90,7 +95,7 @@ sonora = { version = "0.3", optional = true }
 
 # Local SQLite Storage
 rusqlite = { version = "0.43", default-features = false, features = ["bundled-sqlcipher", "cache"] }
-specta = { version = "2.0.0-rc.28", features = ["derive", "serde_json"] }
+specta = { version = "2.0.0-rc.28", features = ["derive", "serde_json"], optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 opusic-sys = { version = "0.7.9", optional = true }

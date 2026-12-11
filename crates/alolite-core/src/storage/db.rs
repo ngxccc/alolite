@@ -615,6 +615,14 @@ impl MessageStore {
         let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
     }
 
+    pub(crate) fn shrink_memory_best_effort(&self) {
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort SQLite page-cache release"
+        )]
+        let _ = self.conn.execute_batch("PRAGMA shrink_memory;");
+    }
+
     pub fn migrate_all_history_dbs(paths: &AppPaths) -> Result<usize> {
         Self::migrate_all_history_dbs_with_keyring(paths, &MasterKeyStore::default())
     }

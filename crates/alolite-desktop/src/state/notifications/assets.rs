@@ -62,8 +62,7 @@ pub async fn ensure_notification_chime_wav_file(
     Ok(path)
 }
 
-pub(super) const NOTIFICATION_APP_ICON_BYTES: &[u8] =
-    include_bytes!("../../../../../assets/app_icon.png");
+pub(super) const NOTIFICATION_APP_ICON_BYTES: &[u8] = alolite_core::APP_ICON_PNG;
 const NOTIFICATION_AVATAR_MAX_DOWNLOAD_BYTES: usize = 2 * 1024 * 1024;
 const NOTIFICATION_AVATAR_MAX_REDIRECTS: usize = 5;
 const NOTIFICATION_AVATARS_MAX_BYTES: u64 = 32 * 1024 * 1024;

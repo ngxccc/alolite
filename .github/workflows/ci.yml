@@ -125,7 +125,9 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Clippy
-        run: cargo clippy -p alolite-core -p xtask --all-targets -- -D warnings
+        run: |
+          cargo clippy -p alolite-core -p xtask --all-targets -- -D warnings
+          cargo clippy -p alolite-core --features typegen --test ipc_types_sync -- -D warnings
 
       - name: Setup cargo-nextest
         uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2
@@ -133,7 +135,9 @@ jobs:
           tool: nextest
 
       - name: Tests
-        run: cargo nextest run -p alolite-core -p xtask --locked
+        run: |
+          cargo nextest run -p alolite-core -p xtask --locked
+          cargo nextest run -p alolite-core --features typegen --test ipc_types_sync --locked
 
 
   frontend:

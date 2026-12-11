@@ -4,7 +4,8 @@ use super::message::ChatMessage;
 use crate::clock;
 use crate::protocol::messaging::unread::UnreadState;
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct Thread {
     #[serde(default)]
     pub presentation: SidebarPresentation,
@@ -24,7 +25,8 @@ pub struct Thread {
 }
 
 /// Durable sidebar metadata, including metadata-only startup snapshots.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(default)]
 pub struct SidebarPresentation {
     pub members: Vec<SidebarMember>,
@@ -46,7 +48,8 @@ pub struct SidebarPresentation {
 }
 
 /// Group permission & behavior flags (`GroupInfo.setting`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(default)]
 pub struct GroupSettings {
     /// Restrict changing group name & avatar to owner/admins (`blockName` = 1).
@@ -69,7 +72,8 @@ pub struct GroupSettings {
     pub lock_view_member: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(default)]
 pub struct SidebarMember {
     pub id: String,

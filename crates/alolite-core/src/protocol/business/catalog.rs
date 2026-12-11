@@ -12,7 +12,8 @@ use crate::protocol::wire::{
     check_envelope_error, field_str, obj, require_login, unwrap_data, val_bool, val_i64, WireData,
 };
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct CatalogItem {
     pub id: String,
     pub name: String,
@@ -25,7 +26,8 @@ pub struct CatalogItem {
     pub created_time: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct CatalogListQuery {
     pub limit: i32,
     pub page: i32,
@@ -44,14 +46,16 @@ impl Default for CatalogListQuery {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct CatalogListPage {
     pub items: Vec<CatalogItem>,
     pub version: i64,
     pub has_more: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct CatalogMutationResult {
     pub item: CatalogItem,
     pub version_ls_catalog: i64,

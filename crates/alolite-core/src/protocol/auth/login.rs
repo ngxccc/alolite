@@ -76,7 +76,8 @@ pub async fn get_server_info(s: &Session) -> Result<Value> {
         .await
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct CaptchaChallenge {
     pub token: String,
     pub captcha_img: String,

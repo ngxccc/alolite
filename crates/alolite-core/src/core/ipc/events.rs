@@ -17,7 +17,8 @@ use crate::protocol::{
 };
 use crate::services::updater::UpdateCheckResult;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub enum UpdateDownloadPhase {
     Idle,
     Downloading,
@@ -25,7 +26,8 @@ pub enum UpdateDownloadPhase {
     Failed,
 }
 
-#[derive(Debug, Clone, Serialize, specta::Type)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(tag = "type", content = "payload")]
 pub enum CoreEventDto {
     NotificationAuthorization {
@@ -947,7 +949,8 @@ impl From<CoreEvent> for CoreEventDto {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(tag = "type", content = "payload")]
 pub enum BusinessEvent {
     BizAccountLoaded {

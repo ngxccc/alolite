@@ -11,7 +11,8 @@ use crate::protocol::wire::{
 
 const DEFAULT_CLI_LANG: &str = "vi";
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum ServerAutoReplyScope {
     #[default]
@@ -52,7 +53,8 @@ impl ServerAutoReplyScope {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct ServerAutoReplyRule {
     pub id: i64,
     pub enable: bool,
@@ -67,7 +69,8 @@ pub struct ServerAutoReplyRule {
     pub modified_time: i64,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct ServerAutoReplyDraft {
     pub enable: bool,
     pub content: String,
@@ -81,7 +84,8 @@ pub struct ServerAutoReplyDraft {
     pub uids: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct ServerAutoReplySnapshot {
     pub rules: Vec<ServerAutoReplyRule>,
     pub version: i64,

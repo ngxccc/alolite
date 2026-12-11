@@ -319,7 +319,8 @@ pub async fn get_mute_snapshot(
     Ok(MuteSnapshot::from_wire(raw, now_unix))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct MuteControlEvent {
     pub thread_id: String,
     pub is_group: bool,
