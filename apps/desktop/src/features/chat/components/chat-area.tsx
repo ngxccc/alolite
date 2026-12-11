@@ -490,7 +490,7 @@ export function ChatArea() {
         <Suspense
           fallback={
             <div
-              className="h-[88px] shrink-0 border-t border-border/60 bg-background/80"
+              className="h-22 shrink-0 border-t border-border/60 bg-background/80"
               aria-hidden="true"
             />
           }
