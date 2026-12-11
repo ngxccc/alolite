@@ -280,7 +280,7 @@ impl NotificationController {
 
     pub fn handle_core_event(&self, event: &CoreEvent) {
         // Skip irrelevant CoreEvents before cloning into the notification worker queue.
-        if !NotificationTracker::is_relevant_event(event) {
+        if !DesktopNotificationTracker::is_relevant_event(event) {
             return;
         }
 
