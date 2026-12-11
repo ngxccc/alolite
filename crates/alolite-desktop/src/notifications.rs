@@ -279,14 +279,8 @@ impl NotificationController {
     }
 
     pub fn handle_core_event(&self, event: &CoreEvent) {
-        // High-frequency telemetry/media events never affect notification state.
-        if matches!(
-            event,
-            CoreEvent::CallAudioLevels { .. }
-                | CoreEvent::StickerImageReady { .. }
-                | CoreEvent::TypingStatusReceived { .. }
-                | CoreEvent::MessageDeliveryUpdated { .. }
-        ) {
+        // Skip irrelevant CoreEvents before cloning into the notification worker queue.
+        if !NotificationTracker::is_relevant_event(event) {
             return;
         }
 

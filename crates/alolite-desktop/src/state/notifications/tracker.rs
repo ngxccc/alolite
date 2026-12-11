@@ -113,6 +113,28 @@ impl DesktopNotificationTracker {
         self.handle_event_at(event, focus, clock::unix_now())
     }
 
+    /// Returns `true` only for `CoreEvent` variants that affect `ThreadPolicy`,
+    /// notification suppression/dedup, dismissal, or desktop toast emission.
+    #[must_use]
+    pub fn is_relevant_event(event: &CoreEvent) -> bool {
+        matches!(
+            event,
+            CoreEvent::SettingsUpdated(_)
+                | CoreEvent::LoggedOut
+                | CoreEvent::LocalDataWiped
+                | CoreEvent::SessionExpired(_)
+                | CoreEvent::AccountSwitched { .. }
+                | CoreEvent::WsMessagesReceived(_)
+                | CoreEvent::CallStateChanged { .. }
+                | CoreEvent::ThreadReadStateChanged { .. }
+                | CoreEvent::ThreadsUpdated(_)
+                | CoreEvent::PhoneSyncFinished { .. }
+                | CoreEvent::ThreadDeleted { .. }
+                | CoreEvent::MuteSnapshotSynced(_)
+                | CoreEvent::MuteEventsReceived(_)
+        )
+    }
+
     pub fn handle_event_at(
         &mut self,
         event: &CoreEvent,

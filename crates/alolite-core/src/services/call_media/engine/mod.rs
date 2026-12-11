@@ -551,8 +551,7 @@ impl CallMediaEngine {
         // Dedicated video encode worker thread (keeps 1080p encode off the 20 ms Opus select! loop).
         let (enc_job_tx, enc_job_rx) =
             std::sync::mpsc::sync_channel::<(super::video::VideoFrame, bool, u32)>(2);
-        let (enc_out_tx, mut enc_out_rx) =
-            mpsc::unbounded_channel::<super::video::EncodedVideoFrame>();
+        let (enc_out_tx, mut enc_out_rx) = mpsc::channel::<super::video::EncodedVideoFrame>(4);
         let enc_thread_guard = super::teardown::track_thread();
         if let Ok(jh) = std::thread::Builder::new()
             .name("alolite-video-enc".to_string())
@@ -581,7 +580,7 @@ impl CallMediaEngine {
                             enc.force_keyframe();
                         }
                         if let Ok(Some(encoded)) = enc.encode_frame(&frame) {
-                            let _ = enc_out_tx.send(encoded);
+                            let _ = enc_out_tx.try_send(encoded);
                         }
                     }
                 }

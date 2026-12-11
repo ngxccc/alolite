@@ -19,7 +19,6 @@ import { LoginView } from "@/features/auth/components/login-view";
 import { NavRail } from "@/features/navigation/components/nav-rail";
 import { ThreadsSidebar } from "@/features/threads/components/threads-sidebar";
 import { ChatArea } from "@/features/chat/components/chat-area";
-import { UserProfileModal } from "@/features/contacts/components/user-profile-modal";
 import { PhoneSyncBar } from "@/features/sync/components/phone-sync-bar";
 import { WipeConfirmModal } from "@/features/settings/components/wipe-confirm-modal";
 import { UnsafeLinkDialog } from "@/features/chat/components/unsafe-link-dialog";
@@ -77,6 +76,11 @@ const ImageViewerModal = lazy(() =>
     default: m.ImageViewerModal,
   })),
 );
+const UserProfileModal = lazy(() =>
+  import("@/features/contacts/components/user-profile-modal").then((m) => ({
+    default: m.UserProfileModal,
+  })),
+);
 const VideoViewerModal = lazy(() =>
   import("@/shared/ui/video-viewer-modal").then((m) => ({
     default: m.VideoViewerModal,
@@ -94,6 +98,7 @@ export function App() {
   const setWindowBlurred = useUIStore((s) => s.setWindowBlurred);
   const settingsOpen = useUIStore((s) => s.settingsOpen);
   const devToolsOpen = useUIStore((s) => s.devToolsOpen);
+  const hasProfileModalUser = useUIStore((s) => s.profileModalUser !== null);
   const phoneSyncOpen = useUIStore((s) => s.phoneSyncOpen);
   const activeSection = useUIStore((s) => s.activeSection);
   const imageViewer = useUIStore((s) => s.imageViewerState);
@@ -308,8 +313,8 @@ export function App() {
         {phoneSyncOpen ? <PhoneSyncModal /> : null}
         {hasForwardMsg ? <ForwardModal /> : null}
         {devToolsOpen ? <DevToolsModal /> : null}
+        {hasProfileModalUser ? <UserProfileModal /> : null}
       </Suspense>
-      <UserProfileModal />
       <WipeConfirmModal />
       <UnsafeLinkDialog />
       <IncomingCallModal />
