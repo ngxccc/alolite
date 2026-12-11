@@ -1,11 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Clock, Film, Flame, Loader2, Search, Upload, X } from "lucide-react";
-import {
-  fetchGifCategories,
-  fetchGifsByCategory,
-  fetchTrendingGifs,
-  searchGifs,
-} from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
 import type { GifItem } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
@@ -158,10 +153,10 @@ export function GifTab({ onPickGif, onPickGifFile }: GifTabProps) {
     if (!enableGifSearch) return;
     if (!trendingGifsLoaded && !trendingGifsLoading) {
       setTrendingGifsLoading(true);
-      void fetchTrendingGifs(0);
+      void getIpcClient().fetchTrendingGifs(0);
     }
     if (!gifCategoriesLoaded) {
-      void fetchGifCategories();
+      void getIpcClient().fetchGifCategories();
     }
   }, [
     enableGifSearch,
@@ -185,7 +180,7 @@ export function GifTab({ onPickGif, onPickGifFile }: GifTabProps) {
     gifSearchTimerRef.current = window.setTimeout(() => {
       gifSearchTimerRef.current = null;
       beginGifSearch(trimmed);
-      void searchGifs(trimmed, 0);
+      void getIpcClient().searchGifs(trimmed, 0);
     }, 260);
     return () => {
       if (gifSearchTimerRef.current !== null) {
@@ -215,7 +210,7 @@ export function GifTab({ onPickGif, onPickGifFile }: GifTabProps) {
       gifSearchTimerRef.current = null;
     }
     beginGifSearch(trimmed);
-    void searchGifs(trimmed, 0);
+    void getIpcClient().searchGifs(trimmed, 0);
   };
 
   const dispatchFeedAction = (mode: "retry" | "load_more") => {
@@ -233,13 +228,13 @@ export function GifTab({ onPickGif, onPickGifFile }: GifTabProps) {
     );
     if (action.kind === "search") {
       beginGifSearch(action.keyword, action.append);
-      void searchGifs(action.keyword, action.offset);
+      void getIpcClient().searchGifs(action.keyword, action.offset);
     } else if (action.kind === "category") {
       setGifCategoryLoading(action.cateId, true);
-      void fetchGifsByCategory(action.cateId, action.offset);
+      void getIpcClient().fetchGifsByCategory(action.cateId, action.offset);
     } else {
       setTrendingGifsLoading(true);
-      void fetchTrendingGifs(action.offset);
+      void getIpcClient().fetchTrendingGifs(action.offset);
     }
   };
 
@@ -250,7 +245,7 @@ export function GifTab({ onPickGif, onPickGifFile }: GifTabProps) {
     setSelectedCate(cate);
     if (typeof cate === "number" && !gifCategoryItems[cate]?.length && !gifCategoryLoading[cate]) {
       setGifCategoryLoading(cate, true);
-      void fetchGifsByCategory(cate, 0);
+      void getIpcClient().fetchGifsByCategory(cate, 0);
     }
   };
 

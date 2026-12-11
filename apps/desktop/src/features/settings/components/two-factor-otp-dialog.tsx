@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { REGEXP_ONLY_DIGITS } from "input-otp";
-import { formatIpcError, updateTwoFactorSetting } from "@/shared/commands";
+import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import { Button } from "@/shared/ui/button";
 import {
   Dialog,
@@ -60,7 +60,10 @@ export function TwoFactorOtpDialog({
     setSubmitting(true);
     setError(null);
     try {
-      const outcome = await updateTwoFactorSetting(challenge.targetEnabled, validation.code);
+      const outcome = await getIpcClient().updateTwoFactorSetting(
+        challenge.targetEnabled,
+        validation.code,
+      );
       if (outcome.status === "completed") {
         resetForm();
         onOpenChange(false);
@@ -80,7 +83,7 @@ export function TwoFactorOtpDialog({
     setResending(true);
     setError(null);
     try {
-      const outcome = await updateTwoFactorSetting(challenge.targetEnabled, null);
+      const outcome = await getIpcClient().updateTwoFactorSetting(challenge.targetEnabled, null);
       if (outcome.status === "completed") {
         resetForm();
         onOpenChange(false);

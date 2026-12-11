@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Check, Loader2, Search, Send, UserRound } from "lucide-react";
 
-import { formatIpcError, sendContactCard } from "@/shared/commands";
+import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import { isCloudThread } from "@/shared/domain/threads";
 import type { ContactCardPayload, Thread } from "@/shared/types/ipc.generated";
 import { Badge } from "@/shared/ui/badge";
@@ -145,7 +145,7 @@ export function ContactCardDialog({
     const payloads = buildContactCardSendPayloads(selectedContacts, includePhone);
     try {
       for (const payload of payloads) {
-        await sendContactCard(threadId, isGroup, payload);
+        await getIpcClient().sendContactCard(threadId, isGroup, payload);
       }
       showToast(
         payloads.length === 1

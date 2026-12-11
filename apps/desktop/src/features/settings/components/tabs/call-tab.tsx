@@ -1,11 +1,6 @@
 import { useEffect, useState } from "react";
 import { Info, Mic, Volume2 } from "lucide-react";
-import {
-  formatIpcError,
-  listAudioDevices,
-  startCallMicTest,
-  stopCallMicTest,
-} from "@/shared/commands";
+import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import { startIncomingRingtone } from "@/shared/lib/ringtone";
 import type { AudioDeviceList } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
@@ -31,11 +26,14 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
   const [testingMic, setTestingMic] = useState(false);
 
   useEffect(() => {
-    void listAudioDevices()
+    void getIpcClient()
+      .listAudioDevices()
       .then((list) => setDevices(list))
       .catch(() => undefined);
     return () => {
-      void stopCallMicTest().catch(() => undefined);
+      void getIpcClient()
+        .stopCallMicTest()
+        .catch(() => undefined);
     };
   }, []);
 
@@ -45,9 +43,9 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
     void setCallDevices(nextMic, nextSpk).catch((err) => showToast(formatIpcError(err), "error"));
     updateSettings({ selected_mic_device: val });
     if (testingMic) {
-      void startCallMicTest(nextMic, settings.auto_mic_agc, settings.mic_gain_percent).catch(
-        () => undefined,
-      );
+      void getIpcClient()
+        .startCallMicTest(nextMic, settings.auto_mic_agc, settings.mic_gain_percent)
+        .catch(() => undefined);
     }
   };
 
@@ -61,11 +59,13 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
   const handleToggleMicTest = async () => {
     if (testingMic) {
       setTestingMic(false);
-      await stopCallMicTest().catch(() => undefined);
+      await getIpcClient()
+        .stopCallMicTest()
+        .catch(() => undefined);
       return;
     }
     try {
-      await startCallMicTest(
+      await getIpcClient().startCallMicTest(
         settings.selected_mic_device || null,
         settings.auto_mic_agc,
         settings.mic_gain_percent,

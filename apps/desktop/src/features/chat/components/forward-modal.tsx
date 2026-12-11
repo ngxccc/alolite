@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Forward, Search } from "lucide-react";
-import { forwardMessage } from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
 import { stripFallbackMediaPrefix } from "@/shared/domain/messages";
 import type { ChatMessage } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
@@ -87,7 +87,7 @@ function ForwardModalBody({ items, isBatch }: { items: ChatMessage[]; isBatch: b
                   onClick={() => {
                     void runSequentialBatch(
                       items,
-                      (item) => forwardMessage(t.id, t.is_group, item),
+                      (item) => getIpcClient().forwardMessage(t.id, t.is_group, item),
                       { getSessionKey: () => useAuthStore.getState().uin },
                     ).then(({ failed, aborted, lastError }) => {
                       if (aborted) return;

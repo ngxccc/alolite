@@ -1,26 +1,24 @@
 import { useEffect, useState } from "react";
 import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
-import {
-  createCatalog,
-  createProduct,
-  createServerAutoReplyRule,
-  deleteCatalog,
-  deleteProducts,
-  deleteServerAutoReplyRule,
-  fetchBizAccount,
-  formatIpcError,
-  listCatalogs,
-  listProducts,
-  syncServerAutoReplyRules,
-  updateServerAutoReplyRule,
-} from "@/shared/commands";
+import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { Switch } from "@/shared/ui/switch";
 import { Textarea } from "@/shared/ui/textarea";
-import { useAuthStore, useBusinessStore, useUIStore } from "@/stores";
+import {
+  useAuthStore,
+  useBusinessStore,
+  useUIStore,
+  createCatalog,
+  createProduct,
+  deleteCatalog,
+  deleteProducts,
+  fetchBizAccount,
+  listCatalogs,
+  listProducts,
+} from "@/stores";
 import { cn } from "cn";
 import { SectionHeading, SettingCard, SettingsSubView } from "../primitives";
 import type { ProductCatalogItem, ServerAutoReplyRule } from "@/shared/types/ipc.generated";
@@ -64,9 +62,9 @@ export function BusinessTab(_props: SettingsTabProps) {
     void listCatalogs().catch((err) =>
       showToast(`Không thể tải danh mục sản phẩm: ${formatIpcError(err)}`, "error"),
     );
-    void syncServerAutoReplyRules().catch((err) =>
-      showToast(`Không thể tải trả lời tự động: ${formatIpcError(err)}`, "error"),
-    );
+    void getIpcClient()
+      .syncServerAutoReplyRules()
+      .catch((err) => showToast(`Không thể tải trả lời tự động: ${formatIpcError(err)}`, "error"));
   }, [showToast]);
 
   useEffect(() => {
@@ -79,7 +77,7 @@ export function BusinessTab(_props: SettingsTabProps) {
   const handleRefreshAll = async () => {
     setRefreshing(true);
     try {
-      const tasks: Promise<void>[] = [listCatalogs(), syncServerAutoReplyRules()];
+      const tasks: Promise<void>[] = [listCatalogs(), getIpcClient().syncServerAutoReplyRules()];
       if (ownUin) tasks.push(fetchBizAccount(ownUin));
       if (selectedCatalogId) tasks.push(listProducts(selectedCatalogId));
       await Promise.all(tasks);
@@ -152,7 +150,7 @@ export function BusinessTab(_props: SettingsTabProps) {
     setBusy(true);
     try {
       if (editingServerRule) {
-        await updateServerAutoReplyRule(editingServerRule.id, {
+        await getIpcClient().updateServerAutoReplyRule(editingServerRule.id, {
           enable: editingServerRule.enable,
           content,
           start_time: editingServerRule.start_time,
@@ -163,7 +161,7 @@ export function BusinessTab(_props: SettingsTabProps) {
         });
         showToast("Đã cập nhật quy tắc trả lời tự động", "success");
       } else {
-        await createServerAutoReplyRule({
+        await getIpcClient().createServerAutoReplyRule({
           enable: true,
           content,
           start_time: 0,
@@ -542,7 +540,7 @@ export function BusinessTab(_props: SettingsTabProps) {
                     onCheckedChange={async (checked) => {
                       setBusy(true);
                       try {
-                        await updateServerAutoReplyRule(rule.id, {
+                        await getIpcClient().updateServerAutoReplyRule(rule.id, {
                           enable: checked,
                           content: rule.content,
                           start_time: rule.start_time,
@@ -585,7 +583,7 @@ export function BusinessTab(_props: SettingsTabProps) {
                     onClick={async () => {
                       setBusy(true);
                       try {
-                        await deleteServerAutoReplyRule(rule.id);
+                        await getIpcClient().deleteServerAutoReplyRule(rule.id);
                         showToast("Đã xóa quy tắc trả lời tự động", "success");
                       } catch (err) {
                         showToast(`Không thể xóa quy tắc: ${formatIpcError(err)}`, "error");

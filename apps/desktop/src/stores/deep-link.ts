@@ -1,5 +1,4 @@
-import { formatIpcError, type DeepLinkAction } from "@/shared/api/ipc";
-import { lookupPhone } from "@/shared/commands/contacts";
+import { formatIpcError, getIpcClient, type DeepLinkAction } from "@/shared/api/ipc";
 import { isThreadHidden } from "@/shared/domain/threads";
 import type { Thread } from "@/shared/types/ipc.generated";
 import { useAuthStore } from "./use-auth-store";
@@ -126,10 +125,12 @@ export function handleDeepLinkAction(action: DeepLinkAction): void {
   contacts.setPhoneLookupQuery(action.phone);
   contacts.setPhoneLookupError(null);
   contacts.setPhoneLookupLoading(true);
-  void lookupPhone(action.phone).catch((err) => {
-    pendingDeepLinkPhone = null;
-    const msg = formatIpcError(err);
-    contacts.setPhoneLookupError(msg);
-    ui.showToast(msg, "error");
-  });
+  void getIpcClient()
+    .lookupPhone(action.phone)
+    .catch((err) => {
+      pendingDeepLinkPhone = null;
+      const msg = formatIpcError(err);
+      contacts.setPhoneLookupError(msg);
+      ui.showToast(msg, "error");
+    });
 }

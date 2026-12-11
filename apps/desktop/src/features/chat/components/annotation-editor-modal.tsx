@@ -34,13 +34,11 @@ import {
   ZoomOut,
 } from "lucide-react";
 import {
-  cancelOcrExtraction,
-  extractTextFromImage,
   formatIpcError,
-  listenOcrProgress,
   type OcrLineDto,
   type OcrProgressDto,
-} from "@/shared/commands";
+  getIpcClient,
+} from "@/shared/api/ipc";
 import { Button } from "@/shared/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/shared/ui/dialog";
 import { Input } from "@/shared/ui/input";
@@ -251,7 +249,7 @@ export function AnnotationEditorModal({
     return () => {
       cancelled = true;
       ocrRequestIdRef.current += 1;
-      void cancelOcrExtraction();
+      void getIpcClient().cancelOcrExtraction();
       setOcrLoading(false);
       setOcrProgress(null);
       if (cacheCanvasRef.current) {
@@ -265,15 +263,17 @@ export function AnnotationEditorModal({
     if (!open || !ocrLoading) return;
     let active = true;
     let unlisten: (() => void) | null = null;
-    void listenOcrProgress((progress) => {
-      if (active) setOcrProgress(progress);
-    }).then((fn) => {
-      if (active) {
-        unlisten = fn;
-      } else {
-        fn();
-      }
-    });
+    void getIpcClient()
+      .listenOcrProgress((progress) => {
+        if (active) setOcrProgress(progress);
+      })
+      .then((fn) => {
+        if (active) {
+          unlisten = fn;
+        } else {
+          fn();
+        }
+      });
     return () => {
       active = false;
       unlisten?.();
@@ -861,7 +861,7 @@ export function AnnotationEditorModal({
     ocrRequestIdRef.current += 1;
     setOcrLoading(false);
     setOcrProgress(null);
-    void cancelOcrExtraction();
+    void getIpcClient().cancelOcrExtraction();
     useUIStore.getState().showToast("Đã hủy nhận diện văn bản.", "info");
   };
 
@@ -875,7 +875,7 @@ export function AnnotationEditorModal({
     try {
       const opsToExport = resolveOpsWithActiveTextDraft();
       const { bytes } = await exportAnnotatedPngBlob(img, opsToExport, appliedCrop);
-      const result = await extractTextFromImage(uint8ArrayToBase64(bytes));
+      const result = await getIpcClient().extractTextFromImage(uint8ArrayToBase64(bytes));
       if (ocrRequestIdRef.current !== reqId) return;
       const extracted = result.text.trim();
       if (!extracted) {

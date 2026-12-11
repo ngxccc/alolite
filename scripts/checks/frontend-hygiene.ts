@@ -897,14 +897,36 @@ export function evaluateNoDirectIpcInFeatures(
   }
   const sf = parseTsSource(normalized, source);
   const violations: ArchitectureViolation[] = [];
-  for (const { specifier, line } of getModuleSpecifiers(sf)) {
-    if (specifier === "@/shared/api/ipc") {
+  for (const stmt of sf.statements) {
+    if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) {
+      continue;
+    }
+    const specifier = stmt.moduleSpecifier.text;
+    const line = sf.getLineAndCharacterOfPosition(stmt.getStart(sf)).line + 1;
+    if (specifier === "@tauri-apps/api/core") {
       violations.push({
         rule: "no-direct-ipc-in-features",
         location: `${normalized}:${line}`,
         message:
-          "Feature components must not import `@/shared/api/ipc` directly. Import command dispatchers and `formatIpcError` from `@/shared/commands`.",
+          "Feature components must not import `@tauri-apps/api/core` directly. Use `getIpcClient()` from `@/shared/api/ipc`.",
       });
+      continue;
+    }
+    if (specifier === "@/shared/api/ipc" && stmt.importClause?.namedBindings) {
+      const nb = stmt.importClause.namedBindings;
+      if (ts.isNamedImports(nb)) {
+        for (const el of nb.elements) {
+          const orig = el.propertyName ? el.propertyName.text : el.name.text;
+          if (!el.isTypeOnly && !stmt.importClause.isTypeOnly && orig === "ipc") {
+            violations.push({
+              rule: "no-direct-ipc-in-features",
+              location: `${normalized}:${line}`,
+              message:
+                "Feature components must not import the raw `ipc` singleton directly. Use `getIpcClient()` from `@/shared/api/ipc` so tests can inject mocks.",
+            });
+          }
+        }
+      }
     }
   }
   return violations;

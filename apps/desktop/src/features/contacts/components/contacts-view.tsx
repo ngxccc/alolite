@@ -1,14 +1,6 @@
 import { useEffect, useState } from "react";
 import { ArrowUpDown, Pencil, Search, UserCheck, UserPlus, Users } from "lucide-react";
-import {
-  acceptFriend,
-  addFriend,
-  dismissRecommendation,
-  getFriendRequests,
-  rejectFriend,
-  setContactAlias,
-  undoFriend,
-} from "@/shared/commands/contacts";
+import { getIpcClient } from "@/shared/api/ipc";
 import { ContactAliasDialog } from "@/shared/ui/contact-alias-dialog";
 import { Button } from "@/shared/ui/button";
 import { Card } from "@/shared/ui/card";
@@ -71,7 +63,7 @@ export function ContactsView() {
 
   useEffect(() => {
     if (sub === "friend_requests") {
-      void getFriendRequests();
+      void getIpcClient().getFriendRequests();
     }
   }, [sub]);
   const setContactsSubTab = useContactsStore((s) => s.setContactsSubTab);
@@ -256,7 +248,7 @@ export function ContactsView() {
           friendId={aliasTarget.id}
           displayName={aliasTarget.name || aliasTarget.id}
           currentAlias={contactAliases[aliasTarget.id] ?? ""}
-          onSave={setContactAlias}
+          onSave={(friendId, alias) => getIpcClient().setContactAlias(friendId, alias)}
         />
       )}
     </div>
@@ -617,14 +609,14 @@ function FriendRequestCard({ request, kind, onOpenProfile }: FriendRequestCardPr
             <Button
               variant="secondary"
               className="h-8 flex-1"
-              onClick={() => void dismissRecommendation(request.user_id)}
+              onClick={() => void getIpcClient().dismissRecommendation(request.user_id)}
             >
               Bỏ qua
             </Button>
             <Button
               variant="default"
               className="h-8 flex-1"
-              onClick={() => void addFriend(request.user_id, displayName)}
+              onClick={() => void getIpcClient().addFriend(request.user_id, displayName)}
             >
               Kết bạn
             </Button>
@@ -633,7 +625,7 @@ function FriendRequestCard({ request, kind, onOpenProfile }: FriendRequestCardPr
           <Button
             variant="secondary"
             className="h-8 flex-1"
-            onClick={() => void undoFriend(request.user_id, displayName)}
+            onClick={() => void getIpcClient().undoFriend(request.user_id, displayName)}
           >
             Thu hồi
           </Button>
@@ -642,14 +634,14 @@ function FriendRequestCard({ request, kind, onOpenProfile }: FriendRequestCardPr
             <Button
               variant="secondary"
               className="h-8 flex-1"
-              onClick={() => void rejectFriend(request.user_id, displayName)}
+              onClick={() => void getIpcClient().rejectFriend(request.user_id, displayName)}
             >
               Từ chối
             </Button>
             <Button
               variant="default"
               className="h-8 flex-1"
-              onClick={() => void acceptFriend(request.user_id, displayName)}
+              onClick={() => void getIpcClient().acceptFriend(request.user_id, displayName)}
             >
               Đồng ý
             </Button>

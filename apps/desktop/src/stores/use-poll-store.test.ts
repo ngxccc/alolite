@@ -1,11 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { getIpcClient, resetIpcClient, setIpcClient } from "@/shared/api/ipc";
-import { fetchPollDetailOnce, resetPollInFlightCache } from "@/shared/commands/polls";
 import type { PollDetail, Thread } from "@/shared/types/ipc.generated";
 import { dispatchCoreEvent } from "./core-event-router";
 import { resetAccountSession } from "./session-reset";
 import { useChatStore } from "./use-chat-store";
-import { usePollStore } from "./use-poll-store";
+import { fetchPollDetailOnce, resetPollInFlightCache, usePollStore } from "./use-poll-store";
 
 function makePoll(overrides: Partial<PollDetail> = {}): PollDetail {
   return {
@@ -242,5 +241,35 @@ describe("usePollStore & CoreEvent poll routing (QC-3)", () => {
     resetAccountSession();
     expect(usePollStore.getState().pollsById).toEqual({});
     expect(usePollStore.getState().errorById).toEqual({});
+  });
+
+  test("fetchPollDetailOnce deduplicates concurrent fetches and clears loading on rejection", async () => {
+    let resolveDetail!: () => void;
+    let callCount = 0;
+    const base = getIpcClient();
+    setIpcClient({
+      ...base,
+      getPollDetail: () => {
+        callCount += 1;
+        return new Promise<void>((res) => {
+          resolveDetail = res;
+        });
+      },
+    });
+
+    const p1 = fetchPollDetailOnce(77);
+    const p2 = fetchPollDetailOnce(77);
+    expect(callCount).toBe(1);
+    expect(usePollStore.getState().loadingById[77]).toBe(true);
+    resolveDetail();
+    await Promise.all([p1, p2]);
+    expect(usePollStore.getState().loadingById[77]).toBe(false);
+
+    setIpcClient({
+      ...base,
+      getPollDetail: () => Promise.reject(new Error("poll failed")),
+    });
+    await fetchPollDetailOnce(78);
+    expect(usePollStore.getState().loadingById[78]).toBe(false);
   });
 });

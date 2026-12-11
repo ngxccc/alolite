@@ -1,13 +1,6 @@
-import { getIpcClient } from "@/shared/api/ipc";
+import { getIpcClient, formatIpcError } from "@/shared/api/ipc";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { toast as sonnerToast } from "sonner";
-import {
-  copyImageToClipboard,
-  downloadFile,
-  formatIpcError,
-  getSystemTheme,
-  openExternalUrl,
-} from "@/shared/commands";
 import { isDocumentUnfocused } from "@/shared/domain/anti-peeking";
 import { attachContextMenuGuard } from "@/shared/lib/context-menu-guard";
 import { WifiOff } from "lucide-react";
@@ -129,7 +122,8 @@ export function App() {
     };
     mq.addEventListener("change", onMqChange);
 
-    void getSystemTheme()
+    void getIpcClient()
+      .getSystemTheme()
       .then((theme) => {
         if (active && theme) {
           setOsTheme(theme);
@@ -341,11 +335,13 @@ export function App() {
             viewer={imageViewer}
             downloadDir={downloadDir}
             onDownload={(url, fileName, dir) =>
-              void downloadFile(url, fileName, dir).catch(() => undefined)
+              void getIpcClient()
+                .downloadFile(url, fileName, dir)
+                .catch(() => undefined)
             }
             onCopyImage={async (url) => {
               try {
-                await copyImageToClipboard(url);
+                await getIpcClient().copyImageToClipboard(url);
                 useUIStore.getState().showToast("Đã sao chép ảnh vào clipboard", "success");
               } catch (err) {
                 useUIStore
@@ -362,9 +358,11 @@ export function App() {
             viewer={videoViewer}
             downloadDir={downloadDir}
             onDownload={(url, fileName, dir) =>
-              void downloadFile(url, fileName, dir).catch(() => undefined)
+              void getIpcClient()
+                .downloadFile(url, fileName, dir)
+                .catch(() => undefined)
             }
-            onOpenExternal={(url) => void openExternalUrl(url)}
+            onOpenExternal={(url) => void getIpcClient().openExternalUrl(url)}
             onClose={() => setVideoViewerState(null)}
           />
         ) : null}

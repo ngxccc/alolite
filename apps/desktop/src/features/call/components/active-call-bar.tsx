@@ -10,16 +10,7 @@ import {
   Video,
   VideoOff,
 } from "lucide-react";
-import {
-  closeCallPipWindow,
-  endCall,
-  listAudioDevices,
-  listCameraDevices,
-  onCallPipClosed,
-  openCallPipWindow,
-  setCallCameraEnabled,
-  setCallMuted,
-} from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
 import type { AudioDeviceList, CallPhase, CameraDeviceInfo } from "@/shared/types/ipc.generated";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
@@ -168,7 +159,10 @@ function CallAudioSettingsPopover() {
     }
     setLoadingDevices(true);
     try {
-      const [list, camList] = await Promise.all([listAudioDevices(), listCameraDevices()]);
+      const [list, camList] = await Promise.all([
+        getIpcClient().listAudioDevices(),
+        getIpcClient().listCameraDevices(),
+      ]);
       setDevices(list);
       setCameras(camList);
     } catch (err) {
@@ -278,16 +272,17 @@ export function ActiveCallBar() {
     }
     let active = true;
     let unlisten: (() => void) | null = null;
-    void onCallPipClosed((restoreInApp) => {
-      if (!active) {
-        return;
-      }
-      const st = useCallStore.getState();
-      st.setNativePipOpen(false);
-      if (restoreInApp && (st.isVideo || st.isCameraEnabled)) {
-        st.setPip(true);
-      }
-    })
+    void getIpcClient()
+      .onCallPipClosed((restoreInApp) => {
+        if (!active) {
+          return;
+        }
+        const st = useCallStore.getState();
+        st.setNativePipOpen(false);
+        if (restoreInApp && (st.isVideo || st.isCameraEnabled)) {
+          st.setPip(true);
+        }
+      })
       .then((fn) => {
         if (active) {
           unlisten = fn;
@@ -338,7 +333,7 @@ export function ActiveCallBar() {
 
   const handleToggleMute = async () => {
     try {
-      await setCallMuted(!isMuted);
+      await getIpcClient().setCallMuted(!isMuted);
     } catch (err) {
       console.error("Failed to toggle call mute:", err);
       showToast("Không thể đổi trạng thái mic", "error");
@@ -347,7 +342,7 @@ export function ActiveCallBar() {
 
   const handleToggleCamera = async () => {
     try {
-      await setCallCameraEnabled(!isCameraEnabled);
+      await getIpcClient().setCallCameraEnabled(!isCameraEnabled);
     } catch (err) {
       console.error("Failed to toggle camera:", err);
       showToast("Không thể bật/tắt camera", "error");
@@ -357,10 +352,10 @@ export function ActiveCallBar() {
   const handleToggleNativePip = async () => {
     try {
       if (nativePipOpen) {
-        await closeCallPipWindow();
+        await getIpcClient().closeCallPipWindow();
         setNativePipOpen(false);
       } else {
-        await openCallPipWindow(isVideo || isCameraEnabled);
+        await getIpcClient().openCallPipWindow(isVideo || isCameraEnabled);
         setNativePipOpen(true);
       }
     } catch (err) {
@@ -371,7 +366,7 @@ export function ActiveCallBar() {
 
   const handleEndCall = async () => {
     try {
-      await endCall();
+      await getIpcClient().endCall();
     } catch (err) {
       console.error("Failed to end call:", err);
       showToast("Không thể kết thúc cuộc gọi", "error");

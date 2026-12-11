@@ -10,7 +10,7 @@ import {
   AlertDialogMedia,
   AlertDialogTitle,
 } from "@/shared/ui/alert-dialog";
-import { resetAppData, wipeLocalData } from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
 import { useUIStore } from "@/stores";
 
 export function WipeConfirmModal() {
@@ -53,9 +53,9 @@ export function WipeConfirmModal() {
             onClick={() => {
               setWipeConfirmOpen(false);
               if (isResetAll) {
-                void resetAppData();
+                void getIpcClient().resetAppData();
               } else {
-                void wipeLocalData();
+                void getIpcClient().wipeLocalData();
               }
             }}
           >

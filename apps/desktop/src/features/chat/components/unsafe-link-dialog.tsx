@@ -1,5 +1,5 @@
 import { ShieldAlert } from "lucide-react";
-import { openExternalUrl } from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -50,7 +50,7 @@ export function UnsafeLinkDialog() {
               onClick={() => {
                 const targetUrl = prompt.url;
                 setUnsafeUrlPrompt(null);
-                void openExternalUrl(targetUrl);
+                void getIpcClient().openExternalUrl(targetUrl);
               }}
             >
               Vẫn mở liên kết

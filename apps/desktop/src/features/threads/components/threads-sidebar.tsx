@@ -14,7 +14,6 @@ import {
 } from "@/shared/ui/alert-dialog";
 import { Button } from "@/shared/ui/button";
 import { HiddenChatPinDialog } from "@/shared/ui/hidden-chat-pin-dialog";
-import { deleteThreadWithFeedback } from "@/shared/commands";
 import type { RecentThreadSearch } from "@/shared/lib/recent-searches";
 import { formatAntiPeekingShortcut } from "@/shared/domain/anti-peeking";
 import {
@@ -34,6 +33,7 @@ import {
   useChatStore,
   useSettingsStore,
   useUIStore,
+  deleteThreadWithFeedback,
 } from "@/stores";
 const CreateGroupDialog = lazy(() =>
   import("./create-group-dialog").then((m) => ({ default: m.CreateGroupDialog })),

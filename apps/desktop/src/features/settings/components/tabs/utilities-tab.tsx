@@ -9,18 +9,7 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import {
-  createQuickMessage,
-  deleteQuickMessages,
-  exportDiagnosticReport,
-  formatIpcError,
-  getScreenshotShortcutInfo,
-  openDiagnosticsDir,
-  spawnMultiProfile,
-  syncQuickMessages,
-  updateQuickMessage,
-  type ScreenshotShortcutInfo,
-} from "@/shared/commands";
+import { formatIpcError, type ScreenshotShortcutInfo, getIpcClient } from "@/shared/api/ipc";
 import { useBusinessStore, useSettingsStore, useUIStore } from "@/stores";
 import type { AutoReplyRule, QuickMessageItem } from "@/shared/types/ipc.generated";
 import { Badge } from "@/shared/ui/badge";
@@ -96,7 +85,8 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
   }, [loadAutoreplyRules]);
 
   useEffect(() => {
-    void getScreenshotShortcutInfo()
+    void getIpcClient()
+      .getScreenshotShortcutInfo()
       .then(setShortcutInfo)
       .catch(() => setShortcutInfo(null));
   }, []);
@@ -119,7 +109,7 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
     setQmSyncing(true);
     setQmBusy(true);
     try {
-      await syncQuickMessages(true);
+      await getIpcClient().syncQuickMessages(true);
       showToast("Đã đồng bộ tin nhắn nhanh với máy chủ", "success");
     } catch (err) {
       showToast(`Không thể đồng bộ tin nhắn nhanh: ${formatIpcError(err)}`, "error");
@@ -137,14 +127,14 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
     setQmBusy(true);
     try {
       if (editingQm) {
-        await updateQuickMessage(editingQm.id, {
+        await getIpcClient().updateQuickMessage(editingQm.id, {
           keyword: normalizedKw,
           title,
           media: { mode: "preserve_existing" },
         });
         showToast("Đã cập nhật tin nhắn nhanh", "success");
       } else {
-        await createQuickMessage({
+        await getIpcClient().createQuickMessage({
           keyword: normalizedKw,
           title,
           media_json: null,
@@ -394,7 +384,7 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
             if (!trimmed) return;
             updateSettings({ multi_profile_name: trimmed });
             setActiveSubView(null);
-            void spawnMultiProfile(trimmed);
+            void getIpcClient().spawnMultiProfile(trimmed);
           }}
           className="flex flex-col gap-3"
         >
@@ -512,7 +502,7 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
                     onClick={async () => {
                       setQmBusy(true);
                       try {
-                        await deleteQuickMessages([item.id]);
+                        await getIpcClient().deleteQuickMessages([item.id]);
                         showToast("Đã xóa tin nhắn nhanh", "success");
                       } catch (err) {
                         showToast(`Không thể xóa tin nhắn nhanh: ${formatIpcError(err)}`, "error");
@@ -635,7 +625,7 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
               type="button"
               variant="ghost"
               size="sm"
-              onClick={() => void spawnMultiProfile(settings.multi_profile_name)}
+              onClick={() => void getIpcClient().spawnMultiProfile(settings.multi_profile_name)}
             >
               Mở lại
             </Button>
@@ -708,7 +698,7 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
               onClick={async () => {
                 setExportingReport(true);
                 try {
-                  const p = await exportDiagnosticReport();
+                  const p = await getIpcClient().exportDiagnosticReport();
                   setLastDiagnosticPath(p);
                   showToast(`Đã xuất báo cáo chẩn đoán: ${p}`, "success");
                 } catch (err) {
@@ -726,9 +716,11 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
               variant="outline"
               size="sm"
               onClick={() => {
-                void openDiagnosticsDir().catch((err) =>
-                  showToast(`Không thể mở thư mục báo cáo: ${formatIpcError(err)}`, "error"),
-                );
+                void getIpcClient()
+                  .openDiagnosticsDir()
+                  .catch((err) =>
+                    showToast(`Không thể mở thư mục báo cáo: ${formatIpcError(err)}`, "error"),
+                  );
               }}
             >
               <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />

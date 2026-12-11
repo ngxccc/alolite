@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ImageOff } from "lucide-react";
-import { fetchMediaImage } from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
 import { Button } from "@/shared/ui/button";
 import { jxlToJpgUrl } from "@/shared/utils/text";
 import { useMediaUrl } from "@/stores";
@@ -57,7 +57,8 @@ export function FeedPhotoThumb({
           onError={() => {
             if (!coreFetchAttempted && normalizedUrl) {
               setCoreFetchAttempted(true);
-              void fetchMediaImage(cacheKey, normalizedUrl)
+              void getIpcClient()
+                .fetchMediaImage(cacheKey, normalizedUrl)
                 .then((ok) => {
                   if (!ok) setFailed(true);
                 })

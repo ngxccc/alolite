@@ -10,14 +10,7 @@ import {
   Share2,
   Users,
 } from "lucide-react";
-import {
-  addPollOption,
-  fetchPollDetailOnce,
-  formatIpcError,
-  lockPoll,
-  sharePoll,
-  votePoll,
-} from "@/shared/commands";
+import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import {
   MAX_POLL_OPTIONS,
   calculateOptionPercent,
@@ -51,7 +44,7 @@ import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { cn } from "cn";
-import { useAuthStore, useContactsStore, usePollStore } from "@/stores";
+import { useAuthStore, useContactsStore, usePollStore, fetchPollDetailOnce } from "@/stores";
 import { PollVotersDialog } from "./poll-voters-dialog";
 
 interface PollActivityPillProps {
@@ -251,7 +244,7 @@ export function PollCard({
     const nextSelection = computeNextVoteSelection(poll, optionId);
     setPending(poll.poll_id, true);
     try {
-      await votePoll(poll.poll_id, nextSelection);
+      await getIpcClient().votePoll(poll.poll_id, nextSelection);
     } catch (err) {
       recordActionFailure(poll.poll_id, formatPollErrorMessage(formatIpcError(err)));
     } finally {
@@ -263,7 +256,7 @@ export function PollCard({
     if (!draftSelection || !hasBatchChanges || voteLocked || isPending) return;
     setPending(poll.poll_id, true);
     try {
-      await votePoll(poll.poll_id, draftSelection);
+      await getIpcClient().votePoll(poll.poll_id, draftSelection);
       setDraftSelection(null);
     } catch (err) {
       recordActionFailure(poll.poll_id, formatPollErrorMessage(formatIpcError(err)));
@@ -279,7 +272,7 @@ export function PollCard({
     if (!clean) return;
     setPending(poll.poll_id, true);
     try {
-      await addPollOption(poll.poll_id, [clean], activeSelection);
+      await getIpcClient().addPollOption(poll.poll_id, [clean], activeSelection);
       setNewOptionText("");
       setShowAddOption(false);
       setDraftSelection(null);
@@ -294,7 +287,7 @@ export function PollCard({
     if (isClosedOrExpired || isPending) return;
     setPending(poll.poll_id, true);
     try {
-      await sharePoll(poll.poll_id);
+      await getIpcClient().sharePoll(poll.poll_id);
     } catch (err) {
       recordActionFailure(poll.poll_id, formatPollErrorMessage(formatIpcError(err)));
     } finally {
@@ -306,7 +299,7 @@ export function PollCard({
     if (!canLock || isPending) return;
     setPending(poll.poll_id, true);
     try {
-      await lockPoll(poll.poll_id);
+      await getIpcClient().lockPoll(poll.poll_id);
       setLockDialogOpen(false);
     } catch (err) {
       recordActionFailure(poll.poll_id, formatPollErrorMessage(formatIpcError(err)));

@@ -26,7 +26,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/shared/ui/dropdown-menu";
-import { logout } from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { cn } from "cn";
@@ -170,7 +170,7 @@ function SettingsMenu({ isDark }: { isDark: boolean }) {
 
         <DropdownMenuSeparator />
 
-        <DropdownMenuItem variant="destructive" onClick={() => void logout()}>
+        <DropdownMenuItem variant="destructive" onClick={() => void getIpcClient().logout()}>
           <LogOut className="h-4 w-4 shrink-0 opacity-80" />
           Đăng xuất
         </DropdownMenuItem>

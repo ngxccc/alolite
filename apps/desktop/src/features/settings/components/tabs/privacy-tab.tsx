@@ -1,11 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, RefreshCw } from "lucide-react";
-import {
-  fetchAccountSettings,
-  formatIpcError,
-  updateAccountPrivacySetting,
-  updateTwoFactorSetting,
-} from "@/shared/commands";
+import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import { formatAntiPeekingShortcut } from "@/shared/domain/anti-peeking";
 import type { HiddenChatPinMode } from "@/shared/domain/hidden-chat-pin";
 import type { AccountPrivacyPatch } from "@/shared/types/ipc.generated";
@@ -49,7 +44,7 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
       setSyncing(true);
       setSyncError(null);
       try {
-        const remote = await fetchAccountSettings();
+        const remote = await getIpcClient().fetchAccountSettings();
         if (remote.two_factor_enabled !== undefined && remote.two_factor_enabled !== null) {
           setTwoFactorEnabled(remote.two_factor_enabled);
         }
@@ -78,7 +73,7 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
       setPendingPatch((prev) => ({ ...prev, ...optimistic }));
     }
     try {
-      await updateAccountPrivacySetting(patch);
+      await getIpcClient().updateAccountPrivacySetting(patch);
     } catch (err) {
       const msg = formatIpcError(err);
       setSyncError(msg);
@@ -101,7 +96,7 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
     setTwoFactorPending(true);
     setSyncError(null);
     try {
-      const outcome = await updateTwoFactorSetting(nextEnabled, null);
+      const outcome = await getIpcClient().updateTwoFactorSetting(nextEnabled, null);
       if (outcome.status === "completed") {
         setTwoFactorEnabled(outcome.enabled);
         showToast(

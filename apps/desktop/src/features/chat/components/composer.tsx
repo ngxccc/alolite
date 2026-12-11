@@ -20,18 +20,8 @@ import {
   serializeTiptapJson,
   type ComposerFormatStyle,
 } from "@/features/chat/utils/composer-formatting";
-import {
-  parseLinkPreview,
-  pickAndSendAttachment,
-  pickAndSendGifFile,
-  sendAttachmentBytes,
-  sendGif,
-  sendMessage,
-  sendQuote,
-  sendSticker,
-  sendTyping,
-  suggestComposerStickers,
-} from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
+import { pickAndSendAttachment, pickAndSendGifFile } from "../utils/attachments";
 import type { Thread } from "@/shared/types/ipc.generated";
 import { Alert, AlertDescription } from "@/shared/ui/alert";
 import { Button } from "@/shared/ui/button";
@@ -212,7 +202,7 @@ export function Composer({ thread }: ComposerProps) {
         const activeThread = threadRef.current;
         if (now - lastTypingAt.current > 3500 && nextText.trim().length > 0) {
           lastTypingAt.current = now;
-          void sendTyping(activeThread.id, activeThread.is_group);
+          void getIpcClient().sendTyping(activeThread.id, activeThread.is_group);
         }
       }
     },
@@ -333,7 +323,7 @@ export function Composer({ thread }: ComposerProps) {
   useEffect(() => {
     if (!firstUrl || linkMetadataCache[firstUrl]) return;
     const t = window.setTimeout(() => {
-      void parseLinkPreview(firstUrl);
+      void getIpcClient().parseLinkPreview(firstUrl);
     }, 220);
     return () => window.clearTimeout(t);
   }, [firstUrl, linkMetadataCache]);
@@ -367,7 +357,7 @@ export function Composer({ thread }: ComposerProps) {
     if (matched === lastSuggestedKeyword.current) return;
     const t = window.setTimeout(() => {
       lastSuggestedKeyword.current = matched;
-      void suggestComposerStickers(matched);
+      void getIpcClient().suggestComposerStickers(matched);
     }, 260);
     return () => window.clearTimeout(t);
   }, [
@@ -394,16 +384,28 @@ export function Composer({ thread }: ComposerProps) {
       }
       clearThreadDraft(thread.id);
       if (quoted) {
-        await sendQuote(
+        await getIpcClient().sendQuote(
           thread.id,
           clean || `[Tệp đính kèm: ${fileName}]`,
           quoted,
           thread.is_group,
           clean ? outgoingMentions : [],
         );
-        await sendAttachmentBytes(thread.id, thread.is_group, fileName, Array.from(bytes), "");
+        await getIpcClient().sendAttachmentBytes(
+          thread.id,
+          thread.is_group,
+          fileName,
+          Array.from(bytes),
+          "",
+        );
       } else {
-        await sendAttachmentBytes(thread.id, thread.is_group, fileName, Array.from(bytes), clean);
+        await getIpcClient().sendAttachmentBytes(
+          thread.id,
+          thread.is_group,
+          fileName,
+          Array.from(bytes),
+          clean,
+        );
       }
       return;
     }
@@ -416,9 +418,9 @@ export function Composer({ thread }: ComposerProps) {
     if (replyingTo) {
       const quoted = replyingTo;
       setReplyingTo(null);
-      await sendQuote(thread.id, clean, quoted, thread.is_group, outgoingMentions);
+      await getIpcClient().sendQuote(thread.id, clean, quoted, thread.is_group, outgoingMentions);
     } else {
-      await sendMessage(thread.id, clean, thread.is_group, outgoingMentions);
+      await getIpcClient().sendMessage(thread.id, clean, thread.is_group, outgoingMentions);
     }
   };
 
@@ -574,7 +576,7 @@ export function Composer({ thread }: ComposerProps) {
         showStickerSuggestions={text.trim().length >= 2}
         onPickSuggestedSticker={(item) => {
           recordRecentSticker(item);
-          void sendSticker(
+          void getIpcClient().sendSticker(
             thread.id,
             item.sticker_id,
             item.cate_id,
@@ -602,7 +604,7 @@ export function Composer({ thread }: ComposerProps) {
         stickerOpen={stickerOpen}
         onStickerOpenChange={setStickerOpen}
         onPickSticker={(item) => {
-          void sendSticker(
+          void getIpcClient().sendSticker(
             thread.id,
             item.sticker_id,
             item.cate_id,
@@ -612,7 +614,7 @@ export function Composer({ thread }: ComposerProps) {
         }}
         onPickEmoji={handlePickEmoji}
         onPickGif={(gif) => {
-          void sendGif(thread.id, gif, thread.is_group);
+          void getIpcClient().sendGif(thread.id, gif, thread.is_group);
         }}
         onPickGifFile={() => {
           setStickerOpen(false);
@@ -664,7 +666,9 @@ export function Composer({ thread }: ComposerProps) {
                     variant="ghost"
                     size="icon-lg"
                     aria-label="Gửi Like nhanh"
-                    onClick={() => void sendMessage(thread.id, "👍", thread.is_group)}
+                    onClick={() =>
+                      void getIpcClient().sendMessage(thread.id, "👍", thread.is_group)
+                    }
                     className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-warning transition hover:scale-110 hover:bg-transparent active:scale-95"
                   >
                     <ThumbsUp className="size-5.5 fill-warning" aria-hidden="true" />

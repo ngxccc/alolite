@@ -6,8 +6,6 @@ import { useCallStore } from "./use-call-store";
 import { useChatStore } from "./use-chat-store";
 import { useContactsStore } from "./use-contacts-store";
 import { useMediaCacheStore } from "./use-media-cache-store";
-import { resetBoardInFlightCache } from "@/shared/commands/board";
-import { resetPollInFlightCache } from "@/shared/commands/polls";
 import { usePickerCatalogStore } from "./use-picker-catalog-store";
 import { useBoardStore } from "./use-board-store";
 import { usePollStore } from "./use-poll-store";
@@ -25,10 +23,8 @@ export function resetAccountSession(options: ResetAccountSessionOptions = {}): v
   useMediaCacheStore.getState().resetMediaCache();
   usePickerCatalogStore.getState().resetPickerCatalog();
   useBoardStore.getState().resetBoard();
-  resetBoardInFlightCache();
   usePollStore.getState().resetPolls();
   useBusinessStore.getState().resetBusiness();
-  resetPollInFlightCache();
   useCallStore.getState().resetCall();
   useSettingsStore.getState().resetAccountSettings();
 

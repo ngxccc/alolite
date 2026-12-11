@@ -12,14 +12,16 @@ import {
   WebCodecsH264Decoder,
 } from "@/features/call/lib/webcodecs-h264-decoder";
 import { WebGlYuvRenderer } from "@/features/call/lib/webgl-yuv-renderer";
-import { setCallVideoPassthrough, subscribeCallVideoStream } from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
 
 const DEFAULT_DEPS: CallVideoStreamControllerDeps = {
   createRenderer: (canvas) => new WebGlYuvRenderer(canvas),
   createDecoder: (options) => new WebCodecsH264Decoder(options),
   isH264Supported: isWebCodecsH264Supported,
-  subscribeStream: subscribeCallVideoStream,
-  disablePassthrough: () => setCallVideoPassthrough(false),
+  subscribeStream: (
+    ...args: Parameters<ReturnType<typeof getIpcClient>["subscribeCallVideoStream"]>
+  ) => getIpcClient().subscribeCallVideoStream(...args),
+  disablePassthrough: () => getIpcClient().setCallVideoPassthrough(false),
   parseFrame: parseVideoWireFrame,
 };
 

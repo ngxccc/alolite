@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { AlertCircle, Check } from "lucide-react";
-import { formatIpcError, inviteGroupMembers } from "@/shared/commands";
+import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import { isCloudThread } from "@/shared/domain/threads";
 import type { Thread } from "@/shared/types/ipc.generated";
 import { matchesVnQuery } from "@/shared/utils/text";
@@ -89,7 +89,7 @@ export function AddGroupMembersDialog({ open, onOpenChange, thread }: AddGroupMe
     setSubmitting(true);
     setError(null);
     try {
-      await inviteGroupMembers(thread.id, selectedIds);
+      await getIpcClient().inviteGroupMembers(thread.id, selectedIds);
       showToast(`Đã thêm ${selectedIds.length} thành viên vào nhóm`, "success");
       resetAndClose();
     } catch (err) {

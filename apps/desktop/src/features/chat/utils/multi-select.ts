@@ -8,7 +8,7 @@ export type {
   SelectionSummary,
   SequentialBatchResult,
 } from "./multi-select.types";
-import { formatIpcError } from "@/shared/commands";
+import { formatIpcError } from "@/shared/api/ipc";
 import {
   classifyMessageBubble,
   isOaMessage,

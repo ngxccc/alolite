@@ -11,7 +11,7 @@ import {
 } from "@/shared/domain/threads";
 import { Check, PanelLeft, PanelRight, Phone, Star, Tag, Users, Video, X } from "lucide-react";
 import type { Thread } from "@/shared/types/ipc.generated";
-import { setThreadLabel } from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { Button } from "@/shared/ui/button";
 import {
@@ -217,7 +217,7 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
                             <DropdownMenuItem
                               key={lbl.id}
                               onClick={() =>
-                                void setThreadLabel(
+                                void getIpcClient().setThreadLabel(
                                   thread.id,
                                   thread.is_group,
                                   assigned ? null : lbl.id,
@@ -242,7 +242,9 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
                         <>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem
-                            onClick={() => void setThreadLabel(thread.id, thread.is_group, null)}
+                            onClick={() =>
+                              void getIpcClient().setThreadLabel(thread.id, thread.is_group, null)
+                            }
                           >
                             <X className="h-3.5 w-3.5" aria-hidden="true" /> Bỏ phân loại
                           </DropdownMenuItem>

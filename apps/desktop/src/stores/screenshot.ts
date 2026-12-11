@@ -1,5 +1,4 @@
-import { formatIpcError, type CapturedScreenshot } from "@/shared/api/ipc";
-import { captureRegionScreenshot } from "@/shared/commands/system";
+import { formatIpcError, getIpcClient, type CapturedScreenshot } from "@/shared/api/ipc";
 import type { Thread } from "@/shared/types/ipc.generated";
 import { useAuthStore } from "./use-auth-store";
 import { useChatStore } from "./use-chat-store";
@@ -73,7 +72,7 @@ export async function triggerRegionScreenshot(): Promise<boolean> {
 
   chat.setScreenshotCapturing(true);
   try {
-    const captured = await captureRegionScreenshot();
+    const captured = await getIpcClient().captureRegionScreenshot();
     if (!captured) {
       return false;
     }

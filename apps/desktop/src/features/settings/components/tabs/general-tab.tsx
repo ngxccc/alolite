@@ -1,5 +1,5 @@
 import { FolderOpen } from "lucide-react";
-import { openPathInOs, pickDirectory } from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
 import { Button } from "@/shared/ui/button";
 import { RowDivider, SectionHeading, SettingCard, SwitchRow } from "../primitives";
 import type { SettingsTabProps } from "../types";
@@ -65,7 +65,10 @@ export function GeneralTab({ settings, updateSettings }: SettingsTabProps) {
               variant="outline"
               size="sm"
               onClick={async () => {
-                const dir = await pickDirectory("Chọn thư mục lưu file");
+                const dir = await getIpcClient().pickFile({
+                  directory: true,
+                  title: "Chọn thư mục lưu file",
+                });
                 if (dir) updateSettings({ download_dir: dir });
               }}
             >
@@ -74,7 +77,7 @@ export function GeneralTab({ settings, updateSettings }: SettingsTabProps) {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => void openPathInOs(settings.download_dir)}
+              onClick={() => void getIpcClient().openPathInOs(settings.download_dir)}
             >
               Mở thư mục
             </Button>

@@ -1,4 +1,4 @@
-import { useUIStore } from "@/stores";
+import { useUIStore, openSafeExternalUrl } from "@/stores";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   Download,
@@ -15,12 +15,7 @@ import {
   RotateCw,
   Video,
 } from "lucide-react";
-import {
-  downloadFile,
-  fetchStickerDetail,
-  openExternalUrl,
-  openSafeExternalUrl,
-} from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
 import type { ChatMessage } from "@/shared/types/ipc.generated";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
@@ -46,7 +41,7 @@ export function StickerMessageMedia({ msg }: { msg: ChatMessage }) {
     if (!sid || detail) return;
     if (cid === 0 && sid >= 1 && sid <= 30) return;
     if (!usePickerCatalogStore.getState().beginStickerDetailFetch(sid)) return;
-    void fetchStickerDetail(sid);
+    void getIpcClient().fetchStickerDetail(sid);
   }, [sid, cid, detail]);
 
   if (!sid) return null;
@@ -290,7 +285,7 @@ export function VideoMessageMedia({
           onClick={() => {
             if (!inlineVideoSupported) {
               if (blockedClick) {
-                void openExternalUrl(videoUrl);
+                void getIpcClient().openExternalUrl(videoUrl);
               } else {
                 setBlockedClick(true);
                 onNotify(unsupportedMessage);
@@ -345,7 +340,11 @@ export function VideoMessageMedia({
             "flex h-auto w-fit items-center gap-1 p-0 text-xs text-muted-foreground hover:bg-transparent hover:text-foreground",
             flush && "px-3 pt-1.5 pb-0.5",
           )}
-          onClick={() => void downloadFile(videoUrl, fileName, downloadDir).catch(() => undefined)}
+          onClick={() =>
+            void getIpcClient()
+              .downloadFile(videoUrl, fileName, downloadDir)
+              .catch(() => undefined)
+          }
         >
           <Download className="h-3.5 w-3.5" />
           Tải xuống
@@ -398,9 +397,9 @@ export function FileMessageMedia({
         title="Tải xuống"
         className={cn("h-7 w-7 shrink-0", !flush && "text-foreground")}
         onClick={() =>
-          void downloadFile(msg.link_url!, msg.link_title ?? "attachment", downloadDir).catch(
-            () => undefined,
-          )
+          void getIpcClient()
+            .downloadFile(msg.link_url!, msg.link_title ?? "attachment", downloadDir)
+            .catch(() => undefined)
         }
       >
         <Download className="h-4 w-4" />

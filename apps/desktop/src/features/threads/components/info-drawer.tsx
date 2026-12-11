@@ -28,21 +28,7 @@ import {
   UserX,
   X,
 } from "lucide-react";
-import {
-  acceptFriend,
-  addFriend,
-  addGroupAdmin,
-  changeGroupOwner,
-  deleteThreadWithFeedback,
-  formatIpcError,
-  openSafeExternalUrl,
-  rejectFriend,
-  removeGroupAdmin,
-  removeGroupMember,
-  setContactAlias,
-  undoFriend,
-  updateGroupName,
-} from "@/shared/commands";
+import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import { AddGroupMembersDialog } from "./add-group-members-dialog";
 import { GroupManagePanel } from "./group-manage-panel";
 import { GroupRoleKeyBadge, GroupRoleLabel } from "@/shared/ui/group-role-badge";
@@ -80,6 +66,8 @@ import {
   useUIStore,
   type ImageViewerState,
   type InfoDrawerMediaTab,
+  deleteThreadWithFeedback,
+  openSafeExternalUrl,
 } from "@/stores";
 import { extractThreadSharedMedia } from "@/shared/domain/messages";
 import {
@@ -387,10 +375,10 @@ export function InfoDrawer() {
     const handleToggleAdmin = async (memberId: string, isCurrentlyAdmin: boolean) => {
       try {
         if (isCurrentlyAdmin) {
-          await removeGroupAdmin(thread.id, memberId);
+          await getIpcClient().removeGroupAdmin(thread.id, memberId);
           showToast("Đã gỡ quyền phó nhóm", "success");
         } else {
-          await addGroupAdmin(thread.id, memberId);
+          await getIpcClient().addGroupAdmin(thread.id, memberId);
           showToast("Đã chỉ định phó nhóm", "success");
         }
       } catch (err) {
@@ -404,10 +392,10 @@ export function InfoDrawer() {
       setMemberActionConfirm(null);
       try {
         if (target.kind === "kick") {
-          await removeGroupMember(thread.id, target.memberId);
+          await getIpcClient().removeGroupMember(thread.id, target.memberId);
           showToast(`Đã mời ${target.memberName} ra khỏi nhóm`, "success");
         } else {
-          await changeGroupOwner(thread.id, target.memberId);
+          await getIpcClient().changeGroupOwner(thread.id, target.memberId);
           showToast(`Đã chuyển quyền trưởng nhóm cho ${target.memberName}`, "success");
         }
       } catch (err) {
@@ -516,7 +504,7 @@ export function InfoDrawer() {
                           type="button"
                           variant="default"
                           size="xs"
-                          onClick={() => void addFriend(m.id, displayName)}
+                          onClick={() => void getIpcClient().addFriend(m.id, displayName)}
                           className="h-7 shrink-0 px-2.5 text-xs"
                         >
                           Kết bạn
@@ -858,7 +846,7 @@ export function InfoDrawer() {
               <Button
                 variant="default"
                 size="sm"
-                onClick={() => void addFriend(thread.id, thread.name)}
+                onClick={() => void getIpcClient().addFriend(thread.id, thread.name)}
               >
                 <UserPlus className="h-3.5 w-3.5" /> Kết bạn
               </Button>
@@ -868,14 +856,14 @@ export function InfoDrawer() {
                 <Button
                   variant="default"
                   size="sm"
-                  onClick={() => void acceptFriend(thread.id, thread.name)}
+                  onClick={() => void getIpcClient().acceptFriend(thread.id, thread.name)}
                 >
                   <UserCheck className="h-3.5 w-3.5" /> Đồng ý
                 </Button>
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => void rejectFriend(thread.id, thread.name)}
+                  onClick={() => void getIpcClient().rejectFriend(thread.id, thread.name)}
                 >
                   <UserX className="h-3.5 w-3.5" /> Từ chối
                 </Button>
@@ -885,7 +873,7 @@ export function InfoDrawer() {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => void undoFriend(thread.id, thread.name)}
+                onClick={() => void getIpcClient().undoFriend(thread.id, thread.name)}
               >
                 Thu hồi lời mời
               </Button>
@@ -1154,7 +1142,8 @@ export function InfoDrawer() {
                   const next = groupNameDraft.trim();
                   if (!next || renamingGroup) return;
                   setRenamingGroup(true);
-                  void updateGroupName(thread.id, next)
+                  void getIpcClient()
+                    .updateGroupName(thread.id, next)
                     .then(() => {
                       setRenameDialogOpen(false);
                       showToast("Đã cập nhật tên nhóm", "success");
@@ -1196,7 +1185,7 @@ export function InfoDrawer() {
           friendId={thread.id}
           displayName={thread.name || thread.id}
           currentAlias={contactAliases[thread.id] ?? ""}
-          onSave={setContactAlias}
+          onSave={(friendId, alias) => getIpcClient().setContactAlias(friendId, alias)}
         />
       )}
     </aside>

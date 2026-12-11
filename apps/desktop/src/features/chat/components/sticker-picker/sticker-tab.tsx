@@ -12,12 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "cn";
-import {
-  fetchOwnedStickerPacks,
-  fetchStickerPack,
-  fetchStickerStore,
-  searchStickers,
-} from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
 import type { StickerItem, StickerPackInfo } from "@/shared/types/ipc.generated";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
@@ -71,14 +66,14 @@ export function StickerTab({
 
   useEffect(() => {
     if (ownedStickerPacks.length === 0) {
-      void fetchOwnedStickerPacks();
+      void getIpcClient().fetchOwnedStickerPacks();
     }
   }, [ownedStickerPacks.length]);
 
   useEffect(() => {
     if (subView === "store" && stickerStorePacks.length === 0) {
       setStickerStoreLoading(true);
-      void fetchStickerStore();
+      void getIpcClient().fetchStickerStore();
     }
   }, [subView, stickerStorePacks.length, setStickerStoreLoading]);
 
@@ -87,7 +82,7 @@ export function StickerTab({
     if (!trimmed) return;
     const timer = window.setTimeout(() => {
       setStickerSearchLoading(true);
-      void searchStickers(trimmed);
+      void getIpcClient().searchStickers(trimmed);
     }, 260);
     return () => window.clearTimeout(timer);
   }, [stickerQuery, setStickerSearchLoading]);
@@ -118,7 +113,7 @@ export function StickerTab({
   useEffect(() => {
     if (subView !== null) return;
     for (const p of selectPacksToPrefetch(resolvedPacks, 3)) {
-      void fetchStickerPack(p.id, p.name);
+      void getIpcClient().fetchStickerPack(p.id, p.name);
     }
   }, [subView, resolvedPacks]);
 
@@ -137,12 +132,12 @@ export function StickerTab({
         onDownload={(pack) => {
           addLocalStickerPack(pack);
           if (!stickerPackItems[pack.id]) {
-            void fetchStickerPack(pack.id, pack.name);
+            void getIpcClient().fetchStickerPack(pack.id, pack.name);
           }
         }}
         onOpenPack={(pack) => {
           if (!stickerPackItems[pack.id]) {
-            void fetchStickerPack(pack.id, pack.name);
+            void getIpcClient().fetchStickerPack(pack.id, pack.name);
           }
           onSubViewChange(null);
           onActiveSectionKeyChange(String(pack.id));
@@ -170,7 +165,7 @@ export function StickerTab({
       onSearchSubmit={(q) => {
         if (!q.trim()) return;
         setStickerSearchLoading(true);
-        void searchStickers(q.trim());
+        void getIpcClient().searchStickers(q.trim());
       }}
       searchResults={stickerSearchResults}
       searchLoading={stickerSearchLoading}
@@ -178,7 +173,7 @@ export function StickerTab({
       onSelectPack={(pack) => {
         onActiveSectionKeyChange(pack.key);
         if (typeof pack.id === "number" && pack.items.length === 0) {
-          void fetchStickerPack(pack.id, pack.name);
+          void getIpcClient().fetchStickerPack(pack.id, pack.name);
         }
       }}
       onPickSticker={handleSelectSticker}

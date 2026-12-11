@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { AlertCircle, Check } from "lucide-react";
-import { createGroup, formatIpcError } from "@/shared/commands";
+import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import { isCloudThread } from "@/shared/domain/threads";
 import { matchesVnQuery } from "@/shared/utils/text";
 import { Alert, AlertDescription } from "@/shared/ui/alert";
@@ -83,7 +83,7 @@ export function CreateGroupDialog({ open, onOpenChange }: CreateGroupDialogProps
     setSubmitting(true);
     setError(null);
     try {
-      await createGroup(name.trim(), selectedIds);
+      await getIpcClient().createGroup(name.trim(), selectedIds);
       showToast("Đã tạo nhóm", "info");
       handleOpenChange(false);
     } catch (err) {

@@ -1,5 +1,5 @@
 import { ArrowDownToLine, X } from "lucide-react";
-import { downloadAndApplyUpdate } from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
 import { Button } from "@/shared/ui/button";
 import { useUIStore } from "@/stores";
 
@@ -46,7 +46,7 @@ export function UpdateBanner() {
             size="xs"
             variant="default"
             onClick={() =>
-              void downloadAndApplyUpdate(
+              void getIpcClient().downloadAndApplyUpdate(
                 updateInfo.download_url!,
                 updateInfo.asset_name ?? "alolite",
                 updateInfo.latest_version,

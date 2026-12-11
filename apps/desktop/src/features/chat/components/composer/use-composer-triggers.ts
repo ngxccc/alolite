@@ -15,7 +15,7 @@ import {
   findActiveQuickMessageTrigger,
   type ActiveQuickMessageTrigger,
 } from "@/features/chat/utils/composer-quick-messages";
-import { loadGroupHistory } from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
 import type { QuickMessageItem, Thread } from "@/shared/types/ipc.generated";
 
 interface UseComposerTriggersOptions {
@@ -82,7 +82,9 @@ export function useComposerTriggers({
       !requestedRosterRef.current.has(thread.id)
     ) {
       requestedRosterRef.current.add(thread.id);
-      void loadGroupHistory(thread.id, true, thread.messages.length, false);
+      void (getIpcClient().isTauriRuntime()
+        ? getIpcClient().loadGroupHistory(thread.id, true, thread.messages.length, false)
+        : Promise.resolve());
     }
   }, [
     canSuggestMentions,
