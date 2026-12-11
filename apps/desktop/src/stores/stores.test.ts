@@ -222,8 +222,8 @@ describe("Domain Stores Architecture", () => {
 
     useMediaCacheStore.getState().trimForBackground(8);
     expect(useMediaCacheStore.getState().mediaOrder.length).toBe(8);
-    expect(useMediaCacheStore.getState().mediaCache["k39"]).toBe("asset://img/39.png");
-    expect(useMediaCacheStore.getState().mediaCache["k0"]).toBeUndefined();
+    expect(useMediaCacheStore.getState().mediaCache.k39).toBe("asset://img/39.png");
+    expect(useMediaCacheStore.getState().mediaCache.k0).toBeUndefined();
     expect(Object.keys(useMediaCacheStore.getState().linkMetadataCache).length).toBe(8);
   });
 
