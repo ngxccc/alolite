@@ -11,7 +11,7 @@ import { compareNumericIds, isCloudThread } from "@/shared/domain/threads";
 import { canPinThreadMessages, resolvePinnedBoardKind } from "@/shared/domain/board";
 import { unpinMessage } from "@/shared/commands/board";
 import type { GroupBoardTab } from "@/stores/types";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
 import { cn } from "cn";
 import { dayKey, matchesVnQuery } from "@/shared/utils/text";
@@ -26,7 +26,7 @@ import {
   useSettingsStore,
   useUIStore,
 } from "@/stores";
-import { Composer } from "./composer";
+const Composer = lazy(() => import("./composer").then((m) => ({ default: m.Composer })));
 import { ChatHeader } from "./chat-header";
 import { PinnedBar } from "./pinned-bar";
 import { DateDivider } from "./date-divider";
@@ -487,7 +487,16 @@ export function ChatArea() {
           selectionSummary={selectionSummary}
         />
       ) : (
-        <Composer key={thread.id} thread={thread} />
+        <Suspense
+          fallback={
+            <div
+              className="h-[88px] shrink-0 border-t border-border/60 bg-background/80"
+              aria-hidden="true"
+            />
+          }
+        >
+          <Composer key={thread.id} thread={thread} />
+        </Suspense>
       )}
       {seenStatusMsg ? (
         <SeenStatusDialog

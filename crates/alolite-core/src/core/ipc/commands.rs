@@ -8,7 +8,8 @@ use crate::protocol::{
     SavePersonalTodoRequest, UpdateGroupPinsRequest,
 };
 
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(tag = "type", content = "payload")]
 pub enum CoreCommand {
     RequestQr,
@@ -475,7 +476,8 @@ pub enum CoreCommand {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(tag = "type", content = "payload")]
 pub enum BusinessCommand {
     GetBizAccount {

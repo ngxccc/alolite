@@ -28,7 +28,8 @@ impl CoreErrorCode {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct CoreErrorDto {
     pub code: CoreErrorCode,
     pub message: String,

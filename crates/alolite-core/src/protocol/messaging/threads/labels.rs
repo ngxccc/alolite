@@ -12,7 +12,8 @@ use crate::protocol::wire::{
 
 const MAX_VERSION_CONFLICT_RETRIES: usize = 2;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct ConversationLabel {
     pub id: u32,
     pub text: String,
@@ -21,7 +22,8 @@ pub struct ConversationLabel {
     pub conversations: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct ConversationLabelsSnapshot {
     pub labels: Vec<ConversationLabel>,
     pub version: i64,

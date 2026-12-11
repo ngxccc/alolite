@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct StickerPackInfo {
     pub id: u64,
     pub name: String,
@@ -9,7 +10,8 @@ pub struct StickerPackInfo {
     pub icon_url: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct StickerItem {
     pub sticker_id: u64,
     pub cate_id: u64,

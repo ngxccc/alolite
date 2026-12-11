@@ -30,7 +30,8 @@ impl RecallPolicy {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct ChatMessage {
     #[serde(default)]
     pub kind: MessageKind,

@@ -147,6 +147,20 @@ impl StoreHandle {
         }
     }
 
+    /// Drops idle SQLite reader connections and runs `PRAGMA shrink_memory` on active pools.
+    pub fn shrink_memory(&self) {
+        let pools: Vec<Arc<SqliteStorePool>> = self
+            .pools
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect();
+        for pool in pools {
+            pool.shrink_memory();
+        }
+    }
+
     pub fn set_preserve_recalled(&self, preserve: bool) {
         self.preserve_recalled.store(preserve, Ordering::Relaxed);
     }

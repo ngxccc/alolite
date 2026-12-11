@@ -6,7 +6,8 @@ use super::mentions::{classify_message_mention, MentionDetection};
 use crate::protocol::messaging::model::MessageKind;
 use crate::protocol::messaging::threads::ChatMessage;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(default)]
 pub struct UnreadReactionState {
     pub msg_id: String,
@@ -16,7 +17,8 @@ pub struct UnreadReactionState {
     pub sender_name: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct UnreadState {
     /// None means that no authoritative read point has been received.
     pub last_seen_id: Option<String>,

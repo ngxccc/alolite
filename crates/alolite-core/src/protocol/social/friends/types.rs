@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub enum FriendshipStatus {
     #[default]
     Unknown,
@@ -11,7 +12,8 @@ pub enum FriendshipStatus {
     Stranger,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct PhoneLookupResult {
     pub user_id: String,
     pub display_name: String,
@@ -23,7 +25,8 @@ pub struct PhoneLookupResult {
     pub friendship: FriendshipStatus,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct UserProfileDetail {
     pub user_id: String,
     pub display_name: String,
@@ -49,7 +52,8 @@ pub struct UserProfileDetail {
 }
 
 /// One incoming friend request from `/api/friend/requested/list` (cmd `12203`).
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct IncomingFriendRequest {
     pub user_id: String,
     pub display_name: String,

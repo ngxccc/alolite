@@ -1,19 +1,20 @@
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 use super::FRAME_SAMPLES;
 #[cfg(all(alolite_call_native, target_os = "linux"))]
 use super::{CHANNELS, PLAYBACK_TLENGTH_BYTES, SAMPLE_RATE_HZ};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum AudioDeviceKind {
     Input,
     Output,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct AudioDeviceInfo {
     pub id: String,
     pub name: String,
@@ -21,7 +22,8 @@ pub struct AudioDeviceInfo {
     pub is_default: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct AudioDeviceList {
     pub inputs: Vec<AudioDeviceInfo>,
     pub outputs: Vec<AudioDeviceInfo>,

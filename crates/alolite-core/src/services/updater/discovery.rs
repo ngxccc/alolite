@@ -153,7 +153,8 @@ pub struct GitHubReleaseMetadata {
     pub sha256sums_url: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct UpdateCheckResult {
     pub current_version: String,
     pub latest_version: String,

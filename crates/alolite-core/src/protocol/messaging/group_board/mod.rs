@@ -16,9 +16,8 @@ pub const GROUP_TOPIC_TYPE_MESSAGE: i32 = 2;
 pub const GROUP_TOPIC_TYPE_POLL: i32 = 3;
 pub const ERROR_CODE_INVALID_GROUP: i64 = 161;
 
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type,
-)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum BoardItemKind {
     #[default]
@@ -50,9 +49,8 @@ impl BoardItemKind {
     }
 }
 
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type,
-)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum ReminderRepeatMode {
     #[default]
@@ -88,7 +86,8 @@ impl ReminderRepeatMode {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct BoardTopic {
     pub topic_id: String,
     pub group_id: String,
@@ -113,7 +112,8 @@ pub struct BoardTopic {
     pub raw_params_json: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct PinnedTopicEntry {
     pub topic_id: String,
     pub kind: BoardItemKind,
@@ -124,7 +124,8 @@ pub struct PinnedTopicEntry {
     pub raw_params_json: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct GroupBoardPage {
     pub topics: Vec<BoardTopic>,
     pub pinned_topics: Vec<PinnedTopicEntry>,
@@ -132,14 +133,16 @@ pub struct GroupBoardPage {
     pub total_count: u32,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct ReminderResponses {
     pub event_id: String,
     pub accept_members: Vec<String>,
     pub reject_members: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct ListGroupBoardRequest {
     pub group_id: String,
     #[serde(default)]
@@ -173,7 +176,8 @@ impl ListGroupBoardRequest {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct SaveGroupTopicRequest {
     pub group_id: String,
     #[serde(default)]
@@ -232,7 +236,8 @@ impl SaveGroupTopicRequest {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum GroupPinAction {
     Pin {
@@ -253,7 +258,8 @@ pub enum GroupPinAction {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct UpdateGroupPinsRequest {
     pub group_id: String,
     pub action: GroupPinAction,

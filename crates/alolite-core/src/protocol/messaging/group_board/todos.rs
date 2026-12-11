@@ -15,7 +15,8 @@ use super::{
     GROUP_TOPIC_TYPE_NOTE_OR_REMINDER, UNSET_SCHEDULE,
 };
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct OneOnOneReminder {
     pub reminder_id: String,
     pub thread_id: String,
@@ -31,7 +32,8 @@ pub struct OneOnOneReminder {
     pub raw_object_data_json: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct SaveOneOnOneReminderRequest {
     pub thread_id: String,
     #[serde(default)]
@@ -68,7 +70,8 @@ impl SaveOneOnOneReminderRequest {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct PersonalTodo {
     pub todo_id: String,
     pub creator_id: String,
@@ -83,7 +86,8 @@ pub struct PersonalTodo {
     pub raw_extra_json: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct SavePersonalTodoRequest {
     #[serde(default)]
     pub todo_id: Option<String>,
@@ -128,7 +132,8 @@ impl SavePersonalTodoRequest {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct PersonalTodoVerifyPage {
     pub todos: Vec<PersonalTodo>,
     pub scroll_id: String,

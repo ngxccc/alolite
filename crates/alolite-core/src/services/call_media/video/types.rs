@@ -355,7 +355,8 @@ pub trait VideoDecoderBackend: Send {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct CameraDeviceInfo {
     pub id: String,
     pub name: String,

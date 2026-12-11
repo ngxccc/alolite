@@ -41,9 +41,8 @@ pub use zl_zip::{
     ZlZipMessageRecord, ZlZipVersion,
 };
 
-#[derive(
-    Default, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
-)]
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum PhoneSyncStage {
     #[default]

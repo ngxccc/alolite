@@ -12,7 +12,8 @@ use crate::protocol::wire::{
     check_envelope_error, field_str, obj, require_login, unwrap_data, val_i64, WireData,
 };
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub enum BusinessCategory {
     #[default]
     Other,
@@ -94,7 +95,8 @@ impl BusinessCategory {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct BizAccountInfo {
     pub description: Option<String>,
     pub category: BusinessCategory,
@@ -103,7 +105,8 @@ pub struct BizAccountInfo {
     pub email: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct BizStartPageSettings {
     pub enable_biz_label: bool,
     pub enable_category: bool,
@@ -112,7 +115,8 @@ pub struct BizStartPageSettings {
     pub cta_catalog: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct BizAccountProfile {
     pub user_id: String,
     pub pkg_id: i32,

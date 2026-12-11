@@ -8,7 +8,8 @@ use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::protocol::registry;
 use crate::protocol::wire::{self, ErrorEnvelopeWireData, WireData};
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(default)]
 pub struct AccountPrivacySettings {
     pub show_online_status: Option<bool>,
@@ -29,7 +30,8 @@ pub struct AccountPrivacySettings {
     pub two_factor_enabled: Option<bool>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(default)]
 pub struct AccountPrivacyPatch {
     pub show_online_status: Option<bool>,
@@ -66,7 +68,8 @@ impl AccountPrivacyPatch {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum TwoFactorUpdateOutcome {
     Completed {

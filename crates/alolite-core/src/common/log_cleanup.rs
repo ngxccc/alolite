@@ -10,9 +10,8 @@ use crate::common::logger;
 pub const DEFAULT_LOG_RETENTION_MAX_SESSIONS: usize = 20;
 pub const DEFAULT_LOG_RETENTION_MAX_AGE_SECS: u64 = 7 * 24 * 3600;
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, specta::Type,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum LogCategory {
     App,
@@ -53,7 +52,8 @@ impl LogCategory {
     }
 }
 
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct LogCleanupRequest {
     /// Categories to clean. Empty defaults to `[App, Call, Crash]`.
     pub categories: Vec<LogCategory>,
@@ -66,9 +66,8 @@ pub struct LogCleanupRequest {
     pub clear_active_session: bool,
 }
 
-#[derive(
-    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
-)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct LogCleanupSummary {
     pub matched_files: u32,
     pub deleted_files: u32,

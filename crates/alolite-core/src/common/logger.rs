@@ -28,7 +28,8 @@ use crate::data_dir::{self, AppPaths};
 pub const DEFAULT_LOG_MAX_BYTES: u64 = 5 * 1024 * 1024;
 const DEFAULT_LOG_CHANNEL_CAPACITY: usize = 1024;
 
-#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct LogEntry {
     pub id: usize,
     pub timestamp: String,
@@ -42,7 +43,8 @@ pub struct LogEntry {
     pub error_msg: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct ScanFinding {
     pub level: FindingLevel,
     pub title: String,
@@ -50,7 +52,8 @@ pub struct ScanFinding {
     pub suggestion: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub enum FindingLevel {
     Info,
     Warning,

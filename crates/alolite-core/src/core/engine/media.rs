@@ -294,6 +294,7 @@ impl CoreEngine {
     /// Drops in-memory verified media hit entries when the desktop window is hidden to tray.
     pub fn trim_caches_for_background(&self) {
         self.rendered_media.clear();
+        self.store.shrink_memory();
     }
 
     pub async fn fetch_sticker_image(&self, key: String, url: String) {

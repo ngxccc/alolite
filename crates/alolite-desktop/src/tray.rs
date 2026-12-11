@@ -28,7 +28,7 @@ const MENU_TOGGLE_ID: &str = "tray-toggle-visibility";
 const MENU_NOTIFICATIONS_ID: &str = "tray-toggle-notifications";
 const MENU_QUIT_ID: &str = "tray-quit";
 const TRAY_ICON_SIZE: u32 = 64;
-const APP_ICON_PNG: &[u8] = include_bytes!("../../../assets/app_icon.png");
+const APP_ICON_PNG: &[u8] = alolite_core::APP_ICON_PNG;
 
 const LABEL_SHOW: &str = "Mở AloLite";
 const LABEL_HIDE: &str = "Ẩn AloLite";

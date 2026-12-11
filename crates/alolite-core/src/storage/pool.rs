@@ -173,6 +173,19 @@ impl SqliteStorePool {
         Ok(guard)
     }
 
+    /// Releases idle reader connections and asks the writer connection to shed its SQLite page
+    /// cache (`PRAGMA shrink_memory`) without blocking if a write is currently in progress.
+    pub fn shrink_memory(&self) {
+        if let Ok(mut r) = self.readers.try_lock() {
+            r.idle.clear();
+        }
+        if let Ok(w) = self.writer.try_lock() {
+            if let Some(store) = w.as_ref() {
+                store.shrink_memory_best_effort();
+            }
+        }
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }

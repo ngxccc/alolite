@@ -46,7 +46,8 @@ impl PersistedLoginWireData {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct AccountProfile {
     pub uin: String,
     pub display_name: String,

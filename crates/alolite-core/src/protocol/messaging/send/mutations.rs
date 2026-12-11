@@ -8,9 +8,8 @@ use crate::protocol::registry;
 use crate::protocol::session::Session;
 use crate::protocol::wire::{obj, require_login, strip_group_prefix, ActionAck};
 
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
-)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub enum MessageDeleteTarget {
     #[default]
     ForMe,

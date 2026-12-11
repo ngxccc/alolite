@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum MessageKind {
     Text,
@@ -30,7 +31,8 @@ pub enum MessageKind {
     Unknown,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum CallOutcome {
     Completed,
@@ -160,66 +162,67 @@ impl MessageKind {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(default)]
 pub struct WireMessageRef {
-    #[specta(type = Option<serde_json::Value>)]
+    #[cfg_attr(feature = "typegen", specta(type = Option<serde_json::Value>))]
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_present_value"
     )]
     pub server_id: Option<Value>,
-    #[specta(type = Option<serde_json::Value>)]
+    #[cfg_attr(feature = "typegen", specta(type = Option<serde_json::Value>))]
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_present_value"
     )]
     pub client_id: Option<Value>,
-    #[specta(type = Option<serde_json::Value>)]
+    #[cfg_attr(feature = "typegen", specta(type = Option<serde_json::Value>))]
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_present_value"
     )]
     pub sender: Option<Value>,
-    #[specta(type = Option<serde_json::Value>)]
+    #[cfg_attr(feature = "typegen", specta(type = Option<serde_json::Value>))]
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_present_value"
     )]
     pub destination: Option<Value>,
-    #[specta(type = Option<serde_json::Value>)]
+    #[cfg_attr(feature = "typegen", specta(type = Option<serde_json::Value>))]
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_present_value"
     )]
     pub original_type: Option<Value>,
-    #[specta(type = Option<serde_json::Value>)]
+    #[cfg_attr(feature = "typegen", specta(type = Option<serde_json::Value>))]
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_present_value"
     )]
     pub cmd: Option<Value>,
-    #[specta(type = Option<serde_json::Value>)]
+    #[cfg_attr(feature = "typegen", specta(type = Option<serde_json::Value>))]
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_present_value"
     )]
     pub st: Option<Value>,
-    #[specta(type = Option<serde_json::Value>)]
+    #[cfg_attr(feature = "typegen", specta(type = Option<serde_json::Value>))]
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_present_value"
     )]
     pub at: Option<Value>,
-    #[specta(type = Option<serde_json::Value>)]
+    #[cfg_attr(feature = "typegen", specta(type = Option<serde_json::Value>))]
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -250,17 +253,18 @@ impl WireMessageRef {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct UnreadPolicy {
     pub params_ext_present: bool,
-    #[specta(type = Option<serde_json::Value>)]
+    #[cfg_attr(feature = "typegen", specta(type = Option<serde_json::Value>))]
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_present_value"
     )]
     pub count_unread: Option<Value>,
-    #[specta(type = Option<serde_json::Value>)]
+    #[cfg_attr(feature = "typegen", specta(type = Option<serde_json::Value>))]
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -294,7 +298,8 @@ impl UnreadPolicy {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub enum DeliveryState {
     #[default]
     Unknown,
@@ -362,7 +367,8 @@ mod archive_code_tests {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 pub struct OutgoingMention {
     pub pos: u32,
     pub len: u32,

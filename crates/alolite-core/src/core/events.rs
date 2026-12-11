@@ -17,7 +17,8 @@ use crate::protocol::social::{FriendshipStatus, IncomingFriendRequest, PhoneLook
 use crate::services::native_notifications::{AuthorizationStatus, NotificationError};
 use crate::services::updater::UpdateCheckResult;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum AuthFailureReason {
     Rejected,
@@ -105,7 +106,8 @@ impl CoreEventSink for NoopEventSink {
 }
 
 /// Single active 1-1 ZRTC audio call lifecycle phase (`INV-7`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum CallPhase {
     Idle,
