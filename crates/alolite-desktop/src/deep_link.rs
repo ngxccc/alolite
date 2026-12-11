@@ -60,6 +60,16 @@ impl PendingDeepLinkState {
         guard.frontend_ready = true;
         guard.pending.take()
     }
+
+    /// Marks the main WebView as unloaded (e.g. tray unload) so subsequent
+    /// deep links buffer again until the recreated WebView calls `take_pending`.
+    pub fn mark_frontend_unloaded(&self) {
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.frontend_ready = false;
+    }
 }
 
 pub fn focus_main_window(app: &AppHandle) {
@@ -500,6 +510,21 @@ mod tests {
         assert_eq!(
             state.queue_or_ready(DeepLinkAction::FocusOnly),
             Some(DeepLinkAction::FocusOnly)
+        );
+        state.mark_frontend_unloaded();
+        assert_eq!(
+            state.queue_or_ready(DeepLinkAction::OpenThread {
+                thread_id: "3".into(),
+                is_group: true,
+            }),
+            None
+        );
+        assert_eq!(
+            state.take_pending(),
+            Some(DeepLinkAction::OpenThread {
+                thread_id: "3".into(),
+                is_group: true,
+            })
         );
     }
 

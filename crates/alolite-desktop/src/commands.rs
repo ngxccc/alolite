@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -480,34 +480,121 @@ pub async fn report_user(
     state.engine.report_user(user_id, reason, content).await
 }
 
+const MAX_CLIPBOARD_IMAGE_BYTES: usize = 25 * 1024 * 1024;
+const CLIPBOARD_IMAGE_MAX_REDIRECTS: usize = 5;
+
+fn clipboard_http_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        let policy = reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= CLIPBOARD_IMAGE_MAX_REDIRECTS {
+                return attempt.stop();
+            }
+            if alolite_core::services::media_pipeline::validate_media_url(attempt.url().as_str())
+                .is_err()
+            {
+                return attempt.error("blocked redirect target");
+            }
+            attempt.follow()
+        });
+        reqwest::Client::builder()
+            .redirect(policy)
+            .timeout(Duration::from_secs(15))
+            .build()
+            .unwrap_or_else(|_err| reqwest::Client::new())
+    })
+}
+
+async fn ensure_allowed_clipboard_local_path(
+    path: &Path,
+    allowed_roots: &[PathBuf],
+) -> Result<PathBuf, CoreErrorDto> {
+    let canonical_path = tokio::fs::canonicalize(path).await.map_err(|e| {
+        CoreErrorDto::with_reason(
+            CoreErrorCode::Storage,
+            CoreErrorReason::ClipboardImageReadFailed,
+            format!("failed to resolve image file path: {e}"),
+        )
+    })?;
+    let mut is_allowed = false;
+    for root in allowed_roots {
+        if let Ok(canon_root) = tokio::fs::canonicalize(root).await {
+            if canonical_path.starts_with(&canon_root) {
+                is_allowed = true;
+                break;
+            }
+        }
+    }
+    if !is_allowed {
+        return Err(CoreErrorDto::with_reason(
+            CoreErrorCode::InvalidInput,
+            CoreErrorReason::InvalidImageFilePath,
+            "image file path is outside allowed AloLite directories",
+        ));
+    }
+    Ok(canonical_path)
+}
+
 #[tauri::command]
-pub async fn copy_image_to_clipboard(url: String) -> Result<(), CoreErrorDto> {
+pub async fn copy_image_to_clipboard(
+    state: State<'_, AppCoreState>,
+    url: String,
+) -> Result<(), CoreErrorDto> {
     let bytes = match resolve_local_asset_path(&url)? {
-        Some(path) => tokio::fs::read(&path).await.map_err(|e| {
-            CoreErrorDto::with_reason(
-                CoreErrorCode::Storage,
-                CoreErrorReason::ClipboardImageReadFailed,
-                format!("failed to read image file: {e}"),
-            )
-        })?,
-        None => {
-            let client = reqwest::Client::builder()
-                .timeout(Duration::from_secs(15))
-                .build()
-                .map_err(|e| {
-                    CoreErrorDto::with_reason(
-                        CoreErrorCode::Internal,
-                        CoreErrorReason::ClipboardImageDownloadFailed,
-                        format!("failed to build HTTP client for clipboard image: {e}"),
-                    )
-                })?;
-            let resp = client.get(url.trim()).send().await.map_err(|e| {
+        Some(path) => {
+            let paths = state.engine.paths();
+            let mut allowed_roots = vec![
+                paths.rendered_media_cache_dir(),
+                paths.stickers_cache_dir(),
+                paths.media_cas_dir(),
+            ];
+            let dl_dir = state.engine.settings().download_dir;
+            if !dl_dir.trim().is_empty() {
+                allowed_roots.push(PathBuf::from(dl_dir.trim()));
+            }
+            let safe_path = ensure_allowed_clipboard_local_path(&path, &allowed_roots).await?;
+            let meta = tokio::fs::metadata(&safe_path).await.map_err(|e| {
                 CoreErrorDto::with_reason(
-                    CoreErrorCode::Network,
-                    CoreErrorReason::ClipboardImageDownloadFailed,
-                    format!("failed to download image for clipboard: {e}"),
+                    CoreErrorCode::Storage,
+                    CoreErrorReason::ClipboardImageReadFailed,
+                    format!("failed to inspect image file: {e}"),
                 )
             })?;
+            if meta.len() > MAX_CLIPBOARD_IMAGE_BYTES as u64 {
+                return Err(CoreErrorDto::with_reason(
+                    CoreErrorCode::InvalidInput,
+                    CoreErrorReason::ClipboardImageReadFailed,
+                    "image file exceeds maximum clipboard size (25 MiB)",
+                ));
+            }
+            tokio::fs::read(&safe_path).await.map_err(|e| {
+                CoreErrorDto::with_reason(
+                    CoreErrorCode::Storage,
+                    CoreErrorReason::ClipboardImageReadFailed,
+                    format!("failed to read image file: {e}"),
+                )
+            })?
+        }
+        None => {
+            let trimmed = url.trim();
+            if let Err(err) = alolite_core::services::media_pipeline::validate_media_url(trimmed) {
+                return Err(CoreErrorDto::with_reason(
+                    CoreErrorCode::InvalidInput,
+                    CoreErrorReason::UnsupportedImageSourceScheme,
+                    format!("blocked clipboard image URL: {err}"),
+                ));
+            }
+            let mut resp = clipboard_http_client()
+                .get(trimmed)
+                .send()
+                .await
+                .map_err(|e| {
+                    CoreErrorDto::with_reason(
+                        CoreErrorCode::Network,
+                        CoreErrorReason::ClipboardImageDownloadFailed,
+                        format!("failed to download image for clipboard: {e}"),
+                    )
+                })?;
             if !resp.status().is_success() {
                 return Err(CoreErrorDto::with_reason(
                     CoreErrorCode::Protocol,
@@ -516,16 +603,34 @@ pub async fn copy_image_to_clipboard(url: String) -> Result<(), CoreErrorDto> {
                 )
                 .with_param("status", resp.status().as_u16()));
             }
-            resp.bytes()
-                .await
-                .map_err(|e| {
-                    CoreErrorDto::with_reason(
-                        CoreErrorCode::Network,
+            if resp
+                .content_length()
+                .is_some_and(|len| len > MAX_CLIPBOARD_IMAGE_BYTES as u64)
+            {
+                return Err(CoreErrorDto::with_reason(
+                    CoreErrorCode::Protocol,
+                    CoreErrorReason::ClipboardImageDownloadFailed,
+                    "clipboard image exceeds maximum size (25 MiB)",
+                ));
+            }
+            let mut buf = Vec::new();
+            while let Some(chunk) = resp.chunk().await.map_err(|e| {
+                CoreErrorDto::with_reason(
+                    CoreErrorCode::Network,
+                    CoreErrorReason::ClipboardImageDownloadFailed,
+                    format!("failed to read clipboard image response bytes: {e}"),
+                )
+            })? {
+                if buf.len().saturating_add(chunk.len()) > MAX_CLIPBOARD_IMAGE_BYTES {
+                    return Err(CoreErrorDto::with_reason(
+                        CoreErrorCode::Protocol,
                         CoreErrorReason::ClipboardImageDownloadFailed,
-                        format!("failed to read clipboard image response bytes: {e}"),
-                    )
-                })?
-                .to_vec()
+                        "clipboard image exceeds maximum size (25 MiB)",
+                    ));
+                }
+                buf.extend_from_slice(&chunk);
+            }
+            buf
         }
     };
 
@@ -552,39 +657,42 @@ pub async fn copy_image_to_clipboard(url: String) -> Result<(), CoreErrorDto> {
         };
         let rgba = img.to_rgba8();
         let (width, height) = rgba.dimensions();
+        let raw_pixels = rgba.into_raw();
         let lock = CLIPBOARD_HANDLE.get_or_init(|| Mutex::new(None));
         let mut guard = lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.is_none() {
-            let cb = arboard::Clipboard::new().map_err(|e| {
+        let write_attempt = |slot: &mut Option<arboard::Clipboard>, pixels: &[u8]| {
+            if slot.is_none() {
+                *slot = Some(arboard::Clipboard::new()?);
+            }
+            let Some(cb) = slot.as_mut() else {
+                return Err(arboard::Error::Unknown {
+                    description: "system clipboard handle unavailable".to_string(),
+                });
+            };
+            cb.set_image(arboard::ImageData {
+                width: width as usize,
+                height: height as usize,
+                bytes: Cow::Borrowed(pixels),
+            })
+        };
+        if let Err(first_err) = write_attempt(&mut guard, &raw_pixels) {
+            // Drop potentially stale X11/Wayland/Win32 clipboard handle and retry once.
+            *guard = None;
+            write_attempt(&mut guard, &raw_pixels).map_err(|retry_err| {
+                *guard = None;
                 CoreErrorDto::with_reason(
                     CoreErrorCode::Internal,
                     CoreErrorReason::ClipboardWriteFailed,
-                    format!("failed to open system clipboard: {e}"),
+                    format!(
+                        "failed to write image to clipboard: {retry_err} (initial: {first_err})"
+                    ),
                 )
-            })?;
-            *guard = Some(cb);
+            })
+        } else {
+            Ok(())
         }
-        let cb = guard.as_mut().ok_or_else(|| {
-            CoreErrorDto::with_reason(
-                CoreErrorCode::Internal,
-                CoreErrorReason::ClipboardWriteFailed,
-                "system clipboard handle unavailable",
-            )
-        })?;
-        cb.set_image(arboard::ImageData {
-            width: width as usize,
-            height: height as usize,
-            bytes: Cow::Owned(rgba.into_raw()),
-        })
-        .map_err(|e| {
-            CoreErrorDto::with_reason(
-                CoreErrorCode::Internal,
-                CoreErrorReason::ClipboardWriteFailed,
-                format!("failed to write image to clipboard: {e}"),
-            )
-        })
     })
     .await
     .map_err(|e| {
@@ -613,6 +721,18 @@ mod tests {
         assert!(resolve_local_asset_path("   ").is_err());
         assert!(resolve_local_asset_path("javascript:alert(1)").is_err());
     }
+}
+
+#[tauri::command]
+pub fn take_pending_screenshot(
+    state: State<'_, crate::screenshot::PendingScreenshotState>,
+) -> Option<CapturedScreenshot> {
+    state.take_pending()
+}
+
+#[tauri::command]
+pub fn get_system_theme() -> Option<&'static str> {
+    crate::system_theme::latest_system_theme()
 }
 
 #[tauri::command]

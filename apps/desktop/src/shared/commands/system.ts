@@ -103,3 +103,7 @@ export function downloadAndApplyUpdate(
     expectedSha256,
   );
 }
+
+export function getSystemTheme(): Promise<"dark" | "light" | null> {
+  return getIpcClient().getSystemTheme();
+}

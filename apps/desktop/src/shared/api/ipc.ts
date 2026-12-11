@@ -186,6 +186,12 @@ export const ipc = {
     isTauriRuntime()
       ? call<DeepLinkAction | null>("take_pending_deep_link")
       : Promise.resolve(null),
+  takePendingScreenshot: (): Promise<CapturedScreenshot | null> =>
+    isTauriRuntime()
+      ? call<CapturedScreenshot | null>("take_pending_screenshot")
+      : Promise.resolve(null),
+  getSystemTheme: (): Promise<"dark" | "light" | null> =>
+    isTauriRuntime() ? call<"dark" | "light" | null>("get_system_theme") : Promise.resolve(null),
   setActiveThread: (threadId: string | null): Promise<void> =>
     isTauriRuntime() ? call<void>("set_active_thread", { threadId }) : Promise.resolve(),
   onScreenshotCaptured(handler: (payload: CapturedScreenshot) => void): Promise<UnlistenFn> {

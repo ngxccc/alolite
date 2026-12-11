@@ -1391,31 +1391,35 @@ impl CoreEngine {
         } else {
             sanitized
         };
-        let temp_path =
-            std::env::temp_dir().join(format!("alolite_up_{}_{}", unix_now(), safe_name));
-        let write_path = temp_path.clone();
-        let write_res = tokio::task::spawn_blocking(move || std::fs::write(&write_path, &bytes))
-            .await
-            .map_err(|e| std::io::Error::other(e.to_string()))
-            .and_then(|r| r);
-        if let Err(e) = write_res {
-            self.emit(CoreEvent::SendFailed {
-                thread_id: to_id,
-                text: caption,
-                error: format!("Không thể lưu tệp tạm: {e}"),
+        let write_res = tokio::task::spawn_blocking(move || {
+            let temp_dir = crate::storage::PrivateTempDir::new("alolite_up")?;
+            let temp_path = temp_dir.write_private_file(&safe_name, &bytes)?;
+            Ok::<_, anyhow::Error>((temp_dir, temp_path))
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))
+        .and_then(|r| r);
+        let (temp_dir, temp_path) = match write_res {
+            Ok(pair) => pair,
+            Err(e) => {
+                self.emit(CoreEvent::SendFailed {
+                    thread_id: to_id,
+                    text: caption,
+                    error: format!("Không thể lưu tệp tạm: {e}"),
 
-                reason: None,
-                params: None,
-            });
-            return;
-        }
-        self.send_attachment_file(to_id, is_group, temp_path.clone(), caption)
+                    reason: None,
+                    params: None,
+                });
+                return;
+            }
+        };
+        self.send_attachment_file(to_id, is_group, temp_path, caption)
             .await;
         #[allow(
             clippy::let_underscore_must_use,
-            reason = "best-effort cleanup of temporary paste image"
+            reason = "best-effort off-thread cleanup of private temporary upload dir"
         )]
-        let _ = tokio::task::spawn_blocking(move || std::fs::remove_file(&temp_path)).await;
+        let _ = tokio::task::spawn_blocking(move || drop(temp_dir)).await;
     }
 }
 

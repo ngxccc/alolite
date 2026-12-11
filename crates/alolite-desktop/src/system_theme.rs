@@ -1,6 +1,22 @@
 //! Linux desktop dark/light theme watcher via `org.freedesktop.portal.Settings`
 //! (`color-scheme`) over D-Bus (`zbus`), with `gsettings` fallback.
 
+use std::sync::atomic::{AtomicU8, Ordering};
+
+const THEME_UNKNOWN: u8 = 0;
+const THEME_DARK: u8 = 1;
+const THEME_LIGHT: u8 = 2;
+
+static LATEST_SYSTEM_THEME: AtomicU8 = AtomicU8::new(THEME_UNKNOWN);
+
+pub fn latest_system_theme() -> Option<&'static str> {
+    match LATEST_SYSTEM_THEME.load(Ordering::Acquire) {
+        THEME_DARK => Some("dark"),
+        THEME_LIGHT => Some("light"),
+        _ => None,
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub fn spawn_theme_watcher(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(linux::run_watcher(app));
@@ -84,6 +100,12 @@ mod linux {
             return;
         }
         *last_sent = Some(theme);
+        let code = match theme {
+            "dark" => super::THEME_DARK,
+            "light" => super::THEME_LIGHT,
+            _ => super::THEME_UNKNOWN,
+        };
+        super::LATEST_SYSTEM_THEME.store(code, super::Ordering::Release);
         if let Err(err) = app.emit("alolite://system-theme", theme) {
             logger::log_tag(
                 "theme",

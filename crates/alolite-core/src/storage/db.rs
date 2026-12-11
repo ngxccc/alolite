@@ -191,6 +191,16 @@ impl PrivateTempDir {
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }
+
+    pub(crate) fn write_private_file(&self, file_name: &str, bytes: &[u8]) -> Result<PathBuf> {
+        let path = self.path.join(file_name);
+        let mut file = open_private_new_file(&path)?;
+        file.write_all(bytes).with_context(|| {
+            format!("failed to write private temporary file: {}", path.display())
+        })?;
+        drop(file);
+        Ok(path)
+    }
 }
 
 impl Drop for PrivateTempDir {
