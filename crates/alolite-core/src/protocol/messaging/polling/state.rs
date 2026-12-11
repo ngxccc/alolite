@@ -76,7 +76,7 @@ impl QueueStatusEntryWireData {
 }
 
 /// Tracks all numeric `queueStatus` keys (including queue `16` for `groupMsgs`) so group cursors advance monotonically.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PollState {
     pub last_action_id: String,
     pub last_action_id_other: String,

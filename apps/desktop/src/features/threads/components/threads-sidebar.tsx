@@ -46,7 +46,6 @@ const ESTIMATE_THREAD_ROW_SIZE = () => 58;
 
 export function ThreadsSidebar() {
   const threads = useChatStore((s) => s.threads);
-  const draftsByThread = useChatStore((s) => s.draftsByThread);
   const selectedThreadId = useChatStore((s) => s.selectedThreadId);
   const typingByThread = useChatStore((s) => s.typingByThread);
   const showTypingIndicator = useSettingsStore((s) => s.settings?.show_typing_indicator ?? true);
@@ -351,7 +350,6 @@ export function ThreadsSidebar() {
                   rowStart={vRow.start}
                   selected={t.id === selectedThreadId}
                   settings={settings}
-                  draft={draftsByThread[t.id]}
                   isTyping={showTypingIndicator && (typingByThread[t.id]?.length ?? 0) > 0}
                   isOnline={showOnlineStatus && Boolean(userOnlineMap[t.id]?.[0])}
                   antiPeekingActive={antiPeekingActive}

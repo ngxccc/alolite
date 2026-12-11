@@ -15,6 +15,29 @@ use crate::clock::now_ms;
 use crate::session::{redact_url, truncate, Session};
 
 const UA: &str = crate::protocol::session::ZALO_UA;
+const WS_EVENT_CHANNEL_CAPACITY: usize = 256;
+
+/// Applies ±25% deterministic-free jitter to reconnect backoff to avoid synchronized reconnect bursts.
+fn jittered_backoff(backoff: Duration, seed: u64) -> Duration {
+    let base_ms = backoff.as_millis().min(u128::from(u64::MAX)) as u64;
+    if base_ms <= 1 {
+        return backoff;
+    }
+    // SplitMix64 finalizer over timestamp/counter seed -> [750, 1250] permille.
+    let mut x = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^= x >> 31;
+    let factor_permille = 750 + (x % 501);
+    Duration::from_millis((base_ms.saturating_mul(factor_permille) / 1000).max(1))
+}
+
+fn ws_liveness_timeout(config: &WsConfig) -> Duration {
+    config
+        .ping_interval
+        .saturating_mul(2)
+        .saturating_add(config.send_timeout)
+}
 
 async fn wait_ws_cancelled(cancel: &mut tokio::sync::watch::Receiver<bool>) {
     if *cancel.borrow() {
@@ -37,12 +60,9 @@ impl Drop for WsOutboundGuard<'_> {
 }
 
 /// Reconnects forever with capped backoff until the returned receiver is dropped.
-pub fn spawn(
-    sess: Session,
-    queue_state: Arc<StdMutex<WsQueueState>>,
-) -> mpsc::UnboundedReceiver<WsEvent> {
+pub fn spawn(sess: Session, queue_state: Arc<StdMutex<WsQueueState>>) -> mpsc::Receiver<WsEvent> {
     let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
-    let (tx, rx) = mpsc::unbounded_channel();
+    let (tx, rx) = mpsc::channel(WS_EVENT_CHANNEL_CAPACITY);
     let config = WsConfig::from_env();
     tokio::spawn(async move {
         let _keep_cancel_alive = cancel_tx;
@@ -56,8 +76,8 @@ pub fn spawn_cancellable(
     sess: Session,
     queue_state: Arc<StdMutex<WsQueueState>>,
     cancel: tokio::sync::watch::Receiver<bool>,
-) -> mpsc::UnboundedReceiver<WsEvent> {
-    let (tx, rx) = mpsc::unbounded_channel();
+) -> mpsc::Receiver<WsEvent> {
+    let (tx, rx) = mpsc::channel(WS_EVENT_CHANNEL_CAPACITY);
     let config = WsConfig::from_env();
     tokio::spawn(async move {
         run_reconnect_loop(sess, config, tx, queue_state, cancel).await;
@@ -68,7 +88,7 @@ pub fn spawn_cancellable(
 async fn run_reconnect_loop(
     sess: Session,
     config: WsConfig,
-    tx: mpsc::UnboundedSender<WsEvent>,
+    tx: mpsc::Sender<WsEvent>,
     queue_state: Arc<StdMutex<WsQueueState>>,
     mut cancel: tokio::sync::watch::Receiver<bool>,
 ) {
@@ -103,7 +123,7 @@ async fn run_reconnect_loop(
         endpoint_idx = endpoint_idx.wrapping_add(1);
         tokio::select! {
             _ = wait_ws_cancelled(&mut cancel) => break,
-            _ = tokio::time::sleep(backoff) => {}
+            _ = tokio::time::sleep(jittered_backoff(backoff, now_ms().wrapping_add(endpoint_idx as u64))) => {}
         }
         backoff = backoff.saturating_mul(2).min(config.max_backoff);
     }
@@ -142,7 +162,7 @@ where
 
 async fn dispatch_outcome<S>(
     ws: &mut S,
-    tx: &mpsc::UnboundedSender<WsEvent>,
+    tx: &mpsc::Sender<WsEvent>,
     outcome: WsFrameOutcome,
     send_timeout: Duration,
 ) -> Result<()>
@@ -155,7 +175,7 @@ where
                 clippy::let_underscore_must_use,
                 reason = "ws event receiver may have been dropped on shutdown"
             )]
-            let _ = tx.send(ev);
+            let _ = tx.send(ev).await;
         }
         dispatch_sends(ws, outcome.sends, send_timeout).await?;
     } else {
@@ -165,7 +185,7 @@ where
                 clippy::let_underscore_must_use,
                 reason = "ws event receiver may have been dropped on shutdown"
             )]
-            let _ = tx.send(ev);
+            let _ = tx.send(ev).await;
         }
     }
     Ok(())
@@ -197,7 +217,7 @@ fn build_ws_request(
 async fn run_once(
     sess: &Session,
     config: &WsConfig,
-    tx: &mpsc::UnboundedSender<WsEvent>,
+    tx: &mpsc::Sender<WsEvent>,
     endpoint_idx: usize,
     queue_state: &Arc<StdMutex<WsQueueState>>,
     cancel: &mut tokio::sync::watch::Receiver<bool>,
@@ -231,6 +251,8 @@ async fn run_once(
     let mut ping = tokio::time::interval(engine.config().ping_interval);
     ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     ping.tick().await;
+    let liveness_timeout = ws_liveness_timeout(config);
+    let mut last_rx = tokio::time::Instant::now();
 
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Vec<u8>>();
     {
@@ -250,6 +272,12 @@ async fn run_once(
                 return Ok("cancelled".into());
             }
             _ = ping.tick() => {
+                if last_rx.elapsed() > liveness_timeout {
+                    bail!(
+                        "ws liveness timeout ({:.1}s without inbound frame)",
+                        last_rx.elapsed().as_secs_f32()
+                    );
+                }
                 if let Some(frame) = engine.on_ping_tick(now_ms()) {
                     send_binary_bounded(&mut ws, frame, config.send_timeout).await?;
                     ws_trace!("-> ping");
@@ -266,6 +294,7 @@ async fn run_once(
                     return Ok("eof".into());
                 };
                 let incoming = incoming?;
+                last_rx = tokio::time::Instant::now();
                 let buf = match incoming {
                     Message::Binary(b) => b,
                     Message::Text(t) => {
@@ -305,7 +334,7 @@ mod tests {
                 tokio_tungstenite::tungstenite::Error::ConnectionClosed,
             )
         }));
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(8);
         let outcome = WsFrameOutcome {
             event: Some(WsEvent {
                 cmd: 533,
@@ -336,7 +365,7 @@ mod tests {
                 tokio_tungstenite::tungstenite::Error::ConnectionClosed,
             )
         }));
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(8);
         let outcome = WsFrameOutcome {
             event: Some(WsEvent {
                 cmd: 1,
@@ -371,5 +400,24 @@ mod tests {
         let other_req = build_ws_request("wss://example.test/?t=1", Some("sek-token")).unwrap();
         assert!(!other_req.headers().contains_key(COOKIE)); // (INV-2)
         assert!(!other_req.headers().contains_key("zpw_sek")); // (INV-2)
+    }
+
+    #[test]
+    fn jittered_backoff_stays_within_plus_minus_25_percent() {
+        let base = Duration::from_secs(4);
+        for seed in 0..64 {
+            let j = jittered_backoff(base, seed);
+            assert!(j >= Duration::from_millis(3000), "too low: {j:?}");
+            assert!(j <= Duration::from_millis(5000), "too high: {j:?}");
+        }
+    }
+
+    #[test]
+    fn ws_liveness_timeout_covers_two_pings_plus_send_timeout() {
+        let cfg = WsConfig::default();
+        assert_eq!(
+            ws_liveness_timeout(&cfg),
+            cfg.ping_interval * 2 + cfg.send_timeout
+        );
     }
 }

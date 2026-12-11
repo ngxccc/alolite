@@ -6,7 +6,7 @@
 //! - Other platforms: gracefully reports unavailable without failing.
 
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 pub const SYSTEM_IDLE_EVENT: &str = "system-idle";
 const IDLE_POLL_INTERVAL: Duration = Duration::from_secs(5);
@@ -42,12 +42,26 @@ pub fn should_blur_for_idle(snapshot: IdleSnapshot, idle_threshold_secs: u64) ->
 pub fn spawn_idle_watcher(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut last_idle: Option<bool> = None;
+        #[cfg(target_os = "linux")]
+        let mut linux_prober = linux::LinuxIdleProber::new();
         let mut interval = tokio::time::interval(IDLE_POLL_INTERVAL);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
         loop {
             interval.tick().await;
+            let main_visible = app
+                .get_webview_window("main")
+                .and_then(|win| win.is_visible().ok())
+                .unwrap_or(false);
+            if !main_visible {
+                continue;
+            }
+
+            #[cfg(target_os = "linux")]
+            let snapshot = linux_prober.probe_dbus().await;
+            #[cfg(not(target_os = "linux"))]
             let snapshot = probe_system_idle().await;
+
             let is_idle = should_blur_for_idle(snapshot, DEFAULT_IDLE_BLUR_THRESHOLD_SECS);
             if last_idle != Some(is_idle) {
                 last_idle = Some(is_idle);
@@ -66,11 +80,6 @@ async fn probe_system_idle() -> IdleSnapshot {
     tokio::task::spawn_blocking(win32::probe_sync)
         .await
         .unwrap_or_else(|_| IdleSnapshot::unavailable())
-}
-
-#[cfg(target_os = "linux")]
-async fn probe_system_idle() -> IdleSnapshot {
-    linux::probe_dbus().await
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "linux")))]
@@ -189,45 +198,133 @@ mod linux {
 
     const DBUS_TIMEOUT: Duration = Duration::from_secs(2);
 
-    pub(super) async fn probe_dbus() -> IdleSnapshot {
-        let Ok(Ok(conn)) = tokio::time::timeout(DBUS_TIMEOUT, zbus::Connection::session()).await
-        else {
-            return IdleSnapshot::unavailable();
-        };
+    #[derive(Clone, Copy)]
+    enum ScreensaverBackend {
+        Freedesktop,
+        Gnome,
+    }
 
-        let locked = match query_screensaver_active(
-            &conn,
-            "org.freedesktop.ScreenSaver",
-            "/org/freedesktop/ScreenSaver",
-            "org.freedesktop.ScreenSaver",
-        )
-        .await
-        {
-            Some(active) => active,
-            None => query_screensaver_active(
-                &conn,
-                "org.gnome.ScreenSaver",
-                "/org/gnome/ScreenSaver",
-                "org.gnome.ScreenSaver",
-            )
-            .await
-            .unwrap_or(false),
-        };
+    #[derive(Clone, Copy)]
+    enum IdleBackend {
+        Mutter,
+        Freedesktop,
+    }
 
-        if locked {
-            return IdleSnapshot {
-                session_locked: true,
-                idle_secs: None,
-            };
+    pub(super) struct LinuxIdleProber {
+        conn: Option<zbus::Connection>,
+        screensaver: Option<ScreensaverBackend>,
+        idle_monitor: Option<IdleBackend>,
+    }
+
+    impl LinuxIdleProber {
+        pub(super) fn new() -> Self {
+            Self {
+                conn: None,
+                screensaver: None,
+                idle_monitor: None,
+            }
         }
 
-        let idle_secs = match query_mutter_idle_secs(&conn).await {
-            Some(secs) => Some(secs),
-            None => query_freedesktop_idle_secs(&conn).await,
-        };
-        IdleSnapshot {
-            session_locked: false,
-            idle_secs,
+        pub(super) async fn probe_dbus(&mut self) -> IdleSnapshot {
+            if self.conn.is_none() {
+                match tokio::time::timeout(DBUS_TIMEOUT, zbus::Connection::session()).await {
+                    Ok(Ok(conn)) => self.conn = Some(conn),
+                    _ => return IdleSnapshot::unavailable(),
+                }
+            }
+            let Some(conn) = self.conn.as_ref() else {
+                return IdleSnapshot::unavailable();
+            };
+
+            let screensaver_res = query_screensaver(conn, &mut self.screensaver).await;
+            if screensaver_res == Some(true) {
+                return IdleSnapshot {
+                    session_locked: true,
+                    idle_secs: None,
+                };
+            }
+
+            let idle_secs = query_idle_secs(conn, &mut self.idle_monitor).await;
+            if screensaver_res.is_none() && idle_secs.is_none() {
+                // Both probes failed; drop cached connection so the next tick reconnects cleanly.
+                self.conn = None;
+            }
+
+            IdleSnapshot {
+                session_locked: false,
+                idle_secs,
+            }
+        }
+    }
+
+    async fn query_screensaver(
+        conn: &zbus::Connection,
+        cached: &mut Option<ScreensaverBackend>,
+    ) -> Option<bool> {
+        if let Some(backend) = *cached {
+            if let Some(active) = query_screensaver_backend(conn, backend).await {
+                return Some(active);
+            }
+            *cached = None;
+        }
+        for backend in [ScreensaverBackend::Freedesktop, ScreensaverBackend::Gnome] {
+            if let Some(active) = query_screensaver_backend(conn, backend).await {
+                *cached = Some(backend);
+                return Some(active);
+            }
+        }
+        None
+    }
+
+    async fn query_idle_secs(
+        conn: &zbus::Connection,
+        cached: &mut Option<IdleBackend>,
+    ) -> Option<u64> {
+        if let Some(backend) = *cached {
+            if let Some(secs) = query_idle_backend(conn, backend).await {
+                return Some(secs);
+            }
+            *cached = None;
+        }
+        for backend in [IdleBackend::Mutter, IdleBackend::Freedesktop] {
+            if let Some(secs) = query_idle_backend(conn, backend).await {
+                *cached = Some(backend);
+                return Some(secs);
+            }
+        }
+        None
+    }
+
+    async fn query_screensaver_backend(
+        conn: &zbus::Connection,
+        backend: ScreensaverBackend,
+    ) -> Option<bool> {
+        match backend {
+            ScreensaverBackend::Freedesktop => {
+                query_screensaver_active(
+                    conn,
+                    "org.freedesktop.ScreenSaver",
+                    "/org/freedesktop/ScreenSaver",
+                    "org.freedesktop.ScreenSaver",
+                )
+                .await
+            }
+            ScreensaverBackend::Gnome => {
+                query_screensaver_active(
+                    conn,
+                    "org.gnome.ScreenSaver",
+                    "/org/gnome/ScreenSaver",
+                    "org.gnome.ScreenSaver",
+                )
+                .await
+            }
+        }
+    }
+
+    async fn query_idle_backend(conn: &zbus::Connection, backend: IdleBackend) -> Option<u64> {
+        match backend {
+            IdleBackend::Mutter => query_mutter_idle_secs(conn).await,
+            IdleBackend::Freedesktop => query_freedesktop_idle_secs(conn).await,
         }
     }
 

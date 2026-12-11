@@ -32,7 +32,8 @@ import {
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { formatIpcError, markThreadUnread, setThreadLabel } from "@/shared/commands";
 import { ANTI_PEEKING_THREAD_BLUR_CLASS } from "@/shared/domain/anti-peeking";
-import { hasVisibleDraftIndicator, type ThreadDraft } from "@/shared/domain/thread-drafts";
+import { hasVisibleDraftIndicator } from "@/shared/domain/thread-drafts";
+import { useChatStore } from "@/stores";
 import {
   DEFAULT_LABEL_COLOR,
   getLabelBadgeForeground,
@@ -53,7 +54,6 @@ export interface ThreadListRowProps {
   rowStart: number;
   selected: boolean;
   settings: AppSettings | null;
-  draft: ThreadDraft | undefined;
   isTyping: boolean;
   isOnline: boolean;
   antiPeekingActive: boolean;
@@ -75,7 +75,6 @@ export function ThreadListRow({
   rowStart,
   selected,
   settings,
-  draft,
   isTyping,
   isOnline,
   antiPeekingActive,
@@ -94,6 +93,7 @@ export function ThreadListRow({
   const pinned = isThreadPinned(t, settings);
   const unread = threadUnreadCount(t);
   const hasDot = unread > 0 || t.unread.marked_unread;
+  const draft = useChatStore((s) => s.draftsByThread[t.id]);
   const showDraft = hasVisibleDraftIndicator(draft);
   const showOnline = !t.is_group && !isCloudThread(t) && isOnline;
 
