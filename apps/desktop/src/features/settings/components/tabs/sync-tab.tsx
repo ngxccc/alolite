@@ -1,14 +1,7 @@
 import { isCloudThread } from "@/shared/domain/threads";
 import { useState } from "react";
 import { Monitor, RefreshCw, RotateCcw, Smartphone, Trash2 } from "lucide-react";
-import {
-  autoDetectImportHistory,
-  cancelCloudSync,
-  formatIpcError,
-  importLocalHistory,
-  pickFilePath,
-  syncHistory,
-} from "@/shared/commands";
+import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import { Button } from "@/shared/ui/button";
 import { Card } from "@/shared/ui/card";
 import { Input } from "@/shared/ui/input";
@@ -60,7 +53,11 @@ export function SyncTab() {
               Đồng bộ từ điện thoại
             </Button>
             {isSyncing ? (
-              <Button variant="destructive" size="sm" onClick={() => void cancelCloudSync()}>
+              <Button
+                variant="destructive"
+                size="sm"
+                onClick={() => void getIpcClient().cancelCloudSync()}
+              >
                 Dừng đồng bộ Nhóm/Cloud
               </Button>
             ) : (
@@ -72,7 +69,7 @@ export function SyncTab() {
                     .filter((t) => t.is_group || isCloudThread(t))
                     .map<[string, string, boolean]>((t) => [t.id, t.name, t.is_group]);
                   setIsSyncing(true);
-                  void syncHistory(targets);
+                  void getIpcClient().syncHistory(targets);
                 }}
               >
                 <RefreshCw className="h-3.5 w-3.5" /> Đồng bộ Nhóm &amp; Cloud
@@ -95,7 +92,9 @@ export function SyncTab() {
             <Button
               variant="outline"
               onClick={async () => {
-                const p = await pickFilePath("Chọn file hoặc thư mục dữ liệu Zalo");
+                const p = await getIpcClient().pickFile({
+                  title: "Chọn file hoặc thư mục dữ liệu Zalo",
+                });
                 if (p) setMigratePath(p);
               }}
             >
@@ -106,7 +105,7 @@ export function SyncTab() {
               onClick={async () => {
                 if (!migratePath.trim()) return;
                 try {
-                  await importLocalHistory(migratePath.trim());
+                  await getIpcClient().importLocalHistory(migratePath.trim());
                 } catch (e) {
                   showToast(formatIpcError(e), "error");
                 }
@@ -121,7 +120,7 @@ export function SyncTab() {
             className="w-fit"
             onClick={async () => {
               try {
-                await autoDetectImportHistory();
+                await getIpcClient().autoDetectImportHistory();
               } catch (e) {
                 showToast(formatIpcError(e), "error");
               }

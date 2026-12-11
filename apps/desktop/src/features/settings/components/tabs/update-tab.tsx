@@ -1,5 +1,5 @@
 import { Download, ExternalLink, RefreshCw } from "lucide-react";
-import { checkForUpdates, downloadAndApplyUpdate, openExternalUrl } from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
 import { Button } from "@/shared/ui/button";
 import { Progress } from "@/shared/ui/progress";
 import { useAuthStore, useUIStore } from "@/stores";
@@ -46,7 +46,7 @@ export function UpdateTab({ settings, updateSettings }: SettingsTabProps) {
             disabled={updateChecking || updateDownloading}
             onClick={() => {
               setUpdateChecking(true);
-              void checkForUpdates(false);
+              void getIpcClient().checkForUpdates(false);
             }}
           >
             <RefreshCw className="h-3.5 w-3.5" /> Kiểm tra ngay
@@ -78,7 +78,7 @@ export function UpdateTab({ settings, updateSettings }: SettingsTabProps) {
                   size="sm"
                   disabled={updateDownloading}
                   onClick={() =>
-                    void downloadAndApplyUpdate(
+                    void getIpcClient().downloadAndApplyUpdate(
                       updateInfo.download_url!,
                       updateInfo.asset_name ?? "alolite",
                       updateInfo.latest_version,
@@ -93,7 +93,7 @@ export function UpdateTab({ settings, updateSettings }: SettingsTabProps) {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => void openExternalUrl(updateInfo.html_url)}
+                  onClick={() => void getIpcClient().openExternalUrl(updateInfo.html_url)}
                 >
                   <ExternalLink className="h-3.5 w-3.5" /> Ghi chú phát hành
                 </Button>

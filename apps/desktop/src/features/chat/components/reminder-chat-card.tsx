@@ -1,11 +1,16 @@
 import { useEffect, useState } from "react";
 import { Check, ChevronRight, Clock, HelpCircle, X } from "lucide-react";
-import { fetchGroupBoardOnce, respondToReminder, saveGroupTopic } from "@/shared/commands/board";
 import { canRsvpGroupReminder, formatReminderRelativeTime } from "@/shared/domain/board";
 import type { BoardTopic, ECardPayload, Thread } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
 import { useBoardStore } from "@/stores/use-board-store";
-import { useChatStore, useUIStore } from "@/stores";
+import {
+  useChatStore,
+  useUIStore,
+  fetchGroupBoardOnce,
+  respondToReminder,
+  saveGroupTopic,
+} from "@/stores";
 import { BoardItemDialog } from "@/shared/components/board-item-dialog";
 import { ReminderCalendarBadge } from "@/shared/components/reminder-calendar-badge";
 import { ReminderDetailDialog } from "@/shared/components/reminder-detail-dialog";

@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import { getIpcClient } from "@/shared/api/ipc";
+import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
+import type { UrlSafetyCheckResult } from "@/shared/types/ipc.generated";
 import {
   isAntiPeekingActive,
   isDocumentUnfocused,
@@ -337,3 +338,60 @@ export const useUIStore = create<UIState>()(
     },
   })),
 );
+
+export function deleteThreadWithFeedback(
+  threadId: string,
+  isGroup: boolean,
+  lastCliMsgId: string,
+): Promise<void> {
+  return getIpcClient()
+    .deleteThread(threadId, isGroup, lastCliMsgId)
+    .catch((err) => {
+      const msg = formatIpcError(err) || "Xóa hội thoại thất bại";
+      const ui = useUIStore.getState();
+      ui.setStatusMessage(msg);
+      ui.showToast(msg, "error");
+    });
+}
+
+const pendingUrlScans = new Set<string>();
+const recentOpenedUrls = new Map<string, number>();
+const URL_OPEN_COOLDOWN_MS = 600;
+
+export async function openSafeExternalUrl(url: string, sourceKey?: string): Promise<void> {
+  const trimmed = url.trim();
+  const now = Date.now();
+  const lastOpenedAt = recentOpenedUrls.get(trimmed);
+  if (
+    !trimmed ||
+    pendingUrlScans.has(trimmed) ||
+    (lastOpenedAt !== undefined && now - lastOpenedAt < URL_OPEN_COOLDOWN_MS)
+  ) {
+    return;
+  }
+  const activeKey = sourceKey ?? trimmed;
+  pendingUrlScans.add(trimmed);
+  useUIStore.getState().setScanningExternalUrl(activeKey);
+  try {
+    let result: UrlSafetyCheckResult;
+    try {
+      result = await getIpcClient().scanUrlSafety(trimmed);
+    } catch {
+      result = { url: trimmed, verdict: "fallback_open" };
+    }
+    if (result.verdict === "unsafe" || result.verdict === "invalid_scheme") {
+      useUIStore.getState().setUnsafeUrlPrompt({
+        url: result.url || trimmed,
+        verdict: result.verdict,
+      });
+      return;
+    }
+    recentOpenedUrls.set(trimmed, Date.now());
+    await getIpcClient().openExternalUrl(trimmed);
+  } finally {
+    pendingUrlScans.delete(trimmed);
+    if (useUIStore.getState().scanningExternalUrl === activeKey) {
+      useUIStore.getState().setScanningExternalUrl(null);
+    }
+  }
+}

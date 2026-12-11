@@ -1,7 +1,16 @@
 import type { PollStoreState } from "./types";
 export type { PollStoreState } from "./types";
 import { create } from "zustand";
+import { getIpcClient } from "@/shared/api/ipc";
 import type { PollDetail, PollRealtimeUpdate } from "@/shared/types/ipc.generated";
+
+const inFlightPollDetails = new Set<number>();
+let pollSessionEpoch = 0;
+
+export function resetPollInFlightCache(): void {
+  pollSessionEpoch += 1;
+  inFlightPollDetails.clear();
+}
 
 const initialState = {
   pollsById: {} as Record<number, PollDetail>,
@@ -74,5 +83,25 @@ export const usePollStore = create<PollStoreState>((set) => ({
       };
     }),
 
-  resetPolls: () => set({ ...initialState }),
+  resetPolls: () => {
+    resetPollInFlightCache();
+    set({ ...initialState });
+  },
 }));
+
+export async function fetchPollDetailOnce(pollId: number): Promise<void> {
+  if (pollId <= 0 || inFlightPollDetails.has(pollId)) return;
+  const epoch = pollSessionEpoch;
+  inFlightPollDetails.add(pollId);
+  usePollStore.getState().setLoading(pollId, true);
+  try {
+    await getIpcClient().getPollDetail(pollId);
+  } catch {
+    // PollActionFailed event handles error state; loading is cleared in finally.
+  } finally {
+    if (epoch === pollSessionEpoch) {
+      inFlightPollDetails.delete(pollId);
+      usePollStore.getState().setLoading(pollId, false);
+    }
+  }
+}

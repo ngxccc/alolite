@@ -6,7 +6,6 @@ import {
   type IpcClient,
   setIpcErrorHandler,
 } from "@/shared/api/ipc";
-import { checkForUpdates } from "@/shared/commands";
 import type { CoreBootstrapSnapshot, CoreEventDto } from "@/shared/types/ipc.generated";
 import {
   bootstrapStores,
@@ -47,7 +46,8 @@ export function startDesktopRuntime(deps: DesktopRuntimeDeps): () => void {
   const dispatchDeepLink = deps.handleDeepLinkAction ?? handleDeepLinkAction;
   const handleScreenshot = deps.stageCapturedScreenshot ?? stageCapturedScreenshot;
   const startHostSync = deps.initStoreHostSync ?? initStoreHostSync;
-  const runUpdateCheck = deps.checkForUpdates ?? checkForUpdates;
+  const runUpdateCheck =
+    deps.checkForUpdates ?? ((silent: boolean) => getIpcClient().checkForUpdates(silent));
   const showErrorToast =
     deps.showErrorToast ?? ((message: string) => useUIStore.getState().showToast(message, "error"));
   const maxEventBufferSize = deps.maxEventBufferSize ?? MAX_BOOTSTRAP_BUFFER_SIZE;

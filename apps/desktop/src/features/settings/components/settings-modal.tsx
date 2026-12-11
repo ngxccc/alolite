@@ -17,13 +17,13 @@ import { Button } from "@/shared/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/shared/ui/dialog";
 import { ScrollArea } from "@/shared/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
-import { fetchBizAccount } from "@/shared/commands";
 import {
   useAuthStore,
   useBusinessStore,
   useSettingsStore,
   useUIStore,
   type SettingsTab,
+  fetchBizAccount,
 } from "@/stores";
 import {
   AccountTab,

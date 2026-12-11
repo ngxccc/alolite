@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Phone, PhoneOff, Video } from "lucide-react";
-import { answerCall } from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
 import { startIncomingRingtone } from "@/shared/lib/ringtone";
 import { Button } from "@/shared/ui/button";
 import {
@@ -52,7 +52,7 @@ export function IncomingCallModal() {
     stopRingtoneRef.current?.();
     stopRingtoneRef.current = null;
     try {
-      await answerCall(accept);
+      await getIpcClient().answerCall(accept);
     } catch (err) {
       console.error("Failed to answer incoming call:", err);
       showToast("Không thể phản hồi cuộc gọi", "error");

@@ -11,13 +11,7 @@ import {
   UserRound,
 } from "lucide-react";
 
-import {
-  formatIpcError,
-  lookupPhone,
-  openExternalUrl,
-  searchStickers,
-  sendSticker,
-} from "@/shared/commands";
+import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import { buildGoogleMapsUrl, isSafeCardUrl } from "@/shared/domain/messages";
 import type {
   BankCardPayload,
@@ -71,7 +65,7 @@ export function isGenericZaloProfileUrl(url: string | null | undefined): boolean
 function openSafeLink(url: string | null | undefined) {
   const safe = isSafeCardUrl(url);
   if (!safe) return;
-  void openExternalUrl(safe);
+  void getIpcClient().openExternalUrl(safe);
 }
 
 function cardFrameClass(flush: boolean, widthClass = "w-72"): string {
@@ -201,7 +195,7 @@ function ActionRow({
                   }
                 }
                 if (activeThread && parsedSticker) {
-                  void sendSticker(
+                  void getIpcClient().sendSticker(
                     activeThread.id,
                     parsedSticker.id,
                     parsedSticker.cateId,
@@ -209,20 +203,22 @@ function ActionRow({
                     activeThread.is_group,
                   );
                 } else if (activeThread) {
-                  void searchStickers("hello").then(() => {
-                    const found = usePickerCatalogStore.getState().stickerSearchResults[0];
-                    if (found) {
-                      return sendSticker(
-                        activeThread.id,
-                        found.sticker_id,
-                        found.cate_id,
-                        found.sticker_type,
-                        activeThread.is_group,
-                      );
-                    }
-                    onNotify?.("Chưa tải được sticker lời chào, hãy thử mở bảng sticker");
-                    return undefined;
-                  });
+                  void getIpcClient()
+                    .searchStickers("hello")
+                    .then(() => {
+                      const found = usePickerCatalogStore.getState().stickerSearchResults[0];
+                      if (found) {
+                        return getIpcClient().sendSticker(
+                          activeThread.id,
+                          found.sticker_id,
+                          found.cate_id,
+                          found.sticker_type,
+                          activeThread.is_group,
+                        );
+                      }
+                      onNotify?.("Chưa tải được sticker lời chào, hãy thử mở bảng sticker");
+                      return undefined;
+                    });
                 }
                 return;
               }
@@ -361,9 +357,11 @@ function ContactCardView({
       useChatStore.getState().setSearchQuery(cleanPhone);
       contacts.setPhoneLookupError(null);
       contacts.setPhoneLookupLoading(true);
-      void lookupPhone(cleanPhone).catch((err) => {
-        useContactsStore.getState().setPhoneLookupError(formatIpcError(err));
-      });
+      void getIpcClient()
+        .lookupPhone(cleanPhone)
+        .catch((err) => {
+          useContactsStore.getState().setPhoneLookupError(formatIpcError(err));
+        });
       return;
     }
     if (externalProfileHref) {

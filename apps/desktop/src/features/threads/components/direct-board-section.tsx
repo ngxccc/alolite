@@ -19,7 +19,7 @@ import {
   saveOneOnOneReminder,
   savePersonalTodo,
   updatePersonalTodoStatus,
-} from "@/shared/commands/board";
+} from "@/stores";
 import { BoardItemDialog } from "@/shared/components/board-item-dialog";
 import { ReminderCalendarBadge } from "@/shared/components/reminder-calendar-badge";
 import { SchedulePicker } from "@/shared/components/schedule-picker";

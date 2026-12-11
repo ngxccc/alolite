@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
-import { sendReactSeen } from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
 import {
   REACTION_JUMP_AUTO_DISMISS_MS,
   resolveUnreadReactionJumpTarget,
@@ -40,7 +40,7 @@ export function useReactionJump({
       });
       if (thread) {
         clearUnreadReactionLocal(thread.id, reactionId);
-        void sendReactSeen(thread.id, thread.is_group, [reactionId]);
+        void getIpcClient().sendReactSeen(thread.id, thread.is_group, [reactionId]);
       }
     },
     [thread, clearUnreadReactionLocal],

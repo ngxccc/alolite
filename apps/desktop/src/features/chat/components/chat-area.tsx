@@ -9,14 +9,13 @@ import {
 import { ArrowUp } from "lucide-react";
 import { compareNumericIds, isCloudThread } from "@/shared/domain/threads";
 import { canPinThreadMessages, resolvePinnedBoardKind } from "@/shared/domain/board";
-import { unpinMessage } from "@/shared/commands/board";
+import { getIpcClient } from "@/shared/api/ipc";
 import type { GroupBoardTab } from "@/stores/types";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
 import { cn } from "cn";
 import { dayKey, matchesVnQuery } from "@/shared/utils/text";
-import { checkFriendStatus, loadGroupHistory } from "@/shared/commands";
 import { Button } from "@/shared/ui/button";
 import { ChatMessageList } from "@/shared/ui/chat";
 import { ReactionBadge } from "./message-reactions";
@@ -26,6 +25,7 @@ import {
   useContactsStore,
   useSettingsStore,
   useUIStore,
+  unpinMessage,
 } from "@/stores";
 const Composer = lazy(() => import("./composer").then((m) => ({ default: m.Composer })));
 import { ChatHeader } from "./chat-header";
@@ -137,14 +137,18 @@ export function ChatArea() {
     if (!thread) return;
     if (hydratedGenByThreadRef.current.get(thread.id) !== threadGeneration) {
       hydratedGenByThreadRef.current.set(thread.id, threadGeneration);
-      void loadGroupHistory(thread.id, thread.is_group, thread.messages.length, false);
+      void (getIpcClient().isTauriRuntime()
+        ? getIpcClient().loadGroupHistory(thread.id, thread.is_group, thread.messages.length, false)
+        : Promise.resolve());
     }
     if (!thread.is_group && !isCloudThread(thread)) {
       const nowMs = Date.now();
       const lastCheckedAt = lastPresenceCheckAtRef.current.get(thread.id);
       if (!friendStatusByUid[thread.id] || shouldRefreshPeerPresence(lastCheckedAt, nowMs)) {
         lastPresenceCheckAtRef.current.set(thread.id, nowMs);
-        void checkFriendStatus(thread.id);
+        void (getIpcClient().isTauriRuntime()
+          ? getIpcClient().checkFriendStatus(thread.id)
+          : Promise.resolve());
       }
     }
   }, [thread, threadGeneration, friendStatusByUid]);

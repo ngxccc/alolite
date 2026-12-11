@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode, useMemo } from "react";
-import { openSafeExternalUrl } from "@/shared/commands";
+import { openSafeExternalUrl } from "@/stores";
 import { stripFallbackMediaPrefix } from "@/shared/domain/messages";
 import type { ChatMessage } from "@/shared/types/ipc.generated";
 import { HighlightedText } from "@/shared/ui/highlighted-text";

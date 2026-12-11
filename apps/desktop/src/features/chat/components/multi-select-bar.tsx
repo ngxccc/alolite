@@ -1,5 +1,5 @@
 import { CheckSquare, Download, Forward, Trash2, X } from "lucide-react";
-import { deleteForMe, downloadFile } from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
 import type { Thread } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
 import { useAuthStore, useChatStore, useSettingsStore, useUIStore } from "@/stores";
@@ -78,7 +78,7 @@ export function MultiSelectBar({
             clearSelectionMode();
             void runSequentialBatch(
               items,
-              (item) => downloadFile(item.url, item.fileName, downloadDir),
+              (item) => getIpcClient().downloadFile(item.url, item.fileName, downloadDir),
               { getSessionKey: () => useAuthStore.getState().uin },
             ).then(({ failed, aborted, lastError }) => {
               if (aborted) return;
@@ -105,9 +105,13 @@ export function MultiSelectBar({
             const threadId = thread.id;
             const isGroup = thread.is_group;
             clearSelectionMode();
-            void runSequentialBatch(items, (item) => deleteForMe(threadId, isGroup, item), {
-              getSessionKey: () => useAuthStore.getState().uin,
-            }).then(({ failed, aborted, lastError }) => {
+            void runSequentialBatch(
+              items,
+              (item) => getIpcClient().deleteForMe(threadId, isGroup, item),
+              {
+                getSessionKey: () => useAuthStore.getState().uin,
+              },
+            ).then(({ failed, aborted, lastError }) => {
               if (aborted) return;
               if (failed > 0) {
                 const detail = lastError ? `: ${lastError}` : "";

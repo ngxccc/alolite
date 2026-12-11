@@ -371,19 +371,27 @@ describe("poll-retro frontend guardrails", () => {
     ).toEqual([]);
   });
 
-  it("evaluateNoDirectIpcInFeatures flags @/shared/api/ipc imports in features/ but allows @/shared/commands", () => {
-    const bad = 'import { getIpcClient } from "@/shared/api/ipc";\n';
-    const hits = evaluateNoDirectIpcInFeatures(
+  it("evaluateNoDirectIpcInFeatures flags raw @tauri-apps/api/core and raw ipc singleton in features/ while allowing getIpcClient()", () => {
+    const badRawTauri = 'import { invoke } from "@tauri-apps/api/core";\n';
+    const badSingleton = 'import { ipc } from "@/shared/api/ipc";\n';
+    const hitsTauri = evaluateNoDirectIpcInFeatures(
       "apps/desktop/src/features/chat/components/poll-card.tsx",
-      bad,
+      badRawTauri,
     );
-    expect(hits).toHaveLength(1);
-    expect(hits[0]?.rule).toBe("no-direct-ipc-in-features");
+    expect(hitsTauri).toHaveLength(1);
+    expect(hitsTauri[0]?.rule).toBe("no-direct-ipc-in-features");
+
+    const hitsSingleton = evaluateNoDirectIpcInFeatures(
+      "apps/desktop/src/features/chat/components/poll-card.tsx",
+      badSingleton,
+    );
+    expect(hitsSingleton).toHaveLength(1);
+    expect(hitsSingleton[0]?.rule).toBe("no-direct-ipc-in-features");
 
     expect(
       evaluateNoDirectIpcInFeatures(
         "apps/desktop/src/features/chat/components/poll-card.tsx",
-        'import { votePoll } from "@/shared/commands";\n',
+        'import { formatIpcError, getIpcClient } from "@/shared/api/ipc";\n',
       ),
     ).toEqual([]);
   });

@@ -16,7 +16,7 @@ import {
   removeGroupTopic,
   respondToReminder,
   updateGroupPins,
-} from "@/shared/commands/board";
+} from "@/stores";
 import {
   canManageGroupBoardItem,
   canRsvpGroupReminder,

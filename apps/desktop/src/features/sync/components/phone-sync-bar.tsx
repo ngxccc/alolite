@@ -1,5 +1,5 @@
 import { Maximize2, RefreshCw, Square } from "lucide-react";
-import { cancelPhoneSync } from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
 import { Button } from "@/shared/ui/button";
 import { Progress } from "@/shared/ui/progress";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
@@ -76,7 +76,7 @@ export function PhoneSyncBar() {
                   variant="ghost"
                   size="icon-xs"
                   aria-label="Dừng đồng bộ"
-                  onClick={() => void cancelPhoneSync()}
+                  onClick={() => void getIpcClient().cancelPhoneSync()}
                   className="text-muted-foreground hover:text-destructive"
                 >
                   <Square className="h-3 w-3" aria-hidden="true" />

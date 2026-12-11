@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check, ChevronLeft, Lock, LogOut, Trash2 } from "lucide-react";
-import { disperseGroup, formatIpcError, leaveGroup, updateGroupSettings } from "@/shared/commands";
+import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import type { GroupMemberRole } from "@/shared/domain/threads";
 import type { GroupSettings, Thread } from "@/shared/types/ipc.generated";
 import {
@@ -61,7 +61,7 @@ export function GroupManagePanel({ thread, myRole, onBack }: GroupManagePanelPro
     setSettings(next);
     setSavingKey(key);
     try {
-      await updateGroupSettings(thread.id, next);
+      await getIpcClient().updateGroupSettings(thread.id, next);
     } catch (err) {
       setSettings(prev);
       showToast(formatIpcError(err), "error");
@@ -105,7 +105,7 @@ export function GroupManagePanel({ thread, myRole, onBack }: GroupManagePanelPro
   const handleLeave = async () => {
     setLeaveConfirmOpen(false);
     try {
-      await leaveGroup(thread.id, false);
+      await getIpcClient().leaveGroup(thread.id, false);
       showToast("Đã rời nhóm", "success");
     } catch (err) {
       showToast(formatIpcError(err), "error");
@@ -115,7 +115,7 @@ export function GroupManagePanel({ thread, myRole, onBack }: GroupManagePanelPro
   const handleDisperse = async () => {
     setDisperseConfirmOpen(false);
     try {
-      await disperseGroup(thread.id);
+      await getIpcClient().disperseGroup(thread.id);
       showToast("Đã giải tán nhóm", "success");
     } catch (err) {
       showToast(formatIpcError(err), "error");

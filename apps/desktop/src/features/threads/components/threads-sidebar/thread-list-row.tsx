@@ -30,7 +30,7 @@ import {
   ContextMenuTrigger,
 } from "@/shared/ui/context-menu";
 import { UserAvatar } from "@/shared/ui/user-avatar";
-import { formatIpcError, markThreadUnread, setThreadLabel } from "@/shared/commands";
+import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import { ANTI_PEEKING_THREAD_BLUR_CLASS } from "@/shared/domain/anti-peeking";
 import { hasVisibleDraftIndicator } from "@/shared/domain/thread-drafts";
 import { useChatStore, useContactsStore } from "@/stores";
@@ -241,7 +241,7 @@ export function ThreadListRow({
         <ContextMenuItem
           onClick={() => {
             const markUnread = !t.unread.marked_unread;
-            void markThreadUnread(t.id, t.is_group, markUnread);
+            void getIpcClient().markThreadUnread(t.id, t.is_group, markUnread);
           }}
         >
           {t.unread.marked_unread ? (
@@ -286,9 +286,9 @@ export function ThreadListRow({
                 <ContextMenuItem
                   key={label.id}
                   onClick={() => {
-                    void setThreadLabel(t.id, t.is_group, assigned ? null : label.id).catch((err) =>
-                      onShowToast(`Không thể gắn thẻ: ${formatIpcError(err)}`),
-                    );
+                    void getIpcClient()
+                      .setThreadLabel(t.id, t.is_group, assigned ? null : label.id)
+                      .catch((err) => onShowToast(`Không thể gắn thẻ: ${formatIpcError(err)}`));
                   }}
                 >
                   <span
@@ -309,9 +309,9 @@ export function ThreadListRow({
                 <ContextMenuSeparator />
                 <ContextMenuItem
                   onClick={() => {
-                    void setThreadLabel(t.id, t.is_group, null).catch((err) =>
-                      onShowToast(`Không thể bỏ thẻ: ${formatIpcError(err)}`),
-                    );
+                    void getIpcClient()
+                      .setThreadLabel(t.id, t.is_group, null)
+                      .catch((err) => onShowToast(`Không thể bỏ thẻ: ${formatIpcError(err)}`));
                   }}
                 >
                   Bỏ phân loại

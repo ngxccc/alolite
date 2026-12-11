@@ -1,11 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check, Pencil, Plus, Tag, Trash2, X } from "lucide-react";
-import {
-  deleteLabelDefinition,
-  formatIpcError,
-  saveLabelDefinition,
-  syncConversationLabels,
-} from "@/shared/commands";
+import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import { DEFAULT_LABEL_COLOR, getLabelBadgeForeground } from "@/shared/domain/threads";
 import type { ConversationLabel } from "@/shared/types/ipc.generated";
 import {
@@ -64,9 +59,11 @@ export function LabelManagerDialog({ open, onOpenChange, labels }: LabelManagerD
       setPendingDeleteLabel(null);
       return;
     }
-    void syncConversationLabels().catch(() => {
-      // Best-effort refresh on dialog open so labels edited on other devices appear immediately.
-    });
+    void getIpcClient()
+      .syncConversationLabels()
+      .catch(() => {
+        // Best-effort refresh on dialog open so labels edited on other devices appear immediately.
+      });
   }, [open]);
 
   const startEdit = (label: ConversationLabel) => {
@@ -87,7 +84,12 @@ export function LabelManagerDialog({ open, onOpenChange, labels }: LabelManagerD
     setBusy(true);
     try {
       const existing = editingId !== null ? labels.find((l) => l.id === editingId) : undefined;
-      await saveLabelDefinition(editingId, trimmed, existing?.emoji ?? "", colorInput);
+      await getIpcClient().saveLabelDefinition(
+        editingId,
+        trimmed,
+        existing?.emoji ?? "",
+        colorInput,
+      );
       resetForm();
     } catch (err) {
       showToast(`Không thể lưu thẻ: ${formatIpcError(err)}`);
@@ -100,7 +102,7 @@ export function LabelManagerDialog({ open, onOpenChange, labels }: LabelManagerD
     if (busy) return;
     setBusy(true);
     try {
-      await deleteLabelDefinition(id);
+      await getIpcClient().deleteLabelDefinition(id);
       if (editingId === id) {
         resetForm();
       }

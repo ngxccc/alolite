@@ -11,7 +11,7 @@ import {
   Trash2,
 } from "lucide-react";
 
-import { formatIpcError, sendBankCard } from "@/shared/commands";
+import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import type { BankCardPayload } from "@/shared/types/ipc.generated";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
@@ -296,7 +296,7 @@ export function BankCardDialog({
     setSendingId(card.id);
     setError(null);
     try {
-      await sendBankCard(threadId, isGroup, card);
+      await getIpcClient().sendBankCard(threadId, isGroup, card);
       showToast(`Đã gửi thẻ ${card.bank_name}`);
       onOpenChange(false);
     } catch (err) {

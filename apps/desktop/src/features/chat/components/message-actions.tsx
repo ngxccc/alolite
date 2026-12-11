@@ -16,8 +16,7 @@ import {
   Trash2,
   Undo2,
 } from "lucide-react";
-import { deleteForMe, deleteMessage, recallMessage } from "@/shared/commands";
-import { pinMessage, unpinMessage } from "@/shared/commands/board";
+import { getIpcClient } from "@/shared/api/ipc";
 import { canPinThreadMessage, isMessagePinnedInThread } from "@/shared/domain/board";
 import { isRecalledMessage, RECALLED_PLACEHOLDER } from "@/shared/domain/messages";
 import { canAdminDeleteMessage } from "@/shared/domain/threads";
@@ -29,7 +28,14 @@ import {
   ContextMenuSeparator,
 } from "@/shared/ui/context-menu";
 import { cn } from "cn";
-import { useAuthStore, useChatStore, useSettingsStore, useUIStore } from "@/stores";
+import {
+  useAuthStore,
+  useChatStore,
+  useSettingsStore,
+  useUIStore,
+  pinMessage,
+  unpinMessage,
+} from "@/stores";
 import { useBoardStore } from "@/stores/use-board-store";
 import {
   CATEGORY_ICONS,
@@ -251,7 +257,9 @@ export function MessageContextMenu({
         </ContextMenuItem>
       ) : null}
       {msg.is_outgoing && !isRecalled ? (
-        <ContextMenuItem onClick={() => void recallMessage(thread.id, thread.is_group, msg)}>
+        <ContextMenuItem
+          onClick={() => void getIpcClient().recallMessage(thread.id, thread.is_group, msg)}
+        >
           <RotateCcw className="h-4 w-4" aria-hidden="true" /> Thu hồi tin nhắn
         </ContextMenuItem>
       ) : null}
@@ -260,9 +268,9 @@ export function MessageContextMenu({
         <ContextMenuItem
           variant="destructive"
           onClick={() => {
-            void deleteMessage(thread.id, thread.is_group, msg, "GroupAdmin").catch(
-              () => undefined,
-            );
+            void getIpcClient()
+              .deleteMessage(thread.id, thread.is_group, msg, "GroupAdmin")
+              .catch(() => undefined);
           }}
         >
           <ShieldAlert className="h-4 w-4" aria-hidden="true" /> Xóa với quyền quản trị
@@ -271,7 +279,9 @@ export function MessageContextMenu({
       <ContextMenuItem
         variant="destructive"
         onClick={() => {
-          void deleteForMe(thread.id, thread.is_group, msg).catch(() => undefined);
+          void getIpcClient()
+            .deleteForMe(thread.id, thread.is_group, msg)
+            .catch(() => undefined);
         }}
       >
         <Trash2 className="h-4 w-4" aria-hidden="true" /> Xóa chỉ ở phía tôi

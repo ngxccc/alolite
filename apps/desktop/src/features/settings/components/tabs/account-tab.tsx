@@ -1,5 +1,5 @@
 import { Trash2 } from "lucide-react";
-import { addNewAccount, logout, switchAccount } from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
@@ -35,7 +35,7 @@ export function AccountTab() {
               </div>
             </div>
           </div>
-          <Button variant="destructive" size="sm" onClick={() => void logout()}>
+          <Button variant="destructive" size="sm" onClick={() => void getIpcClient().logout()}>
             Đăng xuất
           </Button>
         </div>
@@ -50,7 +50,7 @@ export function AccountTab() {
             size="sm"
             onClick={() => {
               setSettingsOpen(false);
-              void addNewAccount();
+              void getIpcClient().addNewAccount();
             }}
           >
             + Thêm tài khoản (QR)
@@ -88,7 +88,7 @@ export function AccountTab() {
                       <Button
                         variant="default"
                         size="sm"
-                        onClick={() => void switchAccount(acc.uin)}
+                        onClick={() => void getIpcClient().switchAccount(acc.uin)}
                       >
                         Chuyển đổi
                       </Button>

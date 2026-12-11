@@ -8,7 +8,7 @@ import { Card } from "@/shared/ui/card";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
-import { loginPassword, refreshCaptcha, requestQr, switchAccount } from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
 import { useAuthStore, useUIStore } from "@/stores";
 
 function formatAuthErrorMessage(error: string): { title: string; detail: string } {
@@ -44,7 +44,7 @@ export function LoginView() {
   const startQr = () => {
     if (loginInProgress) return;
     setQrLoading(true);
-    void requestQr();
+    void getIpcClient().requestQr();
   };
 
   const handlePasswordLogin = (e: SyntheticEvent<HTMLFormElement>) => {
@@ -53,7 +53,7 @@ export function LoginView() {
     if (captchaToken && !captchaCode.trim()) return;
     setLoginProgress(true, "");
     setStatusMessage("Đang đăng nhập…");
-    void loginPassword(
+    void getIpcClient().loginPassword(
       phone.trim(),
       pass,
       captchaToken ?? undefined,
@@ -255,7 +255,7 @@ export function LoginView() {
                       variant="ghost"
                       size="sm"
                       className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-                      onClick={() => void refreshCaptcha()}
+                      onClick={() => void getIpcClient().refreshCaptcha()}
                       disabled={loginInProgress}
                       title="Đổi mã khác"
                     >
@@ -334,7 +334,7 @@ export function LoginView() {
                   key={acc.uin}
                   type="button"
                   variant="ghost"
-                  onClick={() => void switchAccount(acc.uin)}
+                  onClick={() => void getIpcClient().switchAccount(acc.uin)}
                   className="group flex h-auto w-full cursor-pointer items-center justify-between rounded-xl border border-border/50 bg-secondary/40 p-2.5 text-left transition hover:border-primary/50 hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                 >
                   <div className="flex min-w-0 items-center gap-3">

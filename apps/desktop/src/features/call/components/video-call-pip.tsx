@@ -13,7 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallVideoSurface } from "@/features/call/lib/use-call-video-surface";
-import { endCall, openCallPipWindow, setCallCameraEnabled, setCallMuted } from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { UserAvatar } from "@/shared/ui/user-avatar";
@@ -102,7 +102,7 @@ export function VideoCallPip({ elapsedSecs }: VideoCallPipProps) {
 
   const handleToggleCamera = async () => {
     try {
-      await setCallCameraEnabled(!isCameraEnabled);
+      await getIpcClient().setCallCameraEnabled(!isCameraEnabled);
     } catch (err) {
       console.error("Failed to toggle camera:", err);
       showToast("Không thể bật/tắt camera", "error");
@@ -111,7 +111,7 @@ export function VideoCallPip({ elapsedSecs }: VideoCallPipProps) {
 
   const handleToggleMute = async () => {
     try {
-      await setCallMuted(!isMuted);
+      await getIpcClient().setCallMuted(!isMuted);
     } catch (err) {
       console.error("Failed to toggle mute:", err);
       showToast("Không thể đổi trạng thái mic", "error");
@@ -120,7 +120,7 @@ export function VideoCallPip({ elapsedSecs }: VideoCallPipProps) {
 
   const handlePopOutNativePip = async () => {
     try {
-      await openCallPipWindow(true);
+      await getIpcClient().openCallPipWindow(true);
       setNativePipOpen(true);
     } catch (err) {
       console.error("Failed to open native call PiP window:", err);
@@ -130,7 +130,7 @@ export function VideoCallPip({ elapsedSecs }: VideoCallPipProps) {
 
   const handleEndCall = async () => {
     try {
-      await endCall();
+      await getIpcClient().endCall();
     } catch (err) {
       console.error("Failed to end call:", err);
       showToast("Không thể kết thúc cuộc gọi", "error");

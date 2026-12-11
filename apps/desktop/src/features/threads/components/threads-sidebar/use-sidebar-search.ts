@@ -1,11 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Thread } from "@/shared/types/ipc.generated";
-import {
-  fetchRecentSearches,
-  formatIpcError,
-  lookupPhone,
-  updateRecentSearches,
-} from "@/shared/commands";
+import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import {
   clearRecentSearches,
   loadRecentSearches,
@@ -71,7 +66,8 @@ export function useSidebarSearch(threads: Thread[]) {
       is_group: item.is_group,
       last_update_time: nowSec - idx,
     }));
-    void updateRecentSearches(payload, recentSearchVersionRef.current)
+    void getIpcClient()
+      .updateRecentSearches(payload, recentSearchVersionRef.current)
       .then((res) => {
         recentSearchVersionRef.current = res.version;
       })
@@ -115,7 +111,8 @@ export function useSidebarSearch(threads: Thread[]) {
   useEffect(() => {
     if (!currentUin && !searchActive) return;
     let cancelled = false;
-    void fetchRecentSearches(recentSearchVersionRef.current)
+    void getIpcClient()
+      .fetchRecentSearches(recentSearchVersionRef.current)
       .then((res) => {
         if (cancelled) return;
         recentSearchVersionRef.current = res.version;
@@ -248,9 +245,11 @@ export function useSidebarSearch(threads: Thread[]) {
     const timer = window.setTimeout(() => {
       setPhoneLookupError(null);
       setPhoneLookupLoading(true);
-      void lookupPhone(trimmedSearch).catch((err) => {
-        setPhoneLookupError(formatIpcError(err));
-      });
+      void getIpcClient()
+        .lookupPhone(trimmedSearch)
+        .catch((err) => {
+          setPhoneLookupError(formatIpcError(err));
+        });
     }, 350);
     return () => window.clearTimeout(timer);
   }, [
@@ -278,9 +277,11 @@ export function useSidebarSearch(threads: Thread[]) {
     if (isPhoneSearchQuery) {
       setPhoneLookupError(null);
       setPhoneLookupLoading(true);
-      void lookupPhone(trimmedSearch).catch((err) => {
-        setPhoneLookupError(formatIpcError(err));
-      });
+      void getIpcClient()
+        .lookupPhone(trimmedSearch)
+        .catch((err) => {
+          setPhoneLookupError(formatIpcError(err));
+        });
     }
   };
 

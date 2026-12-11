@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Loader2, Plus, Trash2 } from "lucide-react";
-import { createPoll, formatIpcError } from "@/shared/commands";
+import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import {
   MAX_POLL_OPTIONS,
   MIN_POLL_OPTIONS,
@@ -129,7 +129,7 @@ export function CreatePollDialog({
     setSubmitting(true);
     setError(null);
     try {
-      await createPoll({
+      await getIpcClient().createPoll({
         group_id: groupId,
         question: question.trim(),
         options: cleanOptions,

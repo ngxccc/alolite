@@ -11,17 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallVideoSurface } from "@/features/call/lib/use-call-video-surface";
-import {
-  closeCallPipWindow,
-  endCall,
-  getCallPipSnapshot,
-  onCoreEvent,
-  resizeCallPipWindow,
-  returnFromCallPip,
-  setCallCameraEnabled,
-  setCallMuted,
-  startCurrentWindowDragging,
-} from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
 import type { CoreEventDto } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
 import { UserAvatar } from "@/shared/ui/user-avatar";
@@ -135,7 +125,7 @@ export function CallPipWindow() {
       if (ev.type === "CallStateChanged") {
         useCallStore.getState().applyCallState(ev.payload);
         if (ev.payload.phase === "idle") {
-          void closeCallPipWindow();
+          void getIpcClient().closeCallPipWindow();
         }
       } else if (ev.type === "CallAudioLevels") {
         useCallStore.getState().applyAudioLevels(ev.payload);
@@ -143,13 +133,13 @@ export function CallPipWindow() {
         applyPipThemeMode(ev.payload.settings.theme_mode);
       } else if (ev.type === "LoggedOut") {
         useCallStore.getState().resetCall();
-        void closeCallPipWindow();
+        void getIpcClient().closeCallPipWindow();
       }
     };
 
     void (async () => {
       try {
-        const unlisten = await onCoreEvent(handleCoreEvent);
+        const unlisten = await getIpcClient().onCoreEvent(handleCoreEvent);
         if (isAborted()) {
           unlisten();
           return;
@@ -159,7 +149,7 @@ export function CallPipWindow() {
         console.error("Failed to attach core-event listener in call-pip:", err);
       }
       try {
-        const snap = await getCallPipSnapshot();
+        const snap = await getIpcClient().getCallPipSnapshot();
         if (isAborted()) {
           return;
         }
@@ -167,7 +157,7 @@ export function CallPipWindow() {
         useCallStore.getState().applyCallState(snap.call);
         setHydrated(true);
         if (snap.call.phase === "idle") {
-          void closeCallPipWindow();
+          void getIpcClient().closeCallPipWindow();
         }
       } catch (err) {
         console.error("Failed to hydrate call-pip snapshot:", err);
@@ -194,9 +184,11 @@ export function CallPipWindow() {
       return;
     }
     lastResizedRef.current = target;
-    void resizeCallPipWindow(target.width, target.height).catch((err) => {
-      console.warn("Failed to resize call-pip window:", err);
-    });
+    void getIpcClient()
+      .resizeCallPipWindow(target.width, target.height)
+      .catch((err) => {
+        console.warn("Failed to resize call-pip window:", err);
+      });
   }, [hydrated, phase, layoutMode, expanded]);
 
   // Call duration timer.
@@ -217,7 +209,7 @@ export function CallPipWindow() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        void returnFromCallPip();
+        void getIpcClient().returnFromCallPip();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -232,7 +224,7 @@ export function CallPipWindow() {
     if (target?.closest("button")) {
       return;
     }
-    void startCurrentWindowDragging();
+    void getIpcClient().startCurrentWindowDragging();
   };
 
   const displayName = peerName || peerId || "Người dùng Zalo";
@@ -295,7 +287,7 @@ export function CallPipWindow() {
             aria-pressed={isMuted}
             disabled={!controlsReady}
             className="h-7 w-7"
-            onClick={() => void setCallMuted(!isMuted)}
+            onClick={() => void getIpcClient().setCallMuted(!isMuted)}
           >
             {isMuted ? (
               <MicOff className="h-3.5 w-3.5 text-destructive" aria-hidden="true" />
@@ -311,7 +303,7 @@ export function CallPipWindow() {
             aria-label="Bật camera"
             disabled={!controlsReady}
             className="h-7 w-7"
-            onClick={() => void setCallCameraEnabled(true)}
+            onClick={() => void getIpcClient().setCallCameraEnabled(true)}
           >
             <VideoOff className="h-3.5 w-3.5" aria-hidden="true" />
           </Button>
@@ -323,7 +315,7 @@ export function CallPipWindow() {
             aria-label="Thu về cửa sổ chính"
             title="Thu về cửa sổ chính"
             className="h-7 w-7"
-            onClick={() => void returnFromCallPip()}
+            onClick={() => void getIpcClient().returnFromCallPip()}
           >
             <ArrowUpLeft className="h-3.5 w-3.5" aria-hidden="true" />
           </Button>
@@ -334,7 +326,7 @@ export function CallPipWindow() {
             size="icon"
             aria-label="Kết thúc cuộc gọi"
             className="h-7 w-7"
-            onClick={() => void endCall()}
+            onClick={() => void getIpcClient().endCall()}
           >
             <PhoneOff className="h-3.5 w-3.5" aria-hidden="true" />
           </Button>
@@ -413,7 +405,7 @@ export function CallPipWindow() {
               aria-label="Thu về cửa sổ chính"
               title="Thu về cửa sổ chính"
               className="h-7 w-7 text-white hover:bg-accent hover:text-accent-foreground"
-              onClick={() => void returnFromCallPip()}
+              onClick={() => void getIpcClient().returnFromCallPip()}
             >
               <ArrowUpLeft className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
@@ -423,7 +415,7 @@ export function CallPipWindow() {
               size="icon"
               aria-label="Đóng cửa sổ nổi"
               className="h-7 w-7 text-white hover:bg-accent hover:text-accent-foreground"
-              onClick={() => void closeCallPipWindow()}
+              onClick={() => void getIpcClient().closeCallPipWindow()}
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
@@ -441,7 +433,7 @@ export function CallPipWindow() {
             className={`h-8 w-8 rounded-full ${
               isMuted ? "" : "bg-white/15 text-white hover:bg-accent hover:text-accent-foreground"
             }`}
-            onClick={() => void setCallMuted(!isMuted)}
+            onClick={() => void getIpcClient().setCallMuted(!isMuted)}
           >
             {isMuted ? (
               <MicOff className="h-4 w-4 text-destructive" aria-hidden="true" />
@@ -462,7 +454,7 @@ export function CallPipWindow() {
                 ? ""
                 : "bg-white/15 text-white hover:bg-accent hover:text-accent-foreground"
             }`}
-            onClick={() => void setCallCameraEnabled(!isCameraEnabled)}
+            onClick={() => void getIpcClient().setCallCameraEnabled(!isCameraEnabled)}
           >
             {isCameraEnabled ? (
               <Video className="h-4 w-4 text-primary" aria-hidden="true" />
@@ -477,7 +469,7 @@ export function CallPipWindow() {
             size="icon"
             aria-label="Kết thúc cuộc gọi"
             className="h-8 w-8 rounded-full"
-            onClick={() => void endCall()}
+            onClick={() => void getIpcClient().endCall()}
           >
             <PhoneOff className="h-4 w-4" aria-hidden="true" />
           </Button>

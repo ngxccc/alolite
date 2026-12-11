@@ -17,14 +17,6 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { fetchPollDetailOnce } from "@/shared/commands";
-import {
-  fetchGroupBoardOnce,
-  removeGroupTopic,
-  respondToReminder,
-  saveGroupTopic,
-  updateGroupPins,
-} from "@/shared/commands/board";
 import {
   canManageGroupBoardItem,
   canRsvpGroupReminder,
@@ -40,7 +32,17 @@ import { Button } from "@/shared/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/shared/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { cn } from "cn";
-import { useAuthStore, usePollStore, useUIStore } from "@/stores";
+import {
+  useAuthStore,
+  usePollStore,
+  useUIStore,
+  fetchPollDetailOnce,
+  fetchGroupBoardOnce,
+  removeGroupTopic,
+  respondToReminder,
+  saveGroupTopic,
+  updateGroupPins,
+} from "@/stores";
 import { useBoardStore } from "@/stores/use-board-store";
 import type { GroupBoardTab } from "@/stores/types";
 import { CreatePollDialog } from "@/shared/components/create-poll-dialog";

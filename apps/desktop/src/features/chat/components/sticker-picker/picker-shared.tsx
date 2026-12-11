@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { Clock, Flame, Package } from "lucide-react";
 import { cn } from "cn";
-import { fetchStickerDetail } from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
 import { stickerThumbnailUrl } from "@/shared/domain/messages";
 import { hasStickerSpriteMetadata } from "@/shared/domain/sticker-sprite";
 import type { StickerItem } from "@/shared/types/ipc.generated";
@@ -34,7 +34,7 @@ export function StickerThumb({
   useEffect(() => {
     if (!needsDetail) return;
     if (!usePickerCatalogStore.getState().beginStickerDetailFetch(item.sticker_id)) return;
-    void fetchStickerDetail(item.sticker_id);
+    void getIpcClient().fetchStickerDetail(item.sticker_id);
   }, [needsDetail, item.sticker_id]);
 
   return (

@@ -10,7 +10,7 @@ import {
   UserPlus,
   Users,
 } from "lucide-react";
-import type { UserProfileDetail } from "@/shared/commands";
+import { type UserProfileDetail } from "@/shared/api/ipc";
 import { Button } from "@/shared/ui/button";
 import { ScrollArea } from "@/shared/ui/scroll-area";
 import { UserAvatar } from "@/shared/ui/user-avatar";

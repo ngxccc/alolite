@@ -1,18 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft } from "lucide-react";
-import {
-  addFriend,
-  blockUser,
-  fetchUserProfile,
-  formatIpcError,
-  removeFriend,
-  reportUser,
-  sendContactCard,
-  setContactAlias,
-  unblockUser,
-  updateMyProfile,
-  type UserProfileDetail,
-} from "@/shared/commands";
+import { formatIpcError, type UserProfileDetail, getIpcClient } from "@/shared/api/ipc";
 import { matchesVnQuery, normalizeAvatarUrl } from "@/shared/utils/text";
 import {
   AlertDialog,
@@ -83,7 +71,8 @@ export function UserProfileModal() {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    void fetchUserProfile(userId)
+    void getIpcClient()
+      .fetchUserProfile(userId)
       .then((res) => {
         if (!cancelled) {
           setProfile(res);
@@ -155,11 +144,11 @@ export function UserProfileModal() {
     setBusyAction("block");
     try {
       if (isBlocked) {
-        await unblockUser(userId);
+        await getIpcClient().unblockUser(userId);
         setProfile((prev) => (prev ? { ...prev, is_blocked: false } : prev));
         showToast(`Đã bỏ chặn ${displayName}`);
       } else {
-        await blockUser(userId);
+        await getIpcClient().blockUser(userId);
         setProfile((prev) => (prev ? { ...prev, is_blocked: true } : prev));
         showToast(`Đã chặn tin nhắn và cuộc gọi từ ${displayName}`);
       }
@@ -173,7 +162,7 @@ export function UserProfileModal() {
   const handleConfirmRemoveFriend = async () => {
     setBusyAction("remove");
     try {
-      await removeFriend(userId);
+      await getIpcClient().removeFriend(userId);
       setProfile((prev) => (prev ? { ...prev, is_friend: false } : prev));
       setConfirmRemoveOpen(false);
       showToast(`Đã xóa kết bạn với ${displayName}`);
@@ -191,7 +180,7 @@ export function UserProfileModal() {
   ) => {
     setBusyAction("share");
     try {
-      await sendContactCard(targetThreadId, isGroup, {
+      await getIpcClient().sendContactCard(targetThreadId, isGroup, {
         user_id: userId,
         display_name: baseName,
         avatar: avatarUrl || null,
@@ -217,7 +206,11 @@ export function UserProfileModal() {
     }
     setBusyAction("report");
     try {
-      await reportUser(userId, reasonNum, reasonNum === 0 ? reportContent.trim() : undefined);
+      await getIpcClient().reportUser(
+        userId,
+        reasonNum,
+        reasonNum === 0 ? reportContent.trim() : undefined,
+      );
       setReportOpen(false);
       setReportContent("");
       showToast(`Đã gửi báo cáo tài khoản ${displayName}`);
@@ -230,9 +223,10 @@ export function UserProfileModal() {
 
   const handleSaveProfile = () => {
     setSavingProfile(true);
-    void updateMyProfile(editName.trim(), editGender === "1" ? 1 : 0, editDob, editStatus)
+    void getIpcClient()
+      .updateMyProfile(editName.trim(), editGender === "1" ? 1 : 0, editDob, editStatus)
       .then(async () => {
-        const refreshed = await fetchUserProfile(userId);
+        const refreshed = await getIpcClient().fetchUserProfile(userId);
         setProfile(refreshed);
         useAuthStore.setState({
           displayName: refreshed.display_name || editName.trim(),
@@ -348,7 +342,8 @@ export function UserProfileModal() {
               }}
               onAddFriend={() => {
                 setAddingFriend(true);
-                void addFriend(userId, displayName)
+                void getIpcClient()
+                  .addFriend(userId, displayName)
                   .then(() => {
                     showToast(`Đã gửi lời mời kết bạn tới ${displayName}`);
                   })
@@ -396,7 +391,7 @@ export function UserProfileModal() {
         displayName={baseName}
         currentAlias={currentAlias}
         onSave={async (fid, alias) => {
-          await setContactAlias(fid, alias);
+          await getIpcClient().setContactAlias(fid, alias);
           showToast(alias ? `Đã đổi tên gợi nhớ thành ${alias}` : "Đã xóa tên gợi nhớ");
         }}
       />

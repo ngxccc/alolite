@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { resetHiddenChatPin, setHiddenChatPin, verifyHiddenChatPin } from "@/shared/commands/chat";
+import { getIpcClient } from "@/shared/api/ipc";
 import {
   executeHiddenChatPinAction,
   getHiddenChatPinCopy,
@@ -49,9 +49,13 @@ export function HiddenChatPinDialog({ mode, onOpenChange, onSuccess }: HiddenCha
         mode,
         { currentPin, pin },
         {
-          verifyPin: verifyHiddenChatPin,
-          setPin: setHiddenChatPin,
-          resetPin: resetHiddenChatPin,
+          verifyPin: (
+            ...args: Parameters<ReturnType<typeof getIpcClient>["verifyHiddenChatPin"]>
+          ) => getIpcClient().verifyHiddenChatPin(...args),
+          setPin: (...args: Parameters<ReturnType<typeof getIpcClient>["setHiddenChatPin"]>) =>
+            getIpcClient().setHiddenChatPin(...args),
+          resetPin: (...args: Parameters<ReturnType<typeof getIpcClient>["resetHiddenChatPin"]>) =>
+            getIpcClient().resetHiddenChatPin(...args),
         },
       );
       if (!result.ok) {

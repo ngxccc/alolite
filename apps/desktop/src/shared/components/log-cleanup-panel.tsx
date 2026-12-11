@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { CalendarIcon, FolderOpen, Trash2 } from "lucide-react";
-import { clearLogs, formatIpcError, openLogsDir, previewLogCleanup } from "@/shared/commands";
+import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import type {
   LogCategory,
   LogCleanupRequest,
@@ -146,7 +146,7 @@ export function LogCleanupPanel({ onCleared, compact = false }: LogCleanupPanelP
     }
     setLoadingPreview(true);
     try {
-      const res = await previewLogCleanup(req);
+      const res = await getIpcClient().previewLogCleanup(req);
       setPreview(res);
     } catch {
       setPreview(null);
@@ -174,7 +174,7 @@ export function LogCleanupPanel({ onCleared, compact = false }: LogCleanupPanelP
     if (!request) return;
     setClearing(true);
     try {
-      const summary = await clearLogs(request);
+      const summary = await getIpcClient().clearLogs(request);
       const parts = [
         `Đã xóa ${summary.deleted_files} tệp log (${formatBytes(summary.freed_bytes)})`,
       ];
@@ -341,9 +341,11 @@ export function LogCleanupPanel({ onCleared, compact = false }: LogCleanupPanelP
           variant="outline"
           size="sm"
           onClick={() => {
-            void openLogsDir().catch((err) =>
-              showToast(`Không thể mở thư mục logs: ${formatIpcError(err)}`, "error"),
-            );
+            void getIpcClient()
+              .openLogsDir()
+              .catch((err) =>
+                showToast(`Không thể mở thư mục logs: ${formatIpcError(err)}`, "error"),
+              );
           }}
         >
           <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />

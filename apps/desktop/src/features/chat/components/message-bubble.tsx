@@ -17,7 +17,7 @@ import {
 import { isMessagePinnedInThread } from "@/shared/domain/board";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { RichCardMedia } from "./rich-card";
-import { reactMessage } from "@/shared/commands";
+import { getIpcClient } from "@/shared/api/ipc";
 import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
 import {
@@ -245,7 +245,7 @@ export function MessageBubble({
   const handleReactionFor = (targetMsg: ChatMessage, reaction: string) => {
     reactToMessage(thread.id, targetMsg.id, targetMsg.ts, reaction, false);
     setStatusMessage("Đã thả cảm xúc");
-    void reactMessage(thread.id, thread.is_group, targetMsg, reaction);
+    void getIpcClient().reactMessage(thread.id, thread.is_group, targetMsg, reaction);
   };
   const handleReaction = (reaction: string) => {
     handleReactionFor(msg, reaction);
