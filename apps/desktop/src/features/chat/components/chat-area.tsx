@@ -12,6 +12,7 @@ import { canPinThreadMessages, resolvePinnedBoardKind } from "@/shared/domain/bo
 import { unpinMessage } from "@/shared/commands/board";
 import type { GroupBoardTab } from "@/stores/types";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
 import { cn } from "cn";
 import { dayKey, matchesVnQuery } from "@/shared/utils/text";
@@ -33,6 +34,11 @@ import { DateDivider } from "./date-divider";
 import { ChatHistoryBanners } from "./chat-history-banners";
 import { collectThreadMentionNames } from "@/features/chat/utils/mentions";
 import { buildChatTimelineEntries } from "@/features/chat/utils/photo-albums";
+import {
+  estimateTimelineEntrySize,
+  findTimelineEntryIndex,
+  getTimelineEntryKey,
+} from "@/features/chat/utils/timeline-virtualization";
 import {
   isSelectableMessage,
   orderSelectedMessages,
@@ -144,6 +150,9 @@ export function ChatArea() {
   }, [thread, threadGeneration, friendStatusByUid]);
 
   const syncTargetInViewportRef = useRef<(() => void) | null>(null);
+  const scrollToVirtualKeyRef = useRef<
+    ((targetKey: string, fallbackIds: readonly string[]) => boolean) | null
+  >(null);
 
   const {
     scrollRef,
@@ -162,6 +171,8 @@ export function ChatArea() {
     visibleMessages,
     quoteHighlightId,
     onViewportLayoutChange: () => syncTargetInViewportRef.current?.(),
+    scrollToKey: (targetKey, fallbackIds) =>
+      scrollToVirtualKeyRef.current?.(targetKey, fallbackIds) ?? false,
   });
 
   const { reactionJumpTarget, showReactionJump, dismissReactionJump, syncTargetInViewport } =
@@ -213,6 +224,37 @@ export function ChatArea() {
       ),
     [visibleMessages, hiddenPollActivityKeys],
   );
+
+  const getScrollElement = useCallback(() => scrollRef.current, [scrollRef]);
+  const getTimelineItemKey = useCallback(
+    (index: number) => {
+      const entry = timelineEntries[index];
+      return entry ? getTimelineEntryKey(entry) : index;
+    },
+    [timelineEntries],
+  );
+  const estimateTimelineRowSize = useCallback(
+    (index: number) => {
+      const entry = timelineEntries[index];
+      return entry ? estimateTimelineEntrySize(entry) : 64;
+    },
+    [timelineEntries],
+  );
+
+  const rowVirtualizer = useVirtualizer({
+    count: timelineEntries.length,
+    getScrollElement,
+    estimateSize: estimateTimelineRowSize,
+    getItemKey: getTimelineItemKey,
+    overscan: 8,
+  });
+
+  scrollToVirtualKeyRef.current = (targetKey, fallbackIds) => {
+    const idx = findTimelineEntryIndex(timelineEntries, targetKey, fallbackIds);
+    if (idx < 0) return false;
+    rowVirtualizer.scrollToIndex(idx, { align: "center", behavior: "auto" });
+    return true;
+  };
   const lastOutgoingDeliveryKey = useMemo(() => {
     for (let i = timelineEntries.length - 1; i >= 0; i -= 1) {
       const entry = timelineEntries[i];
@@ -378,63 +420,89 @@ export function ChatArea() {
           </div>
         ) : null}
 
-        {timelineEntries.map((entry) => {
-          if (entry.kind === "album" || entry.kind === "sticker_group") {
-            const first = entry.items[0];
-            if (!first) return null;
-            const highlighted = entry.items.some((item) => item.msgKey === quoteHighlightId);
-            const senderInfo = !first.msg.is_outgoing ? resolveSender(first.msg, thread) : null;
-            const hasLastOutgoingDelivery = entry.items.some(
-              (item) => item.msgKey === lastOutgoingDeliveryKey,
-            );
-            return (
-              <div
-                key={entry.key}
-                className={cn("flex min-w-0 flex-col", entry.isGroupedWithPrev ? "mt-0.5" : "mt-2")}
-              >
-                {entry.showDivider ? <DateDivider ts={first.msg.ts} /> : null}
-                <MessageBubble
-                  msg={first.msg}
-                  msgKey={first.msgKey}
-                  albumItems={entry.kind === "album" ? entry.items : undefined}
-                  stickerItems={entry.kind === "sticker_group" ? entry.items : undefined}
-                  thread={thread}
-                  isGroupedWithPrev={entry.isGroupedWithPrev}
-                  highlighted={highlighted}
-                  senderInfo={senderInfo}
-                  mentionNames={mentionNames}
-                  jumpToQuoted={jumpToQuoted}
-                  resolveReplySenderName={resolveReplySenderName}
-                  showDeliveryBadge={hasLastOutgoingDelivery}
-                  seenUids={hasLastOutgoingDelivery ? seenEntry?.uids : undefined}
-                  onOpenSeenStatus={() => setSeenStatusMsg(first.msg)}
-                  setRef={(el) => {
-                    for (const item of entry.items) {
-                      msgRefs.current[item.msgKey] = el;
-                    }
-                  }}
-                />
-              </div>
-            );
-          }
+        {timelineEntries.length > 0 ? (
+          <div className="relative w-full" style={{ height: `${rowVirtualizer.getTotalSize()}px` }}>
+            {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+              const entry = timelineEntries[virtualRow.index];
+              if (!entry) return null;
 
-          const { msg, msgKey, showDivider, isGroupedWithPrev } = entry;
-          const pollSummary = pollActivitySummaryByKey.get(msgKey);
-          const highlighted = quoteHighlightId === msgKey;
-          const senderInfo = !msg.is_outgoing ? resolveSender(msg, thread) : null;
-
-          return (
-            <div
-              key={msgKey}
-              className={cn("flex min-w-0 flex-col", isGroupedWithPrev ? "mt-0.5" : "mt-2")}
-            >
-              {showDivider ? <DateDivider ts={msg.ts} /> : null}
-
-              {(() => {
-                const msgPollId = extractPollIdFromMessage(msg);
-                const primaryKey = msgPollId !== null ? primaryPollKeys.get(msgPollId) : undefined;
-                const isPollActivityOnly = Boolean(primaryKey && primaryKey !== msgKey);
+              if (entry.kind === "album" || entry.kind === "sticker_group") {
+                const first = entry.items[0];
+                if (!first) return null;
+                const highlighted = entry.items.some((item) => item.msgKey === quoteHighlightId);
+                const senderInfo = !first.msg.is_outgoing ? resolveSender(first.msg, thread) : null;
+                const hasLastOutgoingDelivery = entry.items.some(
+                  (item) => item.msgKey === lastOutgoingDeliveryKey,
+                );
                 return (
+                  <div
+                    key={virtualRow.key}
+                    data-index={virtualRow.index}
+                    ref={rowVirtualizer.measureElement}
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      width: "100%",
+                      transform: `translateY(${virtualRow.start}px)`,
+                    }}
+                    className={cn(
+                      "flex min-w-0 flex-col pb-0.5",
+                      entry.isGroupedWithPrev ? "pt-0.5" : "pt-2",
+                    )}
+                  >
+                    {entry.showDivider ? <DateDivider ts={first.msg.ts} /> : null}
+                    <MessageBubble
+                      msg={first.msg}
+                      msgKey={first.msgKey}
+                      albumItems={entry.kind === "album" ? entry.items : undefined}
+                      stickerItems={entry.kind === "sticker_group" ? entry.items : undefined}
+                      thread={thread}
+                      isGroupedWithPrev={entry.isGroupedWithPrev}
+                      highlighted={highlighted}
+                      senderInfo={senderInfo}
+                      mentionNames={mentionNames}
+                      jumpToQuoted={jumpToQuoted}
+                      resolveReplySenderName={resolveReplySenderName}
+                      showDeliveryBadge={hasLastOutgoingDelivery}
+                      seenUids={hasLastOutgoingDelivery ? seenEntry?.uids : undefined}
+                      onOpenSeenStatus={() => setSeenStatusMsg(first.msg)}
+                      setRef={(el) => {
+                        for (const item of entry.items) {
+                          msgRefs.current[item.msgKey] = el;
+                        }
+                      }}
+                    />
+                  </div>
+                );
+              }
+
+              const { msg, msgKey, showDivider, isGroupedWithPrev } = entry;
+              const pollSummary = pollActivitySummaryByKey.get(msgKey);
+              const highlighted = quoteHighlightId === msgKey;
+              const senderInfo = !msg.is_outgoing ? resolveSender(msg, thread) : null;
+              const msgPollId = extractPollIdFromMessage(msg);
+              const primaryKey = msgPollId !== null ? primaryPollKeys.get(msgPollId) : undefined;
+              const isPollActivityOnly = Boolean(primaryKey && primaryKey !== msgKey);
+
+              return (
+                <div
+                  key={virtualRow.key}
+                  data-index={virtualRow.index}
+                  ref={rowVirtualizer.measureElement}
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    width: "100%",
+                    transform: `translateY(${virtualRow.start}px)`,
+                  }}
+                  className={cn(
+                    "flex min-w-0 flex-col pb-0.5",
+                    isGroupedWithPrev ? "pt-0.5" : "pt-2",
+                  )}
+                >
+                  {showDivider ? <DateDivider ts={msg.ts} /> : null}
                   <MessageBubble
                     msg={msg}
                     msgKey={msgKey}
@@ -461,11 +529,11 @@ export function ChatArea() {
                       msgRefs.current[msgKey] = el;
                     }}
                   />
-                );
-              })()}
-            </div>
-          );
-        })}
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
       </ChatMessageList>
 
       {typingLabel ? (
@@ -495,7 +563,7 @@ export function ChatArea() {
             />
           }
         >
-          <Composer key={thread.id} thread={thread} />
+          <Composer thread={thread} />
         </Suspense>
       )}
       {seenStatusMsg ? (

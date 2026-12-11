@@ -9,6 +9,7 @@ interface UseChatScrollOptions {
   visibleMessages: ChatMessage[];
   quoteHighlightId: string | null;
   onViewportLayoutChange?: () => void;
+  scrollToKey?: (targetKey: string, fallbackIds: readonly string[]) => boolean;
 }
 
 function messageEdgeKey(msg?: ChatMessage): string {
@@ -42,6 +43,7 @@ export function useChatScroll({
   visibleMessages,
   quoteHighlightId,
   onViewportLayoutChange,
+  scrollToKey,
 }: UseChatScrollOptions) {
   const setQuoteHighlightId = useChatStore((s) => s.setQuoteHighlightId);
   const setRenderLimit = useChatStore((s) => s.setRenderLimit);
@@ -58,6 +60,8 @@ export function useChatScroll({
   const highlightTimerRef = useRef<number | null>(null);
   const onViewportLayoutChangeRef = useRef(onViewportLayoutChange);
   onViewportLayoutChangeRef.current = onViewportLayoutChange;
+  const scrollToKeyRef = useRef(scrollToKey);
+  scrollToKeyRef.current = scrollToKey;
 
   const [isAtBottom, setIsAtBottom] = useState(true);
   const [newMessagesBelowCount, setNewMessagesBelowCount] = useState(0);
@@ -148,20 +152,35 @@ export function useChatScroll({
 
   const scrollNodeIntoView = useCallback(
     (targetKey: string, fallbackIds: readonly string[], doubleFrame: boolean) => {
-      const scrollNow = () => {
-        let node = msgRefs.current[targetKey];
-        if (!node) {
-          for (const fallback of fallbackIds) {
-            if (fallback && msgRefs.current[fallback]) {
-              node = msgRefs.current[fallback];
-              break;
-            }
+      const findMountedNode = (): HTMLDivElement | null => {
+        const direct = msgRefs.current[targetKey];
+        if (direct) return direct;
+        for (const fallback of fallbackIds) {
+          if (fallback && msgRefs.current[fallback]) {
+            return msgRefs.current[fallback] ?? null;
           }
         }
-        node?.scrollIntoView({
-          behavior: "smooth",
-          block: "center",
-        });
+        return null;
+      };
+
+      const scrollNow = () => {
+        const node = findMountedNode();
+        if (node) {
+          node.scrollIntoView({
+            behavior: "smooth",
+            block: "center",
+          });
+          return;
+        }
+        // Row is outside the virtualizer window: jump virtualizer first, then refine once mounted.
+        if (scrollToKeyRef.current?.(targetKey, fallbackIds)) {
+          requestAnimationFrame(() => {
+            findMountedNode()?.scrollIntoView({
+              behavior: "auto",
+              block: "center",
+            });
+          });
+        }
       };
       if (doubleFrame) {
         requestAnimationFrame(() => {

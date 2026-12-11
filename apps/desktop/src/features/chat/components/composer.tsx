@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { Extension } from "@tiptap/core";
+import { EditorState } from "@tiptap/pm/state";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { StarterKit } from "@tiptap/starter-kit";
 import { Placeholder } from "@tiptap/extension-placeholder";
@@ -112,6 +113,7 @@ export function Composer({ thread }: ComposerProps) {
   const quickMessages = useBusinessStore((s) => s.quickMessages);
 
   const [initialDraft] = useState(() => useChatStore.getState().draftsByThread[thread.id]);
+  const [draftThreadId, setDraftThreadId] = useState(thread.id);
   const [text, setText] = useState(() => initialDraft?.text ?? "");
   const [pendingMentions, setPendingMentions] = useState<readonly PendingComposerMention[]>(() =>
     initialDraft?.pendingMentions ? [...initialDraft.pendingMentions] : [],
@@ -163,6 +165,12 @@ export function Composer({ thread }: ComposerProps) {
   const placeholderText = thread.is_group
     ? `@, Nhập tin nhắn tới ${thread.name || thread.id}`
     : `Nhập tin nhắn tới ${thread.name || thread.id}`;
+  const threadRef = useRef(thread);
+  threadRef.current = thread;
+  const blockTypingRef = useRef(Boolean(settings?.block_typing));
+  blockTypingRef.current = Boolean(settings?.block_typing);
+  const placeholderTextRef = useRef(placeholderText);
+  placeholderTextRef.current = placeholderText;
 
   const editor = useEditor({
     extensions: [
@@ -178,7 +186,7 @@ export function Composer({ thread }: ComposerProps) {
       Color,
       FontSize,
       ParagraphIndent,
-      Placeholder.configure({ placeholder: placeholderText }),
+      Placeholder.configure({ placeholder: () => placeholderTextRef.current }),
     ],
     content: richTextToTiptapJson(initialDraft?.text ?? ""),
     editorProps: {
@@ -199,11 +207,12 @@ export function Composer({ thread }: ComposerProps) {
         return nextText;
       });
       syncTriggersRef.current?.(plainText, plainCaret);
-      if (!settings?.block_typing) {
+      if (!blockTypingRef.current) {
         const now = Date.now();
+        const activeThread = threadRef.current;
         if (now - lastTypingAt.current > 3500 && nextText.trim().length > 0) {
           lastTypingAt.current = now;
-          void sendTyping(thread.id, thread.is_group);
+          void sendTyping(activeThread.id, activeThread.is_group);
         }
       }
     },
@@ -214,36 +223,72 @@ export function Composer({ thread }: ComposerProps) {
     },
   });
 
-  useEffect(() => {
-    setCreatePollOpen(false);
-  }, [thread.id]);
-
   const pendingDraftRef = useRef<{
     threadId: string;
     draft: Parameters<typeof upsertThreadDraft>[1];
   } | null>(null);
   const draftFlushTimerRef = useRef<number | null>(null);
+  const prevThreadIdRef = useRef(thread.id);
+
+  const flushPendingDraft = () => {
+    if (draftFlushTimerRef.current !== null) {
+      window.clearTimeout(draftFlushTimerRef.current);
+      draftFlushTimerRef.current = null;
+    }
+    const pending = pendingDraftRef.current;
+    if (!pending) return;
+    pendingDraftRef.current = null;
+    upsertThreadDraft(pending.threadId, pending.draft);
+  };
+
+  useLayoutEffect(() => {
+    if (prevThreadIdRef.current === thread.id) return;
+    prevThreadIdRef.current = thread.id;
+
+    // Persist any debounced draft for the previous thread before loading the next thread's draft.
+    flushPendingDraft();
+
+    const nextDraft = useChatStore.getState().draftsByThread[thread.id];
+    const nextText = nextDraft?.text ?? "";
+    const nextMentions = nextDraft?.pendingMentions ? [...nextDraft.pendingMentions] : [];
+
+    setDraftThreadId(thread.id);
+    setText(nextText);
+    setPendingMentions(nextMentions);
+    setDismissedLinkFor("");
+    setCreatePollOpen(false);
+    setBankCardOpen(false);
+    setContactCardOpen(false);
+    setStickerOpen(false);
+    lastTypingAt.current = 0;
+
+    if (!editor.isDestroyed) {
+      const nextDoc = editor.schema.nodeFromJSON(richTextToTiptapJson(nextText));
+      const freshState = EditorState.create({
+        doc: nextDoc,
+        plugins: editor.state.plugins,
+      });
+      editor.view.updateState(freshState);
+    }
+  }, [thread.id, editor]);
 
   useEffect(() => {
-    const flushPendingDraft = () => {
-      if (draftFlushTimerRef.current !== null) {
-        window.clearTimeout(draftFlushTimerRef.current);
-        draftFlushTimerRef.current = null;
-      }
-      const pending = pendingDraftRef.current;
-      if (!pending) return;
-      pendingDraftRef.current = null;
-      upsertThreadDraft(pending.threadId, pending.draft);
-    };
+    if (!editor.isDestroyed) {
+      editor.view.dom.setAttribute("aria-label", `Nhập tin nhắn tới ${thread.name || thread.id}`);
+    }
+  }, [editor, thread.id, thread.name]);
 
-    window.addEventListener("beforeunload", flushPendingDraft);
+  useEffect(() => {
+    const onBeforeUnload = () => flushPendingDraft();
+    window.addEventListener("beforeunload", onBeforeUnload);
     return () => {
-      window.removeEventListener("beforeunload", flushPendingDraft);
+      window.removeEventListener("beforeunload", onBeforeUnload);
       flushPendingDraft();
     };
-  }, [thread.id, upsertThreadDraft]);
+  }, [upsertThreadDraft]);
 
   useEffect(() => {
+    if (draftThreadId !== thread.id) return;
     if (draftFlushTimerRef.current !== null) {
       window.clearTimeout(draftFlushTimerRef.current);
       draftFlushTimerRef.current = null;
@@ -270,7 +315,7 @@ export function Composer({ thread }: ComposerProps) {
       pendingDraftRef.current = null;
       upsertThreadDraft(pending.threadId, pending.draft);
     }, 300);
-  }, [thread.id, text, pendingMentions, replyingTo, upsertThreadDraft]);
+  }, [draftThreadId, thread.id, text, pendingMentions, replyingTo, upsertThreadDraft]);
 
   useEffect(() => {
     if (!replyingTo || isSendLocked) return;
