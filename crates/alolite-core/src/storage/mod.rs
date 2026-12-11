@@ -1,4 +1,5 @@
 mod db;
+pub(crate) use db::PrivateTempDir;
 mod hydration;
 mod migrations;
 

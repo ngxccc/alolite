@@ -5,6 +5,7 @@ import {
   copyImageToClipboard,
   downloadFile,
   formatIpcError,
+  getSystemTheme,
   openExternalUrl,
 } from "@/shared/commands";
 import { isDocumentUnfocused } from "@/shared/domain/anti-peeking";
@@ -122,6 +123,14 @@ export function App() {
       if (active) setOsTheme(e.matches ? "light" : "dark");
     };
     mq.addEventListener("change", onMqChange);
+
+    void getSystemTheme()
+      .then((theme) => {
+        if (active && theme) {
+          setOsTheme(theme);
+        }
+      })
+      .catch(() => undefined);
 
     let unlisten: (() => void) | undefined;
     void listen<"dark" | "light">("alolite://system-theme", (event) => {

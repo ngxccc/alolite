@@ -156,20 +156,12 @@ fn is_bearer_authorized(head: &str, expected: &str) -> bool {
     })
 }
 
-fn json_http_response(status_line: &str, body_str: &str, include_cors: bool) -> String {
-    if include_cors {
-        format!(
-            "HTTP/1.1 {status_line}\r\nContent-Type: application/json; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            body_str.len(),
-            body_str
-        )
-    } else {
-        format!(
-            "HTTP/1.1 {status_line}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            body_str.len(),
-            body_str
-        )
-    }
+fn json_http_response(status_line: &str, body_str: &str) -> String {
+    format!(
+        "HTTP/1.1 {status_line}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body_str.len(),
+        body_str
+    )
 }
 
 async fn write_http_reply<W: AsyncWrite + Unpin>(stream: &mut W, payload: &[u8]) {
@@ -192,7 +184,7 @@ pub(super) async fn handle_http_connection<S, B>(
         Ok(r) => r,
         Err(HttpReadError::PayloadTooLarge) => {
             let body_str = json!({ "ok": false, "error": "Payload Too Large" }).to_string();
-            let resp = json_http_response("413 Payload Too Large", &body_str, false);
+            let resp = json_http_response("413 Payload Too Large", &body_str);
             write_http_reply(stream, resp.as_bytes()).await;
             return;
         }
@@ -202,13 +194,13 @@ pub(super) async fn handle_http_connection<S, B>(
             | HttpReadError::IncompleteBody,
         ) => {
             let body_str = json!({ "ok": false, "error": "Bad Request" }).to_string();
-            let resp = json_http_response("400 Bad Request", &body_str, false);
+            let resp = json_http_response("400 Bad Request", &body_str);
             write_http_reply(stream, resp.as_bytes()).await;
             return;
         }
         Err(HttpReadError::ReadTimeout) => {
             let body_str = json!({ "ok": false, "error": "Request Timeout" }).to_string();
-            let resp = json_http_response("408 Request Timeout", &body_str, false);
+            let resp = json_http_response("408 Request Timeout", &body_str);
             write_http_reply(stream, resp.as_bytes()).await;
             return;
         }
@@ -216,8 +208,13 @@ pub(super) async fn handle_http_connection<S, B>(
     };
 
     if req.method == "OPTIONS" {
-        let cors = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-        write_http_reply(stream, cors.as_bytes()).await;
+        let body_str = json!({ "ok": false, "error": "Method Not Allowed" }).to_string();
+        let resp = format!(
+            "HTTP/1.1 405 Method Not Allowed\r\nAllow: GET, POST, DELETE\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body_str.len(),
+            body_str
+        );
+        write_http_reply(stream, resp.as_bytes()).await;
         return;
     }
 
@@ -228,7 +225,7 @@ pub(super) async fn handle_http_connection<S, B>(
                 "error": "Unauthorized: invalid or missing Bearer token"
             })
             .to_string();
-            let resp = json_http_response("401 Unauthorized", &body_str, false);
+            let resp = json_http_response("401 Unauthorized", &body_str);
             write_http_reply(stream, resp.as_bytes()).await;
             return;
         }
@@ -244,7 +241,7 @@ pub(super) async fn handle_http_connection<S, B>(
         _ => "500 Internal Server Error",
     };
     let body_str = serde_json::to_string(&json_val).unwrap_or_else(|_| "{}".into());
-    let resp = json_http_response(status_text, &body_str, true);
+    let resp = json_http_response(status_text, &body_str);
     write_http_reply(stream, resp.as_bytes()).await;
 }
 
@@ -282,13 +279,25 @@ pub async fn serve_http_listener(
     }
 }
 
+fn resolve_local_http_token(env_token: Option<String>) -> String {
+    match env_token.filter(|s| !s.trim().is_empty()) {
+        Some(token) => token,
+        None => {
+            logger::log_tag(
+                "ipc",
+                LogLevel::Info,
+                "ALOLITE_API_TOKEN not set; local HTTP API requires an ephemeral Bearer token",
+            );
+            crate::param_cipher::random_hex(64)
+        }
+    }
+}
+
 pub async fn run_local_http_server(engine: Arc<CoreEngine>, port: u16) -> Result<()> {
     let bind_addr = format!("127.0.0.1:{port}");
     let listener = TcpListener::bind(&bind_addr).await?;
-    let expected_token = std::env::var("ALOLITE_API_TOKEN")
-        .ok()
-        .filter(|s| !s.trim().is_empty());
-    serve_http_listener(listener, engine, expected_token).await
+    let expected_token = resolve_local_http_token(std::env::var("ALOLITE_API_TOKEN").ok());
+    serve_http_listener(listener, engine, Some(expected_token)).await
 }
 
 #[cfg(test)]
@@ -405,7 +414,7 @@ mod tests {
         )
         .await;
         assert_eq!(status, 200);
-        assert!(head.contains("Access-Control-Allow-Origin: *"));
+        assert!(!head.contains("Access-Control-Allow-Origin"));
         let val: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(val["ok"], true);
         assert_eq!(val["uin"], "u_test");
@@ -417,6 +426,32 @@ mod tests {
         )
         .await;
         assert_eq!(status, 400);
+    }
+
+    #[tokio::test]
+    async fn handle_http_connection_rejects_options_without_cors_headers() {
+        let backend = FakeBackend::default();
+        let (status, head, _) = exchange_duplex(
+            "OPTIONS /api/v1/status HTTP/1.1\r\nHost: localhost\r\n\r\n",
+            &backend,
+            Some("secret"),
+        )
+        .await;
+        assert_eq!(status, 405);
+        assert!(!head.contains("Access-Control-Allow-Origin"));
+    }
+
+    #[test]
+    fn resolve_local_http_token_generates_ephemeral_token_when_unset() {
+        assert_eq!(
+            resolve_local_http_token(Some("custom-tok".to_string())),
+            "custom-tok"
+        );
+        let generated_a = resolve_local_http_token(None);
+        let generated_b = resolve_local_http_token(Some("   ".to_string()));
+        assert_eq!(generated_a.len(), 64);
+        assert_eq!(generated_b.len(), 64);
+        assert_ne!(generated_a, generated_b);
     }
 
     #[test]

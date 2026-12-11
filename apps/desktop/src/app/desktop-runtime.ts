@@ -220,6 +220,18 @@ export function startDesktopRuntime(deps: DesktopRuntimeDeps): () => void {
         }
       }, dispatchDeepLink);
 
+      if (typeof client.takePendingScreenshot === "function") {
+        try {
+          const pendingScreenshot = await client.takePendingScreenshot();
+          if (isActive() && pendingScreenshot) {
+            handleScreenshot(pendingScreenshot);
+          }
+        } catch (err) {
+          if (isActive()) showErrorToast(formatIpcError(err));
+        }
+      }
+      if (!isActive()) return;
+
       if (snapshot.logged_in && snapshot.settings.auto_check_updates) {
         void runUpdateCheck(true);
       }

@@ -315,6 +315,19 @@ impl TrayController {
                         reason = "best-effort tray window hide fallback"
                     )]
                     let _ = win.hide();
+                } else {
+                    if let Some(pending) = self
+                        .app
+                        .try_state::<crate::deep_link::PendingDeepLinkState>()
+                    {
+                        pending.mark_frontend_unloaded();
+                    }
+                    if let Some(pending) = self
+                        .app
+                        .try_state::<crate::screenshot::PendingScreenshotState>()
+                    {
+                        pending.mark_frontend_unloaded();
+                    }
                 }
             } else {
                 #[allow(

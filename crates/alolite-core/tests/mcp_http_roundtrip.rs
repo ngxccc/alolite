@@ -125,8 +125,8 @@ async fn http_server_enforces_bearer_auth_and_roundtrips_rest_and_mcp() {
         "OPTIONS /api/v1/status HTTP/1.1\r\nHost: localhost\r\n\r\n",
     )
     .await;
-    assert_eq!(status, 204);
-    assert!(head.contains("Access-Control-Allow-Origin: *"));
+    assert_eq!(status, 405);
+    assert!(!head.contains("Access-Control-Allow-Origin"));
 
     let (status, _, body) = send_raw_http(
         addr,

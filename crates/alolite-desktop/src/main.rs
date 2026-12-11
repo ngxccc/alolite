@@ -153,6 +153,7 @@ fn main() -> anyhow::Result<()> {
                 .build(),
         )
         .manage(PendingDeepLinkState::default())
+        .manage(screenshot::PendingScreenshotState::default())
         .manage(ScreenshotState::default())
         .manage(OcrState::default())
         .setup(move |app| {
@@ -451,6 +452,8 @@ fn main() -> anyhow::Result<()> {
             commands::open_path_in_os,
             commands::spawn_multi_profile,
             commands::take_pending_deep_link,
+            commands::take_pending_screenshot,
+            commands::get_system_theme,
             commands::set_active_thread,
             commands::scan_url_safety,
             commands::fetch_account_settings,
