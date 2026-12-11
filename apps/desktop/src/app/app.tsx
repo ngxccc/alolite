@@ -1,4 +1,4 @@
-import { listen } from "@tauri-apps/api/event";
+import { getIpcClient } from "@/shared/api/ipc";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { toast as sonnerToast } from "sonner";
 import {
@@ -138,17 +138,19 @@ export function App() {
       .catch(() => undefined);
 
     let unlisten: (() => void) | undefined;
-    void listen<"dark" | "light">("alolite://system-theme", (event) => {
-      if (active) {
-        setOsTheme(event.payload);
-      }
-    }).then((fn) => {
-      if (active) {
-        unlisten = fn;
-      } else {
-        fn();
-      }
-    });
+    void getIpcClient()
+      .onSystemTheme((theme) => {
+        if (active) {
+          setOsTheme(theme);
+        }
+      })
+      .then((fn) => {
+        if (active) {
+          unlisten = fn;
+        } else {
+          fn();
+        }
+      });
 
     return () => {
       active = false;

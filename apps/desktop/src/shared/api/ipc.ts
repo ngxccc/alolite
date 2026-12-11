@@ -182,6 +182,12 @@ export const ipc = {
     }
     return listen<boolean>("system-idle", (ev) => handler(Boolean(ev.payload)));
   },
+  onSystemTheme(handler: (theme: "dark" | "light") => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return Promise.resolve(() => undefined);
+    }
+    return listen<"dark" | "light">("alolite://system-theme", (ev) => handler(ev.payload));
+  },
   takePendingDeepLink: (): Promise<DeepLinkAction | null> =>
     isTauriRuntime()
       ? call<DeepLinkAction | null>("take_pending_deep_link")
