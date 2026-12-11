@@ -116,15 +116,9 @@ impl StoreHandle {
             expected_epoch,
             move |_paths, _db_path, pool, tracker| {
                 let target = pool
-                    .read(|store| store.messages_for(&tid, 500))
+                    .read(|store| store.find_message_by_id_or_client_id(&tid, &mid, &cmid))
                     .ok()
-                    .and_then(|msgs| {
-                        msgs.into_iter().rev().find(|m| {
-                            (!mid.is_empty() && m.msg_id == mid)
-                                || (!cmid.is_empty()
-                                    && m.client_message_id().as_deref() == Some(cmid.as_str()))
-                        })
-                    });
+                    .flatten();
                 let Some(mut msg) = target else {
                     return Ok(None);
                 };

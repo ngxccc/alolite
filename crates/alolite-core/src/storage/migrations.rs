@@ -5,7 +5,7 @@ use rusqlite::{params, Connection};
 
 use super::db::with_immediate_tx_on_conn;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 10;
+pub const CURRENT_SCHEMA_VERSION: i64 = 11;
 
 pub(crate) fn check_supported_schema_version(user_version: i64) -> Result<()> {
     if user_version > CURRENT_SCHEMA_VERSION {
@@ -32,7 +32,6 @@ pub(crate) fn bootstrap_and_migrate(conn: &Connection) -> Result<()> {
             is_outgoing INTEGER,
             raw_json TEXT
         );
-        CREATE INDEX IF NOT EXISTS idx_thread_ts ON messages(thread_id, ts);
         CREATE TABLE IF NOT EXISTS threads (
             thread_id TEXT PRIMARY KEY,
             name TEXT,
@@ -70,6 +69,9 @@ pub(crate) fn bootstrap_and_migrate(conn: &Connection) -> Result<()> {
     }
     if user_version < 10 {
         migrate_v10(conn)?;
+    }
+    if user_version < 11 {
+        migrate_v11(conn)?;
     }
     Ok(())
 }
@@ -302,6 +304,38 @@ fn migrate_v10(conn: &Connection) -> Result<()> {
             }
         }
         conn.execute_batch("PRAGMA user_version = 10;")?;
+        Ok(())
+    })
+}
+
+fn migrate_v11(conn: &Connection) -> Result<()> {
+    let existing_cols = table_columns(conn, "messages")?;
+    with_immediate_tx_on_conn(conn, |conn| {
+        if !existing_cols.contains("client_msg_id") {
+            conn.execute_batch(
+                "ALTER TABLE messages ADD COLUMN client_msg_id TEXT NOT NULL DEFAULT '';",
+            )?;
+        }
+        conn.execute_batch(
+            "UPDATE messages
+             SET client_msg_id = COALESCE(
+                 NULLIF(CAST(json_extract(raw_json, '$.client_message_id') AS TEXT), ''),
+                 NULLIF(CAST(json_extract(raw_json, '$.cliMsgId') AS TEXT), ''),
+                 ''
+             )
+             WHERE client_msg_id = ''
+               AND raw_json <> ''
+               AND json_valid(raw_json) = 1
+               AND (
+                   json_extract(raw_json, '$.client_message_id') IS NOT NULL
+                   OR json_extract(raw_json, '$.cliMsgId') IS NOT NULL
+               );
+             CREATE INDEX IF NOT EXISTS idx_messages_thread_client_msg_id
+                 ON messages(thread_id, client_msg_id)
+                 WHERE client_msg_id <> '';
+             DROP INDEX IF EXISTS idx_thread_ts;
+             PRAGMA user_version = 11;",
+        )?;
         Ok(())
     })
 }
@@ -688,5 +722,124 @@ mod tests {
         store.mark_thread_reactions_seen("t_v8", "400").unwrap();
         let unreads = store.load_thread_unreads().unwrap();
         assert_eq!(unreads["t_v8"].last_seen_react_id.as_deref(), Some("500")); // (INV-6)
+    }
+
+    #[test]
+    fn migration_v11_backfills_client_msg_id_creates_partial_index_and_drops_idx_thread_ts() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("v10_to_v11.db");
+        let key_store = MasterKeyStore::with_backend(Arc::new(InMemoryKeyringBackend::default()));
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                r#"CREATE TABLE messages (
+                    msg_id TEXT PRIMARY KEY,
+                    thread_id TEXT NOT NULL,
+                    sender_id TEXT,
+                    sender_name TEXT,
+                    text TEXT,
+                    msg_type TEXT,
+                    ts INTEGER,
+                    is_outgoing INTEGER,
+                    raw_json TEXT,
+                    text_folded TEXT NOT NULL DEFAULT '',
+                    sender_name_folded TEXT NOT NULL DEFAULT '',
+                    is_recalled INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE INDEX idx_thread_ts ON messages(thread_id, ts);
+                CREATE INDEX idx_messages_thread_ts_id ON messages(thread_id, ts DESC, msg_id DESC);
+                CREATE TABLE threads (
+                    thread_id TEXT PRIMARY KEY,
+                    name TEXT,
+                    is_group INTEGER,
+                    last_ts INTEGER,
+                    last_seen_id TEXT,
+                    unread_ids_json TEXT NOT NULL DEFAULT '[]',
+                    mention_ids_json TEXT NOT NULL DEFAULT '[]',
+                    is_marked_unread INTEGER NOT NULL DEFAULT 0,
+                    is_muted INTEGER NOT NULL DEFAULT 0,
+                    muted_until INTEGER,
+                    is_archived INTEGER NOT NULL DEFAULT 0,
+                    last_seen_react_id TEXT,
+                    delivered_msg_id TEXT NOT NULL DEFAULT '',
+                    read_msg_id TEXT NOT NULL DEFAULT ''
+                );
+                CREATE TABLE sync_state (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
+                CREATE TABLE pending_mutations (
+                    entity_id TEXT NOT NULL,
+                    op_kind TEXT NOT NULL,
+                    thread_id TEXT NOT NULL,
+                    is_group INTEGER NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    client_updated_at_ms INTEGER NOT NULL,
+                    attempt_count INTEGER NOT NULL DEFAULT 0,
+                    last_error TEXT,
+                    PRIMARY KEY (entity_id, op_kind)
+                );
+                CREATE TABLE quick_messages (
+                    id INTEGER PRIMARY KEY NOT NULL,
+                    keyword TEXT NOT NULL,
+                    title TEXT NOT NULL DEFAULT '',
+                    message_params TEXT NOT NULL DEFAULT '',
+                    msg_type INTEGER NOT NULL DEFAULT 0,
+                    media_json TEXT,
+                    raw_json TEXT NOT NULL,
+                    created_ts INTEGER NOT NULL DEFAULT 0,
+                    updated_ts INTEGER NOT NULL DEFAULT 0
+                );
+                INSERT INTO messages (msg_id, thread_id, text, msg_type, ts, is_outgoing, raw_json)
+                VALUES
+                    ('m1', 't1', 'hello', 'chat.text', 100, 0, '{"client_message_id":"cli_100"}'),
+                    ('m2', 't1', 'legacy', 'chat.text', 200, 0, '{"cliMsgId":200999}'),
+                    ('m3', 't1', 'broken', 'chat.text', 300, 0, '{not-json');
+                PRAGMA user_version = 10;"#,
+            )
+            .unwrap();
+        }
+
+        let store = MessageStore::open_with_keyring(&db_path, &key_store).unwrap();
+        let ver: i64 = store
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(ver, CURRENT_SCHEMA_VERSION);
+
+        let old_idx: i64 = store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_thread_ts'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(old_idx, 0, "redundant idx_thread_ts should be dropped");
+
+        let new_idx: i64 = store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_messages_thread_client_msg_id'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(new_idx, 1);
+
+        let found_m1 = store
+            .find_message_by_id_or_client_id("t1", "", "cli_100")
+            .unwrap()
+            .expect("m1 should resolve via backfilled client_msg_id");
+        assert_eq!(found_m1.msg_id, "m1");
+
+        let found_m2 = store
+            .find_message_by_id_or_client_id("t1", "", "200999")
+            .unwrap()
+            .expect("m2 should resolve via backfilled cliMsgId");
+        assert_eq!(found_m2.msg_id, "m2");
+
+        let found_m3 = store
+            .find_message_by_id_or_client_id("t1", "m3", "")
+            .unwrap()
+            .expect("m3 should resolve via msg_id");
+        assert_eq!(found_m3.msg_id, "m3");
     }
 }
