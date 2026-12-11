@@ -13,7 +13,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 use tokio::sync::mpsc;
 
-use crate::deep_link::{self, DeepLinkAction, PendingDeepLinkState};
+use crate::deep_link::{DeepLinkAction, PendingDeepLinkState};
 use crate::state::notifications::{
     DesktopNotification, DesktopNotificationTracker, NotificationActionTarget, WindowFocusState,
 };
@@ -78,7 +78,7 @@ impl ActiveTargets {
 }
 
 fn open_notification_target(app: &AppHandle, target: Option<NotificationActionTarget>) {
-    deep_link::focus_main_window(app);
+    crate::window_shell::focus_main_window(app);
 
     if let Some(target) = target {
         if !target.thread_id.is_empty() {
@@ -87,7 +87,7 @@ fn open_notification_target(app: &AppHandle, target: Option<NotificationActionTa
                 is_group: target.is_group,
             };
             if let Some(state) = app.try_state::<PendingDeepLinkState>() {
-                state.record_or_emit(app, action);
+                state.record_or_emit(app, "deep-link", "deep-link", action);
             } else if let Err(emit_err) = app.emit("deep-link", action) {
                 logger::log_error(
                     "notifications",

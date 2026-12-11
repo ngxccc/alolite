@@ -165,7 +165,7 @@ pub fn notify_main_closed(app: &AppHandle, restore_in_app: bool) {
 pub fn return_to_main(app: &AppHandle) {
     notify_main_closed(app, true);
     close_window(app);
-    crate::deep_link::focus_main_window(app);
+    crate::window_shell::focus_main_window(app);
 }
 
 #[cfg(test)]

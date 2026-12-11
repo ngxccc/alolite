@@ -755,6 +755,39 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.delete_personal_todo(task_id).await?;
             }
+            CoreCommand::OpenDiagnosticsDir => {
+                self.open_diagnostics_dir().await?;
+            }
+            CoreCommand::OpenLogsDir => {
+                self.open_logs_dir().await?;
+            }
+            CoreCommand::OpenPathInOs { path } => {
+                self.open_path_in_os(PathBuf::from(path)).await?;
+            }
+            CoreCommand::UpdateMyProfile {
+                name,
+                gender,
+                dob,
+                status,
+            } => {
+                self.update_my_profile(name, gender, dob, status).await?;
+            }
+            CoreCommand::BlockUser { user_id } => {
+                self.block_user(user_id).await?;
+            }
+            CoreCommand::UnblockUser { user_id } => {
+                self.unblock_user(user_id).await?;
+            }
+            CoreCommand::RemoveFriend { user_id } => {
+                self.remove_friend(user_id).await?;
+            }
+            CoreCommand::ReportUser {
+                user_id,
+                reason,
+                content,
+            } => {
+                self.report_user(user_id, reason, content).await?;
+            }
         }
         Ok(())
     }

@@ -474,6 +474,31 @@ pub enum CoreCommand {
     DeletePersonalTodo {
         task_id: String,
     },
+    OpenDiagnosticsDir,
+    OpenLogsDir,
+    OpenPathInOs {
+        path: String,
+    },
+    UpdateMyProfile {
+        name: String,
+        gender: i64,
+        dob: String,
+        status: Option<String>,
+    },
+    BlockUser {
+        user_id: String,
+    },
+    UnblockUser {
+        user_id: String,
+    },
+    RemoveFriend {
+        user_id: String,
+    },
+    ReportUser {
+        user_id: String,
+        reason: i64,
+        content: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

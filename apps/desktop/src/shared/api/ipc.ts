@@ -677,13 +677,22 @@ export const ipc = {
     call<RecentSearchState>("update_recent_searches", { items, version }),
   fetchUserProfile: (userId: string) => call<UserProfileDetail>("fetch_user_profile", { userId }),
   updateMyProfile: (name: string, gender: number, dob: string, status?: string) =>
-    call<void>("update_my_profile", { name, gender, dob, status }),
+    dispatchStrict({
+      type: "UpdateMyProfile",
+      payload: { name, gender, dob, status: status ?? null },
+    }),
   fetchMediaImage: (key: string, url: string) => call<boolean>("fetch_media_image", { key, url }),
-  blockUser: (userId: string) => call<void>("block_user", { userId }),
-  unblockUser: (userId: string) => call<void>("unblock_user", { userId }),
-  removeFriend: (userId: string) => call<void>("remove_friend", { userId }),
+  blockUser: (userId: string) =>
+    dispatchStrict({ type: "BlockUser", payload: { user_id: userId } }),
+  unblockUser: (userId: string) =>
+    dispatchStrict({ type: "UnblockUser", payload: { user_id: userId } }),
+  removeFriend: (userId: string) =>
+    dispatchStrict({ type: "RemoveFriend", payload: { user_id: userId } }),
   reportUser: (userId: string, reason: number, content?: string) =>
-    call<void>("report_user", { userId, reason, content }),
+    dispatchStrict({
+      type: "ReportUser",
+      payload: { user_id: userId, reason, content: content ?? null },
+    }),
   importLocalHistory: (path: string) => call<ImportSummaryDto>("import_local_history", { path }),
   autoDetectImportHistory: () => call<ImportSummaryDto>("auto_detect_import_history"),
   checkForUpdates: (silent: boolean) => dispatch({ type: "CheckForUpdates", payload: { silent } }),
@@ -704,8 +713,8 @@ export const ipc = {
     }),
   exportCustomStickersTemplate: () => call<string>("export_custom_stickers_tpl"),
   exportDiagnosticReport: () => call<string>("export_diagnostic_report"),
-  openDiagnosticsDir: () => call<void>("open_diagnostics_dir"),
-  openLogsDir: () => call<void>("open_logs_dir"),
+  openDiagnosticsDir: () => dispatchStrict({ type: "OpenDiagnosticsDir" }),
+  openLogsDir: () => dispatchStrict({ type: "OpenLogsDir" }),
   previewLogCleanup: (request: LogCleanupRequest) =>
     call<LogCleanupSummary>("preview_log_cleanup", { request }),
   clearLogs: (request: LogCleanupRequest) => call<LogCleanupSummary>("clear_logs", { request }),
@@ -730,7 +739,8 @@ export const ipc = {
   dispatchBusinessCommand: (cmd: BusinessCommand) =>
     dispatchStrict({ type: "Business", payload: cmd }),
   getDevDiagnostics: () => call<DevDiagnosticsSnapshot>("get_dev_diagnostics"),
-  openPathInOs: (path: string) => call<void>("open_path_in_os", { path }),
+  openPathInOs: (path: string) =>
+    dispatchStrict({ type: "OpenPathInOs", payload: { path } }),
   spawnMultiProfile: (profile: string) => call<void>("spawn_multi_profile", { profile }),
   startCall: (peerId: string, peerName?: string | null, peerAvatar?: string | null) =>
     dispatchStrict({

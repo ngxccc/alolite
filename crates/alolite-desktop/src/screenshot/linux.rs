@@ -112,11 +112,9 @@ async fn capture_via_xdg_portal() -> BackendOutcome {
 }
 
 async fn capture_via_xdg_portal_uncached() -> BackendOutcome {
-    let conn = match zbus::Connection::session().await {
-        Ok(c) => c,
-        Err(err) => {
-            return BackendOutcome::Unavailable(format!("D-Bus session unavailable: {err}"))
-        }
+    let Some(conn) = crate::linux_dbus::session_connection(std::time::Duration::from_secs(3)).await
+    else {
+        return BackendOutcome::Unavailable("D-Bus session unavailable".to_string());
     };
 
     let Some(unique_name) = conn.unique_name() else {

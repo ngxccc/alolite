@@ -122,8 +122,7 @@ mod linux {
     pub(super) async fn run_watcher(app: tauri::AppHandle) {
         let mut last_sent: Option<&'static str> = None;
 
-        let Ok(Ok(conn)) = tokio::time::timeout(DBUS_TIMEOUT, zbus::Connection::session()).await
-        else {
+        let Some(conn) = crate::linux_dbus::session_connection(DBUS_TIMEOUT).await else {
             if let Some(theme) = read_gsettings_color_scheme().await {
                 emit_if_changed(&app, &mut last_sent, theme);
             }

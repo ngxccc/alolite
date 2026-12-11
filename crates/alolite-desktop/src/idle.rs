@@ -211,7 +211,6 @@ mod linux {
     }
 
     pub(super) struct LinuxIdleProber {
-        conn: Option<zbus::Connection>,
         screensaver: Option<ScreensaverBackend>,
         idle_monitor: Option<IdleBackend>,
     }
@@ -219,24 +218,17 @@ mod linux {
     impl LinuxIdleProber {
         pub(super) fn new() -> Self {
             Self {
-                conn: None,
                 screensaver: None,
                 idle_monitor: None,
             }
         }
 
         pub(super) async fn probe_dbus(&mut self) -> IdleSnapshot {
-            if self.conn.is_none() {
-                match tokio::time::timeout(DBUS_TIMEOUT, zbus::Connection::session()).await {
-                    Ok(Ok(conn)) => self.conn = Some(conn),
-                    _ => return IdleSnapshot::unavailable(),
-                }
-            }
-            let Some(conn) = self.conn.as_ref() else {
+            let Some(conn) = crate::linux_dbus::session_connection(DBUS_TIMEOUT).await else {
                 return IdleSnapshot::unavailable();
             };
 
-            let screensaver_res = query_screensaver(conn, &mut self.screensaver).await;
+            let screensaver_res = query_screensaver(&conn, &mut self.screensaver).await;
             if screensaver_res == Some(true) {
                 return IdleSnapshot {
                     session_locked: true,
@@ -244,10 +236,9 @@ mod linux {
                 };
             }
 
-            let idle_secs = query_idle_secs(conn, &mut self.idle_monitor).await;
+            let idle_secs = query_idle_secs(&conn, &mut self.idle_monitor).await;
             if screensaver_res.is_none() && idle_secs.is_none() {
-                // Both probes failed; drop cached connection so the next tick reconnects cleanly.
-                self.conn = None;
+                crate::linux_dbus::invalidate_session_connection(&conn).await;
             }
 
             IdleSnapshot {

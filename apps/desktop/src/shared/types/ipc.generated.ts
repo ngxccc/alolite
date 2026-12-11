@@ -750,6 +750,23 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	status: number,
 } } | { type: "DeletePersonalTodo"; payload: {
 	task_id: string,
+} } | { type: "OpenDiagnosticsDir" } | { type: "OpenLogsDir" } | { type: "OpenPathInOs"; payload: {
+	path: string,
+} } | { type: "UpdateMyProfile"; payload: {
+	name: string,
+	gender: number,
+	dob: string,
+	status: string | null,
+} } | { type: "BlockUser"; payload: {
+	user_id: string,
+} } | { type: "UnblockUser"; payload: {
+	user_id: string,
+} } | { type: "RemoveFriend"; payload: {
+	user_id: string,
+} } | { type: "ReportUser"; payload: {
+	user_id: string,
+	reason: number,
+	content: string | null,
 } };
 
 export type CoreErrorCode = "NotLoggedIn" | "CallAlreadyActive" | "BusinessAccountRequired" | "InvalidInput" | "NotFound" | "RateLimited" | "Network" | "Protocol" | "Storage" | "Internal";
