@@ -14,7 +14,7 @@ import {
 } from "@/shared/ui/alert-dialog";
 import { Button } from "@/shared/ui/button";
 import { HiddenChatPinDialog } from "@/shared/ui/hidden-chat-pin-dialog";
-import { deleteThreadWithFeedback, sendSeen } from "@/shared/commands";
+import { deleteThreadWithFeedback } from "@/shared/commands";
 import type { RecentThreadSearch } from "@/shared/lib/recent-searches";
 import { formatAntiPeekingShortcut } from "@/shared/domain/anti-peeking";
 import {
@@ -24,11 +24,17 @@ import {
   isThreadHidden,
   resolveLabelThreadIds,
   resolveLastValidClientMessageId,
-  resolveNewestSeenMessageId,
   sortThreads,
   threadUnreadCount,
 } from "@/shared/domain/threads";
-import { selectAntiPeekingActive, useChatStore, useSettingsStore, useUIStore } from "@/stores";
+import {
+  markAllThreadsRead,
+  syncThreadReadPoint,
+  selectAntiPeekingActive,
+  useChatStore,
+  useSettingsStore,
+  useUIStore,
+} from "@/stores";
 const CreateGroupDialog = lazy(() =>
   import("./create-group-dialog").then((m) => ({ default: m.CreateGroupDialog })),
 );
@@ -155,13 +161,7 @@ export function ThreadsSidebar() {
   });
 
   const handleMarkAllRead = () => {
-    for (const t of threads) {
-      const unread = threadUnreadCount(t);
-      if (unread > 0 || t.unread.marked_unread) {
-        useChatStore.getState().markThreadRead(t.id);
-        void sendSeen(t.id, t.is_group, resolveNewestSeenMessageId(t));
-      }
-    }
+    markAllThreadsRead();
   };
 
   const handleSelectSearchThread = (item: RecentThreadSearch) => {
@@ -187,9 +187,8 @@ export function ThreadsSidebar() {
       search.closeSearch();
     }
     const last = t.messages.at(-1);
-    const newestNumeric = resolveNewestSeenMessageId(t);
-    if (hadUnread || (last && !last.is_outgoing && newestNumeric)) {
-      void sendSeen(t.id, t.is_group, newestNumeric);
+    if (!hadUnread && last && !last.is_outgoing) {
+      syncThreadReadPoint(t, { forceSendSeen: true });
     }
   };
 

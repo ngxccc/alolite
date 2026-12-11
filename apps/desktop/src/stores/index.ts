@@ -13,5 +13,6 @@ export * from "./session-reset";
 export * from "./core-event-router";
 export * from "./deep-link";
 export * from "./host-sync";
+export * from "./read-point-sync";
 export * from "./use-board-store";
 export * from "./screenshot";

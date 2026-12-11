@@ -1,8 +1,7 @@
 import { getIpcClient } from "@/shared/api/ipc";
-import { resolveNewestSeenMessageId } from "@/shared/domain/threads";
 import type { NavSection } from "./types";
 import { useChatStore } from "./use-chat-store";
-import { useSettingsStore } from "./use-settings-store";
+import { syncThreadReadPoint } from "./read-point-sync";
 import { useUIStore } from "./use-ui-store";
 
 function deriveActiveThreadId(
@@ -40,19 +39,8 @@ export function initStoreHostSync(): () => void {
       return;
     }
     const prevThread = prev.threadsById[nextSelectedId];
-    if (
-      prevThread != null &&
-      (prevThread.unread.unread_ids.length > 0 || prevThread.unread.marked_unread)
-    ) {
-      void getIpcClient().markThreadReadLocal(nextSelectedId);
-      const settings = useSettingsStore.getState().settings;
-      const blockSeen = (settings?.block_seen ?? false) || settings?.show_seen_status === false;
-      if (!blockSeen) {
-        const newestSeenId = resolveNewestSeenMessageId(prevThread);
-        if (newestSeenId) {
-          void getIpcClient().sendSeen(nextSelectedId, prevThread.is_group, newestSeenId);
-        }
-      }
+    if (prevThread != null) {
+      syncThreadReadPoint(prevThread);
     }
   });
 
@@ -66,29 +54,7 @@ export function initStoreHostSync(): () => void {
     if (!activeId) return;
     const activeThread = useChatStore.getState().threadsById[activeId];
     if (!activeThread) return;
-    const hasUnread =
-      activeThread.unread.unread_ids.length > 0 || activeThread.unread.marked_unread;
-    if (!hasUnread) return;
-    void getIpcClient().markThreadReadLocal(activeId);
-    useChatStore.getState().mergeThreadsUpdate([
-      {
-        ...activeThread,
-        unread: {
-          ...activeThread.unread,
-          unread_ids: [],
-          mention_ids: [],
-          marked_unread: false,
-        },
-      },
-    ]);
-    const settings = useSettingsStore.getState().settings;
-    const blockSeen = (settings?.block_seen ?? false) || settings?.show_seen_status === false;
-    if (!blockSeen) {
-      const newestSeenId = resolveNewestSeenMessageId(activeThread);
-      if (newestSeenId) {
-        void getIpcClient().sendSeen(activeId, activeThread.is_group, newestSeenId);
-      }
-    }
+    syncThreadReadPoint(activeThread, { clearLocalStore: true });
   };
 
   if (typeof window !== "undefined") {

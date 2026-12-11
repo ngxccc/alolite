@@ -62,145 +62,107 @@ const inFlightByScope = new Map<string, number>();
 const baselineByScope = new Map<string, unknown>();
 let saveSettingsTail: Promise<void> = Promise.resolve();
 
+type ThreadListScopeField = "pinned_threads" | "hidden_threads" | "archived_threads";
+
+const THREAD_LIST_SCOPES: readonly { prefix: string; field: ThreadListScopeField }[] = [
+  { prefix: "pin:", field: "pinned_threads" },
+  { prefix: "hide:", field: "hidden_threads" },
+  { prefix: "archive:", field: "archived_threads" },
+];
+
+function applyMembership(list: string[], threadId: string, shouldInclude: boolean): string[] {
+  const present = list.includes(threadId);
+  if (shouldInclude && !present) {
+    list.push(threadId);
+    return list;
+  }
+  if (!shouldInclude && present) {
+    return list.filter((id) => id !== threadId);
+  }
+  return list;
+}
+
 function mergePreservingInFlightScopes(current: AppSettings, incoming: AppSettings): AppSettings {
   if (inFlightByScope.size === 0) return incoming;
 
   const merged: AppSettings = { ...incoming };
   const mergedRec = merged as unknown as Record<string, unknown>;
   const currentRec = current as unknown as Record<string, unknown>;
-
-  let pinned = incoming.pinned_threads;
-  let hidden = incoming.hidden_threads;
-  let archived = incoming.archived_threads;
-  let muted = incoming.muted_threads;
-  let pinnedCopied = false;
-  let hiddenCopied = false;
-  let archivedCopied = false;
+  const copiedLists = new Set<ThreadListScopeField>();
   let mutedCopied = false;
 
   for (const scope of inFlightByScope.keys()) {
     if (scope.startsWith("patch:")) {
       const key = scope.slice(6);
       mergedRec[key] = currentRec[key];
-    } else if (scope.startsWith("pin:")) {
-      const threadId = scope.slice(4);
-      if (!pinnedCopied) {
-        pinned = [...pinned];
-        pinnedCopied = true;
+      continue;
+    }
+    const listSpec = THREAD_LIST_SCOPES.find((spec) => scope.startsWith(spec.prefix));
+    if (listSpec) {
+      const threadId = scope.slice(listSpec.prefix.length);
+      if (!copiedLists.has(listSpec.field)) {
+        merged[listSpec.field] = [...merged[listSpec.field]];
+        copiedLists.add(listSpec.field);
       }
-      const inCurrent = current.pinned_threads.includes(threadId);
-      const inIncoming = pinned.includes(threadId);
-      if (inCurrent && !inIncoming) {
-        pinned.push(threadId);
-      } else if (!inCurrent && inIncoming) {
-        pinned = pinned.filter((id) => id !== threadId);
-      }
-    } else if (scope.startsWith("hide:")) {
-      const threadId = scope.slice(5);
-      if (!hiddenCopied) {
-        hidden = [...hidden];
-        hiddenCopied = true;
-      }
-      const inCurrent = current.hidden_threads.includes(threadId);
-      const inIncoming = hidden.includes(threadId);
-      if (inCurrent && !inIncoming) {
-        hidden.push(threadId);
-      } else if (!inCurrent && inIncoming) {
-        hidden = hidden.filter((id) => id !== threadId);
-      }
-    } else if (scope.startsWith("archive:")) {
-      const threadId = scope.slice(8);
-      if (!archivedCopied) {
-        archived = [...archived];
-        archivedCopied = true;
-      }
-      const inCurrent = current.archived_threads.includes(threadId);
-      const inIncoming = archived.includes(threadId);
-      if (inCurrent && !inIncoming) {
-        archived.push(threadId);
-      } else if (!inCurrent && inIncoming) {
-        archived = archived.filter((id) => id !== threadId);
-      }
-    } else if (scope.startsWith("mute:")) {
+      merged[listSpec.field] = applyMembership(
+        merged[listSpec.field],
+        threadId,
+        current[listSpec.field].includes(threadId),
+      );
+      continue;
+    }
+    if (scope.startsWith("mute:")) {
       const threadId = scope.slice(5);
       if (!mutedCopied) {
-        muted = { ...muted };
+        merged.muted_threads = { ...merged.muted_threads };
         mutedCopied = true;
       }
       if (Object.hasOwn(current.muted_threads, threadId)) {
         const val = current.muted_threads[threadId];
-        if (val !== undefined) muted[threadId] = val;
+        if (val !== undefined) merged.muted_threads[threadId] = val;
       } else {
-        delete muted[threadId];
+        delete merged.muted_threads[threadId];
       }
     }
   }
 
-  if (pinnedCopied) merged.pinned_threads = pinned;
-  if (hiddenCopied) merged.hidden_threads = hidden;
-  if (archivedCopied) merged.archived_threads = archived;
-  if (mutedCopied) merged.muted_threads = muted;
   return merged;
 }
 
 function stripUnconfirmedThreadFlags(settings: AppSettings): AppSettings {
-  let pinned = settings.pinned_threads;
-  let hidden = settings.hidden_threads;
-  let archived = settings.archived_threads;
-  let muted = settings.muted_threads;
-  let pinnedCopied = false;
-  let hiddenCopied = false;
-  let archivedCopied = false;
+  if (inFlightByScope.size === 0) return settings;
+  const next: AppSettings = { ...settings };
+  const copiedLists = new Set<ThreadListScopeField>();
   let mutedCopied = false;
 
   for (const scope of inFlightByScope.keys()) {
-    if (scope.startsWith("pin:")) {
-      const threadId = scope.slice(4);
-      const wasPinned = baselineByScope.get(scope) === true;
-      if (!pinnedCopied) {
-        pinned = [...pinned];
-        pinnedCopied = true;
+    const listSpec = THREAD_LIST_SCOPES.find((spec) => scope.startsWith(spec.prefix));
+    if (listSpec) {
+      const threadId = scope.slice(listSpec.prefix.length);
+      if (!copiedLists.has(listSpec.field)) {
+        next[listSpec.field] = [...next[listSpec.field]];
+        copiedLists.add(listSpec.field);
       }
-      if (wasPinned && !pinned.includes(threadId)) pinned.push(threadId);
-      else if (!wasPinned) pinned = pinned.filter((id) => id !== threadId);
-    } else if (scope.startsWith("hide:")) {
-      const threadId = scope.slice(5);
-      const wasHidden = baselineByScope.get(scope) === true;
-      if (!hiddenCopied) {
-        hidden = [...hidden];
-        hiddenCopied = true;
-      }
-      if (wasHidden && !hidden.includes(threadId)) hidden.push(threadId);
-      else if (!wasHidden) hidden = hidden.filter((id) => id !== threadId);
-    } else if (scope.startsWith("archive:")) {
-      const threadId = scope.slice(8);
-      const wasArchived = baselineByScope.get(scope) === true;
-      if (!archivedCopied) {
-        archived = [...archived];
-        archivedCopied = true;
-      }
-      if (wasArchived && !archived.includes(threadId)) archived.push(threadId);
-      else if (!wasArchived) archived = archived.filter((id) => id !== threadId);
-    } else if (scope.startsWith("mute:")) {
+      next[listSpec.field] = applyMembership(
+        next[listSpec.field],
+        threadId,
+        baselineByScope.get(scope) === true,
+      );
+      continue;
+    }
+    if (scope.startsWith("mute:")) {
       const threadId = scope.slice(5);
       const prevUntil = baselineByScope.get(scope) as number | undefined;
       if (!mutedCopied) {
-        muted = { ...muted };
+        next.muted_threads = { ...next.muted_threads };
         mutedCopied = true;
       }
-      if (prevUntil !== undefined) muted[threadId] = prevUntil;
-      else delete muted[threadId];
+      if (prevUntil !== undefined) next.muted_threads[threadId] = prevUntil;
+      else delete next.muted_threads[threadId];
     }
   }
 
-  if (!pinnedCopied && !hiddenCopied && !archivedCopied && !mutedCopied) return settings;
-  return {
-    ...settings,
-    pinned_threads: pinned,
-    hidden_threads: hidden,
-    archived_threads: archived,
-    muted_threads: muted,
-  };
+  return copiedLists.size > 0 || mutedCopied ? next : settings;
 }
 
 export const useSettingsStore = create<SettingsStoreState>()(

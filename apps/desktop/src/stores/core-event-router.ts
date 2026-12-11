@@ -15,7 +15,6 @@ import type {
   CoreEventDto,
 } from "@/shared/types/ipc.generated";
 import { formatClockNow } from "@/shared/utils/text";
-import { resolveNewestSeenMessageId } from "@/shared/domain/threads";
 import {
   clearPendingOpenThreadIfUnresolved,
   consumePendingDeepLinkPhoneLookup,
@@ -34,6 +33,7 @@ import { usePickerCatalogStore } from "./use-picker-catalog-store";
 import { useBoardStore } from "./use-board-store";
 import { usePollStore } from "./use-poll-store";
 import { useSettingsStore } from "./use-settings-store";
+import { syncThreadReadPoint } from "./read-point-sync";
 import { type UIState, useUIStore } from "./use-ui-store";
 
 function commitOutgoingSentMessage(
@@ -250,15 +250,9 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
         typeof document === "undefined" ||
         (!document.hidden && (typeof document.hasFocus !== "function" || document.hasFocus()));
       if (activeId && activeHasUnread && isWindowActivelyViewed) {
-        void getIpcClient().markThreadReadLocal(activeId);
-        const settings = useSettingsStore.getState().settings;
-        const blockSeen = (settings?.block_seen ?? false) || settings?.show_seen_status === false;
-        if (!blockSeen) {
-          const activeThread = useChatStore.getState().threadsById[activeId];
-          const newestSeenId = activeThread ? resolveNewestSeenMessageId(activeThread) : "";
-          if (activeThread && newestSeenId) {
-            void getIpcClient().sendSeen(activeId, activeThread.is_group, newestSeenId);
-          }
+        const activeThread = useChatStore.getState().threadsById[activeId];
+        if (activeThread) {
+          syncThreadReadPoint(activeThread, { forceMarkLocal: true });
         }
       }
       ui.setStatusMessage(`Trực tuyến · Cập nhật ${formatClockNow()}`);
