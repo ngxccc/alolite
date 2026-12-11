@@ -40,9 +40,59 @@ pub struct CasFetchResult {
 /// Layout under `root`:
 /// - `blobs/<2-hex-prefix>/<sha256>.blob`
 /// - `urls/<sha256(url)>.ref` -> `<content_sha256>`
+#[derive(Debug, Clone)]
+struct CasLruEntry {
+    path: PathBuf,
+    size: u64,
+    last_used: u64,
+}
+
+#[derive(Debug, Default)]
+struct CasLruIndex {
+    entries: HashMap<String, CasLruEntry>,
+    total_bytes: u64,
+    tick: u64,
+}
+
+impl CasLruIndex {
+    fn next_tick(&mut self) -> u64 {
+        self.tick = self.tick.saturating_add(1);
+        self.tick
+    }
+
+    fn touch(&mut self, hash: &str) {
+        let now = self.next_tick();
+        if let Some(entry) = self.entries.get_mut(hash) {
+            entry.last_used = now;
+        }
+    }
+
+    fn insert(&mut self, hash: String, path: PathBuf, size: u64) {
+        let now = self.next_tick();
+        if let Some(prev) = self.entries.insert(
+            hash,
+            CasLruEntry {
+                path,
+                size,
+                last_used: now,
+            },
+        ) {
+            self.total_bytes = self.total_bytes.saturating_sub(prev.size);
+        }
+        self.total_bytes = self.total_bytes.saturating_add(size);
+    }
+
+    fn remove(&mut self, hash: &str) {
+        if let Some(prev) = self.entries.remove(hash) {
+            self.total_bytes = self.total_bytes.saturating_sub(prev.size);
+        }
+    }
+}
+
 pub struct CasDiskCache {
     root: PathBuf,
     budget_bytes: u64,
+    index: StdMutex<Option<CasLruIndex>>,
 }
 
 impl CasDiskCache {
@@ -50,6 +100,7 @@ impl CasDiskCache {
         Self {
             root: root.into(),
             budget_bytes: DISK_BUDGET,
+            index: StdMutex::new(None),
         }
     }
 
@@ -57,6 +108,7 @@ impl CasDiskCache {
         Self {
             root: root.into(),
             budget_bytes: budget_bytes.max(1),
+            index: StdMutex::new(None),
         }
     }
 
@@ -116,8 +168,10 @@ impl CasDiskCache {
         if Self::content_hash(&bytes) != hash {
             remove_file_best_effort(&blob_path);
             remove_file_best_effort(&ref_path);
+            self.remove_from_index_if_loaded(hash);
             return None;
         }
+        self.touch_in_index_if_loaded(hash);
         Some((hash.to_owned(), bytes))
     }
 
@@ -130,6 +184,7 @@ impl CasDiskCache {
         let hash = Self::content_hash(bytes);
         let blob_path = self.try_blob_path(&hash).ok_or(MediaError::Io)?;
         if is_regular_non_symlink(&blob_path) {
+            self.touch_in_index_if_loaded(&hash);
             return Ok(CasStoreOutcome {
                 hash,
                 path: blob_path,
@@ -143,7 +198,9 @@ impl CasDiskCache {
 
         let written_blob = write_atomic_if_absent(&blob_path, bytes)?;
         if written_blob {
-            self.enforce_budget_best_effort(&hash);
+            self.record_and_enforce_budget_best_effort(&hash, &blob_path, bytes.len() as u64);
+        } else {
+            self.touch_in_index_if_loaded(&hash);
         }
         Ok(CasStoreOutcome {
             hash,
@@ -178,19 +235,40 @@ impl CasDiskCache {
             )]
             let _ = std::fs::remove_dir_all(&self.root);
         }
+        let mut guard = self
+            .index
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = None;
     }
 
-    fn enforce_budget_best_effort(&self, protected_hash: &str) {
-        let blobs_dir = self.root.join("blobs");
-        if !blobs_dir.is_dir() {
-            return;
+    fn touch_in_index_if_loaded(&self, hash: &str) {
+        let mut guard = self
+            .index
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(idx) = guard.as_mut() {
+            idx.touch(hash);
         }
-        let mut entries: Vec<(PathBuf, String, u64, SystemTime)> = Vec::new();
-        let mut total_bytes: u64 = 0;
+    }
 
+    fn remove_from_index_if_loaded(&self, hash: &str) {
+        let mut guard = self
+            .index
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(idx) = guard.as_mut() {
+            idx.remove(hash);
+        }
+    }
+
+    fn scan_disk_index(&self) -> CasLruIndex {
+        let mut idx = CasLruIndex::default();
+        let blobs_dir = self.root.join("blobs");
         let Ok(prefixes) = std::fs::read_dir(&blobs_dir) else {
-            return;
+            return idx;
         };
+        let mut scanned: Vec<(String, PathBuf, u64, SystemTime)> = Vec::new();
         for prefix_entry in prefixes.flatten() {
             let prefix_path = prefix_entry.path();
             let Ok(files) = std::fs::read_dir(&prefix_path) else {
@@ -204,38 +282,65 @@ impl CasDiskCache {
                 if meta.file_type().is_symlink() || !meta.is_file() {
                     continue;
                 }
+                let Some(hash) = path.file_stem().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                if !is_valid_sha256_hex(hash) {
+                    continue;
+                }
                 let size = meta.len();
-                total_bytes = total_bytes.saturating_add(size);
-                let hash = path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or_default()
-                    .to_owned();
                 let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-                entries.push((path, hash, size, modified));
+                scanned.push((hash.to_owned(), path, size, modified));
             }
         }
-
-        if total_bytes <= self.budget_bytes {
-            return;
+        // Seed initial LRU recency order from on-disk mtime (oldest first -> lowest tick).
+        scanned.sort_by_key(|entry| entry.3);
+        for (hash, path, size, _) in scanned {
+            idx.insert(hash, path, size);
         }
+        idx
+    }
 
-        entries.sort_by_key(|entry| entry.3);
-        let mut evicted_hashes = Vec::new();
-        for (path, hash, size, _) in entries {
-            if total_bytes <= self.budget_bytes {
-                break;
+    fn record_and_enforce_budget_best_effort(&self, hash: &str, blob_path: &Path, size: u64) {
+        let evicted_hashes = {
+            let mut guard = self
+                .index
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let idx = guard.get_or_insert_with(|| self.scan_disk_index());
+            idx.insert(hash.to_owned(), blob_path.to_path_buf(), size);
+
+            if idx.total_bytes <= self.budget_bytes {
+                return;
             }
-            if hash == protected_hash {
-                continue;
-            }
-            if std::fs::remove_file(&path).is_ok() {
-                total_bytes = total_bytes.saturating_sub(size);
-                if !hash.is_empty() {
-                    evicted_hashes.push(hash);
+
+            let mut candidates: Vec<(u64, String, PathBuf)> = idx
+                .entries
+                .iter()
+                .filter(|(h, _)| h.as_str() != hash)
+                .map(|(h, e)| (e.last_used, h.clone(), e.path.clone()))
+                .collect();
+            candidates.sort_by_key(|c| c.0);
+
+            let mut evicted = Vec::new();
+            for (_, cand_hash, cand_path) in candidates {
+                if idx.total_bytes <= self.budget_bytes {
+                    break;
+                }
+                match std::fs::remove_file(&cand_path) {
+                    Ok(()) => {
+                        idx.remove(&cand_hash);
+                        evicted.push(cand_hash);
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                        idx.remove(&cand_hash);
+                        evicted.push(cand_hash);
+                    }
+                    Err(_) => {}
                 }
             }
-        }
+            evicted
+        };
 
         if !evicted_hashes.is_empty() {
             self.prune_dangling_refs(&evicted_hashes);
@@ -892,6 +997,46 @@ mod tests {
         assert!(cache.get_by_url(url_b).is_none());
         assert!(!b.path.is_file());
         assert!(!cache.url_ref_path(url_b).exists());
+    }
+
+    #[test]
+    fn cas_store_evicts_least_recently_used_entry_not_oldest_written() {
+        let dir = tempfile::tempdir().unwrap();
+        // Budget fits two 10-byte blobs (20 bytes) but not three (30 bytes).
+        let cache = CasDiskCache::with_budget(dir.path(), 20);
+        let url_a = "https://cdn.example.test/a.bin";
+        let url_b = "https://cdn.example.test/b.bin";
+        let url_c = "https://cdn.example.test/c.bin";
+
+        let a = cache.put_for_url(url_a, b"aaaaaaaaaa").unwrap();
+        let b = cache.put_for_url(url_b, b"bbbbbbbbbb").unwrap();
+
+        // Reading `a` promotes it as most-recently-used over `b`.
+        assert_eq!(
+            cache.get_by_url(url_a).map(|(_, b)| b).as_deref(),
+            Some(b"aaaaaaaaaa".as_slice())
+        );
+
+        // Writing `c` exceeds the 20-byte budget and must evict `b`, keeping `a` and `c`.
+        let c = cache.put_for_url(url_c, b"cccccccccc").unwrap();
+        assert!(
+            a.path.is_file(),
+            "recently read blob `a` should survive LRU eviction"
+        );
+        assert!(
+            !b.path.is_file(),
+            "least-recently-used blob `b` should be evicted"
+        );
+        assert!(c.path.is_file(), "newly written blob `c` should be present");
+        assert_eq!(
+            cache.get_by_url(url_a).map(|(_, b)| b).as_deref(),
+            Some(b"aaaaaaaaaa".as_slice())
+        );
+        assert!(cache.get_by_url(url_b).is_none());
+        assert_eq!(
+            cache.get_by_url(url_c).map(|(_, b)| b).as_deref(),
+            Some(b"cccccccccc".as_slice())
+        );
     }
 
     #[test]

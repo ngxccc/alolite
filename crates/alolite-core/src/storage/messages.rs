@@ -8,15 +8,16 @@ use super::threads::upsert_thread_on_conn;
 use crate::common::strip_vn_diacritics;
 use crate::protocol::messaging::{RecallPolicy, RECALLED_PLACEHOLDER};
 
-const INSERT_MESSAGE_SQL: &str = "INSERT OR IGNORE INTO messages (msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json, text_folded, sender_name_folded, is_recalled)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)";
+const INSERT_MESSAGE_SQL: &str = "INSERT OR IGNORE INTO messages (msg_id, thread_id, sender_id, sender_name, text, msg_type, ts, is_outgoing, raw_json, text_folded, sender_name_folded, is_recalled, client_msg_id)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)";
 
 // Guard with `IS NOT` so idempotent re-upserts with identical content skip disk writes and FTS5 update triggers.
 const UPDATE_MESSAGE_SQL: &str = "UPDATE messages
-     SET raw_json = ?1, msg_type = ?2, text = ?4, text_folded = ?5, sender_name = ?6, sender_name_folded = ?7
+     SET raw_json = ?1, msg_type = ?2, text = ?4, text_folded = ?5, sender_name = ?6, sender_name_folded = ?7,
+         client_msg_id = CASE WHEN ?8 <> '' THEN ?8 ELSE client_msg_id END
      WHERE msg_id = ?3
        AND is_recalled = 0
-       AND (raw_json IS NOT ?1 OR msg_type IS NOT ?2 OR text IS NOT ?4 OR text_folded IS NOT ?5 OR sender_name IS NOT ?6 OR sender_name_folded IS NOT ?7)";
+       AND (raw_json IS NOT ?1 OR msg_type IS NOT ?2 OR text IS NOT ?4 OR text_folded IS NOT ?5 OR sender_name IS NOT ?6 OR sender_name_folded IS NOT ?7 OR (?8 <> '' AND client_msg_id IS NOT ?8))";
 
 const UPDATE_MESSAGE_RECALL_PRESERVE_SQL: &str = "UPDATE messages
      SET is_recalled = 1
@@ -29,11 +30,33 @@ const UPDATE_MESSAGE_RECALL_OVERWRITE_SQL: &str = "UPDATE messages
 
 const FIND_MESSAGE_ID_BY_CLIENT_ID_SQL: &str = "SELECT msg_id
      FROM messages
-     WHERE thread_id = ?1
-       AND (msg_id = ?2
-            OR (raw_json <> '' AND (json_extract(raw_json, '$.client_message_id') = ?2
-                                    OR json_extract(raw_json, '$.cliMsgId') = ?2)))
+     WHERE msg_id = ?2 AND thread_id = ?1
+     UNION ALL
+     SELECT msg_id
+     FROM messages
+     WHERE thread_id = ?1 AND client_msg_id = ?2 AND client_msg_id <> ''
      LIMIT 1";
+
+static FIND_MESSAGE_BY_ID_SQL: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "SELECT {}
+         FROM messages
+         WHERE thread_id = ?1 AND msg_id = ?2
+         LIMIT 1",
+        StoredMessage::SELECT_COLS
+    )
+});
+
+static FIND_MESSAGE_BY_CLIENT_ID_SQL: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "SELECT {}
+         FROM messages
+         WHERE thread_id = ?1 AND client_msg_id = ?2 AND client_msg_id <> ''
+         ORDER BY ts DESC
+         LIMIT 1",
+        StoredMessage::SELECT_COLS
+    )
+});
 
 const MESSAGE_COUNT_SQL: &str = "SELECT count(*) FROM messages";
 
@@ -156,6 +179,7 @@ impl<'conn> MessageUpsertStmts<'conn> {
         }
         let text_folded = strip_vn_diacritics(&msg.text);
         let sender_name_folded = strip_vn_diacritics(&msg.sender_name);
+        let client_msg_id = msg.client_message_id().unwrap_or_default();
         let rows = self.insert.execute(params![
             msg.msg_id,
             msg.thread_id,
@@ -169,6 +193,7 @@ impl<'conn> MessageUpsertStmts<'conn> {
             text_folded,
             sender_name_folded,
             i64::from(is_recalled),
+            client_msg_id,
         ])?;
         if rows == 0 {
             if is_recalled {
@@ -194,6 +219,7 @@ impl<'conn> MessageUpsertStmts<'conn> {
                     text_folded,
                     msg.sender_name,
                     sender_name_folded,
+                    client_msg_id,
                 ])?;
             }
         }
@@ -228,6 +254,7 @@ impl MessageStore {
             || msg.text.trim() == RECALLED_PLACEHOLDER;
         let text_folded = strip_vn_diacritics(&msg.text);
         let sender_name_folded = strip_vn_diacritics(&msg.sender_name);
+        let client_msg_id = msg.client_message_id().unwrap_or_default();
         let rows = self
             .conn
             .prepare_cached(INSERT_MESSAGE_SQL)?
@@ -244,8 +271,38 @@ impl MessageStore {
                 text_folded,
                 sender_name_folded,
                 i64::from(is_recalled),
+                client_msg_id,
             ])?;
         Ok(rows > 0)
+    }
+
+    /// Resolves a single message in `thread_id` by indexed `msg_id` or `client_msg_id`
+    /// without scanning recent thread history or calling `json_extract`.
+    pub fn find_message_by_id_or_client_id(
+        &self,
+        thread_id: &str,
+        msg_id: &str,
+        client_msg_id: &str,
+    ) -> Result<Option<StoredMessage>> {
+        if !msg_id.is_empty() {
+            let mut stmt = self.conn.prepare_cached(&FIND_MESSAGE_BY_ID_SQL)?;
+            if let Some(found) = stmt
+                .query_row(params![thread_id, msg_id], StoredMessage::from_row)
+                .optional()?
+            {
+                return Ok(Some(found));
+            }
+        }
+        if !client_msg_id.is_empty() {
+            let mut stmt = self.conn.prepare_cached(&FIND_MESSAGE_BY_CLIENT_ID_SQL)?;
+            if let Some(found) = stmt
+                .query_row(params![thread_id, client_msg_id], StoredMessage::from_row)
+                .optional()?
+            {
+                return Ok(Some(found));
+            }
+        }
+        Ok(None)
     }
 
     pub fn upsert_message(&mut self, msg: &StoredMessage) -> Result<bool> {
