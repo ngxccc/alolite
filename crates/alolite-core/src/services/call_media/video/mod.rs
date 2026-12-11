@@ -1248,102 +1248,6 @@ impl CameraBackend for V4l2FfmpegCamera {
     }
 }
 
-pub struct VideoCallPipeline {
-    camera: Box<dyn CameraBackend>,
-    encoder: Box<dyn VideoEncoderBackend>,
-    decoder: Box<dyn VideoDecoderBackend>,
-    assembler: VideoAssembler,
-    tx_seq: u16,
-    tx_roc: u32,
-}
-
-impl VideoCallPipeline {
-    #[must_use]
-    pub fn new(
-        camera: Box<dyn CameraBackend>,
-        encoder: Box<dyn VideoEncoderBackend>,
-        decoder: Box<dyn VideoDecoderBackend>,
-        group: bool,
-    ) -> Self {
-        Self {
-            camera,
-            encoder,
-            decoder,
-            assembler: VideoAssembler::new(group),
-            tx_seq: 1,
-            tx_roc: 0,
-        }
-    }
-
-    pub fn capture_and_packetize(&mut self, rtp_ts: u32) -> Result<Vec<VideoRtpPacket>> {
-        let Some(frame) = self.camera.read_i420_frame()? else {
-            return Ok(Vec::new());
-        };
-        let Some(encoded) = self.encoder.encode_i420(&frame)? else {
-            return Ok(Vec::new());
-        };
-        let pt = if encoded.is_keyframe {
-            VIDEO_KEY_PT
-        } else {
-            VIDEO_DELTA_PT
-        };
-        let chunks = packetize_h264_frame(&encoded.annex_b, MAX_VIDEO_CHUNK);
-        let count = chunks.len();
-        let mut packets = Vec::with_capacity(count);
-        for (i, payload) in chunks.into_iter().enumerate() {
-            let seq = self.tx_seq;
-            let roc = self.tx_roc;
-            let (next_seq, wrapped) = self.tx_seq.overflowing_add(1);
-            self.tx_seq = next_seq;
-            if wrapped {
-                self.tx_roc = self.tx_roc.saturating_add(1);
-            }
-            packets.push(VideoRtpPacket {
-                ts: rtp_ts,
-                pt,
-                marker: i + 1 == count,
-                payload,
-                seq,
-                roc,
-            });
-        }
-        Ok(packets)
-    }
-
-    pub fn push_rtp_and_decode(
-        &mut self,
-        pkt: &VideoRtpPacket,
-        now_ms: u64,
-    ) -> Result<Vec<I420Frame>> {
-        let assembled = self.assembler.push(pkt, now_ms);
-        let mut decoded = Vec::new();
-        for frame in assembled {
-            if let Some(i420) = self.decoder.decode_annex_b(&frame.data)? {
-                decoded.push(i420);
-            }
-        }
-        Ok(decoded)
-    }
-
-    pub fn force_keyframe(&mut self) {
-        self.encoder.force_keyframe();
-    }
-
-    #[must_use]
-    pub fn adapt_quality(
-        &mut self,
-        est_bw_bps: u32,
-        max_w: u32,
-        max_h: u32,
-        max_fps: u32,
-    ) -> VideoQualityTier {
-        let target = compute_target_bitrate(est_bw_bps, 15, 120_000, 1_500_000);
-        let tier = select_video_tier(target, max_w, max_h, max_fps);
-        self.encoder.set_bitrate(tier.target_bitrate_bps);
-        tier
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1507,30 +1411,40 @@ mod tests {
     }
 
     #[test]
-    fn video_call_pipeline_roundtrip_with_null_backends() {
-        let mut pipe = VideoCallPipeline::new(
-            Box::new(NullCameraBackend {
-                width: 320,
-                height: 240,
-                frame_index: 0,
-            }),
-            Box::new(NullVideoEncoder::default()),
-            Box::new(NullVideoDecoder {
-                width: 320,
-                height: 240,
-            }),
-            false,
-        );
-        let pkts = pipe.capture_and_packetize(90_000).expect("capture");
-        assert_eq!(pkts.len(), 1);
-        assert_eq!(pkts[0].pt, VIDEO_KEY_PT);
-        let mut decoded = Vec::new();
-        for pkt in &pkts {
-            decoded.extend(pipe.push_rtp_and_decode(pkt, 100).expect("decode"));
-        }
-        assert_eq!(decoded.len(), 1);
-        assert_eq!(decoded[0].width, 320);
-        assert_eq!(decoded[0].height, 240);
+    fn video_null_backends_packetize_reassemble_and_decode_roundtrip() {
+        let mut cam = NullCameraBackend {
+            width: 320,
+            height: 240,
+            frame_index: 0,
+        };
+        let mut enc = NullVideoEncoder::default();
+        let mut dec = NullVideoDecoder {
+            width: 320,
+            height: 240,
+        };
+        let mut asm = VideoAssembler::new(false);
+
+        let frame = cam.read_i420_frame().expect("capture").expect("frame");
+        let encoded = enc.encode_i420(&frame).expect("encode").expect("encoded");
+        let chunks = packetize_h264_frame(&encoded.annex_b, MAX_VIDEO_CHUNK);
+        assert_eq!(chunks.len(), 1);
+
+        let pkt = VideoRtpPacket {
+            ts: 90_000,
+            pt: VIDEO_KEY_PT,
+            marker: true,
+            payload: chunks.into_iter().next().expect("chunk"),
+            seq: 1,
+            roc: 0,
+        };
+        let assembled = asm.push(&pkt, 100);
+        assert_eq!(assembled.len(), 1);
+        let decoded = dec
+            .decode_annex_b(&assembled[0].data)
+            .expect("decode")
+            .expect("i420");
+        assert_eq!(decoded.width, 320);
+        assert_eq!(decoded.height, 240);
     }
 
     #[test]
@@ -1697,20 +1611,8 @@ mod tests {
             vec![7, 8, 5]
         );
 
-        let mut pipe = VideoCallPipeline::new(
-            Box::new(NullCameraBackend {
-                width: 320,
-                height: 240,
-                frame_index: 0,
-            }),
-            Box::new(NullVideoEncoder::default()),
-            Box::new(NullVideoDecoder {
-                width: 320,
-                height: 240,
-            }),
-            false,
-        );
-        let tier = pipe.adapt_quality(300_000, 5, 120_000, 1_500_000);
+        let target = compute_target_bitrate(300_000, 15, 120_000, 1_500_000);
+        let tier = select_video_tier(target, 1280, 720, 30);
         assert!(tier.target_bitrate_bps >= 120_000 && tier.target_bitrate_bps <= 1_500_000);
     }
 

@@ -3,10 +3,13 @@
     reason = "Real-time audio/RTP loop ignores dropped channel/UDP sends"
 )]
 
+use super::{CallAudioLevelState, CallAudioMode};
 #[cfg(alolite_call_native)]
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::AtomicU8;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 #[cfg(alolite_call_native)]
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::Mutex as StdMutex;
 #[cfg(alolite_call_native)]
 use std::time::Duration;
 
@@ -72,6 +75,171 @@ pub fn pcm_level_pct(samples: &[i16]) -> u8 {
     let db = crate::services::call_media::AudioLeveler::compute_level_db(samples);
     let norm = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
     (norm * 100.0).round() as u8
+}
+
+#[cfg(alolite_call_native)]
+pub(super) struct CaptureDspOutput {
+    pub(super) level_pct: u8,
+    pub(super) gain_pct: u8,
+}
+
+#[cfg(alolite_call_native)]
+pub(super) struct CaptureDspPipeline {
+    apm: Option<Arc<StdMutex<crate::services::call_media::Apm>>>,
+    leveler: crate::services::call_media::AudioLeveler,
+    limiter: crate::services::call_media::PcmGainLimiter,
+    dfn: Option<alolite_deepfilternet::DeepFilterNet16k>,
+}
+
+#[cfg(alolite_call_native)]
+impl CaptureDspPipeline {
+    pub(super) fn new(
+        apm: Option<Arc<StdMutex<crate::services::call_media::Apm>>>,
+        far_active: Option<Arc<AtomicBool>>,
+    ) -> Self {
+        use crate::services::call_media::{AudioLeveler, LevelerConfig, PcmGainLimiter};
+        Self {
+            apm,
+            leveler: AudioLeveler::new(LevelerConfig::mic(), far_active),
+            limiter: PcmGainLimiter::default(),
+            dfn: None,
+        }
+    }
+
+    pub(super) fn process_frame(
+        &mut self,
+        buf: &mut [i16; FRAME_SAMPLES],
+        ai_ns_enabled: bool,
+        auto_agc: bool,
+        manual_volume_pct: u8,
+    ) -> CaptureDspOutput {
+        if let Some(ref apm) = self.apm {
+            apm.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .process_capture(buf);
+        }
+        if ai_ns_enabled {
+            if self.dfn.is_none()
+                && crate::services::call_media::dfn_weights::ensure_weights_ready_nonblocking()
+            {
+                self.dfn = alolite_deepfilternet::DeepFilterNet16k::try_new();
+            }
+            if let Some(ref mut filter) = self.dfn {
+                filter.process_i16(buf);
+            }
+        } else if let Some(ref mut filter) = self.dfn {
+            filter.reset();
+        }
+        let gain_pct = if auto_agc {
+            self.leveler.process(buf);
+            self.limiter.limit_unity(buf);
+            self.leveler.gain_pct()
+        } else {
+            self.limiter.process_pct(buf, manual_volume_pct);
+            manual_volume_pct
+        };
+        CaptureDspOutput {
+            level_pct: pcm_level_pct(buf),
+            gain_pct,
+        }
+    }
+
+    pub(super) fn reset(&mut self) {
+        self.limiter.reset();
+        if let Some(ref mut filter) = self.dfn {
+            filter.reset();
+        }
+    }
+}
+
+pub struct MicTestHandle {
+    stop_flag: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl MicTestHandle {
+    pub fn stop(mut self) {
+        self.stop_flag.store(true, Ordering::Relaxed);
+        if let Some(jh) = self.thread.take() {
+            // Best-effort thread join during mic-test teardown; worker panics are non-fatal.
+            let _ = jh.join();
+        }
+    }
+}
+
+pub fn start_mic_test<F>(
+    norm_mic: Option<String>,
+    audio_mode: CallAudioMode,
+    levels: &CallAudioLevelState,
+    on_levels: F,
+) -> Option<MicTestHandle>
+where
+    F: Fn(u8, u8, u8, u8) + Send + 'static,
+{
+    #[cfg(alolite_call_native)]
+    {
+        if audio_mode != CallAudioMode::System {
+            let _ = (norm_mic, levels, on_levels);
+            return None;
+        }
+        use crate::services::call_media::{
+            media_timer, teardown, Apm, NativeCapture, CHANNELS, SAMPLE_RATE_HZ,
+        };
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let stop_worker = Arc::clone(&stop_flag);
+        let auto_flag = Arc::clone(&levels.auto_mic_agc);
+        let ai_ns_flag = Arc::clone(&levels.ai_noise_suppression);
+        let vol_pct = Arc::clone(&levels.mic_volume_pct);
+        let spk_gain = Arc::clone(&levels.live_spk_gain_pct);
+        let mic_thread_guard = teardown::track_thread();
+        let thread = std::thread::Builder::new()
+            .name("alolite-mic-test".to_string())
+            .spawn(move || {
+                let _thread_guard = mic_thread_guard;
+                let _media_timer = media_timer::acquire();
+                let mut cap = match NativeCapture::open(norm_mic.as_deref()) {
+                    Ok(c) => c,
+                    Err(_) => return,
+                };
+                let apm = Apm::new(SAMPLE_RATE_HZ as i32, CHANNELS as i32, false, true, true)
+                    .ok()
+                    .map(|a| Arc::new(StdMutex::new(a)));
+                let mut dsp = CaptureDspPipeline::new(apm, None);
+                let mut buf = [0i16; FRAME_SAMPLES];
+                let mut last_emit = std::time::Instant::now();
+                while !stop_worker.load(Ordering::Relaxed) {
+                    if cap.read_frame(&mut buf).is_err() {
+                        std::thread::sleep(Duration::from_millis(20));
+                        continue;
+                    }
+                    let out = dsp.process_frame(
+                        &mut buf,
+                        ai_ns_flag.load(Ordering::Relaxed),
+                        auto_flag.load(Ordering::Relaxed),
+                        vol_pct.load(Ordering::Relaxed),
+                    );
+                    if last_emit.elapsed() >= Duration::from_millis(100) {
+                        last_emit = std::time::Instant::now();
+                        on_levels(
+                            out.level_pct,
+                            0,
+                            out.gain_pct,
+                            spk_gain.load(Ordering::Relaxed),
+                        );
+                    }
+                }
+            })
+            .ok()?;
+        Some(MicTestHandle {
+            stop_flag,
+            thread: Some(thread),
+        })
+    }
+    #[cfg(not(alolite_call_native))]
+    {
+        let _ = (norm_mic, audio_mode, levels, on_levels);
+        None
+    }
 }
 
 #[cfg(alolite_call_native)]
@@ -190,10 +358,7 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
         };
 
         let mut capture = open_cap(init_mic.as_deref());
-        let mut mic_leveler =
-            AudioLeveler::new(LevelerConfig::mic(), Some(Arc::clone(&cap_far_active)));
-        let mut mic_limiter = PcmGainLimiter::default();
-        let mut dfn: Option<alolite_deepfilternet::DeepFilterNet16k> = None;
+        let mut capture_dsp = CaptureDspPipeline::new(cap_apm, Some(Arc::clone(&cap_far_active)));
         let mut cap_buf = [0i16; FRAME_SAMPLES];
         let silence = [0i16; FRAME_SAMPLES];
         let mut last_stats_at = std::time::Instant::now();
@@ -211,10 +376,7 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
                     .0
                     .clone();
                 drop(capture);
-                mic_limiter.reset();
-                if let Some(ref mut d) = dfn {
-                    d.reset();
-                }
+                capture_dsp.reset();
                 capture = open_cap(mic.as_deref());
             }
 
@@ -245,33 +407,14 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
                 cap_max_ms = cap_max_ms.max(t0.elapsed().as_millis());
                 let raw_buf = cap_buf;
                 if !muted.load(Ordering::Relaxed) {
-                    if let Some(ref a) = cap_apm {
-                        a.lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .process_capture(&mut cap_buf);
-                    }
-                    if ai_noise_suppression.load(Ordering::Relaxed) {
-                        if dfn.is_none()
-                            && crate::services::call_media::dfn_weights::ensure_weights_ready_nonblocking()
-                        {
-                            dfn = alolite_deepfilternet::DeepFilterNet16k::try_new();
-                        }
-                        if let Some(ref mut filter) = dfn {
-                            filter.process_i16(&mut cap_buf);
-                        }
-                    } else if let Some(ref mut d) = dfn {
-                        d.reset();
-                    }
-                    if auto_mic_agc.load(Ordering::Relaxed) {
-                        mic_leveler.process(&mut cap_buf);
-                        mic_limiter.limit_unity(&mut cap_buf);
-                        live_mic_gain_pct.store(mic_leveler.gain_pct(), Ordering::Relaxed);
-                    } else {
-                        let pct = mic_volume_pct.load(Ordering::Relaxed);
-                        mic_limiter.process_pct(&mut cap_buf, pct);
-                        live_mic_gain_pct.store(pct, Ordering::Relaxed);
-                    }
-                    live_mic_level.store(pcm_level_pct(&cap_buf), Ordering::Relaxed);
+                    let out = capture_dsp.process_frame(
+                        &mut cap_buf,
+                        ai_noise_suppression.load(Ordering::Relaxed),
+                        auto_mic_agc.load(Ordering::Relaxed),
+                        mic_volume_pct.load(Ordering::Relaxed),
+                    );
+                    live_mic_gain_pct.store(out.gain_pct, Ordering::Relaxed);
+                    live_mic_level.store(out.level_pct, Ordering::Relaxed);
                     for &s in &cap_buf {
                         cap_peak = cap_peak.max((s as i32).abs());
                     }
@@ -285,10 +428,7 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
                         tx_up_drop += 1;
                     }
                 } else {
-                    mic_limiter.reset();
-                    if let Some(ref mut d) = dfn {
-                        d.reset();
-                    }
+                    capture_dsp.reset();
                     live_mic_level.store(0, Ordering::Relaxed);
                     if let Some(ref tx) = cap_wav_tx {
                         let _ = tx.try_send(WavDumpMsg::Capture {
