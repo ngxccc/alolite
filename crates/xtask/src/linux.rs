@@ -117,7 +117,8 @@ pub fn render_rpm_spec(version: &str, root: &Path, desktop_bin: &Path) -> String
     let metainfo = root.join("packaging/linux/io.github.ngxccc.alolite.metainfo.xml");
 
     format!(
-        "Name:           alolite\n\
+        "%define _binary_payload w19.zstdio\n\
+Name:           alolite\n\
 Version:        {version}\n\
 Release:        1\n\
 Summary:        Lightweight native messaging client in Rust + Tauri\n\
@@ -302,7 +303,7 @@ pub fn package_deb(ctx: &BuildContext) -> Result<PathBuf, String> {
 
     run_checked(
         Command::new("dpkg-deb")
-            .args(["--build", "--root-owner-group"])
+            .args(["--build", "--root-owner-group", "-Zzstd", "-z19"])
             .arg(&pkg_root)
             .arg(&out_path),
         "dpkg-deb --build",

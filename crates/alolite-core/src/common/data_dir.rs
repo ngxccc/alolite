@@ -146,6 +146,16 @@ impl AppPaths {
     }
 
     #[must_use]
+    pub fn models_dir(&self) -> PathBuf {
+        self.data_dir.join("models")
+    }
+
+    #[must_use]
+    pub fn dfn3_weights_file(&self) -> PathBuf {
+        self.models_dir().join("dfn3.weights")
+    }
+
+    #[must_use]
     pub fn resettable_app_data_dirs(&self) -> Vec<PathBuf> {
         vec![
             self.accounts_dir(),
