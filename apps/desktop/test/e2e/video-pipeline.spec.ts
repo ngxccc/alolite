@@ -41,7 +41,7 @@ describe("Video Pipeline E2E (Real Chromium WebGL2 + WebCodecs)", () => {
 
   afterAll(async () => {
     await browser?.close();
-    server?.stop();
+    await server?.stop();
   });
 
   test("parses 16-byte LE wire packet and renders WebGL2 I420 red pixels accurately", async () => {

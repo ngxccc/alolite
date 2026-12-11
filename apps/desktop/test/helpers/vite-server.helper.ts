@@ -26,18 +26,12 @@ async function waitForServer(
   getLogs: () => Promise<string>,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
-  let exitedEarly = false;
-  let exitCode: number | null = null;
-  void proc.exited.then((code) => {
-    exitedEarly = true;
-    exitCode = code;
-  });
 
   while (Date.now() < deadline) {
-    if (exitedEarly) {
+    if (proc.exitCode !== null) {
       const logs = await getLogs();
       throw new Error(
-        `Vite dev server exited prematurely (code=${String(exitCode)}) before ${url} was ready${logs ? `\n${logs}` : ""}`,
+        `Vite dev server exited prematurely (code=${String(proc.exitCode)}) before ${url} was ready${logs ? `\n${logs}` : ""}`,
       );
     }
     try {
