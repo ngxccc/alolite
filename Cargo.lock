@@ -75,7 +75,7 @@ dependencies = [
 
 [[package]]
 name = "alolite-core"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -122,7 +122,7 @@ dependencies = [
 
 [[package]]
 name = "alolite-deepfilternet"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "bytemuck",
  "realfft",
@@ -130,7 +130,7 @@ dependencies = [
 
 [[package]]
 name = "alolite-desktop"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "alolite-core",
  "anyhow",
@@ -6808,7 +6808,7 @@ checksum = "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
 
 [[package]]
 name = "xtask"
-version = "0.6.1"
+version = "0.6.2"
 
 [[package]]
 name = "yoke"
