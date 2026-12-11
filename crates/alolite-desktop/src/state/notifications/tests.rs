@@ -1258,19 +1258,19 @@ fn window_hidden_still_suppresses_muted_hidden_and_disabled_notifications() {
 
 #[test]
 fn is_relevant_event_filters_irrelevant_bulk_and_telemetry_events() {
-    assert!(NotificationTracker::is_relevant_event(
+    assert!(DesktopNotificationTracker::is_relevant_event(
         &CoreEvent::LoggedOut
     ));
-    assert!(NotificationTracker::is_relevant_event(
+    assert!(DesktopNotificationTracker::is_relevant_event(
         &CoreEvent::WsMessagesReceived(Vec::new())
     ));
-    assert!(NotificationTracker::is_relevant_event(
+    assert!(DesktopNotificationTracker::is_relevant_event(
         &CoreEvent::ThreadsUpdated(Vec::new())
     ));
-    assert!(NotificationTracker::is_relevant_event(
+    assert!(DesktopNotificationTracker::is_relevant_event(
         &CoreEvent::SettingsUpdated(AppSettings::default())
     ));
-    assert!(!NotificationTracker::is_relevant_event(
+    assert!(!DesktopNotificationTracker::is_relevant_event(
         &CoreEvent::TypingStatusReceived {
             thread_id: "u1".to_string(),
             sender_id: "u1".to_string(),
@@ -1278,13 +1278,13 @@ fn is_relevant_event_filters_irrelevant_bulk_and_telemetry_events() {
             is_typing: true,
         }
     ));
-    assert!(!NotificationTracker::is_relevant_event(
+    assert!(!DesktopNotificationTracker::is_relevant_event(
         &CoreEvent::StickerImageReady {
             key: "stk_1".to_string(),
             path: "/tmp/s.webp".to_string(),
         }
     ));
-    assert!(!NotificationTracker::is_relevant_event(
+    assert!(!DesktopNotificationTracker::is_relevant_event(
         &CoreEvent::StickerStoreLoaded(Vec::new())
     ));
 }
