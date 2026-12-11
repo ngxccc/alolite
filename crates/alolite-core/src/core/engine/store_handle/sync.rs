@@ -185,7 +185,7 @@ impl StoreHandle {
                         commit_phone_sync_in_store(store, &paths, &uin_owned, &snapshot, !in_memory)
                     })
                     .map_err(StoreError::Storage)?;
-                tracker.invalidate();
+                tracker.record_external_write();
                 Ok(out)
             },
         )
@@ -227,7 +227,7 @@ impl StoreHandle {
                         )
                     })
                     .map_err(StoreError::Storage)?;
-                tracker.invalidate();
+                tracker.record_external_write();
                 Ok(out)
             },
         )
@@ -254,7 +254,7 @@ impl StoreHandle {
                         )
                     })
                     .map_err(StoreError::Storage)?;
-                tracker.invalidate();
+                tracker.record_external_write();
                 Ok(out)
             },
         )

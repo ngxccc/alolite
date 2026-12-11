@@ -11,8 +11,8 @@ use crate::protocol::messaging::threads::{
 };
 use crate::protocol::messaging::unread::MuteControlEvent;
 use crate::protocol::messaging::Thread;
+use crate::protocol::messaging::ThreadKey;
 use crate::protocol::sync::MobileSyncControlEvent;
-use crate::protocol::wire::strip_group_prefix;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::core::engine) struct ThreadPresentationPatch {
@@ -136,10 +136,11 @@ pub(in crate::core::engine) fn resolve_canonical_id(
     thread_id: &str,
     is_group: bool,
 ) -> String {
-    let clean = strip_group_prefix(thread_id).trim();
-    if let Some((id, _, _)) = known_threads.iter().find(|(id, _, grp)| {
-        id == thread_id || (is_group && *grp && strip_group_prefix(id).trim() == clean)
-    }) {
+    let key = ThreadKey::new(thread_id, is_group);
+    if let Some((id, _, _)) = known_threads
+        .iter()
+        .find(|(id, _, grp)| id == thread_id || key.matches_thread(id, *grp))
+    {
         return id.clone();
     }
     thread_id.to_string()
@@ -152,10 +153,10 @@ pub(in crate::core::engine) fn is_group_id(
     if thread_id.starts_with('g') || thread_id.starts_with("group_") {
         return true;
     }
-    let clean = strip_group_prefix(thread_id).trim();
+    let key = ThreadKey::group(thread_id);
     known_threads
         .iter()
-        .any(|(id, _, grp)| *grp && (id == thread_id || strip_group_prefix(id).trim() == clean))
+        .any(|(id, _, grp)| *grp && (id == thread_id || key.matches_thread(id, true)))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

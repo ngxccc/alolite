@@ -33,6 +33,6 @@ pub use send::MessageDeleteTarget;
 pub use stickers::{StickerItem, StickerPackInfo};
 pub use threads::{
     ChatMessage, ConversationLabel, ConversationLabelsSnapshot, GroupSettings, RecallPolicy,
-    Thread, RECALLED_PLACEHOLDER,
+    Thread, ThreadKey, RECALLED_PLACEHOLDER,
 };
 pub use unread::MuteSnapshot;

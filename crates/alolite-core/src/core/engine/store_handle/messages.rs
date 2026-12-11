@@ -3,15 +3,10 @@ use std::sync::atomic::Ordering;
 
 use super::{log_store_err, remove_db_and_sidecars, StoreError, StoreHandle};
 use crate::protocol::messaging::ChatMessage;
-use crate::storage::thread_cache::{
-    mark_cached_message_recalled, remove_cached_message, remove_cached_thread,
-    update_cached_thread_reactions_seen, update_cached_thread_unread,
-};
 use crate::storage::{
     import_history_from_path_with_keyring as storage_import_history,
-    import_zl_zip_backup_with_keyring as storage_import_zl_zip, load_threads_cache,
-    save_threads_cache, ImportReport, MessageCursor, MessagePage, StoredMessage,
-    ZlZipImportOptions, ZlZipImportReport,
+    import_zl_zip_backup_with_keyring as storage_import_zl_zip, load_threads_cache, ImportReport,
+    MessageCursor, MessagePage, StoredMessage, ZlZipImportOptions, ZlZipImportReport,
 };
 
 impl StoreHandle {
@@ -74,8 +69,8 @@ impl StoreHandle {
                     .write(|store| store.mark_message_recalled(&aliases, &msg_id, ts, policy))
                     .map_err(StoreError::Storage)?;
                 if !in_memory {
-                    mark_cached_message_recalled(&paths, &uin_owned, &aliases, &msg_id, ts, policy);
-                    tracker.invalidate();
+                    tracker
+                        .mark_message_recalled(&paths, &uin_owned, &aliases, &msg_id, ts, policy);
                 }
                 Ok(updated)
             },
@@ -132,7 +127,7 @@ impl StoreHandle {
                         "apply_incoming_reaction",
                         pool.write(|store| store.upsert_message(&msg)),
                     );
-                    tracker.invalidate_thread(&tid);
+                    tracker.record_db_only_thread_mutation(&tid);
                 }
                 Ok(Some(
                     crate::storage::models::stored_message_to_chat_message(msg),
@@ -162,8 +157,7 @@ impl StoreHandle {
                     pool.write(|store| store.delete_thread_aliases(&aliases))
                         .map_err(StoreError::Storage)?;
                     if !in_memory {
-                        remove_cached_thread(&paths, &uin_owned, &aliases);
-                        tracker.invalidate();
+                        tracker.remove_thread(&paths, &uin_owned, &aliases);
                     }
                     Ok(())
                 },
@@ -209,8 +203,7 @@ impl StoreHandle {
                     pool.write(|store| store.delete_message_aliases(&aliases, &mid, ts))
                         .map_err(StoreError::Storage)?;
                     if !in_memory {
-                        remove_cached_message(&paths, &uin_owned, &aliases, &mid, ts);
-                        tracker.invalidate();
+                        tracker.remove_message(&paths, &uin_owned, &aliases, &mid, ts);
                     }
                     Ok(())
                 },
@@ -326,8 +319,7 @@ impl StoreHandle {
                     pool.write(|store| store.mark_thread_reactions_seen(&tid, &rid)),
                 );
                 if !in_memory {
-                    update_cached_thread_reactions_seen(&paths, &uin_owned, &tid, &rid);
-                    tracker.invalidate_thread(&tid);
+                    tracker.mark_thread_reactions_seen(&paths, &uin_owned, &tid, &rid);
                 }
                 Ok(())
             })
@@ -365,7 +357,7 @@ impl StoreHandle {
                         store.update_delivery_watermark(&thread_id, &msg_id, delivery)
                     });
                     match updated {
-                        Ok(true) => tracker.invalidate_thread(&thread_id),
+                        Ok(true) => tracker.record_db_only_thread_mutation(&thread_id),
                         Ok(false) => {}
                         Err(err) => log_store_err("update_delivery_watermark", Err::<bool, _>(err)),
                     }
@@ -394,8 +386,7 @@ impl StoreHandle {
                     pool.write(|store| store.mark_thread_seen(&tid, &mid)),
                 );
                 if !in_memory {
-                    update_cached_thread_unread(&paths, &uin_owned, &tid, Some(&mid), Some(false));
-                    tracker.invalidate_thread(&tid);
+                    tracker.mark_thread_seen(&paths, &uin_owned, &tid, &mid);
                 }
                 Ok(())
             })
@@ -436,10 +427,16 @@ impl StoreHandle {
         }
     }
 
-    pub async fn import_history_from_path(
-        &self,
-        src_path: PathBuf,
-    ) -> anyhow::Result<ImportReport> {
+    async fn run_exclusive_db_import<T, F>(&self, op: F) -> anyhow::Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(
+                &std::path::Path,
+                &crate::common::keyring_store::MasterKeyStore,
+            ) -> anyhow::Result<T>
+            + Send
+            + 'static,
+    {
         let key_store = self.key_store.clone();
         let db_path = self.active_db_path();
         let handle = self.clone();
@@ -451,8 +448,8 @@ impl StoreHandle {
             if let Some(pool) = handle.detach_pool(&db_path) {
                 pool.invalidate();
             }
-            let res = storage_import_history(&src_path, &db_path, &key_store);
-            tracker.invalidate();
+            let res = op(&db_path, &key_store);
+            tracker.record_external_write();
             if let Some(pool) = handle.detach_pool(&db_path) {
                 pool.invalidate();
             }
@@ -461,31 +458,26 @@ impl StoreHandle {
         .await?
     }
 
+    pub async fn import_history_from_path(
+        &self,
+        src_path: PathBuf,
+    ) -> anyhow::Result<ImportReport> {
+        self.run_exclusive_db_import(move |db_path, key_store| {
+            storage_import_history(&src_path, db_path, key_store)
+        })
+        .await
+    }
+
     pub async fn import_zl_zip_backup(
         &self,
         archive_path: PathBuf,
         opts: ZlZipImportOptions,
     ) -> anyhow::Result<ZlZipImportReport> {
-        let key_store = self.key_store.clone();
-        let db_path = self.active_db_path();
-        let handle = self.clone();
-        tokio::task::spawn_blocking(move || {
-            let mut tracker = handle
-                .write_lock
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(pool) = handle.detach_pool(&db_path) {
-                pool.invalidate();
-            }
-            let res = storage_import_zl_zip(&archive_path, &db_path, &key_store, &opts)
-                .map_err(anyhow::Error::from);
-            tracker.invalidate();
-            if let Some(pool) = handle.detach_pool(&db_path) {
-                pool.invalidate();
-            }
-            res
+        self.run_exclusive_db_import(move |db_path, key_store| {
+            storage_import_zl_zip(&archive_path, db_path, key_store, &opts)
+                .map_err(anyhow::Error::from)
         })
-        .await?
+        .await
     }
 
     pub async fn wipe_local_data(&self) {
@@ -506,8 +498,7 @@ impl StoreHandle {
                     pool.invalidate();
                 }
                 remove_db_and_sidecars(&db_path);
-                save_threads_cache(&paths, &uin, &[]);
-                tracker.invalidate();
+                tracker.clear_cache(&paths, &uin);
                 if let Some(pool) = handle.detach_pool(&db_path) {
                     pool.invalidate();
                 }
@@ -533,7 +524,7 @@ impl StoreHandle {
                 for pool in handle.detach_all_pools() {
                     pool.invalidate();
                 }
-                tracker.invalidate();
+                tracker.record_external_write();
                 #[allow(
                     clippy::let_underscore_must_use,
                     reason = "best-effort accounts directory cleanup during factory reset"

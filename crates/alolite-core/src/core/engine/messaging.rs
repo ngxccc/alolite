@@ -1135,8 +1135,9 @@ impl CoreEngine {
         epoch: u64,
         group_id: &str,
     ) {
-        let clean = crate::protocol::wire::strip_group_prefix(group_id).to_string();
-        let canonical_id = format!("g{clean}");
+        let key = crate::protocol::messaging::ThreadKey::group(group_id);
+        let clean = key.bare_id().to_string();
+        let canonical_id = key.canonical_id();
         let aliases = vec![canonical_id.clone(), clean];
         if let Err(err) = self
             .store
@@ -1153,8 +1154,9 @@ impl CoreEngine {
 
     pub(super) async fn refresh_group_thread(&self, group_id: &str) {
         let s = self.session_snapshot();
-        let clean = crate::protocol::wire::strip_group_prefix(group_id);
-        let canonical_id = format!("g{clean}");
+        let key = crate::protocol::messaging::ThreadKey::group(group_id);
+        let clean = key.bare_id();
+        let canonical_id = key.canonical_id();
         if let Ok((_, rem_ids)) = crate::protocol::social::groups::fetch_group_profiles(
             &s,
             std::slice::from_ref(&canonical_id),
@@ -1217,8 +1219,9 @@ impl CoreEngine {
     ) -> anyhow::Result<()> {
         let s = self.session_snapshot();
         crate::protocol::social::groups::remove_group_member(&s, &group_id, &member_id).await?;
-        let clean = crate::protocol::wire::strip_group_prefix(&group_id);
-        let canonical_id = format!("g{clean}");
+        let key = crate::protocol::messaging::ThreadKey::group(&group_id);
+        let clean = key.bare_id();
+        let canonical_id = key.canonical_id();
         if let Some(mut existing) = self
             .store
             .load_cached_threads()
@@ -1263,8 +1266,9 @@ impl CoreEngine {
     ) -> anyhow::Result<()> {
         let s = self.session_snapshot();
         crate::protocol::social::groups::update_group_settings(&s, &group_id, &settings).await?;
-        let clean = crate::protocol::wire::strip_group_prefix(&group_id);
-        let canonical_id = format!("g{clean}");
+        let key = crate::protocol::messaging::ThreadKey::group(&group_id);
+        let clean = key.bare_id();
+        let canonical_id = key.canonical_id();
         if let Some(mut existing) = self
             .store
             .load_cached_threads()
@@ -1325,8 +1329,9 @@ impl CoreEngine {
     pub async fn leave_group(&self, group_id: String, silent: bool) -> anyhow::Result<()> {
         let s = self.session_snapshot();
         crate::protocol::social::groups::leave_group(&s, &group_id, silent).await?;
-        let clean = crate::protocol::wire::strip_group_prefix(&group_id).to_string();
-        let canonical_id = format!("g{clean}");
+        let key = crate::protocol::messaging::ThreadKey::group(&group_id);
+        let clean = key.bare_id().to_string();
+        let canonical_id = key.canonical_id();
         let uin = self.store.active_uin();
         let epoch = self.store.current_epoch();
         let aliases = vec![canonical_id.clone(), clean];
@@ -1348,8 +1353,9 @@ impl CoreEngine {
     pub async fn disperse_group(&self, group_id: String) -> anyhow::Result<()> {
         let s = self.session_snapshot();
         crate::protocol::social::groups::disperse_group(&s, &group_id).await?;
-        let clean = crate::protocol::wire::strip_group_prefix(&group_id).to_string();
-        let canonical_id = format!("g{clean}");
+        let key = crate::protocol::messaging::ThreadKey::group(&group_id);
+        let clean = key.bare_id().to_string();
+        let canonical_id = key.canonical_id();
         let uin = self.store.active_uin();
         let epoch = self.store.current_epoch();
         let aliases = vec![canonical_id.clone(), clean];
