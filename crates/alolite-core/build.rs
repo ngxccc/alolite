@@ -34,11 +34,11 @@ fn link_call_media_libs(target_os: &str) {
             );
     }
 
-    compile_openh264();
+    compile_openh264(target_os);
 }
 
 #[cfg(feature = "call")]
-fn compile_openh264() {
+fn compile_openh264(target_os: &str) {
     println!("cargo:rerun-if-changed=src/services/call_media/c_openh264.cpp");
     println!("cargo:rerun-if-env-changed=PKG_CONFIG_PATH");
 
@@ -61,7 +61,11 @@ fn compile_openh264() {
             println!("cargo:warning=failed to emit openh264 link metadata: {err}");
         }
     } else {
-        println!("cargo:warning=openh264 not found via pkg-config; compiling OpenH264 stubs");
+        // Windows uses native Media Foundation (`MfH264Encoder`/`MfH264Decoder`) by default,
+        // so compiling OpenH264 stubs when pkg-config has no `openh264` is expected there.
+        if target_os != "windows" {
+            println!("cargo:warning=openh264 not found via pkg-config; compiling OpenH264 stubs");
+        }
         build.compile("alolite_openh264");
     }
 }
