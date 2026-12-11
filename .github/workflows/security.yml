@@ -8,6 +8,12 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "LICENSE"
+      - "assets/**"
+      - ".github/assets/**"
 
 permissions:
   security-events: write
@@ -22,6 +28,7 @@ jobs:
   trivy:
     name: Trivy
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -49,6 +56,7 @@ jobs:
   codeql:
     name: CodeQL
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:

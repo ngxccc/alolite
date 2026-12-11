@@ -134,7 +134,10 @@ export function classifyChangedPaths(paths: readonly string[]): CiScope {
       archCheck = true;
     }
 
-    if (filePath.startsWith("crates/alolite-core/")) {
+    if (
+      filePath.startsWith("crates/alolite-core/") ||
+      filePath.startsWith("crates/alolite-deepfilternet/")
+    ) {
       coreMcp = true;
       desktopCheck = true;
       windowsCheck = true;
