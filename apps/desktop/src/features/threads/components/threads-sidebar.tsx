@@ -1,5 +1,5 @@
 import { computeMuteUntilSec } from "@/features/threads/utils/mute-presets";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { Thread } from "@/shared/types/ipc.generated";
 import {
@@ -28,15 +28,13 @@ import {
   sortThreads,
   threadUnreadCount,
 } from "@/shared/domain/threads";
-import {
-  selectAntiPeekingActive,
-  useChatStore,
-  useContactsStore,
-  useSettingsStore,
-  useUIStore,
-} from "@/stores";
-import { CreateGroupDialog } from "./create-group-dialog";
-import { LabelManagerDialog } from "./label-manager-dialog";
+import { selectAntiPeekingActive, useChatStore, useSettingsStore, useUIStore } from "@/stores";
+const CreateGroupDialog = lazy(() =>
+  import("./create-group-dialog").then((m) => ({ default: m.CreateGroupDialog })),
+);
+const LabelManagerDialog = lazy(() =>
+  import("./label-manager-dialog").then((m) => ({ default: m.LabelManagerDialog })),
+);
 import { SidebarHeader } from "./threads-sidebar/sidebar-header";
 import { SidebarSearchResultsView } from "./threads-sidebar/sidebar-search-results";
 import { ThreadListRow } from "./threads-sidebar/thread-list-row";
@@ -47,7 +45,6 @@ const ESTIMATE_THREAD_ROW_SIZE = () => 58;
 export function ThreadsSidebar() {
   const threads = useChatStore((s) => s.threads);
   const selectedThreadId = useChatStore((s) => s.selectedThreadId);
-  const typingByThread = useChatStore((s) => s.typingByThread);
   const showTypingIndicator = useSettingsStore((s) => s.settings?.show_typing_indicator ?? true);
   const threadFilter = useChatStore((s) => s.threadFilter);
   const inboxTab = useChatStore((s) => s.inboxTab);
@@ -72,7 +69,6 @@ export function ThreadsSidebar() {
   const setInChatSearchOpen = useUIStore((s) => s.setInChatSearchOpen);
   const threadsSidebarOpen = useUIStore((s) => s.threadsSidebarOpen);
   const showToast = useUIStore((s) => s.showToast);
-  const userOnlineMap = useContactsStore((s) => s.userOnlineMap);
   const isSyncing = useChatStore((s) => s.isSyncing);
 
   const listRef = useRef<HTMLDivElement>(null);
@@ -350,8 +346,8 @@ export function ThreadsSidebar() {
                   rowStart={vRow.start}
                   selected={t.id === selectedThreadId}
                   settings={settings}
-                  isTyping={showTypingIndicator && (typingByThread[t.id]?.length ?? 0) > 0}
-                  isOnline={showOnlineStatus && Boolean(userOnlineMap[t.id]?.[0])}
+                  showTypingIndicator={showTypingIndicator}
+                  showOnlineStatus={showOnlineStatus}
                   antiPeekingActive={antiPeekingActive}
                   threadLabel={threadLabelMap.get(t.id) ?? null}
                   conversationLabels={conversationLabels}
@@ -407,12 +403,18 @@ export function ThreadsSidebar() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <CreateGroupDialog open={createGroupOpen} onOpenChange={setCreateGroupOpen} />
-      <LabelManagerDialog
-        open={labelManagerOpen}
-        onOpenChange={setLabelManagerOpen}
-        labels={conversationLabels}
-      />
+      <Suspense fallback={null}>
+        {createGroupOpen ? (
+          <CreateGroupDialog open={createGroupOpen} onOpenChange={setCreateGroupOpen} />
+        ) : null}
+        {labelManagerOpen ? (
+          <LabelManagerDialog
+            open={labelManagerOpen}
+            onOpenChange={setLabelManagerOpen}
+            labels={conversationLabels}
+          />
+        ) : null}
+      </Suspense>
       <HiddenChatPinDialog
         mode={pinDialogMode}
         onOpenChange={(open) => {

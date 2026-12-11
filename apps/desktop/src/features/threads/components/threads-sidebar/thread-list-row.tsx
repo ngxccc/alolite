@@ -33,7 +33,7 @@ import { UserAvatar } from "@/shared/ui/user-avatar";
 import { formatIpcError, markThreadUnread, setThreadLabel } from "@/shared/commands";
 import { ANTI_PEEKING_THREAD_BLUR_CLASS } from "@/shared/domain/anti-peeking";
 import { hasVisibleDraftIndicator } from "@/shared/domain/thread-drafts";
-import { useChatStore } from "@/stores";
+import { useChatStore, useContactsStore } from "@/stores";
 import {
   DEFAULT_LABEL_COLOR,
   getLabelBadgeForeground,
@@ -54,8 +54,8 @@ export interface ThreadListRowProps {
   rowStart: number;
   selected: boolean;
   settings: AppSettings | null;
-  isTyping: boolean;
-  isOnline: boolean;
+  showTypingIndicator: boolean;
+  showOnlineStatus: boolean;
   antiPeekingActive: boolean;
   threadLabel: ConversationLabel | null;
   conversationLabels: ConversationLabel[];
@@ -75,8 +75,8 @@ export function ThreadListRow({
   rowStart,
   selected,
   settings,
-  isTyping,
-  isOnline,
+  showTypingIndicator,
+  showOnlineStatus,
   antiPeekingActive,
   threadLabel,
   conversationLabels,
@@ -94,6 +94,10 @@ export function ThreadListRow({
   const unread = threadUnreadCount(t);
   const hasDot = unread > 0 || t.unread.marked_unread;
   const draft = useChatStore((s) => s.draftsByThread[t.id]);
+  const isTyping = useChatStore(
+    (s) => showTypingIndicator && (s.typingByThread[t.id]?.length ?? 0) > 0,
+  );
+  const isOnline = useContactsStore((s) => showOnlineStatus && Boolean(s.userOnlineMap[t.id]?.[0]));
   const showDraft = hasVisibleDraftIndicator(draft);
   const showOnline = !t.is_group && !isCloudThread(t) && isOnline;
 
