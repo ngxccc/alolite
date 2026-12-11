@@ -3,6 +3,46 @@
 Generated at release time from merged pull requests, by `bun run release`.
 Do not edit by hand; the sections come from the same generator as the GitHub release.
 
+## 0.6.2 - 2026-12-11
+
+<!-- Release notes generated using configuration in .github/release.yml at 3565a7c004731b4233933cf427eaef58c2cb667f -->
+
+## What's Changed
+
+### Bug Fixes
+
+- security: harden local MCP HTTP, temp uploads, log redaction, clipboard IPC, and tray-unload events by @ngxccc in https://github.com/ngxccc/alolite/pull/431
+
+### Performance
+
+- perf(packaging): reduce desktop bundle and AppImage size (multi-call MCP, dynamic ORT, opt-level s, zstd AppDir cleanup) by @ngxccc in https://github.com/ngxccc/alolite/pull/425
+- perf(desktop-ui): split frontend chunks, lazy-load heavy modals, subset Inter font, and scope Babel plugin by @ngxccc in https://github.com/ngxccc/alolite/pull/426
+- perf(memory): tray webview unload, mimalloc purging, memprof, and byte-budget media caches by @ngxccc in https://github.com/ngxccc/alolite/pull/427
+- perf(bundle): on-demand dfn3 weights, zstd-19/lzma packaging, and opt-level z by @ngxccc in https://github.com/ngxccc/alolite/pull/428
+- perf(core,desktop): gate specta behind typegen, shrink sqlite memory, and lazy-load composer by @ngxccc in https://github.com/ngxccc/alolite/pull/429
+- perf: compress app_icon.ico, split vendor-ui, upgrade keyring 4.2 & zbus 6.6 by @ngxccc in https://github.com/ngxccc/alolite/pull/430
+- perf(wave2): typing smoothness, idle SQLCipher churn, WS liveness watchdog & native zbus D-Bus by @ngxccc in https://github.com/ngxccc/alolite/pull/432
+- perf(wave4): isolate sidebar typing/presence renders, lazy-load modals, bound video encoder queue & allowlist notification events by @ngxccc in https://github.com/ngxccc/alolite/pull/435
+- perf(storage,media): SQLite v11 indexed client_msg_id + true LRU CAS disk cache by @ngxccc in https://github.com/ngxccc/alolite/pull/436
+- perf(chat): virtualize ChatMessageList + persist Tiptap Composer across thread switches by @ngxccc in https://github.com/ngxccc/alolite/pull/437
+
+### Refactors
+
+- refactor(desktop): unify read-point sync seam, settings scope merge, and system theme IPC by @ngxccc in https://github.com/ngxccc/alolite/pull/438
+- refactor(call): extract CallVideoStreamController and useCallVideoSurface by @ngxccc in https://github.com/ngxccc/alolite/pull/439
+- refactor(call-media): extract VideoMediaSession, unify CaptureDspPipeline, remove dead VideoCallPipeline by @ngxccc in https://github.com/ngxccc/alolite/pull/440
+- refactor(core): unify CacheWriteTracker cache mutations and add canonical ThreadKey by @ngxccc in https://github.com/ngxccc/alolite/pull/441
+- refactor(core): collapse CoreEvent / CoreEventDto 1:1 mirror into single schema by @ngxccc in https://github.com/ngxccc/alolite/pull/442
+- refactor(desktop): extract clipboard & window_shell, fold 8 void commands into CoreCommand, unify linux_dbus by @ngxccc in https://github.com/ngxccc/alolite/pull/443
+- refactor(desktop): remove shallow shared/commands layer and move stateful flows into owning stores by @ngxccc in https://github.com/ngxccc/alolite/pull/444
+
+### Maintenance
+
+- ci(wave3): activate 92 dormant Rust tests & harden CI/CD workflows by @ngxccc in https://github.com/ngxccc/alolite/pull/433
+- build(call_media): suppress expected openh264 stub warning on Windows by @ngxccc in https://github.com/ngxccc/alolite/pull/434
+
+**Full Changelog**: https://github.com/ngxccc/alolite/compare/v0.6.1...v0.6.2
+
 ## 0.6.1 - 2026-12-10
 
 <!-- Release notes generated using configuration in .github/release.yml at 4935b4b881cabb0cbcba705151737a03e9a2a610 -->
