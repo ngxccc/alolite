@@ -670,11 +670,11 @@ impl CoreEngine {
             if gid.is_empty() {
                 continue;
             }
-            let clean = crate::protocol::wire::strip_group_prefix(&gid);
-            if clean.is_empty() {
+            let key = crate::protocol::messaging::ThreadKey::group(&gid);
+            if key.is_empty() {
                 continue;
             }
-            let canonical_id = format!("g{clean}");
+            let canonical_id = key.canonical_id();
             let self_affected = data
                 .get("updateMembers")
                 .and_then(|v| v.as_array())

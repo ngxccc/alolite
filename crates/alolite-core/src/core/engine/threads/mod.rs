@@ -1,8 +1,7 @@
 use super::CoreEngine;
 use crate::core::events::CoreEvent;
-use crate::protocol::messaging::Thread;
+use crate::protocol::messaging::{Thread, ThreadKey};
 use crate::protocol::session::Session;
-use crate::protocol::wire::strip_group_prefix;
 
 mod mutations;
 pub(in crate::core::engine) mod outbox;
@@ -30,25 +29,7 @@ pub(super) fn apply_synced_profile(
 }
 
 pub(super) fn thread_id_aliases(thread_id: &str, is_group: bool) -> Vec<String> {
-    let mut aliases = Vec::with_capacity(4);
-    if !thread_id.is_empty() {
-        aliases.push(thread_id.to_string());
-    }
-    if is_group {
-        let clean = strip_group_prefix(thread_id).trim();
-        if !clean.is_empty() {
-            for cand in [
-                clean.to_string(),
-                format!("g{clean}"),
-                format!("group_{clean}"),
-            ] {
-                if !aliases.contains(&cand) {
-                    aliases.push(cand);
-                }
-            }
-        }
-    }
-    aliases
+    ThreadKey::new(thread_id, is_group).aliases(Some(thread_id))
 }
 
 impl CoreEngine {

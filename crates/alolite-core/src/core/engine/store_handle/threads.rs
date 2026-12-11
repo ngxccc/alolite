@@ -5,8 +5,6 @@ use crate::core::engine::threads::prefs::ThreadPresentationPatch;
 use crate::protocol::messaging::polling::PollState;
 use crate::protocol::messaging::unread::UnreadState;
 use crate::protocol::messaging::Thread;
-use crate::protocol::wire::strip_group_prefix;
-use crate::storage::thread_cache::update_cached_thread_unread;
 use crate::storage::{
     load_threads_cache, persist_threads_with_policy as storage_persist_threads_with_policy,
 };
@@ -128,8 +126,7 @@ impl StoreHandle {
                     pool.write(|store| store.set_thread_marked_unread(&tid, unread)),
                 );
                 if !in_memory {
-                    update_cached_thread_unread(&paths, &uin_owned, &tid, None, Some(unread));
-                    tracker.invalidate_thread(&tid);
+                    tracker.mark_thread_unread(&paths, &uin_owned, &tid, unread);
                 }
                 Ok(())
             },
@@ -190,52 +187,12 @@ impl StoreHandle {
                     );
                 }
                 if !in_memory {
-                    let mut threads = load_threads_cache(&paths, &uin_owned);
-                    let mut changed = false;
-                    for patch in &patches {
-                        let clean = strip_group_prefix(&patch.thread_id).trim();
-                        for t in threads.iter_mut() {
-                            let matched = t.id == patch.thread_id
-                                || (patch.is_group
-                                    && t.is_group
-                                    && strip_group_prefix(&t.id).trim() == clean);
-                            if !matched {
-                                continue;
-                            }
-                            if let Some(p) = patch.pinned {
-                                if t.presentation.pinned != p {
-                                    t.presentation.pinned = p;
-                                    changed = true;
-                                }
-                            }
-                            if let Some((m, until)) = patch.muted {
-                                if t.presentation.muted != m
-                                    || t.unread.muted != m
-                                    || t.unread.muted_until != until
-                                {
-                                    t.presentation.muted = m;
-                                    t.unread.muted = m;
-                                    t.unread.muted_until = until;
-                                    changed = true;
-                                }
-                            }
-                            if let Some(h) = patch.hidden {
-                                if t.presentation.hidden != h {
-                                    t.presentation.hidden = h;
-                                    changed = true;
-                                }
-                            }
-                            if let Some(a) = patch.archived {
-                                if t.presentation.archived != a {
-                                    t.presentation.archived = a;
-                                    changed = true;
-                                }
-                            }
-                        }
-                    }
-                    if changed {
-                        tracker.save_full_if_changed(&paths, &uin_owned, expected_epoch, &threads);
-                    }
+                    tracker.apply_presentation_patches(
+                        &paths,
+                        &uin_owned,
+                        expected_epoch,
+                        &patches,
+                    );
                 }
                 Ok(())
             },

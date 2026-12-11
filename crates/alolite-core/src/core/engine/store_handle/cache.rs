@@ -4,9 +4,13 @@ use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
 use crate::common::data_dir::AppPaths;
-use crate::protocol::messaging::{RecallPolicy, Thread};
-use crate::storage::thread_cache::merge_threads_into_cache_with_policy;
-use crate::storage::{save_threads_cache, MessageStore};
+use crate::core::engine::threads::prefs::ThreadPresentationPatch;
+use crate::protocol::messaging::{RecallPolicy, Thread, ThreadKey};
+use crate::storage::thread_cache::{
+    mark_cached_message_recalled, merge_threads_into_cache_with_policy, remove_cached_message,
+    remove_cached_thread, update_cached_thread_reactions_seen, update_cached_thread_unread,
+};
+use crate::storage::{load_threads_cache, save_threads_cache, MessageStore};
 
 #[derive(Debug, Default)]
 pub(super) struct CacheWriteTracker {
@@ -27,14 +31,146 @@ impl CacheWriteTracker {
         }
     }
 
-    pub(super) fn invalidate(&mut self) {
+    fn invalidate_all(&mut self) {
         self.full_hash = None;
         self.per_thread.clear();
     }
 
-    pub(super) fn invalidate_thread(&mut self, thread_id: &str) {
+    fn invalidate_thread_key(&mut self, thread_id: &str) {
         self.full_hash = None;
         self.per_thread.remove(thread_id);
+    }
+
+    /// Marks cached fingerprints stale after a bulk external write (e.g. phone sync or DB import).
+    pub(super) fn record_external_write(&mut self) {
+        self.invalidate_all();
+    }
+
+    /// Marks a single thread's cached fingerprint stale after a DB-only mutation.
+    pub(super) fn record_db_only_thread_mutation(&mut self, thread_id: &str) {
+        self.invalidate_thread_key(thread_id);
+    }
+
+    pub(super) fn mark_thread_unread(
+        &mut self,
+        paths: &AppPaths,
+        uin: &str,
+        thread_id: &str,
+        unread: bool,
+    ) {
+        update_cached_thread_unread(paths, uin, thread_id, None, Some(unread));
+        self.invalidate_thread_key(thread_id);
+    }
+
+    pub(super) fn mark_thread_seen(
+        &mut self,
+        paths: &AppPaths,
+        uin: &str,
+        thread_id: &str,
+        last_msg_id: &str,
+    ) {
+        update_cached_thread_unread(paths, uin, thread_id, Some(last_msg_id), Some(false));
+        self.invalidate_thread_key(thread_id);
+    }
+
+    pub(super) fn mark_thread_reactions_seen(
+        &mut self,
+        paths: &AppPaths,
+        uin: &str,
+        thread_id: &str,
+        last_react_id: &str,
+    ) {
+        update_cached_thread_reactions_seen(paths, uin, thread_id, last_react_id);
+        self.invalidate_thread_key(thread_id);
+    }
+
+    pub(super) fn mark_message_recalled(
+        &mut self,
+        paths: &AppPaths,
+        uin: &str,
+        aliases: &[String],
+        msg_id: &str,
+        ts: i64,
+        policy: RecallPolicy,
+    ) {
+        mark_cached_message_recalled(paths, uin, aliases, msg_id, ts, policy);
+        self.invalidate_all();
+    }
+
+    pub(super) fn remove_thread(&mut self, paths: &AppPaths, uin: &str, aliases: &[String]) {
+        remove_cached_thread(paths, uin, aliases);
+        self.invalidate_all();
+    }
+
+    pub(super) fn remove_message(
+        &mut self,
+        paths: &AppPaths,
+        uin: &str,
+        aliases: &[String],
+        msg_id: &str,
+        ts: i64,
+    ) {
+        remove_cached_message(paths, uin, aliases, msg_id, ts);
+        self.invalidate_all();
+    }
+
+    pub(super) fn clear_cache(&mut self, paths: &AppPaths, uin: &str) {
+        save_threads_cache(paths, uin, &[]);
+        self.invalidate_all();
+    }
+
+    pub(super) fn apply_presentation_patches(
+        &mut self,
+        paths: &AppPaths,
+        uin: &str,
+        epoch: u64,
+        patches: &[ThreadPresentationPatch],
+    ) -> bool {
+        let mut threads = load_threads_cache(paths, uin);
+        let mut changed = false;
+        for patch in patches {
+            let key = ThreadKey::new(&patch.thread_id, patch.is_group);
+            for t in threads.iter_mut() {
+                let matched = t.id == patch.thread_id || key.matches_thread(&t.id, t.is_group);
+                if !matched {
+                    continue;
+                }
+                if let Some(p) = patch.pinned {
+                    if t.presentation.pinned != p {
+                        t.presentation.pinned = p;
+                        changed = true;
+                    }
+                }
+                if let Some((m, until)) = patch.muted {
+                    if t.presentation.muted != m
+                        || t.unread.muted != m
+                        || t.unread.muted_until != until
+                    {
+                        t.presentation.muted = m;
+                        t.unread.muted = m;
+                        t.unread.muted_until = until;
+                        changed = true;
+                    }
+                }
+                if let Some(h) = patch.hidden {
+                    if t.presentation.hidden != h {
+                        t.presentation.hidden = h;
+                        changed = true;
+                    }
+                }
+                if let Some(a) = patch.archived {
+                    if t.presentation.archived != a {
+                        t.presentation.archived = a;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if changed {
+            self.save_full_if_changed(paths, uin, epoch, &threads)
+        } else {
+            false
+        }
     }
 
     pub(super) fn cache_path(paths: &AppPaths, uin: &str) -> PathBuf {
@@ -78,7 +214,7 @@ impl CacheWriteTracker {
         self.ensure_scope(uin, epoch);
         let dest = Self::cache_path(paths, uin);
         if !dest.is_file() {
-            self.invalidate();
+            self.invalidate_all();
         }
         let mut changed_indices = Vec::new();
         let mut changed_fps = Vec::new();
