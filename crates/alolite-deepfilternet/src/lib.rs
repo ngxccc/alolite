@@ -5,6 +5,15 @@ mod dsp;
 mod net;
 pub mod resample;
 
+/// Exact byte size of `dfn3.weights` (`2_133_871` little-endian `f32` values).
+pub const WEIGHTS_BYTE_LEN: usize = 8_535_484;
+/// Expected SHA-256 hex digest of `dfn3.weights`.
+pub const WEIGHTS_SHA256: &str = "7a66ac8f2dc465839070037cc2487bcad1854c974188df4a3046cd0940dcfc22";
+/// Default HTTPS download URL for on-demand `dfn3.weights` fetching.
+pub const WEIGHTS_DEFAULT_URL: &str =
+    "https://raw.githubusercontent.com/ngxccc/alolite/main/crates/alolite-deepfilternet/src/dfn3.weights";
+
+pub use net::{load_weights_from_bytes, load_weights_from_path, weights_loaded};
 pub use resample::{DeepFilterNet16k, FRAME_16K};
 
 use dsp::{apply_band_gains, post_filter, Features, Spectrum, Stft, BANDS, FILTERED};
@@ -26,17 +35,28 @@ pub struct DeepFilterNet {
     noisy_share: f32,
     post_filter: f32,
 }
+#[cfg(feature = "embed-weights")]
 impl Default for DeepFilterNet {
     fn default() -> Self {
         Self::new()
     }
 }
 impl DeepFilterNet {
+    #[cfg(feature = "embed-weights")]
     pub fn new() -> Self {
+        Self::from_network(Network::new())
+    }
+
+    #[must_use]
+    pub fn try_new() -> Option<Self> {
+        Network::try_new().map(Self::from_network)
+    }
+
+    fn from_network(network: Network) -> Self {
         Self {
             stft: Stft::new(),
             features: Features::new(),
-            network: Network::new(),
+            network,
             spectra: Box::new([[Complex32::ZERO; dsp::SPECTRUM]; TAPS]),
             noisy_share: 0.0,
             post_filter: 0.0,

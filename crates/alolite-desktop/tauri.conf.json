@@ -43,7 +43,8 @@
     "icon": ["../../assets/app_icon.png", "../../assets/app_icon.ico"],
     "windows": {
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "compression": "lzma"
       }
     }
   }

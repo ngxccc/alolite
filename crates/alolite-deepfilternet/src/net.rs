@@ -3,6 +3,8 @@
 //! them out, so every inner loop walks contiguous memory.
 use crate::dsp::{BANDS, FILTERED};
 use std::ops::Range;
+use std::path::Path;
+use std::sync::OnceLock;
 
 const CHANNELS: usize = 64;
 const HIDDEN: usize = 256;
@@ -15,18 +17,66 @@ pub const COEFFICIENTS: usize = 2 * TAPS;
 /// One frequency position of a feature map.
 type Row = [f32; CHANNELS];
 
-/// Keeps the embedded weights aligned for reading as `f32`.
+static LOADED_WEIGHTS: OnceLock<&'static [f32]> = OnceLock::new();
+
+#[cfg(feature = "embed-weights")]
 #[repr(C)]
 struct Aligned<T: ?Sized> {
     align: [f32; 0],
     bytes: T,
 }
-static WEIGHTS: &Aligned<[u8]> = &Aligned {
+#[cfg(feature = "embed-weights")]
+static EMBEDDED_WEIGHTS: &Aligned<[u8]> = &Aligned {
     align: [],
     bytes: *include_bytes!("dfn3.weights"),
 };
-#[cfg(target_endian = "big")]
+#[cfg(all(feature = "embed-weights", target_endian = "big"))]
 compile_error!("the embedded DeepFilterNet weights are little-endian");
+
+pub fn weights_loaded() -> bool {
+    cfg!(feature = "embed-weights") || LOADED_WEIGHTS.get().is_some()
+}
+
+pub fn load_weights_from_bytes(bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() != crate::WEIGHTS_BYTE_LEN {
+        return Err(format!(
+            "invalid dfn3.weights length: expected {} bytes, got {}",
+            crate::WEIGHTS_BYTE_LEN,
+            bytes.len()
+        ));
+    }
+    if LOADED_WEIGHTS.get().is_some() {
+        return Ok(());
+    }
+    let floats: Vec<f32> = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&chunk| f32::from_le_bytes(chunk))
+        .collect();
+    let _ = LOADED_WEIGHTS.get_or_init(|| Box::leak(floats.into_boxed_slice()));
+    Ok(())
+}
+
+pub fn load_weights_from_path(path: &Path) -> Result<(), String> {
+    let bytes =
+        std::fs::read(path).map_err(|err| format!("failed to read {}: {err}", path.display()))?;
+    load_weights_from_bytes(&bytes)
+}
+
+fn active_weights() -> Option<&'static [f32]> {
+    if let Some(&slice) = LOADED_WEIGHTS.get() {
+        return Some(slice);
+    }
+    #[cfg(feature = "embed-weights")]
+    {
+        return Some(bytemuck::cast_slice(&EMBEDDED_WEIGHTS.bytes));
+    }
+    #[cfg(not(feature = "embed-weights"))]
+    {
+        None
+    }
+}
 
 struct Weights(&'static [f32]);
 impl Weights {
@@ -188,8 +238,17 @@ pub struct Network {
     state: State,
 }
 impl Network {
+    #[cfg(feature = "embed-weights")]
     pub fn new() -> Self {
-        let mut weights = Weights(bytemuck::cast_slice(&WEIGHTS.bytes));
+        Self::from_slice(bytemuck::cast_slice(&EMBEDDED_WEIGHTS.bytes))
+    }
+
+    pub fn try_new() -> Option<Self> {
+        active_weights().map(Self::from_slice)
+    }
+
+    fn from_slice(slice: &'static [f32]) -> Self {
+        let mut weights = Weights(slice);
         let band_input = weights.rows(9).as_chunks().0;
         let band_input_bias = weights.take(CHANNELS);
         let band_down = [

@@ -427,6 +427,8 @@ impl CoreEngineBuilder {
         let store = StoreHandle::with_key_store(paths.clone(), self.db_path, uin, self.key_store);
         store.set_preserve_recalled(settings.preserve_recalled_messages);
         let signaling = Arc::new(SessionCallSignalingTransport::new(Arc::clone(&session_arc)));
+        #[cfg(alolite_call_native)]
+        crate::services::call_media::dfn_weights::set_weights_cache_path(paths.dfn3_weights_file());
         let call_manager = Arc::new(
             CallManager::with_wiring(
                 self.ring_timeout,

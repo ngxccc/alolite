@@ -251,9 +251,14 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
                             .process_capture(&mut cap_buf);
                     }
                     if ai_noise_suppression.load(Ordering::Relaxed) {
-                        let filter =
-                            dfn.get_or_insert_with(alolite_deepfilternet::DeepFilterNet16k::new);
-                        filter.process_i16(&mut cap_buf);
+                        if dfn.is_none()
+                            && crate::services::call_media::dfn_weights::ensure_weights_ready_nonblocking()
+                        {
+                            dfn = alolite_deepfilternet::DeepFilterNet16k::try_new();
+                        }
+                        if let Some(ref mut filter) = dfn {
+                            filter.process_i16(&mut cap_buf);
+                        }
                     } else if let Some(ref mut d) = dfn {
                         d.reset();
                     }

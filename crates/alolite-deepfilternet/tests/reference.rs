@@ -1,4 +1,14 @@
-use alolite_deepfilternet::{DeepFilterNet, FRAME};
+#![allow(
+    clippy::expect_used,
+    reason = "integration test loads local weights fixture"
+)]
+use alolite_deepfilternet::{load_weights_from_path, DeepFilterNet, FRAME};
+use std::path::Path;
+
+fn ensure_test_weights() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/dfn3.weights");
+    load_weights_from_path(&path).expect("load local dfn3.weights");
+}
 
 /// A sawtooth "voice" through two formant resonators under a 4 Hz syllable envelope, in
 /// white noise. Integer and basic IEEE arithmetic only, so every platform builds the same
@@ -56,7 +66,8 @@ fn matches_the_reference_runtime() {
     let golden = include_bytes!("fixtures/reference.f32").as_chunks::<4>().0;
     let mut golden = golden.iter().map(|bytes| f32::from_le_bytes(*bytes));
     let mut voice = Voice::new();
-    let mut filter = DeepFilterNet::new();
+    ensure_test_weights();
+    let mut filter = DeepFilterNet::try_new().expect("weights loaded");
     let (mut error, mut power) = (0.0, 0.0);
     for tick in 0..170 {
         let mut frame = voice.frame(tick >= 50);
@@ -77,12 +88,13 @@ fn matches_the_reference_runtime() {
 #[test]
 fn reset_restarts_the_stream() {
     let mut voice = Voice::new();
-    let mut used = DeepFilterNet::new();
+    ensure_test_weights();
+    let mut used = DeepFilterNet::try_new().expect("weights loaded");
     for _ in 0..30 {
         used.process(&mut voice.frame(true));
     }
     used.reset();
-    let mut fresh = DeepFilterNet::new();
+    let mut fresh = DeepFilterNet::try_new().expect("weights loaded");
     for _ in 0..10 {
         let [mut first, mut second] = [voice.frame(true); 2];
         used.process(&mut first);

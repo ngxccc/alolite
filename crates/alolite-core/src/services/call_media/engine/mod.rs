@@ -228,9 +228,14 @@ where
                         a.process_capture(&mut buf);
                     }
                     if ai_ns_flag.load(Ordering::Relaxed) {
-                        let filter =
-                            dfn.get_or_insert_with(alolite_deepfilternet::DeepFilterNet16k::new);
-                        filter.process_i16(&mut buf);
+                        if dfn.is_none()
+                            && crate::services::call_media::dfn_weights::ensure_weights_ready_nonblocking()
+                        {
+                            dfn = alolite_deepfilternet::DeepFilterNet16k::try_new();
+                        }
+                        if let Some(ref mut filter) = dfn {
+                            filter.process_i16(&mut buf);
+                        }
                     } else if let Some(ref mut d) = dfn {
                         d.reset();
                     }

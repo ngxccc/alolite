@@ -8,8 +8,12 @@ authors.workspace = true
 license = "Apache-2.0"
 description = "Pure-Rust DeepFilterNet3 neural noise suppression (48 kHz + 16 kHz bridge), adapted from Serein"
 
+[features]
+default = []
+embed-weights = ["dep:bytemuck"]
+
 [dependencies]
-bytemuck = "1.25"
+bytemuck = { version = "1.25", optional = true }
 realfft = "3.5"
 
 [lints]

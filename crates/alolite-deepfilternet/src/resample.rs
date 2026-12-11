@@ -74,6 +74,7 @@ pub struct DeepFilterNet16k {
     decim_hist: [f32; DECIM_TAPS],
 }
 
+#[cfg(feature = "embed-weights")]
 impl Default for DeepFilterNet16k {
     fn default() -> Self {
         Self::new()
@@ -81,9 +82,18 @@ impl Default for DeepFilterNet16k {
 }
 
 impl DeepFilterNet16k {
+    #[cfg(feature = "embed-weights")]
     #[must_use]
     pub fn new() -> Self {
-        let mut inner = DeepFilterNet::new();
+        Self::from_inner(DeepFilterNet::new())
+    }
+
+    #[must_use]
+    pub fn try_new() -> Option<Self> {
+        DeepFilterNet::try_new().map(Self::from_inner)
+    }
+
+    fn from_inner(mut inner: DeepFilterNet) -> Self {
         // Reference post-filter (Valin et al.) slightly improves suppression of residual hiss.
         inner.set_post_filter(0.02);
         Self {
@@ -160,12 +170,16 @@ impl DeepFilterNet16k {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, reason = "unit test loads local weights fixture")]
 mod tests {
     use super::*;
 
     #[test]
     fn suppresses_stationary_white_noise_at_16khz_and_resets_cleanly() {
-        let mut dfn = DeepFilterNet16k::new();
+        let weights_path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/dfn3.weights");
+        crate::load_weights_from_path(&weights_path).expect("load local dfn3.weights");
+        let mut dfn = DeepFilterNet16k::try_new().expect("weights loaded");
         let mut seed: u32 = 42;
         let mut next_noise = || -> i16 {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -197,7 +211,7 @@ mod tests {
         );
 
         dfn.reset();
-        let mut fresh = DeepFilterNet16k::new();
+        let mut fresh = DeepFilterNet16k::try_new().expect("weights loaded");
         let mut a = [0i16; FRAME_16K];
         let mut b = [0i16; FRAME_16K];
         dfn.process_i16(&mut a);

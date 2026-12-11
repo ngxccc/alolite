@@ -16,10 +16,10 @@ repository = "https://github.com/ngxccc/alolite"
 license-file = "LICENSE"
 
 [profile.release]
-opt-level = "s"
+opt-level = "z"
 lto = "fat"
 strip = "symbols"
-debug = "line-tables-only"
+debug = false
 codegen-units = 1
 panic = "abort"
 
