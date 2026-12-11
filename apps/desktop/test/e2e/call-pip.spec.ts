@@ -135,7 +135,7 @@ describe("Native Call PiP Window E2E (?window=call-pip)", () => {
   afterAll(async () => {
     await page?.close();
     await browser?.close();
-    server?.stop();
+    await server?.stop();
   });
 
   test("mounts audio mini-pill mode, requests 304x76 resize, and dispatches mute/camera controls", async () => {
