@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import {
   Expand,
   ExternalLink,
@@ -12,20 +12,8 @@ import {
   VideoOff,
   X,
 } from "lucide-react";
-import { parseVideoWireFrame } from "@/features/call/lib/video-wire";
-import {
-  isWebCodecsH264Supported,
-  WebCodecsH264Decoder,
-} from "@/features/call/lib/webcodecs-h264-decoder";
-import { WebGlYuvRenderer } from "@/features/call/lib/webgl-yuv-renderer";
-import {
-  endCall,
-  openCallPipWindow,
-  setCallCameraEnabled,
-  setCallMuted,
-  setCallVideoPassthrough,
-  subscribeCallVideoStream,
-} from "@/shared/commands";
+import { useCallVideoSurface } from "@/features/call/lib/use-call-video-surface";
+import { endCall, openCallPipWindow, setCallCameraEnabled, setCallMuted } from "@/shared/commands";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { UserAvatar } from "@/shared/ui/user-avatar";
@@ -68,25 +56,14 @@ export function VideoCallPip({ elapsedSecs }: VideoCallPipProps) {
   const pipFullView = useCallStore((s) => s.pipFullView);
   const nativePipOpen = useCallStore((s) => s.nativePipOpen);
   const hasRemoteVideo = useCallStore((s) => s.hasRemoteVideo);
-  const hasLocalVideo = useCallStore((s) => s.hasLocalVideo);
   const setPip = useCallStore((s) => s.setPip);
   const setPipExpanded = useCallStore((s) => s.setPipExpanded);
   const setPipFullView = useCallStore((s) => s.setPipFullView);
   const setNativePipOpen = useCallStore((s) => s.setNativePipOpen);
-  const setVideoStreamActive = useCallStore((s) => s.setVideoStreamActive);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const localCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const isCameraEnabledRef = useRef(isCameraEnabled);
-  const hasRemoteVideoRef = useRef(hasRemoteVideo);
-  const hasLocalVideoRef = useRef(hasLocalVideo);
   const avatarSrc = useMediaCacheStore((s) =>
     peerAvatar ? (s.mediaCache[peerAvatar] ?? peerAvatar) : null,
   );
   const showToast = useUIStore((s) => s.showToast);
-
-  isCameraEnabledRef.current = isCameraEnabled;
-  hasRemoteVideoRef.current = hasRemoteVideo;
-  hasLocalVideoRef.current = hasLocalVideo;
 
   const visible = isVideoCallPipVisible({
     phase,
@@ -97,102 +74,11 @@ export function VideoCallPip({ elapsedSecs }: VideoCallPipProps) {
     nativePipOpen,
   });
 
-  const activeLocalVideo = isCameraEnabled && hasLocalVideo;
-  const hasMainVideo = hasRemoteVideo || activeLocalVideo;
-  const showLocalCornerPip = hasRemoteVideo && activeLocalVideo;
-
-  useEffect(() => {
-    if (!visible) {
-      return;
-    }
-
-    const abort = new AbortController();
-    const isAborted = (): boolean => abort.signal.aborted;
-    let unsubscribe: (() => void) | null = null;
-    const mainRenderer = canvasRef.current ? new WebGlYuvRenderer(canvasRef.current) : null;
-    const localRenderer = localCanvasRef.current
-      ? new WebGlYuvRenderer(localCanvasRef.current)
-      : null;
-
-    const decoder = new WebCodecsH264Decoder({
-      onFrame: (videoFrame) => {
-        if (isAborted()) {
-          return;
-        }
-        if (!hasRemoteVideoRef.current) {
-          hasRemoteVideoRef.current = true;
-          setVideoStreamActive(false, true);
-        }
-        mainRenderer?.drawVideoFrame(videoFrame);
-      },
-      onFallbackRequired: () => {
-        if (isAborted()) {
-          return;
-        }
-        void setCallVideoPassthrough(false).catch((err) => {
-          console.warn("Failed to disable H.264 passthrough:", err);
-        });
-      },
-    });
-
-    void (async () => {
-      const preferH264 = await isWebCodecsH264Supported();
-      if (isAborted()) {
-        return;
-      }
-      try {
-        const unsub = await subscribeCallVideoStream(preferH264, (bytes) => {
-          if (isAborted()) {
-            return;
-          }
-          const frame = parseVideoWireFrame(bytes);
-          if (!frame) {
-            return;
-          }
-          if (frame.stream === "local") {
-            if (!isCameraEnabledRef.current) {
-              return;
-            }
-            if (frame.format !== "i420" && frame.format !== "nv12") {
-              return;
-            }
-            if (!hasLocalVideoRef.current) {
-              hasLocalVideoRef.current = true;
-              setVideoStreamActive(true, true);
-            }
-            const target = hasRemoteVideoRef.current ? localRenderer : mainRenderer;
-            target?.drawYuv(frame.format, frame.width, frame.height, frame.payload);
-            return;
-          }
-
-          if (frame.format === "h264") {
-            decoder.decode(frame.payload, frame.isKeyframe, frame.timestampMs);
-          } else {
-            if (!hasRemoteVideoRef.current) {
-              hasRemoteVideoRef.current = true;
-              setVideoStreamActive(false, true);
-            }
-            mainRenderer?.drawYuv(frame.format, frame.width, frame.height, frame.payload);
-          }
-        });
-        if (isAborted()) {
-          unsub();
-        } else {
-          unsubscribe = unsub;
-        }
-      } catch (err) {
-        console.error("Failed to subscribe to binary call video stream:", err);
-      }
-    })();
-
-    return () => {
-      abort.abort();
-      unsubscribe?.();
-      decoder.dispose();
-      mainRenderer?.dispose();
-      localRenderer?.dispose();
-    };
-  }, [visible, callId, setVideoStreamActive]);
+  const { canvasRef, localCanvasRef, hasMainVideo, showLocalCornerPip } = useCallVideoSurface({
+    active: visible,
+    callId,
+    logContext: "video-call-pip",
+  });
 
   useEffect(() => {
     if (!visible || !pipFullView) {
