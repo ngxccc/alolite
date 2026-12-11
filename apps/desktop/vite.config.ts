@@ -35,7 +35,7 @@ export default defineConfig({
             {
               name: "vendor-react",
               priority: 40,
-              test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+              test: /[\\/]node_modules[\\/](react|react-dom|scheduler|use-sync-external-store)[\\/]/,
             },
             {
               name: "vendor-editor",
@@ -58,9 +58,15 @@ export default defineConfig({
               test: /[\\/]node_modules[\\/]@tauri-apps[\\/]/,
             },
             {
-              name: "vendor-ui",
-              priority: 20,
-              test: /[\\/]node_modules[\\/](@base-ui|@floating-ui|lucide-react|zustand|immer|sonner|input-otp|class-variance-authority|clsx|tailwind-merge|cn)[\\/]/,
+              name: "vendor-state",
+              priority: 22,
+              test: /[\\/]node_modules[\\/](zustand|immer|sonner|class-variance-authority|clsx|tailwind-merge|cn)[\\/]/,
+            },
+            {
+              name: "vendor-base-ui",
+              priority: 18,
+              minShareCount: 2,
+              test: /[\\/]node_modules[\\/](@base-ui|@floating-ui)[\\/]/,
             },
           ],
         },
