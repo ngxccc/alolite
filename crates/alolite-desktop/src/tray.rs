@@ -15,7 +15,8 @@ use alolite_core::{logger, AppSettings, CoreEvent};
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, Wry};
+use tauri::{AppHandle, Manager, WebviewWindowBuilder, Wry};
+use tauri_plugin_window_state::WindowExt;
 use tokio::sync::watch;
 
 use crate::commands::AppCoreState;
@@ -49,6 +50,7 @@ pub struct TrayController {
     tracker: Mutex<UnreadBadgeTracker>,
     state_tx: watch::Sender<TrayDesiredState>,
     seeded: AtomicBool,
+    webview_unloaded: AtomicBool,
     toggle_item: MenuItem<Wry>,
     notifications_item: CheckMenuItem<Wry>,
     tray: TrayIcon<Wry>,
@@ -134,6 +136,7 @@ impl TrayController {
             tracker: Mutex::new(UnreadBadgeTracker::new()),
             state_tx,
             seeded: AtomicBool::new(false),
+            webview_unloaded: AtomicBool::new(false),
             toggle_item,
             notifications_item,
             tray,
@@ -220,6 +223,10 @@ impl TrayController {
         self.host_monitor.is_available()
     }
 
+    pub fn is_webview_unloaded(&self) -> bool {
+        self.webview_unloaded.load(Ordering::Acquire)
+    }
+
     pub fn apply_initial_settings(&self, settings: &AppSettings) {
         let count = {
             let mut guard = self
@@ -233,6 +240,7 @@ impl TrayController {
 
     pub fn show_main_window(&self) {
         if let Some(win) = self.app.get_webview_window("main") {
+            self.webview_unloaded.store(false, Ordering::Release);
             #[allow(
                 clippy::let_underscore_must_use,
                 reason = "best-effort tray window restore"
@@ -241,6 +249,29 @@ impl TrayController {
                 let _ = win.unminimize();
                 let _ = win.show();
                 let _ = win.set_focus();
+            }
+        } else if let Some(cfg) = self.app.config().app.windows.first() {
+            match WebviewWindowBuilder::from_config(&self.app, cfg).and_then(|b| b.build()) {
+                Ok(win) => {
+                    self.webview_unloaded.store(false, Ordering::Release);
+                    #[allow(
+                        clippy::let_underscore_must_use,
+                        reason = "best-effort window state restore and focus after recreating unloaded webview"
+                    )]
+                    {
+                        let _ = win.restore_state(crate::WINDOW_STATE_FLAGS);
+                        let _ = win.show();
+                        let _ = win.set_focus();
+                    }
+                }
+                Err(err) => {
+                    logger::log_tag(
+                        "tray",
+                        logger::LogLevel::Warn,
+                        &format!("failed to recreate main webview from tray: {err}"),
+                    );
+                    return;
+                }
             }
         }
         #[allow(
@@ -254,21 +285,51 @@ impl TrayController {
     }
 
     pub fn hide_main_window(&self) {
+        let should_unload = self.is_tray_available()
+            && self
+                .app
+                .get_webview_window(crate::call_pip::CALL_PIP_WINDOW_LABEL)
+                .is_none()
+            && self
+                .app
+                .try_state::<AppCoreState>()
+                .is_some_and(|s| s.engine.settings().unload_webview_in_tray);
+
+        if let Some(state) = self.app.try_state::<AppCoreState>() {
+            state.notifications.on_window_hidden();
+            state.engine.trim_caches_for_background();
+        }
+
         if let Some(win) = self.app.get_webview_window("main") {
-            #[allow(
-                clippy::let_underscore_must_use,
-                reason = "best-effort tray window hide"
-            )]
-            let _ = win.hide();
+            if should_unload {
+                self.webview_unloaded.store(true, Ordering::Release);
+                if let Err(err) = win.destroy() {
+                    self.webview_unloaded.store(false, Ordering::Release);
+                    logger::log_tag(
+                        "tray",
+                        logger::LogLevel::Warn,
+                        &format!("failed to unload main webview on tray hide, falling back to hide: {err}"),
+                    );
+                    #[allow(
+                        clippy::let_underscore_must_use,
+                        reason = "best-effort tray window hide fallback"
+                    )]
+                    let _ = win.hide();
+                }
+            } else {
+                #[allow(
+                    clippy::let_underscore_must_use,
+                    reason = "best-effort tray window hide"
+                )]
+                let _ = win.hide();
+            }
         }
         #[allow(
             clippy::let_underscore_must_use,
             reason = "best-effort tray menu label sync"
         )]
         let _ = self.toggle_item.set_text(LABEL_SHOW);
-        if let Some(state) = self.app.try_state::<AppCoreState>() {
-            state.notifications.on_window_hidden();
-        }
+        crate::memory::request_trim();
     }
 
     /// Re-syncs the Show/Hide tray menu label after OS taskbar minimize/restore/focus events.
@@ -365,6 +426,19 @@ impl TrayController {
 }
 
 fn toggle_window_visibility(app: &AppHandle, toggle_item: &MenuItem<Wry>) {
+    if let Some(state) = app.try_state::<AppCoreState>() {
+        if let Some(tray) = &state.tray {
+            let currently_shown = app.get_webview_window("main").is_some_and(|w| {
+                w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false)
+            });
+            if currently_shown {
+                tray.hide_main_window();
+            } else {
+                tray.show_main_window();
+            }
+            return;
+        }
+    }
     let Some(win) = app.get_webview_window("main") else {
         return;
     };
@@ -377,17 +451,11 @@ fn toggle_window_visibility(app: &AppHandle, toggle_item: &MenuItem<Wry>) {
     if is_visible && !is_minimized {
         let _ = win.hide();
         let _ = toggle_item.set_text(LABEL_SHOW);
-        if let Some(state) = app.try_state::<AppCoreState>() {
-            state.notifications.on_window_hidden();
-        }
     } else {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
         let _ = toggle_item.set_text(LABEL_HIDE);
-        if let Some(state) = app.try_state::<AppCoreState>() {
-            state.notifications.on_window_shown();
-        }
     }
 }
 

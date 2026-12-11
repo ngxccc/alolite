@@ -203,6 +203,30 @@ describe("Domain Stores Architecture", () => {
     expect(useContactsStore.getState().phoneLookupLoading).toBe(false);
   });
 
+  it("useMediaCacheStore trims media/link caches for background and caps linkMetadataCache", () => {
+    const store = useMediaCacheStore.getState();
+    store.resetMediaCache();
+    for (let i = 0; i < 40; i++) {
+      store.putMedia(`k${i}`, `asset://img/${i}.png`);
+    }
+    for (let i = 0; i < 210; i++) {
+      store.setLinkMetadata(`https://example.com/${i}`, {
+        url: `https://example.com/${i}`,
+        title: `Title ${i}`,
+        desc: "",
+        thumb: "",
+        src: "example.com",
+      });
+    }
+    expect(Object.keys(useMediaCacheStore.getState().linkMetadataCache).length).toBe(200);
+
+    useMediaCacheStore.getState().trimForBackground(8);
+    expect(useMediaCacheStore.getState().mediaOrder.length).toBe(8);
+    expect(useMediaCacheStore.getState().mediaCache["k39"]).toBe("asset://img/39.png");
+    expect(useMediaCacheStore.getState().mediaCache["k0"]).toBeUndefined();
+    expect(Object.keys(useMediaCacheStore.getState().linkMetadataCache).length).toBe(8);
+  });
+
   it("useMediaCacheStore evicts least-recently-used entries when exceeding maxEntries (INV-FE-3)", () => {
     const media = useMediaCacheStore.getState();
     media.resetMediaCache();
@@ -263,6 +287,7 @@ function sampleSettings(overrides: Partial<AppSettings> = {}): AppSettings {
     language: "vi",
     autostart_on_boot: false,
     minimize_to_tray: true,
+    unload_webview_in_tray: false,
     remember_login: true,
     download_dir: "/tmp/alolite-downloads",
     show_birthday: "all",

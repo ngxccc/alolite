@@ -29,6 +29,7 @@ import {
   triggerRegionScreenshot,
   useAuthStore,
   useChatStore,
+  useMediaCacheStore,
   useSettingsStore,
   useUIStore,
 } from "@/stores";
@@ -202,17 +203,23 @@ export function App() {
       }
     };
     const syncWindowBlur = () => setWindowBlurred(isDocumentUnfocused());
+    const onVisibilityChange = () => {
+      syncWindowBlur();
+      if (document.hidden) {
+        useMediaCacheStore.getState().trimForBackground();
+      }
+    };
     const onBlur = () => setWindowBlurred(true);
     syncWindowBlur();
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("blur", onBlur);
     window.addEventListener("focus", syncWindowBlur);
-    document.addEventListener("visibilitychange", syncWindowBlur);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("focus", syncWindowBlur);
-      document.removeEventListener("visibilitychange", syncWindowBlur);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [loggedIn, setSettingsOpen, toggleAntiPeekingBlur, setWindowBlurred]);
 

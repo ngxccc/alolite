@@ -107,6 +107,7 @@ export interface MediaCacheState {
   setStickerSuggestKeywords: (keywords: string[], maxWords?: number) => void;
   setComposerStickerSuggestions: (items: StickerItem[]) => void;
   setLinkMetadata: (url: string, meta: LinkMetadata) => void;
+  trimForBackground: (keepEntries?: number) => void;
   resetMediaCache: () => void;
 }
 

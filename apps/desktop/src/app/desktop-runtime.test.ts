@@ -31,6 +31,7 @@ function sampleSnapshot(overrides: Partial<CoreBootstrapSnapshot> = {}): CoreBoo
     language: "Tiếng Việt",
     autostart_on_boot: false,
     minimize_to_tray: false,
+    unload_webview_in_tray: false,
     remember_login: true,
     download_dir: "",
     show_birthday: "Không hiện",

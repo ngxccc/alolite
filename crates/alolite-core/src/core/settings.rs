@@ -8,6 +8,9 @@ pub struct AppSettings {
     pub language: String,
     pub autostart_on_boot: bool,
     pub minimize_to_tray: bool,
+    /// Destroy the main WebView window while hidden in the system tray to release renderer RAM.
+    #[serde(default)]
+    pub unload_webview_in_tray: bool,
     pub remember_login: bool,
     pub download_dir: String,
     pub show_birthday: String,
@@ -95,6 +98,7 @@ impl Default for AppSettings {
             language: "Tiếng Việt".into(),
             autostart_on_boot: true,
             minimize_to_tray: true,
+            unload_webview_in_tray: false,
             remember_login: true,
             download_dir: default_dl,
             show_birthday: "Không hiện".into(),

@@ -41,6 +41,14 @@ export function GeneralTab({ settings, updateSettings }: SettingsTabProps) {
           checked={settings.minimize_to_tray}
           onChange={(v) => updateSettings({ minimize_to_tray: v })}
         />
+        <RowDivider />
+        <SwitchRow
+          label="Giải phóng WebView khi ẩn xuống khay hệ thống"
+          desc="Đóng tiến trình giao diện khi ẩn vào khay để giảm tối đa RAM chạy nền (mở lại sẽ tải giao diện nhanh từ bộ nhớ đệm)."
+          checked={settings.unload_webview_in_tray}
+          disabled={!settings.minimize_to_tray}
+          onChange={(v) => updateSettings({ unload_webview_in_tray: v })}
+        />
       </SettingCard>
 
       <SectionHeading>Thư mục tải xuống</SectionHeading>

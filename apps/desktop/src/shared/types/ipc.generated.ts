@@ -53,6 +53,8 @@ export type AppSettings = {
 	language: string,
 	autostart_on_boot: boolean,
 	minimize_to_tray: boolean,
+	/**  Destroy the main WebView window while hidden in the system tray to release renderer RAM. */
+	unload_webview_in_tray: boolean,
 	remember_login: boolean,
 	download_dir: string,
 	show_birthday: string,
