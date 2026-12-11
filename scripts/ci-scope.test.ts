@@ -44,6 +44,22 @@ describe("classifyChangedPaths", () => {
     }
   });
 
+  test("deepfilternet-only change skips frontend and runs Rust + desktop + arch checks", () => {
+    const scope = classifyChangedPaths(["crates/alolite-deepfilternet/src/resample.rs"]);
+    expect(scope).toEqual({
+      run_all: false,
+      repo_checks: true,
+      version_check: false,
+      arch_check: true,
+      scripts_check: false,
+      format_check: false,
+      core_mcp: true,
+      frontend: false,
+      desktop_check: true,
+      windows_check: true,
+    });
+  });
+
   test("core-only change skips frontend and runs Rust + arch checks", () => {
     const scope = classifyChangedPaths(["crates/alolite-core/src/protocol/social/friends.rs"]);
     expect(scope).toEqual({

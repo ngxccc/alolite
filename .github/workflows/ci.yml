@@ -126,7 +126,7 @@ jobs:
 
       - name: Clippy
         run: |
-          cargo clippy -p alolite-core -p xtask --all-targets -- -D warnings
+          cargo clippy -p alolite-core -p alolite-deepfilternet -p xtask --all-targets -- -D warnings
           cargo clippy -p alolite-core --features typegen --test ipc_types_sync -- -D warnings
 
       - name: Setup cargo-nextest
@@ -136,7 +136,7 @@ jobs:
 
       - name: Tests
         run: |
-          cargo nextest run -p alolite-core -p xtask --locked
+          cargo nextest run -p alolite-core -p alolite-deepfilternet -p xtask --locked
           cargo nextest run -p alolite-core --features typegen --test ipc_types_sync --locked
 
 
@@ -167,12 +167,6 @@ jobs:
         working-directory: apps/desktop
         run: bun run test:e2e
 
-      - name: Upload Frontend Artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: desktop-dist
-          path: apps/desktop/dist
-          retention-days: 1
 
   desktop-check:
     name: Desktop Tauri Check
@@ -201,6 +195,14 @@ jobs:
           cache-key: "ci-desktop-check-ubuntu24"
           sccache: "false"
           gui-dependencies: "true"
+
+      - name: Setup cargo-nextest
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2
+        with:
+          tool: nextest
+
+      - name: Desktop Tests
+        run: cargo nextest run -p alolite-desktop --locked
 
       - name: Release Check
         env:
@@ -244,6 +246,9 @@ jobs:
         env:
           RUSTFLAGS: -D warnings
         run: cargo check -p alolite-desktop --all-targets
+
+      - name: Desktop Tests
+        run: cargo nextest run -p alolite-desktop --locked
 
 
   quality-gate:
