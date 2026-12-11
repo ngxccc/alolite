@@ -66,6 +66,31 @@ impl PollBatch {
     pub fn raw_value(&self) -> &Value {
         &self.raw
     }
+
+    /// Returns `false` for empty idle poll responses that carry only cursor metadata
+    /// and empty arrays/objects, avoiding unnecessary SQLite unread scans and thread cloning.
+    pub fn may_have_thread_updates(&self) -> bool {
+        if self.has_reset {
+            return true;
+        }
+        let data = self.raw.get("data").unwrap_or(&self.raw);
+        let Some(obj) = data.as_object() else {
+            return !data.is_null();
+        };
+        obj.iter().any(|(k, v)| {
+            if matches!(
+                k.as_str(),
+                "more" | "lastActionId" | "lastActionIdOther" | "queueStatus" | "resetLastActionId"
+            ) {
+                return false;
+            }
+            match v {
+                Value::Array(arr) => !arr.is_empty(),
+                Value::Object(map) => !map.is_empty(),
+                _ => false,
+            }
+        })
+    }
 }
 
 #[derive(Debug, Clone)]

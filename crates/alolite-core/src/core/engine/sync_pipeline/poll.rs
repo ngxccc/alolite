@@ -31,10 +31,8 @@ impl MessageSyncPipeline {
         if !store.matches_account_epoch(uin, epoch) {
             return PollTickOutcome::StaleEpoch;
         }
-        let stored_unreads = store.load_thread_unreads_for(uin).await;
-        let mut temp_threads =
-            seed_threads_from_known(snapshot_known_threads(known_threads), &stored_unreads, "");
-
+        let initial_ps = poll_state.lock().await.clone();
+        let mut poll_batches = Vec::new();
         let mut poll_err: Option<anyhow::Error> = None;
         let mut saw_reset = false;
         let mut has_alias_sync = false;
@@ -60,11 +58,10 @@ impl MessageSyncPipeline {
                     poll_state.lock().await.merge_monotonic(&ps_local);
                 }
                 match poll_res {
-                    Ok(batch) => {
-                        batch.merge_into(&mut temp_threads);
-                        hydrate_missing_unreads(&mut temp_threads, &stored_unreads);
-                        batch.merge_read_points_into(&mut temp_threads);
-                        if batch.has_reset {
+                    Ok(mut batch) => {
+                        let more = batch.more;
+                        let has_reset = batch.has_reset;
+                        if has_reset {
                             saw_reset = true;
                             crate::logger::log_error(
                                 "core::poll_once",
@@ -73,13 +70,17 @@ impl MessageSyncPipeline {
                         }
                         has_alias_sync |= batch.has_alias_sync;
                         has_label_sync |= batch.has_label_sync;
-                        sync_controls.extend(batch.sync_controls);
-                        mute_events.extend(batch.mute_events);
-                        hidden_chat_events.extend(batch.hidden_chat_events);
-                        pinned_events.extend(batch.pinned_events);
-                        archived_chat_events.extend(batch.archived_chat_events);
-                        poll_updates.extend(batch.poll_updates);
-                        if !batch.more && !batch.has_reset {
+                        sync_controls.extend(std::mem::take(&mut batch.sync_controls));
+                        mute_events.extend(std::mem::take(&mut batch.mute_events));
+                        hidden_chat_events.extend(std::mem::take(&mut batch.hidden_chat_events));
+                        pinned_events.extend(std::mem::take(&mut batch.pinned_events));
+                        archived_chat_events
+                            .extend(std::mem::take(&mut batch.archived_chat_events));
+                        poll_updates.extend(std::mem::take(&mut batch.poll_updates));
+                        if batch.may_have_thread_updates() {
+                            poll_batches.push(batch);
+                        }
+                        if !more && !has_reset {
                             break;
                         }
                     }
@@ -91,13 +92,32 @@ impl MessageSyncPipeline {
             }
         }
 
-        if poll_err.is_none() && saw_reset {
-            if let Ok(preview_batch) = transport.get_last_msgs(&[]).await {
-                preview_batch.merge_into(&mut temp_threads);
-                hydrate_missing_unreads(&mut temp_threads, &stored_unreads);
-                preview_batch.merge_read_points_into(&mut temp_threads);
+        let preview_batch = if poll_err.is_none() && saw_reset {
+            transport.get_last_msgs(&[]).await.ok()
+        } else {
+            None
+        };
+
+        let mut temp_threads = if poll_err.is_none()
+            && (!poll_batches.is_empty() || preview_batch.is_some())
+        {
+            let stored_unreads = store.load_thread_unreads_for(uin).await;
+            let mut seeded =
+                seed_threads_from_known(snapshot_known_threads(known_threads), &stored_unreads, "");
+            for batch in &poll_batches {
+                batch.merge_into(&mut seeded);
+                hydrate_missing_unreads(&mut seeded, &stored_unreads);
+                batch.merge_read_points_into(&mut seeded);
             }
-        }
+            if let Some(preview) = &preview_batch {
+                preview.merge_into(&mut seeded);
+                hydrate_missing_unreads(&mut seeded, &stored_unreads);
+                preview.merge_read_points_into(&mut seeded);
+            }
+            seeded
+        } else {
+            Vec::new()
+        };
 
         match poll_err {
             Some(e) => {
@@ -128,13 +148,17 @@ impl MessageSyncPipeline {
                     transport.resolve_thread_names(&mut temp_threads).await;
                 }
                 let ps_snap = poll_state.lock().await.clone();
-                let temp_threads = match store
-                    .persist_poll_batch_for(uin, epoch, temp_threads, ps_snap)
-                    .await
-                {
-                    Ok(returned) => returned,
-                    Err(StoreError::StaleEpoch) => return PollTickOutcome::StaleEpoch,
-                    Err(StoreError::Storage(_)) => Vec::new(),
+                let temp_threads = if temp_threads.is_empty() && ps_snap == initial_ps {
+                    Vec::new()
+                } else {
+                    match store
+                        .persist_poll_batch_for(uin, epoch, temp_threads, ps_snap)
+                        .await
+                    {
+                        Ok(returned) => returned,
+                        Err(StoreError::StaleEpoch) => return PollTickOutcome::StaleEpoch,
+                        Err(StoreError::Storage(_)) => Vec::new(),
+                    }
                 };
                 merge_known_threads(known_threads, &temp_threads);
                 PollTickOutcome::Updated {

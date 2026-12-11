@@ -218,13 +218,58 @@ export function Composer({ thread }: ComposerProps) {
     setCreatePollOpen(false);
   }, [thread.id]);
 
+  const pendingDraftRef = useRef<{
+    threadId: string;
+    draft: Parameters<typeof upsertThreadDraft>[1];
+  } | null>(null);
+  const draftFlushTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
-    upsertThreadDraft(thread.id, {
+    const flushPendingDraft = () => {
+      if (draftFlushTimerRef.current !== null) {
+        window.clearTimeout(draftFlushTimerRef.current);
+        draftFlushTimerRef.current = null;
+      }
+      const pending = pendingDraftRef.current;
+      if (!pending) return;
+      pendingDraftRef.current = null;
+      upsertThreadDraft(pending.threadId, pending.draft);
+    };
+
+    window.addEventListener("beforeunload", flushPendingDraft);
+    return () => {
+      window.removeEventListener("beforeunload", flushPendingDraft);
+      flushPendingDraft();
+    };
+  }, [thread.id, upsertThreadDraft]);
+
+  useEffect(() => {
+    if (draftFlushTimerRef.current !== null) {
+      window.clearTimeout(draftFlushTimerRef.current);
+      draftFlushTimerRef.current = null;
+    }
+
+    const nextDraft: Parameters<typeof upsertThreadDraft>[1] = {
       text,
       replyToId: replyingTo?.id ?? null,
       replyTo: replyingTo,
       pendingMentions,
-    });
+    };
+
+    if (!text.trim() && !replyingTo && pendingMentions.length === 0) {
+      pendingDraftRef.current = null;
+      upsertThreadDraft(thread.id, nextDraft);
+      return;
+    }
+
+    pendingDraftRef.current = { threadId: thread.id, draft: nextDraft };
+    draftFlushTimerRef.current = window.setTimeout(() => {
+      draftFlushTimerRef.current = null;
+      const pending = pendingDraftRef.current;
+      if (!pending) return;
+      pendingDraftRef.current = null;
+      upsertThreadDraft(pending.threadId, pending.draft);
+    }, 300);
   }, [thread.id, text, pendingMentions, replyingTo, upsertThreadDraft]);
 
   useEffect(() => {

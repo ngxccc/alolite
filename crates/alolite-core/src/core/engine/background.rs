@@ -232,7 +232,7 @@ impl CoreEngine {
             let mut account_rx = self.lifecycle.account_rx();
             self.lifecycle.spawn_background(async move {
                 let mut ws_rx: Option<
-                    tokio::sync::mpsc::UnboundedReceiver<crate::socket::WsEvent>,
+                    tokio::sync::mpsc::Receiver<crate::socket::WsEvent>,
                 > = None;
                 let mut ws_cancel_tx: Option<tokio::sync::watch::Sender<bool>> = None;
                 let mut ws_sek = String::new();
@@ -240,7 +240,7 @@ impl CoreEngine {
                 let mut ws_gen = 0u64;
                 let mut ws_session: Option<Session> = None;
                 let cancel_active_ws = |tx: &mut Option<tokio::sync::watch::Sender<bool>>,
-                                        rx: &mut Option<tokio::sync::mpsc::UnboundedReceiver<crate::socket::WsEvent>>,
+                                        rx: &mut Option<tokio::sync::mpsc::Receiver<crate::socket::WsEvent>>,
                                         sek: &mut String,
                                         sess: &mut Option<Session>,
                                         epoch: &mut u64| {
