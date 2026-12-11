@@ -739,8 +739,7 @@ export const ipc = {
   dispatchBusinessCommand: (cmd: BusinessCommand) =>
     dispatchStrict({ type: "Business", payload: cmd }),
   getDevDiagnostics: () => call<DevDiagnosticsSnapshot>("get_dev_diagnostics"),
-  openPathInOs: (path: string) =>
-    dispatchStrict({ type: "OpenPathInOs", payload: { path } }),
+  openPathInOs: (path: string) => dispatchStrict({ type: "OpenPathInOs", payload: { path } }),
   spawnMultiProfile: (profile: string) => call<void>("spawn_multi_profile", { profile }),
   startCall: (peerId: string, peerName?: string | null, peerAvatar?: string | null) =>
     dispatchStrict({
