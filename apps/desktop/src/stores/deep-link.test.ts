@@ -113,6 +113,7 @@ function makeSettings(overrides: Partial<AppSettings> = {}): AppSettings {
     show_stranger_msg_directly: true,
     preserve_recalled_messages: false,
     minimize_to_tray: false,
+    unload_webview_in_tray: false,
     ...overrides,
   };
 }

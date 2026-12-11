@@ -10,6 +10,16 @@ interface ProcMem {
   readonly comm: string;
   readonly rss_mib: number;
   readonly pss_mib: number;
+  readonly uss_mib: number;
+  readonly anon_mib: number;
+  readonly files_mib: number;
+  readonly peak_rss_mib: number;
+  readonly threads: number;
+}
+
+interface MappingEntry {
+  readonly name: string;
+  readonly pss_mib: number;
   readonly anon_mib: number;
 }
 
@@ -18,8 +28,10 @@ interface DesktopRunSample {
   readonly webkit_ready_ms: number;
   readonly total_rss_mib: number;
   readonly total_pss_mib: number;
+  readonly total_uss_mib: number;
   readonly total_anon_mib: number;
   readonly processes: readonly ProcMem[];
+  readonly top_mappings: readonly MappingEntry[];
 }
 
 function round1(value: number): number {
@@ -111,25 +123,85 @@ function readProcessTree(rootPid: number): ProcMem[] {
       const rollup = readFileSync(`/proc/${pid}/smaps_rollup`, "utf8");
       let rssKb = 0;
       let pssKb = 0;
+      let privCleanKb = 0;
+      let privDirtyKb = 0;
       let anonKb = 0;
       for (const line of rollup.split("\n")) {
         if (line.startsWith("Rss:")) rssKb = Number.parseInt(line.split(/\s+/)[1] ?? "0", 10);
         else if (line.startsWith("Pss:")) pssKb = Number.parseInt(line.split(/\s+/)[1] ?? "0", 10);
+        else if (line.startsWith("Private_Clean:"))
+          privCleanKb = Number.parseInt(line.split(/\s+/)[1] ?? "0", 10);
+        else if (line.startsWith("Private_Dirty:"))
+          privDirtyKb = Number.parseInt(line.split(/\s+/)[1] ?? "0", 10);
         else if (line.startsWith("Anonymous:"))
           anonKb = Number.parseInt(line.split(/\s+/)[1] ?? "0", 10);
+      }
+      let filesKb = 0;
+      let peakRssKb = rssKb;
+      let threads = 1;
+      try {
+        const status = readFileSync(`/proc/${pid}/status`, "utf8");
+        for (const line of status.split("\n")) {
+          if (line.startsWith("RssFile:"))
+            filesKb = Number.parseInt(line.split(/\s+/)[1] ?? "0", 10);
+          else if (line.startsWith("VmHWM:"))
+            peakRssKb = Number.parseInt(line.split(/\s+/)[1] ?? "0", 10);
+          else if (line.startsWith("Threads:"))
+            threads = Number.parseInt(line.split(/\s+/)[1] ?? "1", 10);
+        }
+      } catch {
+        // Ignore transient /proc/<pid>/status read errors.
       }
       out.push({
         pid,
         comm: commMap.get(pid) ?? "unknown",
         rss_mib: round1(rssKb / 1024),
         pss_mib: round1(pssKb / 1024),
+        uss_mib: round1((privCleanKb + privDirtyKb) / 1024),
         anon_mib: round1(anonKb / 1024),
+        files_mib: round1(filesKb / 1024),
+        peak_rss_mib: round1(peakRssKb / 1024),
+        threads,
       });
     } catch {
       // Ignore processes whose smaps_rollup disappeared on exit.
     }
   }
   return out;
+}
+
+function readTopSmapsMappings(pid: number, limit = 10): MappingEntry[] {
+  try {
+    const raw = readFileSync(`/proc/${pid}/smaps`, "utf8");
+    const totals = new Map<string, { pssKb: number; anonKb: number }>();
+    let currentName = "[anon]";
+    for (const line of raw.split("\n")) {
+      if (/^[0-9a-f]+-[0-9a-f]+\s/.test(line)) {
+        const parts = line.trim().split(/\s+/);
+        currentName = parts.length >= 6 ? parts.slice(5).join(" ") : "[anon]";
+      } else if (line.startsWith("Pss:")) {
+        const kb = Number.parseInt(line.split(/\s+/)[1] ?? "0", 10);
+        const cur = totals.get(currentName) ?? { pssKb: 0, anonKb: 0 };
+        cur.pssKb += kb;
+        totals.set(currentName, cur);
+      } else if (line.startsWith("Anonymous:")) {
+        const kb = Number.parseInt(line.split(/\s+/)[1] ?? "0", 10);
+        const cur = totals.get(currentName) ?? { pssKb: 0, anonKb: 0 };
+        cur.anonKb += kb;
+        totals.set(currentName, cur);
+      }
+    }
+    return [...totals.entries()]
+      .map(([name, v]) => ({
+        name,
+        pss_mib: round1(v.pssKb / 1024),
+        anon_mib: round1(v.anonKb / 1024),
+      }))
+      .toSorted((a, b) => b.pss_mib - a.pss_mib)
+      .slice(0, limit);
+  } catch {
+    return [];
+  }
 }
 
 async function waitForHttpPort(port: number, deadlineMs: number): Promise<boolean> {
@@ -188,20 +260,25 @@ async function runSingleSample(binPath: string): Promise<DesktopRunSample> {
     const processes = readProcessTree(rootPid).toSorted((a, b) => b.pss_mib - a.pss_mib);
     let totalRss = 0;
     let totalPss = 0;
+    let totalUss = 0;
     let totalAnon = 0;
     for (const p of processes) {
       totalRss += p.rss_mib;
       totalPss += p.pss_mib;
+      totalUss += p.uss_mib;
       totalAnon += p.anon_mib;
     }
+    const topMappings = readTopSmapsMappings(rootPid, 10);
 
     return {
       api_ready_ms: round3(apiReadyMs),
       webkit_ready_ms: round3(webkitReadyMs),
       total_rss_mib: round1(totalRss),
       total_pss_mib: round1(totalPss),
+      total_uss_mib: round1(totalUss),
       total_anon_mib: round1(totalAnon),
       processes,
+      top_mappings: topMappings,
     };
   } finally {
     try {
@@ -279,7 +356,9 @@ async function main(): Promise<void> {
     api_ready_ms: apiStats,
     webkit_ready_ms: webkitStats,
     total_pss_mib: pssStats,
+    total_uss_mib: summarizeMetric(samples.map((s) => s.total_uss_mib)),
     last_processes: samples[samples.length - 1]?.processes ?? [],
+    last_top_mappings: samples[samples.length - 1]?.top_mappings ?? [],
   };
 
   if (jsonMode) {
@@ -296,8 +375,17 @@ async function main(): Promise<void> {
     "Last sample process breakdown:",
     ...payload.last_processes.map(
       (p) =>
-        `  pid=${p.pid} comm=${p.comm.padEnd(18)} PSS=${p.pss_mib.toFixed(1).padStart(6)} MiB  RSS=${p.rss_mib.toFixed(1).padStart(6)} MiB  Anon=${p.anon_mib.toFixed(1).padStart(6)} MiB`,
+        `  pid=${p.pid} comm=${p.comm.padEnd(18)} PSS=${p.pss_mib.toFixed(1).padStart(6)} MiB  USS=${p.uss_mib.toFixed(1).padStart(6)} MiB  RSS=${p.rss_mib.toFixed(1).padStart(6)} MiB  Peak=${p.peak_rss_mib.toFixed(1).padStart(6)} MiB  Anon=${p.anon_mib.toFixed(1).padStart(6)} MiB  Files=${p.files_mib.toFixed(1).padStart(6)} MiB  Thr=${p.threads}`,
     ),
+    ...(payload.last_top_mappings.length > 0
+      ? [
+          "Top main-process /proc/<pid>/smaps mappings:",
+          ...payload.last_top_mappings.map(
+            (m) =>
+              `  PSS=${m.pss_mib.toFixed(1).padStart(6)} MiB  Anon=${m.anon_mib.toFixed(1).padStart(6)} MiB  ${m.name}`,
+          ),
+        ]
+      : []),
   ];
   process.stdout.write(`${lines.join("\n")}\n`);
 }

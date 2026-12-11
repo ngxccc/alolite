@@ -9,6 +9,7 @@ function makeSettings(overrides: Partial<AppSettings> = {}): AppSettings {
     language: "Tiếng Việt",
     autostart_on_boot: true,
     minimize_to_tray: true,
+    unload_webview_in_tray: false,
     remember_login: true,
     download_dir: "/tmp/dl",
     show_birthday: "Không hiện",

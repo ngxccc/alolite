@@ -272,10 +272,54 @@ impl Drop for InFlightGuard<'_> {
     }
 }
 
+/// Total in-flight media download byte budget across concurrent fetches (48 MiB).
+pub const DEFAULT_MEDIA_BYTE_BUDGET: usize = 48 * 1024 * 1024;
+const BUDGET_PAGE_BYTES: usize = 4096;
+
+/// Async byte-budgeted admission controller capping total concurrent media download RAM.
+pub struct MediaByteBudget {
+    semaphore: Arc<Semaphore>,
+    total_pages: u32,
+}
+
+impl MediaByteBudget {
+    #[must_use]
+    pub fn new(max_bytes: usize) -> Self {
+        let total_pages = max_bytes
+            .div_ceil(BUDGET_PAGE_BYTES)
+            .clamp(1, u32::MAX as usize) as u32;
+        Self {
+            semaphore: Arc::new(Semaphore::new(total_pages as usize)),
+            total_pages,
+        }
+    }
+
+    #[must_use]
+    pub fn available_bytes(&self) -> usize {
+        self.semaphore
+            .available_permits()
+            .saturating_mul(BUDGET_PAGE_BYTES)
+    }
+
+    pub async fn reserve(
+        &self,
+        estimated_bytes: usize,
+    ) -> Result<OwnedSemaphorePermit, MediaError> {
+        let pages = estimated_bytes
+            .div_ceil(BUDGET_PAGE_BYTES)
+            .clamp(1, self.total_pages as usize) as u32;
+        Arc::clone(&self.semaphore)
+            .acquire_many_owned(pages)
+            .await
+            .map_err(|_err| MediaError::Cancelled)
+    }
+}
+
 /// Semaphore-bounded async download pipeline with singleflight URL deduplication and CAS disk cache.
 pub struct MediaDownloadPipeline {
     cache: Arc<CasDiskCache>,
     semaphore: Arc<Semaphore>,
+    byte_budget: MediaByteBudget,
     in_flight: StdMutex<HashMap<String, Arc<AsyncMutex<()>>>>,
     http_client: OnceLock<reqwest::Client>,
 }
@@ -285,6 +329,7 @@ impl MediaDownloadPipeline {
         Self {
             cache: Arc::new(CasDiskCache::new(cache_root)),
             semaphore: Arc::new(Semaphore::new(max_concurrent.max(1))),
+            byte_budget: MediaByteBudget::new(DEFAULT_MEDIA_BYTE_BUDGET),
             in_flight: StdMutex::new(HashMap::new()),
             http_client: OnceLock::new(),
         }
@@ -389,7 +434,11 @@ impl MediaDownloadPipeline {
         }
 
         let permit = self.acquire_permit().await?;
+        // Cap reservation per fetch so a single large file never deadlocks the 48 MiB budget.
+        let reserve_hint = max_bytes.min(4 * 1024 * 1024);
+        let budget_permit = self.byte_budget.reserve(reserve_hint).await?;
         let bytes = fetcher().await?;
+        drop(budget_permit);
         drop(permit);
 
         if bytes.len() > max_bytes {
@@ -853,5 +902,22 @@ mod tests {
         assert!(validate_media_url("http://169.254.169.254/latest").is_err());
         assert!(validate_media_url("http://10.0.0.1/internal.png").is_err());
         assert!(validate_media_url("http://localhost/local.png").is_err());
+    }
+
+    #[tokio::test]
+    async fn media_byte_budget_bounds_concurrent_reservations_and_releases_on_drop() {
+        let budget = MediaByteBudget::new(16 * 1024);
+        assert_eq!(budget.available_bytes(), 16 * 1024);
+
+        let p1 = budget.reserve(12 * 1024).await.unwrap();
+        assert_eq!(budget.available_bytes(), 4 * 1024);
+
+        // A single reservation larger than total budget clamps to total budget once freed.
+        drop(p1);
+        assert_eq!(budget.available_bytes(), 16 * 1024);
+        let p2 = budget.reserve(64 * 1024).await.unwrap();
+        assert_eq!(budget.available_bytes(), 0);
+        drop(p2);
+        assert_eq!(budget.available_bytes(), 16 * 1024);
     }
 }

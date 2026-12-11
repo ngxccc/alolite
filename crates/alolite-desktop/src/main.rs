@@ -7,6 +7,8 @@ mod events;
 mod idle;
 mod launcher_badge;
 mod memory;
+#[cfg(feature = "memprof")]
+mod memprof;
 mod notifications;
 mod screenshot;
 mod state;
@@ -32,7 +34,14 @@ use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 use tray::TrayController;
 
-const WINDOW_STATE_FLAGS: StateFlags = StateFlags::SIZE
+#[cfg(not(feature = "memprof"))]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+#[cfg(feature = "memprof")]
+#[global_allocator]
+static GLOBAL: memprof::Prof = memprof::Prof;
+
+pub(crate) const WINDOW_STATE_FLAGS: StateFlags = StateFlags::SIZE
     .union(StateFlags::POSITION)
     .union(StateFlags::MAXIMIZED);
 
@@ -69,6 +78,8 @@ fn main() -> anyhow::Result<()> {
 
     let (dump, dump_raw) = logger::parse_http_dump_flags(&args);
     let _log_guard = logger::init_desktop_logging(&args, &paths)?;
+    #[cfg(feature = "memprof")]
+    memprof::spawn_periodic_logger();
     #[cfg(windows)]
     windows_aumid::bind_process_aumid(windows_aumid::DEFAULT_WINDOWS_AUMID);
 
@@ -465,6 +476,17 @@ fn main() -> anyhow::Result<()> {
         .map_err(|e| anyhow::anyhow!("Không thể khởi chạy AloLite Tauri: {e}"))?;
 
     app.run(move |app_handle, event| {
+        if let RunEvent::ExitRequested { api, code, .. } = &event {
+            if code.is_none() {
+                let keep_alive = app_handle
+                    .try_state::<AppCoreState>()
+                    .and_then(|s| s.tray.as_ref().map(|t| t.is_webview_unloaded()))
+                    .unwrap_or(false);
+                if keep_alive {
+                    api.prevent_exit();
+                }
+            }
+        }
         if let RunEvent::Exit = event {
             // Shutdown runs on `RunEvent::Exit` (after the window has closed) so
             // `WindowEvent::CloseRequested` never blocks the UI thread (INV-3).

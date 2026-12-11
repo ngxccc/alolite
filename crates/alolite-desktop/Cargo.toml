@@ -12,6 +12,7 @@ description = "AloLite Desktop UI Host (Tauri v2 + TypeScript)"
 default = ["custom-protocol", "call"]
 custom-protocol = ["tauri/custom-protocol"]
 call = ["alolite-core/call"]
+memprof = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -21,6 +22,8 @@ alolite-core = { path = "../alolite-core" }
 anyhow = "1.0"
 base64 = "0.23"
 flate2 = "1"
+libmimalloc-sys = { version = "0.1", default-features = false, features = ["extended", "no_thp"] }
+mimalloc = { version = "0.1", default-features = false, features = ["no_thp"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 ort = { version = "2.0.0-rc.15", default-features = false, features = [
   "std",

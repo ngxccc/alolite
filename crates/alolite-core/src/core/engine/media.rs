@@ -21,6 +21,7 @@ const RENDERED_MEDIA_MAX_BYTES: u64 = 128 * 1024 * 1024;
 const RENDERED_MEDIA_MAX_FILES: usize = 2_000;
 const RENDERED_MEDIA_PRUNE_INTERVAL: u64 = 64;
 const STALE_TEMP_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(300);
+const RENDERED_MEDIA_HIT_TTL: std::time::Duration = std::time::Duration::from_secs(600);
 
 static RENDERED_MEDIA_WRITE_COUNT: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
@@ -158,18 +159,26 @@ type InFlightRenderRx = tokio::sync::watch::Receiver<Option<Option<String>>>;
 
 #[derive(Default)]
 struct RenderedMediaHitCache {
-    paths: HashMap<String, String>,
+    paths: HashMap<String, (String, std::time::Instant)>,
     order: VecDeque<String>,
 }
 
 impl RenderedMediaHitCache {
-    fn get(&self, key: &str) -> Option<String> {
-        self.paths.get(key).cloned()
+    fn get(&mut self, key: &str) -> Option<String> {
+        let now = std::time::Instant::now();
+        if let Some((path, inserted_at)) = self.paths.get(key) {
+            if now.saturating_duration_since(*inserted_at) <= RENDERED_MEDIA_HIT_TTL {
+                return Some(path.clone());
+            }
+            self.paths.remove(key);
+        }
+        None
     }
 
     fn insert(&mut self, key: String, path: String) {
+        let now = std::time::Instant::now();
         if let Some(existing) = self.paths.get_mut(&key) {
-            *existing = path;
+            *existing = (path, now);
             return;
         }
         while self.paths.len() >= RENDERED_MEDIA_MAX_FILES {
@@ -179,12 +188,14 @@ impl RenderedMediaHitCache {
             self.paths.remove(&oldest);
         }
         self.order.push_back(key.clone());
-        self.paths.insert(key, path);
+        self.paths.insert(key, (path, now));
     }
 
     fn clear(&mut self) {
         self.paths.clear();
         self.order.clear();
+        self.paths.shrink_to_fit();
+        self.order.shrink_to_fit();
     }
 }
 
@@ -280,6 +291,11 @@ impl RenderedMediaCoordinator {
 }
 
 impl CoreEngine {
+    /// Drops in-memory verified media hit entries when the desktop window is hidden to tray.
+    pub fn trim_caches_for_background(&self) {
+        self.rendered_media.clear();
+    }
+
     pub async fn fetch_sticker_image(&self, key: String, url: String) {
         let _ = self.fetch_media_image(key, url).await;
     }
