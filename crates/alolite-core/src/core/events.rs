@@ -1,19 +1,23 @@
-use crate::protocol::{
-    BoardTopic, OneOnOneReminder, PersonalTodo, PinnedTopicEntry, ReminderResponses,
-};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;
 
+use crate::common::error::{CoreErrorCode, CoreErrorReason};
+use crate::core::ipc::{BusinessEvent, UpdateDownloadPhase};
 use crate::core::settings::AppSettings;
 use crate::protocol::auth::login::CaptchaChallenge;
 use crate::protocol::auth::QrLogin;
+use crate::protocol::business::{QuickMessagesSnapshot, ServerAutoReplySnapshot};
 use crate::protocol::messaging::unread::MuteControlEvent;
 use crate::protocol::messaging::{
-    ChatMessage, ConversationLabelsSnapshot, GifCategory, GifItem, LinkMetadata, PollDetail,
-    PollRealtimeUpdate, StickerItem, StickerPackInfo, Thread,
+    ChatMessage, ConversationLabelsSnapshot, DeliveryState, GifCategory, GifItem, LinkMetadata,
+    PollDetail, PollRealtimeUpdate, StickerItem, StickerPackInfo, Thread,
 };
 use crate::protocol::social::{FriendshipStatus, IncomingFriendRequest, PhoneLookupResult};
+use crate::protocol::sync::PhoneSyncStage;
+use crate::protocol::{
+    BoardTopic, OneOnOneReminder, PersonalTodo, PinnedTopicEntry, ReminderResponses,
+};
 use crate::services::native_notifications::{AuthorizationStatus, NotificationError};
 use crate::services::updater::UpdateCheckResult;
 
@@ -85,6 +89,7 @@ impl CoreImageData {
         Some(format!("data:image/png;base64,{b64}"))
     }
 }
+
 pub trait CoreEventSink: Send + Sync + 'static {
     fn emit(&self, event: CoreEvent);
 
@@ -118,61 +123,416 @@ pub enum CallPhase {
     Ending,
 }
 
-#[derive(Debug, Clone)]
-pub enum CoreEvent {
-    NotificationAuthorization {
-        request_id: u64,
-        result: Result<AuthorizationStatus, NotificationError>,
+/// Single-source-of-truth schema generating `CoreEvent`, `CoreEventDto`,
+/// `From<CoreEvent> for CoreEventDto`, and `CoreEvent::should_forward_to_frontend`.
+/// Supports `struct`, `tuple`, `unit`, `wrap`, `host` (CoreEvent-only), and `adapt` variants.
+macro_rules! define_core_events {
+    // Base case: emit both enums, `From<CoreEvent> for CoreEventDto`, and `should_forward_to_frontend`.
+    (@munch
+        core: [$($core:tt)*]
+        dto: [$($dto:tt)*]
+        from: [$($from:tt)*]
+        host: [$($host:pat),* $(,)?]
+        rest: []
+    ) => {
+        #[derive(Debug, Clone)]
+        pub enum CoreEvent {
+            $($core)*
+        }
+
+        #[derive(Debug, Clone, Serialize)]
+        #[cfg_attr(feature = "typegen", derive(specta::Type))]
+        #[serde(tag = "type", content = "payload")]
+        pub enum CoreEventDto {
+            $($dto)*
+        }
+
+        impl From<CoreEvent> for CoreEventDto {
+            fn from(ev: CoreEvent) -> Self {
+                match ev {
+                    $($from)*
+                }
+            }
+        }
+
+        impl CoreEvent {
+            /// Returns `false` for desktop-internal events that should not be re-emitted to the webview.
+            pub fn should_forward_to_frontend(&self) -> bool {
+                !matches!(self, $($host)|*)
+            }
+        }
+    };
+
+    // 1:1 struct variant.
+    (@munch
+        core: [$($core:tt)*]
+        dto: [$($dto:tt)*]
+        from: [$($from:tt)*]
+        host: [$($host:tt)*]
+        rest: [
+            $(#[doc = $doc:expr])*
+            struct $name:ident {
+                $( $(#[dto($dto_meta:meta)])* $field:ident : $ty:ty ),* $(,)?
+            } $(, $($rest:tt)*)?
+        ]
+    ) => {
+        define_core_events!(@munch
+            core: [
+                $($core)*
+                $(#[doc = $doc])*
+                $name { $($field: $ty,)* },
+            ]
+            dto: [
+                $($dto)*
+                $name {
+                    $(
+                        $(#[$dto_meta])*
+                        $field: $ty,
+                    )*
+                },
+            ]
+            from: [
+                $($from)*
+                CoreEvent::$name { $($field),* } => Self::$name { $($field),* },
+            ]
+            host: [$($host)*]
+            rest: [$($($rest)*)?]
+        );
+    };
+
+    // 1:1 tuple variant.
+    (@munch
+        core: [$($core:tt)*]
+        dto: [$($dto:tt)*]
+        from: [$($from:tt)*]
+        host: [$($host:tt)*]
+        rest: [
+            $(#[doc = $doc:expr])*
+            tuple $name:ident($ty:ty) $(, $($rest:tt)*)?
+        ]
+    ) => {
+        define_core_events!(@munch
+            core: [
+                $($core)*
+                $(#[doc = $doc])*
+                $name($ty),
+            ]
+            dto: [
+                $($dto)*
+                $name($ty),
+            ]
+            from: [
+                $($from)*
+                CoreEvent::$name(value) => Self::$name(value),
+            ]
+            host: [$($host)*]
+            rest: [$($($rest)*)?]
+        );
+    };
+
+    // 1:1 unit variant.
+    (@munch
+        core: [$($core:tt)*]
+        dto: [$($dto:tt)*]
+        from: [$($from:tt)*]
+        host: [$($host:tt)*]
+        rest: [
+            $(#[doc = $doc:expr])*
+            unit $name:ident $(, $($rest:tt)*)?
+        ]
+    ) => {
+        define_core_events!(@munch
+            core: [
+                $($core)*
+                $(#[doc = $doc])*
+                $name,
+            ]
+            dto: [
+                $($dto)*
+                $name,
+            ]
+            from: [
+                $($from)*
+                CoreEvent::$name => Self::$name,
+            ]
+            host: [$($host)*]
+            rest: [$($($rest)*)?]
+        );
+    };
+
+    // Tuple on CoreEvent -> single-field struct on CoreEventDto.
+    (@munch
+        core: [$($core:tt)*]
+        dto: [$($dto:tt)*]
+        from: [$($from:tt)*]
+        host: [$($host:tt)*]
+        rest: [
+            $(#[doc = $doc:expr])*
+            wrap $name:ident($ty:ty) => $field:ident $(, $($rest:tt)*)?
+        ]
+    ) => {
+        define_core_events!(@munch
+            core: [
+                $($core)*
+                $(#[doc = $doc])*
+                $name($ty),
+            ]
+            dto: [
+                $($dto)*
+                $name { $field: $ty },
+            ]
+            from: [
+                $($from)*
+                CoreEvent::$name($field) => Self::$name { $field },
+            ]
+            host: [$($host)*]
+            rest: [$($($rest)*)?]
+        );
+    };
+
+    // Host-internal tuple variant (CoreEvent only).
+    (@munch
+        core: [$($core:tt)*]
+        dto: [$($dto:tt)*]
+        from: [$($from:tt)*]
+        host: [$($host:tt)*]
+        rest: [
+            $(#[doc = $doc:expr])*
+            host $name:ident($ty:ty) => |$bind:ident| $fallback:expr $(, $($rest:tt)*)?
+        ]
+    ) => {
+        define_core_events!(@munch
+            core: [
+                $($core)*
+                $(#[doc = $doc])*
+                $name($ty),
+            ]
+            dto: [$($dto)*]
+            from: [
+                $($from)*
+                CoreEvent::$name($bind) => $fallback,
+            ]
+            host: [$($host)* Self::$name(_),]
+            rest: [$($($rest)*)?]
+        );
+    };
+
+    // Host-internal struct variant (CoreEvent only).
+    (@munch
+        core: [$($core:tt)*]
+        dto: [$($dto:tt)*]
+        from: [$($from:tt)*]
+        host: [$($host:tt)*]
+        rest: [
+            $(#[doc = $doc:expr])*
+            host $name:ident {
+                $($field:ident : $ty:ty),* $(,)?
+            } => $fallback:expr $(, $($rest:tt)*)?
+        ]
+    ) => {
+        define_core_events!(@munch
+            core: [
+                $($core)*
+                $(#[doc = $doc])*
+                $name { $($field: $ty,)* },
+            ]
+            dto: [$($dto)*]
+            from: [
+                $($from)*
+                CoreEvent::$name { .. } => $fallback,
+            ]
+            host: [$($host)* Self::$name { .. },]
+            rest: [$($($rest)*)?]
+        );
+    };
+
+    // Adapting struct variant.
+    (@munch
+        core: [$($core:tt)*]
+        dto: [$($dto:tt)*]
+        from: [$($from:tt)*]
+        host: [$($host:tt)*]
+        rest: [
+            $(#[doc = $doc:expr])*
+            adapt $name:ident {
+                core { $($cf:ident : $cty:ty),* $(,)? }
+                dto { $( $(#[$dmeta:meta])* $df:ident : $dty:ty ),* $(,)? }
+                from |$($bind:ident),*| => $body:expr
+            } $(, $($rest:tt)*)?
+        ]
+    ) => {
+        define_core_events!(@munch
+            core: [
+                $($core)*
+                $(#[doc = $doc])*
+                $name { $($cf: $cty,)* },
+            ]
+            dto: [
+                $($dto)*
+                $name {
+                    $(
+                        $(#[$dmeta])*
+                        $df: $dty,
+                    )*
+                },
+            ]
+            from: [
+                $($from)*
+                CoreEvent::$name { $($bind),* } => $body,
+            ]
+            host: [$($host)*]
+            rest: [$($($rest)*)?]
+        );
+    };
+
+    // Adapting tuple variant.
+    (@munch
+        core: [$($core:tt)*]
+        dto: [$($dto:tt)*]
+        from: [$($from:tt)*]
+        host: [$($host:tt)*]
+        rest: [
+            $(#[doc = $doc:expr])*
+            adapt $name:ident($cty:ty) {
+                dto { $( $(#[$dmeta:meta])* $df:ident : $dty:ty ),* $(,)? }
+                from |$bind:ident| => $body:expr
+            } $(, $($rest:tt)*)?
+        ]
+    ) => {
+        define_core_events!(@munch
+            core: [
+                $($core)*
+                $(#[doc = $doc])*
+                $name($cty),
+            ]
+            dto: [
+                $($dto)*
+                $name {
+                    $(
+                        $(#[$dmeta])*
+                        $df: $dty,
+                    )*
+                },
+            ]
+            from: [
+                $($from)*
+                CoreEvent::$name($bind) => $body,
+            ]
+            host: [$($host)*]
+            rest: [$($($rest)*)?]
+        );
+    };
+
+    ($($tokens:tt)*) => {
+        define_core_events!(@munch
+            core: []
+            dto: []
+            from: []
+            host: []
+            rest: [$($tokens)*]
+        );
+    };
+}
+
+define_core_events! {
+    adapt NotificationAuthorization {
+        core {
+            request_id: u64,
+            result: Result<AuthorizationStatus, NotificationError>,
+        }
+        dto {
+            request_id: u64,
+            ok: bool,
+            status_label: Option<String>,
+            error: Option<String>,
+        }
+        from |request_id, result| => match result {
+            Ok(status) => Self::NotificationAuthorization {
+                request_id,
+                ok: true,
+                status_label: Some(status.label().to_string()),
+                error: None,
+            },
+            Err(e) => Self::NotificationAuthorization {
+                request_id,
+                ok: false,
+                status_label: None,
+                error: Some(e.to_string()),
+            },
+        }
     },
-    QrReady {
-        qr_login: QrLogin,
-        qr_image: CoreImageData,
+    adapt QrReady {
+        core {
+            qr_login: QrLogin,
+            qr_image: CoreImageData,
+        }
+        dto {
+            qr_token: String,
+            qr_url: String,
+            qr_data_url: String,
+        }
+        from |qr_login, qr_image| => Self::QrReady {
+            qr_token: qr_login.token_id.clone(),
+            qr_url: qr_login.payload().unwrap_or_default().to_string(),
+            qr_data_url: qr_image.to_png_data_url().unwrap_or_default(),
+        }
     },
-    QrScanned {
+    struct QrScanned {
         name: String,
         avatar: Option<String>,
     },
-    QrExpired {
+    struct QrExpired {
         message: String,
         reason: AuthFailureReason,
     },
-    LoginSuccess {
+    struct LoginSuccess {
         name: String,
         uin: String,
         avatar: Option<String>,
     },
-    LoginFailed(String),
-    CaptchaRequired(CaptchaChallenge),
-    ThreadsUpdated(Vec<Thread>),
+    adapt LoginFailed(String) {
+        dto {
+            message: String,
+            reason: AuthFailureReason,
+        }
+        from |message| => {
+            let reason = AuthFailureReason::classify(&message);
+            Self::LoginFailed { message, reason }
+        }
+    },
+    tuple CaptchaRequired(CaptchaChallenge),
+    wrap ThreadsUpdated(Vec<Thread>) => threads,
     /// Live incoming messages received over WebSocket (desktop notification trigger only).
-    WsMessagesReceived(Vec<Thread>),
-    TypingStatusReceived {
+    host WsMessagesReceived(Vec<Thread>) => |threads| Self::ThreadsUpdated { threads },
+    struct TypingStatusReceived {
         thread_id: String,
         sender_id: String,
         is_group: bool,
         is_typing: bool,
     },
-    MessageDeliveryUpdated {
+    struct MessageDeliveryUpdated {
         thread_id: String,
         msg_id: String,
-        delivery: crate::protocol::messaging::DeliveryState,
+        delivery: DeliveryState,
         seen_uids: Vec<String>,
         delivered_uids: Vec<String>,
     },
     /// Host-internal read/unread state change emitted on `send_seen`, `mark_thread_unread`,
     /// or `mark_thread_read_local` so desktop tray and notification trackers stay in sync.
-    ThreadReadStateChanged {
+    host ThreadReadStateChanged {
         thread_id: String,
         last_seen_id: Option<String>,
         marked_unread: bool,
+    } => Self::ThreadsUpdated {
+        threads: Vec::new(),
     },
-    MessageSent {
+    struct MessageSent {
         client_message_id: String,
         thread_id: String,
         text: String,
         msg_id: String,
     },
-    StickerSent {
+    struct StickerSent {
         client_message_id: String,
         thread_id: String,
         msg_id: String,
@@ -180,199 +540,330 @@ pub enum CoreEvent {
         cate_id: u64,
         sticker_type: u32,
     },
-    GifSent {
+    struct GifSent {
         client_message_id: String,
         thread_id: String,
         msg_id: String,
         gif: GifItem,
     },
-    AttachmentSent {
+    struct AttachmentSent {
         thread_id: String,
         msg: ChatMessage,
     },
-    CallHistoryRecorded {
+    struct CallHistoryRecorded {
         thread_id: String,
         msg: ChatMessage,
     },
-    StickerImageReady {
+    struct StickerImageReady {
         key: String,
         path: String,
     },
-    StickerStoreLoaded(Vec<StickerPackInfo>),
-    OwnedStickerPacksLoaded(Vec<StickerPackInfo>),
-    StickerPackItemsLoaded {
+    wrap StickerStoreLoaded(Vec<StickerPackInfo>) => packs,
+    wrap OwnedStickerPacksLoaded(Vec<StickerPackInfo>) => packs,
+    struct StickerPackItemsLoaded {
         cate_id: u64,
         name: String,
         items: Vec<StickerItem>,
     },
-    StickerDetailLoaded {
+    struct StickerDetailLoaded {
         item: StickerItem,
     },
-    StickerDetailFailed {
+    struct StickerDetailFailed {
         sticker_id: u64,
     },
-    StickerSearchResults {
+    struct StickerSearchResults {
         keyword: String,
         items: Vec<StickerItem>,
     },
-    StickerSuggestKeywordsLoaded {
+    struct StickerSuggestKeywordsLoaded {
         keywords: Vec<String>,
         max_words: u32,
     },
-    ComposerStickerSuggestions {
+    struct ComposerStickerSuggestions {
         keyword: String,
         items: Vec<StickerItem>,
     },
-    TrendingGifsLoaded {
+    struct TrendingGifsLoaded {
         items: Vec<GifItem>,
         offset: u32,
         has_more: bool,
         error: Option<String>,
     },
-    GifSearchResults {
+    struct GifSearchResults {
         keyword: String,
         items: Vec<GifItem>,
         offset: u32,
         has_more: bool,
         error: Option<String>,
     },
-    GifCategoriesLoaded {
+    struct GifCategoriesLoaded {
         categories: Vec<GifCategory>,
         error: Option<String>,
     },
-    GifCategoryItemsLoaded {
+    struct GifCategoryItemsLoaded {
         cate_id: u64,
         items: Vec<GifItem>,
         offset: u32,
         has_more: bool,
         error: Option<String>,
     },
-    LinkPreviewReady(LinkMetadata),
-    PhoneLookupSuccess(PhoneLookupResult),
-    PhoneLookupFailed {
+    wrap LinkPreviewReady(LinkMetadata) => meta,
+    wrap PhoneLookupSuccess(PhoneLookupResult) => profile,
+    struct PhoneLookupFailed {
         error: String,
-        reason: Option<crate::common::error::CoreErrorReason>,
-        params: Option<std::collections::BTreeMap<String, String>>,
+        #[dto(serde(default, skip_serializing_if = "Option::is_none"))]
+        reason: Option<CoreErrorReason>,
+        #[dto(serde(default, skip_serializing_if = "Option::is_none"))]
+        params: Option<BTreeMap<String, String>>,
     },
-    FriendStatusChecked {
+    struct FriendStatusChecked {
         user_id: String,
         status: FriendshipStatus,
         online: Option<(bool, String)>,
     },
-    FriendRequestsLoaded(Vec<IncomingFriendRequest>),
-    ContactAliasesSynced(HashMap<String, String>),
-    ConversationLabelsSynced(ConversationLabelsSnapshot),
-    ServerAutoReplyRulesSynced(crate::protocol::business::ServerAutoReplySnapshot),
-    Business(crate::core::ipc::BusinessEvent),
-    QuickMessagesSynced(crate::protocol::business::QuickMessagesSnapshot),
-    QuoteSent {
+    tuple FriendRequestsLoaded(Vec<IncomingFriendRequest>),
+    wrap ContactAliasesSynced(HashMap<String, String>) => aliases,
+    wrap ConversationLabelsSynced(ConversationLabelsSnapshot) => snapshot,
+    wrap ServerAutoReplyRulesSynced(ServerAutoReplySnapshot) => snapshot,
+    tuple Business(BusinessEvent),
+    wrap QuickMessagesSynced(QuickMessagesSnapshot) => snapshot,
+    struct QuoteSent {
         client_message_id: String,
         thread_id: String,
         text: String,
         msg_id: String,
         quoted: ChatMessage,
     },
-    Reacted {
+    struct Reacted {
         thread_id: String,
         msg_id: String,
         ts: i64,
         reaction: String,
     },
-    ReactFailed {
+    struct ReactFailed {
         thread_id: String,
         msg_id: String,
         ts: i64,
         reaction: String,
     },
-    ThreadDeleted {
+    struct ThreadDeleted {
         thread_id: String,
         aliases: Vec<String>,
     },
-    MessageDeleted {
+    struct MessageDeleted {
         thread_id: String,
         msg_id: String,
         ts: i64,
     },
-    MessageRecalled {
+    struct MessageRecalled {
         thread_id: String,
         msg_id: String,
         ts: i64,
     },
-    SendFailed {
-        thread_id: String,
-        text: String,
-        error: String,
-        reason: Option<crate::common::error::CoreErrorReason>,
-        params: Option<std::collections::BTreeMap<String, String>>,
+    adapt SendFailed {
+        core {
+            thread_id: String,
+            text: String,
+            error: String,
+            reason: Option<CoreErrorReason>,
+            params: Option<BTreeMap<String, String>>,
+        }
+        dto {
+            thread_id: String,
+            text: String,
+            error: String,
+            code: CoreErrorCode,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            reason: Option<CoreErrorReason>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            params: Option<BTreeMap<String, String>>,
+        }
+        from |thread_id, text, error, reason, params| => {
+            let code = CoreErrorCode::classify(&error);
+            Self::SendFailed {
+                thread_id,
+                text,
+                error,
+                code,
+                reason,
+                params,
+            }
+        }
     },
-    SessionExpired(String),
-    SessionUnreachable(String),
-    LocalDataWiped,
-    AppDataReset,
-    StatusUpdate(String),
-    RefreshFinished {
+    adapt SessionExpired(String) {
+        dto {
+            message: String,
+            code: CoreErrorCode,
+        }
+        from |message| => Self::SessionExpired {
+            message,
+            code: CoreErrorCode::NotLoggedIn,
+        }
+    },
+    adapt SessionUnreachable(String) {
+        dto {
+            message: String,
+            code: CoreErrorCode,
+        }
+        from |message| => {
+            let code = CoreErrorCode::classify(&message);
+            Self::SessionUnreachable { message, code }
+        }
+    },
+    unit LocalDataWiped,
+    unit AppDataReset,
+    adapt StatusUpdate(String) {
+        dto {
+            message: String,
+            code: Option<CoreErrorCode>,
+        }
+        from |message| => {
+            let code = CoreErrorCode::classify_optional(&message);
+            Self::StatusUpdate { message, code }
+        }
+    },
+    struct RefreshFinished {
         threads: usize,
         messages: usize,
         errors: Vec<String>,
         manual: bool,
     },
-    SyncFinished {
+    struct SyncFinished {
         added: usize,
         errors: Vec<String>,
         cancelled: bool,
     },
-    UpdateCheckFinished {
-        result: Result<UpdateCheckResult, String>,
-        silent: bool,
+    adapt UpdateCheckFinished {
+        core {
+            result: Result<UpdateCheckResult, String>,
+            silent: bool,
+        }
+        dto {
+            silent: bool,
+            ok: bool,
+            info: Option<UpdateCheckResult>,
+            error: Option<String>,
+        }
+        from |result, silent| => match result {
+            Ok(info) => Self::UpdateCheckFinished {
+                silent,
+                ok: true,
+                info: Some(info),
+                error: None,
+            },
+            Err(error) => Self::UpdateCheckFinished {
+                silent,
+                ok: false,
+                info: None,
+                error: Some(error),
+            },
+        }
     },
-    UpdateDownloadStatus {
+    struct UpdateDownloadStatus {
         downloading: bool,
         message: String,
-        phase: crate::core::ipc::UpdateDownloadPhase,
+        phase: UpdateDownloadPhase,
     },
-    UpdateDownloadProgress {
+    struct UpdateDownloadProgress {
         downloaded: u64,
         total: u64,
     },
-    UpdateAppliedAndRestarting(String),
-    MuteSnapshotSynced(HashMap<String, i64>),
-    MuteEventsReceived(Vec<MuteControlEvent>),
-    SettingsUpdated(AppSettings),
-    PhoneSyncProgress {
+    wrap UpdateAppliedAndRestarting(String) => version,
+    wrap MuteSnapshotSynced(HashMap<String, i64>) => muted_threads,
+    wrap MuteEventsReceived(Vec<MuteControlEvent>) => events,
+    wrap SettingsUpdated(AppSettings) => settings,
+    struct PhoneSyncProgress {
         progress: f32,
-        stage: crate::protocol::sync::PhoneSyncStage,
         status: String,
+        stage: PhoneSyncStage,
     },
-    PhoneSyncFinished {
-        threads: Vec<Thread>,
-        added: usize,
-        active_threads: usize,
-        cancelled: bool,
-        error: Option<String>,
-        reason: Option<crate::common::error::CoreErrorReason>,
-        params: Option<std::collections::BTreeMap<String, String>>,
+    adapt PhoneSyncFinished {
+        core {
+            threads: Vec<Thread>,
+            added: usize,
+            active_threads: usize,
+            cancelled: bool,
+            error: Option<String>,
+            reason: Option<CoreErrorReason>,
+            params: Option<BTreeMap<String, String>>,
+        }
+        dto {
+            threads: Vec<Thread>,
+            added: usize,
+            active_threads: usize,
+            cancelled: bool,
+            error: Option<String>,
+            code: Option<CoreErrorCode>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            reason: Option<CoreErrorReason>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            params: Option<BTreeMap<String, String>>,
+        }
+        from |threads, added, active_threads, cancelled, error, reason, params| => {
+            let code = error.as_deref().map(CoreErrorCode::classify);
+            Self::PhoneSyncFinished {
+                threads,
+                added,
+                active_threads,
+                cancelled,
+                error,
+                code,
+                reason,
+                params,
+            }
+        }
     },
-    FileDownloaded {
-        result: Result<(String, String), String>,
-        reason: Option<crate::common::error::CoreErrorReason>,
-        params: Option<std::collections::BTreeMap<String, String>>,
+    adapt FileDownloaded {
+        core {
+            result: Result<(String, String), String>,
+            reason: Option<CoreErrorReason>,
+            params: Option<BTreeMap<String, String>>,
+        }
+        dto {
+            ok: bool,
+            file_name: Option<String>,
+            path: Option<String>,
+            error: Option<String>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            reason: Option<CoreErrorReason>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            params: Option<BTreeMap<String, String>>,
+        }
+        from |result, reason, params| => match result {
+            Ok((file_name, path)) => Self::FileDownloaded {
+                ok: true,
+                file_name: Some(file_name),
+                path: Some(path),
+                error: None,
+                reason: None,
+                params: None,
+            },
+            Err(error) => Self::FileDownloaded {
+                ok: false,
+                file_name: None,
+                path: None,
+                error: Some(error),
+                reason,
+                params,
+            },
+        }
     },
-    LoggedOut,
-    HistoryReachedStart(String),
-    ThreadHistoryPageLoaded {
+    unit LoggedOut,
+    wrap HistoryReachedStart(String) => thread_id,
+    struct ThreadHistoryPageLoaded {
         thread_id: String,
         has_more_local: bool,
         next_before_ts: Option<i64>,
         next_before_msg_id: Option<String>,
     },
-    AccountSwitched {
+    struct AccountSwitched {
         uin: String,
         name: String,
         avatar: Option<String>,
         threads: Vec<Thread>,
         contact_aliases: HashMap<String, String>,
     },
-    CallStateChanged {
+    struct CallStateChanged {
         phase: CallPhase,
         call_id: Option<u32>,
         peer_id: Option<String>,
@@ -387,78 +878,74 @@ pub enum CoreEvent {
         started_at_ms: Option<i64>,
         end_reason: Option<String>,
     },
-    CallAudioLevels {
+    struct CallAudioLevels {
         mic_level: u8,
         speaker_level: u8,
         mic_gain_pct: u8,
         speaker_gain_pct: u8,
     },
-    PollCreated {
+    struct PollCreated {
         poll: PollDetail,
     },
-    PollDetailLoaded {
+    struct PollDetailLoaded {
         poll: PollDetail,
     },
-    PollUpdated {
+    struct PollUpdated {
         poll: PollDetail,
     },
-    PollRealtimeUpdated {
+    struct PollRealtimeUpdated {
         update: PollRealtimeUpdate,
     },
-    PollLocked {
+    struct PollLocked {
         poll_id: i64,
     },
-    PollShared {
+    struct PollShared {
         poll_id: i64,
     },
-    PollActionFailed {
+    struct PollActionFailed {
         action: String,
         poll_id: Option<i64>,
         error: String,
-        reason: Option<crate::common::error::CoreErrorReason>,
-        params: Option<std::collections::BTreeMap<String, String>>,
+        #[dto(serde(default, skip_serializing_if = "Option::is_none"))]
+        reason: Option<CoreErrorReason>,
+        #[dto(serde(default, skip_serializing_if = "Option::is_none"))]
+        params: Option<BTreeMap<String, String>>,
     },
-    GroupBoardLoaded {
+    struct GroupBoardLoaded {
         thread_id: String,
         topics: Vec<BoardTopic>,
         pinned_topics: Vec<PinnedTopicEntry>,
         board_version: i64,
         total_count: u32,
     },
-    GroupRemindersLoaded {
+    struct GroupRemindersLoaded {
         thread_id: String,
         reminders: Vec<BoardTopic>,
     },
-    ReminderResponsesLoaded {
+    struct ReminderResponsesLoaded {
         responses: ReminderResponses,
     },
-    OneOnOneRemindersLoaded {
+    struct OneOnOneRemindersLoaded {
         thread_id: String,
         reminders: Vec<OneOnOneReminder>,
     },
-    PersonalTodosLoaded {
+    struct PersonalTodosLoaded {
         todos: Vec<PersonalTodo>,
         scroll_id: String,
         feature_disabled: bool,
     },
-    BoardActionFailed {
+    struct BoardActionFailed {
         action: String,
         scope_id: Option<String>,
         error: String,
-        reason: Option<crate::common::error::CoreErrorReason>,
-        params: Option<std::collections::BTreeMap<String, String>>,
+        #[dto(serde(default, skip_serializing_if = "Option::is_none"))]
+        reason: Option<CoreErrorReason>,
+        #[dto(serde(default, skip_serializing_if = "Option::is_none"))]
+        params: Option<BTreeMap<String, String>>,
     },
 }
 
 impl CoreEvent {
-    /// Returns `false` for desktop-internal events that should not be re-emitted to the webview.
-    pub fn should_forward_to_frontend(&self) -> bool {
-        !matches!(
-            self,
-            Self::WsMessagesReceived(_) | Self::ThreadReadStateChanged { .. }
-        )
-    }
-
     /// Returns `true` only for events whose desktop handling requires querying OS window focus.
     pub fn needs_window_focus(&self) -> bool {
         matches!(
@@ -473,9 +960,9 @@ impl CoreEvent {
     }
 
     /// Converts this event into a frontend DTO, returning `None` for host-internal events.
-    pub fn into_dto(self) -> Option<crate::core::ipc::CoreEventDto> {
+    pub fn into_dto(self) -> Option<CoreEventDto> {
         self.should_forward_to_frontend()
-            .then(|| crate::core::ipc::CoreEventDto::from(self))
+            .then(|| CoreEventDto::from(self))
     }
 }
 
