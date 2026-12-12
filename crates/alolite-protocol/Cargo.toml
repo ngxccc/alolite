@@ -41,8 +41,18 @@ sha1 = "0.11.0"
 sha2 = "0.11"
 specta = { version = "2.0.0-rc.28", features = ["derive", "serde_json"], optional = true }
 subtle = "2"
-tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "time", "net", "sync"] }
-tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
+tokio = { version = "1", default-features = false, features = [
+  "rt-multi-thread",
+  "macros",
+  "time",
+  "net",
+  "sync",
+] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = [
+  "connect",
+  "handshake",
+  "rustls-tls-webpki-roots",
+] }
 zeroize = { version = "1", features = ["derive"] }
 zstd = { version = "0.14.5", default-features = false }
 
