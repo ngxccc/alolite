@@ -19,9 +19,24 @@ pub(crate) fn build_http_client(jar: &Arc<Jar>) -> Result<Client> {
         ORIGIN,
         HeaderValue::from_static(crate::endpoints::CHAT_ORIGIN),
     );
+    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 10 {
+            return attempt.error("too many redirects");
+        }
+        let prev_is_zalo = attempt
+            .previous()
+            .iter()
+            .any(|u| crate::endpoints::is_zalo_cookie_host(u.as_str()));
+        let next_is_zalo = crate::endpoints::is_zalo_cookie_host(attempt.url().as_str());
+        if prev_is_zalo && !next_is_zalo {
+            return attempt.error("blocked cross-origin redirect off Zalo host");
+        }
+        attempt.follow()
+    });
     let builder = Client::builder()
         .cookie_provider(Arc::clone(jar))
         .default_headers(default_headers)
+        .redirect(redirect_policy)
         .connect_timeout(std::time::Duration::from_secs(10))
         .timeout(std::time::Duration::from_secs(35))
         .user_agent(ZALO_UA);
@@ -56,7 +71,7 @@ impl Session {
     }
 
     fn logged_url(&self, url: &str) -> crate::logger::RedactedUrl {
-        if self.dump_raw {
+        if cfg!(debug_assertions) && self.dump_raw {
             crate::logger::RedactedUrl::raw_for_dump(url)
         } else {
             crate::logger::RedactedUrl::redact(url)
@@ -65,15 +80,6 @@ impl Session {
 
     pub(crate) fn dump_exchange(&self, method: &str, url: &str, status: u16, body: &str) {
         let dir = self.dump_session_dir();
-        if let Err(e) = std::fs::create_dir_all(&dir) {
-            crate::logger::log_tag(
-                "http",
-                crate::logger::LogLevel::Warn,
-                &format!("dump dir: {e}"),
-            );
-            return;
-        }
-        let n = std::fs::read_dir(&dir).map(|d| d.count()).unwrap_or(0) + 1;
         let path_part = url.split('?').next().unwrap_or(url);
         let slug: String = path_part
             .split("/api/")
@@ -83,9 +89,21 @@ impl Session {
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join("-");
+        let n = std::fs::read_dir(&dir).map(|d| d.count()).unwrap_or(0) + 1;
         let path = dir.join(format!("{n:02}-{slug}.json"));
-        let body_json =
+        if let Err(e) = crate::common::data_dir::ensure_parent_dir(&path) {
+            crate::logger::log_tag(
+                "http",
+                crate::logger::LogLevel::Warn,
+                &format!("dump dir: {e}"),
+            );
+            return;
+        }
+        let mut body_json =
             serde_json::from_str::<Value>(body).unwrap_or_else(|_| Value::String(body.to_string()));
+        if !(cfg!(debug_assertions) && self.dump_raw) {
+            redact_sensitive_json(&mut body_json);
+        }
         let doc = serde_json::json!({
             "timestamp": crate::logger::format_local_iso_timestamp(crate::clock::unix_now()),
             "method": method,
@@ -94,7 +112,7 @@ impl Session {
             "body": body_json,
         });
         let text = serde_json::to_string_pretty(&doc).unwrap_or_default();
-        if let Err(e) = std::fs::write(&path, text) {
+        if let Err(e) = crate::common::data_dir::write_private_atomic(&path, text.as_bytes()) {
             crate::logger::log_tag(
                 "http",
                 crate::logger::LogLevel::Warn,
@@ -178,10 +196,13 @@ impl Session {
                     .header("Referer", crate::endpoints::CHAT_REFERER);
             }
         }
+        let redacted_url = crate::logger::RedactedUrl::redact(url);
         let resp = match rb.body(body).send().await {
             Ok(r) => r,
             Err(e) => {
                 let latency_ms = start.elapsed().as_millis();
+                let scrubbed_err =
+                    crate::logger::scrub_sensitive_log_text(&e.to_string()).into_owned();
                 crate::logger::log_request(
                     "POST(multipart)",
                     &safe_url,
@@ -189,9 +210,10 @@ impl Session {
                     latency_ms,
                     &format!("[{field_name}: {safe_name} ({} bytes)]", file_bytes.len()),
                     None,
-                    Some(&e.to_string()),
+                    Some(&scrubbed_err),
                 );
-                return Err(e.into());
+                return Err(anyhow::Error::from(e.without_url())
+                    .context(format!("POST(multipart) {redacted_url} failed")));
             }
         };
         let latency_ms = start.elapsed().as_millis();
@@ -222,7 +244,10 @@ impl Session {
             },
         );
         if !status.is_success() {
-            bail!("HTTP {status} from {safe_url}: {}", truncate(&text, 300));
+            bail!(
+                "HTTP {status} from {redacted_url}: {}",
+                crate::logger::scrub_sensitive_log_text(&truncate(&text, 300))
+            );
         }
         if text.trim().is_empty() {
             return Ok(serde_json::json!({ "error_code": 0, "data": null }));
@@ -303,10 +328,13 @@ impl Session {
         let resp_result = rb.send().await;
         let latency_ms = start.elapsed().as_millis();
 
+        let redacted_url = crate::logger::RedactedUrl::redact(url);
         let resp = match resp_result {
             Ok(r) => r,
             Err(e) => {
                 let safe_url = self.logged_url(url);
+                let scrubbed_err =
+                    crate::logger::scrub_sensitive_log_text(&e.to_string()).into_owned();
                 crate::logger::log_request(
                     &method,
                     &safe_url,
@@ -314,9 +342,10 @@ impl Session {
                     latency_ms,
                     body.as_deref().unwrap_or(""),
                     None,
-                    Some(&e.to_string()),
+                    Some(&scrubbed_err),
                 );
-                return Err(e.into());
+                return Err(anyhow::Error::from(e.without_url())
+                    .context(format!("{method} {redacted_url} failed")));
             }
         };
 
@@ -366,7 +395,10 @@ impl Session {
         );
 
         if is_err {
-            bail!("HTTP {status} from {url}: {}", truncate(&text, 300));
+            bail!(
+                "HTTP {status} from {redacted_url}: {}",
+                crate::logger::scrub_sensitive_log_text(&truncate(&text, 300))
+            );
         }
         if text.trim().is_empty() {
             return Ok(serde_json::json!({ "error_code": 0, "data": null }));
@@ -383,10 +415,10 @@ impl Session {
                 Some(status.as_u16()),
                 latency_ms,
                 body.as_deref().unwrap_or(""),
-                Some(&text),
+                preview.as_deref(),
                 Some(&format!("server error {code}: {msg}")),
             );
-            return Err(SessionError::new(code, msg).at(url).into());
+            return Err(SessionError::new(code, msg).at(redacted_url.as_str()).into());
         }
         Ok(v)
     }

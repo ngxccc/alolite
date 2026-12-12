@@ -20,6 +20,30 @@ pub fn extract_mcp_invocation_args(argv0: &str, args: &[String]) -> Option<Vec<S
     None
 }
 
+/// Returns `true` when `ALOLITE_MCP_READ_ONLY` is set to a truthy value (`1`, `true`, `yes`).
+#[must_use]
+pub fn read_only_from_env() -> bool {
+    parse_read_only(&[], std::env::var("ALOLITE_MCP_READ_ONLY").ok().as_deref())
+}
+
+/// Returns `true` when `--read-only` is passed on the CLI or `ALOLITE_MCP_READ_ONLY` is truthy.
+#[must_use]
+pub fn parse_read_only_flag(args: &[String]) -> bool {
+    parse_read_only(args, std::env::var("ALOLITE_MCP_READ_ONLY").ok().as_deref())
+}
+
+fn parse_read_only(args: &[String], env_val: Option<&str>) -> bool {
+    if args.iter().any(|a| a == "--read-only") {
+        return true;
+    }
+    env_val.is_some_and(|v| {
+        let trimmed = v.trim();
+        trimmed == "1"
+            || trimmed.eq_ignore_ascii_case("true")
+            || trimmed.eq_ignore_ascii_case("yes")
+    })
+}
+
 fn is_mcp_argv0(argv0: &str) -> bool {
     let Some(file_name) = Path::new(argv0).file_name().and_then(|n| n.to_str()) else {
         return false;
@@ -62,9 +86,10 @@ pub async fn run_mcp_cli(args: &[String]) -> Result<()> {
     logger::install_session_panic_hook(&paths);
 
     let (dump, dump_raw) = logger::parse_http_dump_flags(args);
+    let read_only = parse_read_only_flag(args);
     let _log_guard = logger::init_cli_logging(args, &paths)?;
 
-    mcp::run_mcp_stdio_with_election(&paths, || {
+    mcp::ipc_bridge::run_mcp_stdio_with_election_config(&paths, read_only, || {
         let mut s = Session::new(paths.clone(), dump, dump_raw)?;
         s.load_or_init_device_identity(paths.device_file());
         if let Err(e) = s.load_from_file(paths.session_file()) {
@@ -105,6 +130,7 @@ CÁC CỜ LỆNH:\n\
         --data-dir <PATH>     Chỉ định thư mục lưu trữ dữ liệu phiên\n\
         --profile <NAME>      Chọn hồ sơ tài khoản riêng biệt\n\
         --print-data-dir      In đường dẫn thư mục lưu trữ và thoát\n\
+        --read-only           Chặn các công cụ ghi (gửi tin nhắn, cấu hình tự động trả lời)\n\
         --dev                 Bật chế độ DevTools (log mặc định *:info)\n\
     -v, --verbose             Bật log debug chi tiết (*:debug)\n\
         --log <SPEC>          Lọc log theo tag/level (ưu tiên hơn ALOLITE_LOG)\n\
@@ -118,7 +144,8 @@ CÁC CỜ LỆNH:\n\
         --dump-http-raw       Lưu gói HTTP nguyên bản vào <data_dir>/logs/dump/ (legacy alias: --dump-raw)\n\n\
 BIẾN MÔI TRƯỜNG:\n\
     ALOLITE_LOG=<SPEC>               Ví dụ: http:debug,ws:trace,*:warn\n\
-    ALOLITE_LOG_FILE=<PATH|auto|1|0> Ghi log ra tệp ('auto'/'1' -> <data_dir>/logs/app/; '0' tắt)"
+    ALOLITE_LOG_FILE=<PATH|auto|1|0> Ghi log ra tệp ('auto'/'1' -> <data_dir>/logs/app/; '0' tắt)\n\
+    ALOLITE_MCP_READ_ONLY=1          Bật chế độ chỉ đọc (chặn gửi tin và sửa quy tắc tự động)"
     );
     write_cli_stdout(&help);
 }
@@ -156,5 +183,16 @@ mod tests {
             extract_mcp_invocation_args("/usr/bin/alolite-desktop", &args),
             None
         );
+    }
+
+    #[test]
+    fn parses_read_only_from_cli_flag_and_env() {
+        assert!(!super::parse_read_only(&[], None));
+        assert!(!super::parse_read_only(&[], Some("0")));
+        assert!(!super::parse_read_only(&[], Some("false")));
+        assert!(super::parse_read_only(&["--read-only".into()], None));
+        assert!(super::parse_read_only(&[], Some("1")));
+        assert!(super::parse_read_only(&[], Some("TRUE")));
+        assert!(super::parse_read_only(&[], Some(" yes ")));
     }
 }

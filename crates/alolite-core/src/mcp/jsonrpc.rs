@@ -157,14 +157,79 @@ impl ToolArgsWireData {
     }
 }
 
-/// Returns `None` for JSON-RPC notifications.
-pub async fn handle_mcp_request(engine: &CoreEngine, req: &Value) -> Option<Value> {
-    handle_mcp_request_with(engine, req).await
+pub(super) fn is_mutating_tool(name: &str) -> bool {
+    matches!(name, "zalo_send_message" | "zalo_configure_autoreply")
 }
 
+pub(super) enum ReadOnlyLineDecision {
+    Forward,
+    BlockWithResponse(String),
+    BlockSilently,
+}
+
+/// Checks whether a newline-delimited JSON-RPC request should be blocked locally in `--read-only` mode.
+pub(super) fn check_read_only_line(line: &str) -> ReadOnlyLineDecision {
+    let Ok(val) = serde_json::from_str::<Value>(line.trim()) else {
+        return ReadOnlyLineDecision::Forward;
+    };
+    let request = McpRequestWireData::from_value(&val);
+    if request.method() != "tools/call" {
+        return ReadOnlyLineDecision::Forward;
+    }
+    let params = request.params();
+    let params_wire = McpParamsWireData::from_value(&params);
+    let tool_name = params_wire.tool_name();
+    if !is_mutating_tool(tool_name) {
+        return ReadOnlyLineDecision::Forward;
+    }
+    let Some(req_id) = request.id() else {
+        return ReadOnlyLineDecision::BlockSilently;
+    };
+    let payload = json!({
+        "error": format!("Tool '{tool_name}' is disabled in read-only mode")
+    });
+    let resp = json!({
+        "jsonrpc": "2.0",
+        "id": req_id,
+        "result": {
+            "isError": true,
+            "content": [{
+                "type": "text",
+                "text": serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string())
+            }]
+        }
+    });
+    let mut out = serde_json::to_string(&resp).unwrap_or_else(|_| "{}".into());
+    out.push('\n');
+    ReadOnlyLineDecision::BlockWithResponse(out)
+}
+
+/// Returns `None` for JSON-RPC notifications.
+pub async fn handle_mcp_request(engine: &CoreEngine, req: &Value) -> Option<Value> {
+    handle_mcp_request_with_config(engine, req, false).await
+}
+
+/// Returns `None` for JSON-RPC notifications. When `read_only` is `true`, mutating tools are rejected.
+pub async fn handle_mcp_request_with_config(
+    engine: &CoreEngine,
+    req: &Value,
+    read_only: bool,
+) -> Option<Value> {
+    handle_mcp_request_with_mode(engine, req, read_only).await
+}
+
+#[cfg(test)]
 pub(super) async fn handle_mcp_request_with<B: McpBackend + ?Sized>(
     backend: &B,
     req: &Value,
+) -> Option<Value> {
+    handle_mcp_request_with_mode(backend, req, false).await
+}
+
+pub(super) async fn handle_mcp_request_with_mode<B: McpBackend + ?Sized>(
+    backend: &B,
+    req: &Value,
+    read_only: bool,
 ) -> Option<Value> {
     let request = McpRequestWireData::from_value(req);
     let params = request.params();
@@ -240,6 +305,12 @@ pub(super) async fn handle_mcp_request_with<B: McpBackend + ?Sized>(
                     {
                         "name": "zalo_status",
                         "description": "Kiểm tra trạng thái phiên đăng nhập AloLite và thống kê dữ liệu cục bộ",
+                        "annotations": {
+                            "readOnlyHint": true,
+                            "destructiveHint": false,
+                            "idempotentHint": true,
+                            "openWorldHint": false
+                        },
                         "inputSchema": {
                             "type": "object",
                             "properties": {}
@@ -248,6 +319,12 @@ pub(super) async fn handle_mcp_request_with<B: McpBackend + ?Sized>(
                     {
                         "name": "zalo_list_threads",
                         "description": "Liệt kê danh sách hội thoại (cá nhân, nhóm, Cloud của tôi)",
+                        "annotations": {
+                            "readOnlyHint": true,
+                            "destructiveHint": false,
+                            "idempotentHint": true,
+                            "openWorldHint": false
+                        },
                         "inputSchema": {
                             "type": "object",
                             "properties": {
@@ -258,6 +335,12 @@ pub(super) async fn handle_mcp_request_with<B: McpBackend + ?Sized>(
                     {
                         "name": "zalo_get_messages",
                         "description": "Đọc lịch sử tin nhắn của một hội thoại từ cơ sở dữ liệu cục bộ",
+                        "annotations": {
+                            "readOnlyHint": true,
+                            "destructiveHint": false,
+                            "idempotentHint": true,
+                            "openWorldHint": false
+                        },
                         "inputSchema": {
                             "type": "object",
                             "properties": {
@@ -272,6 +355,12 @@ pub(super) async fn handle_mcp_request_with<B: McpBackend + ?Sized>(
                     {
                         "name": "zalo_search_messages",
                         "description": "Tìm kiếm tin nhắn theo từ khóa trên toàn bộ lịch sử lưu trữ",
+                        "annotations": {
+                            "readOnlyHint": true,
+                            "destructiveHint": false,
+                            "idempotentHint": true,
+                            "openWorldHint": false
+                        },
                         "inputSchema": {
                             "type": "object",
                             "properties": {
@@ -284,6 +373,12 @@ pub(super) async fn handle_mcp_request_with<B: McpBackend + ?Sized>(
                     {
                         "name": "zalo_send_message",
                         "description": "Gửi tin nhắn văn bản tới người dùng hoặc nhóm Zalo",
+                        "annotations": {
+                            "readOnlyHint": false,
+                            "destructiveHint": false,
+                            "idempotentHint": false,
+                            "openWorldHint": true
+                        },
                         "inputSchema": {
                             "type": "object",
                             "properties": {
@@ -297,6 +392,12 @@ pub(super) async fn handle_mcp_request_with<B: McpBackend + ?Sized>(
                     {
                         "name": "zalo_configure_autoreply",
                         "description": "Xem hoặc thêm quy tắc tự động trả lời tin nhắn theo từ khóa",
+                        "annotations": {
+                            "readOnlyHint": false,
+                            "destructiveHint": true,
+                            "idempotentHint": false,
+                            "openWorldHint": false
+                        },
                         "inputSchema": {
                             "type": "object",
                             "properties": {
@@ -314,7 +415,7 @@ pub(super) async fn handle_mcp_request_with<B: McpBackend + ?Sized>(
         "tools/call" => {
             let name = params_wire.tool_name();
             let args = params_wire.arguments();
-            let (is_err, payload) = execute_tool_call(backend, name, &args).await;
+            let (is_err, payload) = execute_tool_call(backend, name, &args, read_only).await;
             Some(json!({
                 "jsonrpc": "2.0",
                 "id": req_id,
@@ -342,7 +443,17 @@ async fn execute_tool_call<B: McpBackend + ?Sized>(
     backend: &B,
     name: &str,
     args: &Value,
+    read_only: bool,
 ) -> (bool, Value) {
+    if read_only && is_mutating_tool(name) {
+        return (
+            true,
+            actions::ActionError::Forbidden(format!(
+                "Tool '{name}' is disabled in read-only mode"
+            ))
+            .into_mcp_payload(),
+        );
+    }
     let tool_args = ToolArgsWireData::from_value(args);
     let result = match name {
         "zalo_status" => Ok(actions::status(backend).await),
@@ -469,13 +580,14 @@ where
 async fn process_mcp_line<B: McpBackend + ?Sized>(
     backend: &B,
     line: &str,
+    read_only: bool,
 ) -> Result<Option<String>> {
     let trimmed = line.trim();
     if trimmed.is_empty() {
         return Ok(None);
     }
     let resp = match serde_json::from_str::<Value>(trimmed) {
-        Ok(req) => handle_mcp_request_with(backend, &req).await,
+        Ok(req) => handle_mcp_request_with_mode(backend, &req, read_only).await,
         Err(e) => Some(json!({
             "jsonrpc": "2.0",
             "id": null,
@@ -498,10 +610,38 @@ where
     R: tokio::io::AsyncRead + Unpin,
     W: tokio::io::AsyncWrite + Unpin,
 {
-    serve_mcp_io_with(engine.as_ref(), reader, writer).await
+    serve_mcp_io_with_mode(engine, reader, writer, false).await
 }
 
-pub(super) async fn serve_mcp_io_with<B, R, W>(backend: &B, reader: R, mut writer: W) -> Result<()>
+pub async fn serve_mcp_io_with_mode<R, W>(
+    engine: Arc<CoreEngine>,
+    reader: R,
+    writer: W,
+    read_only: bool,
+) -> Result<()>
+where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    serve_mcp_io_with_config(engine.as_ref(), reader, writer, read_only).await
+}
+
+#[cfg(test)]
+pub(super) async fn serve_mcp_io_with<B, R, W>(backend: &B, reader: R, writer: W) -> Result<()>
+where
+    B: McpBackend + ?Sized,
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    serve_mcp_io_with_config(backend, reader, writer, false).await
+}
+
+async fn serve_mcp_io_with_config<B, R, W>(
+    backend: &B,
+    reader: R,
+    mut writer: W,
+    read_only: bool,
+) -> Result<()>
 where
     B: McpBackend + ?Sized,
     R: tokio::io::AsyncRead + Unpin,
@@ -516,7 +656,7 @@ where
         if read_bounded_line(&mut lines, &mut buf, MAX_IPC_LINE_BYTES).await? == 0 {
             break;
         }
-        if let Some(out) = process_mcp_line(backend, &buf).await? {
+        if let Some(out) = process_mcp_line(backend, &buf, read_only).await? {
             writer.write_all(out.as_bytes()).await?;
             writer.flush().await?;
         }
@@ -526,6 +666,15 @@ where
 
 /// Blocking `stdin`/`stdout` I/O runs inside `spawn_blocking` (`INV-3`).
 pub async fn run_mcp_stdio_server(engine: Arc<CoreEngine>) -> Result<()> {
+    run_mcp_stdio_server_with_mode(engine, false).await
+}
+
+/// Blocking `stdin`/`stdout` I/O runs inside `spawn_blocking` (`INV-3`).
+/// When `read_only` is `true`, mutating MCP tools are rejected.
+pub async fn run_mcp_stdio_server_with_mode(
+    engine: Arc<CoreEngine>,
+    read_only: bool,
+) -> Result<()> {
     loop {
         let line_opt = tokio::task::spawn_blocking(|| -> Result<Option<String>> {
             let mut stdin = std::io::stdin().lock();
@@ -542,7 +691,7 @@ pub async fn run_mcp_stdio_server(engine: Arc<CoreEngine>) -> Result<()> {
             break;
         };
 
-        if let Some(out) = process_mcp_line(engine.as_ref(), &line).await? {
+        if let Some(out) = process_mcp_line(engine.as_ref(), &line, read_only).await? {
             tokio::task::spawn_blocking(move || -> std::io::Result<()> {
                 use std::io::Write;
                 let mut stdout = std::io::stdout().lock();
@@ -685,5 +834,75 @@ mod tests {
         )
         .await;
         assert!(notif_with_id.is_none());
+    }
+
+    #[tokio::test]
+    async fn tools_list_includes_standard_annotations_and_read_only_blocks_mutations() {
+        let backend = FakeBackend::default();
+
+        let list_resp = handle_mcp_request_with_mode(
+            &backend,
+            &json!({ "jsonrpc": "2.0", "id": 10, "method": "tools/list" }),
+            true,
+        )
+        .await
+        .unwrap();
+        let tools = list_resp["result"]["tools"].as_array().unwrap();
+        for tool in tools {
+            let ann = &tool["annotations"];
+            assert!(ann["readOnlyHint"].is_boolean());
+            assert!(ann["destructiveHint"].is_boolean());
+            assert!(ann["idempotentHint"].is_boolean());
+            assert!(ann["openWorldHint"].is_boolean());
+            let name = tool["name"].as_str().unwrap();
+            assert_eq!(ann["readOnlyHint"].as_bool().unwrap(), !is_mutating_tool(name));
+        }
+
+        // Read-only tools still succeed in read_only mode.
+        let status_resp = handle_mcp_request_with_mode(
+            &backend,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 11,
+                "method": "tools/call",
+                "params": { "name": "zalo_status", "arguments": {} }
+            }),
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(status_resp["result"]["isError"], false);
+
+        // Mutating tools are rejected in read_only mode.
+        for (id, tool_name, args) in [
+            (
+                12,
+                "zalo_send_message",
+                json!({ "to_id": "u_1", "text": "hi" }),
+            ),
+            (
+                13,
+                "zalo_configure_autoreply",
+                json!({ "action": "add", "keyword": "hi", "reply_text": "hello" }),
+            ),
+        ] {
+            let resp = handle_mcp_request_with_mode(
+                &backend,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "method": "tools/call",
+                    "params": { "name": tool_name, "arguments": args }
+                }),
+                true,
+            )
+            .await
+            .unwrap();
+            assert_eq!(resp["result"]["isError"], true);
+            assert!(resp["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("disabled in read-only mode"));
+        }
     }
 }

@@ -1,7 +1,8 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::logger::{log_tag, LogLevel};
 
@@ -94,8 +95,88 @@ pub fn wait_for_parent_exit(pid: u32, timeout: Duration) {
     }
 }
 
+
 use super::download::{download_release, DownloadLimits, DownloadRequest};
 use super::install::{install_release, InstallTarget};
+
+static NEXT_INSTALLER_DIR: AtomicU64 = AtomicU64::new(0);
+
+fn ensure_private_base_dir(base_dir: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        if let Err(err) = fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(base_dir)
+        {
+            if err.kind() != std::io::ErrorKind::AlreadyExists {
+                return Err(format!("Không thể tạo thư mục tạm cập nhật: {err}"));
+            }
+        }
+        let meta = fs::symlink_metadata(base_dir)
+            .map_err(|err| format!("Không thể kiểm tra thư mục tạm cập nhật: {err}"))?;
+        if !meta.file_type().is_dir() || meta.file_type().is_symlink() {
+            return Err("Thư mục tạm cập nhật không hợp lệ".into());
+        }
+        fs::set_permissions(base_dir, fs::Permissions::from_mode(0o700)).map_err(|err| {
+            format!("Không thể đặt quyền riêng tư cho thư mục tạm cập nhật: {err}")
+        })?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(base_dir)
+            .map_err(|err| format!("Không thể tạo thư mục tạm cập nhật: {err}"))?;
+        let meta = fs::symlink_metadata(base_dir)
+            .map_err(|err| format!("Không thể kiểm tra thư mục tạm cập nhật: {err}"))?;
+        if !meta.file_type().is_dir() || meta.file_type().is_symlink() {
+            return Err("Thư mục tạm cập nhật không hợp lệ".into());
+        }
+        Ok(())
+    }
+}
+
+fn create_unique_subdir(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(path)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir(path)
+    }
+}
+
+/// Creates a dedicated private temporary directory for staging and launching
+/// downloaded installers, avoiding shared locations such as `~/Downloads` or `.`.
+fn create_private_installer_dir() -> Result<PathBuf, String> {
+    let base_dir = std::env::temp_dir().join("alolite-updater");
+    ensure_private_base_dir(&base_dir)?;
+
+    let pid = std::process::id();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+
+    for _ in 0..100 {
+        let seq = NEXT_INSTALLER_DIR.fetch_add(1, Ordering::Relaxed);
+        let candidate = base_dir.join(format!("stage-{pid}-{nanos}-{seq}"));
+        match create_unique_subdir(&candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => {
+                return Err(format!(
+                    "Không thể tạo thư mục tạm riêng cho trình cài đặt: {err}"
+                ));
+            }
+        }
+    }
+
+    Err("Không thể tạo thư mục tạm duy nhất cho trình cài đặt".into())
+}
 
 /// Resolves the writable portable binary path to replace during self-update.
 /// On Linux AppImage builds, `current_exe()` points inside the read-only FUSE mount,
@@ -259,61 +340,27 @@ where
             appimage_env.as_deref(),
             current_exe.as_deref(),
         ) {
-            #[cfg(target_os = "windows")]
-            {
-                let _ = has_appimage_env;
-                let new_path = exe_path.with_extension("exe.new");
-                let old_path = exe_path.with_extension("exe.old");
-                if std::fs::write(&new_path, &bytes).is_ok() {
-                    let _ = std::fs::remove_file(&old_path);
-                    if std::fs::rename(&exe_path, &old_path).is_ok() {
-                        if std::fs::rename(&new_path, &exe_path).is_ok() {
-                            if std::process::Command::new(&exe_path)
-                                .args(&restart_args)
-                                .spawn()
-                                .is_ok()
-                            {
-                                return Ok(true);
-                            }
-                            let _ = std::fs::rename(&old_path, &exe_path);
-                        } else {
-                            let _ = std::fs::rename(&old_path, &exe_path);
-                        }
-                    }
-                    let _ = std::fs::remove_file(&new_path);
-                }
+            if !has_appimage_env && cfg!(target_os = "linux") && name_low.ends_with(".appimage") {
                 log_tag(
                     "updater",
                     LogLevel::Warn,
-                    &format!(
-                        "portable windows self-update failed for {}; falling back to Downloads",
-                        exe_path.display()
-                    ),
+                    "APPIMAGE env is unset; staging downloaded AppImage instead of replacing current_exe",
                 );
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                if !has_appimage_env && cfg!(target_os = "linux") && name_low.ends_with(".appimage")
-                {
-                    log_tag(
-                        "updater",
-                        LogLevel::Warn,
-                        "APPIMAGE env is unset; saving downloaded AppImage to Downloads instead of replacing current_exe",
-                    );
-                } else {
-                    match install_release(
-                        &bytes,
-                        &InstallTarget::Portable(exe_path.clone()),
-                        |installed_path| {
-                            std::process::Command::new(installed_path)
-                                .args(&restart_args)
-                                .spawn()
-                                .map(|_| ())
-                                .map_err(|e| e.to_string())
-                        },
-                    ) {
-                        Ok(()) => return Ok(true),
-                        Err(err) => {
+            } else {
+                match install_release(
+                    &bytes,
+                    &InstallTarget::Portable(exe_path.clone()),
+                    |installed_path| {
+                        std::process::Command::new(installed_path)
+                            .args(&restart_args)
+                            .spawn()
+                            .map(|_| ())
+                            .map_err(|e| e.to_string())
+                    },
+                ) {
+                    Ok(()) => return Ok(true),
+                    Err(err) => {
+                        if cfg!(target_os = "linux") && name_low.ends_with(".appimage") {
                             log_tag(
                                 "updater",
                                 LogLevel::Warn,
@@ -327,26 +374,21 @@ where
                                 exe_path.display()
                             ));
                         }
+                        log_tag(
+                            "updater",
+                            LogLevel::Warn,
+                            &format!(
+                                "portable self-update failed for {}: {err}; falling back to private staging dir",
+                                exe_path.display()
+                            ),
+                        );
                     }
                 }
             }
         }
     }
 
-    let dl_dir = std::env::var("USERPROFILE")
-        .ok()
-        .map(|p| PathBuf::from(p).join("Downloads"))
-        .or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .map(|h| PathBuf::from(h).join("Downloads"))
-        })
-        .unwrap_or_else(|| PathBuf::from("."));
-    #[allow(
-        clippy::let_underscore_must_use,
-        reason = "best-effort directory creation before download target write"
-    )]
-    let _ = fs::create_dir_all(&dl_dir);
+    let dl_dir = create_private_installer_dir()?;
     let dest_path = dl_dir.join(asset_name);
 
     #[cfg(target_os = "windows")]
@@ -361,6 +403,7 @@ where
             #[cfg(target_os = "windows")]
             {
                 std::process::Command::new(installer_path)
+                    .current_dir(&dl_dir)
                     .args(win_args)
                     .spawn()
                     .map(|_| ())

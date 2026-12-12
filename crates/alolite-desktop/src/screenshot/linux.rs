@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 use std::ffi::OsStr;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use alolite_core::logger;
 use tokio::process::Command;
@@ -14,6 +15,7 @@ use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 use super::CAPTURE_TIMEOUT;
 
 static PORTAL_SCREENSHOT_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
+static TEMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DisplaySession {
@@ -78,10 +80,74 @@ fn decode_portal_file_uri(uri: &str) -> Result<PathBuf, String> {
         .map_err(|()| "Không thể chuyển đổi file:// URI sang đường dẫn cục bộ.".to_string())
 }
 
-fn build_temp_png_path(prefix: &str) -> PathBuf {
-    let nanos = alolite_core::clock::now_nanos();
+fn current_effective_uid() -> Option<u32> {
+    std::fs::metadata("/proc/self").ok().map(|m| m.uid())
+}
+
+fn resolve_private_temp_dir() -> PathBuf {
+    if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+        if !runtime_dir.is_empty() {
+            return PathBuf::from(runtime_dir).join("alolite-tmp");
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        if !home.is_empty() {
+            return PathBuf::from(home).join(".cache").join("alolite-tmp");
+        }
+    }
+    let owner_tag = current_effective_uid().unwrap_or_else(std::process::id);
+    std::env::temp_dir().join(format!("alolite-tmp-{owner_tag}"))
+}
+
+fn ensure_private_temp_dir() -> Result<PathBuf, String> {
+    let dir = resolve_private_temp_dir();
+    if let Err(err) = std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+    {
+        if err.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(format!("Không thể tạo thư mục tạm ảnh chụp: {err}"));
+        }
+    }
+
+    let meta = std::fs::symlink_metadata(&dir)
+        .map_err(|err| format!("Không thể kiểm tra thư mục tạm ảnh chụp: {err}"))?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err("Đường dẫn thư mục tạm ảnh chụp không hợp lệ.".to_string());
+    }
+    if let Some(uid) = current_effective_uid() {
+        if meta.uid() != uid {
+            return Err("Thư mục tạm ảnh chụp không thuộc quyền sở hữu của người dùng hiện tại.".to_string());
+        }
+    }
+
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+        .map_err(|err| format!("Không thể đặt quyền truy cập thư mục tạm ảnh chụp: {err}"))?;
+    Ok(dir)
+}
+
+fn create_private_temp_png_path(prefix: &str) -> Result<PathBuf, String> {
+    let dir = ensure_private_temp_dir()?;
     let pid = std::process::id();
-    std::env::temp_dir().join(format!("alolite_{prefix}_{pid}_{nanos}.png"))
+
+    for _ in 0..8 {
+        let nanos = alolite_core::clock::now_nanos();
+        let seq = TEMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = dir.join(format!("alolite_{prefix}_{pid}_{nanos}_{seq}.png"));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+        {
+            Ok(_file) => return Ok(path),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(format!("Không thể tạo tệp tạm ảnh chụp: {err}")),
+        }
+    }
+
+    Err("Không thể tạo tên tệp tạm ảnh chụp duy nhất.".to_string())
 }
 
 async fn cleanup_temp_file(path: &Path) {
@@ -330,7 +396,10 @@ async fn run_common_desktop_cli_fallbacks() -> BackendOutcome {
     ];
 
     for (prog, prefix_args) in candidates {
-        let tmp_path = build_temp_png_path(prog);
+        let tmp_path = match create_private_temp_png_path(prog) {
+            Ok(path) => path,
+            Err(err) => return BackendOutcome::Failed(err),
+        };
         let mut args: Vec<std::ffi::OsString> =
             prefix_args.iter().map(std::ffi::OsString::from).collect();
         args.push(tmp_path.as_os_str().to_os_string());
@@ -414,7 +483,7 @@ pub async fn capture_region_png() -> Result<Option<Vec<u8>>, String> {
         DisplaySession::X11 => {
             let x11_tools: [(&str, &[&str]); 2] = [("maim", &["-s"]), ("scrot", &["-s"])];
             for (prog, prefix_args) in x11_tools {
-                let tmp_path = build_temp_png_path(prog);
+                let tmp_path = create_private_temp_png_path(prog)?;
                 let mut args: Vec<std::ffi::OsString> =
                     prefix_args.iter().map(std::ffi::OsString::from).collect();
                 args.push(tmp_path.as_os_str().to_os_string());
@@ -433,7 +502,7 @@ pub async fn capture_region_png() -> Result<Option<Vec<u8>>, String> {
                 BackendOutcome::Unavailable(_) => {}
             }
 
-            let import_tmp = build_temp_png_path("import");
+            let import_tmp = create_private_temp_png_path("import")?;
             match run_cli_to_temp_file("import", [import_tmp.as_os_str()], &import_tmp).await {
                 BackendOutcome::Captured(bytes) => return Ok(Some(bytes)),
                 BackendOutcome::Cancelled => return Ok(None),
@@ -510,7 +579,20 @@ mod tests {
 
     #[tokio::test]
     async fn cleanup_temp_file_removes_owned_file_and_ignores_missing() {
-        let path = build_temp_png_path("unit_cleanup");
+        let path = match create_private_temp_png_path("unit_cleanup") {
+            Ok(p) => p,
+            Err(err) => panic!("failed to create private temp png path: {err}"),
+        };
+        if let Some(parent) = path.parent() {
+            let dir_mode = std::fs::symlink_metadata(parent)
+                .map(|m| m.permissions().mode() & 0o777)
+                .unwrap_or(0);
+            assert_eq!(dir_mode, 0o700);
+        }
+        let file_mode = std::fs::symlink_metadata(&path)
+            .map(|m| m.permissions().mode() & 0o777)
+            .unwrap_or(0);
+        assert_eq!(file_mode, 0o600);
         assert!(tokio::fs::write(&path, b"tmp").await.is_ok());
         assert!(tokio::fs::try_exists(&path).await.unwrap_or(false));
         cleanup_temp_file(&path).await;

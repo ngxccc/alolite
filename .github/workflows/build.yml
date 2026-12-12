@@ -23,11 +23,15 @@ on:
       - ".cargo/config.toml"
   workflow_dispatch:
   workflow_call:
+    inputs:
+      cache-key-prefix:
+        description: "Prefix for cache keys to isolate release builds from PR/CI caches"
+        required: false
+        type: string
+        default: "build"
 
 permissions:
   contents: read
-  packages: read
-  actions: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -41,6 +45,9 @@ jobs:
     name: Package Linux
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: read
     container:
       image: ghcr.io/${{ github.repository }}-ci:latest
       credentials:
@@ -57,7 +64,7 @@ jobs:
           gui-dependencies: "true"
           sccache: "true"
           cache-targets: "true"
-          cache-key: "build-linux-ubuntu24"
+          cache-key: "${{ inputs.cache-key-prefix || 'build' }}-linux-ubuntu24"
 
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
@@ -90,7 +97,7 @@ jobs:
         with:
           sccache: "true"
           cache-targets: "true"
-          cache-key: "build-windows"
+          cache-key: "${{ inputs.cache-key-prefix || 'build' }}-windows"
 
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
@@ -99,9 +106,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/AppData/Local/tauri
-          key: Windows-tauri-tools-${{ hashFiles('crates/xtask/src/windows.rs', 'crates/alolite-desktop/tauri.conf.json') }}
+          key: ${{ inputs.cache-key-prefix || 'build' }}-Windows-tauri-tools-${{ hashFiles('crates/xtask/src/windows.rs', 'crates/alolite-desktop/tauri.conf.json') }}
           restore-keys: |
-            Windows-tauri-tools-
+            ${{ inputs.cache-key-prefix || 'build' }}-Windows-tauri-tools-
 
       - name: Package
         run: cargo xtask package-windows --verify

@@ -170,8 +170,11 @@ impl AppSettings {
     }
 
     pub fn save(&self, path: impl AsRef<Path>) {
+        let path = path.as_ref();
         if let Ok(json) = serde_json::to_string_pretty(self) {
-            if let Err(err) = std::fs::write(path.as_ref(), json) {
+            if let Err(err) = crate::common::data_dir::ensure_parent_dir(path).and_then(|()| {
+                crate::common::data_dir::write_private_atomic(path, json.as_bytes())
+            }) {
                 crate::logger::log_error("settings", &format!("save settings: {err}"));
             }
         }

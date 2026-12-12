@@ -3,7 +3,7 @@
     reason = "Real-time video RTP loop ignores dropped worker/hub sends"
 )]
 
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Instant;
@@ -29,6 +29,7 @@ pub(super) struct VideoSessionConfig {
     pub(super) uid: u32,
     pub(super) peer_uid: u32,
     pub(super) audio_mode: CallAudioMode,
+    pub(super) stop: Arc<AtomicBool>,
     pub(super) srtp_key: Option<SrtpKeyMaterial>,
     pub(super) init_camera: Option<String>,
     pub(super) init_camera_enabled: bool,
@@ -58,6 +59,7 @@ pub(super) struct VideoMediaSession {
     uid: u32,
     peer_uid: u32,
     audio_mode: CallAudioMode,
+    stop_flag: Arc<AtomicBool>,
     camera_enabled: bool,
     selected_camera_id: Option<String>,
     video_camera: Option<Box<dyn CameraBackend>>,
@@ -106,6 +108,7 @@ impl VideoMediaSession {
         // Dedicated video encode worker thread (keeps 1080p encode off the 20 ms Opus select! loop).
         let (enc_job_tx, enc_job_rx) = std::sync::mpsc::sync_channel::<(VideoFrame, bool, u32)>(2);
         let (enc_out_tx, enc_out_rx) = mpsc::channel::<EncodedVideoFrame>(4);
+        let enc_stop = Arc::clone(&config.stop);
         let enc_thread_guard = teardown::track_thread();
         if let Ok(jh) = std::thread::Builder::new()
             .name("alolite-video-enc".to_string())
@@ -114,7 +117,13 @@ impl VideoMediaSession {
                 let mut encoder: Option<Box<dyn VideoEncoderBackend>> = None;
                 let mut dims = (0u32, 0u32);
                 let mut bitrate = 0u32;
-                while let Ok((frame, force_key, target_bps)) = enc_job_rx.recv() {
+                while !enc_stop.load(Ordering::Acquire) {
+                    let Ok((frame, force_key, target_bps)) = enc_job_rx.recv() else {
+                        break;
+                    };
+                    if enc_stop.load(Ordering::Acquire) {
+                        break;
+                    }
                     if encoder.is_none() || dims != (frame.width, frame.height) {
                         encoder = Some(create_video_encoder_with_size(
                             frame.width,
@@ -146,13 +155,20 @@ impl VideoMediaSession {
         // Dedicated video decode worker thread (used when WebCodecs passthrough is inactive).
         let (dec_job_tx, dec_job_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(4);
         let dec_hub = Arc::clone(&config.video_hub);
+        let dec_stop = Arc::clone(&config.stop);
         let dec_thread_guard = teardown::track_thread();
         if let Ok(jh) = std::thread::Builder::new()
             .name("alolite-video-dec".to_string())
             .spawn(move || {
                 let _guard = dec_thread_guard;
                 let mut decoder = create_video_decoder();
-                while let Ok(annex_b) = dec_job_rx.recv() {
+                while !dec_stop.load(Ordering::Acquire) {
+                    let Ok(annex_b) = dec_job_rx.recv() else {
+                        break;
+                    };
+                    if dec_stop.load(Ordering::Acquire) {
+                        break;
+                    }
                     if let Ok(Some(frame)) = decoder.decode_annex_b_frame(&annex_b) {
                         let _ = dec_hub.publish_yuv(false, &frame);
                     }
@@ -166,6 +182,7 @@ impl VideoMediaSession {
             uid: config.uid,
             peer_uid: config.peer_uid,
             audio_mode: config.audio_mode,
+            stop_flag: config.stop,
             camera_enabled: config.init_camera_enabled,
             selected_camera_id: config.init_camera,
             video_camera,
@@ -412,9 +429,12 @@ impl VideoMediaSession {
         }
     }
 
-    pub(super) fn shutdown(&mut self) {
+    pub(super) fn shutdown(&mut self) -> Option<Box<dyn CameraBackend>> {
+        self.stop_flag.store(true, Ordering::Release);
         self.enc_job_tx.take();
         self.dec_job_tx.take();
+        self.video_pacer.clear();
+        self.video_camera.take()
     }
 
     fn maybe_build_pli(&mut self, now_ms: u64, p2p: &mut P2pController) -> Option<P2pOutbound> {
@@ -426,5 +446,11 @@ impl VideoMediaSession {
             self.rx_pli_suppressed += 1;
             None
         }
+    }
+}
+
+impl Drop for VideoMediaSession {
+    fn drop(&mut self) {
+        let _ = self.shutdown();
     }
 }

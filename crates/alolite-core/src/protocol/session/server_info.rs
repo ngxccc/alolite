@@ -112,8 +112,10 @@ impl ServerInfoWireData {
             .map(|arr| {
                 arr.iter()
                     .filter_map(Value::as_str)
-                    .map(|s| s.trim_end_matches('/').to_string())
-                    .filter(|s| s.starts_with("wss://") || s.starts_with("ws://"))
+                    .map(|s| s.trim().trim_end_matches('/').to_string())
+                    .filter(|s| {
+                        s.starts_with("wss://") && crate::endpoints::is_zalo_cookie_host(s)
+                    })
                     .collect()
             })
             .unwrap_or_default()
@@ -250,10 +252,20 @@ impl Session {
     }
 
     pub fn apply_server_info_wire(&mut self, info: &ServerInfoWireData) {
-        if let Some(host) = info.zpw_chts_new.as_ref().and_then(domains::first_url) {
+        if let Some(host) = info
+            .zpw_chts_new
+            .as_ref()
+            .and_then(domains::first_url)
+            .filter(|h| crate::endpoints::is_zalo_cookie_host(h))
+        {
             self.domains.lp_chat = host;
         }
-        if let Some(host) = info.zpw_ctrs_new.as_ref().and_then(domains::first_url) {
+        if let Some(host) = info
+            .zpw_ctrs_new
+            .as_ref()
+            .and_then(domains::first_url)
+            .filter(|h| crate::endpoints::is_zalo_cookie_host(h))
+        {
             self.domains.lp_control = host;
         }
         let ws_list = info.ws_endpoints();
@@ -388,5 +400,30 @@ mod tests {
             assert!(t.starts_with("/api/social/profile/me-v2?"));
             assert!(t.contains("&os=8"));
         }
+    }
+
+    #[test]
+    fn apply_server_info_rejects_non_zalo_and_insecure_hosts() {
+        let mut s = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+        )
+        .unwrap();
+        let orig_lp_chat = s.domains.lp_chat.clone();
+        let orig_lp_control = s.domains.lp_control.clone();
+        s.apply_server_info(&serde_json::json!({
+            "zpw_chts_new": ["http://p7-msg-chat.zaloapp.com", "https://evil.example.com"],
+            "zpw_ctrs_new": ["https://zalo.me.attacker.com"],
+            "zpw_ws": [
+                "ws://ws1-msg.chat.zalo.me",
+                "wss://evil.example.com",
+                "wss://ws8-msg.chat.zalo.me"
+            ],
+        }));
+
+        assert_eq!(s.domains.lp_chat, orig_lp_chat);
+        assert_eq!(s.domains.lp_control, orig_lp_control);
+        assert_eq!(s.domains.ws, vec!["wss://ws8-msg.chat.zalo.me"]);
     }
 }

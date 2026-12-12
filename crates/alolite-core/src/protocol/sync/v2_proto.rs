@@ -9,29 +9,51 @@ pub struct SyncV2Keys {
     pub ek_priv: String,
 }
 
-/// Generates a 33-byte (`0x05` DJB curve prefix + 32-byte clamped key) Base64 public key for Sync V2.
-pub fn generate_sync_v2_ed25519_public_key(domain_tag: u8) -> String {
+fn fill_csprng(buf: &mut [u8]) -> Result<()> {
+    getrandom::fill(buf).map_err(|err| anyhow::anyhow!("CSPRNG failure: {err}"))
+}
+
+fn csprng_hex(hex_len: usize) -> Result<String> {
+    let byte_len = hex_len.div_ceil(2);
+    let mut bytes = vec![0u8; byte_len];
+    fill_csprng(&mut bytes)?;
+    let mut hex = crate::common::hex_lower(&bytes);
+    hex.truncate(hex_len);
+    Ok(hex)
+}
+
+fn generate_sync_v2_ed25519_public_key_checked(domain_tag: u8) -> Result<String> {
     use base64::Engine;
     use sha2::{Digest, Sha256};
 
-    let seed = crate::param_cipher::random_hex(32);
+    let mut seed = [0u8; 32];
+    fill_csprng(&mut seed)?;
     let mut hasher = Sha256::new();
     hasher.update([domain_tag]);
-    hasher.update(seed.as_bytes());
+    hasher.update(seed);
     let digest = hasher.finalize();
     let mut raw = [0u8; 33];
     raw[0] = 0x05;
     raw[1..].copy_from_slice(&digest);
     raw[1] &= 0xF8;
     raw[32] = (raw[32] & 0x7F) | 0x40;
-    base64::engine::general_purpose::STANDARD.encode(raw)
+    Ok(base64::engine::general_purpose::STANDARD.encode(raw))
+}
+
+/// Generates a 33-byte (`0x05` DJB curve prefix + 32-byte clamped key) Base64 public key for Sync V2.
+#[allow(
+    clippy::expect_used,
+    reason = "OS CSPRNG is required for Sync V2 key generation"
+)]
+pub fn generate_sync_v2_ed25519_public_key(domain_tag: u8) -> String {
+    generate_sync_v2_ed25519_public_key_checked(domain_tag).expect("OS CSPRNG unavailable")
 }
 
 pub fn generate_sync_v2_keys() -> Result<SyncV2Keys> {
-    let ik_pub = generate_sync_v2_ed25519_public_key(0xA1);
-    let ek_pub = generate_sync_v2_ed25519_public_key(0xB2);
-    let ik_priv = crate::param_cipher::random_hex(32);
-    let ek_priv = crate::param_cipher::random_hex(32);
+    let ik_pub = generate_sync_v2_ed25519_public_key_checked(0xA1)?;
+    let ek_pub = generate_sync_v2_ed25519_public_key_checked(0xB2)?;
+    let ik_priv = csprng_hex(32)?;
+    let ek_priv = csprng_hex(32)?;
     Ok(SyncV2Keys {
         ik_pub,
         ik_priv,
@@ -59,11 +81,17 @@ pub struct ParsedProtoPartition {
 
 fn parse_vli(buf: &[u8], mut offset: usize) -> Option<(u64, usize)> {
     let mut result: u64 = 0;
-    let mut shift = 0;
+    let mut shift: u32 = 0;
     while offset < buf.len() {
         let b = buf[offset];
-        offset += 1;
-        result |= ((b & 0x7F) as u64) << shift;
+        offset = offset.checked_add(1)?;
+        let low = u64::from(b & 0x7F);
+        // 64-bit protobuf varint holds at most 10 bytes, and the 10th byte can only carry bit 63 (0 or 1).
+        if shift == 63 && low > 1 {
+            return None;
+        }
+        let shifted = low.checked_shl(shift)?;
+        result |= shifted;
         if (b & 0x80) == 0 {
             return Some((result, offset));
         }
@@ -73,6 +101,22 @@ fn parse_vli(buf: &[u8], mut offset: usize) -> Option<(u64, usize)> {
         }
     }
     None
+}
+
+fn take_length_delimited(buf: &[u8], offset: usize) -> Option<(&[u8], usize)> {
+    let (len_u64, start) = parse_vli(buf, offset)?;
+    let len = usize::try_from(len_u64).ok()?;
+    let end = start.checked_add(len)?;
+    let slice = buf.get(start..end)?;
+    Some((slice, end))
+}
+
+fn skip_fixed(buf: &[u8], offset: usize, width: usize) -> Option<usize> {
+    let end = offset.checked_add(width)?;
+    if end > buf.len() {
+        return None;
+    }
+    Some(end)
 }
 
 fn parse_message(buf: &[u8]) -> Option<ParsedProtoMsg> {
@@ -96,14 +140,8 @@ fn parse_message(buf: &[u8]) -> Option<ParsedProtoMsg> {
                 }
             }
             2 => {
-                let (len, next) = parse_vli(buf, offset)?;
+                let (bytes, next) = take_length_delimited(buf, offset)?;
                 offset = next;
-                let len = len as usize;
-                if offset + len > buf.len() {
-                    return None;
-                }
-                let bytes = &buf[offset..offset + len];
-                offset += len;
                 match field_num {
                     1 => msg.sender_id = String::from_utf8_lossy(bytes).into_owned(),
                     6 => msg.global_id = String::from_utf8_lossy(bytes).into_owned(),
@@ -111,8 +149,8 @@ fn parse_message(buf: &[u8]) -> Option<ParsedProtoMsg> {
                     _ => {}
                 }
             }
-            1 => offset += 8,
-            5 => offset += 4,
+            1 => offset = skip_fixed(buf, offset, 8)?,
+            5 => offset = skip_fixed(buf, offset, 4)?,
             _ => return None,
         }
     }
@@ -129,35 +167,27 @@ fn parse_partition(buf: &[u8]) -> Option<ParsedProtoPartition> {
         let wire_type = tag & 0x07;
         match (field_num, wire_type) {
             (1, 2) => {
-                let (len, next) = parse_vli(buf, offset)?;
+                let (bytes, next) = take_length_delimited(buf, offset)?;
+                part.id = String::from_utf8_lossy(bytes).into_owned();
                 offset = next;
-                let len = len as usize;
-                if offset + len > buf.len() {
-                    return None;
-                }
-                part.id = String::from_utf8_lossy(&buf[offset..offset + len]).into_owned();
-                offset += len;
             }
             (2, 2) => {
-                let (len, next) = parse_vli(buf, offset)?;
-                offset = next;
-                let len = len as usize;
-                if offset + len > buf.len() {
-                    return None;
-                }
-                if let Some(m) = parse_message(&buf[offset..offset + len]) {
+                let (bytes, next) = take_length_delimited(buf, offset)?;
+                if let Some(m) = parse_message(bytes) {
                     part.messages.push(m);
                 }
-                offset += len;
+                offset = next;
             }
             (_, 0) => {
                 let (_, next) = parse_vli(buf, offset)?;
                 offset = next;
             }
             (_, 2) => {
-                let (len, next) = parse_vli(buf, offset)?;
-                offset = next + len as usize;
+                let (_, next) = take_length_delimited(buf, offset)?;
+                offset = next;
             }
+            (_, 1) => offset = skip_fixed(buf, offset, 8)?,
+            (_, 5) => offset = skip_fixed(buf, offset, 4)?,
             _ => return None,
         }
     }
@@ -174,25 +204,22 @@ pub fn parse_sync_chunk(buf: &[u8]) -> Option<Vec<ParsedProtoPartition>> {
         let wire_type = tag & 0x07;
         match (field_num, wire_type) {
             (2, 2) => {
-                let (len, next) = parse_vli(buf, offset)?;
-                offset = next;
-                let len = len as usize;
-                if offset + len > buf.len() {
-                    return None;
-                }
-                if let Some(p) = parse_partition(&buf[offset..offset + len]) {
+                let (bytes, next) = take_length_delimited(buf, offset)?;
+                if let Some(p) = parse_partition(bytes) {
                     parts.push(p);
                 }
-                offset += len;
+                offset = next;
             }
             (_, 0) => {
                 let (_, next) = parse_vli(buf, offset)?;
                 offset = next;
             }
             (_, 2) => {
-                let (len, next) = parse_vli(buf, offset)?;
-                offset = next + len as usize;
+                let (_, next) = take_length_delimited(buf, offset)?;
+                offset = next;
             }
+            (_, 1) => offset = skip_fixed(buf, offset, 8)?,
+            (_, 5) => offset = skip_fixed(buf, offset, 4)?,
             _ => return None,
         }
     }
@@ -215,5 +242,44 @@ mod tests {
             .unwrap();
         assert_eq!(raw.len(), 33);
         assert_eq!(raw[0], 0x05);
+    }
+
+    #[test]
+    fn parse_vli_rejects_overlong_and_overflowing_varints() {
+        // Max valid u64 varint: nine 0xFF bytes followed by 0x01.
+        let max_u64 = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01];
+        assert_eq!(parse_vli(&max_u64, 0), Some((u64::MAX, 10)));
+
+        // 10th byte > 1 overflows u64 and must be rejected.
+        let overflow_10th = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02];
+        assert_eq!(parse_vli(&overflow_10th, 0), None);
+
+        // 11-byte varint must be rejected.
+        let overlong = [0x80; 11];
+        assert_eq!(parse_vli(&overlong, 0), None);
+    }
+
+    #[test]
+    fn parse_sync_chunk_rejects_overflowing_lengths_and_truncated_fixed_fields() {
+        // Field 3, wire_type 2 (unknown length-delimited) with len = u64::MAX.
+        let mut huge_len = vec![(3 << 3) | 2];
+        huge_len.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01]);
+        assert!(parse_sync_chunk(&huge_len).is_none());
+
+        // Truncated fixed64 in parse_message (field 1, wire_type 1, only 3 bytes).
+        assert!(parse_message(&[(1 << 3) | 1, 0, 0, 0]).is_none());
+        // Truncated fixed32 in parse_message (field 1, wire_type 5, only 2 bytes).
+        assert!(parse_message(&[(1 << 3) | 5, 0, 0]).is_none());
+    }
+
+    #[test]
+    fn generate_sync_v2_keys_produces_distinct_csprng_material() {
+        let a = generate_sync_v2_keys().unwrap();
+        let b = generate_sync_v2_keys().unwrap();
+        assert_eq!(a.ik_priv.len(), 32);
+        assert_eq!(a.ek_priv.len(), 32);
+        assert_ne!(a.ik_priv, b.ik_priv);
+        assert_ne!(a.ek_priv, b.ek_priv);
+        assert_ne!(a.ik_pub, b.ik_pub);
     }
 }

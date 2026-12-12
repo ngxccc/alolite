@@ -1189,16 +1189,29 @@ impl CoreEngine {
 
     pub async fn delete_saved_account(&self, uin: &str) -> anyhow::Result<()> {
         let valid_uin = crate::common::data_dir::validate_account_id(uin)?.to_string();
-        if self.store.active_uin() == valid_uin {
-            self.store.bump_epoch();
+        let is_active = {
+            let s = self.lock_session();
+            let sess_uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or_default();
+            sess_uin == valid_uin || self.store.active_uin() == valid_uin
+        };
+        if is_active {
+            self.teardown_account_state(TeardownKind::Logout).await;
+            {
+                let mut s = self.lock_session();
+                s.logout();
+            }
         }
         let store = self.store.clone();
         let paths = self.paths.clone();
-        tokio::task::spawn_blocking(move || {
+        let res = tokio::task::spawn_blocking(move || {
             store.invalidate_pool_for_uin_blocking(&valid_uin);
             svc_delete_saved_account(&paths, &valid_uin)
         })
         .await
-        .map_err(|e| anyhow::anyhow!("delete saved account task failed: {e}"))?
+        .map_err(|e| anyhow::anyhow!("delete saved account task failed: {e}"))?;
+        if is_active && res.is_ok() {
+            self.emit(CoreEvent::LoggedOut);
+        }
+        res
     }
 }

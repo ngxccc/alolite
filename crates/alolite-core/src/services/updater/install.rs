@@ -80,8 +80,31 @@ struct PreparedInstall {
 
 impl PreparedInstall {
     fn finish(mut self, launch: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
-        fs::rename(&self.stage, &self.destination)
-            .map_err(|error| format!("Thay thế gói cập nhật thất bại: {error}"))?;
+        #[cfg(target_os = "windows")]
+        {
+            if let Some(backup) = &self.backup {
+                // On Windows, a running executable cannot be overwritten in-place,
+                // so displace the existing target into the private backup slot first.
+                fs::rename(&self.destination, backup)
+                    .map_err(|error| format!("Di chuyển gói cập nhật cũ thất bại: {error}"))?;
+                if let Err(error) = fs::rename(&self.stage, &self.destination) {
+                    #[allow(
+                        clippy::let_underscore_must_use,
+                        reason = "best-effort restore after rename failure"
+                    )]
+                    let _ = fs::rename(backup, &self.destination);
+                    return Err(format!("Thay thế gói cập nhật thất bại: {error}"));
+                }
+            } else {
+                fs::rename(&self.stage, &self.destination)
+                    .map_err(|error| format!("Thay thế gói cập nhật thất bại: {error}"))?;
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            fs::rename(&self.stage, &self.destination)
+                .map_err(|error| format!("Thay thế gói cập nhật thất bại: {error}"))?;
+        }
         self.installed = true;
         if let Err(error) = launch(&self.destination) {
             self.rollback().map_err(|rollback| {

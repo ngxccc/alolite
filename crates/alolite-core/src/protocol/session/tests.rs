@@ -88,7 +88,7 @@ fn apply_server_info_takes_long_polling_hosts_from_the_server() {
         "zpw_ws": ["wss://ws7-msg.chat.zalo.me"],
         "zpw_service_map_v3": {
             "friend": ["https://tt-friend-wpa.zaloapp.com"],
-            "group_cloud_message": ["https://tt-group-cm.example.test"],
+            "group_cloud_message": ["https://tt-group-cm.zaloapp.com"],
         },
     }));
 
@@ -96,7 +96,7 @@ fn apply_server_info_takes_long_polling_hosts_from_the_server() {
     assert_eq!(s.domains.lp_control, "https://p7-ctl-chat.zaloapp.com");
     assert_eq!(s.domains.ws, vec!["wss://ws7-msg.chat.zalo.me"]);
     assert_eq!(s.domains.friend, "https://tt-friend-wpa.chat.zalo.me");
-    assert_eq!(s.domains.cloud_msg, "https://tt-group-cm.example.test");
+    assert_eq!(s.domains.cloud_msg, "https://tt-group-cm.zaloapp.com");
 }
 
 #[tokio::test]

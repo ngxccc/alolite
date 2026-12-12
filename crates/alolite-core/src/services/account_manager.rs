@@ -73,7 +73,7 @@ pub fn list_saved_accounts(paths: &AppPaths, current_uin: &str) -> Vec<AccountPr
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or_default();
-            if file_stem.ends_with("_threads") {
+            if file_stem.ends_with("_threads") || file_stem.ends_with("_settings") {
                 continue;
             }
             if let Ok(text) = std::fs::read_to_string(&path) {
@@ -162,6 +162,16 @@ pub fn switch_to_account(paths: &AppPaths, current_uin: &str, target_uin: &str) 
     Ok(())
 }
 
+fn session_file_belongs_to_uin(session_path: &std::path::Path, uin: &str) -> bool {
+    let Ok(raw) = std::fs::read(session_path) else {
+        return false;
+    };
+    let Ok(persisted) = serde_json::from_slice::<PersistedSessionWireData>(&raw) else {
+        return false;
+    };
+    persisted.login.as_ref().is_some_and(|l| l.uin() == uin)
+}
+
 pub fn delete_saved_account(paths: &AppPaths, uin: &str) -> Result<()> {
     let uin = validate_account_id(uin)?;
     let db_path = paths.account_history_db(uin);
@@ -169,17 +179,27 @@ pub fn delete_saved_account(paths: &AppPaths, uin: &str) -> Result<()> {
     wal.push("-wal");
     let mut shm = db_path.as_os_str().to_os_string();
     shm.push("-shm");
+    let mut journal = db_path.as_os_str().to_os_string();
+    journal.push("-journal");
+    let active_session_path = paths.session_file();
+    let clear_active_session = session_file_belongs_to_uin(&active_session_path, uin);
     #[allow(
         clippy::let_underscore_must_use,
         reason = "best-effort account artifact removal; missing files are expected"
     )]
     {
         let _ = std::fs::remove_file(paths.account_session_file(uin));
+        let _ = std::fs::remove_file(paths.account_settings_file(uin));
         let _ = std::fs::remove_file(paths.account_threads_cache_file(uin));
         let _ = std::fs::remove_file(paths.account_hidden_pin_file(uin));
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_file(wal);
         let _ = std::fs::remove_file(shm);
+        let _ = std::fs::remove_file(journal);
+        if clear_active_session {
+            let _ = std::fs::remove_file(&active_session_path);
+            let _ = std::fs::remove_file(paths.threads_cache_file());
+        }
     }
     Ok(())
 }
@@ -292,5 +312,50 @@ mod tests {
             std::fs::read(paths.account_history_db("222")).unwrap(),
             b"db-b"
         );
+    }
+
+    #[test]
+    fn delete_saved_account_removes_settings_sidecars_and_matching_active_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path());
+        std::fs::create_dir_all(paths.accounts_dir()).unwrap();
+
+        let sess_a = r#"{"login":{"uin":"111","display_name":"Acc A"}}"#;
+        let sess_b = r#"{"login":{"uin":"222","display_name":"Acc B"}}"#;
+        std::fs::write(paths.session_file(), sess_a).unwrap();
+        std::fs::write(paths.threads_cache_file(), b"global-threads").unwrap();
+        std::fs::write(paths.account_session_file("111"), sess_a).unwrap();
+        std::fs::write(paths.account_settings_file("111"), b"{}").unwrap();
+        std::fs::write(paths.account_threads_cache_file("111"), b"threads-a").unwrap();
+        std::fs::write(paths.account_hidden_pin_file("111"), b"pin-a").unwrap();
+        let db_a = paths.account_history_db("111");
+        std::fs::write(&db_a, b"db-a").unwrap();
+        let mut wal_a = db_a.as_os_str().to_os_string();
+        wal_a.push("-wal");
+        let mut shm_a = db_a.as_os_str().to_os_string();
+        shm_a.push("-shm");
+        std::fs::write(&wal_a, b"wal-a").unwrap();
+        std::fs::write(&shm_a, b"shm-a").unwrap();
+
+        std::fs::write(paths.account_session_file("222"), sess_b).unwrap();
+        std::fs::write(paths.account_settings_file("222"), b"{}").unwrap();
+
+        // Deleting account 222 leaves active session.json (which belongs to 111) intact.
+        delete_saved_account(&paths, "222").unwrap();
+        assert!(!paths.account_session_file("222").exists());
+        assert!(!paths.account_settings_file("222").exists());
+        assert!(paths.session_file().exists());
+
+        // Deleting account 111 removes all per-account artifacts and matching active session.json.
+        delete_saved_account(&paths, "111").unwrap();
+        assert!(!paths.account_session_file("111").exists());
+        assert!(!paths.account_settings_file("111").exists());
+        assert!(!paths.account_threads_cache_file("111").exists());
+        assert!(!paths.account_hidden_pin_file("111").exists());
+        assert!(!db_a.exists());
+        assert!(!std::path::Path::new(&wal_a).exists());
+        assert!(!std::path::Path::new(&shm_a).exists());
+        assert!(!paths.session_file().exists());
+        assert!(!paths.threads_cache_file().exists());
     }
 }

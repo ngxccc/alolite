@@ -285,7 +285,7 @@ export function VideoMessageMedia({
           onClick={() => {
             if (!inlineVideoSupported) {
               if (blockedClick) {
-                void getIpcClient().openExternalUrl(videoUrl);
+                void openSafeExternalUrl(videoUrl);
               } else {
                 setBlockedClick(true);
                 onNotify(unsupportedMessage);

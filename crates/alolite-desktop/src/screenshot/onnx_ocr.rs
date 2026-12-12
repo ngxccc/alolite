@@ -1,5 +1,9 @@
 use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::future::Future;
+use std::io::Cursor;
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -7,16 +11,23 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use image::imageops::FilterType;
-use image::{ImageFormat, RgbImage};
+use image::{ImageFormat, ImageReader, Limits, RgbImage};
 use ort::session::Session;
 use ort::value::Tensor;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
-use super::ocr::{normalize_ocr_text, OcrBackend, OcrError, OcrLineDto, OcrProgressDto, OcrResult};
-use super::ort_runtime::{ensure_runtime_dylib, find_cached_runtime_dylib};
+use super::ocr::{
+    normalize_ocr_text, validate_ocr_image_dimensions, OcrBackend, OcrError, OcrLineDto,
+    OcrProgressDto, OcrResult, MAX_OCR_IMAGE_DIMENSION, MAX_OCR_IMAGE_PIXELS,
+};
+use super::ort_runtime::{
+    ensure_runtime_dylib, find_cached_runtime_dylib, verify_runtime_dylib_before_load,
+};
+use super::MAX_SCREENSHOT_BYTES;
 
 const MODEL_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(90);
+const MAX_OCR_DECODE_ALLOC_BYTES: u64 = MAX_OCR_IMAGE_PIXELS * 4 * 2;
 const DET_MAX_SIDE: u32 = 960;
 const DET_BIN_THRESH: f32 = 0.30;
 const DET_BOX_THRESH: f32 = 0.50;
@@ -115,38 +126,101 @@ impl OcrBackend for OnnxOcrBackend {
     }
 }
 
-pub fn ocr_cache_dir() -> PathBuf {
+fn non_empty_env(val: Option<OsString>) -> Option<PathBuf> {
+    val.filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+fn resolve_ocr_cache_dir_from_env(
+    local_app_data: Option<OsString>,
+    user_profile: Option<OsString>,
+    xdg_cache_home: Option<OsString>,
+    home: Option<OsString>,
+) -> Result<PathBuf, OcrError> {
     #[cfg(target_os = "windows")]
     {
-        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            return PathBuf::from(local)
+        let _ = (&xdg_cache_home, &home);
+        if let Some(local) = non_empty_env(local_app_data) {
+            return Ok(local.join("alolite").join("cache").join("ocr"));
+        }
+        if let Some(profile) = non_empty_env(user_profile) {
+            return Ok(profile
+                .join("AppData")
+                .join("Local")
                 .join("alolite")
                 .join("cache")
-                .join("ocr");
+                .join("ocr"));
         }
     }
     #[cfg(target_os = "macos")]
     {
-        if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home)
+        let _ = (&local_app_data, &user_profile, &xdg_cache_home);
+        if let Some(home_dir) = non_empty_env(home) {
+            return Ok(home_dir
                 .join("Library")
                 .join("Caches")
                 .join("alolite")
-                .join("ocr");
+                .join("ocr"));
         }
     }
-    if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME") {
-        if !xdg.is_empty() {
-            return PathBuf::from(xdg).join("alolite").join("ocr");
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let _ = (&local_app_data, &user_profile);
+        if let Some(xdg) = non_empty_env(xdg_cache_home) {
+            return Ok(xdg.join("alolite").join("ocr"));
+        }
+        if let Some(home_dir) = non_empty_env(home) {
+            return Ok(home_dir.join(".cache").join("alolite").join("ocr"));
         }
     }
-    if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home)
-            .join(".cache")
-            .join("alolite")
-            .join("ocr");
+    Err(OcrError::ExecutionFailed(
+        "Không thể xác định thư mục cache riêng của người dùng cho OCR.".to_string(),
+    ))
+}
+
+pub fn ocr_cache_dir() -> Result<PathBuf, OcrError> {
+    resolve_ocr_cache_dir_from_env(
+        std::env::var_os("LOCALAPPDATA"),
+        std::env::var_os("USERPROFILE"),
+        std::env::var_os("XDG_CACHE_HOME"),
+        std::env::var_os("HOME"),
+    )
+}
+
+fn ensure_private_cache_dir(dir: &Path) -> Result<(), OcrError> {
+    #[cfg(unix)]
+    {
+        if let Err(err) = std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+        {
+            if err.kind() != std::io::ErrorKind::AlreadyExists {
+                return Err(OcrError::ExecutionFailed(format!(
+                    "Không thể tạo thư mục cache OCR: {err}"
+                )));
+            }
+        }
+        let meta = std::fs::symlink_metadata(dir).map_err(|err| {
+            OcrError::ExecutionFailed(format!("Không thể kiểm tra thư mục cache OCR: {err}"))
+        })?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err(OcrError::ExecutionFailed(
+                "Đường dẫn thư mục cache OCR không hợp lệ.".to_string(),
+            ));
+        }
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|err| {
+            OcrError::ExecutionFailed(format!(
+                "Không thể đặt quyền truy cập thư mục cache OCR: {err}"
+            ))
+        })?;
+        Ok(())
     }
-    std::env::temp_dir().join("alolite").join("ocr")
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(dir).map_err(|err| {
+            OcrError::ExecutionFailed(format!("Không thể tạo thư mục cache OCR: {err}"))
+        })
+    }
 }
 
 async fn ensure_models_with_progress(
@@ -156,7 +230,7 @@ async fn ensure_models_with_progress(
     if cancel.load(Ordering::Relaxed) {
         return Err(OcrError::Cancelled);
     }
-    let dir = ocr_cache_dir();
+    let dir = ocr_cache_dir()?;
     let det_path = dir.join(DET_MODEL.filename);
     let rec_path = dir.join(REC_MODEL.filename);
 
@@ -173,9 +247,7 @@ async fn ensure_models_with_progress(
     if cancel.load(Ordering::Relaxed) {
         return Err(OcrError::Cancelled);
     }
-    tokio::fs::create_dir_all(&dir).await.map_err(|err| {
-        OcrError::ExecutionFailed(format!("Không thể tạo thư mục cache OCR: {err}"))
-    })?;
+    ensure_private_cache_dir(&dir)?;
 
     let runtime_path = ensure_runtime_dylib(&dir, cancel, on_progress).await?;
 
@@ -347,6 +419,7 @@ fn get_or_init_sessions(
     if let Some(m) = SESSIONS.get() {
         return Ok(m);
     }
+    verify_runtime_dylib_before_load(runtime_path)?;
     let env = ort::init_from(runtime_path)
         .map_err(|err| {
             OcrError::ExecutionFailed(format!("Không thể nạp thư viện ONNX Runtime: {err}"))
@@ -371,15 +444,38 @@ fn get_or_init_sessions(
         .ok_or_else(|| OcrError::ExecutionFailed("Không thể khởi tạo phiên ONNX.".to_string()))
 }
 
+fn decode_bounded_ocr_png(png_bytes: &[u8]) -> Result<RgbImage, OcrError> {
+    if png_bytes.is_empty() || png_bytes.len() > MAX_SCREENSHOT_BYTES {
+        return Err(OcrError::InvalidImage(
+            "Ảnh chụp màn hình không hợp lệ hoặc vượt quá giới hạn 20 MiB.".to_string(),
+        ));
+    }
+    let (width, height) = ImageReader::with_format(Cursor::new(png_bytes), ImageFormat::Png)
+        .into_dimensions()
+        .map_err(|err| OcrError::InvalidImage(format!("Không thể đọc kích thước ảnh PNG: {err}")))?;
+    validate_ocr_image_dimensions(width, height)?;
+
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_OCR_IMAGE_DIMENSION);
+    limits.max_image_height = Some(MAX_OCR_IMAGE_DIMENSION);
+    limits.max_alloc = Some(MAX_OCR_DECODE_ALLOC_BYTES);
+
+    let mut reader = ImageReader::with_format(Cursor::new(png_bytes), ImageFormat::Png);
+    reader.limits(limits);
+    let img = reader
+        .decode()
+        .map_err(|err| OcrError::InvalidImage(format!("Không thể giải mã ảnh PNG: {err}")))?;
+    validate_ocr_image_dimensions(img.width(), img.height())?;
+    Ok(img.to_rgb8())
+}
+
 fn run_onnx_blocking(
     png_bytes: &[u8],
     runtime_path: &Path,
     det_path: &Path,
     rec_path: &Path,
 ) -> Result<OcrResult, OcrError> {
-    let img = image::load_from_memory_with_format(png_bytes, ImageFormat::Png)
-        .map_err(|err| OcrError::InvalidImage(format!("Không thể giải mã ảnh PNG: {err}")))?
-        .to_rgb8();
+    let img = decode_bounded_ocr_png(png_bytes)?;
 
     let (det_input, det_h, det_w, scale_x, scale_y) = preprocess_det(&img);
     let det_tensor = Tensor::from_array(([1usize, 3, det_h as usize, det_w as usize], det_input))
@@ -650,6 +746,29 @@ pub fn ctc_greedy_decode(logits: &[f32], steps: usize, classes: usize) -> String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolve_ocr_cache_dir_fails_closed_without_tmp_fallback() {
+        assert!(resolve_ocr_cache_dir_from_env(None, None, None, None).is_err());
+        assert!(resolve_ocr_cache_dir_from_env(
+            Some(OsString::from("")),
+            Some(OsString::from("")),
+            Some(OsString::from("")),
+            Some(OsString::from("")),
+        )
+        .is_err());
+
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        {
+            let xdg = resolve_ocr_cache_dir_from_env(
+                None,
+                None,
+                Some(OsString::from("/home/alice/.cache")),
+                Some(OsString::from("/home/alice")),
+            );
+            assert_eq!(xdg, Ok(PathBuf::from("/home/alice/.cache/alolite/ocr")));
+        }
+    }
 
     #[test]
     fn ctc_greedy_decode_collapses_repeats_and_skips_blanks() {

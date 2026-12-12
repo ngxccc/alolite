@@ -10,7 +10,7 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 
 use super::actions::McpBackend;
-use super::rest::handle_rest_request_with;
+use super::rest::handle_rest_request_with_config;
 use crate::core::CoreEngine;
 use crate::logger::{self, LogLevel};
 
@@ -172,10 +172,23 @@ async fn write_http_reply<W: AsyncWrite + Unpin>(stream: &mut W, payload: &[u8])
     let _ = tokio::time::timeout(HTTP_WRITE_TIMEOUT, stream.write_all(payload)).await;
 }
 
+#[cfg(test)]
 pub(super) async fn handle_http_connection<S, B>(
     stream: &mut S,
     backend: &B,
     expected_token: Option<&str>,
+) where
+    S: AsyncRead + AsyncWrite + Unpin,
+    B: McpBackend + ?Sized,
+{
+    handle_http_connection_with_mode(stream, backend, expected_token, false).await;
+}
+
+pub(super) async fn handle_http_connection_with_mode<S, B>(
+    stream: &mut S,
+    backend: &B,
+    expected_token: Option<&str>,
+    read_only: bool,
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
     B: McpBackend + ?Sized,
@@ -232,12 +245,15 @@ pub(super) async fn handle_http_connection<S, B>(
     }
 
     let (status, json_val) =
-        handle_rest_request_with(backend, &req.method, &req.path, &req.body).await;
+        handle_rest_request_with_config(backend, &req.method, &req.path, &req.body, read_only)
+            .await;
     let status_text = match status {
         200 => "200 OK",
         202 => "202 Accepted",
         400 => "400 Bad Request",
+        403 => "403 Forbidden",
         404 => "404 Not Found",
+        429 => "429 Too Many Requests",
         _ => "500 Internal Server Error",
     };
     let body_str = serde_json::to_string(&json_val).unwrap_or_else(|_| "{}".into());
@@ -250,6 +266,16 @@ pub async fn serve_http_listener(
     listener: TcpListener,
     engine: Arc<CoreEngine>,
     expected_token: Option<String>,
+) -> Result<()> {
+    serve_http_listener_with_mode(listener, engine, expected_token, false).await
+}
+
+/// Like `serve_http_listener`, with optional `read_only` mode that rejects mutating REST/MCP actions.
+pub async fn serve_http_listener_with_mode(
+    listener: TcpListener,
+    engine: Arc<CoreEngine>,
+    expected_token: Option<String>,
+    read_only: bool,
 ) -> Result<()> {
     let client_slots = Arc::new(Semaphore::new(MAX_HTTP_CONNECTIONS));
     let mut client_tasks = JoinSet::new();
@@ -272,11 +298,27 @@ pub async fn serve_http_listener(
                 let tok = expected_token.clone();
                 client_tasks.spawn(async move {
                     let _permit = permit;
-                    handle_http_connection(&mut stream, eng.as_ref(), tok.as_deref()).await;
+                    handle_http_connection_with_mode(
+                        &mut stream,
+                        eng.as_ref(),
+                        tok.as_deref(),
+                        read_only,
+                    )
+                    .await;
                 });
             }
         }
     }
+}
+
+fn generate_ephemeral_bearer_token() -> String {
+    let mut bytes = [0u8; 32];
+    #[allow(
+        clippy::expect_used,
+        reason = "OS CSPRNG failure is unrecoverable when minting local HTTP bearer token"
+    )]
+    getrandom::fill(&mut bytes).expect("OS CSPRNG unavailable");
+    crate::common::hex_lower(&bytes)
 }
 
 fn resolve_local_http_token(env_token: Option<String>) -> String {
@@ -288,7 +330,7 @@ fn resolve_local_http_token(env_token: Option<String>) -> String {
                 LogLevel::Info,
                 "ALOLITE_API_TOKEN not set; local HTTP API requires an ephemeral Bearer token",
             );
-            crate::param_cipher::random_hex(64)
+            generate_ephemeral_bearer_token()
         }
     }
 }
@@ -297,7 +339,8 @@ pub async fn run_local_http_server(engine: Arc<CoreEngine>, port: u16) -> Result
     let bind_addr = format!("127.0.0.1:{port}");
     let listener = TcpListener::bind(&bind_addr).await?;
     let expected_token = resolve_local_http_token(std::env::var("ALOLITE_API_TOKEN").ok());
-    serve_http_listener(listener, engine, Some(expected_token)).await
+    let read_only = super::cli::read_only_from_env();
+    serve_http_listener_with_mode(listener, engine, Some(expected_token), read_only).await
 }
 
 #[cfg(test)]

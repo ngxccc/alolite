@@ -312,4 +312,49 @@ describe("deep-link action routing", () => {
     expect(useUIStore.getState().toast?.message).toBe("Chưa đăng nhập");
     expect(consumePendingDeepLinkPhoneLookup("0912345678")).toBe(false);
   });
+
+  it("blocks hidden threads even when hidden_chat_pin_configured is false", () => {
+    useSettingsStore.getState().setSettings(
+      makeSettings({
+        hidden_threads: ["1001"],
+        hidden_chat_pin_configured: false,
+      }),
+    );
+    useChatStore.getState().setThreads([makeThread("1001", false, true)]);
+
+    handleDeepLinkAction({ kind: "open_thread", thread_id: "1001", is_group: false });
+    expect(useChatStore.getState().selectedThreadId).toBeNull();
+    expect(useUIStore.getState().toast?.message).toContain("ẩn");
+  });
+
+  it("rejects malformed phone URIs and deduplicates/rate-limits lookupPhone bursts (L-01)", () => {
+    const lookups: string[] = [];
+    setIpcClient({
+      ...getIpcClient(),
+      lookupPhone: (phone) => {
+        lookups.push(phone);
+        return Promise.resolve();
+      },
+    });
+
+    // Malformed phones must not trigger IPC
+    for (const bad of ["", "123", "abc0912345678", "0912345678;drop", "12345678901234567890"]) {
+      handleDeepLinkAction({ kind: "lookup_phone", phone: bad });
+    }
+    expect(lookups).toEqual([]);
+    expect(useUIStore.getState().toast?.message).toContain("không hợp lệ");
+
+    // Duplicate same phone within cooldown is suppressed
+    handleDeepLinkAction({ kind: "lookup_phone", phone: "0912345678" });
+    handleDeepLinkAction({ kind: "lookup_phone", phone: "0912345678" });
+    expect(lookups).toEqual(["0912345678"]);
+
+    // Burst beyond 5 distinct phones in window is rate-limited
+    for (const phone of ["0911111111", "0922222222", "0933333333", "0944444444", "0955555555"]) {
+      handleDeepLinkAction({ kind: "lookup_phone", phone });
+    }
+    expect(lookups).toHaveLength(5);
+    expect(lookups).not.toContain("0955555555");
+    expect(useUIStore.getState().toast?.message).toContain("Quá nhiều");
+  });
 });

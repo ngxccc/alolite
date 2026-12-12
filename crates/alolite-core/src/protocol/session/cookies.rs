@@ -33,9 +33,14 @@ impl Session {
     }
 
     pub(crate) fn seed_wildcard_cookie(&self, name: &str, value: &str) {
+        let attrs = if name.eq_ignore_ascii_case("zpw_sek") {
+            "Secure; HttpOnly"
+        } else {
+            "Secure"
+        };
         for (bare, domain) in [("zalo.me", ".zalo.me"), ("zaloapp.com", ".zaloapp.com")] {
             if let Ok(url) = reqwest::Url::parse(&format!("https://{bare}")) {
-                let cookie = format!("{name}={value}; Domain={domain}; Path=/");
+                let cookie = format!("{name}={value}; Domain={domain}; Path=/; {attrs}");
                 self.jar.add_cookie_str(&cookie, &url);
             }
         }
@@ -68,12 +73,15 @@ impl Session {
             self.domains.sticker.as_str(),
         ]);
         for host in hosts {
+            if !crate::endpoints::is_zalo_cookie_host(host) {
+                continue;
+            }
             let bare = host.trim_start_matches("https://");
             if bare.ends_with("zalo.me") || bare.ends_with("zaloapp.com") {
                 continue;
             }
             if let Ok(url) = reqwest::Url::parse(host) {
-                let cookie = format!("zpw_sek={v}; Path=/");
+                let cookie = format!("zpw_sek={v}; Path=/; Secure; HttpOnly");
                 self.jar.add_cookie_str(&cookie, &url);
             }
         }

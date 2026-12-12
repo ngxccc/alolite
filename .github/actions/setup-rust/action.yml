@@ -23,7 +23,7 @@ inputs:
     required: false
     default: "true"
   sccache:
-    description: "Enable Mozilla sccache with GitHub Actions cache backend"
+    description: "Enable Mozilla sccache with local disk cache (never exports ACTIONS_RUNTIME_TOKEN to GITHUB_ENV)"
     required: false
     default: "false"
   gui-dependencies:
@@ -41,45 +41,14 @@ runs:
     # No cargo invocation allowed before this.
     # In a pre-built container, RUSTC_WRAPPER=sccache is already set,
     # so the very first `cargo` call (from rust-toolchain action or
-    # Swatinem/rust-cache) will start the sccache daemon. If the GHA
-    # cache URL isn't visible, the daemon fails and the job dies.
+    # Swatinem/rust-cache) will start the sccache daemon. Always disable
+    # the GHA backend so ACTIONS_RUNTIME_TOKEN is never exported to GITHUB_ENV.
     - name: Neutralize sccache if disabled
       if: inputs.sccache != 'true'
       shell: bash
       run: |
         echo "RUSTC_WRAPPER=" >> "$GITHUB_ENV"
         echo "SCCACHE_GHA_ENABLED=false" >> "$GITHUB_ENV"
-
-    # Export GitHub Actions runtime URLs and token to GITHUB_ENV so sccache GHA backend
-    # can authenticate in both host runners and container environments.
-    - name: Expose sccache GHA cache environment
-      id: sccache-gha-env
-      if: inputs.sccache == 'true'
-      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
-      with:
-        script: |
-          const token = process.env.ACTIONS_RUNTIME_TOKEN || '';
-          const resultsUrl = process.env.ACTIONS_RESULTS_URL || '';
-
-          // Force GitHub Actions Cache Service V2 to use ACTIONS_RESULTS_URL
-          // (matching mozilla-actions/sccache-action) and avoid deprecated V1 artifactcache endpoint.
-          core.exportVariable('ACTIONS_CACHE_SERVICE_V2', 'on');
-
-          if (resultsUrl) {
-            core.exportVariable('ACTIONS_RESULTS_URL', resultsUrl);
-          }
-          if (token) {
-            core.exportVariable('ACTIONS_RUNTIME_TOKEN', token);
-          }
-
-          if (resultsUrl && token) {
-            core.exportVariable('SCCACHE_GHA_ENABLED', 'true');
-            core.setOutput('gha_available', 'true');
-          } else {
-            core.warning('sccache: no ACTIONS_RESULTS_URL / ACTIONS_RUNTIME_TOKEN available — using local disk cache only');
-            core.exportVariable('SCCACHE_GHA_ENABLED', 'false');
-            core.setOutput('gha_available', 'false');
-          }
 
     # avoid `rustc --version` unguarded — if some wrapper path
     # ever routes through sccache, we don't want the probe step to die.
@@ -115,11 +84,9 @@ runs:
       run: |
         echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
         echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"
-        if [ "${{ steps.sccache-gha-env.outputs.gha_available }}" = "true" ]; then
-          echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
-        else
-          echo "SCCACHE_GHA_ENABLED=false" >> "$GITHUB_ENV"
-        fi
+        # Use local disk cache only; never export ACTIONS_RUNTIME_TOKEN to GITHUB_ENV.
+        # Remote caching across runs is handled by Swatinem/rust-cache.
+        echo "SCCACHE_GHA_ENABLED=false" >> "$GITHUB_ENV"
         if [ -z "${SCCACHE_PATH:-}" ] && [ "${RUNNER_OS:-}" != "Windows" ] && command -v sccache >/dev/null 2>&1; then
           echo "SCCACHE_PATH=$(command -v sccache)" >> "$GITHUB_ENV"
         fi

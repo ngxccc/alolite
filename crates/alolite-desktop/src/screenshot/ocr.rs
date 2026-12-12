@@ -1,6 +1,8 @@
 use std::fmt;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 use std::future::Future;
+#[cfg(target_os = "linux")]
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 #[cfg(any(target_os = "linux", target_os = "windows", test))]
 use std::path::Path;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -8,17 +10,27 @@ use std::path::PathBuf;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 use std::time::Duration;
 
 use base64::Engine;
 use serde::Serialize;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use tokio::io::AsyncWriteExt;
 
 use super::{validate_png_bytes, MAX_SCREENSHOT_BYTES};
 
+pub(crate) const MAX_OCR_IMAGE_DIMENSION: u32 = 16_384;
+pub(crate) const MAX_OCR_IMAGE_PIXELS: u64 = 64_000_000;
+
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 const OCR_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+static TEMP_OCR_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -97,6 +109,26 @@ pub fn format_ocr_error_vi(err: &OcrError) -> String {
         OcrError::Cancelled => "Đã hủy nhận diện văn bản.".to_string(),
         OcrError::ExecutionFailed(msg) => format!("Không thể nhận diện văn bản từ ảnh: {msg}"),
     }
+}
+
+pub(crate) fn validate_ocr_image_dimensions(width: u32, height: u32) -> Result<(), OcrError> {
+    if width == 0 || height == 0 {
+        return Err(OcrError::InvalidImage(
+            "Ảnh chụp màn hình có kích thước không hợp lệ.".to_string(),
+        ));
+    }
+    if width > MAX_OCR_IMAGE_DIMENSION || height > MAX_OCR_IMAGE_DIMENSION {
+        return Err(OcrError::InvalidImage(format!(
+            "Kích thước ảnh vượt quá giới hạn cho phép ({MAX_OCR_IMAGE_DIMENSION}x{MAX_OCR_IMAGE_DIMENSION})."
+        )));
+    }
+    let total_pixels = u64::from(width).saturating_mul(u64::from(height));
+    if total_pixels > MAX_OCR_IMAGE_PIXELS {
+        return Err(OcrError::InvalidImage(
+            "Tổng số điểm ảnh vượt quá giới hạn cho phép (64 MP).".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 pub fn normalize_ocr_text(raw: &str) -> String {
@@ -237,15 +269,79 @@ pub fn decode_and_validate_base64_png(bytes_base64: &str) -> Result<Vec<u8>, Ocr
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(trimmed)
         .map_err(|err| OcrError::InvalidImage(format!("Dữ liệu base64 không hợp lệ: {err}")))?;
-    validate_png_bytes(&bytes).map_err(OcrError::InvalidImage)?;
+    let (width, height) = validate_png_bytes(&bytes).map_err(OcrError::InvalidImage)?;
+    validate_ocr_image_dimensions(width, height)?;
     Ok(bytes)
 }
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-fn build_temp_ocr_png_path() -> PathBuf {
-    let nanos = alolite_core::clock::now_nanos();
-    let pid = std::process::id();
-    std::env::temp_dir().join(format!("alolite_ocr_{pid}_{nanos}.png"))
+#[cfg(target_os = "linux")]
+fn current_effective_uid() -> Option<u32> {
+    std::fs::metadata("/proc/self").ok().map(|m| m.uid())
+}
+
+#[cfg(target_os = "linux")]
+fn resolve_private_ocr_temp_dir() -> PathBuf {
+    if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+        if !runtime_dir.is_empty() {
+            return PathBuf::from(runtime_dir).join("alolite-tmp");
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        if !home.is_empty() {
+            return PathBuf::from(home).join(".cache").join("alolite-tmp");
+        }
+    }
+    let owner_tag = current_effective_uid().unwrap_or_else(std::process::id);
+    std::env::temp_dir().join(format!("alolite-tmp-{owner_tag}"))
+}
+
+#[cfg(target_os = "linux")]
+fn ensure_private_ocr_temp_dir() -> Result<PathBuf, OcrError> {
+    let dir = resolve_private_ocr_temp_dir();
+    if let Err(err) = std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+    {
+        if err.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(OcrError::ExecutionFailed(format!(
+                "Không thể tạo thư mục ảnh tạm cho OCR: {err}"
+            )));
+        }
+    }
+
+    let meta = std::fs::symlink_metadata(&dir).map_err(|err| {
+        OcrError::ExecutionFailed(format!("Không thể kiểm tra thư mục ảnh tạm cho OCR: {err}"))
+    })?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(OcrError::ExecutionFailed(
+            "Đường dẫn thư mục ảnh tạm cho OCR không hợp lệ.".to_string(),
+        ));
+    }
+    if let Some(uid) = current_effective_uid() {
+        if meta.uid() != uid {
+            return Err(OcrError::ExecutionFailed(
+                "Thư mục ảnh tạm cho OCR không thuộc quyền sở hữu của người dùng hiện tại."
+                    .to_string(),
+            ));
+        }
+    }
+
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).map_err(|err| {
+        OcrError::ExecutionFailed(format!(
+            "Không thể đặt quyền truy cập thư mục ảnh tạm cho OCR: {err}"
+        ))
+    })?;
+    Ok(dir)
+}
+
+#[cfg(target_os = "windows")]
+fn ensure_private_ocr_temp_dir() -> Result<PathBuf, OcrError> {
+    let dir = std::env::temp_dir().join("alolite-tmp");
+    std::fs::create_dir_all(&dir).map_err(|err| {
+        OcrError::ExecutionFailed(format!("Không thể tạo thư mục ảnh tạm cho OCR: {err}"))
+    })?;
+    Ok(dir)
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -256,13 +352,58 @@ struct TempOcrFile {
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 impl TempOcrFile {
     async fn create(png_bytes: &[u8]) -> Result<Self, OcrError> {
-        let path = build_temp_ocr_png_path();
-        if let Err(err) = tokio::fs::write(&path, png_bytes).await {
-            return Err(OcrError::ExecutionFailed(format!(
-                "Không thể tạo tệp ảnh tạm cho OCR: {err}"
-            )));
+        let dir = ensure_private_ocr_temp_dir()?;
+        let pid = std::process::id();
+
+        for _ in 0..8 {
+            let nanos = alolite_core::clock::now_nanos();
+            let seq = TEMP_OCR_SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = dir.join(format!("alolite_ocr_{pid}_{nanos}_{seq}.png"));
+
+            let mut opts = tokio::fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(target_os = "linux")]
+            opts.mode(0o600);
+
+            let mut file = match opts.open(&path).await {
+                Ok(file) => file,
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(err) => {
+                    return Err(OcrError::ExecutionFailed(format!(
+                        "Không thể tạo tệp ảnh tạm cho OCR: {err}"
+                    )));
+                }
+            };
+
+            if let Err(err) = file.write_all(png_bytes).await {
+                drop(file);
+                #[allow(
+                    clippy::let_underscore_must_use,
+                    reason = "best-effort cleanup of failed OCR temporary image write"
+                )]
+                let _ = tokio::fs::remove_file(&path).await;
+                return Err(OcrError::ExecutionFailed(format!(
+                    "Không thể ghi tệp ảnh tạm cho OCR: {err}"
+                )));
+            }
+            if let Err(err) = file.flush().await {
+                drop(file);
+                #[allow(
+                    clippy::let_underscore_must_use,
+                    reason = "best-effort cleanup of failed OCR temporary image flush"
+                )]
+                let _ = tokio::fs::remove_file(&path).await;
+                return Err(OcrError::ExecutionFailed(format!(
+                    "Không thể lưu tệp ảnh tạm cho OCR: {err}"
+                )));
+            }
+
+            return Ok(Self { path });
         }
-        Ok(Self { path })
+
+        Err(OcrError::ExecutionFailed(
+            "Không thể tạo tên tệp ảnh tạm duy nhất cho OCR.".to_string(),
+        ))
     }
 
     fn path(&self) -> &Path {
@@ -282,6 +423,12 @@ impl Drop for TempOcrFile {
                 )]
                 let _ = tokio::fs::remove_file(path).await;
             });
+        } else {
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort synchronous cleanup when dropping outside a tokio runtime"
+            )]
+            let _ = std::fs::remove_file(path);
         }
     }
 }
@@ -441,6 +588,17 @@ mod tests {
     }
 
     #[test]
+    fn validate_ocr_image_dimensions_enforces_bounds() {
+        assert!(validate_ocr_image_dimensions(1, 1).is_ok());
+        assert!(validate_ocr_image_dimensions(8_000, 8_000).is_ok());
+        assert!(validate_ocr_image_dimensions(0, 100).is_err());
+        assert!(validate_ocr_image_dimensions(100, 0).is_err());
+        assert!(validate_ocr_image_dimensions(MAX_OCR_IMAGE_DIMENSION + 1, 1).is_err());
+        assert!(validate_ocr_image_dimensions(1, MAX_OCR_IMAGE_DIMENSION + 1).is_err());
+        assert!(validate_ocr_image_dimensions(10_000, 10_000).is_err());
+    }
+
+    #[test]
     fn build_tesseract_args_emits_expected_flags() {
         let args = build_tesseract_args(Path::new("/tmp/sample.png"), "vie+eng");
         let strs: Vec<String> = args
@@ -544,6 +702,25 @@ mod tests {
             .expect("mock ocr");
         assert_eq!(res.text, format!("bytes:{}", png.len()));
         assert_eq!(res.engine, "mock");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn temp_ocr_file_uses_private_permissions_and_cleans_up() {
+        let tmp = TempOcrFile::create(b"png-bytes").await.expect("create temp ocr file");
+        let path = tmp.path().to_path_buf();
+        if let Some(parent) = path.parent() {
+            let dir_mode = std::fs::symlink_metadata(parent)
+                .map(|m| m.permissions().mode() & 0o777)
+                .unwrap_or(0);
+            assert_eq!(dir_mode, 0o700);
+        }
+        let file_mode = std::fs::symlink_metadata(&path)
+            .map(|m| m.permissions().mode() & 0o777)
+            .unwrap_or(0);
+        assert_eq!(file_mode, 0o600);
+        drop(tmp);
+        tokio::task::yield_now().await;
     }
 
     #[test]

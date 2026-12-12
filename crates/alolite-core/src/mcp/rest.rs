@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::actions::{self, McpBackend};
-use super::jsonrpc::handle_mcp_request_with;
+use super::jsonrpc::handle_mcp_request_with_mode;
 use crate::core::{AutoReplyRule, CoreEngine};
 use crate::protocol::wire::opt_str;
 use crate::storage::MessageCursor;
@@ -94,14 +94,35 @@ pub async fn handle_rest_request(
     path_and_query: &str,
     body: &str,
 ) -> (u16, Value) {
-    handle_rest_request_with(engine, method, path_and_query, body).await
+    handle_rest_request_with_mode(engine, method, path_and_query, body, false).await
 }
 
+pub async fn handle_rest_request_with_mode(
+    engine: &CoreEngine,
+    method: &str,
+    path_and_query: &str,
+    body: &str,
+    read_only: bool,
+) -> (u16, Value) {
+    handle_rest_request_with_config(engine, method, path_and_query, body, read_only).await
+}
+
+#[cfg(test)]
 pub(super) async fn handle_rest_request_with<B: McpBackend + ?Sized>(
     backend: &B,
     method: &str,
     path_and_query: &str,
     body: &str,
+) -> (u16, Value) {
+    handle_rest_request_with_config(backend, method, path_and_query, body, false).await
+}
+
+pub(super) async fn handle_rest_request_with_config<B: McpBackend + ?Sized>(
+    backend: &B,
+    method: &str,
+    path_and_query: &str,
+    body: &str,
+    read_only: bool,
 ) -> (u16, Value) {
     let (path, query_str) = path_and_query
         .split_once('?')
@@ -154,6 +175,12 @@ pub(super) async fn handle_rest_request_with<B: McpBackend + ?Sized>(
             action_to_rest(actions::search_messages(backend, q, limit).await)
         }
         ("POST", "/api/v1/messages/send") => {
+            if read_only {
+                return actions::ActionError::Forbidden(
+                    "Write operation disabled in read-only mode".into(),
+                )
+                .into_rest_response();
+            }
             let args: SendMessageBodyWireData = match parse_json_body(body) {
                 Ok(v) => v,
                 Err(resp) => return resp,
@@ -170,6 +197,12 @@ pub(super) async fn handle_rest_request_with<B: McpBackend + ?Sized>(
         }
         ("GET", "/api/v1/autoreply") => (200, actions::list_autoreply_rules(backend)),
         ("POST", "/api/v1/autoreply") => {
+            if read_only {
+                return actions::ActionError::Forbidden(
+                    "Write operation disabled in read-only mode".into(),
+                )
+                .into_rest_response();
+            }
             let payload: AutoReplyRestWireData = match parse_json_body(body) {
                 Ok(v) => v,
                 Err(resp) => return resp,
@@ -179,6 +212,9 @@ pub(super) async fn handle_rest_request_with<B: McpBackend + ?Sized>(
                     .into_iter()
                     .filter_map(|v| serde_json::from_value(v).ok())
                     .collect();
+                if let Err(err) = actions::check_replace_autoreply_rules_guard(rules.len()) {
+                    return err.into_rest_response();
+                }
                 match actions::replace_autoreply_rules(backend, rules).await {
                     Ok(saved) => (200, json!({ "ok": true, "rules": saved })),
                     Err(e) => (500, json!({ "ok": false, "error": e.to_string() })),
@@ -198,7 +234,7 @@ pub(super) async fn handle_rest_request_with<B: McpBackend + ?Sized>(
         }
         ("GET", "/api/v1/export") => (200, actions::export_snapshot(backend).await),
         ("POST", "/api/v1/mcp") => match serde_json::from_str::<Value>(body) {
-            Ok(req) => match handle_mcp_request_with(backend, &req).await {
+            Ok(req) => match handle_mcp_request_with_mode(backend, &req, read_only).await {
                 Some(resp) => (200, resp),
                 None => (202, json!({ "ok": true })),
             },
@@ -301,5 +337,73 @@ mod tests {
         .await;
         assert_eq!(status, 400);
         assert_eq!(missing_arg["error"], "Missing required argument: text");
+    }
+
+    #[tokio::test]
+    async fn rest_read_only_mode_blocks_mutating_endpoints_and_mcp_tools() {
+        let backend = FakeBackend::default();
+
+        let (status, _) =
+            handle_rest_request_with_config(&backend, "GET", "/api/v1/status", "", true).await;
+        assert_eq!(status, 200);
+
+        let (status, send_resp) = handle_rest_request_with_config(
+            &backend,
+            "POST",
+            "/api/v1/messages/send",
+            r#"{"to_id":"u1","text":"hi"}"#,
+            true,
+        )
+        .await;
+        assert_eq!(status, 403);
+        assert!(send_resp["error"]
+            .as_str()
+            .unwrap()
+            .contains("read-only mode"));
+
+        let (status, ar_resp) = handle_rest_request_with_config(
+            &backend,
+            "POST",
+            "/api/v1/autoreply",
+            r#"{"rules":[]}"#,
+            true,
+        )
+        .await;
+        assert_eq!(status, 403);
+        assert!(ar_resp["error"].as_str().unwrap().contains("read-only mode"));
+
+        let (status, mcp_resp) = handle_rest_request_with_config(
+            &backend,
+            "POST",
+            "/api/v1/mcp",
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"zalo_send_message","arguments":{"to_id":"u1","text":"hi"}}}"#,
+            true,
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(mcp_resp["result"]["isError"], true);
+    }
+
+    #[tokio::test]
+    async fn rest_autoreply_replace_rejects_excessive_rule_count() {
+        let backend = FakeBackend::default();
+        let rules: Vec<Value> = (0..=actions::MAX_AUTOREPLY_RULES)
+            .map(|i| {
+                json!({
+                    "id": format!("r_{i}"),
+                    "keyword": format!("kw_{i}"),
+                    "match_mode": "contains",
+                    "reply_text": "ok",
+                    "enabled": true,
+                    "scope": "all"
+                })
+            })
+            .collect();
+        let body = json!({ "rules": rules }).to_string();
+        let (status, resp) =
+            handle_rest_request_with_config(&backend, "POST", "/api/v1/autoreply", &body, false)
+                .await;
+        assert_eq!(status, 400);
+        assert!(resp["error"].as_str().unwrap().contains("max 50 rules"));
     }
 }

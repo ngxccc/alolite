@@ -25,7 +25,7 @@ import type {
 } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
 import { UserAvatar } from "@/shared/ui/user-avatar";
-import { useChatStore, useContactsStore, usePickerCatalogStore, useUIStore } from "@/stores";
+import { openSafeExternalUrl, useChatStore, useContactsStore, usePickerCatalogStore, useUIStore } from "@/stores";
 import { cn } from "cn";
 
 interface RichCardMediaProps {
@@ -65,7 +65,7 @@ export function isGenericZaloProfileUrl(url: string | null | undefined): boolean
 function openSafeLink(url: string | null | undefined) {
   const safe = isSafeCardUrl(url);
   if (!safe) return;
-  void getIpcClient().openExternalUrl(safe);
+  void openSafeExternalUrl(safe);
 }
 
 function cardFrameClass(flush: boolean, widthClass = "w-72"): string {

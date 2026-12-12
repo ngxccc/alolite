@@ -80,7 +80,7 @@ export type GroupBoardTab = "notes" | "reminders" | "polls" | "pinned";
 
 export interface UnsafeUrlPromptState {
   url: string;
-  verdict: "unsafe" | "invalid_scheme";
+  verdict: "unsafe" | "invalid_scheme" | "fallback_open";
 }
 
 export interface ProfileModalTarget {

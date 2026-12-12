@@ -19,6 +19,7 @@ import { ActiveCallBar } from "@/features/call/components/active-call-bar";
 import { IncomingCallModal } from "@/features/call/components/incoming-call-modal";
 import {
   canAttachScreenshotToChat,
+  openSafeExternalUrl,
   triggerRegionScreenshot,
   useAuthStore,
   useChatStore,
@@ -362,7 +363,7 @@ export function App() {
                 .downloadFile(url, fileName, dir)
                 .catch(() => undefined)
             }
-            onOpenExternal={(url) => void getIpcClient().openExternalUrl(url)}
+            onOpenExternal={(url) => void openSafeExternalUrl(url)}
             onClose={() => setVideoViewerState(null)}
           />
         ) : null}

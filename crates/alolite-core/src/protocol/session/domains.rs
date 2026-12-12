@@ -110,19 +110,23 @@ pub(super) fn first_url(v: &Value) -> Option<String> {
     all_urls(v).into_iter().next()
 }
 
+fn is_allowed_service_host(url: &str) -> bool {
+    url.starts_with("https://") && crate::endpoints::is_zalo_cookie_host(url)
+}
+
 fn all_urls(v: &Value) -> Vec<String> {
     if let Some(arr) = v.as_array() {
         arr.iter()
             .filter_map(Value::as_str)
-            .map(|s| s.trim_end_matches('/').to_string())
-            .filter(|s| !s.is_empty())
+            .map(|s| s.trim().trim_end_matches('/').to_string())
+            .filter(|s| is_allowed_service_host(s))
             .collect()
     } else if let Some(s) = v.as_str() {
-        let trimmed = s.trim_end_matches('/').to_string();
-        if trimmed.is_empty() {
-            Vec::new()
-        } else {
+        let trimmed = s.trim().trim_end_matches('/').to_string();
+        if is_allowed_service_host(&trimmed) {
             vec![trimmed]
+        } else {
+            Vec::new()
         }
     } else {
         Vec::new()
@@ -327,19 +331,38 @@ mod tests {
     fn server_map_fills_endpoints_without_a_verified_constant() {
         let mut domains = Domains::default();
         domains.apply_service_map(&serde_json::json!({
-            "group_cloud_message": "https://tt-group-cm.example.test/",
+            "group_cloud_message": "https://tt-group-cm.zaloapp.com/",
         }));
 
-        assert_eq!(domains.cloud_msg, "https://tt-group-cm.example.test");
+        assert_eq!(domains.cloud_msg, "https://tt-group-cm.zaloapp.com");
     }
 
     #[test]
     fn server_map_fills_an_empty_verified_slot() {
         let mut domains = Domains::default();
         domains.sticker.clear();
-        domains.apply_service_map(&serde_json::json!({"sticker": "https://from-server.test"}));
+        domains.apply_service_map(&serde_json::json!({"sticker": "https://from-server.zaloapp.com"}));
 
-        assert_eq!(domains.sticker, "https://from-server.test");
+        assert_eq!(domains.sticker, "https://from-server.zaloapp.com");
+    }
+
+    #[test]
+    fn server_map_rejects_non_zalo_and_insecure_hosts() {
+        let mut domains = Domains::default();
+        let orig_cloud = domains.cloud_msg.clone();
+        domains.sticker.clear();
+        domains.apply_service_map(&serde_json::json!({
+            "group_cloud_message": ["https://evil.example.test", "http://tt-group-cm.zaloapp.com"],
+            "sticker": "https://attacker-zalo.me",
+            "chat": ["http://tt-chat9-wpa.chat.zalo.me", "https://tt-chat9-wpa.chat.zalo.me"]
+        }));
+
+        assert_eq!(domains.cloud_msg, orig_cloud);
+        assert!(domains.sticker.is_empty());
+        assert_eq!(
+            domains.service_map_candidates.get("chat"),
+            Some(&vec!["https://tt-chat9-wpa.chat.zalo.me".to_string()])
+        );
     }
 
     #[test]

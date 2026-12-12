@@ -3,6 +3,12 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 
+const SEMVER_TAG_RE = /^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
+
+export function isValidReleaseTag(tag: string): boolean {
+  return SEMVER_TAG_RE.test(tag);
+}
+
 export function parseReleaseTag(subject: string): string | null {
   const match = subject
     .trim()
@@ -18,16 +24,32 @@ if (import.meta.main) {
   const outputFile = process.env["GITHUB_OUTPUT"] ?? "/dev/null";
 
   const setOutput = (shouldRelease: boolean, tagName = "") => {
+    if (shouldRelease && !isValidReleaseTag(tagName)) {
+      console.error(
+        `Refusing to write invalid tag_name to GITHUB_OUTPUT: ${JSON.stringify(tagName)}`,
+      );
+      process.exit(1);
+    }
     appendFileSync(outputFile, `should_release=${shouldRelease}\ntag_name=${tagName}\n`, "utf8");
   };
 
   if (refType === "tag") {
+    if (!isValidReleaseTag(refName)) {
+      console.error(`Invalid release tag refName: ${JSON.stringify(refName)}`);
+      setOutput(false);
+      process.exit(1);
+    }
     console.log(`Direct tag push detected: ${refName}`);
     setOutput(true, refName);
     process.exit(0);
   }
 
   if (eventName === "workflow_dispatch" && manualTag) {
+    if (!isValidReleaseTag(manualTag)) {
+      console.error(`Invalid manual release tag: ${JSON.stringify(manualTag)}`);
+      setOutput(false);
+      process.exit(1);
+    }
     console.log(`Manual workflow dispatch release: ${manualTag}`);
     setOutput(true, manualTag);
     process.exit(0);
