@@ -1,7 +1,98 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use crate::logger::{log_tag, LogLevel};
+
+pub const UPDATE_WAIT_PID_ARG: &str = "--wait-for-pid";
+const WAIT_PID_POLL_INTERVAL: Duration = Duration::from_millis(50);
+const WAIT_PID_SOCKET_GRACE: Duration = Duration::from_millis(100);
+#[cfg(not(target_os = "linux"))]
+const WAIT_PID_FALLBACK_SLEEP: Duration = Duration::from_millis(1200);
+
+/// Builds CLI arguments for relaunching a replaced portable binary, stripping any stale
+/// `--wait-for-pid` flags and appending the current process PID so the new instance waits
+/// for the exiting process to release its single-instance lock.
+pub fn build_restart_args(current_args: &[String], current_pid: u32) -> Vec<String> {
+    let mut out = Vec::with_capacity(current_args.len() + 1);
+    let mut skip_next = false;
+    for arg in current_args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if arg == UPDATE_WAIT_PID_ARG {
+            skip_next = true;
+            continue;
+        }
+        if arg
+            .strip_prefix(UPDATE_WAIT_PID_ARG)
+            .is_some_and(|rest| rest.starts_with('='))
+        {
+            continue;
+        }
+        out.push(arg.clone());
+    }
+    if current_pid > 0 {
+        out.push(format!("{UPDATE_WAIT_PID_ARG}={current_pid}"));
+    }
+    out
+}
+
+/// Parses `--wait-for-pid=<pid>` or `--wait-for-pid <pid>` from CLI arguments.
+pub fn parse_wait_for_pid_arg(args: &[String]) -> Option<u32> {
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        let raw = if arg == UPDATE_WAIT_PID_ARG {
+            iter.next().map(String::as_str)
+        } else {
+            arg.strip_prefix(UPDATE_WAIT_PID_ARG)
+                .and_then(|rest| rest.strip_prefix('='))
+        };
+        if let Some(val) = raw {
+            if let Ok(pid) = val.parse::<u32>() {
+                if pid > 0 {
+                    return Some(pid);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn is_linux_pid_alive(pid: u32) -> bool {
+    let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    let state = stat
+        .rsplit_once(')')
+        .and_then(|(_, rest)| rest.trim_start().chars().next());
+    !matches!(state, Some('Z' | 'X' | 'x'))
+}
+
+/// Waits briefly for the previous process PID to exit before registering single-instance
+/// locks or opening SQLCipher databases during an in-place portable self-update.
+pub fn wait_for_parent_exit(pid: u32, timeout: Duration) {
+    if pid == 0 || pid == std::process::id() {
+        return;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let deadline = Instant::now() + timeout;
+        while is_linux_pid_alive(pid) && Instant::now() < deadline {
+            std::thread::sleep(WAIT_PID_POLL_INTERVAL);
+        }
+        std::thread::sleep(WAIT_PID_SOCKET_GRACE);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (WAIT_PID_POLL_INTERVAL, WAIT_PID_SOCKET_GRACE);
+        let _ = Instant::now();
+        std::thread::sleep(timeout.min(WAIT_PID_FALLBACK_SLEEP));
+    }
+}
 
 use super::download::{download_release, DownloadLimits, DownloadRequest};
 use super::install::{install_release, InstallTarget};
@@ -151,6 +242,9 @@ where
     if is_portable_bin {
         let current_exe = std::env::current_exe().ok();
         let appimage_env = std::env::var_os("APPIMAGE");
+        let has_appimage_env = appimage_env.as_deref().is_some_and(|v| !v.is_empty());
+        let raw_args: Vec<String> = std::env::args().skip(1).collect();
+        let restart_args = build_restart_args(&raw_args, std::process::id());
         if let Some(exe_path) = resolve_portable_target_path(
             std::env::consts::OS,
             appimage_env.as_deref(),
@@ -158,15 +252,15 @@ where
         ) {
             #[cfg(target_os = "windows")]
             {
+                let _ = has_appimage_env;
                 let new_path = exe_path.with_extension("exe.new");
                 let old_path = exe_path.with_extension("exe.old");
                 if std::fs::write(&new_path, &bytes).is_ok() {
                     let _ = std::fs::remove_file(&old_path);
                     if std::fs::rename(&exe_path, &old_path).is_ok() {
                         if std::fs::rename(&new_path, &exe_path).is_ok() {
-                            let args: Vec<String> = std::env::args().skip(1).collect();
                             if std::process::Command::new(&exe_path)
-                                .args(&args)
+                                .args(&restart_args)
                                 .spawn()
                                 .is_ok()
                             {
@@ -179,24 +273,52 @@ where
                     }
                     let _ = std::fs::remove_file(&new_path);
                 }
+                log_tag(
+                    "updater",
+                    LogLevel::Warn,
+                    &format!(
+                        "portable windows self-update failed for {}; falling back to Downloads",
+                        exe_path.display()
+                    ),
+                );
             }
             #[cfg(not(target_os = "windows"))]
             {
-                let args: Vec<String> = std::env::args().skip(1).collect();
-                if install_release(
-                    &bytes,
-                    &InstallTarget::Portable(exe_path),
-                    |installed_path| {
-                        std::process::Command::new(installed_path)
-                            .args(&args)
-                            .spawn()
-                            .map(|_| ())
-                            .map_err(|e| e.to_string())
-                    },
-                )
-                .is_ok()
+                if !has_appimage_env && cfg!(target_os = "linux") && name_low.ends_with(".appimage")
                 {
-                    return Ok(true);
+                    log_tag(
+                        "updater",
+                        LogLevel::Warn,
+                        "APPIMAGE env is unset; saving downloaded AppImage to Downloads instead of replacing current_exe",
+                    );
+                } else {
+                    match install_release(
+                        &bytes,
+                        &InstallTarget::Portable(exe_path.clone()),
+                        |installed_path| {
+                            std::process::Command::new(installed_path)
+                                .args(&restart_args)
+                                .spawn()
+                                .map(|_| ())
+                                .map_err(|e| e.to_string())
+                        },
+                    ) {
+                        Ok(()) => return Ok(true),
+                        Err(err) => {
+                            log_tag(
+                                "updater",
+                                LogLevel::Warn,
+                                &format!(
+                                    "appimage self-update failed for {}: {err}",
+                                    exe_path.display()
+                                ),
+                            );
+                            return Err(format!(
+                                "Không thể tự cập nhật AppImage tại {}: {err}. Hãy kiểm tra quyền ghi hoặc di chuyển file AppImage vào thư mục cá nhân (ví dụ ~/Applications).",
+                                exe_path.display()
+                            ));
+                        }
+                    }
                 }
             }
         }

@@ -19,6 +19,7 @@ pub use install::{
     install_release, stage_portable_release, DeferredPortableInstall, InstallTarget,
 };
 pub use platform::{
-    apply_github_release_update, notify_os_new_update, resolve_portable_target_path,
-    windows_installer_launch_plan,
+    apply_github_release_update, build_restart_args, notify_os_new_update, parse_wait_for_pid_arg,
+    resolve_portable_target_path, wait_for_parent_exit, windows_installer_launch_plan,
+    UPDATE_WAIT_PID_ARG,
 };

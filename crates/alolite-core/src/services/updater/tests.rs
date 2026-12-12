@@ -198,3 +198,42 @@ fn linux_install_method_detection_and_asset_scoring() {
         0
     );
 }
+
+#[test]
+fn build_restart_args_strips_stale_wait_pid_and_appends_current() {
+    let args = vec![
+        "--start-hidden".to_string(),
+        "--wait-for-pid=111".to_string(),
+        "--profile".to_string(),
+        "work".to_string(),
+        "--wait-for-pid".to_string(),
+        "222".to_string(),
+    ];
+    let rebuilt = super::build_restart_args(&args, 9876);
+    assert_eq!(
+        rebuilt,
+        vec!["--start-hidden", "--profile", "work", "--wait-for-pid=9876",]
+    );
+    assert_eq!(super::parse_wait_for_pid_arg(&rebuilt), Some(9876));
+}
+
+#[test]
+fn parse_wait_for_pid_arg_handles_forms_and_rejects_invalid() {
+    assert_eq!(
+        super::parse_wait_for_pid_arg(&["--wait-for-pid=42".to_string()]),
+        Some(42)
+    );
+    assert_eq!(
+        super::parse_wait_for_pid_arg(&["--wait-for-pid".to_string(), "77".to_string()]),
+        Some(77)
+    );
+    assert_eq!(
+        super::parse_wait_for_pid_arg(&["--wait-for-pid=0".to_string()]),
+        None
+    );
+    assert_eq!(
+        super::parse_wait_for_pid_arg(&["--wait-for-pid=abc".to_string()]),
+        None
+    );
+    assert_eq!(super::parse_wait_for_pid_arg(&["--help".to_string()]), None);
+}
