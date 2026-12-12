@@ -23,8 +23,15 @@ runs:
       shell: bash
       run: |
         if command -v bun >/dev/null 2>&1; then
-          echo "has_bun=true" >> "$GITHUB_OUTPUT"
-          echo "Bun already installed ($(bun --version))."
+          ver="$(bun --version 2>/dev/null || echo 0.0.0)"
+          IFS=. read -r major minor _ <<< "${ver%%-*}"
+          if [ "${major:-0}" -gt 1 ] || { [ "${major:-0}" -eq 1 ] && [ "${minor:-0}" -ge 4 ]; }; then
+            echo "has_bun=true" >> "$GITHUB_OUTPUT"
+            echo "Bun already installed (${ver})."
+          else
+            echo "has_bun=false" >> "$GITHUB_OUTPUT"
+            echo "Pre-installed Bun (${ver}) is older than 1.4.0; installing newer version."
+          fi
         else
           echo "has_bun=false" >> "$GITHUB_OUTPUT"
         fi
