@@ -100,14 +100,34 @@ pub fn default_ws_endpoints() -> Vec<String> {
 }
 
 pub fn is_zalo_cookie_host(url: &str) -> bool {
-    reqwest::Url::parse(url)
-        .map(|u| {
-            u.host_str().is_some_and(|h| {
-                h == "zalo.me"
-                    || h.ends_with(".zalo.me")
-                    || h == "zaloapp.com"
-                    || h.ends_with(".zaloapp.com")
-            })
-        })
-        .unwrap_or_else(|_| url.contains("zalo.me") || url.contains("zaloapp.com"))
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "https" | "wss") {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let h = host.to_ascii_lowercase();
+    let h = h.trim_end_matches('.');
+    h == "zalo.me"
+        || h.ends_with(".zalo.me")
+        || h == "zaloapp.com"
+        || h.ends_with(".zaloapp.com")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_zalo_cookie_host;
+
+    #[test]
+    fn zalo_cookie_host_requires_https_or_wss_and_exact_domain_suffix() {
+        assert!(is_zalo_cookie_host("https://chat.zalo.me/api"));
+        assert!(is_zalo_cookie_host("wss://ws.zaloapp.com./socket"));
+        assert!(!is_zalo_cookie_host("http://chat.zalo.me/api"));
+        assert!(!is_zalo_cookie_host("https://evilzalo.me/api"));
+        assert!(!is_zalo_cookie_host("https://zalo.me.evil.com/api"));
+        assert!(!is_zalo_cookie_host("not-a-url"));
+    }
 }

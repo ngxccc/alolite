@@ -48,6 +48,56 @@ pub use call::{CallManager, CallSnapshot};
 #[cfg(test)]
 mod tests;
 
+const HIDDEN_PIN_UNLOCK_TTL: Duration = Duration::from_secs(15 * 60);
+const HIDDEN_PIN_MAX_FAILURES: u32 = 5;
+const HIDDEN_PIN_LOCKOUT_DURATION: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Default)]
+pub(super) struct HiddenPinGate {
+    unlocked_until: Option<std::time::Instant>,
+    unlocked_epoch: u64,
+    failed_attempts: u32,
+    locked_out_until: Option<std::time::Instant>,
+}
+
+impl HiddenPinGate {
+    pub(super) fn is_unlocked(&self, current_epoch: u64) -> bool {
+        self.unlocked_epoch == current_epoch
+            && self
+                .unlocked_until
+                .is_some_and(|until| std::time::Instant::now() < until)
+    }
+
+    pub(super) fn mark_unlocked(&mut self, current_epoch: u64) {
+        self.unlocked_epoch = current_epoch;
+        self.unlocked_until = Some(std::time::Instant::now() + HIDDEN_PIN_UNLOCK_TTL);
+        self.failed_attempts = 0;
+        self.locked_out_until = None;
+    }
+
+    pub(super) fn lock(&mut self) {
+        self.unlocked_until = None;
+    }
+
+    pub(super) fn check_rate_limit(&self) -> Result<(), u64> {
+        if let Some(until) = self.locked_out_until {
+            let now = std::time::Instant::now();
+            if now < until {
+                return Err(until.saturating_duration_since(now).as_secs().max(1));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn record_failure(&mut self) {
+        self.failed_attempts = self.failed_attempts.saturating_add(1);
+        if self.failed_attempts >= HIDDEN_PIN_MAX_FAILURES {
+            self.locked_out_until = Some(std::time::Instant::now() + HIDDEN_PIN_LOCKOUT_DURATION);
+            self.failed_attempts = 0;
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct CoreStatus {
     pub app: &'static str,
@@ -328,6 +378,7 @@ pub struct CoreEngine {
     pub(super) quick_message_lock: Mutex<()>,
     pub(super) quick_messages_syncing: AtomicBool,
     pub(super) settings: SettingsOwner,
+    pub(super) hidden_pin_gate: StdMutex<HiddenPinGate>,
     pub(super) update_downloading: Arc<AtomicBool>,
     update_coordinator: StdMutex<maintenance::UpdateCoordinator>,
     pub(super) media_pipeline: Arc<crate::services::media_pipeline::MediaDownloadPipeline>,
@@ -482,6 +533,7 @@ impl CoreEngineBuilder {
             quick_message_lock: Mutex::new(()),
             quick_messages_syncing: AtomicBool::new(false),
             settings: SettingsOwner::new(settings, settings_path, self.persist_settings),
+            hidden_pin_gate: StdMutex::new(HiddenPinGate::default()),
             update_downloading: Arc::new(AtomicBool::new(false)),
             update_coordinator: StdMutex::new(maintenance::UpdateCoordinator::default()),
             media_pipeline,
@@ -523,7 +575,38 @@ impl CoreEngine {
         &self.paths
     }
 
+    pub fn is_hidden_pin_unlocked(&self) -> bool {
+        let (_, _, _, epoch) = self.store.snapshot_location();
+        self.hidden_pin_gate
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_unlocked(epoch)
+    }
+
+    pub fn lock_hidden_chat_pin(&self) {
+        self.hidden_pin_gate
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .lock();
+    }
+
+    pub fn is_hidden_thread_locked(&self, thread_id: &str) -> bool {
+        let settings = self.settings();
+        if !settings.hidden_chat_pin_configured || !settings.hidden_chat_pin_enabled {
+            return false;
+        }
+        if self.is_hidden_pin_unlocked() {
+            return false;
+        }
+        let bare = thread_id.strip_prefix("g_").unwrap_or(thread_id);
+        let prefixed = format!("g_{bare}");
+        settings.hidden_threads.contains(thread_id)
+            || settings.hidden_threads.contains(bare)
+            || settings.hidden_threads.contains(&prefixed)
+    }
+
     pub(super) fn switch_account_settings(&self, uin: &str) {
+        self.lock_hidden_chat_pin();
         let paths = self.paths();
         let next_path = paths.account_settings_file(uin);
         let global_path = paths.settings_file();

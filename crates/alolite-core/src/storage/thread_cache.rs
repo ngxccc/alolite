@@ -9,6 +9,7 @@ use super::models::MessageStore;
 use serde::{Serialize, Serializer};
 
 use crate::common::data_dir::AppPaths;
+use crate::common::keyring_store::{EncryptedBlob, MasterKeyStore};
 use crate::protocol::messaging::threads::{
     deduplicate_threads, ChatMessage, SidebarPresentation, Thread,
 };
@@ -150,12 +151,47 @@ pub fn load_threads_cache(paths: &AppPaths, active_uin: &str) -> Vec<Thread> {
     })
 }
 
+fn cache_key_store() -> MasterKeyStore {
+    #[cfg(test)]
+    {
+        static TEST_BACKEND: LazyLock<Arc<dyn crate::common::keyring_store::MasterKeyBackend>> =
+            LazyLock::new(|| Arc::new(crate::common::keyring_store::InMemoryKeyringBackend::default()));
+        MasterKeyStore::with_backend(Arc::clone(&*TEST_BACKEND))
+    }
+    #[cfg(not(test))]
+    {
+        MasterKeyStore::default()
+    }
+}
+
+fn decode_threads_cache_bytes(
+    bytes: &[u8],
+    paths: &AppPaths,
+    active_uin: &str,
+) -> Option<Vec<Thread>> {
+    if let Ok(blob) = serde_json::from_slice::<EncryptedBlob>(bytes) {
+        if let Ok(plain) = cache_key_store().open_bytes(&blob) {
+            if let Ok(mut threads) = serde_json::from_slice::<Vec<Thread>>(&plain) {
+                deduplicate_threads(&mut threads, None);
+                return Some(threads);
+            }
+        }
+        return None;
+    }
+    // Legacy plaintext migration: read once and immediately re-seal encrypted on disk.
+    if let Ok(mut threads) = serde_json::from_slice::<Vec<Thread>>(bytes) {
+        deduplicate_threads(&mut threads, None);
+        save_threads_cache_unlocked(paths, active_uin, &threads);
+        return Some(threads);
+    }
+    None
+}
+
 fn load_threads_cache_unlocked(paths: &AppPaths, active_uin: &str) -> Vec<Thread> {
     if !active_uin.is_empty() {
         let acc_path = paths.account_threads_cache_file(active_uin);
         if let Ok(bytes) = std::fs::read(&acc_path) {
-            if let Ok(mut threads) = serde_json::from_slice::<Vec<Thread>>(&bytes) {
-                deduplicate_threads(&mut threads, None);
+            if let Some(threads) = decode_threads_cache_bytes(&bytes, paths, active_uin) {
                 return threads;
             }
         }
@@ -165,8 +201,7 @@ fn load_threads_cache_unlocked(paths: &AppPaths, active_uin: &str) -> Vec<Thread
     }
     if paths.session_file().exists() {
         if let Ok(bytes) = std::fs::read(paths.threads_cache_file()) {
-            if let Ok(mut threads) = serde_json::from_slice::<Vec<Thread>>(&bytes) {
-                deduplicate_threads(&mut threads, None);
+            if let Some(threads) = decode_threads_cache_bytes(&bytes, paths, active_uin) {
                 return threads;
             }
         }
@@ -662,9 +697,29 @@ fn save_threads_cache_unlocked(paths: &AppPaths, active_uin: &str, threads: &[Th
     let keep = MessageStore::PRELOAD_MSGS;
     let mut buf = Vec::with_capacity(estimate_cache_bytes(threads, keep));
     if serde_json::to_writer(&mut buf, &SlimThreads(threads, keep)).is_ok() {
+        let sealed = match cache_key_store().seal_bytes(&buf) {
+            Ok(blob) => match serde_json::to_vec(&blob) {
+                Ok(v) => v,
+                Err(err) => {
+                    crate::logger::log_error(
+                        "storage::thread_cache",
+                        &format!("serialize encrypted cache blob: {err}"),
+                    );
+                    return;
+                }
+            },
+            Err(err) => {
+                // Never fall back to writing plaintext messages outside SQLCipher.
+                crate::logger::log_error(
+                    "storage::thread_cache",
+                    &format!("seal_bytes unavailable; skipping disk thread cache write: {err}"),
+                );
+                return;
+            }
+        };
         let dest = cache_file_path(paths, active_uin);
         if crate::common::data_dir::ensure_parent_dir(&dest).is_ok() {
-            if let Err(err) = crate::common::data_dir::write_private_atomic(&dest, &buf) {
+            if let Err(err) = crate::common::data_dir::write_private_atomic(&dest, &sealed) {
                 crate::logger::log_error(
                     "storage::thread_cache",
                     &format!("write_private_atomic: {err}"),
@@ -1241,4 +1296,42 @@ mod tests {
         assert!(overwritten[0].messages[0].is_recalled);
         assert_eq!(overwritten[0].messages[0].text, RECALLED_PLACEHOLDER);
     }
+
+    #[test]
+    fn threads_cache_is_encrypted_at_rest_and_roundtrips() {
+        let dir = std::env::temp_dir().join(format!(
+            "alolite_thread_cache_enc_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = AppPaths::new(dir.clone());
+        let secret_text = "SUPER_SECRET_MESSAGE_CONTENT_98765";
+        let thread = Thread {
+            id: "1001".into(),
+            name: "Secret Contact".into(),
+            preview: secret_text.into(),
+            ..Thread::default()
+        };
+        save_threads_cache(&paths, "u123", &[thread]);
+
+        let raw_bytes = std::fs::read(paths.account_threads_cache_file("u123")).unwrap();
+        let raw_str = String::from_utf8_lossy(&raw_bytes);
+        assert!(
+            !raw_str.contains(secret_text),
+            "threads_cache must not store plaintext message content on disk"
+        );
+        assert!(
+            !raw_str.contains("Secret Contact"),
+            "threads_cache must not store plaintext thread names on disk"
+        );
+
+        let loaded = load_threads_cache(&paths, "u123");
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].preview, secret_text);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }

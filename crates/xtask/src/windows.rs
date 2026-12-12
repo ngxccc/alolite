@@ -69,7 +69,7 @@ pub fn run_package_windows(ctx: &BuildContext, skip_build: bool) -> Result<PathB
     run_checked(
         Command::new("bunx")
             .args([
-                "@tauri-apps/cli@2",
+                "@tauri-apps/cli@2.10.0",
                 "build",
                 "--bundles",
                 "nsis",

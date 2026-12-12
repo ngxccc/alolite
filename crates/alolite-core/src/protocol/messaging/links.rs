@@ -197,16 +197,17 @@ fn parse_opengraph_html_bytes(url: &str, raw_bytes: &[u8]) -> Option<LinkMetadat
     })
 }
 
+const MAX_OPENGRAPH_HTML_BYTES: usize = 128 * 1024;
+
 fn shared_opengraph_client() -> Option<&'static reqwest::Client> {
     static CLIENT: std::sync::OnceLock<Option<reqwest::Client>> = std::sync::OnceLock::new();
     CLIENT
         .get_or_init(|| {
-            reqwest::Client::builder()
-                .cookie_store(false)
-                .timeout(std::time::Duration::from_millis(3800))
-                .redirect(reqwest::redirect::Policy::limited(5))
-                .build()
-                .ok()
+            crate::services::media_pipeline::build_ssrf_safe_client(
+                Some(std::time::Duration::from_millis(3800)),
+                5,
+            )
+            .ok()
         })
         .as_ref()
 }
@@ -215,8 +216,11 @@ pub async fn scrape_opengraph_metadata(url: &str) -> Option<LinkMetadata> {
     if is_binary_document_or_media_url(url) {
         return None;
     }
+    if crate::services::media_pipeline::validate_media_url(url).is_err() {
+        return None;
+    }
     let client = shared_opengraph_client()?;
-    let resp = client
+    let mut resp = client
         .get(url)
         .header(
             "User-Agent",
@@ -239,7 +243,17 @@ pub async fn scrape_opengraph_metadata(url: &str) -> Option<LinkMetadata> {
             return None;
         }
     }
-    let bytes = resp.bytes().await.ok()?;
+    let mut bytes = Vec::with_capacity(MAX_OPENGRAPH_HTML_BYTES.min(16 * 1024));
+    while bytes.len() < MAX_OPENGRAPH_HTML_BYTES {
+        match resp.chunk().await {
+            Ok(Some(chunk)) => {
+                let remaining = MAX_OPENGRAPH_HTML_BYTES - bytes.len();
+                bytes.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+            }
+            Ok(None) => break,
+            Err(_) => break,
+        }
+    }
     parse_opengraph_html_bytes(url, &bytes)
 }
 

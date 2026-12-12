@@ -910,9 +910,17 @@ impl CoreEngine {
             });
             return Err(CoreErrorDto::from_error(err));
         };
-        let client = self.lock_session().http.clone();
-        let res =
-            download_attachment_with_original_name(&client, &url, &file_name, &download_dir).await;
+        let client = crate::services::media_pipeline::build_ssrf_safe_client(
+            Some(std::time::Duration::from_secs(120)),
+            5,
+        );
+        let res = match client {
+            Ok(client) => {
+                download_attachment_with_original_name(&client, &url, &file_name, &download_dir)
+                    .await
+            }
+            Err(err) => Err(anyhow::anyhow!("failed to initialize download client: {err}")),
+        };
         match res {
             Ok(saved) => {
                 self.emit(CoreEvent::FileDownloaded {
@@ -935,12 +943,40 @@ impl CoreEngine {
     }
 }
 
+fn sanitize_download_filename(raw: &str) -> String {
+    let normalized = raw.replace('\\', "/");
+    let segment = normalized
+        .rsplit('/')
+        .find(|part| !part.trim().is_empty())
+        .unwrap_or("");
+    let cleaned: String = segment
+        .chars()
+        .filter(|&c| {
+            !c.is_control()
+                && !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        "download".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 async fn download_attachment_with_original_name(
     client: &reqwest::Client,
     url: &str,
     file_name: &str,
     download_dir: &str,
 ) -> anyhow::Result<(String, String)> {
+    crate::services::media_pipeline::validate_media_url(url).map_err(|_| {
+        crate::common::error::TypedCoreError::with_reason(
+            crate::common::error::CoreErrorCode::InvalidInput,
+            crate::common::error::CoreErrorReason::FileDownloadNetworkError,
+            "blocked attachment download URL",
+        )
+    })?;
     let resp = client.get(url).send().await.map_err(|e| {
         crate::common::error::TypedCoreError::with_reason(
             crate::common::error::CoreErrorCode::Network,
@@ -992,20 +1028,29 @@ async fn download_attachment_with_original_name(
     })?;
 
     let dir = PathBuf::from(download_dir);
-    let resolved_name_clone = resolved_name.clone();
+    let safe_name = sanitize_download_filename(&resolved_name);
     tokio::task::spawn_blocking(move || {
-        #[allow(
-            clippy::let_underscore_must_use,
-            reason = "best-effort download directory creation"
-        )]
-        let _ = std::fs::create_dir_all(&dir);
-        let mut dest_path = dir.join(&resolved_name_clone);
+        std::fs::create_dir_all(&dir).map_err(|e| {
+            crate::common::error::TypedCoreError::with_reason(
+                crate::common::error::CoreErrorCode::Storage,
+                crate::common::error::CoreErrorReason::FileDownloadWriteError,
+                format!("failed creating download directory: {e}"),
+            )
+        })?;
+        let canon_dir = std::fs::canonicalize(&dir).map_err(|e| {
+            crate::common::error::TypedCoreError::with_reason(
+                crate::common::error::CoreErrorCode::Storage,
+                crate::common::error::CoreErrorReason::FileDownloadWriteError,
+                format!("failed resolving download directory: {e}"),
+            )
+        })?;
+        let mut dest_path = canon_dir.join(&safe_name);
         let mut counter = 1;
-        let file_stem = Path::new(&resolved_name_clone)
+        let file_stem = Path::new(&safe_name)
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("file");
-        let extension = Path::new(&resolved_name_clone)
+        let extension = Path::new(&safe_name)
             .extension()
             .and_then(|e| e.to_str());
 
@@ -1014,14 +1059,23 @@ async fn download_attachment_with_original_name(
                 Some(ext) => format!("{file_stem}_{counter}.{ext}"),
                 None => format!("{file_stem}_{counter}"),
             };
-            dest_path = dir.join(next_name);
+            dest_path = canon_dir.join(next_name);
             counter += 1;
+        }
+
+        if dest_path.parent() != Some(canon_dir.as_path()) || !dest_path.starts_with(&canon_dir) {
+            return Err(crate::common::error::TypedCoreError::with_reason(
+                crate::common::error::CoreErrorCode::InvalidInput,
+                crate::common::error::CoreErrorReason::FileDownloadWriteError,
+                "blocked path traversal in download destination",
+            )
+            .into());
         }
 
         let final_name = dest_path
             .file_name()
             .and_then(|n| n.to_str())
-            .unwrap_or(&resolved_name_clone)
+            .unwrap_or(&safe_name)
             .to_string();
 
         std::fs::write(&dest_path, &bytes).map_err(|e| {
@@ -1233,4 +1287,15 @@ mod tests {
 
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn sanitize_download_filename_blocks_traversal_and_unsafe_chars() {
+        assert_eq!(sanitize_download_filename("../../etc/passwd"), "passwd");
+        assert_eq!(sanitize_download_filename(r"..\..\Windows\System32\evil.exe"), "evil.exe");
+        assert_eq!(sanitize_download_filename("report:2026*final?.pdf"), "report2026final.pdf");
+        assert_eq!(sanitize_download_filename(".."), "download");
+        assert_eq!(sanitize_download_filename("."), "download");
+        assert_eq!(sanitize_download_filename("   "), "download");
+    }
+
 }

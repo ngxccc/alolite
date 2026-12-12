@@ -379,24 +379,28 @@ pub fn package_appimage(ctx: &BuildContext) -> Result<PathBuf, String> {
         &appdir.join("usr/share/icons/hicolor/256x256/apps/io.github.ngxccc.alolite.png"),
     )?;
 
-    let tools_dir = env::temp_dir().join("alolite-appimage-tools");
-    fs::create_dir_all(&tools_dir)
-        .map_err(|err| format!("failed to create {}: {err}", tools_dir.display()))?;
+    let tools_dir = resolve_private_tools_dir()?;
+    let linuxdeploy_sha = env::var("ALOLITE_LINUXDEPLOY_SHA256").ok();
+    let appimagetool_sha = env::var("ALOLITE_APPIMAGETOOL_SHA256").ok();
+    let gtk_plugin_sha = env::var("ALOLITE_GTK_PLUGIN_SHA256").ok();
 
     let linuxdeploy = ensure_appimage_tool(
         &tools_dir,
         "linuxdeploy",
         "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage",
+        linuxdeploy_sha.as_deref(),
     )?;
     let _gtk_plugin = ensure_appimage_tool(
         &tools_dir,
         "linuxdeploy-plugin-gtk.sh",
         "https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gtk/7a3fbc31a9e5075073ff8790f26effbac5f84453/linuxdeploy-plugin-gtk.sh",
+        gtk_plugin_sha.as_deref(),
     )?;
     let appimagetool = ensure_appimage_tool(
         &tools_dir,
         "appimagetool",
         "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage",
+        appimagetool_sha.as_deref(),
     )?;
 
     let webkit_helper_dir = locate_webkit_helper_dir().ok_or_else(|| {
@@ -508,20 +512,75 @@ pub fn package_appimage(ctx: &BuildContext) -> Result<PathBuf, String> {
     Ok(out_path)
 }
 
-fn ensure_appimage_tool(tools_dir: &Path, name: &str, url: &str) -> Result<PathBuf, String> {
+fn resolve_private_tools_dir() -> Result<PathBuf, String> {
+    let base = env::var_os("XDG_CACHE_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+        .unwrap_or_else(env::temp_dir);
+    let dir = base.join("alolite-xtask").join("appimage-tools");
+    fs::create_dir_all(&dir)
+        .map_err(|err| format!("failed to create {}: {err}", dir.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))
+            .map_err(|err| format!("failed to set 0700 on {}: {err}", dir.display()))?;
+    }
+    Ok(dir)
+}
+
+fn verify_file_sha256(path: &Path, expected_hex: &str) -> Result<(), String> {
+    let expected = expected_hex.trim().to_ascii_lowercase();
+    if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("invalid expected SHA-256 for {}", path.display()));
+    }
+    let output = Command::new("sha256sum")
+        .arg(path)
+        .output()
+        .map_err(|err| format!("failed running sha256sum on {}: {err}", path.display()))?;
+    if !output.status.success() {
+        return Err(format!("sha256sum failed on {}", path.display()));
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let actual = stdout.split_whitespace().next().unwrap_or("");
+    if !actual.eq_ignore_ascii_case(&expected) {
+        let _ = fs::remove_file(path);
+        return Err(format!(
+            "SHA-256 mismatch for {}: expected {expected}, got {actual}",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+fn ensure_appimage_tool(
+    tools_dir: &Path,
+    name: &str,
+    url: &str,
+    expected_sha256: Option<&str>,
+) -> Result<PathBuf, String> {
     if command_exists(name) {
         return Ok(PathBuf::from(name));
     }
     let dest = tools_dir.join(name);
     if !dest.is_file() {
+        let Some(expected) = expected_sha256 else {
+            return Err(format!(
+                "{name} is not preinstalled and no SHA-256 pin was provided (set ALOLITE_*_SHA256 or install {name} in PATH)"
+            ));
+        };
         run_checked(
             Command::new("curl")
-                .args(["-fsSL", "-o"])
+                .args(["--proto", "=https", "--tlsv1.2", "-fsSL", "-o"])
                 .arg(&dest)
                 .arg(url),
             &format!("curl {name}"),
         )?;
+        verify_file_sha256(&dest, expected)?;
         set_executable(&dest)?;
+    } else if let Some(expected) = expected_sha256 {
+        verify_file_sha256(&dest, expected)?;
     }
     Ok(dest)
 }

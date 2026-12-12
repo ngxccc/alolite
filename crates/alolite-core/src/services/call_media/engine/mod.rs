@@ -276,9 +276,12 @@ impl CallMediaEngine {
 
             let mut buf = [0u8; 2048];
             let deadline = tokio::time::Instant::now() + echo_timeout;
-            while let Ok(Ok((n, _))) =
+            while let Ok(Ok((n, from))) =
                 tokio::time::timeout_at(deadline, transport.recv_from(&mut buf)).await
             {
+                if from != target {
+                    continue;
+                }
                 let decoded = ZRTPPacket::decode(&buf[..n]);
                 crate::logger::call_debug(&format!(
                     "[DEBUG-call] init_rx n={n} decoded_ok={} pkt={:?}",
@@ -534,20 +537,26 @@ impl CallMediaEngine {
                                 let rtp_pkt =
                                     build_minimal_rtp(rtp_seq, uid, &opus_out_buf[..enc_len]);
                                 rtp_seq = rtp_seq.wrapping_add(1);
-                                let wire_rtp = if let Some(ctx) = srtp_tx.as_mut() {
-                                    match ctx.protect_rtp(&rtp_pkt) {
-                                        Ok(pkt) => pkt,
-                                        Err(e) => {
-                                            tx_srtp_err += 1;
-                                            crate::logger::log_error(
-                                                "call::srtp",
-                                                &format!("SRTP protect failed, dropping RTP packet: {e}"),
-                                            );
-                                            continue;
-                                        }
+                                let Some(ctx) = srtp_tx.as_mut() else {
+                                    tx_srtp_err += 1;
+                                    if tx_srtp_err == 1 {
+                                        crate::logger::log_error(
+                                            "call::srtp",
+                                            "SRTP context missing; refusing to send plaintext RTP",
+                                        );
                                     }
-                                } else {
-                                    rtp_pkt
+                                    continue;
+                                };
+                                let wire_rtp = match ctx.protect_rtp(&rtp_pkt) {
+                                    Ok(pkt) => pkt,
+                                    Err(e) => {
+                                        tx_srtp_err += 1;
+                                        crate::logger::log_error(
+                                            "call::srtp",
+                                            &format!("SRTP protect failed, dropping RTP packet: {e}"),
+                                        );
+                                        continue;
+                                    }
                                 };
                                 tx_rtp += 1;
                                 tx_octets = tx_octets.wrapping_add(enc_len as u32);
@@ -572,6 +581,9 @@ impl CallMediaEngine {
                     rx_udp += 1;
                     match ZRTPPacket::decode(&recv_buf[..n]) {
                         Ok(ZRTPPacket::RelayMediaDown { msg_type, payload }) => {
+                            if relay_addr != Some(src) {
+                                continue;
+                            }
                             if msg_type == MSG_AUDIO_RTP_DOWN {
                                 rx_relay_audio += 1;
                                 if !held_flag.load(Ordering::Relaxed)
@@ -672,6 +684,9 @@ impl CallMediaEngine {
                             token,
                             ..
                         }) => {
+                            if relay_addr != Some(src) {
+                                continue;
+                            }
                             if is_reply {
                                 last_rx_at = Instant::now();
                                 if token != 0 {

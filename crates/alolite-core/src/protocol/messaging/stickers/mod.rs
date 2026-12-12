@@ -402,25 +402,48 @@ async fn fetch_sticker_catalog_raw(s: &Session) -> Result<Vec<(StickerPackInfo, 
             .then(|| crate::endpoints::STICKER_CDN_ALL_CATE.to_string())
     });
 
+    const MAX_STICKER_CATALOG_BYTES: usize = 32 * 1024 * 1024;
     let arr: Vec<Value> = if let Some(url) = data_url {
-        match s.http.get(&url).send().await {
-            Ok(cdn_resp) if cdn_resp.status().is_success() => {
-                let raw_bytes = cdn_resp.bytes().await?;
-                let json_text =
-                    if raw_bytes.len() >= 2 && raw_bytes[0] == 0x1f && raw_bytes[1] == 0x8b {
-                        let mut gz = flate2::read::GzDecoder::new(&raw_bytes[..]);
-                        let mut out = String::new();
-                        gz.read_to_string(&mut out)?;
-                        out
+        if crate::services::media_pipeline::validate_media_url(&url).is_ok() {
+            match s.http.get(&url).send().await {
+                Ok(mut cdn_resp) if cdn_resp.status().is_success() => {
+                    let mut raw_bytes = Vec::new();
+                    let mut exceeded = false;
+                    while let Ok(Some(chunk)) = cdn_resp.chunk().await {
+                        if raw_bytes.len().saturating_add(chunk.len()) > MAX_STICKER_CATALOG_BYTES {
+                            exceeded = true;
+                            break;
+                        }
+                        raw_bytes.extend_from_slice(&chunk);
+                    }
+                    if exceeded {
+                        catalog.inline_data.unwrap_or_default()
                     } else {
-                        String::from_utf8_lossy(&raw_bytes).into_owned()
-                    };
-                serde_json::from_str(&json_text)
-                    .ok()
-                    .or(catalog.inline_data)
-                    .unwrap_or_default()
+                        let json_text = if raw_bytes.len() >= 2
+                            && raw_bytes[0] == 0x1f
+                            && raw_bytes[1] == 0x8b
+                        {
+                            let mut gz = flate2::read::GzDecoder::new(&raw_bytes[..])
+                                .take((MAX_STICKER_CATALOG_BYTES + 1) as u64);
+                            let mut out = Vec::new();
+                            gz.read_to_end(&mut out)?;
+                            if out.len() > MAX_STICKER_CATALOG_BYTES {
+                                anyhow::bail!("sticker catalog gzip exceeds size limit");
+                            }
+                            String::from_utf8(out)?
+                        } else {
+                            String::from_utf8_lossy(&raw_bytes).into_owned()
+                        };
+                        serde_json::from_str(&json_text)
+                            .ok()
+                            .or(catalog.inline_data)
+                            .unwrap_or_default()
+                    }
+                }
+                _ => catalog.inline_data.unwrap_or_default(),
             }
-            _ => catalog.inline_data.unwrap_or_default(),
+        } else {
+            catalog.inline_data.unwrap_or_default()
         }
     } else {
         catalog.inline_data.unwrap_or_default()
