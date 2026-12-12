@@ -360,11 +360,7 @@ impl Drop for TempOcrFile {
                 let _ = tokio::fs::remove_file(path).await;
             });
         } else {
-            #[allow(
-                clippy::let_underscore_must_use,
-                reason = "best-effort synchronous cleanup when dropping outside a tokio runtime"
-            )]
-            alolite_core::data_dir::remove_file_best_effort(path);
+            alolite_core::data_dir::remove_file_best_effort(&path);
         }
     }
 }

@@ -26,8 +26,8 @@ pub use sync_ingest::{
     persist_resolved_thread_names_in_store, ConvArchive, RawArchiveRow,
 };
 pub use thread_cache::{
-    apply_cached_thread_presentation_patches, load_threads_cache, save_threads_cache,
-    ThreadPresentationPatch,
+    apply_cached_thread_presentation_patches, load_threads_cache, load_threads_cache_with_keyring,
+    save_threads_cache, save_threads_cache_with_keyring, ThreadPresentationPatch,
 };
 pub use threads::{
     persist_threads, persist_threads_with_policy, persist_threads_with_poll_state,

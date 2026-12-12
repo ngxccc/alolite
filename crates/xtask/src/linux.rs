@@ -544,6 +544,10 @@ fn verify_file_sha256(path: &Path, expected_hex: &str) -> Result<(), String> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let actual = stdout.split_whitespace().next().unwrap_or("");
     if !actual.eq_ignore_ascii_case(&expected) {
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort cleanup of mismatched downloaded tool"
+        )]
         let _ = fs::remove_file(path);
         return Err(format!(
             "SHA-256 mismatch for {}: expected {expected}, got {actual}",
