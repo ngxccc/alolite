@@ -175,27 +175,18 @@ pub fn notify_os_new_update(latest_version: &str, current_version: &str, release
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let esc_title = title.replace('\'', "''");
-        let esc_body = body.replace('\'', "''");
-        let ps_script = format!(
-            "Add-Type -AssemblyName System.Windows.Forms; \
-             $n = New-Object System.Windows.Forms.NotifyIcon; \
-             $n.Icon = [System.Drawing.SystemIcons]::Information; \
-             $n.BalloonTipTitle = '{esc_title}'; \
-             $n.BalloonTipText = '{esc_body}'; \
-             $n.Visible = $true; \
-             $n.ShowBalloonTip(6000); \
-             Start-Sleep -Seconds 6; \
-             $n.Dispose();"
-        );
+        const PS_SCRIPT: &str =
+            "Add-Type -AssemblyName System.Windows.Forms;              $n = New-Object System.Windows.Forms.NotifyIcon;              $n.Icon = [System.Drawing.SystemIcons]::Information;              $n.BalloonTipTitle = $env:ALOLITE_NOTIFY_TITLE;              $n.BalloonTipText = $env:ALOLITE_NOTIFY_BODY;              $n.Visible = $true;              $n.ShowBalloonTip(6000);              Start-Sleep -Seconds 6;              $n.Dispose();";
         let _ = std::process::Command::new("powershell")
+            .env("ALOLITE_NOTIFY_TITLE", &title)
+            .env("ALOLITE_NOTIFY_BODY", &body)
             .args([
                 "-NoProfile",
                 "-NonInteractive",
                 "-WindowStyle",
                 "Hidden",
                 "-Command",
-                &ps_script,
+                PS_SCRIPT,
             ])
             .creation_flags(CREATE_NO_WINDOW)
             .stdin(std::process::Stdio::null())
@@ -215,7 +206,25 @@ pub async fn apply_github_release_update<F>(
 where
     F: FnMut(u64, u64),
 {
+    super::download::validate_release_download_url(download_url)?;
+    let current_ver = env!("CARGO_PKG_VERSION");
+    if !super::discovery::is_newer_semver(target_version, current_ver) {
+        return Err(format!(
+            "Từ chối hạ cấp hoặc cài đè phiên bản không mới hơn (hiện tại: v{current_ver}, mục tiêu: v{target_version})"
+        ));
+    }
+    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.stop();
+        }
+        if super::download::validate_release_download_url(attempt.url().as_str()).is_err() {
+            return attempt.error("blocked redirect to untrusted update host");
+        }
+        attempt.follow()
+    });
     let client = reqwest::Client::builder()
+        .cookie_store(false)
+        .redirect(redirect_policy)
         .user_agent(format!("alolite/{target_version}"))
         .timeout(Duration::from_secs(240))
         .build()

@@ -75,15 +75,23 @@ impl CoreEngine {
         cursor: Option<MessageCursor>,
         limit: usize,
     ) -> Result<MessagePage> {
+        if self.is_hidden_thread_locked(thread_id) {
+            anyhow::bail!("Hội thoại đang bị ẩn — cần xác thực mã PIN trước khi truy cập");
+        }
         self.store.messages_page(thread_id, cursor, limit).await
     }
 
     pub async fn get_messages(&self, thread_id: &str, limit: usize) -> Result<Vec<StoredMessage>> {
+        if self.is_hidden_thread_locked(thread_id) {
+            anyhow::bail!("Hội thoại đang bị ẩn — cần xác thực mã PIN trước khi truy cập");
+        }
         self.store.messages_for(thread_id, limit).await
     }
 
     pub async fn search_messages(&self, query: &str, limit: usize) -> Result<Vec<StoredMessage>> {
-        self.store.search_messages(query, limit).await
+        let mut hits = self.store.search_messages(query, limit).await?;
+        hits.retain(|m| !self.is_hidden_thread_locked(&m.thread_id));
+        Ok(hits)
     }
 
     pub async fn send_text(

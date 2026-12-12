@@ -94,13 +94,84 @@ impl HiddenPinPolicy {
         Ok(Self::hash_md5_hex(trimmed))
     }
 
+    pub fn hash_local_salted(raw_pin: &str) -> Result<String, crate::common::error::TypedCoreError> {
+        let trimmed = raw_pin.trim();
+        if trimmed.len() != 4 || !trimmed.chars().all(|c| c.is_ascii_digit()) {
+            return Err(crate::common::error::TypedCoreError::with_reason(
+                crate::common::error::CoreErrorCode::InvalidInput,
+                crate::common::error::CoreErrorReason::InvalidHiddenChatPin,
+                "hidden chat PIN must be exactly 4 digits",
+            ));
+        }
+        let mut salt = [0u8; 16];
+        getrandom::fill(&mut salt).map_err(|_| {
+            crate::common::error::TypedCoreError::with_reason(
+                crate::common::error::CoreErrorCode::Storage,
+                crate::common::error::CoreErrorReason::HiddenPinSaveFailed,
+                "failed to generate salt for hidden chat PIN",
+            )
+        })?;
+        let digest = Self::stretch_pin_hmac(&salt, trimmed);
+        Ok(format!(
+            "v2${}${}",
+            crate::common::hex_lower(&salt),
+            crate::common::hex_lower(&digest)
+        ))
+    }
+
     pub fn verify(stored_hash: &str, raw_pin: &str) -> bool {
         let stored = stored_hash.trim();
         if stored.is_empty() {
             return false;
         }
-        let candidate = Self::hash_md5_hex(raw_pin.trim());
+        let trimmed = raw_pin.trim();
+        if let Some(rest) = stored.strip_prefix("v2$") {
+            let mut parts = rest.split('$');
+            let (Some(salt_hex), Some(digest_hex), None) = (parts.next(), parts.next(), parts.next())
+            else {
+                return false;
+            };
+            let Some(salt) = Self::decode_hex_16(salt_hex) else {
+                return false;
+            };
+            let candidate = crate::common::hex_lower(&Self::stretch_pin_hmac(&salt, trimmed));
+            return digest_hex.as_bytes().ct_eq(candidate.as_bytes()).into();
+        }
+        let candidate = Self::hash_md5_hex(trimmed);
         stored.as_bytes().ct_eq(candidate.as_bytes()).into()
+    }
+
+    fn stretch_pin_hmac(salt: &[u8; 16], pin: &str) -> [u8; 32] {
+        use hmac::{Hmac, KeyInit, Mac};
+        use sha2::Sha256;
+        type HmacSha256 = Hmac<Sha256>;
+        // 100,000-round PBKDF2-like HMAC-SHA256 stretching raises brute-force cost on 4-digit PINs.
+        let mut state = [0u8; 32];
+        let mut mac = HmacSha256::new_from_slice(pin.as_bytes()).expect("HMAC accepts any key size");
+        mac.update(salt);
+        mac.update(b"alolite-hidden-pin-v2");
+        state.copy_from_slice(&mac.finalize().into_bytes());
+        for round in 0u32..100_000 {
+            let mut mac =
+                HmacSha256::new_from_slice(pin.as_bytes()).expect("HMAC accepts any key size");
+            mac.update(&state);
+            mac.update(&round.to_le_bytes());
+            state.copy_from_slice(&mac.finalize().into_bytes());
+        }
+        state
+    }
+
+    fn decode_hex_16(hex: &str) -> Option<[u8; 16]> {
+        if hex.len() != 32 {
+            return None;
+        }
+        let mut out = [0u8; 16];
+        for (i, chunk) in hex.as_bytes().chunks_exact(2).enumerate() {
+            let hi = (chunk[0] as char).to_digit(16)?;
+            let lo = (chunk[1] as char).to_digit(16)?;
+            out[i] = ((hi << 4) | lo) as u8;
+        }
+        Some(out)
     }
 
     fn hash_md5_hex(pin: &str) -> String {
@@ -652,4 +723,17 @@ mod tests {
         assert!(threads[4].presentation.muted);
         assert_eq!(threads[4].unread.muted_until, Some(2000));
     }
+
+    #[test]
+    fn hidden_pin_salted_v2_hashes_uniquely_and_verifies_with_legacy_compat() {
+        let h1 = HiddenPinPolicy::hash_local_salted("1234").expect("v2 hash 1");
+        let h2 = HiddenPinPolicy::hash_local_salted("1234").expect("v2 hash 2");
+        assert!(h1.starts_with("v2$"));
+        assert_ne!(h1, h2, "salted hashes must differ for identical PINs");
+        assert!(HiddenPinPolicy::verify(&h1, "1234"));
+        assert!(HiddenPinPolicy::verify(&h2, "1234"));
+        assert!(!HiddenPinPolicy::verify(&h1, "4321"));
+        assert!(!HiddenPinPolicy::verify("v2$bad$hash", "1234"));
+    }
+
 }

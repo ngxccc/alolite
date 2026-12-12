@@ -358,24 +358,27 @@ impl VideoMediaSession {
         for (idx, chunk) in chunks.into_iter().enumerate() {
             let seq = self.video_tx_seq;
             self.video_tx_seq = self.video_tx_seq.wrapping_add(1);
+            // Derive a video SSRC distinct from audio SSRC (`uid.max(1)`) so audio and video
+            // never share the same (key, salt, SSRC, ROC, seq) AES-128-CTR keystream.
+            let video_ssrc = (self.uid.max(1) ^ 0x8000_0000).max(1);
             let rtp = build_video_rtp(
                 seq,
                 self.video_tx_ts,
                 pt,
                 idx + 1 == count,
-                self.uid.max(1),
+                video_ssrc,
                 &chunk,
             );
-            let wire = if let Some(ctx) = self.video_srtp_tx.as_mut() {
-                match ctx.protect_rtp(&rtp) {
-                    Ok(p) => p,
-                    Err(_) => {
-                        self.tx_srtp_err += 1;
-                        continue;
-                    }
+            let Some(ctx) = self.video_srtp_tx.as_mut() else {
+                self.tx_srtp_err += 1;
+                continue;
+            };
+            let wire = match ctx.protect_rtp(&rtp) {
+                Ok(p) => p,
+                Err(_) => {
+                    self.tx_srtp_err += 1;
+                    continue;
                 }
-            } else {
-                rtp
             };
             let wire_len = wire.len();
             paced_items.push((p2p.build_outbound_video(wire), wire_len));

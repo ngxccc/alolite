@@ -107,13 +107,13 @@ export function UserProfileModal() {
   const mutualGroups = useMemo(() => {
     if (!userId) return [];
     return threads.filter(
-      (t) => t.is_group && t.presentation.members.some((member) => member.id === userId),
+      (t) => !t.presentation?.hidden && t.is_group && t.presentation.members.some((member) => member.id === userId),
     );
   }, [threads, userId]);
 
   const shareCandidates = useMemo(() => {
     const q = shareFilter.trim();
-    return threads.filter((t) => t.id !== userId && (!q || matchesVnQuery(t.name, q)));
+    return threads.filter((t) => !t.presentation?.hidden && t.id !== userId && (!q || matchesVnQuery(t.name, q)));
   }, [shareFilter, threads, userId]);
 
   if (!target) return null;

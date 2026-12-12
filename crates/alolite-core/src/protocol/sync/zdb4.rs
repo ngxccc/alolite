@@ -58,6 +58,39 @@ fn strip_pkcs7_padding(buf: &[u8]) -> &[u8] {
     }
 }
 
+const MAX_ZDB4_DECOMPRESSED_BYTES: usize = 256 * 1024 * 1024;
+
+struct BoundedVecWriter {
+    buf: Vec<u8>,
+    limit: usize,
+}
+
+impl BoundedVecWriter {
+    fn new(capacity: usize, limit: usize) -> Self {
+        Self {
+            buf: Vec::with_capacity(capacity.min(limit)),
+            limit,
+        }
+    }
+}
+
+impl std::io::Write for BoundedVecWriter {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        if self.buf.len().saturating_add(data.len()) > self.limit {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "decompressed ZDB4 stream exceeds maximum size limit",
+            ));
+        }
+        self.buf.extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 fn decompress_zdb4_stream(compressed: &[u8]) -> Result<Vec<u8>> {
     if compressed.starts_with(b"\xFD7zXZ\x00") {
         let xz_end = compressed
@@ -66,22 +99,28 @@ fn decompress_zdb4_stream(compressed: &[u8]) -> Result<Vec<u8>> {
             .map(|pos| pos + 2)
             .unwrap_or(compressed.len());
         let mut cursor = Cursor::new(&compressed[..xz_end]);
-        let mut out = Vec::with_capacity(compressed.len().saturating_mul(2));
+        let mut out = BoundedVecWriter::new(
+            compressed.len().saturating_mul(2),
+            MAX_ZDB4_DECOMPRESSED_BYTES,
+        );
         lzma_rs::xz_decompress(&mut cursor, &mut out)
             .map_err(|e| anyhow::anyhow!("XZ decompress failed: {e}"))?;
-        return Ok(out);
+        return Ok(out.buf);
     }
     let unpadded = strip_pkcs7_padding(compressed);
     let mut cursor = Cursor::new(unpadded);
-    let mut out = Vec::with_capacity(unpadded.len().saturating_mul(2));
+    let mut out = BoundedVecWriter::new(
+        unpadded.len().saturating_mul(2),
+        MAX_ZDB4_DECOMPRESSED_BYTES,
+    );
     if lzma_rs::lzma_decompress(&mut cursor, &mut out).is_ok() {
-        return Ok(out);
+        return Ok(out.buf);
     }
     let mut xz_cursor = Cursor::new(unpadded);
-    out.clear();
+    out.buf.clear();
     lzma_rs::xz_decompress(&mut xz_cursor, &mut out)
         .map_err(|e| anyhow::anyhow!("LZMA/XZ decompress failed: {e}"))?;
-    Ok(out)
+    Ok(out.buf)
 }
 
 /// Decrypts and unpacks a `ZDB4.0` `.db.crypt` container into `(entry_name, sqlite_bytes)` pairs.

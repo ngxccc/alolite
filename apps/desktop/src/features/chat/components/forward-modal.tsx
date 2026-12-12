@@ -35,7 +35,7 @@ function ForwardModalBody({ items, isBatch }: { items: ChatMessage[]; isBatch: b
       : first?.sticker_id
         ? "[Nhãn dán]"
         : stripFallbackMediaPrefix(first?.text ?? "").slice(0, 80);
-  const candidates = threads.filter((t) => matchesVnQuery(t.name, filter));
+  const candidates = threads.filter((t) => !t.presentation?.hidden && matchesVnQuery(t.name, filter));
 
   const closeModal = () => {
     setForwardMsg(null);

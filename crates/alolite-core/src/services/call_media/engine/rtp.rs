@@ -62,15 +62,25 @@ pub(super) async fn select_relay_with_echo<T: MediaTransport>(
         body: ControlBody::Echo(unix_now().to_string()),
     };
     let encoded = echo_pkt.encode();
+    let mut expected_relays = std::collections::HashSet::new();
     for r in relays {
         if let Ok(addr) = format!("{}:{}", r.ip, r.port).parse::<SocketAddr>() {
+            expected_relays.insert(addr);
             let _ = transport.send_to(&encoded, addr).await;
         }
     }
+    if expected_relays.is_empty() {
+        return None;
+    }
 
     let mut buf = [0u8; 512];
-    if let Ok(Ok((_n, from))) = tokio::time::timeout(timeout, transport.recv_from(&mut buf)).await {
-        return Some(from);
+    let deadline = tokio::time::Instant::now() + timeout;
+    while let Ok(Ok((_n, from))) =
+        tokio::time::timeout_at(deadline, transport.recv_from(&mut buf)).await
+    {
+        if expected_relays.contains(&from) {
+            return Some(from);
+        }
     }
     None
 }
@@ -164,16 +174,16 @@ pub(super) fn assemble_video_rtp_packet(
     srtp_drop_count: &AtomicU64,
     now_ms: u64,
 ) -> Option<Vec<crate::services::call_media::video::AssembledVideoFrame>> {
-    let rtp_bytes = if let Some(ctx) = srtp_rx {
-        match ctx.unprotect_rtp(payload) {
-            Ok(plain) => plain,
-            Err(_) => {
-                srtp_drop_count.fetch_add(1, Ordering::Relaxed);
-                return None;
-            }
+    let Some(ctx) = srtp_rx else {
+        srtp_drop_count.fetch_add(1, Ordering::Relaxed);
+        return None;
+    };
+    let rtp_bytes = match ctx.unprotect_rtp(payload) {
+        Ok(plain) => plain,
+        Err(_) => {
+            srtp_drop_count.fetch_add(1, Ordering::Relaxed);
+            return None;
         }
-    } else {
-        payload.to_vec()
     };
     let pkt = parse_video_rtp(&rtp_bytes)?;
     Some(assembler.push(&pkt, now_ms))
@@ -356,26 +366,26 @@ pub(super) fn decode_and_queue_audio(
     neteq: &Arc<StdMutex<NetEq<Box<dyn OpusDecoderBackend>>>>,
     srtp_drop_count: &AtomicU64,
 ) -> bool {
-    let plain_rtp = if let Some(ctx) = srtp_rx {
-        match ctx.unprotect_rtp(payload) {
-            Ok(p) => p,
-            Err(e) => {
-                let count = srtp_drop_count.fetch_add(1, Ordering::Relaxed) + 1;
-                if count == 1 || count.is_power_of_two() {
-                    crate::logger::call_debug(&format!(
-                        "[DEBUG-call] srtp_rx_drop total={count} payload_len={} err={e}",
-                        payload.len()
-                    ));
-                    crate::logger::log_error(
-                        "call::srtp",
-                        &format!("ADV-3: dropped unauthenticated SRTP packet (total={count})"),
-                    );
-                }
-                return false;
+    let Some(ctx) = srtp_rx else {
+        srtp_drop_count.fetch_add(1, Ordering::Relaxed);
+        return false;
+    };
+    let plain_rtp = match ctx.unprotect_rtp(payload) {
+        Ok(p) => p,
+        Err(e) => {
+            let count = srtp_drop_count.fetch_add(1, Ordering::Relaxed) + 1;
+            if count == 1 || count.is_power_of_two() {
+                crate::logger::call_debug(&format!(
+                    "[DEBUG-call] srtp_rx_drop total={count} payload_len={} err={e}",
+                    payload.len()
+                ));
+                crate::logger::log_error(
+                    "call::srtp",
+                    &format!("ADV-3: dropped unauthenticated SRTP packet (total={count})"),
+                );
             }
+            return false;
         }
-    } else {
-        payload.to_vec()
     };
     if let Ok((seq, opus_payload)) = extract_rtp_payload(&plain_rtp) {
         if opus_payload.is_empty() {

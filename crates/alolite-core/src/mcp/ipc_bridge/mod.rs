@@ -113,17 +113,62 @@ struct PlatformListener {
 impl PlatformListener {
     const LABEL: &'static str = "Windows named pipe";
 
-    fn bind(endpoint: &IpcEndpoint) -> Result<Self> {
+    fn create_owner_only_pipe(
+        pipe_name: &str,
+        first_instance: bool,
+    ) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeServer> {
         use tokio::net::windows::named_pipe::ServerOptions;
+        use windows::core::w;
+        use windows::Win32::Foundation::{HLOCAL, LocalFree};
+        use windows::Win32::Security::Authorization::{
+            ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+        };
+        use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 
+        // Protected owner-only + SYSTEM DACL prevents other local users from connecting or squatting.
+        let mut sd = PSECURITY_DESCRIPTOR::default();
+        // SAFETY: SDDL literal is NUL-terminated UTF-16; `sd` is freed via `LocalFree` below.
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                w!("D:P(A;;GA;;;OW)(A;;GA;;;SY)"),
+                SDDL_REVISION_1,
+                &mut sd,
+                None,
+            )
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::PermissionDenied, e.to_string()))?;
+        }
+        struct SdGuard(PSECURITY_DESCRIPTOR);
+        impl Drop for SdGuard {
+            fn drop(&mut self) {
+                if !self.0 .0.is_null() {
+                    // SAFETY: `sd.0` was allocated by ConvertStringSecurityDescriptorToSecurityDescriptorW.
+                    unsafe {
+                        let _ = LocalFree(Some(HLOCAL(self.0 .0)));
+                    }
+                }
+            }
+        }
+        let _guard = SdGuard(sd);
+        let mut sa = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd.0,
+            bInheritHandle: false.into(),
+        };
+        let mut opts = ServerOptions::new();
+        if first_instance {
+            opts.first_pipe_instance(true);
+        }
+        opts.reject_remote_clients(true);
+        // SAFETY: `sa` and its security descriptor remain valid for the duration of the syscall.
+        unsafe { opts.create_with_security_attributes_raw(pipe_name, (&mut sa as *mut SECURITY_ATTRIBUTES).cast()) }
+    }
+
+    fn bind(endpoint: &IpcEndpoint) -> Result<Self> {
         let IpcEndpoint::WindowsNamedPipe(ref pipe_name) = endpoint else {
             anyhow::bail!("unexpected IPC endpoint variant on Windows");
         };
 
-        let first_server = ServerOptions::new()
-            .first_pipe_instance(true)
-            .reject_remote_clients(true)
-            .create(pipe_name)
+        let first_server = Self::create_owner_only_pipe(pipe_name, true)
             .with_context(|| format!("failed to bind Windows named pipe {pipe_name}"))?;
 
         Ok(Self {
@@ -133,13 +178,8 @@ impl PlatformListener {
     }
 
     async fn accept(&mut self) -> AcceptOutcome<tokio::net::windows::named_pipe::NamedPipeServer> {
-        use tokio::net::windows::named_pipe::ServerOptions;
-
         match self.current.connect().await {
-            Ok(()) => match ServerOptions::new()
-                .reject_remote_clients(true)
-                .create(&self.pipe_name)
-            {
+            Ok(()) => match Self::create_owner_only_pipe(&self.pipe_name, false) {
                 Ok(next) => {
                     let connected = std::mem::replace(&mut self.current, next);
                     AcceptOutcome::Connected(connected)

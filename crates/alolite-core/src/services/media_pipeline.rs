@@ -454,20 +454,8 @@ impl MediaDownloadPipeline {
 
     fn media_http_client(&self) -> &reqwest::Client {
         self.http_client.get_or_init(|| {
-            let policy = reqwest::redirect::Policy::custom(|attempt| {
-                if attempt.previous().len() >= MAX_REDIRECTS {
-                    return attempt.stop();
-                }
-                if validate_media_url(attempt.url().as_str()).is_err() {
-                    return attempt.error("blocked redirect target");
-                }
-                attempt.follow()
-            });
-            reqwest::Client::builder()
-                .redirect(policy)
-                .connect_timeout(Duration::from_secs(10))
-                .build()
-                .unwrap_or_else(|_| reqwest::Client::new())
+            build_ssrf_safe_client(None, MAX_REDIRECTS)
+                .expect("failed to build SSRF-safe media HTTP client")
         })
     }
 
@@ -621,6 +609,54 @@ impl MediaDownloadPipeline {
     }
 }
 
+#[derive(Debug, Default)]
+pub struct PublicDnsResolver;
+
+impl reqwest::dns::Resolve for PublicDnsResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(async move {
+            let host = name.as_str().to_owned();
+            let resolved = tokio::net::lookup_host((host.as_str(), 0))
+                .await
+                .map_err(|err| -> Box<dyn std::error::Error + Send + Sync> { Box::new(err) })?;
+            let addrs: Vec<std::net::SocketAddr> = resolved.collect();
+            if addrs.is_empty() || addrs.iter().any(|addr| is_non_public_ip(addr.ip())) {
+                let err: Box<dyn std::error::Error + Send + Sync> = Box::new(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "blocked connection to non-public IP address",
+                ));
+                return Err(err);
+            }
+            let iter: reqwest::dns::Addrs = Box::new(addrs.into_iter());
+            Ok(iter)
+        })
+    }
+}
+
+pub fn build_ssrf_safe_client(
+    timeout: Option<Duration>,
+    max_redirects: usize,
+) -> Result<reqwest::Client, reqwest::Error> {
+    let policy = reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= max_redirects {
+            return attempt.stop();
+        }
+        if validate_media_url(attempt.url().as_str()).is_err() {
+            return attempt.error("blocked redirect target");
+        }
+        attempt.follow()
+    });
+    let mut builder = reqwest::Client::builder()
+        .cookie_store(false)
+        .dns_resolver(Arc::new(PublicDnsResolver))
+        .redirect(policy)
+        .connect_timeout(Duration::from_secs(10));
+    if let Some(t) = timeout {
+        builder = builder.timeout(t);
+    }
+    builder.build()
+}
+
 pub fn validate_media_url(raw_url: &str) -> Result<(), MediaError> {
     let parsed = reqwest::Url::parse(raw_url).map_err(|_err| MediaError::NotFound)?;
     if parsed.scheme() != "https" && parsed.scheme() != "http" {
@@ -630,10 +666,11 @@ pub fn validate_media_url(raw_url: &str) -> Result<(), MediaError> {
         return Err(MediaError::NotFound);
     };
     let lower_host = host.to_ascii_lowercase();
-    if lower_host == "localhost" || lower_host.ends_with(".localhost") {
+    let trimmed_host = lower_host.trim_end_matches('.');
+    if trimmed_host == "localhost" || trimmed_host.ends_with(".localhost") {
         return Err(MediaError::NotFound);
     }
-    let stripped = lower_host.trim_start_matches('[').trim_end_matches(']');
+    let stripped = trimmed_host.trim_start_matches('[').trim_end_matches(']');
     if let Ok(ip) = stripped.parse::<IpAddr>() {
         if is_non_public_ip(ip) {
             return Err(MediaError::NotFound);
@@ -642,7 +679,7 @@ pub fn validate_media_url(raw_url: &str) -> Result<(), MediaError> {
     Ok(())
 }
 
-fn is_non_public_ip(ip: IpAddr) -> bool {
+pub fn is_non_public_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
             v4.is_loopback()
@@ -651,9 +688,12 @@ fn is_non_public_ip(ip: IpAddr) -> bool {
                 || v4.is_unspecified()
                 || v4.is_multicast()
                 || v4.is_broadcast()
-                || v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64
+                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64)
         }
         IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_non_public_ip(IpAddr::V4(v4));
+            }
             v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
@@ -1065,4 +1105,20 @@ mod tests {
         drop(p2);
         assert_eq!(budget.available_bytes(), 16 * 1024);
     }
+
+    #[test]
+    fn ssrf_guards_reject_ipv4_mapped_ipv6_and_trailing_dot_localhost() {
+        use std::net::IpAddr;
+        let mapped_loopback: IpAddr = "::ffff:127.0.0.1".parse().unwrap();
+        let mapped_metadata: IpAddr = "::ffff:169.254.169.254".parse().unwrap();
+        let mapped_private: IpAddr = "::ffff:10.0.0.5".parse().unwrap();
+        let mapped_public: IpAddr = "::ffff:1.1.1.1".parse().unwrap();
+        assert!(is_non_public_ip(mapped_loopback));
+        assert!(is_non_public_ip(mapped_metadata));
+        assert!(is_non_public_ip(mapped_private));
+        assert!(!is_non_public_ip(mapped_public));
+        assert!(validate_media_url("https://localhost./secret").is_err());
+        assert!(validate_media_url("https://[::ffff:127.0.0.1]/secret").is_err());
+    }
+
 }

@@ -27,6 +27,30 @@ pub struct DownloadRequest<'a> {
     pub limits: DownloadLimits,
 }
 
+pub fn validate_release_download_url(raw_url: &str) -> Result<(), String> {
+    let parsed = reqwest::Url::parse(raw_url)
+        .map_err(|_| "URL tải gói cập nhật không hợp lệ".to_string())?;
+    if parsed.scheme() != "https" {
+        return Err("Chỉ cho phép tải gói cập nhật qua HTTPS".into());
+    }
+    let Some(host) = parsed.host_str() else {
+        return Err("URL tải gói cập nhật thiếu tên miền".into());
+    };
+    let host_lower = host.to_ascii_lowercase();
+    let host_lower = host_lower.trim_end_matches('.');
+    let allowed = match host_lower {
+        "github.com" => parsed.path().starts_with("/ngxccc/alolite/releases/"),
+        "objects.githubusercontent.com"
+        | "release-assets.githubusercontent.com"
+        | "github-releases.githubusercontent.com" => true,
+        _ => false,
+    };
+    if !allowed {
+        return Err(format!("Từ chối tải gói cập nhật từ máy chủ không tin cậy: {host_lower}"));
+    }
+    Ok(())
+}
+
 pub fn validate_asset_name(name: &str) -> Result<(), String> {
     if name.is_empty()
         || name == "."
@@ -39,7 +63,7 @@ pub fn validate_asset_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Caller must supply a cookie-free client; validates size, SHA-256, and PE/ELF signature before returning.
+/// Caller must supply a cookie-free client; validates URL, size, mandatory SHA-256, and PE/ELF signature before returning.
 pub async fn download_release(
     client: &reqwest::Client,
     request: &DownloadRequest<'_>,
@@ -50,10 +74,11 @@ pub async fn download_release(
     if limits.min_bytes > limits.max_bytes || limits.max_bytes > usize::MAX as u64 {
         return Err("Giới hạn dung lượng cập nhật không hợp lệ".into());
     }
-    if let Some(hash) = request.expected_sha256 {
-        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err("Mã SHA-256 của gói cập nhật không hợp lệ".into());
-        }
+    let Some(expected_hash) = request.expected_sha256 else {
+        return Err("Thiếu mã kiểm tra toàn vẹn SHA-256 của gói cập nhật".into());
+    };
+    if expected_hash.len() != 64 || !expected_hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Mã SHA-256 của gói cập nhật không hợp lệ".into());
     }
     if request
         .expected_size
@@ -126,4 +151,30 @@ pub async fn download_release(
     tokio::time::timeout(limits.timeout, transfer)
         .await
         .map_err(|err| format!("Tải gói cập nhật quá thời gian cho phép: {err}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_release_download_url;
+
+    #[test]
+    fn release_download_url_allowlist_blocks_untrusted_origins() {
+        assert!(validate_release_download_url(
+            "https://github.com/ngxccc/alolite/releases/download/v0.6.3/AloLite.AppImage"
+        )
+        .is_ok());
+        assert!(validate_release_download_url(
+            "https://objects.githubusercontent.com/github-production-release-asset/123"
+        )
+        .is_ok());
+        assert!(validate_release_download_url(
+            "http://github.com/ngxccc/alolite/releases/download/v0.6.3/AloLite.AppImage"
+        )
+        .is_err());
+        assert!(validate_release_download_url(
+            "https://github.com/attacker/alolite/releases/download/v0.6.3/AloLite.AppImage"
+        )
+        .is_err());
+        assert!(validate_release_download_url("https://evil.example.com/AloLite.AppImage").is_err());
+    }
 }

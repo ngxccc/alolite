@@ -477,6 +477,8 @@ impl CoreEngine {
     ) -> Result<(), CoreErrorDto> {
         let hash = HiddenPinPolicy::validate_and_hash(pin)
             .map_err(|e| CoreErrorDto::from_anyhow(e.into()))?;
+        let local_hash = HiddenPinPolicy::hash_local_salted(pin)
+            .map_err(|e| CoreErrorDto::from_anyhow(e.into()))?;
         let (_, expected_uin, _, expected_epoch) = self.store.snapshot_location();
         let ack = transport.update_hidden_pin(&hash).await.map_err(|e| {
             CoreErrorDto::with_reason(
@@ -495,7 +497,7 @@ impl CoreEngine {
 
         match self
             .store
-            .write_hidden_pin_for(&expected_uin, expected_epoch, hash)
+            .write_hidden_pin_for(&expected_uin, expected_epoch, local_hash)
             .await
         {
             Ok(()) => {}
@@ -514,6 +516,10 @@ impl CoreEngine {
         {
             return Ok(());
         }
+        self.hidden_pin_gate
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .mark_unlocked(expected_epoch);
         let updated = self.update_settings_with(|settings| {
             settings.hidden_chat_pin_configured = true;
             settings.hidden_chat_pin_enabled = true;
@@ -596,6 +602,16 @@ impl CoreEngine {
         &self,
         pin: &str,
     ) -> Result<(), CoreErrorDto> {
+        {
+            let gate = self.hidden_pin_gate.lock().unwrap_or_else(|e| e.into_inner());
+            if let Err(wait_secs) = gate.check_rate_limit() {
+                return Err(CoreErrorDto::with_reason(
+                    CoreErrorCode::InvalidInput,
+                    CoreErrorReason::IncorrectHiddenChatPin,
+                    format!("too many failed hidden chat PIN attempts; retry in {wait_secs}s"),
+                ));
+            }
+        }
         let (_, expected_uin, _, expected_epoch) = self.store.snapshot_location();
         let stored = match self
             .store
@@ -610,12 +626,20 @@ impl CoreEngine {
             }
         };
         if !HiddenPinPolicy::verify(&stored, pin) {
+            self.hidden_pin_gate
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .record_failure();
             return Err(CoreErrorDto::with_reason(
                 CoreErrorCode::InvalidInput,
                 CoreErrorReason::IncorrectHiddenChatPin,
                 "incorrect hidden chat PIN",
             ));
         }
+        self.hidden_pin_gate
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .mark_unlocked(expected_epoch);
         Ok(())
     }
 

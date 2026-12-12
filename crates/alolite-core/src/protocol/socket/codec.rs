@@ -54,6 +54,18 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+const MAX_WS_INFLATE_BYTES: usize = 32 * 1024 * 1024;
+
+fn read_to_end_bounded<R: std::io::Read>(reader: R, limit: usize) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    reader.take((limit + 1) as u64).read_to_end(&mut out)?;
+    if out.len() > limit {
+        bail!("decompressed WebSocket payload exceeds {limit} byte limit");
+    }
+    Ok(out)
+}
+
 // Server sends gzip for `encrypt` 2/3 while older captures used zlib; try gzip first by magic, then zlib, then raw deflate.
 fn inflate(buf: &[u8]) -> Result<Vec<u8>> {
     use std::io::Read;
@@ -74,9 +86,8 @@ fn inflate(buf: &[u8]) -> Result<Vec<u8>> {
     let mut last_err: Option<anyhow::Error> = None;
     for idx in order {
         let (name, make) = attempts[idx];
-        let mut out = Vec::new();
-        match make(buf).read_to_end(&mut out) {
-            Ok(_) if !out.is_empty() => {
+        match read_to_end_bounded(make(buf), MAX_WS_INFLATE_BYTES) {
+            Ok(out) if !out.is_empty() => {
                 ws_trace!(
                     "inflate ok via {name}: {} -> {} bytes",
                     buf.len(),
@@ -88,8 +99,7 @@ fn inflate(buf: &[u8]) -> Result<Vec<u8>> {
             Err(e) => last_err = Some(anyhow!("{name}: {e}")),
         }
     }
-    let mut out = Vec::new();
-    flate2::read::DeflateDecoder::new(buf).read_to_end(&mut out)?;
+    let out = read_to_end_bounded(flate2::read::DeflateDecoder::new(buf), MAX_WS_INFLATE_BYTES)?;
     if out.is_empty() {
         return Err(last_err.unwrap_or_else(|| anyhow!("empty inflate output")));
     }

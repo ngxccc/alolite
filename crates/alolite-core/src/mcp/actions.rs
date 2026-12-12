@@ -219,6 +219,7 @@ pub(crate) async fn list_threads<B: McpBackend + ?Sized>(backend: &B, limit: usi
     let threads = backend.list_threads(5).await;
     let items: Vec<Value> = threads
         .into_iter()
+        .filter(|t| !t.presentation.hidden)
         .take(clamped)
         .map(|t| {
             json!({
