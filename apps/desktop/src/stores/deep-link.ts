@@ -172,7 +172,10 @@ export function handleDeepLinkAction(action: DeepLinkAction): void {
   }
   recentPhoneLookups = recentPhoneLookups.filter((ts) => now - ts < DEEP_LINK_PHONE_WINDOW_MS);
   if (recentPhoneLookups.length >= DEEP_LINK_PHONE_MAX_PER_WINDOW) {
-    ui.showToast("Quá nhiều yêu cầu tra cứu số điện thoại từ liên kết. Vui lòng thử lại sau.", "info");
+    ui.showToast(
+      "Quá nhiều yêu cầu tra cứu số điện thoại từ liên kết. Vui lòng thử lại sau.",
+      "info",
+    );
     return;
   }
   recentPhoneLookups.push(now);

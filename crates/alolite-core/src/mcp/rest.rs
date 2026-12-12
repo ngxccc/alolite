@@ -370,7 +370,10 @@ mod tests {
         )
         .await;
         assert_eq!(status, 403);
-        assert!(ar_resp["error"].as_str().unwrap().contains("read-only mode"));
+        assert!(ar_resp["error"]
+            .as_str()
+            .unwrap()
+            .contains("read-only mode"));
 
         let (status, mcp_resp) = handle_rest_request_with_config(
             &backend,

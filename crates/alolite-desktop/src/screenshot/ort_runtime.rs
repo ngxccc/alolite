@@ -1,6 +1,4 @@
 use std::io::{self, Cursor, Read};
-#[cfg(unix)]
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -90,7 +88,10 @@ fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 fn is_valid_sha256_hex(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn archive_marker_path_for(dylib_path: &Path) -> Option<PathBuf> {
@@ -104,40 +105,9 @@ fn dylib_sha256_path_for(dylib_path: &Path) -> Option<PathBuf> {
 }
 
 fn ensure_private_dir(dir: &Path) -> Result<(), OcrError> {
-    #[cfg(unix)]
-    {
-        if let Err(err) = std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-        {
-            if err.kind() != io::ErrorKind::AlreadyExists {
-                return Err(OcrError::ExecutionFailed(format!(
-                    "Không thể tạo thư mục ONNX Runtime: {err}"
-                )));
-            }
-        }
-        let meta = std::fs::symlink_metadata(dir).map_err(|err| {
-            OcrError::ExecutionFailed(format!("Không thể kiểm tra thư mục ONNX Runtime: {err}"))
-        })?;
-        if meta.file_type().is_symlink() || !meta.is_dir() {
-            return Err(OcrError::ExecutionFailed(
-                "Đường dẫn thư mục ONNX Runtime không hợp lệ.".to_string(),
-            ));
-        }
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|err| {
-            OcrError::ExecutionFailed(format!(
-                "Không thể đặt quyền truy cập thư mục ONNX Runtime: {err}"
-            ))
-        })?;
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::create_dir_all(dir).map_err(|err| {
-            OcrError::ExecutionFailed(format!("Không thể tạo thư mục ONNX Runtime: {err}"))
-        })
-    }
+    alolite_core::data_dir::ensure_private_dir_strict(dir).map_err(|err| {
+        OcrError::ExecutionFailed(format!("Không thể chuẩn bị thư mục ONNX Runtime: {err}"))
+    })
 }
 
 async fn write_private_file_atomic(
@@ -169,9 +139,11 @@ async fn write_private_file_atomic(
     }
     drop(file);
 
-    tokio::fs::rename(tmp_path, final_path).await.map_err(|err| {
-        OcrError::ExecutionFailed(format!("Đổi tên tệp ONNX Runtime thất bại: {err}"))
-    })?;
+    tokio::fs::rename(tmp_path, final_path)
+        .await
+        .map_err(|err| {
+            OcrError::ExecutionFailed(format!("Đổi tên tệp ONNX Runtime thất bại: {err}"))
+        })?;
     Ok(())
 }
 
@@ -180,9 +152,7 @@ async fn write_private_file_atomic(
 pub fn verify_runtime_dylib_before_load(runtime_path: &Path) -> Result<(), OcrError> {
     if let Some(override_path) = std::env::var_os("ORT_DYLIB_PATH") {
         if Path::new(&override_path) == runtime_path {
-            let is_file = std::fs::metadata(runtime_path)
-                .map(|m| m.is_file())
-                .unwrap_or(false);
+            let is_file = alolite_core::data_dir::is_regular_file(runtime_path);
             return if is_file {
                 Ok(())
             } else {
@@ -204,67 +174,24 @@ fn verify_managed_dylib_with_expected_archive_sha(
     dylib_path: &Path,
     expected_archive_sha256: &str,
 ) -> Result<(), OcrError> {
-    let meta = std::fs::symlink_metadata(dylib_path).map_err(|err| {
-        OcrError::ExecutionFailed(format!("Không thể kiểm tra thư viện ONNX Runtime: {err}"))
-    })?;
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return Err(OcrError::ExecutionFailed(
-            "Thư viện ONNX Runtime không phải tệp thường hợp lệ.".to_string(),
-        ));
-    }
-
     let archive_marker_path = archive_marker_path_for(dylib_path).ok_or_else(|| {
         OcrError::ExecutionFailed("Đường dẫn dấu kiểm tra ONNX Runtime không hợp lệ.".to_string())
     })?;
-    let archive_marker_meta = std::fs::symlink_metadata(&archive_marker_path).map_err(|err| {
-        OcrError::ExecutionFailed(format!("Thiếu dấu kiểm tra gói ONNX Runtime: {err}"))
-    })?;
-    if archive_marker_meta.file_type().is_symlink() || !archive_marker_meta.is_file() {
-        return Err(OcrError::ExecutionFailed(
-            "Dấu kiểm tra gói ONNX Runtime không hợp lệ.".to_string(),
-        ));
-    }
-    let archive_marker = std::fs::read_to_string(&archive_marker_path).map_err(|err| {
-        OcrError::ExecutionFailed(format!("Không thể đọc dấu kiểm tra gói ONNX Runtime: {err}"))
-    })?;
-    if archive_marker.trim() != expected_archive_sha256 {
-        return Err(OcrError::ExecutionFailed(
-            "Dấu kiểm tra gói ONNX Runtime không khớp.".to_string(),
-        ));
-    }
-
     let dylib_sha_path = dylib_sha256_path_for(dylib_path).ok_or_else(|| {
-        OcrError::ExecutionFailed("Đường dẫn SHA-256 thư viện ONNX Runtime không hợp lệ.".to_string())
+        OcrError::ExecutionFailed(
+            "Đường dẫn SHA-256 thư viện ONNX Runtime không hợp lệ.".to_string(),
+        )
     })?;
-    let dylib_sha_meta = std::fs::symlink_metadata(&dylib_sha_path).map_err(|err| {
-        OcrError::ExecutionFailed(format!("Thiếu tệp SHA-256 cho thư viện ONNX Runtime: {err}"))
-    })?;
-    if dylib_sha_meta.file_type().is_symlink() || !dylib_sha_meta.is_file() {
-        return Err(OcrError::ExecutionFailed(
-            "Tệp SHA-256 thư viện ONNX Runtime không hợp lệ.".to_string(),
-        ));
-    }
-    let expected_dylib_sha = std::fs::read_to_string(&dylib_sha_path).map_err(|err| {
-        OcrError::ExecutionFailed(format!("Không thể đọc SHA-256 thư viện ONNX Runtime: {err}"))
-    })?;
-    let expected_dylib_sha = expected_dylib_sha.trim();
-    if !is_valid_sha256_hex(expected_dylib_sha) {
-        return Err(OcrError::ExecutionFailed(
-            "Giá trị SHA-256 thư viện ONNX Runtime không hợp lệ.".to_string(),
-        ));
-    }
-
-    let dylib_bytes = std::fs::read(dylib_path).map_err(|err| {
-        OcrError::ExecutionFailed(format!("Không thể đọc thư viện ONNX Runtime để xác minh: {err}"))
-    })?;
-    let actual_dylib_sha = sha256_hex(&dylib_bytes);
-    if actual_dylib_sha != expected_dylib_sha {
-        return Err(OcrError::ExecutionFailed(
-            "Kiểm tra toàn vẹn SHA-256 cho thư viện ONNX Runtime thất bại.".to_string(),
-        ));
-    }
-
-    Ok(())
+    alolite_core::data_dir::verify_regular_file_with_sidecar_sha256(
+        dylib_path,
+        Some((&archive_marker_path, expected_archive_sha256)),
+        &dylib_sha_path,
+    )
+    .map_err(|err| {
+        OcrError::ExecutionFailed(format!(
+            "Kiểm tra toàn vẹn SHA-256 cho thư viện ONNX Runtime thất bại: {err}"
+        ))
+    })
 }
 
 /// Returns the cached ONNX Runtime shared library path if already present and SHA-256 verified,
@@ -467,8 +394,11 @@ pub async fn ensure_runtime_dylib(
     .await?;
 
     let dylib_sha_path = runtime_dir.join(format!("{}.sha256", spec.dylib_name));
-    let tmp_dylib_sha =
-        runtime_dir.join(format!("{}.sha256.tmp.{}", spec.dylib_name, std::process::id()));
+    let tmp_dylib_sha = runtime_dir.join(format!(
+        "{}.sha256.tmp.{}",
+        spec.dylib_name,
+        std::process::id()
+    ));
     write_private_file_atomic(
         &dylib_sha_path,
         &tmp_dylib_sha,

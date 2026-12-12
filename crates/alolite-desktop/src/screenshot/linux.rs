@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::ffi::OsStr;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+#[cfg(test)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -80,51 +81,9 @@ fn decode_portal_file_uri(uri: &str) -> Result<PathBuf, String> {
         .map_err(|()| "Không thể chuyển đổi file:// URI sang đường dẫn cục bộ.".to_string())
 }
 
-fn current_effective_uid() -> Option<u32> {
-    std::fs::metadata("/proc/self").ok().map(|m| m.uid())
-}
-
-fn resolve_private_temp_dir() -> PathBuf {
-    if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") {
-        if !runtime_dir.is_empty() {
-            return PathBuf::from(runtime_dir).join("alolite-tmp");
-        }
-    }
-    if let Some(home) = std::env::var_os("HOME") {
-        if !home.is_empty() {
-            return PathBuf::from(home).join(".cache").join("alolite-tmp");
-        }
-    }
-    let owner_tag = current_effective_uid().unwrap_or_else(std::process::id);
-    std::env::temp_dir().join(format!("alolite-tmp-{owner_tag}"))
-}
-
 fn ensure_private_temp_dir() -> Result<PathBuf, String> {
-    let dir = resolve_private_temp_dir();
-    if let Err(err) = std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)
-    {
-        if err.kind() != std::io::ErrorKind::AlreadyExists {
-            return Err(format!("Không thể tạo thư mục tạm ảnh chụp: {err}"));
-        }
-    }
-
-    let meta = std::fs::symlink_metadata(&dir)
-        .map_err(|err| format!("Không thể kiểm tra thư mục tạm ảnh chụp: {err}"))?;
-    if meta.file_type().is_symlink() || !meta.is_dir() {
-        return Err("Đường dẫn thư mục tạm ảnh chụp không hợp lệ.".to_string());
-    }
-    if let Some(uid) = current_effective_uid() {
-        if meta.uid() != uid {
-            return Err("Thư mục tạm ảnh chụp không thuộc quyền sở hữu của người dùng hiện tại.".to_string());
-        }
-    }
-
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
-        .map_err(|err| format!("Không thể đặt quyền truy cập thư mục tạm ảnh chụp: {err}"))?;
-    Ok(dir)
+    alolite_core::data_dir::ensure_private_user_temp_dir("alolite-tmp")
+        .map_err(|err| format!("Không thể chuẩn bị thư mục tạm ảnh chụp: {err}"))
 }
 
 fn create_private_temp_png_path(prefix: &str) -> Result<PathBuf, String> {
@@ -134,14 +93,9 @@ fn create_private_temp_png_path(prefix: &str) -> Result<PathBuf, String> {
     for _ in 0..8 {
         let nanos = alolite_core::clock::now_nanos();
         let seq = TEMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
-        let path = dir.join(format!("alolite_{prefix}_{pid}_{nanos}_{seq}.png"));
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)
-        {
-            Ok(_file) => return Ok(path),
+        let file_name = format!("alolite_{prefix}_{pid}_{nanos}_{seq}.png");
+        match alolite_core::data_dir::create_private_temp_file_in(&dir, &file_name) {
+            Ok(path) => return Ok(path),
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(err) => return Err(format!("Không thể tạo tệp tạm ảnh chụp: {err}")),
         }

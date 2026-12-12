@@ -418,7 +418,9 @@ impl Session {
                 preview.as_deref(),
                 Some(&format!("server error {code}: {msg}")),
             );
-            return Err(SessionError::new(code, msg).at(redacted_url.as_str()).into());
+            return Err(SessionError::new(code, msg)
+                .at(redacted_url.as_str())
+                .into());
         }
         Ok(v)
     }

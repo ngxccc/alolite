@@ -603,7 +603,10 @@ impl CoreEngine {
         pin: &str,
     ) -> Result<(), CoreErrorDto> {
         {
-            let gate = self.hidden_pin_gate.lock().unwrap_or_else(|e| e.into_inner());
+            let gate = self
+                .hidden_pin_gate
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             if let Err(wait_secs) = gate.check_rate_limit() {
                 return Err(CoreErrorDto::with_reason(
                     CoreErrorCode::InvalidInput,

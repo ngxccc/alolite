@@ -113,9 +113,7 @@ impl ServerInfoWireData {
                 arr.iter()
                     .filter_map(Value::as_str)
                     .map(|s| s.trim().trim_end_matches('/').to_string())
-                    .filter(|s| {
-                        s.starts_with("wss://") && crate::endpoints::is_zalo_cookie_host(s)
-                    })
+                    .filter(|s| s.starts_with("wss://") && crate::endpoints::is_zalo_cookie_host(s))
                     .collect()
             })
             .unwrap_or_default()

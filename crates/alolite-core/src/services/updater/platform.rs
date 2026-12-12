@@ -2,7 +2,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use crate::logger::{log_tag, LogLevel};
 
@@ -95,7 +95,6 @@ pub fn wait_for_parent_exit(pid: u32, timeout: Duration) {
     }
 }
 
-
 use super::download::{download_release, DownloadLimits, DownloadRequest};
 use super::install::{install_release, InstallTarget};
 
@@ -156,10 +155,7 @@ fn create_private_installer_dir() -> Result<PathBuf, String> {
     ensure_private_base_dir(&base_dir)?;
 
     let pid = std::process::id();
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+    let nanos = crate::clock::now_nanos();
 
     for _ in 0..100 {
         let seq = NEXT_INSTALLER_DIR.fetch_add(1, Ordering::Relaxed);

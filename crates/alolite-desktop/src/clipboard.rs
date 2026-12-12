@@ -67,12 +67,12 @@ fn decode_clipboard_image(bytes: &[u8]) -> Result<DynamicImage, CoreErrorDto> {
     if alolite_core::services::heic::is_heif_brand(bytes) {
         let img = alolite_core::services::heic::decode_heic_to_dynamic_image(bytes, 8_192, 8_192)
             .map_err(|heic_err| {
-                CoreErrorDto::with_reason(
-                    CoreErrorCode::Internal,
-                    CoreErrorReason::ClipboardImageDecodeFailed,
-                    format!("failed to decode clipboard HEIC image: {heic_err}"),
-                )
-            })?;
+            CoreErrorDto::with_reason(
+                CoreErrorCode::Internal,
+                CoreErrorReason::ClipboardImageDecodeFailed,
+                format!("failed to decode clipboard HEIC image: {heic_err}"),
+            )
+        })?;
         validate_clipboard_image_dimensions(img.width(), img.height())?;
         return Ok(img);
     }

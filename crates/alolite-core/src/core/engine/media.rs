@@ -920,7 +920,9 @@ impl CoreEngine {
                 download_attachment_with_original_name(&client, &url, &file_name, &download_dir)
                     .await
             }
-            Err(err) => Err(anyhow::anyhow!("failed to initialize download client: {err}")),
+            Err(err) => Err(anyhow::anyhow!(
+                "failed to initialize download client: {err}"
+            )),
         };
         match res {
             Ok(saved) => {
@@ -953,8 +955,7 @@ fn sanitize_download_filename(raw: &str) -> String {
     let cleaned: String = segment
         .chars()
         .filter(|&c| {
-            !c.is_control()
-                && !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+            !c.is_control() && !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
         })
         .collect();
     let trimmed = cleaned.trim().trim_matches('.');
@@ -1027,7 +1028,7 @@ async fn download_attachment_with_original_name(
     file_name: &str,
     download_dir: &str,
 ) -> anyhow::Result<(String, String)> {
-    crate::services::media_pipeline::validate_media_url(url).map_err(|_| {
+    crate::services::media_pipeline::validate_media_url(url).map_err(|_err| {
         crate::common::error::TypedCoreError::with_reason(
             crate::common::error::CoreErrorCode::InvalidInput,
             crate::common::error::CoreErrorReason::FileDownloadNetworkError,
@@ -1195,9 +1196,7 @@ async fn download_attachment_with_original_name(
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("file");
-        let extension = Path::new(&safe_name)
-            .extension()
-            .and_then(|e| e.to_str());
+        let extension = Path::new(&safe_name).extension().and_then(|e| e.to_str());
 
         while dest_path.exists() {
             let next_name = match extension {
@@ -1447,11 +1446,16 @@ mod tests {
     #[test]
     fn sanitize_download_filename_blocks_traversal_and_unsafe_chars() {
         assert_eq!(sanitize_download_filename("../../etc/passwd"), "passwd");
-        assert_eq!(sanitize_download_filename(r"..\..\Windows\System32\evil.exe"), "evil.exe");
-        assert_eq!(sanitize_download_filename("report:2026*final?.pdf"), "report2026final.pdf");
+        assert_eq!(
+            sanitize_download_filename(r"..\..\Windows\System32\evil.exe"),
+            "evil.exe"
+        );
+        assert_eq!(
+            sanitize_download_filename("report:2026*final?.pdf"),
+            "report2026final.pdf"
+        );
         assert_eq!(sanitize_download_filename(".."), "download");
         assert_eq!(sanitize_download_filename("."), "download");
         assert_eq!(sanitize_download_filename("   "), "download");
     }
-
 }

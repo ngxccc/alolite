@@ -25,7 +25,13 @@ import type {
 } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
 import { UserAvatar } from "@/shared/ui/user-avatar";
-import { openSafeExternalUrl, useChatStore, useContactsStore, usePickerCatalogStore, useUIStore } from "@/stores";
+import {
+  openSafeExternalUrl,
+  useChatStore,
+  useContactsStore,
+  usePickerCatalogStore,
+  useUIStore,
+} from "@/stores";
 import { cn } from "cn";
 
 interface RichCardMediaProps {

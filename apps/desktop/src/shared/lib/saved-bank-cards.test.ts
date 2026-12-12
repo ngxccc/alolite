@@ -1,8 +1,8 @@
+import { LEGACY_SAVED_BANK_CARDS_KEY } from "./saved-bank-cards.constants";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { BankCardPayload } from "@/shared/types/ipc.generated";
 import {
   clearSavedBankCards,
-  LEGACY_SAVED_BANK_CARDS_KEY,
   loadSavedBankCards,
   savedBankCardsKey,
   saveSavedBankCards,

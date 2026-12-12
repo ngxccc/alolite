@@ -448,10 +448,8 @@ async fn execute_tool_call<B: McpBackend + ?Sized>(
     if read_only && is_mutating_tool(name) {
         return (
             true,
-            actions::ActionError::Forbidden(format!(
-                "Tool '{name}' is disabled in read-only mode"
-            ))
-            .into_mcp_payload(),
+            actions::ActionError::Forbidden(format!("Tool '{name}' is disabled in read-only mode"))
+                .into_mcp_payload(),
         );
     }
     let tool_args = ToolArgsWireData::from_value(args);
@@ -855,7 +853,10 @@ mod tests {
             assert!(ann["idempotentHint"].is_boolean());
             assert!(ann["openWorldHint"].is_boolean());
             let name = tool["name"].as_str().unwrap();
-            assert_eq!(ann["readOnlyHint"].as_bool().unwrap(), !is_mutating_tool(name));
+            assert_eq!(
+                ann["readOnlyHint"].as_bool().unwrap(),
+                !is_mutating_tool(name)
+            );
         }
 
         // Read-only tools still succeed in read_only mode.

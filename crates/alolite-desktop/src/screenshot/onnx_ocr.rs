@@ -2,8 +2,6 @@ use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::future::Future;
 use std::io::Cursor;
-#[cfg(unix)]
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,12 +17,13 @@ use tokio::io::AsyncWriteExt;
 
 use super::ocr::{
     normalize_ocr_text, validate_ocr_image_dimensions, OcrBackend, OcrError, OcrLineDto,
-    OcrProgressDto, OcrResult, MAX_OCR_IMAGE_DIMENSION, MAX_OCR_IMAGE_PIXELS,
+    OcrProgressDto, OcrResult,
 };
 use super::ort_runtime::{
     ensure_runtime_dylib, find_cached_runtime_dylib, verify_runtime_dylib_before_load,
 };
 use super::MAX_SCREENSHOT_BYTES;
+use super::{MAX_OCR_IMAGE_DIMENSION, MAX_OCR_IMAGE_PIXELS};
 
 const MODEL_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(90);
 const MAX_OCR_DECODE_ALLOC_BYTES: u64 = MAX_OCR_IMAGE_PIXELS * 4 * 2;
@@ -187,40 +186,9 @@ pub fn ocr_cache_dir() -> Result<PathBuf, OcrError> {
 }
 
 fn ensure_private_cache_dir(dir: &Path) -> Result<(), OcrError> {
-    #[cfg(unix)]
-    {
-        if let Err(err) = std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-        {
-            if err.kind() != std::io::ErrorKind::AlreadyExists {
-                return Err(OcrError::ExecutionFailed(format!(
-                    "Không thể tạo thư mục cache OCR: {err}"
-                )));
-            }
-        }
-        let meta = std::fs::symlink_metadata(dir).map_err(|err| {
-            OcrError::ExecutionFailed(format!("Không thể kiểm tra thư mục cache OCR: {err}"))
-        })?;
-        if meta.file_type().is_symlink() || !meta.is_dir() {
-            return Err(OcrError::ExecutionFailed(
-                "Đường dẫn thư mục cache OCR không hợp lệ.".to_string(),
-            ));
-        }
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|err| {
-            OcrError::ExecutionFailed(format!(
-                "Không thể đặt quyền truy cập thư mục cache OCR: {err}"
-            ))
-        })?;
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::create_dir_all(dir).map_err(|err| {
-            OcrError::ExecutionFailed(format!("Không thể tạo thư mục cache OCR: {err}"))
-        })
-    }
+    alolite_core::data_dir::ensure_private_dir_strict(dir).map_err(|err| {
+        OcrError::ExecutionFailed(format!("Không thể chuẩn bị thư mục cache OCR: {err}"))
+    })
 }
 
 async fn ensure_models_with_progress(
@@ -452,7 +420,9 @@ fn decode_bounded_ocr_png(png_bytes: &[u8]) -> Result<RgbImage, OcrError> {
     }
     let (width, height) = ImageReader::with_format(Cursor::new(png_bytes), ImageFormat::Png)
         .into_dimensions()
-        .map_err(|err| OcrError::InvalidImage(format!("Không thể đọc kích thước ảnh PNG: {err}")))?;
+        .map_err(|err| {
+            OcrError::InvalidImage(format!("Không thể đọc kích thước ảnh PNG: {err}"))
+        })?;
     validate_ocr_image_dimensions(width, height)?;
 
     let mut limits = Limits::default();

@@ -341,7 +341,8 @@ mod tests {
     fn server_map_fills_an_empty_verified_slot() {
         let mut domains = Domains::default();
         domains.sticker.clear();
-        domains.apply_service_map(&serde_json::json!({"sticker": "https://from-server.zaloapp.com"}));
+        domains
+            .apply_service_map(&serde_json::json!({"sticker": "https://from-server.zaloapp.com"}));
 
         assert_eq!(domains.sticker, "https://from-server.zaloapp.com");
     }

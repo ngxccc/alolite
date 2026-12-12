@@ -182,7 +182,7 @@ export function useSidebarSearch(threads: Thread[]) {
     }
     const contacts: SidebarSearchResults["contacts"] = [];
     for (const t of threads) {
-      if (t.presentation?.hidden) continue;
+      if (t.presentation.hidden) continue;
       const nameScore = scoreVnMatch(t.name, trimmedSearch);
       if (nameScore > 0) {
         contacts.push({ thread: t, score: nameScore });
@@ -214,7 +214,7 @@ export function useSidebarSearch(threads: Thread[]) {
     const messages: SidebarSearchResults["messages"] = [];
     const files: SidebarSearchResults["files"] = [];
     for (const t of threads) {
-      if (t.presentation?.hidden) continue;
+      if (t.presentation.hidden) continue;
       for (let i = 0; i < t.messages.length; i += 1) {
         const m = t.messages[i];
         if (!m) continue;

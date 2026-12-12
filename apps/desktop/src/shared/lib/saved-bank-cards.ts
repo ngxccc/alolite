@@ -1,8 +1,10 @@
 import type { BankCardPayload } from "@/shared/types/ipc.generated";
 
-export const LEGACY_SAVED_BANK_CARDS_KEY = "alolite.saved_bank_cards.v1";
-export const SAVED_BANK_CARDS_KEY_PREFIX = "alolite.saved_bank_cards.v2.";
-export const BANK_ACCOUNT_RE = /^[A-Za-z0-9]{4,32}$/;
+import {
+  BANK_ACCOUNT_RE,
+  LEGACY_SAVED_BANK_CARDS_KEY,
+  SAVED_BANK_CARDS_KEY_PREFIX,
+} from "./saved-bank-cards.constants";
 
 function getStorage(): Storage | null {
   if (typeof localStorage === "undefined") return null;
@@ -105,7 +107,7 @@ export function clearSavedBankCards(uin?: string | null): void {
     const keysToRemove: string[] = [];
     for (let i = 0; i < storage.length; i += 1) {
       const k = storage.key(i);
-      if (k && k.startsWith(SAVED_BANK_CARDS_KEY_PREFIX)) {
+      if (k?.startsWith(SAVED_BANK_CARDS_KEY_PREFIX)) {
         keysToRemove.push(k);
       }
     }

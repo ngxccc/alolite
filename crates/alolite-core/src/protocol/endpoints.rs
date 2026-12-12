@@ -111,10 +111,7 @@ pub fn is_zalo_cookie_host(url: &str) -> bool {
     };
     let h = host.to_ascii_lowercase();
     let h = h.trim_end_matches('.');
-    h == "zalo.me"
-        || h.ends_with(".zalo.me")
-        || h == "zaloapp.com"
-        || h.ends_with(".zaloapp.com")
+    h == "zalo.me" || h.ends_with(".zalo.me") || h == "zaloapp.com" || h.ends_with(".zaloapp.com")
 }
 
 #[cfg(test)]
