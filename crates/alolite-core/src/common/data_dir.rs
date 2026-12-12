@@ -193,8 +193,12 @@ impl AppPaths {
     #[must_use]
     pub fn core_ipc_socket_file(&self) -> PathBuf {
         let xdg_runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-        let xdg_cache_home = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from);
-        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let xdg_cache_home = std::env::var_os("XDG_CACHE_HOME")
+            .or_else(|| std::env::var_os("LOCALAPPDATA"))
+            .map(PathBuf::from);
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from);
         resolve_core_ipc_socket_file(
             &self.data_dir,
             xdg_runtime_dir.as_deref(),
