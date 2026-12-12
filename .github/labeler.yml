@@ -52,7 +52,6 @@
   - changed-files:
       - any-glob-to-any-file:
           - "docs/**/*"
-          - "re-notes/**/*"
           - "README.md"
           - "CONTRIBUTING.md"
           - "LICENSE"

@@ -636,7 +636,9 @@ export function checkStoreHandleBoundary(repoRoot: string): ArchitectureViolatio
   ]) {
     const mcpBin = path.join(repoRoot, mcpRel);
     if (existsSync(mcpBin)) {
-      violations.push(...evaluateStoreHandleBoundaryFile(mcpRel, readFileSync(mcpBin, "utf8"), false));
+      violations.push(
+        ...evaluateStoreHandleBoundaryFile(mcpRel, readFileSync(mcpBin, "utf8"), false),
+      );
     }
   }
   const desktopDir = path.join(repoRoot, "crates/alolite-desktop/src");
@@ -652,20 +654,26 @@ export function checkStoreHandleBoundary(repoRoot: string): ArchitectureViolatio
 
 export function checkProtocolStoragePurity(repoRoot: string): ArchitectureViolation[] {
   const violations: ArchitectureViolation[] = [];
-  for (const protocolDir of [path.join(repoRoot, "crates/alolite-protocol/src"), path.join(repoRoot, "crates/alolite-core/src/protocol")])
-  for (const filePath of walkFiles(protocolDir, (p) => p.endsWith(".rs"))) {
-    const rel = path.relative(repoRoot, filePath);
-    violations.push(
-      ...evaluateProtocolStoragePurityFile(rel, readFileSync(filePath, "utf8"), "protocol"),
-    );
-  }
-  for (const storageDir of [path.join(repoRoot, "crates/alolite-storage/src"), path.join(repoRoot, "crates/alolite-core/src/storage")])
-  for (const filePath of walkFiles(storageDir, (p) => p.endsWith(".rs"))) {
-    const rel = path.relative(repoRoot, filePath);
-    violations.push(
-      ...evaluateProtocolStoragePurityFile(rel, readFileSync(filePath, "utf8"), "storage"),
-    );
-  }
+  for (const protocolDir of [
+    path.join(repoRoot, "crates/alolite-protocol/src"),
+    path.join(repoRoot, "crates/alolite-core/src/protocol"),
+  ])
+    for (const filePath of walkFiles(protocolDir, (p) => p.endsWith(".rs"))) {
+      const rel = path.relative(repoRoot, filePath);
+      violations.push(
+        ...evaluateProtocolStoragePurityFile(rel, readFileSync(filePath, "utf8"), "protocol"),
+      );
+    }
+  for (const storageDir of [
+    path.join(repoRoot, "crates/alolite-storage/src"),
+    path.join(repoRoot, "crates/alolite-core/src/storage"),
+  ])
+    for (const filePath of walkFiles(storageDir, (p) => p.endsWith(".rs"))) {
+      const rel = path.relative(repoRoot, filePath);
+      violations.push(
+        ...evaluateProtocolStoragePurityFile(rel, readFileSync(filePath, "utf8"), "storage"),
+      );
+    }
   return violations;
 }
 
@@ -700,7 +708,9 @@ export function checkAppPathsBoundary(repoRoot: string): ArchitectureViolation[]
         continue;
       }
       const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
-      const isDataDir = rel === "crates/alolite-common/src/data_dir.rs" || rel === "crates/alolite-core/src/common/data_dir.rs";
+      const isDataDir =
+        rel === "crates/alolite-common/src/data_dir.rs" ||
+        rel === "crates/alolite-core/src/common/data_dir.rs";
       violations.push(...evaluateAppPathsRules(rel, readFileSync(filePath, "utf8"), isDataDir));
     }
   }
@@ -937,7 +947,11 @@ export function checkNoUnpooledStoreOpen(repoRoot: string): ArchitectureViolatio
         continue;
       }
       const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
-      if (rel.startsWith("crates/alolite-storage/src/") || rel.startsWith("crates/alolite-core/src/storage/") || rel === "crates/alolite-core/src/core/engine/zl_zip_importer.rs") {
+      if (
+        rel.startsWith("crates/alolite-storage/src/") ||
+        rel.startsWith("crates/alolite-core/src/storage/") ||
+        rel === "crates/alolite-core/src/core/engine/zl_zip_importer.rs"
+      ) {
         continue;
       }
       violations.push(...evaluateNoUnpooledStoreOpenFile(rel, readFileSync(filePath, "utf8")));
@@ -1510,7 +1524,10 @@ export function evaluateNoDuplicateCommonHelpers(
   const violations: ArchitectureViolation[] = [];
   const parsed = parseRustFile(source);
 
-  if (normalized !== "crates/alolite-common/src/clock.rs" && normalized !== "crates/alolite-core/src/common/clock.rs") {
+  if (
+    normalized !== "crates/alolite-common/src/clock.rs" &&
+    normalized !== "crates/alolite-core/src/common/clock.rs"
+  ) {
     const reportedLines = new Set<number>();
     for (const node of findProdNodes(parsed, ["call_expression"])) {
       const text = compactText(node);
@@ -1532,7 +1549,10 @@ export function evaluateNoDuplicateCommonHelpers(
     }
   }
 
-  if (normalized !== "crates/alolite-common/src/lib.rs" && normalized !== "crates/alolite-core/src/common/mod.rs") {
+  if (
+    normalized !== "crates/alolite-common/src/lib.rs" &&
+    normalized !== "crates/alolite-core/src/common/mod.rs"
+  ) {
     for (const node of findProdNodes(parsed, ["macro_invocation"])) {
       const text = compactText(node);
       if (
@@ -1689,7 +1709,7 @@ export function evaluateNoMixedRustTypesOrConstantsInLogic(
     });
   }
   if (lineCount > 400 && pureTypeCount >= 8) {
-    const firstType = [...pubStructs, ...pubEnums].sort(
+    const firstType = [...pubStructs, ...pubEnums].toSorted(
       (a, b) => a.range().start.index - b.range().start.index,
     )[0]!;
     violations.push({

@@ -52,13 +52,13 @@ Operating guide for AI agents and humans working in this repository.
 
 - **Never commit secrets.** `session.json`, `*.db`, cookies, `zpw_sek`, `zpw_enk`, IMEI and capture dumps stay out of Git (`.gitignore`, `SESSION_SECURITY.md`).
 - **No blocking work on the UI thread.** Network, disk, SQLite, and image decoding live inside `CoreEngine` (`crates/alolite-core/src/core/`); `apps/desktop` only invokes Tauri commands and renders `CoreEventDto`s.
-- **All hosts live in `crates/alolite-core/src/protocol/endpoints.rs`.** Never hardcode a host elsewhere; declare HTTP command IDs in `crates/alolite-core/src/protocol/registry/` and invoke via `Session::api_get` / `Session::api_post`.
-- **Single responsibility & pure protocol boundary.** Keep `rusqlite`, `MessageStore`, and `threads_cache.json` persistence in `crates/alolite-core/src/storage/` (`sync_ingest`, `thread_cache`) — never import `rusqlite` into `protocol/` and never import `Session`/HTTP into `storage/`. Reuse `wire.rs` helpers instead of duplicating JSON coercion, `group_` stripping, or control-envelope parsing.
+- **All hosts live in `crates/alolite-protocol/src/endpoints.rs`.** Never hardcode a host elsewhere; declare HTTP command IDs in `crates/alolite-protocol/src/registry/` and invoke via `Session::api_get` / `Session::api_post`.
+- **Single responsibility & pure protocol boundary.** Keep `rusqlite`, `MessageStore`, and `threads_cache.json` persistence in `crates/alolite-storage/` (`sync_ingest`, `thread_cache`) — never import `rusqlite` into `alolite-protocol` and never import `Session`/HTTP into `alolite-storage`. Reuse `wire.rs` helpers instead of duplicating JSON coercion, `group_` stripping, or control-envelope parsing.
 - **Every outbound request goes through the standard path:** params → `ParamCipher v2` → `signkey` → session cookie attachment.
 - **Comments in English, user-facing strings in Vietnamese.** See `docs/standards/code-comment-taxonomy.md`.
-- **Do not silently change protocol behaviour.** Any change to params, signing, frame IDs or cipher flow requires evidence (capture, note in `re-notes/`) and a test or documented manual verification.
-- **Missing or inaccurate RE documentation:** If reverse-engineering documentation (`re-notes/`, `docs/`) lacks information or deviates from live server behavior, engineers MUST use the `reverse-engineer-anything` skill and REA MCP tools to re-verify against actual application packages/endpoints rather than speculating.
-- **Wire protocol docs live in `re-notes/`.** Domain specs live in `re-notes/specs/*.md` (HTTP `commandId` catalog & envelopes → `re-notes/specs/command-registry.md`; directory index → `re-notes/README.md`). Do not duplicate upstream schema under `docs/`. Keep `re-notes/` strictly clean-room per `docs/standards/compliance-and-ip.md` (validated by `bun run check:arch`).
+- **Do not silently change protocol behaviour.** Any change to params, signing, frame IDs or cipher flow requires capture evidence and a test or documented manual verification.
+- **Missing or inaccurate RE documentation:** If protocol behavior deviates from live server behavior, engineers MUST use the `reverse-engineer-anything` skill and REA MCP tools to re-verify against actual application packages/endpoints rather than speculating.
+- **Clean-room IP boundary.** Do not duplicate upstream proprietary schemas or symbols under `docs/`. Keep documentation strictly clean-room per `docs/standards/compliance-and-ip.md`.
 - **UI Icon Standard:** Always use embedded SVG/PNG icons (`lucide-react` vector icons and embedded PNG reaction/logo assets). NEVER use raw keyboard emojis (`⚠️`, `✅`, `❌`) in UI code.
 
 ## Issue Tracking

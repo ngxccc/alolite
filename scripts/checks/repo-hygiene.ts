@@ -147,7 +147,7 @@ export function evaluateAgentsDocPointers(
   source: string,
 ): ArchitectureViolation[] {
   const violations: ArchitectureViolation[] = [];
-  const pattern = /`((?:docs|re-notes)\/[^`\s]+?\.md)`/g;
+  const pattern = /`(docs\/[^`\s]+?\.md)`/g;
   for (const match of source.matchAll(pattern)) {
     const docPath = match[1];
     if (!docPath || /[*{}<>]/.test(docPath)) {

@@ -13,7 +13,7 @@
     "**/build/**",
     "**/target/**",
     "apps/desktop/**",
-    "re-notes/local/**",
+
     "graphify-out/**",
     "temp/**",
     "accounts/**",
