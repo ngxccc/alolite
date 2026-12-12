@@ -1,9 +1,11 @@
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex as StdMutex;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
-use tokio::sync::watch;
+use tokio::sync::{watch, Semaphore};
+
+const DELIVERY_ACK_MAX_CONCURRENCY: usize = 16;
 use tokio::task::JoinSet;
 
 /// RAII guard for `AtomicBool` in-flight flags so early returns, cancellations, or panics
@@ -43,6 +45,7 @@ pub(super) struct EngineLifecycle {
     account_tx: StdMutex<watch::Sender<bool>>,
     background_tasks: StdMutex<JoinSet<()>>,
     account_tasks: StdMutex<JoinSet<()>>,
+    delivery_ack_sem: Arc<Semaphore>,
 }
 
 impl EngineLifecycle {
@@ -54,7 +57,12 @@ impl EngineLifecycle {
             account_tx: StdMutex::new(account_tx),
             background_tasks: StdMutex::new(JoinSet::new()),
             account_tasks: StdMutex::new(JoinSet::new()),
+            delivery_ack_sem: Arc::new(Semaphore::new(DELIVERY_ACK_MAX_CONCURRENCY)),
         }
+    }
+
+    pub(super) fn delivery_ack_semaphore(&self) -> Arc<Semaphore> {
+        Arc::clone(&self.delivery_ack_sem)
     }
 
     pub(super) fn is_shutdown(&self) -> bool {
@@ -181,7 +189,6 @@ impl EngineLifecycle {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
     use std::time::Instant;
 
     use super::*;

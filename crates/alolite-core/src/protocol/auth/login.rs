@@ -40,13 +40,24 @@ pub fn encrypt_password(phone: &str, imei: &str, password: &str, salt: &str) -> 
 
 pub fn random_salt() -> String {
     const ALPHA: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
-    let mut seed = (crate::clock::now_nanos() as u64).max(1) ^ ((std::process::id() as u64) << 17);
+    // Largest multiple of 36 <= 256 (7 * 36 = 252) to eliminate modulo bias.
+    const REJECTION_LIMIT: u8 = 252;
     let mut out = String::with_capacity(8);
-    for _ in 0..8 {
-        seed = seed
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        out.push(ALPHA[(seed >> 33) as usize % ALPHA.len()] as char);
+    let mut buf = [0u8; 16];
+    while out.len() < 8 {
+        #[allow(
+            clippy::expect_used,
+            reason = "OS CSPRNG failure is unrecoverable when generating login salt"
+        )]
+        getrandom::fill(&mut buf).expect("OS CSPRNG unavailable");
+        for &b in &buf {
+            if b < REJECTION_LIMIT {
+                out.push(ALPHA[(b as usize) % ALPHA.len()] as char);
+                if out.len() == 8 {
+                    break;
+                }
+            }
+        }
     }
     out
 }
@@ -536,6 +547,17 @@ fn normalize_host(v: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn random_salt_uses_alphanumeric_lowercase_and_varies() {
+        let a = random_salt();
+        let b = random_salt();
+        assert_eq!(a.len(), 8);
+        assert_eq!(b.len(), 8);
+        assert!(a.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()));
+        assert!(b.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()));
+        assert_ne!(a, b);
+    }
 
     #[test]
     fn apply_login_config_captures_zpw_sek() {

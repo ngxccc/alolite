@@ -33,7 +33,7 @@ describe("useUIStore external URL and thread feedback flows", () => {
     expect(useUIStore.getState().toast?.message).toBe("Mất kết nối máy chủ");
   });
 
-  it("openSafeExternalUrl opens safe and fallback_open URLs without prompting", async () => {
+  it("openSafeExternalUrl opens safe URLs without prompting and prompts fail-closed on fallback_open or scan error", async () => {
     const scanUrlSafety = mock((url: string) => Promise.resolve({ url, verdict: "safe" as const }));
     const openExternalUrl = mock(() => Promise.resolve());
     installMockIpc({
@@ -47,10 +47,26 @@ describe("useUIStore external URL and thread feedback flows", () => {
     expect(useUIStore.getState().unsafeUrlPrompt).toBeNull();
     expect(useUIStore.getState().scanningExternalUrl).toBeNull();
 
+    openExternalUrl.mockClear();
     scanUrlSafety.mockRejectedValueOnce(new Error("timeout"));
     await openSafeExternalUrl("https://slow.example");
-    expect(openExternalUrl).toHaveBeenCalledWith("https://slow.example");
-    expect(useUIStore.getState().unsafeUrlPrompt).toBeNull();
+    expect(openExternalUrl).not.toHaveBeenCalled();
+    expect(useUIStore.getState().unsafeUrlPrompt).toEqual({
+      url: "https://slow.example",
+      verdict: "fallback_open",
+    });
+
+    useUIStore.getState().setUnsafeUrlPrompt(null);
+    scanUrlSafety.mockResolvedValueOnce({
+      url: "https://unverified.example",
+      verdict: "fallback_open",
+    } as never);
+    await openSafeExternalUrl("https://unverified.example");
+    expect(openExternalUrl).not.toHaveBeenCalled();
+    expect(useUIStore.getState().unsafeUrlPrompt).toEqual({
+      url: "https://unverified.example",
+      verdict: "fallback_open",
+    });
   });
 
   it("openSafeExternalUrl prompts confirmation when flagged unsafe or invalid_scheme", async () => {

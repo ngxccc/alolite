@@ -1,5 +1,6 @@
 import type { ResetAccountSessionOptions } from "./types";
 export type { ResetAccountSessionOptions } from "./types";
+import { clearSavedBankCards } from "@/shared/lib/saved-bank-cards";
 import { resetPendingDeepLinkState } from "./deep-link";
 import { useBusinessStore } from "./use-business-store";
 import { useCallStore } from "./use-call-store";
@@ -18,6 +19,7 @@ import { useUIStore } from "./use-ui-store";
  */
 export function resetAccountSession(options: ResetAccountSessionOptions = {}): void {
   resetPendingDeepLinkState();
+  clearSavedBankCards();
   useChatStore.getState().resetChatSession();
   useContactsStore.getState().resetContacts();
   useMediaCacheStore.getState().resetMediaCache();
@@ -37,6 +39,9 @@ export function resetAccountSession(options: ResetAccountSessionOptions = {}): v
   ui.setInfoDrawerView("main", "photos");
   ui.setPhoneSyncOpen(false);
   ui.setWipeConfirmOpen(false);
+  ui.setDevDiagnostics(null);
+  ui.setUnsafeUrlPrompt(null);
+  ui.setScanningExternalUrl(null);
   if (options.closeSettings ?? true) {
     ui.setSettingsOpen(false);
   }

@@ -555,8 +555,10 @@ export const useSettingsStore = create<SettingsStoreState>()(
         inFlightByScope.clear();
         baselineByScope.clear();
         set((state) => {
+          state.settings = null;
           state.autoreplyRules = [];
         });
+        useChatStore.getState().applyThreadSettings(null);
       },
     };
   }),

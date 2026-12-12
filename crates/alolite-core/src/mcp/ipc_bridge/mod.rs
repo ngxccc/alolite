@@ -14,10 +14,11 @@ use crate::common::data_dir::AppPaths;
 use crate::core::CoreEngine;
 use crate::logger::{self, LogLevel};
 use crate::mcp::jsonrpc::{
-    expects_jsonrpc_response, read_bounded_line, read_bounded_line_raw, read_bounded_line_sync,
+    check_read_only_line, expects_jsonrpc_response, read_bounded_line, read_bounded_line_raw,
+    read_bounded_line_sync, run_mcp_stdio_server_with_mode, ReadOnlyLineDecision,
     MAX_IPC_LINE_BYTES,
 };
-use crate::mcp::{run_mcp_stdio_server, serve_mcp_io};
+use crate::mcp::serve_mcp_io;
 
 pub use lock::{CoreOwnerLock, IpcEndpoint};
 
@@ -36,6 +37,28 @@ enum AcceptOutcome<S> {
 }
 
 #[cfg(unix)]
+fn current_euid() -> u32 {
+    extern "C" {
+        fn geteuid() -> u32;
+    }
+    // SAFETY: POSIX `geteuid()` takes no arguments, has no side effects, and cannot fail.
+    unsafe { geteuid() }
+}
+
+#[cfg(unix)]
+fn verify_peer_uid(peer_uid: u32, expected_uid: u32) -> std::io::Result<()> {
+    if peer_uid != expected_uid {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!(
+                "rejected Unix IPC peer with uid {peer_uid} (expected uid {expected_uid})"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
 struct PlatformListener {
     listener: tokio::net::UnixListener,
 }
@@ -46,15 +69,27 @@ impl PlatformListener {
 
     fn bind(endpoint: &IpcEndpoint) -> Result<Self> {
         use std::io::ErrorKind;
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
         use tokio::net::UnixListener;
 
         let IpcEndpoint::UnixSocket(ref sock_path) = endpoint else {
             anyhow::bail!("unexpected IPC endpoint variant on Unix");
         };
 
+        let expected_uid = current_euid();
         if let Some(parent) = sock_path.parent() {
             lock::ensure_private_dir(parent)?;
+            let parent_meta = std::fs::symlink_metadata(parent).with_context(|| {
+                format!("failed to stat IPC socket directory {}", parent.display())
+            })?;
+            if parent_meta.uid() != expected_uid {
+                anyhow::bail!(
+                    "IPC socket directory {} is owned by uid {} (expected {})",
+                    parent.display(),
+                    parent_meta.uid(),
+                    expected_uid
+                );
+            }
         }
 
         // Holding `CoreOwnerLock` guarantees any pre-existing socket file is stale.
@@ -97,7 +132,22 @@ impl PlatformListener {
 
     async fn accept(&mut self) -> AcceptOutcome<tokio::net::UnixStream> {
         match self.listener.accept().await {
-            Ok((stream, _addr)) => AcceptOutcome::Connected(stream),
+            Ok((stream, _addr)) => match stream.peer_cred() {
+                Ok(cred) => match verify_peer_uid(cred.uid(), current_euid()) {
+                    Ok(()) => AcceptOutcome::Connected(stream),
+                    Err(err) => {
+                        drop(stream);
+                        AcceptOutcome::TransientError(err)
+                    }
+                },
+                Err(err) => {
+                    drop(stream);
+                    AcceptOutcome::TransientError(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        format!("failed to read Unix IPC peer credentials: {err}"),
+                    ))
+                }
+            },
             Err(err) => AcceptOutcome::TransientError(err),
         }
     }
@@ -385,6 +435,7 @@ async fn forward_channels<R, W, O>(
     mut in_rx: mpsc::Receiver<Result<String>>,
     mut output: ForwardOutput<O>,
     drain_on_stdin_eof: bool,
+    read_only: bool,
 ) -> Result<()>
 where
     R: AsyncRead + Unpin,
@@ -394,6 +445,7 @@ where
     let pending_responses = Arc::new(AtomicUsize::new(0));
     let stdin_done = Arc::new(AtomicBool::new(false));
     let drain_notify = Arc::new(Notify::new());
+    let (local_resp_tx, mut local_resp_rx) = mpsc::channel::<String>(32);
 
     let in_to_ipc = async {
         while let Some(item) = in_rx.recv().await {
@@ -401,12 +453,25 @@ where
             if line.trim().is_empty() {
                 continue;
             }
+            if read_only {
+                match check_read_only_line(&line) {
+                    ReadOnlyLineDecision::Forward => {}
+                    ReadOnlyLineDecision::BlockWithResponse(resp) => {
+                        if local_resp_tx.send(resp).await.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                    ReadOnlyLineDecision::BlockSilently => continue,
+                }
+            }
             if expects_jsonrpc_response(&line) {
                 pending_responses.fetch_add(1, Ordering::AcqRel);
             }
             ipc_writer.write_all(line.as_bytes()).await?;
             ipc_writer.flush().await?;
         }
+        drop(local_resp_tx);
         ipc_writer.shutdown().await?;
         stdin_done.store(true, Ordering::Release);
         // `notify_one` stores a permit so a wakeup between the flag check and `notified().await` is never lost.
@@ -417,11 +482,16 @@ where
     let ipc_to_out = async {
         let mut raw_buf = Vec::new();
         let mut out_line = String::new();
+        let mut local_rx_open = true;
         loop {
+            while let Ok(local_line) = local_resp_rx.try_recv() {
+                output.write_chunk(local_line).await?;
+            }
             if drain_on_stdin_eof
                 && raw_buf.is_empty()
                 && stdin_done.load(Ordering::Acquire)
                 && pending_responses.load(Ordering::Acquire) == 0
+                && local_resp_rx.is_empty()
             {
                 output.flush().await?;
                 return Ok::<(), anyhow::Error>(());
@@ -429,8 +499,22 @@ where
             out_line.clear();
             let m = if drain_on_stdin_eof {
                 tokio::select! {
+                    maybe_local = local_resp_rx.recv(), if local_rx_open => {
+                        match maybe_local {
+                            Some(local_line) => {
+                                output.write_chunk(local_line).await?;
+                            }
+                            None => {
+                                local_rx_open = false;
+                            }
+                        }
+                        continue;
+                    }
                     res = read_bounded_line_raw(&mut ipc_reader, &mut raw_buf, &mut out_line, MAX_IPC_LINE_BYTES) => res?,
                     () = drain_notify.notified() => {
+                        while let Ok(local_line) = local_resp_rx.try_recv() {
+                            output.write_chunk(local_line).await?;
+                        }
                         if raw_buf.is_empty()
                             && stdin_done.load(Ordering::Acquire)
                             && pending_responses.load(Ordering::Acquire) == 0
@@ -442,15 +526,30 @@ where
                     }
                 }
             } else {
-                read_bounded_line_raw(
-                    &mut ipc_reader,
-                    &mut raw_buf,
-                    &mut out_line,
-                    MAX_IPC_LINE_BYTES,
-                )
-                .await?
+                tokio::select! {
+                    maybe_local = local_resp_rx.recv(), if local_rx_open => {
+                        match maybe_local {
+                            Some(local_line) => {
+                                output.write_chunk(local_line).await?;
+                            }
+                            None => {
+                                local_rx_open = false;
+                            }
+                        }
+                        continue;
+                    }
+                    res = read_bounded_line_raw(
+                        &mut ipc_reader,
+                        &mut raw_buf,
+                        &mut out_line,
+                        MAX_IPC_LINE_BYTES,
+                    ) => res?,
+                }
             };
             if m == 0 {
+                while let Ok(local_line) = local_resp_rx.try_recv() {
+                    output.write_chunk(local_line).await?;
+                }
                 output.flush().await?;
                 return Ok::<(), anyhow::Error>(());
             }
@@ -602,6 +701,7 @@ impl LocalIpcClient {
             rx,
             ForwardOutput::Stream(&mut stdout),
             cfg!(windows),
+            false,
         );
 
         tokio::pin!(producer);
@@ -621,6 +721,11 @@ impl LocalIpcClient {
 
     /// Forwards newline-delimited JSON-RPC traffic concurrently between process stdio and IPC.
     pub async fn forward_stdio(self) -> Result<()> {
+        self.forward_stdio_with_mode(false).await
+    }
+
+    /// Forwards newline-delimited JSON-RPC traffic between process stdio and IPC, optionally blocking mutating tools.
+    pub async fn forward_stdio_with_mode(self, read_only: bool) -> Result<()> {
         let Self { reader, writer } = self;
         let (tx, rx) = mpsc::channel::<Result<String>>(32);
 
@@ -654,6 +759,7 @@ impl LocalIpcClient {
             rx,
             ForwardOutput::<tokio::io::Sink>::Stdout,
             cfg!(windows),
+            read_only,
         )
         .await
     }
@@ -718,15 +824,27 @@ pub async fn run_mcp_stdio_with_election<F>(paths: &AppPaths, build_engine: F) -
 where
     F: FnOnce() -> Result<Arc<CoreEngine>>,
 {
+    run_mcp_stdio_with_election_config(paths, false, build_engine).await
+}
+
+/// Like `run_mcp_stdio_with_election`, with optional `read_only` mode enforced in both owner and client modes.
+pub async fn run_mcp_stdio_with_election_config<F>(
+    paths: &AppPaths,
+    read_only: bool,
+    build_engine: F,
+) -> Result<()>
+where
+    F: FnOnce() -> Result<Arc<CoreEngine>>,
+{
     match elect_owner_or_attach(paths, build_engine).await? {
         OwnerOrClient::Owner(server) => {
             let engine = Arc::clone(server.engine());
             prepare_headless_owner(&engine).await;
-            let res = run_mcp_stdio_server(Arc::clone(&engine)).await;
+            let res = run_mcp_stdio_server_with_mode(Arc::clone(&engine), read_only).await;
             shutdown_headless_owner(server, &engine).await;
             res
         }
-        OwnerOrClient::Client(client) => client.forward_stdio().await,
+        OwnerOrClient::Client(client) => client.forward_stdio_with_mode(read_only).await,
     }
 }
 
@@ -809,6 +927,7 @@ mod tests {
                 rx,
                 ForwardOutput::Stream(&mut outputs),
                 true,
+                false,
             ),
         )
         .await
@@ -836,6 +955,7 @@ mod tests {
                 ipc_w,
                 rx,
                 ForwardOutput::Stream(tokio::io::sink()),
+                false,
                 false,
             ),
         )
@@ -895,6 +1015,7 @@ mod tests {
                 rx,
                 ForwardOutput::Stream(&mut outputs),
                 true,
+                false,
             ),
         )
         .await
@@ -907,5 +1028,61 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
         assert_eq!(parsed["id"], 9);
         assert_eq!(parsed["result"]["ok"], true);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn verify_peer_uid_accepts_same_uid_and_rejects_mismatch() {
+        let uid = current_euid();
+        assert!(verify_peer_uid(uid, uid).is_ok());
+        let err = verify_peer_uid(uid.wrapping_add(1), uid).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+    }
+
+    #[tokio::test]
+    async fn forward_channels_blocks_mutating_tools_locally_when_read_only() {
+        let (ipc_client, ipc_server) = tokio::io::duplex(4096);
+        let (ipc_r, ipc_w) = tokio::io::split(ipc_client);
+        let (mut srv_r, _srv_w) = tokio::io::split(ipc_server);
+
+        let (tx, rx) = mpsc::channel(8);
+        tx.send(Ok(
+            r#"{"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"zalo_send_message","arguments":{"to_id":"u1","text":"hi"}}}"#.to_string() + "\n",
+        ))
+        .await
+        .unwrap();
+        drop(tx);
+
+        let mut outputs = Vec::new();
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            forward_channels(
+                BufReader::new(ipc_r),
+                ipc_w,
+                rx,
+                ForwardOutput::Stream(&mut outputs),
+                true,
+                true,
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+
+        let text = String::from_utf8(outputs).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
+        assert_eq!(parsed["id"], 42);
+        assert_eq!(parsed["result"]["isError"], true);
+        assert!(parsed["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("disabled in read-only mode"));
+
+        // Verify nothing was forwarded to the IPC server.
+        let mut received = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(&mut srv_r, &mut received)
+            .await
+            .unwrap();
+        assert!(received.is_empty());
     }
 }

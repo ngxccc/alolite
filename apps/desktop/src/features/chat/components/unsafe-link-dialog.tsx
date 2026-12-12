@@ -20,6 +20,7 @@ export function UnsafeLinkDialog() {
   if (!prompt) return null;
 
   const isInvalidScheme = prompt.verdict === "invalid_scheme";
+  const isUnverified = prompt.verdict === "fallback_open";
 
   return (
     <AlertDialog open={Boolean(prompt)} onOpenChange={(open) => !open && setUnsafeUrlPrompt(null)}>
@@ -29,12 +30,18 @@ export function UnsafeLinkDialog() {
             <ShieldAlert className="h-5 w-5" aria-hidden="true" />
           </AlertDialogMedia>
           <AlertDialogTitle>
-            {isInvalidScheme ? "Liên kết không hợp lệ" : "Cảnh báo liên kết không an toàn"}
+            {isInvalidScheme
+              ? "Liên kết không hợp lệ"
+              : isUnverified
+                ? "Không thể xác minh độ an toàn của liên kết"
+                : "Cảnh báo liên kết không an toàn"}
           </AlertDialogTitle>
           <AlertDialogDescription>
             {isInvalidScheme
               ? "Liên kết này không sử dụng giao thức HTTP/HTTPS an toàn và đã bị chặn để bảo vệ thiết bị của bạn:"
-              : "Zalo đã đánh dấu liên kết này có thể chứa mã độc hoặc nội dung lừa đảo. Bạn có chắc muốn tiếp tục truy cập không?"}
+              : isUnverified
+                ? "Không thể kiểm tra độ an toàn của liên kết này (lỗi mạng hoặc hết thời gian chờ). Bạn có chắc muốn tiếp tục mở liên kết này không?"
+                : "Zalo đã đánh dấu liên kết này có thể chứa mã độc hoặc nội dung lừa đảo. Bạn có chắc muốn tiếp tục truy cập không?"}
             <code className="mt-2 block max-h-24 overflow-y-auto rounded bg-muted px-2 py-1.5 text-xs break-all text-foreground">
               {prompt.url}
             </code>

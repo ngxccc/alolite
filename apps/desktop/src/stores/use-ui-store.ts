@@ -379,7 +379,11 @@ export async function openSafeExternalUrl(url: string, sourceKey?: string): Prom
     } catch {
       result = { url: trimmed, verdict: "fallback_open" };
     }
-    if (result.verdict === "unsafe" || result.verdict === "invalid_scheme") {
+    if (
+      result.verdict === "unsafe" ||
+      result.verdict === "invalid_scheme" ||
+      result.verdict === "fallback_open"
+    ) {
       useUIStore.getState().setUnsafeUrlPrompt({
         url: result.url || trimmed,
         verdict: result.verdict,

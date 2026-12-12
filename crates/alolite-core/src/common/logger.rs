@@ -897,7 +897,7 @@ fn init_cli_logging_with_default(
     let dev_mode = args.iter().any(|a| a == "--dev");
     let verbose = args.iter().any(|a| a == "-v" || a == "--verbose");
     let (_, dump_raw) = parse_http_dump_flags(args);
-    DUMP_RAW_ENABLED.store(dump_raw, Ordering::Relaxed);
+    DUMP_RAW_ENABLED.store(cfg!(debug_assertions) && dump_raw, Ordering::Relaxed);
     let log_flag = args
         .iter()
         .position(|a| a == "--log")
@@ -1162,15 +1162,15 @@ pub fn log_enabled(tag: &str, level: LogLevel) -> bool {
 
 #[allow(clippy::print_stderr, reason = "central tagged logger sink")]
 pub fn emit_tag(tag: &str, level: LogLevel, msg: &str) {
-    eprintln!("[{}/{}] {}", level.short_code(), tag, msg);
+    let safe_msg = if cfg!(debug_assertions) && DUMP_RAW_ENABLED.load(Ordering::Relaxed) {
+        Cow::Borrowed(msg)
+    } else {
+        scrub_sensitive_log_text(msg)
+    };
+    eprintln!("[{}/{}] {}", level.short_code(), tag, safe_msg);
     if APP_LOG_ENABLED.load(Ordering::Relaxed) {
         if let Ok(guard) = APP_LOG_SINK.lock() {
             if let Some(sink) = guard.as_ref() {
-                let safe_msg = if DUMP_RAW_ENABLED.load(Ordering::Relaxed) {
-                    Cow::Borrowed(msg)
-                } else {
-                    scrub_sensitive_log_text(msg)
-                };
                 let line = format_log_line(crate::clock::unix_now(), tag, level, &safe_msg);
                 sink.try_log(line, level);
             }
@@ -1295,8 +1295,26 @@ pub fn call_debug(msg: &str) {
     if !CALL_DEBUG_ENABLED.load(Ordering::Relaxed) {
         return;
     }
+    let safe_msg = scrub_sensitive_log_text(msg);
+    #[cfg(not(debug_assertions))]
+    let safe_msg: Cow<'_, str> = {
+        const RELEASE_CALL_DEBUG_MAX_BYTES: usize = 256;
+        if safe_msg.len() > RELEASE_CALL_DEBUG_MAX_BYTES {
+            let mut end = RELEASE_CALL_DEBUG_MAX_BYTES;
+            while end > 0 && !safe_msg.is_char_boundary(end) {
+                end -= 1;
+            }
+            let prefix = safe_msg.get(..end).unwrap_or_default();
+            Cow::Owned(format!(
+                "{prefix}… [redacted {} bytes in release]",
+                safe_msg.len().saturating_sub(end)
+            ))
+        } else {
+            safe_msg
+        }
+    };
     let line = format!(
-        "[{}] {msg}",
+        "[{}] {safe_msg}",
         format_local_iso_timestamp(crate::clock::unix_now())
     );
     eprintln!("{line}");
@@ -1352,6 +1370,22 @@ pub fn log_request(
 
     let is_error = status.map(|s| s >= 400).unwrap_or(false) || error_msg.is_some();
 
+    let safe_payload = if cfg!(debug_assertions) {
+        scrub_sensitive_log_text(payload_preview).into_owned()
+    } else if payload_preview.is_empty() {
+        String::new()
+    } else {
+        format!("[redacted {} bytes]", payload_preview.len())
+    };
+    let safe_decrypted = decrypted_preview.map(|d| {
+        if cfg!(debug_assertions) {
+            scrub_sensitive_log_text(d).into_owned()
+        } else {
+            format!("[redacted {} bytes]", d.len())
+        }
+    });
+    let safe_error = error_msg.map(|e| scrub_sensitive_log_text(e).into_owned());
+
     if let Ok(mut state) = LOGGER.lock() {
         state.counter += 1;
         let entry = LogEntry {
@@ -1361,10 +1395,10 @@ pub fn log_request(
             url: url.as_str().to_string(),
             status,
             latency_ms,
-            payload_preview: payload_preview.to_string(),
-            decrypted_preview: decrypted_preview.map(str::to_string),
+            payload_preview: safe_payload,
+            decrypted_preview: safe_decrypted,
             is_error,
-            error_msg: error_msg.map(str::to_string),
+            error_msg: safe_error,
         };
 
         state.entries.push(entry);
@@ -1399,7 +1433,7 @@ pub fn log_error(context: &str, err: &str) {
             payload_preview: String::new(),
             decrypted_preview: None,
             is_error: true,
-            error_msg: Some(err.to_string()),
+            error_msg: Some(scrub_sensitive_log_text(err).into_owned()),
         };
 
         state.entries.push(entry);

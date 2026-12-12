@@ -192,30 +192,15 @@ impl AppPaths {
 
     #[must_use]
     pub fn core_ipc_socket_file(&self) -> PathBuf {
-        let candidate = self.data_dir.join("core-ipc.sock");
-        if candidate.as_os_str().len() <= 100 {
-            candidate
-        } else {
-            use sha2::{Digest, Sha256};
-            let canonical =
-                std::fs::canonicalize(&self.data_dir).unwrap_or_else(|_err| self.data_dir.clone());
-            let hash =
-                crate::common::hex_lower(&Sha256::digest(canonical.as_os_str().as_encoded_bytes()));
-            let short = hash.get(..16).unwrap_or("0000000000000000");
-            let runtime_base = std::env::var_os("XDG_RUNTIME_DIR")
-                .map(PathBuf::from)
-                .filter(|dir| dir.is_absolute())
-                .unwrap_or_else(std::env::temp_dir);
-            let sock_dir = runtime_base.join(format!("alolite-ipc-{short}"));
-            let sock_path = sock_dir.join("s.sock");
-            if sock_path.as_os_str().len() <= 100 {
-                sock_path
-            } else {
-                std::env::temp_dir()
-                    .join(format!("alolite-ipc-{short}"))
-                    .join("s.sock")
-            }
-        }
+        let xdg_runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+        let xdg_cache_home = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from);
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        resolve_core_ipc_socket_file(
+            &self.data_dir,
+            xdg_runtime_dir.as_deref(),
+            xdg_cache_home.as_deref(),
+            home.as_deref(),
+        )
     }
 
     #[must_use]
@@ -437,6 +422,66 @@ pub struct StorageEnv<'a> {
     pub xdg_data_home: Option<&'a Path>,
     pub local_app_data: Option<&'a Path>,
     pub app_data: Option<&'a Path>,
+}
+
+/// Conservative `sun_path` ceiling (macOS limit is 104 bytes including NUL; Linux is 108).
+const MAX_UNIX_SOCKET_PATH_BYTES: usize = 100;
+
+fn resolve_core_ipc_socket_file(
+    data_dir: &Path,
+    xdg_runtime_dir: Option<&Path>,
+    xdg_cache_home: Option<&Path>,
+    home: Option<&Path>,
+) -> PathBuf {
+    let canonical = std::fs::canonicalize(data_dir).unwrap_or_else(|_err| data_dir.to_path_buf());
+    let hash = crate::common::hex_lower(&Sha256::digest(canonical.as_os_str().as_encoded_bytes()));
+    let short = hash.get(..16).unwrap_or("0000000000000000");
+
+    // 1. Prefer `$XDG_RUNTIME_DIR/alolite/<hash>/s.sock` (per-user runtime tmpfs, 0o700).
+    if let Some(runtime_dir) = non_empty_path(xdg_runtime_dir).filter(|d| d.is_absolute()) {
+        let candidate = runtime_dir.join("alolite").join(short).join("s.sock");
+        if candidate.as_os_str().len() <= MAX_UNIX_SOCKET_PATH_BYTES {
+            return candidate;
+        }
+        let compact = runtime_dir.join(format!("al-{short}")).join("s.sock");
+        if compact.as_os_str().len() <= MAX_UNIX_SOCKET_PATH_BYTES {
+            return compact;
+        }
+    }
+
+    // 2. Private runtime subdirectory inside `data_dir` (created with 0o700 by IPC listener).
+    let in_data_dir = data_dir.join("run").join("core-ipc.sock");
+    if in_data_dir.as_os_str().len() <= MAX_UNIX_SOCKET_PATH_BYTES {
+        return in_data_dir;
+    }
+
+    // 3. User-private cache/home fallback when `data_dir` exceeds `sun_path` limits (never `/tmp`).
+    if let Some(cache_home) = non_empty_path(xdg_cache_home).filter(|d| d.is_absolute()) {
+        let candidate = cache_home
+            .join("alolite")
+            .join(format!("ipc-{short}"))
+            .join("s.sock");
+        if candidate.as_os_str().len() <= MAX_UNIX_SOCKET_PATH_BYTES {
+            return candidate;
+        }
+    }
+    if let Some(home_dir) = non_empty_path(home).filter(|d| d.is_absolute()) {
+        let cache_candidate = home_dir
+            .join(".cache")
+            .join("alolite")
+            .join(format!("ipc-{short}"))
+            .join("s.sock");
+        if cache_candidate.as_os_str().len() <= MAX_UNIX_SOCKET_PATH_BYTES {
+            return cache_candidate;
+        }
+        let short_home = home_dir.join(format!(".alolite-{short}")).join("s.sock");
+        if short_home.as_os_str().len() <= MAX_UNIX_SOCKET_PATH_BYTES {
+            return short_home;
+        }
+    }
+
+    // Last resort: stay inside `data_dir` rather than falling back to world-writable `/tmp`.
+    in_data_dir
 }
 
 fn non_empty_path(path: Option<&Path>) -> Option<&Path> {
@@ -1044,5 +1089,51 @@ mod tests {
             assert_eq!(mode, 0o700);
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn core_ipc_socket_prefers_xdg_runtime_or_private_dirs_and_never_uses_tmp() {
+        let short_data = Path::new("/home/alice/.local/share/alolite");
+        let long_data = PathBuf::from(format!("/home/alice/{}", "a".repeat(120)));
+
+        // Prefers $XDG_RUNTIME_DIR/alolite/<hash>/s.sock when set.
+        let sock_xdg = resolve_core_ipc_socket_file(
+            short_data,
+            Some(Path::new("/run/user/1000")),
+            None,
+            Some(Path::new("/home/alice")),
+        );
+        assert!(sock_xdg.starts_with("/run/user/1000/alolite"));
+        assert!(sock_xdg.as_os_str().len() <= MAX_UNIX_SOCKET_PATH_BYTES);
+
+        // Falls back to private data_dir/run/core-ipc.sock when XDG_RUNTIME_DIR is unset.
+        let sock_data = resolve_core_ipc_socket_file(
+            short_data,
+            None,
+            None,
+            Some(Path::new("/home/alice")),
+        );
+        assert_eq!(sock_data, short_data.join("run").join("core-ipc.sock"));
+
+        // Falls back to user cache/home (never /tmp) when data_dir exceeds sun_path.
+        let sock_cache = resolve_core_ipc_socket_file(
+            &long_data,
+            None,
+            Some(Path::new("/home/alice/.cache")),
+            Some(Path::new("/home/alice")),
+        );
+        assert!(sock_cache.starts_with("/home/alice/.cache/alolite"));
+        assert!(sock_cache.as_os_str().len() <= MAX_UNIX_SOCKET_PATH_BYTES);
+        assert!(!sock_cache.starts_with(std::env::temp_dir()));
+
+        let sock_home = resolve_core_ipc_socket_file(
+            &long_data,
+            None,
+            None,
+            Some(Path::new("/home/alice")),
+        );
+        assert!(sock_home.starts_with("/home/alice/.cache/alolite"));
+        assert!(sock_home.as_os_str().len() <= MAX_UNIX_SOCKET_PATH_BYTES);
+        assert!(!sock_home.starts_with(std::env::temp_dir()));
     }
 }

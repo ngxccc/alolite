@@ -1,5 +1,7 @@
+use std::collections::VecDeque;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -11,6 +13,57 @@ use crate::storage::{MessageCursor, MessagePage, StoredMessage};
 const MAX_THREADS_LIMIT: usize = 500;
 const MAX_MESSAGES_LIMIT: usize = 500;
 const MAX_SEARCH_LIMIT: usize = 200;
+pub(crate) const MAX_AUTOREPLY_RULES: usize = 50;
+pub(crate) const MAX_SEND_MESSAGE_PER_MINUTE: usize = 30;
+pub(crate) const MAX_MUTATING_ACTIONS_PER_MINUTE: usize = 30;
+const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
+
+pub(crate) struct SlidingWindowLimiter {
+    timestamps: Mutex<VecDeque<Instant>>,
+    max_requests: usize,
+    window: Duration,
+}
+
+impl SlidingWindowLimiter {
+    pub(crate) fn new(max_requests: usize, window: Duration) -> Self {
+        Self {
+            timestamps: Mutex::new(VecDeque::with_capacity(max_requests)),
+            max_requests,
+            window,
+        }
+    }
+
+    pub(crate) fn check_and_record(&self, now: Instant) -> Result<(), usize> {
+        let mut guard = self
+            .timestamps
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while let Some(&front) = guard.front() {
+            if now.saturating_duration_since(front) >= self.window {
+                guard.pop_front();
+            } else {
+                break;
+            }
+        }
+        if guard.len() >= self.max_requests {
+            return Err(self.max_requests);
+        }
+        guard.push_back(now);
+        Ok(())
+    }
+}
+
+fn send_message_limiter() -> &'static SlidingWindowLimiter {
+    static LIMITER: OnceLock<SlidingWindowLimiter> = OnceLock::new();
+    LIMITER.get_or_init(|| SlidingWindowLimiter::new(MAX_SEND_MESSAGE_PER_MINUTE, RATE_LIMIT_WINDOW))
+}
+
+fn mutating_action_limiter() -> &'static SlidingWindowLimiter {
+    static LIMITER: OnceLock<SlidingWindowLimiter> = OnceLock::new();
+    LIMITER.get_or_init(|| {
+        SlidingWindowLimiter::new(MAX_MUTATING_ACTIONS_PER_MINUTE, RATE_LIMIT_WINDOW)
+    })
+}
 
 pub(crate) trait McpBackend: Send + Sync {
     fn status(&self) -> impl Future<Output = CoreStatus> + Send;
@@ -175,6 +228,8 @@ impl<B: McpBackend + ?Sized> McpBackend for Arc<B> {
 #[derive(Debug)]
 pub(crate) enum ActionError {
     InvalidInput(String),
+    Forbidden(String),
+    RateLimited(String),
     Rejected(Value),
     Internal(String),
 }
@@ -182,7 +237,10 @@ pub(crate) enum ActionError {
 impl ActionError {
     pub(crate) fn into_mcp_payload(self) -> Value {
         match self {
-            Self::InvalidInput(msg) | Self::Internal(msg) => json!({ "error": msg }),
+            Self::InvalidInput(msg)
+            | Self::Forbidden(msg)
+            | Self::RateLimited(msg)
+            | Self::Internal(msg) => json!({ "error": msg }),
             Self::Rejected(payload) => payload,
         }
     }
@@ -190,6 +248,8 @@ impl ActionError {
     pub(crate) fn into_rest_response(self) -> (u16, Value) {
         match self {
             Self::InvalidInput(msg) | Self::Internal(msg) => (400, json!({ "error": msg })),
+            Self::Forbidden(msg) => (403, json!({ "ok": false, "error": msg })),
+            Self::RateLimited(msg) => (429, json!({ "ok": false, "error": msg })),
             Self::Rejected(payload) => (400, payload),
         }
     }
@@ -271,6 +331,21 @@ pub(crate) async fn send_message<B: McpBackend + ?Sized>(
     text: &str,
     is_group: bool,
 ) -> ActionResult {
+    send_message_with_limiter(backend, to_id, text, is_group, send_message_limiter()).await
+}
+
+async fn send_message_with_limiter<B: McpBackend + ?Sized>(
+    backend: &B,
+    to_id: &str,
+    text: &str,
+    is_group: bool,
+    limiter: &SlidingWindowLimiter,
+) -> ActionResult {
+    if let Err(limit) = limiter.check_and_record(Instant::now()) {
+        return Err(ActionError::RateLimited(format!(
+            "Rate limit exceeded: max {limit} messages per minute"
+        )));
+    }
     match backend.send_text(to_id, text, is_group).await {
         Ok(receipt) => {
             let payload = json!({
@@ -299,29 +374,91 @@ pub(crate) async fn configure_autoreply<B: McpBackend + ?Sized>(
     reply_text: &str,
     match_mode: &str,
 ) -> ActionResult {
+    configure_autoreply_with_limiter(
+        backend,
+        action,
+        keyword,
+        reply_text,
+        match_mode,
+        mutating_action_limiter(),
+    )
+    .await
+}
+
+async fn configure_autoreply_with_limiter<B: McpBackend + ?Sized>(
+    backend: &B,
+    action: &str,
+    keyword: &str,
+    reply_text: &str,
+    match_mode: &str,
+    limiter: &SlidingWindowLimiter,
+) -> ActionResult {
     match action {
         "list" => Ok(json!({ "rules": backend.autoreply_rules() })),
-        "clear" => match backend.clear_autoreply_rules().await {
-            Ok(rules) => Ok(json!({ "ok": true, "rules": rules })),
-            Err(e) => Err(ActionError::Internal(e.to_string())),
-        },
-        "add" => match backend
-            .add_autoreply_rule(keyword, reply_text, match_mode)
-            .await
-        {
-            Ok(rules) => Ok(json!({ "ok": true, "rules": rules })),
-            Err(e) => Err(ActionError::Internal(e.to_string())),
-        },
+        "clear" => {
+            if let Err(limit) = limiter.check_and_record(Instant::now()) {
+                return Err(ActionError::RateLimited(format!(
+                    "Rate limit exceeded: max {limit} mutating actions per minute"
+                )));
+            }
+            match backend.clear_autoreply_rules().await {
+                Ok(rules) => Ok(json!({ "ok": true, "rules": rules })),
+                Err(e) => Err(ActionError::Internal(e.to_string())),
+            }
+        }
+        "add" => {
+            if backend.autoreply_rules().len() >= MAX_AUTOREPLY_RULES {
+                return Err(ActionError::InvalidInput(format!(
+                    "Auto-reply rule limit exceeded (max {MAX_AUTOREPLY_RULES} rules)"
+                )));
+            }
+            if let Err(limit) = limiter.check_and_record(Instant::now()) {
+                return Err(ActionError::RateLimited(format!(
+                    "Rate limit exceeded: max {limit} mutating actions per minute"
+                )));
+            }
+            match backend
+                .add_autoreply_rule(keyword, reply_text, match_mode)
+                .await
+            {
+                Ok(rules) => Ok(json!({ "ok": true, "rules": rules })),
+                Err(e) => Err(ActionError::Internal(e.to_string())),
+            }
+        }
         _ => Err(ActionError::InvalidInput(format!(
             "Unsupported action: {action}"
         ))),
     }
 }
 
+pub(crate) fn check_replace_autoreply_rules_guard(rule_count: usize) -> Result<(), ActionError> {
+    check_replace_autoreply_rules_guard_with(rule_count, mutating_action_limiter())
+}
+
+fn check_replace_autoreply_rules_guard_with(
+    rule_count: usize,
+    limiter: &SlidingWindowLimiter,
+) -> Result<(), ActionError> {
+    if rule_count > MAX_AUTOREPLY_RULES {
+        return Err(ActionError::InvalidInput(format!(
+            "Auto-reply rule limit exceeded (max {MAX_AUTOREPLY_RULES} rules)"
+        )));
+    }
+    if let Err(limit) = limiter.check_and_record(Instant::now()) {
+        return Err(ActionError::RateLimited(format!(
+            "Rate limit exceeded: max {limit} mutating actions per minute"
+        )));
+    }
+    Ok(())
+}
+
 pub(crate) async fn replace_autoreply_rules<B: McpBackend + ?Sized>(
     backend: &B,
     rules: Vec<AutoReplyRule>,
 ) -> anyhow::Result<Vec<AutoReplyRule>> {
+    if rules.len() > MAX_AUTOREPLY_RULES {
+        anyhow::bail!("Auto-reply rule limit exceeded (max {MAX_AUTOREPLY_RULES} rules)");
+    }
     backend.save_autoreply_rules(rules.clone()).await?;
     Ok(rules)
 }
@@ -576,5 +713,68 @@ mod tests {
 
         let unknown = read_resource(&backend, "zalo://nope").await;
         assert!(unknown.contains("Unknown resource URI: zalo://nope"));
+    }
+
+    #[tokio::test]
+    async fn configure_autoreply_enforces_rule_cap() {
+        let backend = FakeBackend::default();
+        {
+            let mut guard = backend
+                .rules
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for i in 0..MAX_AUTOREPLY_RULES {
+                guard.push(AutoReplyRule {
+                    id: format!("r_{i}"),
+                    keyword: format!("kw_{i}"),
+                    match_mode: "contains".into(),
+                    reply_text: "ok".into(),
+                    enabled: true,
+                    scope: "all".into(),
+                });
+            }
+        }
+        let limiter = SlidingWindowLimiter::new(100, RATE_LIMIT_WINDOW);
+        let res = configure_autoreply_with_limiter(
+            &backend,
+            "add",
+            "overflow",
+            "reply",
+            "contains",
+            &limiter,
+        )
+        .await;
+        assert!(matches!(res, Err(ActionError::InvalidInput(msg)) if msg.contains("max 50 rules")));
+
+        let guard_err = check_replace_autoreply_rules_guard_with(MAX_AUTOREPLY_RULES + 1, &limiter);
+        assert!(matches!(guard_err, Err(ActionError::InvalidInput(_))));
+    }
+
+    #[tokio::test]
+    async fn send_message_enforces_per_minute_rate_limit() {
+        let backend = FakeBackend::default();
+        let limiter = SlidingWindowLimiter::new(2, RATE_LIMIT_WINDOW);
+        assert!(send_message_with_limiter(&backend, "u_1", "a", false, &limiter).await.is_ok());
+        assert!(send_message_with_limiter(&backend, "u_1", "b", false, &limiter).await.is_ok());
+        let err = send_message_with_limiter(&backend, "u_1", "c", false, &limiter)
+            .await
+            .err()
+            .unwrap_or_else(|| ActionError::InvalidInput("expected rate limit".into()));
+        let (status, payload) = err.into_rest_response();
+        assert_eq!(status, 429);
+        assert!(payload["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Rate limit exceeded"));
+    }
+
+    #[test]
+    fn sliding_window_limiter_recovers_after_window_expires() {
+        let limiter = SlidingWindowLimiter::new(2, Duration::from_secs(60));
+        let t0 = Instant::now();
+        assert!(limiter.check_and_record(t0).is_ok());
+        assert!(limiter.check_and_record(t0 + Duration::from_secs(1)).is_ok());
+        assert_eq!(limiter.check_and_record(t0 + Duration::from_secs(2)), Err(2));
+        assert!(limiter.check_and_record(t0 + Duration::from_secs(60)).is_ok());
     }
 }

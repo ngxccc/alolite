@@ -22,6 +22,7 @@ const RENDERED_MEDIA_MAX_FILES: usize = 2_000;
 const RENDERED_MEDIA_PRUNE_INTERVAL: u64 = 64;
 const STALE_TEMP_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(300);
 const RENDERED_MEDIA_HIT_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+const MAX_ATTACHMENT_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
 
 static RENDERED_MEDIA_WRITE_COUNT: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
@@ -964,6 +965,62 @@ fn sanitize_download_filename(raw: &str) -> String {
     }
 }
 
+fn create_download_part_file(dir: &Path) -> anyhow::Result<(PathBuf, PathBuf, std::fs::File)> {
+    std::fs::create_dir_all(dir).map_err(|e| {
+        crate::common::error::TypedCoreError::with_reason(
+            crate::common::error::CoreErrorCode::Storage,
+            crate::common::error::CoreErrorReason::FileDownloadWriteError,
+            format!("failed creating download directory: {e}"),
+        )
+    })?;
+    let canon_dir = std::fs::canonicalize(dir).map_err(|e| {
+        crate::common::error::TypedCoreError::with_reason(
+            crate::common::error::CoreErrorCode::Storage,
+            crate::common::error::CoreErrorReason::FileDownloadWriteError,
+            format!("failed resolving download directory: {e}"),
+        )
+    })?;
+    for _ in 0..16 {
+        let mut rand_bytes = [0u8; 8];
+        getrandom::fill(&mut rand_bytes).map_err(|e| {
+            crate::common::error::TypedCoreError::with_reason(
+                crate::common::error::CoreErrorCode::Storage,
+                crate::common::error::CoreErrorReason::FileDownloadWriteError,
+                format!("failed generating temp download filename: {e}"),
+            )
+        })?;
+        let part_path = canon_dir.join(format!(
+            ".alolite_dl_{}.part",
+            crate::common::hex_lower(&rand_bytes)
+        ));
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&part_path) {
+            Ok(file) => return Ok((canon_dir, part_path, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                return Err(crate::common::error::TypedCoreError::with_reason(
+                    crate::common::error::CoreErrorCode::Storage,
+                    crate::common::error::CoreErrorReason::FileDownloadWriteError,
+                    format!("failed creating temporary download file: {e}"),
+                )
+                .into());
+            }
+        }
+    }
+    Err(crate::common::error::TypedCoreError::with_reason(
+        crate::common::error::CoreErrorCode::Storage,
+        crate::common::error::CoreErrorReason::FileDownloadWriteError,
+        "failed allocating unique temporary download file",
+    )
+    .into())
+}
+
 async fn download_attachment_with_original_name(
     client: &reqwest::Client,
     url: &str,
@@ -977,11 +1034,11 @@ async fn download_attachment_with_original_name(
             "blocked attachment download URL",
         )
     })?;
-    let resp = client.get(url).send().await.map_err(|e| {
+    let mut resp = client.get(url).send().await.map_err(|e| {
         crate::common::error::TypedCoreError::with_reason(
             crate::common::error::CoreErrorCode::Network,
             crate::common::error::CoreErrorReason::FileDownloadNetworkError,
-            format!("network error downloading attachment: {e}"),
+            format!("network error downloading attachment: {}", e.without_url()),
         )
     })?;
     if !resp.status().is_success() {
@@ -991,6 +1048,17 @@ async fn download_attachment_with_original_name(
             format!("file download failed with HTTP {}", resp.status()),
         )
         .with_param("status", resp.status().as_u16())
+        .into());
+    }
+    if resp
+        .content_length()
+        .is_some_and(|len| len > MAX_ATTACHMENT_DOWNLOAD_BYTES)
+    {
+        return Err(crate::common::error::TypedCoreError::with_reason(
+            crate::common::error::CoreErrorCode::InvalidInput,
+            crate::common::error::CoreErrorReason::FileDownloadReadError,
+            "attachment exceeds maximum allowed download size",
+        )
         .into());
     }
 
@@ -1019,33 +1087,110 @@ async fn download_attachment_with_original_name(
         }
     }
 
-    let bytes = resp.bytes().await.map_err(|e| {
-        crate::common::error::TypedCoreError::with_reason(
-            crate::common::error::CoreErrorCode::Network,
-            crate::common::error::CoreErrorReason::FileDownloadReadError,
-            format!("failed reading attachment bytes: {e}"),
-        )
-    })?;
-
     let dir = PathBuf::from(download_dir);
     let safe_name = sanitize_download_filename(&resolved_name);
+    let (canon_dir, part_path, part_file) =
+        tokio::task::spawn_blocking(move || create_download_part_file(&dir))
+            .await
+            .map_err(|e| {
+                crate::common::error::TypedCoreError::with_reason(
+                    crate::common::error::CoreErrorCode::Storage,
+                    crate::common::error::CoreErrorReason::FileDownloadWriteError,
+                    format!("file prepare task failed: {e}"),
+                )
+            })??;
+
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(4);
+    let writer_task = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+        use std::io::Write;
+        let mut writer = std::io::BufWriter::new(part_file);
+        while let Some(chunk) = rx.blocking_recv() {
+            writer.write_all(&chunk)?;
+        }
+        writer.flush()?;
+        writer.get_ref().sync_all()?;
+        Ok(())
+    });
+
+    let mut total_bytes: u64 = 0;
+    let mut stream_err: Option<anyhow::Error> = None;
+    loop {
+        match resp.chunk().await {
+            Ok(Some(chunk)) => {
+                total_bytes = total_bytes.saturating_add(chunk.len() as u64);
+                if total_bytes > MAX_ATTACHMENT_DOWNLOAD_BYTES {
+                    stream_err = Some(
+                        crate::common::error::TypedCoreError::with_reason(
+                            crate::common::error::CoreErrorCode::InvalidInput,
+                            crate::common::error::CoreErrorReason::FileDownloadReadError,
+                            "attachment exceeds maximum allowed download size",
+                        )
+                        .into(),
+                    );
+                    break;
+                }
+                if tx.send(chunk.to_vec()).await.is_err() {
+                    break;
+                }
+            }
+            Ok(None) => break,
+            Err(e) => {
+                stream_err = Some(
+                    crate::common::error::TypedCoreError::with_reason(
+                        crate::common::error::CoreErrorCode::Network,
+                        crate::common::error::CoreErrorReason::FileDownloadReadError,
+                        format!("failed reading attachment bytes: {}", e.without_url()),
+                    )
+                    .into(),
+                );
+                break;
+            }
+        }
+    }
+    drop(tx);
+
+    let write_res = writer_task.await;
+    if let Some(err) = stream_err {
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort temp file cleanup on download stream error"
+        )]
+        let _ = tokio::task::spawn_blocking(move || std::fs::remove_file(&part_path)).await;
+        return Err(err);
+    }
+    match write_res {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort temp file cleanup on download write error"
+            )]
+            let _ = tokio::task::spawn_blocking(move || std::fs::remove_file(&part_path)).await;
+            return Err(crate::common::error::TypedCoreError::with_reason(
+                crate::common::error::CoreErrorCode::Storage,
+                crate::common::error::CoreErrorReason::FileDownloadWriteError,
+                format!("failed writing downloaded file: {e}"),
+            )
+            .into());
+        }
+        Err(e) => {
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort temp file cleanup on download writer join error"
+            )]
+            let _ = tokio::task::spawn_blocking(move || std::fs::remove_file(&part_path)).await;
+            return Err(crate::common::error::TypedCoreError::with_reason(
+                crate::common::error::CoreErrorCode::Storage,
+                crate::common::error::CoreErrorReason::FileDownloadWriteError,
+                format!("file write task failed: {e}"),
+            )
+            .into());
+        }
+    }
+
     tokio::task::spawn_blocking(move || {
-        std::fs::create_dir_all(&dir).map_err(|e| {
-            crate::common::error::TypedCoreError::with_reason(
-                crate::common::error::CoreErrorCode::Storage,
-                crate::common::error::CoreErrorReason::FileDownloadWriteError,
-                format!("failed creating download directory: {e}"),
-            )
-        })?;
-        let canon_dir = std::fs::canonicalize(&dir).map_err(|e| {
-            crate::common::error::TypedCoreError::with_reason(
-                crate::common::error::CoreErrorCode::Storage,
-                crate::common::error::CoreErrorReason::FileDownloadWriteError,
-                format!("failed resolving download directory: {e}"),
-            )
-        })?;
         let mut dest_path = canon_dir.join(&safe_name);
-        let mut counter = 1;
+        let mut counter = 1u64;
         let file_stem = Path::new(&safe_name)
             .file_stem()
             .and_then(|s| s.to_str())
@@ -1060,10 +1205,15 @@ async fn download_attachment_with_original_name(
                 None => format!("{file_stem}_{counter}"),
             };
             dest_path = canon_dir.join(next_name);
-            counter += 1;
+            counter = counter.saturating_add(1);
         }
 
         if dest_path.parent() != Some(canon_dir.as_path()) || !dest_path.starts_with(&canon_dir) {
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort temp file cleanup on blocked destination"
+            )]
+            let _ = std::fs::remove_file(&part_path);
             return Err(crate::common::error::TypedCoreError::with_reason(
                 crate::common::error::CoreErrorCode::InvalidInput,
                 crate::common::error::CoreErrorReason::FileDownloadWriteError,
@@ -1078,13 +1228,19 @@ async fn download_attachment_with_original_name(
             .unwrap_or(&safe_name)
             .to_string();
 
-        std::fs::write(&dest_path, &bytes).map_err(|e| {
-            crate::common::error::TypedCoreError::with_reason(
+        if let Err(e) = std::fs::rename(&part_path, &dest_path) {
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort temp file cleanup on rename error"
+            )]
+            let _ = std::fs::remove_file(&part_path);
+            return Err(crate::common::error::TypedCoreError::with_reason(
                 crate::common::error::CoreErrorCode::Storage,
                 crate::common::error::CoreErrorReason::FileDownloadWriteError,
-                format!("failed writing downloaded file: {e}"),
+                format!("failed finalizing downloaded file: {e}"),
             )
-        })?;
+            .into());
+        }
         Ok((final_name, dest_path.display().to_string()))
     })
     .await

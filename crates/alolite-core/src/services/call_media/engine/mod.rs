@@ -18,8 +18,9 @@ use audio::{create_neteq, create_opus_encoder};
 #[cfg(alolite_call_native)]
 use audio::{spawn_audio_threads, AudioThreadsConfig};
 use rtp::{
-    build_audio_rtcp_sr_sdes, decode_and_queue_audio, dispatch_p2p_outbound, is_init_response_ok,
-    parse_init_response_public_addr, probe_local_ipv4, select_relay_with_echo,
+    build_audio_rtcp_sr_sdes, decode_and_queue_audio, dispatch_p2p_outbound,
+    is_allowed_remote_addr, is_init_response_ok, parse_init_response_public_addr, probe_local_ipv4,
+    select_relay_with_echo,
 };
 use video_session::{VideoMediaSession, VideoSessionConfig};
 
@@ -165,7 +166,7 @@ pub struct CallMediaConfig {
 
 pub struct CallMediaHandle {
     cmd_tx: mpsc::UnboundedSender<MediaLoopCmd>,
-    task: tokio::task::JoinHandle<()>,
+    task: Option<tokio::task::JoinHandle<()>>,
     stop_audio_flag: Arc<AtomicBool>,
 }
 
@@ -174,20 +175,36 @@ impl CallMediaHandle {
         let _ = self.cmd_tx.send(cmd);
     }
 
-    pub async fn stop(self, send_end_call_pkt: bool) {
+    pub async fn stop(mut self, send_end_call_pkt: bool) {
         let _ = self.cmd_tx.send(MediaLoopCmd::Stop { send_end_call_pkt });
-        let abort_handle = self.task.abort_handle();
-        if tokio::time::timeout(Duration::from_secs(2), self.task)
-            .await
-            .is_err()
-        {
-            crate::logger::log_error(
-                "call::media",
-                "media loop teardown timed out; aborting task",
-            );
-            abort_handle.abort();
+        if let Some(task) = self.task.take() {
+            let abort_handle = task.abort_handle();
+            if tokio::time::timeout(Duration::from_secs(2), task)
+                .await
+                .is_err()
+            {
+                crate::logger::log_error(
+                    "call::media",
+                    "media loop teardown timed out; aborting task",
+                );
+                abort_handle.abort();
+            }
         }
-        self.stop_audio_flag.store(true, Ordering::Relaxed);
+        self.stop_audio_flag.store(true, Ordering::Release);
+    }
+}
+
+impl Drop for CallMediaHandle {
+    fn drop(&mut self) {
+        self.stop_audio_flag.store(true, Ordering::Release);
+        let _ = self.cmd_tx.send(MediaLoopCmd::Stop {
+            send_end_call_pkt: false,
+        });
+        if let Some(task) = self.task.take() {
+            if !task.is_finished() {
+                task.abort();
+            }
+        }
     }
 }
 
@@ -222,7 +239,7 @@ impl CallMediaEngine {
 
         CallMediaHandle {
             cmd_tx,
-            task,
+            task: Some(task),
             stop_audio_flag,
         }
     }
@@ -255,6 +272,20 @@ impl CallMediaEngine {
             dump_dir,
             video_hub,
         } = config;
+
+        let p2p_cands: Vec<SocketAddr> = p2p_cands
+            .into_iter()
+            .filter(|addr| {
+                let allowed = is_allowed_remote_addr(*addr);
+                if !allowed {
+                    crate::logger::log_error(
+                        "call::udp",
+                        &format!("M-16: rejected unsafe P2P candidate address {addr}"),
+                    );
+                }
+                allowed
+            })
+            .collect();
 
         let relay_addr: Option<SocketAddr> = if relays.is_empty() {
             None
@@ -421,6 +452,7 @@ impl CallMediaEngine {
                 uid,
                 peer_uid,
                 audio_mode,
+                stop: Arc::clone(&stop_audio_flag),
                 srtp_key,
                 init_camera,
                 init_camera_enabled,
@@ -628,6 +660,9 @@ impl CallMediaEngine {
                             body,
                             ..
                         }) => {
+                            if !is_allowed_remote_addr(src) {
+                                continue;
+                            }
                             let (outcome, replies) = p2p.handle_p2p_packet(
                                 src,
                                 sender_role,
@@ -812,10 +847,11 @@ impl CallMediaEngine {
             }
         }
 
-        stop_audio_flag.store(true, Ordering::Relaxed);
-        video.shutdown();
-        if !spawned_threads.is_empty() {
+        stop_audio_flag.store(true, Ordering::Release);
+        let video_camera = video.shutdown();
+        if video_camera.is_some() || !spawned_threads.is_empty() {
             let _ = tokio::task::spawn_blocking(move || {
+                drop(video_camera);
                 for jh in spawned_threads {
                     if jh.join().is_err() {
                         crate::logger::log_error("call::audio", "audio thread panicked");

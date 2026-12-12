@@ -111,6 +111,14 @@ pub fn validate_png_bytes(bytes: &[u8]) -> Result<(u32, u32), String> {
     if width == 0 || height == 0 {
         return Err("Ảnh chụp màn hình có kích thước không hợp lệ.".to_string());
     }
+    const MAX_PNG_DIMENSION: u32 = 16_384;
+    const MAX_PNG_PIXELS: u64 = 64_000_000;
+    if width > MAX_PNG_DIMENSION
+        || height > MAX_PNG_DIMENSION
+        || (width as u64).saturating_mul(height as u64) > MAX_PNG_PIXELS
+    {
+        return Err("Ảnh chụp màn hình vượt quá kích thước pixel cho phép.".to_string());
+    }
     Ok((width, height))
 }
 

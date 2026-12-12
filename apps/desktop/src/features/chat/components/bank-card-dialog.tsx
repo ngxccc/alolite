@@ -26,7 +26,12 @@ import {
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { ScrollArea } from "@/shared/ui/scroll-area";
-import { useUIStore } from "@/stores";
+import {
+  BANK_ACCOUNT_RE,
+  loadSavedBankCards,
+  saveSavedBankCards,
+} from "@/shared/lib/saved-bank-cards";
+import { useAuthStore, useUIStore } from "@/stores";
 
 interface BankCatalogEntry {
   shortName: string;
@@ -196,54 +201,7 @@ const VIETNAM_BANKS: readonly BankCatalogEntry[] = [
   { shortName: "VPBank", fullName: "Ngân hàng TMCP Việt Nam Thịnh Vượng", bin: "970432" },
 ];
 
-const STORAGE_KEY = "alolite.saved_bank_cards.v1";
 
-const BANK_ACCOUNT_RE = /^[A-Za-z0-9]{4,32}$/;
-
-function loadSavedCards(): BankCardPayload[] {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const normalized: BankCardPayload[] = [];
-    for (let i = 0; i < parsed.length; i += 1) {
-      const item: unknown = parsed[i];
-      if (!item || typeof item !== "object") continue;
-      const rec = item as Partial<BankCardPayload>;
-      const bankName = typeof rec.bank_name === "string" ? rec.bank_name.trim() : "";
-      const bankNumber = typeof rec.bank_number === "string" ? rec.bank_number.trim() : "";
-      if (!bankName || !BANK_ACCOUNT_RE.test(bankNumber)) continue;
-      const id =
-        typeof rec.id === "string" && rec.id.trim()
-          ? rec.id.trim()
-          : `bank-saved-${i}-${bankNumber}`;
-      normalized.push({
-        account_id:
-          typeof rec.account_id === "string" && rec.account_id.trim() ? rec.account_id.trim() : id,
-        id,
-        bank_logo: typeof rec.bank_logo === "string" ? rec.bank_logo : null,
-        bank_name: bankName,
-        bank_number: bankNumber,
-        bin: typeof rec.bin === "string" ? rec.bin.trim() : "",
-        holder_name: typeof rec.holder_name === "string" ? rec.holder_name.trim() : "",
-        is_default: Boolean(rec.is_default),
-        is_public: rec.is_public !== false,
-      });
-    }
-    return normalized;
-  } catch {
-    return [];
-  }
-}
-
-function saveCards(cards: readonly BankCardPayload[]) {
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(cards));
-  } catch {
-    // Ignore storage quota errors in restricted webview contexts.
-  }
-}
 
 interface BankCardDialogProps {
   open: boolean;
@@ -260,8 +218,9 @@ export function BankCardDialog({
   isGroup,
   threadName,
 }: BankCardDialogProps) {
+  const uin = useAuthStore((s) => s.uin);
   const showToast = useUIStore((s) => s.showToast);
-  const [cards, setCards] = useState<BankCardPayload[]>(() => loadSavedCards());
+  const [cards, setCards] = useState<BankCardPayload[]>(() => loadSavedBankCards(uin));
   const [view, setView] = useState<"list" | "add">("list");
   const [bankQuery, setBankQuery] = useState("");
   const [bankDropdownOpen, setBankDropdownOpen] = useState(false);
@@ -282,13 +241,13 @@ export function BankCardDialog({
       setSendingId(null);
       setError(null);
     } else {
-      setCards(loadSavedCards());
+      setCards(loadSavedBankCards(uin));
     }
-  }, [open]);
+  }, [open, uin]);
 
   const updateSavedCards = (next: BankCardPayload[]) => {
     setCards(next);
-    saveCards(next);
+    saveSavedBankCards(uin, next);
   };
 
   const handleSendCard = async (card: BankCardPayload) => {

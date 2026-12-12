@@ -9,15 +9,23 @@ pub const PARAM_CIPHER_KEY: &[u8] = b"3FC4F0D2AB50057BCE0D90D9187A22B1";
 const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
 
 pub fn random_hex(len: usize) -> String {
-    let mut seed = (crate::clock::now_nanos() as u64).max(1) ^ (std::process::id() as u64) << 23;
-    const HEX: &[u8] = b"0123456789abcdef";
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    if len == 0 {
+        return String::new();
+    }
+    let mut bytes = vec![0u8; len.div_ceil(2)];
+    #[allow(
+        clippy::expect_used,
+        reason = "OS CSPRNG failure is unrecoverable for cryptographic random generation"
+    )]
+    getrandom::fill(&mut bytes).expect("OS CSPRNG unavailable");
     let mut out = String::with_capacity(len);
-    for _ in 0..len {
-        seed ^= seed >> 12;
-        seed ^= seed << 25;
-        seed ^= seed >> 27;
-        let r = seed.wrapping_mul(0x2545F4914F6CDD1D);
-        out.push(HEX[(r >> 33) as usize % 16] as char);
+    for b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        if out.len() == len {
+            break;
+        }
+        out.push(HEX[(b & 0x0F) as usize] as char);
     }
     out
 }
@@ -171,10 +179,13 @@ mod tests {
 
     #[test]
     fn random_hex_length() {
+        assert_eq!(random_hex(0), "");
+        assert_eq!(random_hex(1).len(), 1);
         assert_eq!(random_hex(10).len(), 10);
         assert!(random_hex(10)
             .chars()
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert_ne!(random_hex(32), random_hex(32));
     }
 
     #[test]

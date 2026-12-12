@@ -3,7 +3,7 @@
     reason = "Real-time audio/RTP loop ignores dropped channel/UDP sends"
 )]
 
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
@@ -39,6 +39,48 @@ pub(super) fn parse_init_response_public_addr(payload: &[u8]) -> Option<String> 
         .map(str::to_string)
 }
 
+pub(super) fn is_allowed_remote_ip(ip: IpAddr, allow_loopback: bool) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            if v4.is_unspecified()
+                || v4.octets()[0] == 0
+                || v4.is_link_local()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+            {
+                return false;
+            }
+            if v4.is_loopback() && !allow_loopback {
+                return false;
+            }
+            true
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_allowed_remote_ip(IpAddr::V4(v4), allow_loopback);
+            }
+            let is_link_local = (v6.segments()[0] & 0xffc0) == 0xfe80;
+            if v6.is_unspecified() || is_link_local || v6.is_multicast() {
+                return false;
+            }
+            if v6.is_loopback() && !allow_loopback {
+                return false;
+            }
+            true
+        }
+    }
+}
+
+pub(super) fn is_allowed_remote_addr(addr: SocketAddr) -> bool {
+    // Allow loopback in unit tests (`cfg(test)`) and dev/integration-test builds
+    // (`cfg(debug_assertions)`, since `crates/alolite-core/tests/*` compiles the
+    // library without `cfg(test)` and binds local `127.0.0.1` mock relays/peers).
+    // Production release builds reject loopback alongside unspecified, link-local,
+    // multicast, and broadcast addresses.
+    let allow_loopback = cfg!(any(test, debug_assertions));
+    addr.port() != 0 && is_allowed_remote_ip(addr.ip(), allow_loopback)
+}
+
 pub(super) async fn select_relay_with_echo<T: MediaTransport>(
     transport: &T,
     relays: &[RelayServerAddr],
@@ -64,7 +106,20 @@ pub(super) async fn select_relay_with_echo<T: MediaTransport>(
     let encoded = echo_pkt.encode();
     let mut expected_relays = std::collections::HashSet::new();
     for r in relays {
-        if let Ok(addr) = format!("{}:{}", r.ip, r.port).parse::<SocketAddr>() {
+        let parsed = r
+            .ip
+            .parse::<IpAddr>()
+            .ok()
+            .map(|ip| SocketAddr::new(ip, r.port))
+            .or_else(|| format!("{}:{}", r.ip, r.port).parse::<SocketAddr>().ok());
+        if let Some(addr) = parsed {
+            if !is_allowed_remote_addr(addr) {
+                crate::logger::log_error(
+                    "call::udp",
+                    &format!("M-16: rejected unsafe relay candidate address {addr}"),
+                );
+                continue;
+            }
             expected_relays.insert(addr);
             let _ = transport.send_to(&encoded, addr).await;
         }
@@ -407,10 +462,13 @@ pub(super) async fn dispatch_p2p_outbound<T: MediaTransport>(
     for item in pkts {
         match item {
             P2pOutbound::ToPeer(addr, pkt) => {
+                if !is_allowed_remote_addr(addr) {
+                    continue;
+                }
                 let _ = transport.send_to(&pkt.encode(), addr).await;
             }
             P2pOutbound::ToRelay(pkt) => {
-                if let Some(relay) = relay_addr {
+                if let Some(relay) = relay_addr.filter(|a| is_allowed_remote_addr(*a)) {
                     let _ = transport.send_to(&pkt.encode(), relay).await;
                 }
             }
@@ -424,5 +482,69 @@ pub(super) fn probe_local_ipv4() -> Option<Ipv4Addr> {
     match sock.local_addr().ok()? {
         SocketAddr::V4(v4) => Some(*v4.ip()),
         SocketAddr::V6(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod candidate_filter_tests {
+    use super::*;
+    use std::net::Ipv6Addr;
+
+    #[test]
+    fn rejects_unsafe_remote_candidate_ips() {
+        let always_rejected: &[IpAddr] = &[
+            IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            IpAddr::V4(Ipv4Addr::new(0, 1, 2, 3)),
+            IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254)),
+            IpAddr::V4(Ipv4Addr::new(224, 0, 0, 1)),
+            IpAddr::V4(Ipv4Addr::BROADCAST),
+            IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+            IpAddr::V6(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1)),
+            IpAddr::V6(Ipv6Addr::new(0xfebf, 0, 0, 0, 0, 0, 0, 1)),
+            IpAddr::V6(Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 1)),
+            IpAddr::V6(Ipv4Addr::UNSPECIFIED.to_ipv6_mapped()),
+            IpAddr::V6(Ipv4Addr::new(169, 254, 169, 254).to_ipv6_mapped()),
+            IpAddr::V6(Ipv4Addr::new(224, 0, 0, 1).to_ipv6_mapped()),
+            IpAddr::V6(Ipv4Addr::BROADCAST.to_ipv6_mapped()),
+        ];
+        for &ip in always_rejected {
+            assert!(!is_allowed_remote_ip(ip, false), "must reject {ip}");
+            assert!(!is_allowed_remote_ip(ip, true), "must reject {ip}");
+        }
+
+        // Loopback is rejected in production mode, allowed only when explicitly enabled.
+        let loopbacks: &[IpAddr] = &[
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V4(Ipv4Addr::new(127, 0, 1, 1)),
+            IpAddr::V6(Ipv6Addr::LOCALHOST),
+            IpAddr::V6(Ipv4Addr::LOCALHOST.to_ipv6_mapped()),
+        ];
+        for &ip in loopbacks {
+            assert!(
+                !is_allowed_remote_ip(ip, false),
+                "must reject loopback {ip} in production"
+            );
+            assert!(
+                is_allowed_remote_ip(ip, true),
+                "must allow loopback {ip} when enabled for tests"
+            );
+        }
+
+        // Routable public and LAN unicast candidates remain allowed.
+        let allowed: &[IpAddr] = &[
+            IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)),
+            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)),
+            IpAddr::V4(Ipv4Addr::new(10, 0, 0, 5)),
+            IpAddr::V6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888)),
+        ];
+        for &ip in allowed {
+            assert!(is_allowed_remote_ip(ip, false), "must allow {ip}");
+        }
+
+        // Port 0 is always rejected.
+        assert!(!is_allowed_remote_addr(SocketAddr::new(
+            IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)),
+            0,
+        )));
     }
 }

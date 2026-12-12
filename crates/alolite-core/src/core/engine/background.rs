@@ -597,36 +597,56 @@ impl CoreEngine {
                             })
                             .collect();
                         if !ack_targets.is_empty() {
-                            self.lifecycle.spawn_account(async move {
-                                for (tid, is_group, mid) in ack_targets {
-                                    let meta = engine
-                                        .store
-                                        .get_message_by_id(&mid)
-                                        .await
-                                        .map(|sm| {
-                                            crate::protocol::messaging::unread::SeenMessageMeta::from_stored(
-                                                &sm.msg_type,
-                                                &sm.sender_id,
-                                                sm.ts,
-                                                &sm.raw_json,
+                            let ack_sem = self.lifecycle.delivery_ack_semaphore();
+                            match ack_sem.try_acquire_owned() {
+                                Ok(permit) => {
+                                    let account_rx = self.lifecycle.account_rx();
+                                    self.lifecycle.spawn_account(async move {
+                                        let _permit = permit;
+                                        for (tid, is_group, mid) in ack_targets {
+                                            if *account_rx.borrow() {
+                                                break;
+                                            }
+                                            let meta = engine
+                                                .store
+                                                .get_message_by_id(&mid)
+                                                .await
+                                                .map(|sm| {
+                                                    crate::protocol::messaging::unread::SeenMessageMeta::from_stored(
+                                                        &sm.msg_type,
+                                                        &sm.sender_id,
+                                                        sm.ts,
+                                                        &sm.raw_json,
+                                                    )
+                                                });
+                                            if *account_rx.borrow() {
+                                                break;
+                                            }
+                                            if let Err(err) = crate::protocol::messaging::unread::send_delivered_v2_with_meta(
+                                                &sess_ack,
+                                                &tid,
+                                                is_group,
+                                                &mid,
+                                                meta.as_ref(),
                                             )
-                                        });
-                                    if let Err(err) = crate::protocol::messaging::unread::send_delivered_v2_with_meta(
-                                        &sess_ack,
-                                        &tid,
-                                        is_group,
-                                        &mid,
-                                        meta.as_ref(),
-                                    )
-                                    .await
-                                    {
-                                        crate::logger::log_error(
-                                            "messaging",
-                                            &format!("send_delivered_v2: {err}"),
-                                        );
-                                    }
+                                            .await
+                                            {
+                                                crate::logger::log_error(
+                                                    "messaging",
+                                                    &format!("send_delivered_v2: {err}"),
+                                                );
+                                            }
+                                        }
+                                    });
                                 }
-                            });
+                                Err(_) => {
+                                    crate::logger::log_tag(
+                                        "messaging",
+                                        crate::logger::LogLevel::Debug,
+                                        "delivery ACK concurrency cap reached; dropping excess ACK batch",
+                                    );
+                                }
+                            }
                         }
                     }
                     self.emit(CoreEvent::WsMessagesReceived(ws_threads));
@@ -969,18 +989,39 @@ impl CoreEngine {
         if !rules.iter().any(|r| r.enabled) {
             return;
         }
+        let self_uin = s
+            .login
+            .as_ref()
+            .map(|l| l.uin.as_str())
+            .unwrap_or_default();
+        let send2me_id = s
+            .login
+            .as_ref()
+            .map(|l| l.send2me_id.as_str())
+            .unwrap_or_default();
         for t in threads {
+            if (!self_uin.is_empty() && t.id == self_uin)
+                || (!send2me_id.is_empty() && t.id == send2me_id)
+            {
+                continue;
+            }
             for m in &t.messages {
                 if m.is_outgoing {
                     continue;
                 }
+                if !self_uin.is_empty()
+                    && m.sender_id.as_deref().is_some_and(|sid| sid == self_uin)
+                {
+                    continue;
+                }
                 if let Some(matched) = match_autoreply_rule(&rules, &m.text, t.is_group) {
                     let keys = autoreply_dedup_keys(&t.id, m);
+                    let now_ms = crate::clock::now_ms() as i64;
                     let claimed = self
                         .autoreply_seen
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .claim_live(&keys, m.ts);
+                        .claim_live_for_thread(&t.id, &keys, m.ts, now_ms);
                     if !claimed {
                         continue;
                     }
@@ -1025,6 +1066,7 @@ impl CoreEngine {
 }
 
 const AUTOREPLY_SEEN_CAPACITY: usize = 1024;
+const AUTOREPLY_THREAD_COOLDOWN_MS: i64 = 10_000;
 
 #[derive(Debug)]
 pub(super) struct AutoreplySeenCache {
@@ -1032,6 +1074,7 @@ pub(super) struct AutoreplySeenCache {
     started_at_ms: i64,
     set: std::collections::HashSet<String>,
     order: std::collections::VecDeque<String>,
+    thread_last_reply_ms: std::collections::HashMap<String, i64>,
 }
 
 impl Default for AutoreplySeenCache {
@@ -1047,6 +1090,7 @@ impl AutoreplySeenCache {
             started_at_ms,
             set: std::collections::HashSet::new(),
             order: std::collections::VecDeque::new(),
+            thread_last_reply_ms: std::collections::HashMap::new(),
         }
     }
 
@@ -1054,16 +1098,47 @@ impl AutoreplySeenCache {
         self.started_at_ms = crate::clock::now_ms() as i64;
         self.set.clear();
         self.order.clear();
+        self.thread_last_reply_ms.clear();
     }
 
     /// Atomically rejects pre-startup/historical messages and duplicates, recording all keys when live.
     /// Returns `true` only when the caller should send the auto-reply.
+    #[cfg(test)]
     pub(super) fn claim_live(&mut self, keys: &[String], msg_ts: i64) -> bool {
         let ts_ms = crate::clock::normalize_ts_ms(msg_ts);
         if ts_ms <= 0 || ts_ms < self.started_at_ms {
             return false;
         }
         self.claim(keys)
+    }
+
+    /// Atomically enforces startup cutoff, per-thread cooldown, and deduplication.
+    pub(super) fn claim_live_for_thread(
+        &mut self,
+        thread_id: &str,
+        keys: &[String],
+        msg_ts: i64,
+        now_ms: i64,
+    ) -> bool {
+        let ts_ms = crate::clock::normalize_ts_ms(msg_ts);
+        if ts_ms <= 0 || ts_ms < self.started_at_ms {
+            return false;
+        }
+        if let Some(&last_ms) = self.thread_last_reply_ms.get(thread_id) {
+            if now_ms.saturating_sub(last_ms) < AUTOREPLY_THREAD_COOLDOWN_MS {
+                return false;
+            }
+        }
+        if !self.claim(keys) {
+            return false;
+        }
+        if self.thread_last_reply_ms.len() >= self.capacity {
+            self.thread_last_reply_ms
+                .retain(|_, &mut last| now_ms.saturating_sub(last) < AUTOREPLY_THREAD_COOLDOWN_MS);
+        }
+        self.thread_last_reply_ms
+            .insert(thread_id.to_string(), now_ms);
+        true
     }
 
     pub(super) fn claim(&mut self, keys: &[String]) -> bool {
@@ -1211,5 +1286,39 @@ mod autoreply_dedup_tests {
         // Live message arriving at or after startup triggers once, then deduplicates.
         assert!(cache.claim_live(&["t1:id:live".into()], started_at_ms));
         assert!(!cache.claim_live(&["t1:id:live".into()], started_at_ms));
+    }
+
+    #[test]
+    fn autoreply_per_thread_cooldown_throttles_bursts_per_thread() {
+        let started_at_ms = 1_700_000_100_000;
+        let mut cache = AutoreplySeenCache::with_capacity_and_start(16, started_at_ms);
+
+        assert!(cache.claim_live_for_thread(
+            "t1",
+            &["t1:id:m1".into()],
+            started_at_ms,
+            started_at_ms,
+        ));
+        // Second distinct message in the same thread within 10s cooldown is throttled.
+        assert!(!cache.claim_live_for_thread(
+            "t1",
+            &["t1:id:m2".into()],
+            started_at_ms + 2_000,
+            started_at_ms + 2_000,
+        ));
+        // Different thread is independent and allowed immediately.
+        assert!(cache.claim_live_for_thread(
+            "t2",
+            &["t2:id:m1".into()],
+            started_at_ms + 2_000,
+            started_at_ms + 2_000,
+        ));
+        // Once the 10s cooldown elapses, the original thread can auto-reply again.
+        assert!(cache.claim_live_for_thread(
+            "t1",
+            &["t1:id:m3".into()],
+            started_at_ms + AUTOREPLY_THREAD_COOLDOWN_MS,
+            started_at_ms + AUTOREPLY_THREAD_COOLDOWN_MS,
+        ));
     }
 }

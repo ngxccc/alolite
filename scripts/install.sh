@@ -147,10 +147,30 @@ for cmd in curl sha256sum grep; do
     fi
 done
 
+if [ "$VERSION" != "latest" ]; then
+    if [[ "$VERSION" == *$'\n'* ]] || [[ "$VERSION" == *$'\r'* ]] || [[ "$VERSION" == *..* ]] || [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
+        echo "Lỗi: Phiên bản không hợp lệ: $VERSION (chấp nhận 'latest' hoặc thẻ semver như v0.2.1)." >&2
+        exit 1
+    fi
+fi
+
 TARGET_METHOD="$(detect_method)"
 
+CURL_PROTO_ARGS=(--proto '=https' --tlsv1.2)
 if [ -n "${ALOLITE_BASE_URL:-}" ]; then
     BASE_URL="${ALOLITE_BASE_URL%/}"
+    case "$BASE_URL" in
+        https://*)
+            CURL_PROTO_ARGS=(--proto '=https' --tlsv1.2)
+            ;;
+        file://*)
+            CURL_PROTO_ARGS=(--proto '=file')
+            ;;
+        *)
+            echo "Lỗi: ALOLITE_BASE_URL chỉ hỗ trợ https:// (hoặc file:// cho kiểm thử cục bộ)." >&2
+            exit 1
+            ;;
+    esac
 elif [ "$VERSION" = "latest" ]; then
     BASE_URL="https://github.com/${REPO}/releases/latest/download"
 else
@@ -161,7 +181,7 @@ TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 echo "Đang tải danh sách checksum từ ${BASE_URL}/SHA256SUMS.txt..."
-curl -fsSL "${BASE_URL}/SHA256SUMS.txt" -o "$TMP_DIR/SHA256SUMS.txt"
+curl -fsSL "${CURL_PROTO_ARGS[@]}" "${BASE_URL}/SHA256SUMS.txt" -o "$TMP_DIR/SHA256SUMS.txt"
 
 case "$TARGET_METHOD" in
     deb)      EXT_REGEX='\.deb$' ;;
@@ -184,7 +204,7 @@ case "$ASSET_NAME" in
 esac
 
 echo "Đang tải ${ASSET_NAME}..."
-curl -fsSL "${BASE_URL}/${ASSET_NAME}" -o "$TMP_DIR/$ASSET_NAME"
+curl -fsSL "${CURL_PROTO_ARGS[@]}" "${BASE_URL}/${ASSET_NAME}" -o "$TMP_DIR/$ASSET_NAME"
 
 echo "Đang kiểm tra SHA-256..."
 (cd "$TMP_DIR" && printf '%s\n' "$ASSET_LINE" | sha256sum -c -)

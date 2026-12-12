@@ -11,6 +11,7 @@ import {
   AlertDialogTitle,
 } from "@/shared/ui/alert-dialog";
 import { getIpcClient } from "@/shared/api/ipc";
+import { clearSavedBankCards } from "@/shared/lib/saved-bank-cards";
 import { useUIStore } from "@/stores";
 
 export function WipeConfirmModal() {
@@ -52,6 +53,7 @@ export function WipeConfirmModal() {
             variant="destructive"
             onClick={() => {
               setWipeConfirmOpen(false);
+              clearSavedBankCards();
               if (isResetAll) {
                 void getIpcClient().resetAppData();
               } else {

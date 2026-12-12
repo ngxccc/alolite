@@ -1138,6 +1138,10 @@ describe("useSettingsStore & IpcClient port", () => {
     });
     useUIStore.getState().setPhoneSyncOpen(true);
     useUIStore.getState().setWipeConfirmOpen(true);
+    useUIStore.getState().setDevDiagnostics({} as never);
+    useUIStore.getState().setUnsafeUrlPrompt({ url: "https://bad.example", verdict: "unsafe" });
+    useUIStore.getState().setScanningExternalUrl("https://bad.example");
+    useSettingsStore.getState().setSettings(sampleSettings({ pinned_threads: ["t1"] }));
 
     const loadPromise = useSettingsStore.getState().loadAutoreplyRules();
     resetAccountSession();
@@ -1165,6 +1169,11 @@ describe("useSettingsStore & IpcClient port", () => {
     expect(useUIStore.getState().imageViewerState).toBeNull();
     expect(useUIStore.getState().phoneSyncOpen).toBe(false);
     expect(useUIStore.getState().wipeConfirmOpen).toBe(false);
+    expect(useUIStore.getState().devDiagnostics).toBeNull();
+    expect(useUIStore.getState().unsafeUrlPrompt).toBeNull();
+    expect(useUIStore.getState().scanningExternalUrl).toBeNull();
+    expect(useSettingsStore.getState().settings).toBeNull();
+    expect(useChatStore.getState().threadSettings).toBeNull();
     expect(useSettingsStore.getState().autoreplyRules).toEqual([]);
   });
 });
