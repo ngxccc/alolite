@@ -87,13 +87,6 @@ fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-fn is_valid_sha256_hex(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
 fn archive_marker_path_for(dylib_path: &Path) -> Option<PathBuf> {
     let name = dylib_path.file_name()?.to_string_lossy();
     Some(dylib_path.with_file_name(format!("{name}.archive.sha256")))

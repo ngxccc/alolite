@@ -146,8 +146,17 @@ impl ThreadPresentationPatch {
 }
 
 pub fn load_threads_cache(paths: &AppPaths, active_uin: &str) -> Vec<Thread> {
+    let key_store = cache_key_store();
+    load_threads_cache_with_keyring(paths, active_uin, &key_store)
+}
+
+pub fn load_threads_cache_with_keyring(
+    paths: &AppPaths,
+    active_uin: &str,
+    key_store: &MasterKeyStore,
+) -> Vec<Thread> {
     with_cache_lock(paths, active_uin, || {
-        load_threads_cache_unlocked(paths, active_uin)
+        load_threads_cache_unlocked_with_keyring(paths, active_uin, key_store)
     })
 }
 
@@ -170,9 +179,10 @@ fn decode_threads_cache_bytes(
     bytes: &[u8],
     paths: &AppPaths,
     active_uin: &str,
+    key_store: &MasterKeyStore,
 ) -> Option<Vec<Thread>> {
     if let Ok(blob) = serde_json::from_slice::<EncryptedBlob>(bytes) {
-        if let Ok(plain) = cache_key_store().open_bytes(&blob) {
+        if let Ok(plain) = key_store.open_bytes(&blob) {
             if let Ok(mut threads) = serde_json::from_slice::<Vec<Thread>>(&plain) {
                 deduplicate_threads(&mut threads, None);
                 return Some(threads);
@@ -183,17 +193,27 @@ fn decode_threads_cache_bytes(
     // Legacy plaintext migration: read once and immediately re-seal encrypted on disk.
     if let Ok(mut threads) = serde_json::from_slice::<Vec<Thread>>(bytes) {
         deduplicate_threads(&mut threads, None);
-        save_threads_cache_unlocked(paths, active_uin, &threads);
+        save_threads_cache_unlocked_with_keyring(paths, active_uin, &threads, key_store);
         return Some(threads);
     }
     None
 }
 
 fn load_threads_cache_unlocked(paths: &AppPaths, active_uin: &str) -> Vec<Thread> {
+    let key_store = cache_key_store();
+    load_threads_cache_unlocked_with_keyring(paths, active_uin, &key_store)
+}
+
+fn load_threads_cache_unlocked_with_keyring(
+    paths: &AppPaths,
+    active_uin: &str,
+    key_store: &MasterKeyStore,
+) -> Vec<Thread> {
     if !active_uin.is_empty() {
         let acc_path = paths.account_threads_cache_file(active_uin);
         if let Ok(bytes) = std::fs::read(&acc_path) {
-            if let Some(threads) = decode_threads_cache_bytes(&bytes, paths, active_uin) {
+            if let Some(threads) = decode_threads_cache_bytes(&bytes, paths, active_uin, key_store)
+            {
                 return threads;
             }
         }
@@ -203,7 +223,8 @@ fn load_threads_cache_unlocked(paths: &AppPaths, active_uin: &str) -> Vec<Thread
     }
     if paths.session_file().exists() {
         if let Ok(bytes) = std::fs::read(paths.threads_cache_file()) {
-            if let Some(threads) = decode_threads_cache_bytes(&bytes, paths, active_uin) {
+            if let Some(threads) = decode_threads_cache_bytes(&bytes, paths, active_uin, key_store)
+            {
                 return threads;
             }
         }
@@ -622,8 +643,18 @@ pub fn remove_cached_message(
 }
 
 pub fn save_threads_cache(paths: &AppPaths, active_uin: &str, threads: &[Thread]) {
+    let key_store = cache_key_store();
+    save_threads_cache_with_keyring(paths, active_uin, threads, &key_store);
+}
+
+pub fn save_threads_cache_with_keyring(
+    paths: &AppPaths,
+    active_uin: &str,
+    threads: &[Thread],
+    key_store: &MasterKeyStore,
+) {
     with_cache_lock(paths, active_uin, || {
-        save_threads_cache_unlocked(paths, active_uin, threads);
+        save_threads_cache_unlocked_with_keyring(paths, active_uin, threads, key_store);
     });
 }
 
@@ -696,10 +727,20 @@ fn estimate_cache_bytes(threads: &[Thread], keep: usize) -> usize {
 }
 
 fn save_threads_cache_unlocked(paths: &AppPaths, active_uin: &str, threads: &[Thread]) {
+    let key_store = cache_key_store();
+    save_threads_cache_unlocked_with_keyring(paths, active_uin, threads, &key_store);
+}
+
+fn save_threads_cache_unlocked_with_keyring(
+    paths: &AppPaths,
+    active_uin: &str,
+    threads: &[Thread],
+    key_store: &MasterKeyStore,
+) {
     let keep = MessageStore::PRELOAD_MSGS;
     let mut buf = Vec::with_capacity(estimate_cache_bytes(threads, keep));
     if serde_json::to_writer(&mut buf, &SlimThreads(threads, keep)).is_ok() {
-        let sealed = match cache_key_store().seal_bytes(&buf) {
+        let sealed = match key_store.seal_bytes(&buf) {
             Ok(blob) => match serde_json::to_vec(&blob) {
                 Ok(v) => v,
                 Err(err) => {

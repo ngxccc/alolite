@@ -23,7 +23,7 @@ use alolite_core::services::account_manager::{
     delete_saved_account, list_saved_accounts, save_current_account_snapshot, switch_to_account,
 };
 use alolite_core::session::{LoginInfo, Session};
-use alolite_core::storage::{load_threads_cache, save_threads_cache};
+use alolite_core::storage::{load_threads_cache_with_keyring, save_threads_cache_with_keyring};
 
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -162,8 +162,8 @@ async fn concurrent_engines_isolate_sessions_settings_caches_and_stores_without_
         };
         engine.persist_threads(vec![thread.clone()]).await;
 
-        save_threads_cache(&paths, uin, &[thread]);
-        let cached = load_threads_cache(&paths, uin);
+        save_threads_cache_with_keyring(&paths, uin, &[thread], &key_store);
+        let cached = load_threads_cache_with_keyring(&paths, uin, &key_store);
         assert_eq!(cached.len(), 1);
         assert_eq!(cached[0].id, format!("thread-{uin}"));
 
@@ -190,6 +190,7 @@ async fn concurrent_engines_isolate_sessions_settings_caches_and_stores_without_
 
         assert!(paths.account_history_db(uin).exists());
         switch_to_account(&paths, uin, uin).unwrap();
+        assert!(paths.session_file().exists());
         assert!(!paths.legacy_history_db().exists());
         assert!(!paths.threads_cache_file().exists());
         assert!(paths.account_history_db(uin).exists());
@@ -197,6 +198,7 @@ async fn concurrent_engines_isolate_sessions_settings_caches_and_stores_without_
         delete_saved_account(&paths, uin).unwrap();
         assert!(list_saved_accounts(&paths, uin).is_empty());
         assert!(!paths.account_history_db(uin).exists());
+        assert!(!paths.session_file().exists());
 
         let loaded_settings = AppSettings::load(paths.settings_file());
         assert_eq!(loaded_settings.multi_profile_name, format!("profile-{uin}"));
@@ -211,8 +213,10 @@ async fn concurrent_engines_isolate_sessions_settings_caches_and_stores_without_
     );
 
     assert_eq!(std::env::current_dir().unwrap(), cwd_before);
-    assert!(paths_a.session_file().exists());
-    assert!(paths_b.session_file().exists());
+    assert!(!paths_a.session_file().exists());
+    assert!(!paths_b.session_file().exists());
+    assert!(paths_a.settings_file().exists());
+    assert!(paths_b.settings_file().exists());
     assert!(!paths_a.legacy_history_db().exists());
     assert!(!paths_b.legacy_history_db().exists());
     assert!(!paths_a.account_history_db("20002").exists());
