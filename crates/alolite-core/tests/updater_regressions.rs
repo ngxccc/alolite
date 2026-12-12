@@ -310,14 +310,16 @@ async fn minimum_size_rejects_empty_artifacts() {
 
 #[tokio::test]
 async fn executable_signature_is_checked_before_installation() {
-    let url = serve(response(b"not a PE", 8, "200 OK"), Duration::ZERO);
+    let body = b"not a PE";
+    let checksum = alolite_core::common::hex_lower(&Sha256::digest(body));
+    let url = serve(response(body, body.len(), "200 OK"), Duration::ZERO);
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
     assert!(download_release(
         &client,
         &DownloadRequest {
             url: &url,
             asset_name: "release.exe",
-            expected_sha256: None,
+            expected_sha256: Some(&checksum),
             expected_size: None,
             limits: limits(),
         },
