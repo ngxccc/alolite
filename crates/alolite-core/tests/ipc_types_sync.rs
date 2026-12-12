@@ -7,7 +7,7 @@
 
 use std::borrow::Cow;
 
-use alolite_core::protocol::messaging::group_board::{
+use alolite_protocol::messaging::group_board::{
     BoardItemKind, BoardTopic, GroupBoardPage, GroupPinAction, ListGroupBoardRequest,
     OneOnOneReminder, PersonalTodo, PersonalTodoVerifyPage, PinnedTopicEntry, ReminderRepeatMode,
     ReminderResponses, SaveGroupTopicRequest, SaveOneOnOneReminderRequest, SavePersonalTodoRequest,
@@ -17,7 +17,8 @@ use std::error::Error;
 use std::fs;
 use std::path::Path;
 
-use alolite_core::common::logger::{FindingLevel, LogEntry, ScanFinding};
+use alolite_call_media::{AudioDeviceInfo, AudioDeviceKind, AudioDeviceList, CameraDeviceInfo};
+use alolite_common::logger::{FindingLevel, LogEntry, ScanFinding};
 use alolite_core::core::events::CallPhase;
 use alolite_core::core::ipc::{
     BusinessCommand, BusinessEvent, CoreBootstrapSnapshot, CoreCommand, CoreErrorCode,
@@ -25,7 +26,7 @@ use alolite_core::core::ipc::{
     ImportSummaryDto, PinnedPackMeta,
 };
 use alolite_core::core::settings::AppSettings;
-use alolite_core::protocol::business::{
+use alolite_protocol::business::{
     BizAccountInfo, BizAccountProfile, BizStartPageSettings, BusinessCategory, CatalogItem,
     CatalogListPage, CatalogListQuery, CatalogMutationResult, ProductCatalogItem,
     ProductDeleteResult, ProductDraft, ProductListPage, ProductListQuery, ProductMutationResult,
@@ -33,40 +34,33 @@ use alolite_core::protocol::business::{
     QuickMessageUpdateDraft, QuickMessagesSnapshot, ServerAutoReplyDraft, ServerAutoReplyRule,
     ServerAutoReplyScope, ServerAutoReplySnapshot, UploadedProductPhoto,
 };
-use alolite_core::protocol::messaging::cards::{
+use alolite_protocol::messaging::cards::{
     BankCardPayload, CardActionButton, ContactCardPayload, ECardPayload, InfoChatCard,
     LocationCard, OaCardItem, OaCardList, RichCardPayload,
 };
-use alolite_core::protocol::messaging::gifs::{GifCategory, GifItem};
-use alolite_core::protocol::messaging::links::{
-    LinkMetadata, UrlSafetyCheckResult, UrlSafetyVerdict,
-};
-use alolite_core::protocol::messaging::model::{
+use alolite_protocol::messaging::gifs::{GifCategory, GifItem};
+use alolite_protocol::messaging::links::{LinkMetadata, UrlSafetyCheckResult, UrlSafetyVerdict};
+use alolite_protocol::messaging::model::{
     DeliveryState, MessageKind, OutgoingMention, UnreadPolicy, WireMessageRef,
 };
-use alolite_core::protocol::messaging::polls::{
+use alolite_protocol::messaging::polls::{
     CreatePollRequest, PollDetail, PollOption, PollRealtimeUpdate, PollUpdateAction,
 };
-use alolite_core::protocol::messaging::reactions::{
+use alolite_protocol::messaging::reactions::{
     ReactionEvent, ReactionSnapshotProvenance, ReactionSummary, ReactionVersion,
 };
-use alolite_core::protocol::messaging::send::MessageDeleteTarget;
-use alolite_core::protocol::messaging::stickers::{StickerItem, StickerPackInfo};
-use alolite_core::protocol::messaging::threads::entity::{
-    SidebarMember, SidebarPresentation, Thread,
-};
-use alolite_core::protocol::messaging::threads::message::ChatMessage;
-use alolite_core::protocol::messaging::unread::mute::MuteControlEvent;
-use alolite_core::protocol::messaging::unread::state::UnreadState;
-use alolite_core::protocol::session::account_settings::{
+use alolite_protocol::messaging::send::MessageDeleteTarget;
+use alolite_protocol::messaging::stickers::{StickerItem, StickerPackInfo};
+use alolite_protocol::messaging::threads::entity::{SidebarMember, SidebarPresentation, Thread};
+use alolite_protocol::messaging::threads::message::ChatMessage;
+use alolite_protocol::messaging::unread::mute::MuteControlEvent;
+use alolite_protocol::messaging::unread::state::UnreadState;
+use alolite_protocol::session::account_settings::{
     AccountPrivacyPatch, AccountPrivacySettings, TwoFactorUpdateOutcome,
 };
-use alolite_core::protocol::social::friends::{FriendshipStatus, PhoneLookupResult};
-use alolite_core::services::account_manager::AccountProfile;
-use alolite_core::services::call_media::{
-    AudioDeviceInfo, AudioDeviceKind, AudioDeviceList, CameraDeviceInfo,
-};
-use alolite_core::services::updater::UpdateCheckResult;
+use alolite_protocol::social::friends::{FriendshipStatus, PhoneLookupResult};
+use alolite_services::account_manager::AccountProfile;
+use alolite_services::updater::UpdateCheckResult;
 
 use specta::datatype::{DataType, Fields, NamedReferenceType, Primitive, Reference};
 use specta::{Format, Types};
@@ -277,9 +271,9 @@ pub fn generate_ipc_typescript() -> String {
         .register::<PersonalTodoVerifyPage>()
         .register::<SaveOneOnOneReminderRequest>()
         .register::<SavePersonalTodoRequest>()
-        .register::<alolite_core::logger::LogCategory>()
-        .register::<alolite_core::logger::LogCleanupRequest>()
-        .register::<alolite_core::logger::LogCleanupSummary>();
+        .register::<alolite_common::logger::LogCategory>()
+        .register::<alolite_common::logger::LogCleanupRequest>()
+        .register::<alolite_common::logger::LogCleanupSummary>();
 
     let types = specta_serde::Format
         .map_types(&types)

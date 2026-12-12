@@ -1,8 +1,8 @@
 use super::*;
 use crate::core::engine::threads::prefs::ThreadPresentationPatch;
-use crate::protocol::messaging::polling::PollState;
-use crate::protocol::messaging::ChatMessage;
-use crate::protocol::socket::WsQueueState;
+use alolite_protocol::messaging::polling::PollState;
+use alolite_protocol::messaging::ChatMessage;
+use alolite_protocol::socket::WsQueueState;
 
 #[tokio::test]
 async fn persist_poll_batch_rejects_stale_epoch_after_account_switch() {
@@ -159,7 +159,7 @@ async fn concurrent_persist_alias_and_refresh_succeed_without_database_locked() 
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::new(dir.path());
     let key_store = MasterKeyStore::with_backend(Arc::new(
-        crate::common::keyring_store::InMemoryKeyringBackend::default(),
+        alolite_common::keyring_store::InMemoryKeyringBackend::default(),
     ));
     let store = StoreHandle::with_key_store(paths, None, "uin_1", key_store);
     let epoch = store.current_epoch();
@@ -197,7 +197,7 @@ async fn concurrent_persist_alias_and_refresh_succeed_without_database_locked() 
 
 #[tokio::test]
 async fn commit_sync_v2_messages_runs_atomically_through_pooled_in_memory_store() {
-    use crate::protocol::sync::v2_proto::{ParsedProtoMsg, ParsedProtoPartition};
+    use alolite_protocol::sync::v2_proto::{ParsedProtoMsg, ParsedProtoPartition};
 
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::new(dir.path());
@@ -294,7 +294,7 @@ async fn mark_thread_seen_and_set_thread_muted_serialize_cleanly_under_write_loc
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::new(dir.path());
     let key_store = MasterKeyStore::with_backend(Arc::new(
-        crate::common::keyring_store::InMemoryKeyringBackend::default(),
+        alolite_common::keyring_store::InMemoryKeyringBackend::default(),
     ));
     let store = StoreHandle::with_key_store(paths, None, "uin_ser", key_store);
     let epoch = store.current_epoch();
@@ -383,7 +383,7 @@ async fn apply_thread_presentation_patches_batches_and_rejects_stale_epoch_inv3_
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::new(dir.path());
     let key_store = MasterKeyStore::with_backend(Arc::new(
-        crate::common::keyring_store::InMemoryKeyringBackend::default(),
+        alolite_common::keyring_store::InMemoryKeyringBackend::default(),
     ));
     let store = StoreHandle::with_key_store(paths, None, "uin_batch", key_store);
     let epoch = store.current_epoch();
@@ -452,7 +452,7 @@ async fn cache_write_tracker_skips_redundant_writes_and_rewrites_on_change_or_ep
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::new(dir.path());
     let key_store = MasterKeyStore::with_backend(Arc::new(
-        crate::common::keyring_store::InMemoryKeyringBackend::default(),
+        alolite_common::keyring_store::InMemoryKeyringBackend::default(),
     ));
     let store = StoreHandle::with_key_store(paths.clone(), None, "uin_elide", key_store);
     let epoch = store.current_epoch();
@@ -520,7 +520,7 @@ async fn apply_thread_presentation_patches_skips_disk_write_on_noop_patch() {
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::new(dir.path());
     let key_store = MasterKeyStore::with_backend(Arc::new(
-        crate::common::keyring_store::InMemoryKeyringBackend::default(),
+        alolite_common::keyring_store::InMemoryKeyringBackend::default(),
     ));
     let store = StoreHandle::with_key_store(paths.clone(), None, "uin_noop", key_store);
     let epoch = store.current_epoch();

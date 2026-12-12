@@ -6,7 +6,7 @@ use super::{
     MessageSyncPipeline, PollTickOutcome, SyncPollContext,
 };
 use crate::core::engine::store_handle::StoreError;
-use crate::protocol::session::SessionStatus;
+use alolite_protocol::session::SessionStatus;
 
 impl MessageSyncPipeline {
     pub(in crate::core::engine) async fn poll_tick<T: SyncTransport>(
@@ -63,7 +63,7 @@ impl MessageSyncPipeline {
                         let has_reset = batch.has_reset;
                         if has_reset {
                             saw_reset = true;
-                            crate::logger::log_error(
+                            alolite_common::logger::log_error(
                                 "core::poll_once",
                                 "getChatFromPolling returned has_reset; running preview sync",
                             );
@@ -128,7 +128,7 @@ impl MessageSyncPipeline {
                 } else {
                     let failures = poll_failures.fetch_add(1, Ordering::Relaxed) + 1;
                     let msg = e.to_string();
-                    crate::logger::log_error("core::poll_messages", &msg);
+                    alolite_common::logger::log_error("core::poll_messages", &msg);
                     if failures >= 3 {
                         let backoff_secs = 5u64 << (failures.saturating_sub(3)).min(1);
                         let pause_until = now_secs + backoff_secs.min(10);

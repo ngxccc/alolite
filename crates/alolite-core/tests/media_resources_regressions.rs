@@ -5,7 +5,7 @@
     reason = "Integration test helpers"
 )]
 
-use alolite_core::services::media_resources::*;
+use alolite_services::media_resources::*;
 use std::{
     io::{Read, Write},
     net::TcpListener,

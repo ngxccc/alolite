@@ -13,16 +13,16 @@ use super::autoreply::{
     load_autoreply_rules, save_autoreply_rules, AutoReplyRule, AutoReplyRuleSet,
 };
 use super::events::{CoreEvent, CoreEventSink, NoopEventSink};
-use crate::common::data_dir::AppPaths;
-use crate::common::keyring_store::MasterKeyStore;
 use crate::core::settings::AppSettings;
-use crate::protocol::business::{QuickMessagesSnapshot, ServerAutoReplySnapshot};
-use crate::protocol::messaging::links::{UrlSafetyCache, SCAN_URL_CACHE_CAPACITY};
-use crate::protocol::messaging::polling::PollState;
-use crate::protocol::messaging::{ConversationLabelsSnapshot, Thread};
-use crate::protocol::session::Session;
-use crate::protocol::sync::SyncState;
-use crate::services::call_media::engine::CallAudioMode;
+use alolite_call_media::engine::CallAudioMode;
+use alolite_common::data_dir::AppPaths;
+use alolite_common::keyring_store::MasterKeyStore;
+use alolite_protocol::business::{QuickMessagesSnapshot, ServerAutoReplySnapshot};
+use alolite_protocol::messaging::links::{UrlSafetyCache, SCAN_URL_CACHE_CAPACITY};
+use alolite_protocol::messaging::polling::PollState;
+use alolite_protocol::messaging::{ConversationLabelsSnapshot, Thread};
+use alolite_protocol::session::Session;
+use alolite_protocol::sync::SyncState;
 use call::SessionCallSignalingTransport;
 use store_handle::StoreHandle;
 
@@ -42,6 +42,7 @@ mod social;
 mod store_handle;
 mod sync_pipeline;
 mod threads;
+pub mod zl_zip_importer;
 
 pub use call::{CallManager, CallSnapshot};
 
@@ -97,6 +98,11 @@ impl HiddenPinGate {
         }
     }
 }
+
+pub type LocalHttpServerFuture =
+    std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send>>;
+pub type LocalHttpServerStarter =
+    Arc<dyn Fn(Arc<CoreEngine>, u16) -> LocalHttpServerFuture + Send + Sync>;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct CoreStatus {
@@ -271,7 +277,7 @@ impl SettingsOwner {
             })
             .await
             {
-                crate::common::logger::log_error(
+                alolite_common::logger::log_error(
                     "settings",
                     &format!("settings writer task failed: {err}"),
                 );
@@ -367,7 +373,7 @@ pub struct CoreEngine {
         HashMap<
             String,
             (
-                crate::protocol::business::BizAccountProfile,
+                alolite_protocol::business::BizAccountProfile,
                 std::time::Instant,
             ),
         >,
@@ -381,9 +387,10 @@ pub struct CoreEngine {
     pub(super) hidden_pin_gate: StdMutex<HiddenPinGate>,
     pub(super) update_downloading: Arc<AtomicBool>,
     update_coordinator: StdMutex<maintenance::UpdateCoordinator>,
-    pub(super) media_pipeline: Arc<crate::services::media_pipeline::MediaDownloadPipeline>,
+    pub(super) media_pipeline: Arc<alolite_services::media_pipeline::MediaDownloadPipeline>,
     rendered_media: Arc<media::RenderedMediaCoordinator>,
     lifecycle: lifecycle::EngineLifecycle,
+    pub(super) local_http_server: Option<LocalHttpServerStarter>,
 }
 
 pub struct CoreEngineBuilder {
@@ -397,6 +404,7 @@ pub struct CoreEngineBuilder {
     media_watchdog_timeout: Duration,
     echo_probe_timeout: Duration,
     persist_settings: bool,
+    local_http_server: Option<LocalHttpServerStarter>,
 }
 
 impl CoreEngineBuilder {
@@ -455,6 +463,12 @@ impl CoreEngineBuilder {
         self
     }
 
+    #[must_use]
+    pub fn local_http_server(mut self, starter: LocalHttpServerStarter) -> Self {
+        self.local_http_server = Some(starter);
+        self
+    }
+
     pub fn build(self) -> Arc<CoreEngine> {
         let paths = self.paths;
         let uin = self
@@ -471,15 +485,16 @@ impl CoreEngineBuilder {
         };
         settings.apply_privacy_blockers(&self.session.privacy);
         let session_arc = Arc::new(StdMutex::new(self.session));
-        let media_pipeline = Arc::new(crate::services::media_pipeline::MediaDownloadPipeline::new(
-            paths.media_cas_dir(),
-            crate::services::media_resources::ACTIVE_JOBS,
-        ));
+        let media_pipeline = Arc::new(
+            alolite_services::media_pipeline::MediaDownloadPipeline::new(
+                paths.media_cas_dir(),
+                alolite_services::media_resources::ACTIVE_JOBS,
+            ),
+        );
         let store = StoreHandle::with_key_store(paths.clone(), self.db_path, uin, self.key_store);
         store.set_preserve_recalled(settings.preserve_recalled_messages);
         let signaling = Arc::new(SessionCallSignalingTransport::new(Arc::clone(&session_arc)));
-        #[cfg(alolite_call_native)]
-        crate::services::call_media::dfn_weights::set_weights_cache_path(paths.dfn3_weights_file());
+        alolite_call_media::set_dfn_weights_cache_path(paths.dfn3_weights_file());
         let call_manager = Arc::new(
             CallManager::with_wiring(
                 self.ring_timeout,
@@ -539,6 +554,7 @@ impl CoreEngineBuilder {
             media_pipeline,
             rendered_media: Arc::new(media::RenderedMediaCoordinator::new()),
             lifecycle: lifecycle::EngineLifecycle::new(),
+            local_http_server: self.local_http_server,
         })
     }
 }
@@ -557,6 +573,7 @@ impl CoreEngine {
             media_watchdog_timeout: call::DEFAULT_MEDIA_WATCHDOG_TIMEOUT,
             echo_probe_timeout: call::DEFAULT_ECHO_PROBE_TIMEOUT,
             persist_settings: true,
+            local_http_server: None,
         }
     }
 
@@ -819,7 +836,7 @@ impl CoreEngine {
 
     pub(super) fn apply_cached_aliases_to_threads(&self, threads: &mut [Thread], send2me_id: &str) {
         let aliases = self.contact_aliases_snapshot();
-        crate::protocol::social::aliases::apply_contact_aliases_to_threads(
+        alolite_protocol::social::aliases::apply_contact_aliases_to_threads(
             threads, &aliases, send2me_id,
         );
     }
@@ -858,16 +875,16 @@ pub(super) fn merge_thread_headers(
         if let Some(ex) = list.iter_mut().find(|t| {
             t.id == item.id
                 || ((force_group || (t.is_group && item.is_group))
-                    && crate::protocol::wire::strip_group_prefix(&t.id)
-                        == crate::protocol::wire::strip_group_prefix(&item.id))
+                    && alolite_protocol::wire::strip_group_prefix(&t.id)
+                        == alolite_protocol::wire::strip_group_prefix(&item.id))
         }) {
             if !item.name.is_empty()
-                && (!crate::protocol::messaging::threads::is_generic_thread_name(&item.name)
-                    || crate::protocol::messaging::threads::is_generic_thread_name(&ex.name))
+                && (!alolite_protocol::messaging::threads::is_generic_thread_name(&item.name)
+                    || alolite_protocol::messaging::threads::is_generic_thread_name(&ex.name))
             {
                 ex.name = item.name;
             }
-            if crate::protocol::messaging::threads::should_replace_avatar(
+            if alolite_protocol::messaging::threads::should_replace_avatar(
                 ex.avatar.as_deref(),
                 item.avatar.as_deref(),
             ) {

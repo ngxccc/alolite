@@ -17,7 +17,7 @@ pub enum UpdateDownloadPhase {
 pub enum BusinessEvent {
     BizAccountLoaded {
         request_id: String,
-        profile: crate::protocol::business::BizAccountProfile,
+        profile: alolite_protocol::business::BizAccountProfile,
     },
     CatalogRegistered {
         request_id: String,
@@ -25,11 +25,11 @@ pub enum BusinessEvent {
     },
     CatalogsLoaded {
         request_id: String,
-        page: crate::protocol::business::CatalogListPage,
+        page: alolite_protocol::business::CatalogListPage,
     },
     CatalogMutated {
         request_id: String,
-        result: crate::protocol::business::CatalogMutationResult,
+        result: alolite_protocol::business::CatalogMutationResult,
     },
     CatalogDeleted {
         request_id: String,
@@ -38,23 +38,23 @@ pub enum BusinessEvent {
     ProductsLoaded {
         request_id: String,
         catalog_id: String,
-        page: crate::protocol::business::ProductListPage,
+        page: alolite_protocol::business::ProductListPage,
     },
     ProductLoaded {
         request_id: String,
-        item: crate::protocol::business::ProductCatalogItem,
+        item: alolite_protocol::business::ProductCatalogItem,
     },
     ProductMutated {
         request_id: String,
-        result: crate::protocol::business::ProductMutationResult,
+        result: alolite_protocol::business::ProductMutationResult,
     },
     ProductsDeleted {
         request_id: String,
         catalog_id: String,
-        result: crate::protocol::business::ProductDeleteResult,
+        result: alolite_protocol::business::ProductDeleteResult,
     },
     ProductPhotoUploaded {
         request_id: String,
-        photo: crate::protocol::business::UploadedProductPhoto,
+        photo: alolite_protocol::business::UploadedProductPhoto,
     },
 }

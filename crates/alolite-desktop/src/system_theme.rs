@@ -30,7 +30,7 @@ mod linux {
     use std::pin::Pin;
     use std::time::Duration;
 
-    use alolite_core::logger;
+    use alolite_common::logger;
     use tauri::Emitter as _;
     use zbus::export::futures_core::Stream as _;
     use zbus::OwnedVariant;

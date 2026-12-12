@@ -3,15 +3,15 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use super::{BoxFuture, CallManager};
-use crate::clock::now_ms;
-use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::core::events::CoreEvent;
-use crate::protocol::call::signaling::{
+use alolite_call_media::engine::MediaLoopCmd;
+use alolite_common::clock::now_ms;
+use alolite_common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
+use alolite_protocol::call::signaling::{
     build_signal_relay_and_p2p_fields, CallSignalCode, CallSignalWireData, ExtendData,
 };
-use crate::protocol::call::{CallDirection, CallEffect, CallEndReason, CallEvent, CallState};
-use crate::protocol::messaging::{CallOutcome, ChatMessage, MessageKind};
-use crate::services::call_media::engine::MediaLoopCmd;
+use alolite_protocol::call::{CallDirection, CallEffect, CallEndReason, CallEvent, CallState};
+use alolite_protocol::messaging::{CallOutcome, ChatMessage, MessageKind};
 
 fn format_call_duration(duration_secs: u64) -> String {
     let mins = duration_secs / 60;
@@ -108,7 +108,7 @@ fn build_call_history_message(record: CallHistoryRecord<'_>) -> ChatMessage {
         sender,
         sender_id,
         text,
-        time: crate::clock::message_time(ts_ms),
+        time: alolite_common::clock::message_time(ts_ms),
         is_outgoing,
         ts: ts_ms,
         call_outcome: Some(outcome),
@@ -166,14 +166,17 @@ impl CallManager {
         {
             Ok(r) => r,
             Err(err) => {
-                crate::logger::log_error("call::signal", &format!("start_call failed: {err}"));
+                alolite_common::logger::log_error(
+                    "call::signal",
+                    &format!("start_call failed: {err}"),
+                );
                 return Err(err);
             }
         };
         let call_id = match resp.call_id_u32() {
             Some(id) => id,
             None => {
-                crate::logger::log_error(
+                alolite_common::logger::log_error(
                     "call::signal",
                     &format!(
                         "start_call response missing numeric callId (cmd={:?})",
@@ -197,7 +200,7 @@ impl CallManager {
         let srtp_key = resp.srtp_key_material();
         let local_media_uid = resp.from_media_uid_u32();
         let peer_media_uid = resp.to_media_uid_u32();
-        crate::logger::call_debug(&format!(
+        alolite_common::logger::call_debug(&format!(
             "[DEBUG-call] 11300_ok call_id={call_id} sess_len={} relays={} p2p={} has_srtp={} has_raw_rtp_ip={} has_from_uid={} has_to_uid={}",
             sess_id.len(),
             relays.len(),
@@ -325,7 +328,7 @@ impl CallManager {
 
         if self.sink.is_headless() {
             if code == CallSignalCode::RequestCall {
-                crate::logger::log_error(
+                alolite_common::logger::log_error(
                     "call::headless",
                     &format!("ignored incoming 401 invite call_id={call_id}"),
                 );
@@ -357,7 +360,7 @@ impl CallManager {
 
                 let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 if g.is_ended_call(call_id) {
-                    crate::logger::call_debug(&format!(
+                    alolite_common::logger::call_debug(&format!(
                         "[DEBUG-call] ignored late 401 for ended call_id={call_id}"
                     ));
                     return;
@@ -452,7 +455,7 @@ impl CallManager {
                     tokio::spawn(async move {
                         if let Err(e) = signaling.ack_hold(hold, &peer_id, call_id, &sess_id).await
                         {
-                            crate::logger::log_error(
+                            alolite_common::logger::log_error(
                                 "call::signal",
                                 &format!("hold/unhold ack failed: {e}"),
                             );
@@ -505,7 +508,7 @@ impl CallManager {
         effects: Vec<CallEffect>,
     ) -> BoxFuture<'_, ()> {
         Box::pin(async move {
-            crate::logger::call_debug(&format!(
+            alolite_common::logger::call_debug(&format!(
                 "[DEBUG-call] execute_effects count={} effects={effects:?}",
                 effects.len()
             ));
@@ -548,7 +551,7 @@ impl CallManager {
                             if let Err(err) =
                                 signaling.reject_busy(&peer_id, call_id, &sess_id).await
                             {
-                                crate::logger::log_error(
+                                alolite_common::logger::log_error(
                                     "call::signal",
                                     &format!(
                                         "busy reject answer_call failed (call_id={call_id}): {err}"
@@ -647,7 +650,7 @@ impl CallManager {
                                     .log_end_call(&peer_id, call_id, &sess_id, duration_secs)
                                     .await
                                 {
-                                    crate::logger::log_error(
+                                    alolite_common::logger::log_error(
                                         "call::signal",
                                         &format!("log_end_call failed (call_id={call_id}): {err}"),
                                     );
@@ -721,7 +724,7 @@ impl CallManager {
         if call_id == 0 || peer_id.is_empty() {
             return;
         }
-        crate::logger::call_debug(&format!(
+        alolite_common::logger::call_debug(&format!(
             "[DEBUG-call] send_signal sig={sig:?} call_id={call_id}"
         ));
 
@@ -739,13 +742,18 @@ impl CallManager {
             )
             .await;
 
-        crate::logger::call_debug(&format!(
+        alolite_common::logger::call_debug(&format!(
             "[DEBUG-call] send_signal_done sig={sig:?} ok={}",
             res.is_ok()
         ));
         if let Err(e) = res {
-            crate::logger::call_debug(&format!("[DEBUG-call] send_signal_err sig={sig:?} err={e}"));
-            crate::logger::log_error("call::signal", &format!("signal {sig:?} failed: {e}"));
+            alolite_common::logger::call_debug(&format!(
+                "[DEBUG-call] send_signal_err sig={sig:?} err={e}"
+            ));
+            alolite_common::logger::log_error(
+                "call::signal",
+                &format!("signal {sig:?} failed: {e}"),
+            );
         }
     }
 

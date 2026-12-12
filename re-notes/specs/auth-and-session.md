@@ -11,7 +11,7 @@ Evidence tags: **[O]** Observed directly in wire traffic and official protocol b
 
 ## 1. Request Encryption & Signing Primitives [O, V]
 
-Every authenticated and pre-auth request passes through one pipeline implemented in `crates/alolite-core/src/protocol/param_cipher.rs` and `crates/alolite-core/src/protocol/crypto.rs`:
+Every authenticated and pre-auth request passes through one pipeline implemented in `crates/alolite-protocol/src/param_cipher.rs` and `crates/alolite-protocol/src/crypto.rs`:
 
 ### 1.1 Protocol Constants [O]
 
@@ -74,7 +74,7 @@ RSA is not used on the desktop password path.
 
 ## 2. Device Identity & Anti-Phishing Prompts [O, V]
 
-Implemented in `crates/alolite-core/src/protocol/session/persistence.rs`:
+Implemented in `crates/alolite-protocol/src/session/persistence.rs`:
 
 - **Stable `imei` (`z_uuid`)**: Generated once per data directory as `<uuid_v4>-<md5_hex(UserAgent)>` (69 ASCII chars) and persisted in `device.json` across logouts.
 - **`logged_uids`**: Comma-joined list of previously authenticated UIDs (`"<uid1>,<uid2>"`), sent as a plain string in `/api/login/reqqr` (never a JSON array).
@@ -134,7 +134,7 @@ Implemented in `crates/alolite-core/src/protocol/session/persistence.rs`:
 
 ## 4. Trusted Device Protocol (`qr_form: 1` / QR2) [O, V]
 
-When server config enables `qr_format_trust_device == 1`, login switches from QR1 to cryptographic companion linking (`crates/alolite-core/src/protocol/auth/trust/`). Production currently leaves this flag at `0`; `ZALO_QR_TRUSTED=1|0` overrides it for protocol testing.
+When server config enables `qr_format_trust_device == 1`, login switches from QR1 to cryptographic companion linking (`crates/alolite-protocol/src/auth/trust/`). Production currently leaves this flag at `0`; `ZALO_QR_TRUSTED=1|0` overrides it for protocol testing.
 
 ### 4.1 Identity Key Format & XEdDSA Signatures [O, V]
 

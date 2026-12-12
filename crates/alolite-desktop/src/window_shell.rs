@@ -2,7 +2,7 @@
 
 use std::sync::Mutex;
 
-use alolite_core::logger;
+use alolite_common::logger;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 

@@ -4,13 +4,13 @@ use crate::core::engine::lifecycle::AtomicFlagGuard;
 use crate::core::engine::store_handle::StoreError;
 use crate::core::engine::CoreEngine;
 use crate::core::events::CoreEvent;
-use crate::protocol::business::{
+use alolite_protocol::business::{
     create_quick_message, delete_quick_messages, is_item_not_found_error, list_quick_messages,
     sort_quick_messages, update_quick_message, QuickMessageCreateDraft, QuickMessageItem,
     QuickMessageListResult, QuickMessageMediaUpdate, QuickMessageUpdateDraft,
     QuickMessagesSnapshot,
 };
-use crate::protocol::session::Session;
+use alolite_protocol::session::Session;
 
 fn upsert_quick_message(snapshot: &mut QuickMessagesSnapshot, item: QuickMessageItem) {
     if let Some(existing) = snapshot.items.iter_mut().find(|x| x.id == item.id) {
@@ -69,7 +69,7 @@ impl CoreEngine {
             }
             Err(StoreError::StaleEpoch) => QuickMessagesSnapshot::default(),
             Err(StoreError::Storage(err)) => {
-                crate::logger::log_error(
+                alolite_common::logger::log_error(
                     "core::quick_messages",
                     &format!("hydrate_quick_messages_local failed: {err}"),
                 );
@@ -112,7 +112,7 @@ impl CoreEngine {
             }
             Err(StoreError::StaleEpoch) => Err(StoreError::StaleEpoch.into()),
             Err(StoreError::Storage(err)) => {
-                crate::logger::log_error(
+                alolite_common::logger::log_error(
                     "core::quick_messages",
                     &format!("load_quick_messages_for failed: {err}"),
                 );
@@ -141,9 +141,9 @@ impl CoreEngine {
             }
             QuickMessageListResult::FullSnapshot(snap) => snap,
             QuickMessageListResult::AmbiguousOrRegressed { server_version } => {
-                crate::logger::log_tag(
+                alolite_common::logger::log_tag(
                     "core::quick_messages",
-                    crate::logger::LogLevel::Warn,
+                    alolite_common::logger::LogLevel::Warn,
                     &format!(
                         "ambiguous_or_regressed local_ver={} server_ver={server_version}; falling back to version=0",
                         local.version
@@ -165,9 +165,9 @@ impl CoreEngine {
             .await
             .map_err(anyhow::Error::from)?;
         self.apply_synced_quick_messages(uin, epoch, resolved.clone());
-        crate::logger::log_tag(
+        alolite_common::logger::log_tag(
             "core::quick_messages",
-            crate::logger::LogLevel::Info,
+            alolite_common::logger::LogLevel::Info,
             &format!(
                 "sync full_replace local_ver={} server_ver={} count={}",
                 local.version,
@@ -203,9 +203,9 @@ impl CoreEngine {
                 err.downcast_ref::<StoreError>(),
                 Some(StoreError::StaleEpoch)
             ) {
-                crate::logger::log_tag(
+                alolite_common::logger::log_tag(
                     "core::quick_messages",
-                    crate::logger::LogLevel::Warn,
+                    alolite_common::logger::LogLevel::Warn,
                     &format!("background sync failed: {err}"),
                 );
             }
@@ -276,9 +276,9 @@ impl CoreEngine {
                     if let Err(resync_err) =
                         self.sync_quick_messages_locked(&s, &uin, epoch, true).await
                     {
-                        crate::logger::log_tag(
+                        alolite_common::logger::log_tag(
                             "core::quick_messages",
-                            crate::logger::LogLevel::Warn,
+                            alolite_common::logger::LogLevel::Warn,
                             &format!("resync after 212 failed: {resync_err}"),
                         );
                     }
@@ -316,9 +316,9 @@ impl CoreEngine {
                     if let Err(resync_err) =
                         self.sync_quick_messages_locked(&s, &uin, epoch, true).await
                     {
-                        crate::logger::log_tag(
+                        alolite_common::logger::log_tag(
                             "core::quick_messages",
-                            crate::logger::LogLevel::Warn,
+                            alolite_common::logger::LogLevel::Warn,
                             &format!("resync after 212 failed: {resync_err}"),
                         );
                     }
@@ -356,17 +356,17 @@ mod tests {
 
     use serde_json::{json, Value};
 
-    use crate::common::data_dir::AppPaths;
-    use crate::common::keyring_store::{InMemoryKeyringBackend, MasterKeyStore};
     use crate::core::engine::store_handle::StoreError;
     use crate::core::engine::CoreEngine;
     use crate::core::events::{CoreEvent, CoreEventSink};
     use crate::core::ipc::{CoreCommand, CoreErrorCode};
-    use crate::protocol::business::{
+    use alolite_common::data_dir::AppPaths;
+    use alolite_common::keyring_store::{InMemoryKeyringBackend, MasterKeyStore};
+    use alolite_protocol::business::{
         QuickMessageCreateDraft, QuickMessageMediaUpdate, QuickMessageUpdateDraft,
     };
-    use crate::protocol::crypto::decode_aes;
-    use crate::protocol::session::{LoginInfo, Session};
+    use alolite_protocol::crypto::decode_aes;
+    use alolite_protocol::session::{LoginInfo, Session};
 
     const TEST_KEY: &[u8] = b"1234567890123456";
 

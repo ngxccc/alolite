@@ -5,12 +5,12 @@ use super::{
 };
 use crate::core::engine::merge_thread_headers;
 use crate::core::engine::store_handle::{StoreError, StoreHandle};
-use crate::protocol::messaging::polling::{
+use alolite_protocol::messaging::polling::{
     collect_cloud_refresh_group_ids, collect_known_preview_ids, finalize_bootstrap_threads,
     snapshot_newest_numeric_ids,
 };
-use crate::protocol::messaging::threads::is_generic_thread_name;
-use crate::protocol::messaging::unread::merge_read_points;
+use alolite_protocol::messaging::threads::is_generic_thread_name;
+use alolite_protocol::messaging::unread::merge_read_points;
 
 impl MessageSyncPipeline {
     pub(in crate::core::engine) async fn refresh_threads<T: SyncTransport>(
@@ -53,7 +53,7 @@ impl MessageSyncPipeline {
         match transport.get_friends().await {
             Ok(friends) => merge_thread_headers(&mut list, friends, false),
             Err(e) => {
-                crate::logger::log_error("core::refresh_friends", &e.to_string());
+                alolite_common::logger::log_error("core::refresh_friends", &e.to_string());
                 errors.push(format!("Danh bạ: {e}"));
             }
         }
@@ -62,7 +62,7 @@ impl MessageSyncPipeline {
         match transport.get_groups().await {
             Ok(groups) => merge_thread_headers(&mut list, groups, true),
             Err(e) => {
-                crate::logger::log_error("core::refresh_groups", &e.to_string());
+                alolite_common::logger::log_error("core::refresh_groups", &e.to_string());
                 errors.push(format!("Nhóm: {e}"));
             }
         }
@@ -126,7 +126,7 @@ impl MessageSyncPipeline {
                         batch.merge_read_points_into(&mut list);
                         if batch.has_reset {
                             saw_reset = true;
-                            crate::logger::log_error(
+                            alolite_common::logger::log_error(
                                 "polling::poll_new_messages",
                                 "getChatFromPolling returned has_reset; using preview sync fallback",
                             );
@@ -152,7 +152,7 @@ impl MessageSyncPipeline {
         }
 
         if let Some(ref e) = poll_err {
-            crate::logger::log_error("core::refresh_poll", &e.to_string());
+            alolite_common::logger::log_error("core::refresh_poll", &e.to_string());
             errors.push(format!("Tin nhắn: {e}"));
         }
 
@@ -209,7 +209,7 @@ impl MessageSyncPipeline {
                 continue;
             }
             if t.is_group {
-                let bare = crate::protocol::wire::strip_group_prefix(&t.id);
+                let bare = alolite_protocol::wire::strip_group_prefix(&t.id);
                 if !bare.is_empty() {
                     unread_group_ids.push(bare.to_string());
                 }
@@ -227,7 +227,7 @@ impl MessageSyncPipeline {
                 match transport.get_last_seen(g_slice, u_slice).await {
                     Ok(raw) => merge_read_points(&mut list, &raw),
                     Err(e) => {
-                        crate::logger::log_error("core::get_last_seen", &e.to_string());
+                        alolite_common::logger::log_error("core::get_last_seen", &e.to_string());
                     }
                 }
             }
@@ -235,7 +235,7 @@ impl MessageSyncPipeline {
         finalize_bootstrap_threads(&mut list, uin);
         let aliases = match transport.get_contact_aliases().await {
             Ok(map) => {
-                crate::protocol::social::aliases::apply_contact_aliases_to_threads(
+                alolite_protocol::social::aliases::apply_contact_aliases_to_threads(
                     &mut list, &map, send2me_id,
                 );
                 for t in list.iter_mut() {
@@ -263,7 +263,7 @@ impl MessageSyncPipeline {
                 Some(map)
             }
             Err(e) => {
-                crate::logger::log_error("core::refresh_aliases", &e.to_string());
+                alolite_common::logger::log_error("core::refresh_aliases", &e.to_string());
                 None
             }
         };
@@ -275,7 +275,7 @@ impl MessageSyncPipeline {
                 (mutes, Some(mute_snap))
             }
             Err(e) => {
-                crate::logger::log_error("core::get_mute_snapshot", &e.to_string());
+                alolite_common::logger::log_error("core::get_mute_snapshot", &e.to_string());
                 (None, None)
             }
         };
@@ -285,7 +285,7 @@ impl MessageSyncPipeline {
                 Some(pinned_refs)
             }
             Err(e) => {
-                crate::logger::log_error("core::refresh_pinned", &e.to_string());
+                alolite_common::logger::log_error("core::refresh_pinned", &e.to_string());
                 None
             }
         };
@@ -299,7 +299,7 @@ impl MessageSyncPipeline {
             for t in &mut list {
                 for (alias, msg_id, ts) in &deleted_msgs_in_flight {
                     if alias == &t.id {
-                        crate::storage::thread_cache::strip_message_from_thread(t, msg_id, *ts);
+                        alolite_storage::thread_cache::strip_message_from_thread(t, msg_id, *ts);
                     }
                 }
             }

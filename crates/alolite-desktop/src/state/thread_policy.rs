@@ -7,10 +7,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use alolite_core::clock;
+use alolite_common::clock;
 use alolite_core::core::events::CoreEvent;
 use alolite_core::core::settings::AppSettings;
-use alolite_core::protocol::messaging::Thread;
+use alolite_protocol::messaging::Thread;
 
 /// Cached per-thread policy metadata (display name, group flag, mute/hidden state).
 #[derive(Debug, Clone, Default)]
@@ -296,7 +296,7 @@ fn reconcile_meta_mute(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alolite_core::protocol::messaging::unread::MuteControlEvent;
+    use alolite_protocol::messaging::unread::MuteControlEvent;
 
     fn make_thread(id: &str, name: &str) -> Thread {
         Thread {

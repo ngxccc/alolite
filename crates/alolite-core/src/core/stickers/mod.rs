@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::protocol::messaging::StickerItem;
+use alolite_protocol::messaging::StickerItem;
 
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct PresetSticker {

@@ -1,5 +1,5 @@
 use super::{StoreError, StoreHandle};
-use crate::common::data_dir::{ensure_parent_dir, write_private_atomic, AppPaths};
+use alolite_common::data_dir::{ensure_parent_dir, write_private_atomic, AppPaths};
 
 impl StoreHandle {
     pub(in crate::core::engine) async fn write_hidden_pin_for(
@@ -78,7 +78,7 @@ fn remove_hidden_pin_sync(paths: &AppPaths, uin: &str) {
     let dest = paths.account_hidden_pin_file(uin);
     if let Err(err) = std::fs::remove_file(&dest) {
         if err.kind() != std::io::ErrorKind::NotFound {
-            crate::logger::log_error("core::remove_hidden_pin_for", &err.to_string());
+            alolite_common::logger::log_error("core::remove_hidden_pin_for", &err.to_string());
         }
     }
 }

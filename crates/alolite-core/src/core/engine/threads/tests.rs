@@ -4,18 +4,18 @@ use anyhow::Result;
 
 use super::mutations::ThreadMutationTransport;
 use super::*;
-use crate::protocol::messaging::threads::{
+use alolite_protocol::messaging::threads::{
     DeleteConversationAnchor, HiddenChatSnapshot, PinnedThreadRef,
 };
-use crate::protocol::messaging::unread::MuteSnapshot;
-use crate::protocol::session::LoginInfo;
-use crate::protocol::wire::ActionAck;
+use alolite_protocol::messaging::unread::MuteSnapshot;
+use alolite_protocol::session::LoginInfo;
+use alolite_protocol::wire::ActionAck;
 
 #[test]
 fn apply_synced_profile_updates_and_preserves_login_avatar() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = Session::new(
-        crate::common::data_dir::AppPaths::new(dir.path()),
+        alolite_common::data_dir::AppPaths::new(dir.path()),
         false,
         false,
     )
@@ -72,10 +72,10 @@ struct StubThreadTransport {
     mute_snapshot: std::collections::HashMap<String, i64>,
     mute_snapshot_raw: Option<serde_json::Value>,
     pinned_refs: Vec<PinnedThreadRef>,
-    archived_snapshot: crate::protocol::messaging::threads::ArchivedChatSnapshot,
-    archived_update_ack: crate::protocol::messaging::threads::ArchivedChatUpdateAck,
+    archived_snapshot: alolite_protocol::messaging::threads::ArchivedChatSnapshot,
+    archived_update_ack: alolite_protocol::messaging::threads::ArchivedChatUpdateAck,
     archived_err: Option<&'static str>,
-    manual_unreads: Vec<crate::protocol::messaging::unread::ManualUnreadMark>,
+    manual_unreads: Vec<alolite_protocol::messaging::unread::ManualUnreadMark>,
     hidden_pin_ack: ActionAck,
     reset_pin_ack: ActionAck,
     on_before_return: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -97,8 +97,9 @@ impl Default for StubThreadTransport {
             mute_snapshot: std::collections::HashMap::new(),
             mute_snapshot_raw: None,
             pinned_refs: Vec::new(),
-            archived_snapshot: crate::protocol::messaging::threads::ArchivedChatSnapshot::default(),
-            archived_update_ack: crate::protocol::messaging::threads::ArchivedChatUpdateAck {
+            archived_snapshot: alolite_protocol::messaging::threads::ArchivedChatSnapshot::default(
+            ),
+            archived_update_ack: alolite_protocol::messaging::threads::ArchivedChatUpdateAck {
                 version: 1,
                 need_resync: false,
                 ack: ActionAck::ok(),
@@ -230,14 +231,14 @@ impl ThreadMutationTransport for StubThreadTransport {
 
     async fn fetch_manual_unread_marks(
         &self,
-    ) -> Result<Vec<crate::protocol::messaging::unread::ManualUnreadMark>> {
+    ) -> Result<Vec<alolite_protocol::messaging::unread::ManualUnreadMark>> {
         Ok(self.manual_unreads.clone())
     }
 
     async fn get_archived_conversations(
         &self,
         version: i64,
-    ) -> Result<crate::protocol::messaging::threads::ArchivedChatSnapshot> {
+    ) -> Result<alolite_protocol::messaging::threads::ArchivedChatSnapshot> {
         self.recorded_ops
             .lock()
             .unwrap()
@@ -254,7 +255,7 @@ impl ThreadMutationTransport for StubThreadTransport {
         _is_group: bool,
         archive: bool,
         version: i64,
-    ) -> Result<crate::protocol::messaging::threads::ArchivedChatUpdateAck> {
+    ) -> Result<alolite_protocol::messaging::threads::ArchivedChatUpdateAck> {
         if let Some(cb) = &self.on_before_return {
             cb();
         }
@@ -285,7 +286,7 @@ async fn pin_mute_hide_sync_app_settings_store_and_canonical_group_ids() {
     let events = Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let mut session = Session::new(
-        crate::common::data_dir::AppPaths::new(dir.path()),
+        alolite_common::data_dir::AppPaths::new(dir.path()),
         false,
         false,
     )
@@ -375,7 +376,7 @@ async fn pin_mute_hide_failure_leaves_settings_and_store_unchanged() {
     let events = Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(dir.path()),
+        alolite_common::data_dir::AppPaths::new(dir.path()),
         false,
         false,
     )
@@ -429,7 +430,7 @@ async fn sync_mute_snapshot_into_settings_prunes_unmuted_and_emits_only_on_chang
     let events = Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(dir.path()),
+        alolite_common::data_dir::AppPaths::new(dir.path()),
         false,
         false,
     )
@@ -501,7 +502,7 @@ async fn delete_thread_with_removes_store_cache_settings_and_emits_event() {
     }
 
     let dir = tempfile::tempdir().unwrap();
-    let paths = crate::common::data_dir::AppPaths::new(dir.path());
+    let paths = alolite_common::data_dir::AppPaths::new(dir.path());
     let session = Session::new(paths.clone(), false, false).unwrap();
     let events = Arc::new(StdMutex::new(Vec::new()));
     let engine = CoreEngine::builder(session)
@@ -516,7 +517,7 @@ async fn delete_thread_with_removes_store_cache_settings_and_emits_event() {
             id: "g77".into(),
             name: "Group 77".into(),
             is_group: true,
-            messages: vec![crate::protocol::messaging::ChatMessage {
+            messages: vec![alolite_protocol::messaging::ChatMessage {
                 id: "m1".into(),
                 text: "hello".into(),
                 ts: 1000,
@@ -565,7 +566,7 @@ async fn delete_thread_with_removes_store_cache_settings_and_emits_event() {
 #[tokio::test]
 async fn delete_thread_with_propagates_error_and_preserves_local_data() {
     let dir = tempfile::tempdir().unwrap();
-    let paths = crate::common::data_dir::AppPaths::new(dir.path());
+    let paths = alolite_common::data_dir::AppPaths::new(dir.path());
     let session = Session::new(paths, false, false).unwrap();
     let engine = CoreEngine::builder(session)
         .call_audio_mode(crate::core::CallAudioMode::Null)
@@ -576,7 +577,7 @@ async fn delete_thread_with_propagates_error_and_preserves_local_data() {
     let seed = vec![Thread {
         id: "55001".into(),
         name: "Keep On Failure".into(),
-        messages: vec![crate::protocol::messaging::ChatMessage {
+        messages: vec![alolite_protocol::messaging::ChatMessage {
             id: "m1".into(),
             sender: "55001".into(),
             text: "hello".into(),
@@ -609,7 +610,7 @@ async fn delete_thread_with_propagates_error_and_preserves_local_data() {
 #[tokio::test]
 async fn delete_thread_with_skips_remote_when_no_valid_server_anchor_exists() {
     let dir = tempfile::tempdir().unwrap();
-    let paths = crate::common::data_dir::AppPaths::new(dir.path());
+    let paths = alolite_common::data_dir::AppPaths::new(dir.path());
     let session = Session::new(paths, false, false).unwrap();
     let engine = CoreEngine::builder(session)
         .call_audio_mode(crate::core::CallAudioMode::Null)
@@ -620,7 +621,7 @@ async fn delete_thread_with_skips_remote_when_no_valid_server_anchor_exists() {
     let seed = vec![Thread {
         id: "u66".into(),
         name: "Local Only".into(),
-        messages: vec![crate::protocol::messaging::ChatMessage {
+        messages: vec![alolite_protocol::messaging::ChatMessage {
             id: "local_123".into(),
             sender: "uin_local_only".into(),
             text: "unsent".into(),
@@ -651,7 +652,7 @@ async fn delete_thread_with_skips_remote_when_no_valid_server_anchor_exists() {
 #[tokio::test]
 async fn resolve_delete_anchor_ignores_non_numeric_sender_name_in_1on1() {
     let dir = tempfile::tempdir().unwrap();
-    let paths = crate::common::data_dir::AppPaths::new(dir.path());
+    let paths = alolite_common::data_dir::AppPaths::new(dir.path());
     let session = Session::new(paths, false, false).unwrap();
     let engine = CoreEngine::builder(session)
         .call_audio_mode(crate::core::CallAudioMode::Null)
@@ -662,7 +663,7 @@ async fn resolve_delete_anchor_ignores_non_numeric_sender_name_in_1on1() {
     let seed = vec![Thread {
         id: "7849722722307246318".into(),
         name: "Peer".into(),
-        messages: vec![crate::protocol::messaging::ChatMessage {
+        messages: vec![alolite_protocol::messaging::ChatMessage {
             id: "8558233949971".into(),
             client_message_id: "1796304718676".into(),
             sender: "Display Name".into(),
@@ -691,9 +692,9 @@ async fn resolve_delete_anchor_ignores_non_numeric_sender_name_in_1on1() {
 #[tokio::test]
 async fn ws_hidden_chat_controls_sync_add_remove_change_pin_and_reset() {
     let dir = tempfile::tempdir().unwrap();
-    let paths = crate::common::data_dir::AppPaths::new(dir.path());
+    let paths = alolite_common::data_dir::AppPaths::new(dir.path());
     let mut session = Session::new(paths, false, false).unwrap();
-    session.login = Some(crate::protocol::session::LoginInfo {
+    session.login = Some(alolite_protocol::session::LoginInfo {
         uin: "100001".into(),
         display_name: "Me".into(),
         zpw_enk: String::new(),
@@ -717,9 +718,9 @@ async fn ws_hidden_chat_controls_sync_add_remove_change_pin_and_reset() {
         .push(("20002".into(), "Dev Group".into(), true));
 
     // 1. Remote Web/Mobile hides 1:1 thread "10001" and group "20002" via WS 601
-    let add_ev = crate::socket::WsEvent {
+    let add_ev = alolite_protocol::socket::WsEvent {
         version: 1,
-        cmd: crate::protocol::registry::ws::CTRL_PUSH_CTRL,
+        cmd: alolite_protocol::registry::ws::CTRL_PUSH_CTRL,
         sub_cmd: 0,
         payload: serde_json::json!({
             "data": {
@@ -749,9 +750,9 @@ async fn ws_hidden_chat_controls_sync_add_remove_change_pin_and_reset() {
     );
 
     // 2. Remote change_pin via WS 602
-    let pin_ev = crate::socket::WsEvent {
+    let pin_ev = alolite_protocol::socket::WsEvent {
         version: 1,
-        cmd: crate::protocol::registry::ws::CTRL_ACTION,
+        cmd: alolite_protocol::registry::ws::CTRL_ACTION,
         sub_cmd: 0,
         payload: serde_json::json!({
             "data": {
@@ -773,9 +774,9 @@ async fn ws_hidden_chat_controls_sync_add_remove_change_pin_and_reset() {
     assert_eq!(pin_disk, "81dc9bdb52d04dc20036dbd8313ed055");
 
     // 3. Remote unhide of "10001" via WS 603
-    let del_ev = crate::socket::WsEvent {
+    let del_ev = alolite_protocol::socket::WsEvent {
         version: 1,
-        cmd: crate::protocol::registry::ws::CTRL_PULL_CTRL,
+        cmd: alolite_protocol::registry::ws::CTRL_PULL_CTRL,
         sub_cmd: 0,
         payload: serde_json::json!({
             "data": {
@@ -798,9 +799,9 @@ async fn ws_hidden_chat_controls_sync_add_remove_change_pin_and_reset() {
     assert!(engine.settings().hidden_threads.contains("20002"));
 
     // 4. Remote reset clears PIN and all hidden threads
-    let reset_ev = crate::socket::WsEvent {
+    let reset_ev = alolite_protocol::socket::WsEvent {
         version: 1,
-        cmd: crate::protocol::registry::ws::CTRL_PUSH_CTRL,
+        cmd: alolite_protocol::registry::ws::CTRL_PUSH_CTRL,
         sub_cmd: 0,
         payload: serde_json::json!({
             "data": {
@@ -824,7 +825,7 @@ async fn ws_hidden_chat_controls_sync_add_remove_change_pin_and_reset() {
 #[tokio::test]
 async fn apply_hidden_chat_snapshot_syncs_pin_canonical_ids_and_emits_settings_updated() {
     let dir = tempfile::tempdir().unwrap();
-    let paths = crate::common::data_dir::AppPaths::new(dir.path());
+    let paths = alolite_common::data_dir::AppPaths::new(dir.path());
     let session = Session::new(paths, false, false).unwrap();
     let events = Arc::new(std::sync::Mutex::new(Vec::<CoreEvent>::new()));
     let sink: Arc<dyn crate::core::events::CoreEventSink> =
@@ -849,11 +850,11 @@ async fn apply_hidden_chat_snapshot_syncs_pin_canonical_ids_and_emits_settings_u
             HiddenChatSnapshot {
                 pin_hash: Some("d93591bdf7860e1e4ee2fca799911215".into()),
                 threads: vec![
-                    crate::protocol::messaging::threads::HiddenChatThreadRef {
+                    alolite_protocol::messaging::threads::HiddenChatThreadRef {
                         thread_id: "555".into(),
                         is_group: true,
                     },
-                    crate::protocol::messaging::threads::HiddenChatThreadRef {
+                    alolite_protocol::messaging::threads::HiddenChatThreadRef {
                         thread_id: "900".into(),
                         is_group: false,
                     },
@@ -881,7 +882,7 @@ async fn apply_hidden_chat_snapshot_syncs_pin_canonical_ids_and_emits_settings_u
 #[tokio::test]
 async fn apply_pinned_snapshot_syncs_pin_and_unpin_and_emits_settings_updated() {
     let dir = tempfile::tempdir().unwrap();
-    let paths = crate::common::data_dir::AppPaths::new(dir.path());
+    let paths = alolite_common::data_dir::AppPaths::new(dir.path());
     let session = Session::new(paths, false, false).unwrap();
     let events = Arc::new(std::sync::Mutex::new(Vec::<CoreEvent>::new()));
     let sink: Arc<dyn crate::core::events::CoreEventSink> =
@@ -941,9 +942,9 @@ async fn apply_pinned_snapshot_syncs_pin_and_unpin_and_emits_settings_updated() 
 #[tokio::test]
 async fn ws_pinned_convers_controls_sync_pin_and_unpin() {
     let dir = tempfile::tempdir().unwrap();
-    let paths = crate::common::data_dir::AppPaths::new(dir.path());
+    let paths = alolite_common::data_dir::AppPaths::new(dir.path());
     let mut session = Session::new(paths, false, false).unwrap();
-    session.login = Some(crate::protocol::session::LoginInfo {
+    session.login = Some(alolite_protocol::session::LoginInfo {
         uin: "100001".into(),
         display_name: "Me".into(),
         zpw_enk: String::new(),
@@ -966,9 +967,9 @@ async fn ws_pinned_convers_controls_sync_pin_and_unpin() {
         .unwrap()
         .push(("20002".into(), "Dev Group".into(), true));
 
-    let pin_ev = crate::socket::WsEvent {
+    let pin_ev = alolite_protocol::socket::WsEvent {
         version: 1,
-        cmd: crate::protocol::registry::ws::CTRL_PUSH_CTRL,
+        cmd: alolite_protocol::registry::ws::CTRL_PUSH_CTRL,
         sub_cmd: 0,
         payload: serde_json::json!({
             "data": {
@@ -986,9 +987,9 @@ async fn ws_pinned_convers_controls_sync_pin_and_unpin() {
     engine.handle_ws_event(&session, pin_ev).await;
     assert_eq!(engine.settings().pinned_threads, vec!["10001", "20002"]);
 
-    let unpin_ev = crate::socket::WsEvent {
+    let unpin_ev = alolite_protocol::socket::WsEvent {
         version: 1,
-        cmd: crate::protocol::registry::ws::CTRL_PUSH_CTRL,
+        cmd: alolite_protocol::registry::ws::CTRL_PUSH_CTRL,
         sub_cmd: 0,
         payload: serde_json::json!({
             "data": {
@@ -1010,7 +1011,7 @@ async fn ws_pinned_convers_controls_sync_pin_and_unpin() {
 #[tokio::test]
 async fn hidden_pin_is_isolated_per_account() {
     let dir = tempfile::tempdir().unwrap();
-    let paths = crate::common::data_dir::AppPaths::new(dir.path());
+    let paths = alolite_common::data_dir::AppPaths::new(dir.path());
     let mut session = Session::new(paths.clone(), false, false).unwrap();
     session.login = Some(LoginInfo {
         uin: "111".into(),
@@ -1057,7 +1058,7 @@ async fn hidden_pin_is_isolated_per_account() {
 #[tokio::test]
 async fn mid_flight_account_switch_drops_stale_preference_mutations_inv6() {
     let dir = tempfile::tempdir().unwrap();
-    let paths = crate::common::data_dir::AppPaths::new(dir.path());
+    let paths = alolite_common::data_dir::AppPaths::new(dir.path());
     let mut session = Session::new(paths.clone(), false, false).unwrap();
     session.login = Some(LoginInfo {
         uin: "111".into(),
@@ -1100,7 +1101,7 @@ async fn mid_flight_account_switch_drops_stale_preference_mutations_inv6() {
             epoch_a,
             HiddenChatSnapshot {
                 pin_hash: Some("81dc9bdb52d04dc20036dbd8313ed055".into()),
-                threads: vec![crate::protocol::messaging::threads::HiddenChatThreadRef {
+                threads: vec![alolite_protocol::messaging::threads::HiddenChatThreadRef {
                     thread_id: "thread_a".into(),
                     is_group: false,
                 }],
@@ -1130,7 +1131,7 @@ async fn mid_flight_account_switch_drops_stale_preference_mutations_inv6() {
 #[tokio::test]
 async fn initial_host_seed_projects_pinned_hidden_and_muted_threads() {
     let dir = tempfile::tempdir().unwrap();
-    let paths = crate::common::data_dir::AppPaths::new(dir.path());
+    let paths = alolite_common::data_dir::AppPaths::new(dir.path());
     let mut session = Session::new(paths, false, false).unwrap();
     session.set_zpw_sek("sek".to_string());
     session.secret_key = Some(vec![7u8; 32]);
@@ -1172,7 +1173,7 @@ async fn initial_host_seed_projects_pinned_hidden_and_muted_threads() {
 #[tokio::test]
 async fn resolve_delete_conversation_anchor_falls_back_past_invalid_latest_group_message() {
     let dir = tempfile::tempdir().unwrap();
-    let paths = crate::common::data_dir::AppPaths::new(dir.path());
+    let paths = alolite_common::data_dir::AppPaths::new(dir.path());
     let session = Session::new(paths, false, false).unwrap();
     let engine = CoreEngine::builder(session)
         .sink(Arc::new(crate::NoopEventSink))
@@ -1186,7 +1187,7 @@ async fn resolve_delete_conversation_anchor_falls_back_past_invalid_latest_group
         name: "Dev Group".into(),
         is_group: true,
         messages: vec![
-            crate::protocol::ChatMessage {
+            alolite_protocol::ChatMessage {
                 id: "8558233949970".into(),
                 client_message_id: "1796304718670".into(),
                 sender: "Alice".into(),
@@ -1196,7 +1197,7 @@ async fn resolve_delete_conversation_anchor_falls_back_past_invalid_latest_group
                 is_outgoing: false,
                 ..Default::default()
             },
-            crate::protocol::ChatMessage {
+            alolite_protocol::ChatMessage {
                 id: "8558233949971".into(),
                 client_message_id: String::new(),
                 sender: "System".into(),
@@ -1227,11 +1228,11 @@ async fn resolve_delete_conversation_anchor_falls_back_past_invalid_latest_group
 fn build_outbox_test_engine(db_name: &str) -> (tempfile::TempDir, Arc<CoreEngine>) {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join(db_name);
-    let key_store = crate::common::keyring_store::MasterKeyStore::with_backend(Arc::new(
-        crate::common::keyring_store::InMemoryKeyringBackend::default(),
+    let key_store = alolite_common::keyring_store::MasterKeyStore::with_backend(Arc::new(
+        alolite_common::keyring_store::InMemoryKeyringBackend::default(),
     ));
     let mut session = Session::new(
-        crate::common::data_dir::AppPaths::new(dir.path()),
+        alolite_common::data_dir::AppPaths::new(dir.path()),
         false,
         false,
     )
@@ -1256,7 +1257,7 @@ fn build_outbox_test_engine(db_name: &str) -> (tempfile::TempDir, Arc<CoreEngine
 #[test]
 fn is_transient_offline_error_rejects_logged_out_auth_and_http_4xx() {
     use super::outbox::is_transient_offline_error;
-    use crate::protocol::session::SessionError;
+    use alolite_protocol::session::SessionError;
 
     assert!(!is_transient_offline_error(&anyhow::anyhow!(
         "chưa đăng nhập"
@@ -1294,18 +1295,20 @@ fn is_transient_offline_error_rejects_logged_out_auth_and_http_4xx() {
 fn manual_unread_mark_does_not_collide_between_dm_and_group_same_numeric_id() {
     use super::outbox::{decide_outbox_action, OutboxDecision, ReconcileServerState};
 
-    let group_entry = crate::storage::PendingMutation::new(
+    let group_entry = alolite_storage::PendingMutation::new(
         "g12345",
         true,
-        crate::storage::OutboxMutationPayload::MarkUnread { unread: true },
+        alolite_storage::OutboxMutationPayload::MarkUnread { unread: true },
         1_000,
     );
     let server = ReconcileServerState {
-        manual_unreads: Some(vec![crate::protocol::messaging::unread::ManualUnreadMark {
-            thread_id: "12345".into(),
-            client_message_id: String::new(),
-            from_uid: String::new(),
-        }]),
+        manual_unreads: Some(vec![
+            alolite_protocol::messaging::unread::ManualUnreadMark {
+                thread_id: "12345".into(),
+                client_message_id: String::new(),
+                from_uid: String::new(),
+            },
+        ]),
         ..Default::default()
     };
     assert_eq!(
@@ -1359,11 +1362,11 @@ async fn offline_mutations_coalesce_per_entity_for_mute_pin_and_mark_unread() {
 
     let mute_entry = pending
         .iter()
-        .find(|p| p.entity_id == "g12345" && p.op == crate::storage::OutboxOp::SetMute)
+        .find(|p| p.entity_id == "g12345" && p.op == alolite_storage::OutboxOp::SetMute)
         .unwrap();
     assert_eq!(
         mute_entry.payload,
-        crate::storage::OutboxMutationPayload::SetMute {
+        alolite_storage::OutboxMutationPayload::SetMute {
             mute: false,
             duration_sec: 0
         }
@@ -1371,20 +1374,20 @@ async fn offline_mutations_coalesce_per_entity_for_mute_pin_and_mark_unread() {
 
     let pin_entry = pending
         .iter()
-        .find(|p| p.entity_id == "g12345" && p.op == crate::storage::OutboxOp::Pin)
+        .find(|p| p.entity_id == "g12345" && p.op == alolite_storage::OutboxOp::Pin)
         .unwrap();
     assert_eq!(
         pin_entry.payload,
-        crate::storage::OutboxMutationPayload::Pin { pin: false }
+        alolite_storage::OutboxMutationPayload::Pin { pin: false }
     );
 
     let unread_entry = pending
         .iter()
-        .find(|p| p.entity_id == "peer_1" && p.op == crate::storage::OutboxOp::MarkUnread)
+        .find(|p| p.entity_id == "peer_1" && p.op == alolite_storage::OutboxOp::MarkUnread)
         .unwrap();
     assert_eq!(
         unread_entry.payload,
-        crate::storage::OutboxMutationPayload::MarkUnread { unread: false }
+        alolite_storage::OutboxMutationPayload::MarkUnread { unread: false }
     );
 }
 
@@ -1427,10 +1430,10 @@ async fn reconnect_reconcile_drops_stale_local_mutations_when_server_ts_is_newer
         .enqueue_outbox_mutation_for(
             "100",
             epoch,
-            crate::storage::PendingMutation::new(
+            alolite_storage::PendingMutation::new(
                 "peer_1",
                 false,
-                crate::storage::OutboxMutationPayload::SetMute {
+                alolite_storage::OutboxMutationPayload::SetMute {
                     mute: false,
                     duration_sec: 0,
                 },
@@ -1444,10 +1447,10 @@ async fn reconnect_reconcile_drops_stale_local_mutations_when_server_ts_is_newer
         .enqueue_outbox_mutation_for(
             "100",
             epoch,
-            crate::storage::PendingMutation::new(
+            alolite_storage::PendingMutation::new(
                 "peer_2",
                 false,
-                crate::storage::OutboxMutationPayload::Pin { pin: true },
+                alolite_storage::OutboxMutationPayload::Pin { pin: true },
                 t1_ms,
             ),
         )
@@ -1466,7 +1469,7 @@ async fn reconnect_reconcile_drops_stale_local_mutations_when_server_ts_is_newer
         ..Default::default()
     };
     let mut preloaded = super::outbox::ReconcileServerState::default();
-    preloaded.ingest_pinned_controls(&[crate::protocol::messaging::threads::PinnedControlEvent {
+    preloaded.ingest_pinned_controls(&[alolite_protocol::messaging::threads::PinnedControlEvent {
         items: vec![PinnedThreadRef {
             thread_id: "peer_2".into(),
             is_group: false,
@@ -1509,10 +1512,10 @@ async fn reconnect_reconcile_replays_newer_local_mutations_and_patches_threads()
         .enqueue_outbox_mutation_for(
             "100",
             epoch,
-            crate::storage::PendingMutation::new(
+            alolite_storage::PendingMutation::new(
                 "peer_1",
                 false,
-                crate::storage::OutboxMutationPayload::SetMute {
+                alolite_storage::OutboxMutationPayload::SetMute {
                     mute: false,
                     duration_sec: 0,
                 },
@@ -1526,10 +1529,10 @@ async fn reconnect_reconcile_replays_newer_local_mutations_and_patches_threads()
         .enqueue_outbox_mutation_for(
             "100",
             epoch,
-            crate::storage::PendingMutation::new(
+            alolite_storage::PendingMutation::new(
                 "peer_2",
                 false,
-                crate::storage::OutboxMutationPayload::Pin { pin: true },
+                alolite_storage::OutboxMutationPayload::Pin { pin: true },
                 client_newer_ms,
             ),
         )
@@ -1540,10 +1543,10 @@ async fn reconnect_reconcile_replays_newer_local_mutations_and_patches_threads()
         .enqueue_outbox_mutation_for(
             "100",
             epoch,
-            crate::storage::PendingMutation::new(
+            alolite_storage::PendingMutation::new(
                 "peer_3",
                 false,
-                crate::storage::OutboxMutationPayload::MarkUnread { unread: true },
+                alolite_storage::OutboxMutationPayload::MarkUnread { unread: true },
                 client_newer_ms,
             ),
         )
@@ -1616,14 +1619,14 @@ async fn archive_thread_with_need_resync_fetches_archived_list_and_updates_versi
     let (_dir, engine) = build_outbox_test_engine("archive_resync.db");
     let epoch = engine.store.current_epoch();
     let transport = StubThreadTransport {
-        archived_update_ack: crate::protocol::messaging::threads::ArchivedChatUpdateAck {
+        archived_update_ack: alolite_protocol::messaging::threads::ArchivedChatUpdateAck {
             version: 5,
             need_resync: true,
             ack: ActionAck::ok(),
         },
-        archived_snapshot: crate::protocol::messaging::threads::ArchivedChatSnapshot {
+        archived_snapshot: alolite_protocol::messaging::threads::ArchivedChatSnapshot {
             version: 6,
-            items: vec![crate::protocol::messaging::threads::ArchivedThreadRef {
+            items: vec![alolite_protocol::messaging::threads::ArchivedThreadRef {
                 thread_id: "peer_1".into(),
                 is_group: false,
             }],
@@ -1669,14 +1672,14 @@ async fn archive_thread_offline_enqueues_outbox_and_replays_on_reconnect() {
         .await
         .unwrap();
     assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].op, crate::storage::OutboxOp::SetArchived);
+    assert_eq!(pending[0].op, alolite_storage::OutboxOp::SetArchived);
 
     let reconnect_transport = StubThreadTransport {
-        archived_snapshot: crate::protocol::messaging::threads::ArchivedChatSnapshot {
+        archived_snapshot: alolite_protocol::messaging::threads::ArchivedChatSnapshot {
             version: 2,
             items: Vec::new(),
         },
-        archived_update_ack: crate::protocol::messaging::threads::ArchivedChatUpdateAck {
+        archived_update_ack: alolite_protocol::messaging::threads::ArchivedChatUpdateAck {
             version: 3,
             need_resync: false,
             ack: ActionAck::ok(),
@@ -1753,9 +1756,9 @@ async fn handle_archived_chat_controls_resyncs_only_when_server_version_advances
         .unwrap();
 
     let transport = StubThreadTransport {
-        archived_snapshot: crate::protocol::messaging::threads::ArchivedChatSnapshot {
+        archived_snapshot: alolite_protocol::messaging::threads::ArchivedChatSnapshot {
             version: 12,
-            items: vec![crate::protocol::messaging::threads::ArchivedThreadRef {
+            items: vec![alolite_protocol::messaging::threads::ArchivedThreadRef {
                 thread_id: "peer_9".into(),
                 is_group: false,
             }],
@@ -1769,7 +1772,7 @@ async fn handle_archived_chat_controls_resyncs_only_when_server_version_advances
             "100",
             epoch,
             vec![
-                crate::protocol::messaging::threads::ArchivedChatControlEvent {
+                alolite_protocol::messaging::threads::ArchivedChatControlEvent {
                     version: 10,
                     items: Vec::new(),
                     ts: 1_731_215_500_000,
@@ -1785,7 +1788,7 @@ async fn handle_archived_chat_controls_resyncs_only_when_server_version_advances
             "100",
             epoch,
             vec![
-                crate::protocol::messaging::threads::ArchivedChatControlEvent {
+                alolite_protocol::messaging::threads::ArchivedChatControlEvent {
                     version: 12,
                     items: Vec::new(),
                     ts: 1_731_215_600_000,
@@ -1804,10 +1807,10 @@ async fn handle_archived_chat_controls_resyncs_only_when_server_version_advances
 async fn outbox_reconcile_drops_converged_set_archived_without_replay() {
     let (_dir, engine) = build_outbox_test_engine("archive_converged.db");
     let epoch = engine.store.current_epoch();
-    let pending = crate::storage::PendingMutation::new(
+    let pending = alolite_storage::PendingMutation::new(
         "peer_1",
         false,
-        crate::storage::OutboxMutationPayload::SetArchived { archived: true },
+        alolite_storage::OutboxMutationPayload::SetArchived { archived: true },
         1_731_215_000_000,
     );
     engine
@@ -1817,9 +1820,9 @@ async fn outbox_reconcile_drops_converged_set_archived_without_replay() {
         .unwrap();
 
     let transport = StubThreadTransport {
-        archived_snapshot: crate::protocol::messaging::threads::ArchivedChatSnapshot {
+        archived_snapshot: alolite_protocol::messaging::threads::ArchivedChatSnapshot {
             version: 7,
-            items: vec![crate::protocol::messaging::threads::ArchivedThreadRef {
+            items: vec![alolite_protocol::messaging::threads::ArchivedThreadRef {
                 thread_id: "peer_1".into(),
                 is_group: false,
             }],

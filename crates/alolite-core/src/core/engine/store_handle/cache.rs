@@ -3,14 +3,14 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
-use crate::common::data_dir::AppPaths;
 use crate::core::engine::threads::prefs::ThreadPresentationPatch;
-use crate::protocol::messaging::{RecallPolicy, Thread, ThreadKey};
-use crate::storage::thread_cache::{
+use alolite_common::data_dir::AppPaths;
+use alolite_protocol::messaging::{RecallPolicy, Thread, ThreadKey};
+use alolite_storage::thread_cache::{
     mark_cached_message_recalled, merge_threads_into_cache_with_policy, remove_cached_message,
     remove_cached_thread, update_cached_thread_reactions_seen, update_cached_thread_unread,
 };
-use crate::storage::{load_threads_cache, save_threads_cache, MessageStore};
+use alolite_storage::{load_threads_cache, save_threads_cache, MessageStore};
 
 #[derive(Debug, Default)]
 pub(super) struct CacheWriteTracker {

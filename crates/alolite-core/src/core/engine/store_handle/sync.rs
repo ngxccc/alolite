@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 
 use super::{hydrate_with_repairs, log_store_err, StoreError, StoreHandle};
-use crate::protocol::messaging::polling::PollState;
-use crate::protocol::messaging::Thread;
-use crate::protocol::socket::WsQueueState;
-use crate::protocol::sync::ParsedProtoPartition;
-use crate::storage::{
+use alolite_protocol::messaging::polling::PollState;
+use alolite_protocol::messaging::Thread;
+use alolite_protocol::socket::WsQueueState;
+use alolite_protocol::sync::ParsedProtoPartition;
+use alolite_storage::{
     commit_mobile_backup_in_store, commit_phone_sync_in_store, commit_sync_v2_messages_in_store,
     persist_resolved_thread_names_in_store,
     persist_threads_with_policy as storage_persist_threads_with_policy,
@@ -110,7 +110,7 @@ impl StoreHandle {
                         policy,
                     )
                 }) {
-                    crate::logger::log_error(
+                    alolite_common::logger::log_error(
                         "store::persist_refresh",
                         &format!("persist_threads_with_poll_state failed: {err}"),
                     );
@@ -420,7 +420,7 @@ impl StoreHandle {
             match res {
                 Ok(page) => Some(page),
                 Err(err) => {
-                    crate::logger::log_error(
+                    alolite_common::logger::log_error(
                         "core::store",
                         &format!("load_thread_history_page: {err}"),
                     );

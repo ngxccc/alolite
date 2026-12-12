@@ -55,7 +55,7 @@ mod win32 {
     use std::ffi::c_void;
     use std::path::Path;
 
-    use alolite_core::logger;
+    use alolite_common::logger;
 
     use super::{aumid_registry_subkey, format_icon_uri, normalize_display_name, validate_aumid};
 

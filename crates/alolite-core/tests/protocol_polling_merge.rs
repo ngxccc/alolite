@@ -1,9 +1,9 @@
-use alolite_core::messaging::polling::{get_last_msgs, merge_group_history, merge_previews};
-use alolite_core::messaging::send::send_message;
-use alolite_core::messaging::threads::{deduplicate_threads, get_pinned, ChatMessage, Thread};
-use alolite_core::session::Session;
-use alolite_core::social::friends::get_friends;
-use alolite_core::social::groups::get_group_history;
+use alolite_protocol::messaging::polling::{get_last_msgs, merge_group_history, merge_previews};
+use alolite_protocol::messaging::send::send_message;
+use alolite_protocol::messaging::threads::{deduplicate_threads, get_pinned, ChatMessage, Thread};
+use alolite_protocol::session::Session;
+use alolite_protocol::social::friends::get_friends;
+use alolite_protocol::social::groups::get_group_history;
 use serde_json::json;
 
 fn sample_thread(id: &str) -> Thread {
@@ -17,7 +17,7 @@ fn sample_thread(id: &str) -> Thread {
 #[tokio::test]
 async fn unauthenticated_calls_fail_cleanly() {
     let s = Session::new(
-        alolite_core::AppPaths::new(std::env::temp_dir()),
+        alolite_common::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -31,15 +31,15 @@ async fn unauthenticated_calls_fail_cleanly() {
     ] {
         let err = res.unwrap_err();
         let typed = err
-            .downcast_ref::<alolite_core::common::error::TypedCoreError>()
+            .downcast_ref::<alolite_common::error::TypedCoreError>()
             .expect("must return TypedCoreError");
         assert_eq!(
             typed.code,
-            alolite_core::common::error::CoreErrorCode::NotLoggedIn
+            alolite_common::error::CoreErrorCode::NotLoggedIn
         );
         assert_eq!(
             typed.reason,
-            Some(alolite_core::common::error::CoreErrorReason::NotLoggedIn)
+            Some(alolite_common::error::CoreErrorReason::NotLoggedIn)
         );
         assert_eq!(err.to_string(), "not logged in");
     }

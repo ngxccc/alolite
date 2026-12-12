@@ -5,12 +5,12 @@
     reason = "Manual live QC smoke test"
 )]
 
-use alolite_core::common::data_dir;
-use alolite_core::protocol::business::{
+use alolite_common::data_dir;
+use alolite_protocol::business::{
     create_server_auto_reply, delete_server_auto_reply, list_server_auto_replies,
     update_server_auto_reply, ServerAutoReplyDraft, ServerAutoReplyScope,
 };
-use alolite_core::protocol::session::Session;
+use alolite_protocol::session::Session;
 
 fn load_live_session() -> Session {
     let paths = data_dir::initialize(&[]).expect("resolve AloLite data directory");

@@ -1,4 +1,4 @@
-use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
+use alolite_common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use std::path::Path;
 
 use anyhow::Result;
@@ -126,7 +126,7 @@ pub fn load_autoreply_rules(path: impl AsRef<Path>) -> Vec<AutoReplyRule> {
 
 pub fn save_autoreply_rules(path: impl AsRef<Path>, rules: &[AutoReplyRule]) -> Result<()> {
     let text = serde_json::to_string_pretty(rules)?;
-    crate::data_dir::write_private_atomic(path.as_ref(), text.as_bytes())?;
+    alolite_common::data_dir::write_private_atomic(path.as_ref(), text.as_bytes())?;
     Ok(())
 }
 

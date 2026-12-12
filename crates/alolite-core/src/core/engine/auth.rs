@@ -4,14 +4,14 @@ use std::time::Duration;
 use super::lifecycle::{wait_cancelled, AtomicFlagGuard};
 use super::sync_pipeline::{MessageSyncPipeline, SessionSyncTransport, SyncRefreshContext};
 use super::CoreEngine;
-use crate::clock::unix_now;
-use crate::common::data_dir::AppPaths;
 use crate::core::events::{CoreEvent, CoreImageData};
-use crate::protocol::auth::{login, qr};
-use crate::protocol::messaging::polling::PollState;
-use crate::protocol::session::{Session, SessionStatus};
-use crate::protocol::wire::WireData;
-use crate::services::account_manager::{
+use alolite_common::clock::unix_now;
+use alolite_common::data_dir::AppPaths;
+use alolite_protocol::auth::{login, qr};
+use alolite_protocol::messaging::polling::PollState;
+use alolite_protocol::session::{Session, SessionStatus};
+use alolite_protocol::wire::WireData;
+use alolite_services::account_manager::{
     delete_saved_account as svc_delete_saved_account,
     list_saved_accounts as svc_list_saved_accounts, save_current_account_snapshot,
     switch_to_account, AccountProfile,
@@ -74,7 +74,7 @@ async fn fetch_avatar_data_url(s: &Session, url: &str) -> Option<String> {
     if url.starts_with("data:image/") {
         return Some(url.to_string());
     }
-    if !crate::common::is_http_url(url) {
+    if !alolite_common::is_http_url(url) {
         return None;
     }
     let resp = tokio::time::timeout(Duration::from_millis(2500), s.http.get(url).send())
@@ -137,9 +137,9 @@ impl CoreEngine {
         self.startup_session_loaded
             .get_or_init(|| async {
                 if let Err(e) = self.store.migrate_all_history_dbs().await {
-                    crate::logger::log_tag(
+                    alolite_common::logger::log_tag(
                         "store",
-                        crate::logger::LogLevel::Warn,
+                        alolite_common::logger::LogLevel::Warn,
                         &format!("failed to migrate plaintext history DBs to SQLCipher: {e}"),
                     );
                 }
@@ -158,9 +158,9 @@ impl CoreEngine {
                     let mut load_err: Option<String> = None;
                     if let Err(e) = s.load_from_file(paths.session_file()) {
                         if paths.session_file().exists() {
-                            crate::logger::log_tag(
+                            alolite_common::logger::log_tag(
                                 "auth",
-                                crate::logger::LogLevel::Warn,
+                                alolite_common::logger::LogLevel::Warn,
                                 &format!("nạp session.json thất bại: {e}"),
                             );
                             load_err = Some(format!("Không thể nạp phiên đã lưu: {e}"));
@@ -227,7 +227,7 @@ impl CoreEngine {
     pub(super) fn apply_server_info_guarded(
         &self,
         guard: &AuthRpcGuard,
-        data: &crate::protocol::session::server_info::ServerInfoWireData,
+        data: &alolite_protocol::session::server_info::ServerInfoWireData,
     ) -> bool {
         let mut s = self.lock_session();
         if !guard.matches(self, &s) {
@@ -296,7 +296,7 @@ impl CoreEngine {
         match login::get_server_info(&s_probe).await {
             Ok(resp) => {
                 let env =
-                    crate::protocol::session::server_info::ServerInfoResponseWireData::from_value(
+                    alolite_protocol::session::server_info::ServerInfoResponseWireData::from_value(
                         &resp,
                     );
                 if let Some(d) = &env.data {
@@ -304,7 +304,7 @@ impl CoreEngine {
                 }
             }
             Err(err) => {
-                crate::logger::log_error("auth", &format!("fetch server info: {err}"));
+                alolite_common::logger::log_error("auth", &format!("fetch server info: {err}"));
             }
         }
     }
@@ -314,7 +314,7 @@ impl CoreEngine {
         match login::get_login_info(&s_probe).await {
             Ok(info) => self.apply_login_info_guarded(&guard, &info),
             Err(err) => {
-                crate::logger::log_error("auth", &format!("{context}: {err}"));
+                alolite_common::logger::log_error("auth", &format!("{context}: {err}"));
                 let s = self.lock_session();
                 guard.matches(self, &s) && s.has_live_credentials()
             }
@@ -334,7 +334,10 @@ impl CoreEngine {
             .map(|l| l.avatar.clone())
             .filter(|a| !a.is_empty());
         if profile_res.is_none() {
-            crate::logger::log_error("auth", &format!("{context}: returned empty profile"));
+            alolite_common::logger::log_error(
+                "auth",
+                &format!("{context}: returned empty profile"),
+            );
         }
         self.apply_synced_profile_guarded(
             &guard,
@@ -352,8 +355,10 @@ impl CoreEngine {
         let path = self.paths.device_file();
         match tokio::task::spawn_blocking(move || snapshot.save_device_identity(path)).await {
             Ok(Ok(())) => {}
-            Ok(Err(err)) => crate::logger::log_error("auth", &format!("{context}: {err}")),
-            Err(err) => crate::logger::log_error("auth", &format!("{context} (join): {err}")),
+            Ok(Err(err)) => alolite_common::logger::log_error("auth", &format!("{context}: {err}")),
+            Err(err) => {
+                alolite_common::logger::log_error("auth", &format!("{context} (join): {err}"))
+            }
         }
     }
 
@@ -363,10 +368,13 @@ impl CoreEngine {
         {
             Ok(Ok(())) => {}
             Ok(Err(err)) => {
-                crate::logger::log_error(tag, &format!("save_current_account_snapshot: {err}"));
+                alolite_common::logger::log_error(
+                    tag,
+                    &format!("save_current_account_snapshot: {err}"),
+                );
             }
             Err(err) => {
-                crate::logger::log_error(
+                alolite_common::logger::log_error(
                     tag,
                     &format!("save_current_account_snapshot (join): {err}"),
                 );
@@ -387,7 +395,7 @@ impl CoreEngine {
         match res {
             Ok(Ok(())) => true,
             Ok(Err(err)) => {
-                crate::logger::log_error("auth", &format!("{context}: {err}"));
+                alolite_common::logger::log_error("auth", &format!("{context}: {err}"));
                 if notify_user {
                     self.emit(CoreEvent::StatusUpdate(format!(
                         "Không thể lưu phiên vào OS Keyring: {err}"
@@ -396,7 +404,7 @@ impl CoreEngine {
                 false
             }
             Err(err) => {
-                crate::logger::log_error("auth", &format!("{context} (join): {err}"));
+                alolite_common::logger::log_error("auth", &format!("{context} (join): {err}"));
                 if notify_user {
                     self.emit(CoreEvent::StatusUpdate(format!(
                         "Không thể lưu phiên vào OS Keyring: {err}"
@@ -428,7 +436,10 @@ impl CoreEngine {
         })
         .await
         {
-            crate::logger::log_error("auth", &format!("cleanup_legacy_artifacts join: {err}"));
+            alolite_common::logger::log_error(
+                "auth",
+                &format!("cleanup_legacy_artifacts join: {err}"),
+            );
         }
     }
 
@@ -753,7 +764,7 @@ impl CoreEngine {
         // Two overlapping logins invalidate each other server-side: the last token wins while
         // the first one keeps any state it already applied. Serialise them.
         let Some(_login_guard) = AtomicFlagGuard::try_acquire(&self.login_in_flight) else {
-            crate::logger::log_error(
+            alolite_common::logger::log_error(
                 "core::login_password",
                 "bỏ qua yêu cầu đăng nhập trùng khi lần trước chưa xong",
             );
@@ -824,10 +835,10 @@ impl CoreEngine {
             ));
             return;
         }
-        if crate::logger::log_enabled("auth", crate::logger::LogLevel::Debug) {
-            crate::logger::log_tag(
+        if alolite_common::logger::log_enabled("auth", alolite_common::logger::LogLevel::Debug) {
+            alolite_common::logger::log_tag(
                 "auth",
-                crate::logger::LogLevel::Debug,
+                alolite_common::logger::LogLevel::Debug,
                 &format!(
                     "zpw_sek={} ký tự, secret_key={} byte, uin={}",
                     s.zpw_sek.as_ref().map_or(0, |v| v.len()),
@@ -975,7 +986,7 @@ impl CoreEngine {
     }
 
     pub async fn switch_account(self: &Arc<Self>, target_uin: &str) {
-        let valid_target = match crate::common::data_dir::validate_account_id(target_uin) {
+        let valid_target = match alolite_common::data_dir::validate_account_id(target_uin) {
             Ok(id) => id,
             Err(e) => {
                 self.emit(CoreEvent::StatusUpdate(format!(
@@ -1053,14 +1064,17 @@ impl CoreEngine {
                 (true, uin, name, ava)
             }
             Ok((_, Err(err))) => {
-                crate::logger::log_error("auth", &format!("switch_account load_from_file: {err}"));
+                alolite_common::logger::log_error(
+                    "auth",
+                    &format!("switch_account load_from_file: {err}"),
+                );
                 self.emit(CoreEvent::StatusUpdate(format!(
                     "Không thể giải mã phiên tài khoản từ OS Keyring: {err}"
                 )));
                 (false, String::new(), String::new(), None)
             }
             Err(err) => {
-                crate::logger::log_error("auth", &format!("switch_account join: {err}"));
+                alolite_common::logger::log_error("auth", &format!("switch_account join: {err}"));
                 self.emit(CoreEvent::StatusUpdate(format!(
                     "Không thể nạp phiên tài khoản: {err}"
                 )));
@@ -1142,7 +1156,10 @@ impl CoreEngine {
         })
         .await
         {
-            crate::logger::log_error("auth", &format!("wipe_local_data cleanup join: {err}"));
+            alolite_common::logger::log_error(
+                "auth",
+                &format!("wipe_local_data cleanup join: {err}"),
+            );
         }
         self.emit(CoreEvent::LocalDataWiped);
     }
@@ -1165,7 +1182,10 @@ impl CoreEngine {
         })
         .await
         {
-            crate::logger::log_error("auth", &format!("reset_app_data cleanup join: {err}"));
+            alolite_common::logger::log_error(
+                "auth",
+                &format!("reset_app_data cleanup join: {err}"),
+            );
         }
         self.switch_account_settings("");
         self.emit(CoreEvent::AppDataReset);
@@ -1188,7 +1208,7 @@ impl CoreEngine {
     }
 
     pub async fn delete_saved_account(&self, uin: &str) -> anyhow::Result<()> {
-        let valid_uin = crate::common::data_dir::validate_account_id(uin)?.to_string();
+        let valid_uin = alolite_common::data_dir::validate_account_id(uin)?.to_string();
         let is_active = {
             let s = self.lock_session();
             let sess_uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or_default();

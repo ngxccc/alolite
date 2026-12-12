@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use alolite_core::common::keyring_store::{InMemoryKeyringBackend, MasterKeyStore};
-use alolite_core::storage::{
+use alolite_common::keyring_store::{InMemoryKeyringBackend, MasterKeyStore};
+use alolite_storage::{
     MessageCursor, MessageStore, SqliteStorePool, StoredMessage, StoredThread,
     CURRENT_SCHEMA_VERSION,
 };

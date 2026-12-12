@@ -1,31 +1,29 @@
 use serde::{Deserialize, Serialize};
 
-use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
+use alolite_common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 
-impl CoreErrorCode {
-    pub fn from_anyhow(err: &anyhow::Error) -> Self {
-        if let Some(typed) = err.downcast_ref::<TypedCoreError>() {
-            return typed.code;
-        }
-        if let Some(se) = err.downcast_ref::<crate::protocol::session::SessionError>() {
-            if crate::protocol::session::AUTH_ERROR_CODES.contains(&se.code) {
-                return Self::NotLoggedIn;
-            }
-            return match se.code {
-                429 => Self::RateLimited,
-                212 => Self::NotFound,
-                114 | 161 => Self::InvalidInput,
-                _ => Self::classify_optional(&se.message).unwrap_or(Self::Protocol),
-            };
-        }
-        if err.downcast_ref::<reqwest::Error>().is_some() {
-            return Self::Network;
-        }
-        if err.downcast_ref::<rusqlite::Error>().is_some() {
-            return Self::Storage;
-        }
-        Self::classify(&err.to_string())
+pub fn core_error_code_from_anyhow(err: &anyhow::Error) -> CoreErrorCode {
+    if let Some(typed) = err.downcast_ref::<TypedCoreError>() {
+        return typed.code;
     }
+    if let Some(se) = err.downcast_ref::<alolite_protocol::session::SessionError>() {
+        if alolite_protocol::session::AUTH_ERROR_CODES.contains(&se.code) {
+            return CoreErrorCode::NotLoggedIn;
+        }
+        return match se.code {
+            429 => CoreErrorCode::RateLimited,
+            212 => CoreErrorCode::NotFound,
+            114 | 161 => CoreErrorCode::InvalidInput,
+            _ => CoreErrorCode::classify_optional(&se.message).unwrap_or(CoreErrorCode::Protocol),
+        };
+    }
+    if err.downcast_ref::<reqwest::Error>().is_some() {
+        return CoreErrorCode::Network;
+    }
+    if err.downcast_ref::<rusqlite::Error>().is_some() {
+        return CoreErrorCode::Storage;
+    }
+    CoreErrorCode::classify(&err.to_string())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -108,7 +106,7 @@ impl CoreErrorDto {
                 params: typed.normalized_params(),
             };
         }
-        let code = CoreErrorCode::from_anyhow(err);
+        let code = core_error_code_from_anyhow(err);
         let message = sanitize_user_error_message(&err.to_string());
         Self {
             code,

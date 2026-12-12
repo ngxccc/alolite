@@ -1,7 +1,6 @@
 use anyhow::Result;
 
 use super::{ensure_ack_ok, SessionThreadMutationTransport, ThreadMutationTransport};
-use crate::clock::{now_ms, unix_now};
 use crate::core::engine::store_handle::StoreError;
 use crate::core::engine::threads::outbox::is_transient_offline_error;
 use crate::core::engine::threads::prefs::{
@@ -11,9 +10,10 @@ use crate::core::engine::threads::thread_id_aliases;
 use crate::core::engine::CoreEngine;
 use crate::core::events::CoreEvent;
 use crate::core::ipc::{CoreErrorCode, CoreErrorDto, CoreErrorReason};
-use crate::protocol::messaging::threads::DeleteConversationAnchor;
-use crate::protocol::wire::strip_group_prefix;
-use crate::storage::{canonical_outbox_entity_id, OutboxMutationPayload, OutboxOp};
+use alolite_common::clock::{now_ms, unix_now};
+use alolite_protocol::messaging::threads::DeleteConversationAnchor;
+use alolite_protocol::wire::strip_group_prefix;
+use alolite_storage::{canonical_outbox_entity_id, OutboxMutationPayload, OutboxOp};
 
 impl CoreEngine {
     pub async fn pin_thread(&self, thread_id: &str, is_group: bool, pin: bool) -> Result<()> {
@@ -58,7 +58,10 @@ impl CoreEngine {
                     )
                     .await
                 {
-                    crate::logger::log_error("core::outbox", &format!("clear pin outbox: {err}"));
+                    alolite_common::logger::log_error(
+                        "core::outbox",
+                        &format!("clear pin outbox: {err}"),
+                    );
                 }
             }
             Err(err) if is_transient_offline_error(&err) => {
@@ -148,7 +151,10 @@ impl CoreEngine {
             Ok(()) => {}
             Err(StoreError::StaleEpoch) => return,
             Err(StoreError::Storage(err)) => {
-                crate::logger::log_error("core::store", &format!("mark_thread_unread_for: {err}"));
+                alolite_common::logger::log_error(
+                    "core::store",
+                    &format!("mark_thread_unread_for: {err}"),
+                );
             }
         }
         if !self
@@ -176,7 +182,7 @@ impl CoreEngine {
                     )
                     .await
                 {
-                    crate::logger::log_error(
+                    alolite_common::logger::log_error(
                         "core::outbox",
                         &format!("clear mark_unread outbox: {err}"),
                     );
@@ -184,7 +190,10 @@ impl CoreEngine {
             }
             Ok(ack) => {
                 let code = ack.err_code().unwrap_or(-1);
-                crate::logger::log_error("threads", &format!("set_unread_mark rejected ({code})"));
+                alolite_common::logger::log_error(
+                    "threads",
+                    &format!("set_unread_mark rejected ({code})"),
+                );
             }
             Err(err) if is_transient_offline_error(&err) => {
                 if let Err(store_err) = self
@@ -198,14 +207,14 @@ impl CoreEngine {
                     )
                     .await
                 {
-                    crate::logger::log_error(
+                    alolite_common::logger::log_error(
                         "core::outbox",
                         &format!("enqueue mark_unread failed: {store_err}"),
                     );
                 }
             }
             Err(err) => {
-                crate::logger::log_error("threads", &format!("set_unread_mark: {err}"));
+                alolite_common::logger::log_error("threads", &format!("set_unread_mark: {err}"));
             }
         }
     }
@@ -278,7 +287,10 @@ impl CoreEngine {
                     )
                     .await
                 {
-                    crate::logger::log_error("core::outbox", &format!("clear mute outbox: {err}"));
+                    alolite_common::logger::log_error(
+                        "core::outbox",
+                        &format!("clear mute outbox: {err}"),
+                    );
                 }
                 false
             }
@@ -624,7 +636,7 @@ impl CoreEngine {
             Ok(hash) => hash,
             Err(StoreError::StaleEpoch) => String::new(),
             Err(StoreError::Storage(err)) => {
-                crate::logger::log_error("core::read_hidden_pin_for", &err.to_string());
+                alolite_common::logger::log_error("core::read_hidden_pin_for", &err.to_string());
                 String::new()
             }
         };
@@ -697,7 +709,7 @@ impl CoreEngine {
                     continue;
                 }
 
-                let meta = serde_json::from_str::<crate::storage::threads::CachedMessageWireData>(
+                let meta = serde_json::from_str::<alolite_storage::threads::CachedMessageWireData>(
                     &msg.raw_json,
                 )
                 .unwrap_or_default();
@@ -788,9 +800,9 @@ impl CoreEngine {
             let is_gone_group =
                 is_group && !ack.is_ok() && matches!(ack.err_code(), Some(161 | 166 | 102 | 170));
             if is_gone_group {
-                crate::logger::log_tag(
+                alolite_common::logger::log_tag(
                     "threads",
-                    crate::logger::LogLevel::Info,
+                    alolite_common::logger::LogLevel::Info,
                     &format!(
                         "delete_thread: group {thread_id} is gone/inaccessible on server (code={:?}); deleting local data",
                         ack.err_code()
@@ -800,9 +812,9 @@ impl CoreEngine {
                 ensure_ack_ok(ack, "Xóa hội thoại")?;
             }
         } else {
-            crate::logger::log_tag(
+            alolite_common::logger::log_tag(
                 "threads",
-                crate::logger::LogLevel::Info,
+                alolite_common::logger::LogLevel::Info,
                 &format!(
                     "delete_thread: no valid server message anchor for {thread_id}; deleting local data only"
                 ),

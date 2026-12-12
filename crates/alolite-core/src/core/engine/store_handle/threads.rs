@@ -2,10 +2,10 @@ use std::collections::HashMap;
 
 use super::{hydrate_with_repairs, log_store_err, StoreError, StoreHandle};
 use crate::core::engine::threads::prefs::ThreadPresentationPatch;
-use crate::protocol::messaging::polling::PollState;
-use crate::protocol::messaging::unread::UnreadState;
-use crate::protocol::messaging::Thread;
-use crate::storage::{
+use alolite_protocol::messaging::polling::PollState;
+use alolite_protocol::messaging::unread::UnreadState;
+use alolite_protocol::messaging::Thread;
+use alolite_storage::{
     load_threads_cache, persist_threads_with_policy as storage_persist_threads_with_policy,
 };
 
@@ -43,7 +43,10 @@ impl StoreHandle {
         tokio::task::spawn_blocking(move || {
             let mut threads = load_threads_cache(&paths, &uin);
             if let Err(err) = hydrate_with_repairs(&pool, &mut threads, preload_msgs) {
-                crate::logger::log_error("core::store", &format!("hydrate_threads: {err}"));
+                alolite_common::logger::log_error(
+                    "core::store",
+                    &format!("hydrate_threads: {err}"),
+                );
             }
             threads
         })
@@ -93,7 +96,10 @@ impl StoreHandle {
             })
             .await;
         if let Err(StoreError::Storage(err)) = res {
-            crate::logger::log_error("core::store", &format!("persist_threads join: {err}"));
+            alolite_common::logger::log_error(
+                "core::store",
+                &format!("persist_threads join: {err}"),
+            );
         }
     }
 
@@ -103,7 +109,10 @@ impl StoreHandle {
             .mark_thread_unread_for(&uin, epoch, thread_id, unread)
             .await
         {
-            crate::logger::log_error("core::store", &format!("mark_thread_unread join: {err}"));
+            alolite_common::logger::log_error(
+                "core::store",
+                &format!("mark_thread_unread join: {err}"),
+            );
         }
     }
 

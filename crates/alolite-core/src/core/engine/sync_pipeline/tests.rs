@@ -7,11 +7,11 @@ use serde_json::json;
 use super::transport::SyncTransport;
 use super::*;
 use crate::core::engine::store_handle::StoreError;
-use crate::protocol::messaging::polling::{CloudMessagesPage, PollBatch};
-use crate::protocol::session::SessionError;
-use crate::protocol::socket::WsEvent;
-use crate::protocol::LastMsgsBatch;
-use crate::storage::MessageStore;
+use alolite_protocol::messaging::polling::{CloudMessagesPage, PollBatch};
+use alolite_protocol::session::SessionError;
+use alolite_protocol::socket::WsEvent;
+use alolite_protocol::LastMsgsBatch;
+use alolite_storage::MessageStore;
 
 struct FakeSyncTransport {
     poll_results: StdMutex<VecDeque<anyhow::Result<PollBatch>>>,
@@ -164,7 +164,7 @@ fn test_store(tag: &str, uin: &str) -> (tempfile::TempDir, String, StoreHandle) 
         .to_string_lossy()
         .into_owned();
     let store = StoreHandle::new(
-        crate::common::data_dir::AppPaths::new(dir.path()),
+        alolite_common::data_dir::AppPaths::new(dir.path()),
         Some(db_str.clone()),
         uin,
     );
@@ -240,7 +240,11 @@ async fn poll_tick_persists_messages_unread_and_poll_cursor_when_batch_arrives_i
     assert_eq!(stored_msgs.len(), 1); // (INV-6)
     assert_eq!(stored_msgs[0].msg_id, "1001"); // (INV-6)
 
-    let ms = MessageStore::open(&db_str).unwrap();
+    let ms = MessageStore::open_with_keyring(
+        &db_str,
+        &alolite_common::keyring_store::MasterKeyStore::default(),
+    )
+    .unwrap();
     let ps = ms
         .load_poll_state()
         .unwrap()
@@ -434,8 +438,8 @@ async fn poll_tick_resets_backoff_when_session_expires() {
 
 #[tokio::test]
 async fn ws_ingest_hydrates_unreads_observes_inv6_resolves_names_and_updates_known_threads() {
-    use crate::protocol::registry::ws;
-    use crate::protocol::socket::{WsEvent, WsQueueState};
+    use alolite_protocol::registry::ws;
+    use alolite_protocol::socket::{WsEvent, WsQueueState};
 
     let (_dir, _db_str, store) = test_store("ws_inv6", "uin_ws");
     store
@@ -512,8 +516,8 @@ async fn ws_ingest_hydrates_unreads_observes_inv6_resolves_names_and_updates_kno
 
 #[tokio::test]
 async fn refresh_threads_unifies_roster_poll_cloud_mute_unreads_and_known_threads() {
-    use crate::protocol::messaging::polling::CloudMessagesPage;
-    use crate::protocol::messaging::unread::MuteSnapshot;
+    use alolite_protocol::messaging::polling::CloudMessagesPage;
+    use alolite_protocol::messaging::unread::MuteSnapshot;
 
     let (_dir, _db_str, store) = test_store("refresh", "uin_refresh");
     store
@@ -729,7 +733,7 @@ async fn poll_batch_and_ws_ingest_reject_stale_epoch_via_run_epoch_guarded() {
     let stale_ws_epoch = store.current_epoch();
     store.switch_account("uin_d");
     let stale_ws_ev = WsEvent {
-        cmd: crate::protocol::registry::ws::PUSH_MSG_1_1,
+        cmd: alolite_protocol::registry::ws::PUSH_MSG_1_1,
         sub_cmd: 0,
         version: 1,
         payload: json!({
@@ -1107,7 +1111,7 @@ async fn refresh_threads_releases_cursor_gate_before_slow_catchup_and_preserves_
 
     // Concurrently ingest a WS event adding a new thread while `refresh_threads` is still running.
     let ws_ev = WsEvent {
-        cmd: crate::protocol::registry::ws::PUSH_MSG_1_1,
+        cmd: alolite_protocol::registry::ws::PUSH_MSG_1_1,
         sub_cmd: 0,
         version: 1,
         payload: json!({
@@ -1158,7 +1162,7 @@ async fn ingest_ws_event_live_reaction_612_updates_message_reactions_and_unread_
 ) {
     let dir = tempfile::tempdir().unwrap();
     let store = StoreHandle::new(
-        crate::AppPaths::new(dir.path()),
+        alolite_common::AppPaths::new(dir.path()),
         Some(":memory:".into()),
         "my_uin",
     );
@@ -1166,7 +1170,7 @@ async fn ingest_ws_event_live_reaction_612_updates_message_reactions_and_unread_
     let seed_thread = Thread {
         id: "peer_42".into(),
         name: "An".into(),
-        messages: vec![crate::protocol::ChatMessage {
+        messages: vec![alolite_protocol::ChatMessage {
             id: "m_100".into(),
             client_message_id: "c_100".into(),
             sender: "Me".into(),
@@ -1185,7 +1189,7 @@ async fn ingest_ws_event_live_reaction_612_updates_message_reactions_and_unread_
     let known_threads = StdMutex::new(vec![("peer_42".to_string(), "An".to_string(), false)]);
     let transport = FakeSyncTransport::new(Vec::new(), Vec::new());
     let ws_ev = WsEvent {
-        cmd: crate::protocol::registry::ws::CTRL_PUSH_REACT,
+        cmd: alolite_protocol::registry::ws::CTRL_PUSH_REACT,
         sub_cmd: 0,
         version: 1,
         payload: serde_json::json!({
@@ -1247,7 +1251,7 @@ async fn ingest_ws_event_clear_unreads_504_and_524_clears_unread_counts() {
     let mut peer = Thread {
         id: "peer_1".into(),
         name: "Alice".into(),
-        messages: vec![crate::protocol::messaging::ChatMessage {
+        messages: vec![alolite_protocol::messaging::ChatMessage {
             id: "101".into(),
             sender: "Alice".into(),
             sender_id: Some("peer_1".into()),
@@ -1265,7 +1269,7 @@ async fn ingest_ws_event_clear_unreads_504_and_524_clears_unread_counts() {
         id: "g900".into(),
         name: "Group 900".into(),
         is_group: true,
-        messages: vec![crate::protocol::messaging::ChatMessage {
+        messages: vec![alolite_protocol::messaging::ChatMessage {
             id: "201".into(),
             sender: "Bob".into(),
             sender_id: Some("peer_2".into()),
@@ -1283,7 +1287,7 @@ async fn ingest_ws_event_clear_unreads_504_and_524_clears_unread_counts() {
         .unwrap();
 
     let ev_1_1 = WsEvent {
-        cmd: crate::protocol::registry::ws::CLEAR_UNREADS_1_1,
+        cmd: alolite_protocol::registry::ws::CLEAR_UNREADS_1_1,
         sub_cmd: 0,
         version: 1,
         payload: json!({
@@ -1315,7 +1319,7 @@ async fn ingest_ws_event_clear_unreads_504_and_524_clears_unread_counts() {
     assert_eq!(updated_peer.unread.count(), 0); // (INV-6)
 
     let ev_group = WsEvent {
-        cmd: crate::protocol::registry::ws::CLEAR_UNREADS_GROUP,
+        cmd: alolite_protocol::registry::ws::CLEAR_UNREADS_GROUP,
         sub_cmd: 0,
         version: 1,
         payload: json!({
@@ -1360,7 +1364,7 @@ async fn refresh_threads_syncs_read_points_via_get_last_seen_for_unread_threads(
     let mut peer = Thread {
         id: "peer_1".into(),
         name: "Alice".into(),
-        messages: vec![crate::protocol::messaging::ChatMessage {
+        messages: vec![alolite_protocol::messaging::ChatMessage {
             id: "101".into(),
             sender: "Alice".into(),
             sender_id: Some("peer_1".into()),
@@ -1378,7 +1382,7 @@ async fn refresh_threads_syncs_read_points_via_get_last_seen_for_unread_threads(
         id: "g900".into(),
         name: "Group 900".into(),
         is_group: true,
-        messages: vec![crate::protocol::messaging::ChatMessage {
+        messages: vec![alolite_protocol::messaging::ChatMessage {
             id: "201".into(),
             sender: "Bob".into(),
             sender_id: Some("peer_2".into()),

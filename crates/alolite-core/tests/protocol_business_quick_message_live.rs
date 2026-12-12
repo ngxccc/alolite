@@ -4,12 +4,12 @@
     reason = "Manual live QC smoke test"
 )]
 
-use alolite_core::common::data_dir;
-use alolite_core::protocol::business::{
+use alolite_common::data_dir;
+use alolite_protocol::business::{
     create_quick_message, delete_quick_messages, list_quick_messages, update_quick_message,
     QuickMessageCreateDraft, QuickMessageListResult,
 };
-use alolite_core::protocol::session::Session;
+use alolite_protocol::session::Session;
 
 fn load_live_session() -> Session {
     let paths = data_dir::initialize(&[]).expect("resolve AloLite data directory");

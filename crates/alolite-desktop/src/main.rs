@@ -23,8 +23,9 @@ mod windows_aumid;
 use std::sync::Arc;
 use std::time::Duration;
 
-use alolite_core::session::Session;
-use alolite_core::{data_dir, logger, CoreEngine};
+use alolite_common::{data_dir, logger};
+use alolite_core::CoreEngine;
+use alolite_protocol::session::Session;
 use commands::AppCoreState;
 use deep_link::PendingDeepLinkState;
 use events::TauriEventSink;
@@ -50,8 +51,8 @@ pub(crate) const WINDOW_STATE_FLAGS: StateFlags = StateFlags::SIZE
 fn main() -> anyhow::Result<()> {
     let argv0 = std::env::args().next().unwrap_or_default();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if let Some(mcp_args) = alolite_core::mcp::extract_mcp_invocation_args(&argv0, &args) {
-        return alolite_core::mcp::run_mcp_cli_blocking(&mcp_args);
+    if let Some(mcp_args) = alolite_mcp::extract_mcp_invocation_args(&argv0, &args) {
+        return alolite_mcp::run_mcp_cli_blocking(&mcp_args);
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
         print_help();
@@ -61,8 +62,8 @@ fn main() -> anyhow::Result<()> {
         write_cli_stdout(&format!("alolite-desktop v{}", env!("CARGO_PKG_VERSION")));
         return Ok(());
     }
-    if let Some(parent_pid) = alolite_core::services::updater::parse_wait_for_pid_arg(&args) {
-        alolite_core::services::updater::wait_for_parent_exit(parent_pid, Duration::from_secs(5));
+    if let Some(parent_pid) = alolite_services::updater::parse_wait_for_pid_arg(&args) {
+        alolite_services::updater::wait_for_parent_exit(parent_pid, Duration::from_secs(5));
     }
 
     memory::tune_allocator();
@@ -185,8 +186,13 @@ fn main() -> anyhow::Result<()> {
             });
             let (engine, ipc_server) = {
                 let _rt_guard = rt_handle_for_setup.enter();
-                let engine = CoreEngine::builder(session).sink(sink).build();
-                let ipc_server = match alolite_core::mcp::LocalIpcServer::try_bind(
+                let engine = CoreEngine::builder(session)
+                    .sink(sink)
+                    .local_http_server(Arc::new(|engine, port| {
+                        Box::pin(alolite_mcp::run_local_http_server(engine, port))
+                    }))
+                    .build();
+                let ipc_server = match alolite_mcp::LocalIpcServer::try_bind(
                     engine.paths(),
                     Arc::clone(&engine),
                 ) {
@@ -524,7 +530,7 @@ fn main() -> anyhow::Result<()> {
                 )]
                 let _ = done_rx.recv_timeout(Duration::from_millis(800));
             }
-            if !alolite_core::services::call_media::teardown::wait_for_media_threads(
+            if !alolite_call_media::teardown::wait_for_media_threads(
                 Duration::from_millis(800),
             ) {
                 logger::log_tag(

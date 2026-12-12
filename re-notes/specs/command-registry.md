@@ -7,7 +7,7 @@ Evidence tags: **[O]** Observed directly from official protocol behavior and liv
 
 > **Clean-Room Compliance Notice (`docs/standards/compliance-and-ip.md`):** This document records only transport routing metadata, `(commandId, domain, path)` tables, error codes, and typed wire struct pointers. No proprietary code or private credentials are included.
 
-> **Source of Truth.** For Rust code, `crates/alolite-core/src/protocol/endpoints.rs` owns all host URLs (`SERVICE_MAP_V3` + fallbacks), `crates/alolite-core/src/protocol/registry/http_table.rs` owns all HTTP `commandId` mappings, and `crates/alolite-core/src/protocol/registry/ws.rs` owns all WebSocket `cmd` constants.
+> **Source of Truth.** For Rust code, `crates/alolite-protocol/src/endpoints.rs` owns all host URLs (`SERVICE_MAP_V3` + fallbacks), `crates/alolite-protocol/src/registry/http_table.rs` owns all HTTP `commandId` mappings, and `crates/alolite-protocol/src/registry/ws.rs` owns all WebSocket `cmd` constants.
 
 ---
 
@@ -17,14 +17,14 @@ Every outbound HTTP call follows one uniform pipeline:
 
 ```text
 build params (JSON object)
-  -> ParamCipher v2 (AES-CBC, MD5 signkey)   crates/alolite-core/src/protocol/param_cipher.rs
-  -> signkey over sorted signed field set    crates/alolite-core/src/protocol/crypto.rs
-  -> attach session cookies (zpw_sek)        crates/alolite-core/src/protocol/session/
+  -> ParamCipher v2 (AES-CBC, MD5 signkey)   crates/alolite-protocol/src/param_cipher.rs
+  -> signkey over sorted signed field set    crates/alolite-protocol/src/crypto.rs
+  -> attach session cookies (zpw_sek)        crates/alolite-protocol/src/session/
   -> send via shared reqwest client
 ```
 
 - **Canonical Headers**: `Origin: https://chat.zalo.me`, `Referer: https://chat.zalo.me/`.
-- **Standard Envelope**: `{ "error_code": 0, "error_message": "Successful", "data": ... }`. `crates/alolite-core/src/protocol/wire.rs` (`unwrap_data`) handles double-encoded stringified JSON inside `data`.
+- **Standard Envelope**: `{ "error_code": 0, "error_message": "Successful", "data": ... }`. `crates/alolite-protocol/src/wire.rs` (`unwrap_data`) handles double-encoded stringified JSON inside `data`.
 
 | `error_code`   | Meaning                            | Handling in `alolite-core`                                  |
 | :------------- | :--------------------------------- | :---------------------------------------------------------- |
@@ -62,7 +62,7 @@ build params (JSON object)
 
 ## 3. Complete HTTP `commandId` Catalog (437 entries) [O]
 
-Grouped by `ApiDomain`. Source of truth: `crates/alolite-core/src/protocol/registry/http_table.rs`
+Grouped by `ApiDomain`. Source of truth: `crates/alolite-protocol/src/registry/http_table.rs`
 (sorted ascending for binary search). Grouped by `ApiDomain`.
 
 ### Auth — 38 endpoints
@@ -760,8 +760,8 @@ Long-polling fallback transport.
 | Chat, Pins, Reactions & Identity Reconciliation                                                       | `re-notes/specs/messaging-and-social.md`                                                                                                                                                  |
 | Sync V1 (`ZDB4.0` / `BinNet`), Sync V2 & Signal E2EE                                                  | `re-notes/specs/sync-and-e2ee.md`                                                                                                                                                         |
 | VoIP Signaling, ZRTC UDP & Audio/Video                                                                | `re-notes/specs/calls-and-zrtc.md`                                                                                                                                                        |
-| Shared Envelopes (`ZaloWireEnvelope`, `SendMessageReceipt`, `ActionAck`)                              | `crates/alolite-core/src/protocol/wire.rs`                                                                                                                                                |
-| Social & Messaging Wire Entities (`ChatMessage`, `Thread`, `LastOnlineWireData`, `PhoneLookupResult`) | `crates/alolite-core/src/protocol/social/friends/mod.rs`, `crates/alolite-core/src/protocol/messaging/threads/entity.rs`, `crates/alolite-core/src/protocol/messaging/threads/message.rs` |
+| Shared Envelopes (`ZaloWireEnvelope`, `SendMessageReceipt`, `ActionAck`)                              | `crates/alolite-protocol/src/wire.rs`                                                                                                                                                |
+| Social & Messaging Wire Entities (`ChatMessage`, `Thread`, `LastOnlineWireData`, `PhoneLookupResult`) | `crates/alolite-protocol/src/social/friends/mod.rs`, `crates/alolite-protocol/src/messaging/threads/entity.rs`, `crates/alolite-protocol/src/messaging/threads/message.rs` |
 
 ---
 

@@ -1,10 +1,10 @@
 use super::*;
-use crate::clock::now_ms;
 use crate::core::events::CoreEventSink;
-use crate::protocol::call::signaling::ExtendData;
-use crate::protocol::call::zrtp::{ControlBody, ZRTPPacket, ZrtpCmd};
-use crate::protocol::call::CallEvent;
-use crate::services::call_media::engine::build_minimal_rtp;
+use alolite_call_media::engine::build_minimal_rtp;
+use alolite_common::clock::now_ms;
+use alolite_protocol::call::signaling::ExtendData;
+use alolite_protocol::call::zrtp::{ControlBody, ZRTPPacket, ZrtpCmd};
+use alolite_protocol::call::CallEvent;
 use serde_json::json;
 use tokio::net::UdpSocket;
 
@@ -31,7 +31,7 @@ fn test_signal(cmd: u16, call_id: u32, caller_id: &str) -> CallSignalWireData {
 #[tokio::test]
 async fn headless_engine_ignores_401_and_never_opens_audio_device() {
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -60,7 +60,7 @@ async fn incoming_401_emits_call_state_changed_and_enforces_single_call_invarian
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -111,7 +111,7 @@ async fn ring_timeout_transitions_to_idle_and_emits_call_state_changed() {
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -155,7 +155,7 @@ async fn media_watchdog_timeout_tears_down_active_call_to_idle() {
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -199,7 +199,7 @@ async fn call_manager_is_isolated_from_session_mutex_and_end_is_idempotent() {
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -243,7 +243,7 @@ async fn media_loop_responds_to_0x7f_p2p_bind_and_accepts_direct_audio() {
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -290,7 +290,7 @@ async fn media_loop_responds_to_0x7f_p2p_bind_and_accepts_direct_audio() {
         pkt,
         ZRTPPacket::P2p {
             call_id: 6001,
-            kind: crate::protocol::call::P2pKind::Bind,
+            kind: alolite_protocol::call::P2pKind::Bind,
             ..
         }
     ));
@@ -316,7 +316,7 @@ async fn media_loop_responds_to_0x7f_p2p_bind_and_accepts_direct_audio() {
         ans,
         ZRTPPacket::P2p {
             call_id: 6001,
-            kind: crate::protocol::call::P2pKind::BindAnswer,
+            kind: alolite_protocol::call::P2pKind::BindAnswer,
             ..
         }
     ));
@@ -334,8 +334,8 @@ async fn media_loop_responds_to_0x7f_p2p_bind_and_accepts_direct_audio() {
 
 #[tokio::test]
 async fn call_teardown_persists_message_kind_call_and_emits_event() {
-    use crate::protocol::messaging::{CallOutcome, MessageKind};
-    use crate::storage::MessageStore;
+    use alolite_protocol::messaging::{CallOutcome, MessageKind};
+    use alolite_storage::MessageStore;
 
     let dir = std::env::temp_dir().join(format!("alolite_call_hist_{}", now_ms()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -345,7 +345,7 @@ async fn call_teardown_persists_message_kind_call_and_emits_event() {
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -413,7 +413,11 @@ async fn call_teardown_persists_message_kind_call_and_emits_event() {
         )));
     }
 
-    let store = MessageStore::open(&db_str).unwrap();
+    let store = MessageStore::open_with_keyring(
+        &db_str,
+        &alolite_common::keyring_store::MasterKeyStore::default(),
+    )
+    .unwrap();
     let saved = store.messages_for("peer-hist-1", 10).unwrap();
     assert_eq!(saved.len(), 2);
     assert!(saved
@@ -431,7 +435,7 @@ async fn set_call_muted_and_held_update_snapshot_and_emit_events() {
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -497,7 +501,7 @@ async fn set_call_devices_stores_normalized_selection() {
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -571,7 +575,7 @@ async fn outgoing_call_transitions_ringing_connecting_active_with_init_response_
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -696,7 +700,7 @@ async fn outgoing_call_ends_when_init_response_fails() {
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -783,7 +787,7 @@ async fn forged_srtp_increments_drop_counter_and_does_not_reset_watchdog() {
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -832,8 +836,8 @@ async fn forged_srtp_increments_drop_counter_and_does_not_reset_watchdog() {
             magic: 0x00,
             sender_role: 0,
             call_id: 7003,
-            kind: crate::protocol::call::P2pKind::Audio,
-            body: crate::protocol::call::zrtp::P2pBody::Media(vec![
+            kind: alolite_protocol::call::P2pKind::Audio,
+            body: alolite_protocol::call::zrtp::P2pBody::Media(vec![
                 0x80, 111, 0, i as u8, 0, 0, 0, 0, 0, 0, 0, 1, 0xaa, 0xbb,
             ]),
         };
@@ -923,7 +927,7 @@ async fn init_call_uses_32bit_media_uids_and_ignores_late_echo_replies() {
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -990,7 +994,7 @@ async fn incoming_401_then_402_answer_closes_silently_and_suppresses_late_401_re
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -1046,7 +1050,7 @@ async fn conf_mute_audio_updates_peer_muted_and_settings_sync_devices() {
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+        alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -1287,7 +1291,7 @@ async fn voice_call_capability_guard_allows_null_mode_and_gates_system_mode() {
         None,
         Arc::clone(&sink) as Arc<dyn CoreEventSink>,
     ));
-    let supported = crate::services::call_media::is_voice_call_supported();
+    let supported = alolite_call_media::is_voice_call_supported();
     assert_eq!(sys_mgr.ensure_voice_call_supported().is_ok(), supported);
     if !supported {
         assert!(sys_mgr

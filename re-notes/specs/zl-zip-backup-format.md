@@ -3,7 +3,7 @@
 Domain: zl-zip-backup
 Last verified: 2026-12-04
 Status: Reference
-Evidence tags: **[O]** Observed from Zalo PC `26.11.20` export/import pipeline, **[V]** Cross-verified against `crates/alolite-core/src/protocol/auth/login.rs`, **[I]** Inferred from surrounding container structure.
+Evidence tags: **[O]** Observed from Zalo PC `26.11.20` export/import pipeline, **[V]** Cross-verified against `crates/alolite-protocol/src/auth/login.rs`, **[I]** Inferred from surrounding container structure.
 
 > **Clean-Room Compliance Notice (`docs/standards/compliance-and-ip.md`):** This specification documents the clean-room container layout, cryptographic key derivation inputs, restore scope validation rules, and media attachment path mapping for local Zalo PC `.zl.zip` backup archives (`#253`). No proprietary binaries, verbatim source extracts, bundle hashes, or user PII are included.
 
@@ -30,7 +30,7 @@ Despite the `.zl.zip` / `.zip` file extension, a Zalo PC local backup archive is
 | **Passphrase (`UIN`)** | `data.dkey`               | Direct UTF-8 input to container AES-256-CBC KDF and legacy `.zb` XOR |
 | **Account ID (`uid`)** | `data.uid`                | Top-level TAR directory name (`<uid>/`) and DB dump filename prefix  |
 
-> **Implementation note (`crates/alolite-core/src/protocol/auth/login.rs`) [V]**: `alolite-core` currently resolves `LoginInfo::dkey()` with precedence `uid > userId > ... > dkey`. For `.zl.zip` decryption, implementations must preserve raw `data.dkey` separately from `data.uid` whenever the two values differ.
+> **Implementation note (`crates/alolite-protocol/src/auth/login.rs`) [V]**: `alolite-core` currently resolves `LoginInfo::dkey()` with precedence `uid > userId > ... > dkey`. For `.zl.zip` decryption, implementations must preserve raw `data.dkey` separately from `data.uid` whenever the two values differ.
 
 ### 2.2 Container Cipher Parameters
 

@@ -5,18 +5,18 @@ use std::sync::Arc;
 use super::mutations::{SessionThreadMutationTransport, ThreadMutationTransport};
 use super::prefs::{resolve_mute_state, ThreadPresentationPatch};
 use super::thread_id_aliases;
-use crate::clock::{normalize_ts_ms, unix_now};
 use crate::core::engine::lifecycle::AtomicFlagGuard;
 use crate::core::engine::store_handle::StoreError;
 use crate::core::engine::CoreEngine;
 use crate::core::events::CoreEvent;
-use crate::protocol::messaging::threads::{
+use alolite_common::clock::{normalize_ts_ms, unix_now};
+use alolite_protocol::messaging::threads::{
     ArchivedChatSnapshot, PinnedControlEvent, PinnedThreadRef,
 };
-use crate::protocol::messaging::unread::{ManualUnreadMark, MuteSnapshot};
-use crate::protocol::messaging::Thread;
-use crate::protocol::session::{Session, SessionError, SessionStatus};
-use crate::storage::{
+use alolite_protocol::messaging::unread::{ManualUnreadMark, MuteSnapshot};
+use alolite_protocol::messaging::Thread;
+use alolite_protocol::session::{Session, SessionError, SessionStatus};
+use alolite_storage::{
     canonical_outbox_entity_id, OutboxMutationPayload, OutboxOp, PendingMutation,
 };
 
@@ -276,7 +276,10 @@ impl CoreEngine {
             Ok(rows) => rows,
             Err(StoreError::StaleEpoch) => return report,
             Err(StoreError::Storage(err)) => {
-                crate::logger::log_error("core::outbox", &format!("list pending mutations: {err}"));
+                alolite_common::logger::log_error(
+                    "core::outbox",
+                    &format!("list pending mutations: {err}"),
+                );
                 return report;
             }
         };
@@ -307,9 +310,9 @@ impl CoreEngine {
             }
             match decide_outbox_action(&entry, &server) {
                 OutboxDecision::DropStale { server_ts_ms } => {
-                    crate::logger::log_tag(
+                    alolite_common::logger::log_tag(
                         "core::outbox",
-                        crate::logger::LogLevel::Info,
+                        alolite_common::logger::LogLevel::Info,
                         &format!(
                             "dropping stale outbox {:?} for {} (server_ts_ms={} > client_updated_at_ms={})",
                             entry.op, entry.entity_id, server_ts_ms, entry.client_updated_at_ms
@@ -337,7 +340,7 @@ impl CoreEngine {
                                 )
                                 .await
                             {
-                                crate::logger::log_error(
+                                alolite_common::logger::log_error(
                                     "core::outbox",
                                     &format!("revert stale mark_unread: {err}"),
                                 );
@@ -552,7 +555,7 @@ impl CoreEngine {
                     Ok(v) => v,
                     Err(StoreError::StaleEpoch) => return false,
                     Err(StoreError::Storage(err)) => {
-                        crate::logger::log_error(
+                        alolite_common::logger::log_error(
                             "core::outbox",
                             &format!("load archived version: {err}"),
                         );
@@ -590,7 +593,7 @@ impl CoreEngine {
                                 Ok(()) => {}
                                 Err(StoreError::StaleEpoch) => return false,
                                 Err(StoreError::Storage(err)) => {
-                                    crate::logger::log_error(
+                                    alolite_common::logger::log_error(
                                         "core::outbox",
                                         &format!("save archived version: {err}"),
                                     );
@@ -633,7 +636,7 @@ impl CoreEngine {
                     return false;
                 }
                 let code = ack.err_code().unwrap_or(-1);
-                crate::logger::log_error(
+                alolite_common::logger::log_error(
                     "core::outbox",
                     &format!(
                         "dropping rejected outbox {:?} for {} (code={code})",
@@ -670,7 +673,7 @@ impl CoreEngine {
                         )
                         .await
                     {
-                        crate::logger::log_error(
+                        alolite_common::logger::log_error(
                             "core::outbox",
                             &format!("record attempt error: {store_err}"),
                         );
@@ -678,7 +681,7 @@ impl CoreEngine {
                     report.failed_transient += 1;
                     return false;
                 }
-                crate::logger::log_error(
+                alolite_common::logger::log_error(
                     "core::outbox",
                     &format!(
                         "dropping non-retryable outbox {:?} for {}: {err}",
@@ -710,7 +713,7 @@ impl CoreEngine {
             self.expire_session_during_reconcile(expected_uin, expected_epoch)
                 .await;
         } else {
-            crate::logger::log_error(
+            alolite_common::logger::log_error(
                 "core::outbox",
                 &format!("abort reconcile; {op_name}: {err}"),
             );
@@ -750,7 +753,10 @@ impl CoreEngine {
             )
             .await
         {
-            crate::logger::log_error("core::outbox", &format!("delete outbox entry: {err}"));
+            alolite_common::logger::log_error(
+                "core::outbox",
+                &format!("delete outbox entry: {err}"),
+            );
         }
     }
 
@@ -783,7 +789,10 @@ impl CoreEngine {
                     )
                     .await
                 {
-                    crate::logger::log_error("core::outbox", &format!("apply replayed pin: {err}"));
+                    alolite_common::logger::log_error(
+                        "core::outbox",
+                        &format!("apply replayed pin: {err}"),
+                    );
                 }
                 if !self
                     .store
@@ -820,7 +829,7 @@ impl CoreEngine {
                     )
                     .await
                 {
-                    crate::logger::log_error(
+                    alolite_common::logger::log_error(
                         "core::outbox",
                         &format!("apply replayed mute: {err}"),
                     );
@@ -852,7 +861,7 @@ impl CoreEngine {
                     .mark_thread_unread_for(expected_uin, expected_epoch, &entry.thread_id, *unread)
                     .await
                 {
-                    crate::logger::log_error(
+                    alolite_common::logger::log_error(
                         "core::outbox",
                         &format!("apply replayed mark_unread: {err}"),
                     );
@@ -893,7 +902,7 @@ impl CoreEngine {
                     )
                     .await
                 {
-                    crate::logger::log_error(
+                    alolite_common::logger::log_error(
                         "core::outbox",
                         &format!("apply replayed archived: {err}"),
                     );

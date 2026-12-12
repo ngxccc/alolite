@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::core::events::CoreEvent;
 use crate::core::ipc::CoreErrorDto;
-use crate::protocol::messaging::group_board::{
+use alolite_protocol::messaging::group_board::{
     delete_personal_todo as proto_delete_personal_todo,
     fetch_group_pinned_topics as proto_fetch_group_pinned_topics,
     list_group_board as proto_list_group_board, list_group_reminders as proto_list_group_reminders,
@@ -23,9 +23,9 @@ use crate::protocol::messaging::group_board::{
     ReminderResponses, SaveGroupTopicRequest, SaveOneOnOneReminderRequest, SavePersonalTodoRequest,
     UpdateGroupPinsRequest,
 };
-use crate::protocol::messaging::threads::{fetch_pinned_topics, ChatMessage, Thread};
-use crate::protocol::session::Session;
-use crate::protocol::wire::strip_group_prefix;
+use alolite_protocol::messaging::threads::{fetch_pinned_topics, ChatMessage, Thread};
+use alolite_protocol::session::Session;
+use alolite_protocol::wire::strip_group_prefix;
 
 use super::CoreEngine;
 
@@ -66,7 +66,7 @@ impl CoreEngine {
         &self,
         action: &str,
         scope_id: Option<String>,
-        reason: crate::common::error::CoreErrorReason,
+        reason: alolite_common::error::CoreErrorReason,
         msg: impl Into<String>,
     ) -> CoreErrorDto {
         let error = msg.into();
@@ -78,7 +78,7 @@ impl CoreEngine {
             params: None,
         });
         CoreErrorDto::with_reason(
-            crate::common::error::CoreErrorCode::InvalidInput,
+            alolite_common::error::CoreErrorCode::InvalidInput,
             reason,
             error,
         )
@@ -93,7 +93,7 @@ impl CoreEngine {
         err: &anyhow::Error,
     ) -> CoreErrorDto {
         let dto = CoreErrorDto::from_anyhow_ref(err);
-        crate::logger::log_error(&format!("core::{action}"), &err.to_string());
+        alolite_common::logger::log_error(&format!("core::{action}"), &err.to_string());
         if self.store.matches_account_epoch(start_uin, start_epoch) {
             self.emit(CoreEvent::BoardActionFailed {
                 action: action.into(),
@@ -140,7 +140,7 @@ impl CoreEngine {
                 }
             }
             Err(err) => {
-                crate::logger::log_error("core::group_board::refresh", &err.to_string());
+                alolite_common::logger::log_error("core::group_board::refresh", &err.to_string());
             }
         }
         if sync_thread_pins {
@@ -163,7 +163,7 @@ impl CoreEngine {
         let pinned = match fetch_pinned_topics(s, thread_id, is_group).await {
             Ok(p) => p,
             Err(err) => {
-                crate::logger::log_error("core::group_board::sync_pins", &err.to_string());
+                alolite_common::logger::log_error("core::group_board::sync_pins", &err.to_string());
                 return;
             }
         };
@@ -189,7 +189,10 @@ impl CoreEngine {
                 }
             }
             Err(err) => {
-                crate::logger::log_error("core::group_board::persist_pins", &err.to_string());
+                alolite_common::logger::log_error(
+                    "core::group_board::persist_pins",
+                    &err.to_string(),
+                );
             }
         }
     }
@@ -305,7 +308,7 @@ impl CoreEngine {
             return Err(self.emit_board_invalid_reason(
                 "remove_group_topic",
                 scope_id,
-                crate::common::error::CoreErrorReason::InvalidBoardTopicId,
+                alolite_common::error::CoreErrorReason::InvalidBoardTopicId,
                 "invalid group id or board topic id",
             ));
         }
@@ -424,7 +427,7 @@ impl CoreEngine {
             return Err(self.emit_board_invalid_reason(
                 "list_reminder_responses",
                 scope_id,
-                crate::common::error::CoreErrorReason::InvalidReminderId,
+                alolite_common::error::CoreErrorReason::InvalidReminderId,
                 "invalid reminder id",
             ));
         }
@@ -462,7 +465,7 @@ impl CoreEngine {
             return Err(self.emit_board_invalid_reason(
                 "respond_to_reminder",
                 scope_id,
-                crate::common::error::CoreErrorReason::InvalidReminderId,
+                alolite_common::error::CoreErrorReason::InvalidReminderId,
                 "invalid group id or reminder id",
             ));
         }
@@ -582,7 +585,7 @@ impl CoreEngine {
             return Err(self.emit_board_invalid_reason(
                 "list_oneone_reminders",
                 scope_id,
-                crate::common::error::CoreErrorReason::InvalidOneOnOneThreadId,
+                alolite_common::error::CoreErrorReason::InvalidOneOnOneThreadId,
                 "invalid 1:1 conversation id",
             ));
         }
@@ -611,7 +614,7 @@ impl CoreEngine {
 
     async fn refresh_oneone_reminders(
         self: &Arc<Self>,
-        s: &crate::protocol::Session,
+        s: &alolite_protocol::Session,
         thread_id: String,
         start_uin: &str,
         start_epoch: u64,
@@ -629,14 +632,17 @@ impl CoreEngine {
                 }
             }
             Err(err) => {
-                crate::logger::log_error("core::oneone_reminders::refresh", &err.to_string());
+                alolite_common::logger::log_error(
+                    "core::oneone_reminders::refresh",
+                    &err.to_string(),
+                );
             }
         }
     }
 
     async fn refresh_personal_todos(
         self: &Arc<Self>,
-        s: &crate::protocol::Session,
+        s: &alolite_protocol::Session,
         start_uin: &str,
         start_epoch: u64,
     ) {
@@ -654,7 +660,10 @@ impl CoreEngine {
                 }
             }
             Err(err) => {
-                crate::logger::log_error("core::personal_todos::refresh", &err.to_string());
+                alolite_common::logger::log_error(
+                    "core::personal_todos::refresh",
+                    &err.to_string(),
+                );
             }
         }
     }
@@ -700,7 +709,7 @@ impl CoreEngine {
             return Err(self.emit_board_invalid_reason(
                 "remove_oneone_reminder",
                 scope_id,
-                crate::common::error::CoreErrorReason::InvalidReminderId,
+                alolite_common::error::CoreErrorReason::InvalidReminderId,
                 "invalid thread id or reminder id",
             ));
         }
@@ -792,7 +801,7 @@ impl CoreEngine {
             return Err(self.emit_board_invalid_reason(
                 "update_personal_todo_status",
                 scope_id,
-                crate::common::error::CoreErrorReason::InvalidTodoId,
+                alolite_common::error::CoreErrorReason::InvalidTodoId,
                 "invalid todo task id",
             ));
         }
@@ -800,7 +809,7 @@ impl CoreEngine {
             return Err(self.emit_board_invalid_reason(
                 "update_personal_todo_status",
                 scope_id,
-                crate::common::error::CoreErrorReason::InvalidTodoStatus,
+                alolite_common::error::CoreErrorReason::InvalidTodoStatus,
                 "invalid todo status",
             ));
         }
@@ -832,7 +841,7 @@ impl CoreEngine {
             return Err(self.emit_board_invalid_reason(
                 "delete_personal_todo",
                 scope_id,
-                crate::common::error::CoreErrorReason::InvalidTodoId,
+                alolite_common::error::CoreErrorReason::InvalidTodoId,
                 "invalid todo task id",
             ));
         }
@@ -861,7 +870,7 @@ mod tests {
     use super::*;
     use crate::core::events::{CoreEvent, CoreEventSink};
     use crate::core::ipc::CoreErrorCode;
-    use crate::protocol::messaging::group_board::BoardItemKind;
+    use alolite_protocol::messaging::group_board::BoardItemKind;
     use std::sync::Mutex;
 
     struct RecordingSink {
@@ -884,7 +893,7 @@ mod tests {
 
     fn build_engine() -> (Arc<CoreEngine>, Arc<RecordingSink>) {
         let session = Session::new(
-            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
             false,
             false,
         )

@@ -1,6 +1,6 @@
 use super::*;
-use crate::protocol::session::Session;
-use crate::storage::{MessageStore, StoredMessage};
+use alolite_protocol::session::Session;
+use alolite_storage::{MessageStore, StoredMessage};
 
 #[tokio::test]
 async fn core_engine_runs_ui_free_and_queries_sqlite_store() {
@@ -9,9 +9,13 @@ async fn core_engine_runs_ui_free_and_queries_sqlite_store() {
     let db_path = db_file.to_string_lossy().into_owned();
 
     {
-        let mut store = MessageStore::open(&db_path).unwrap();
+        let mut store = MessageStore::open_with_keyring(
+            &db_path,
+            &alolite_common::keyring_store::MasterKeyStore::default(),
+        )
+        .unwrap();
         store
-            .upsert_thread(&crate::storage::StoredThread {
+            .upsert_thread(&alolite_storage::StoredThread {
                 thread_id: "t_core".into(),
                 name: "Bob".into(),
                 is_group: false,
@@ -35,7 +39,7 @@ async fn core_engine_runs_ui_free_and_queries_sqlite_store() {
     }
 
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(dir.path()),
+        alolite_common::data_dir::AppPaths::new(dir.path()),
         false,
         false,
     )
@@ -74,7 +78,7 @@ async fn sync_phone_messages_emits_finished_error_when_already_running() {
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(dir.path()),
+        alolite_common::data_dir::AppPaths::new(dir.path()),
         false,
         false,
     )
@@ -117,10 +121,10 @@ async fn handle_ws_event_routes_through_pipeline_for_inv6_unreads_and_known_thre
 
     use serde_json::json;
 
-    use crate::protocol::messaging::Thread;
-    use crate::protocol::registry::ws;
-    use crate::protocol::session::LoginInfo;
-    use crate::protocol::socket::WsEvent;
+    use alolite_protocol::messaging::Thread;
+    use alolite_protocol::registry::ws;
+    use alolite_protocol::session::LoginInfo;
+    use alolite_protocol::socket::WsEvent;
 
     struct CollectSink(Arc<StdMutex<Vec<CoreEvent>>>);
     impl CoreEventSink for CollectSink {
@@ -136,7 +140,7 @@ async fn handle_ws_event_routes_through_pipeline_for_inv6_unreads_and_known_thre
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let mut session = Session::new(
-        crate::common::data_dir::AppPaths::new(dir.path()),
+        alolite_common::data_dir::AppPaths::new(dir.path()),
         false,
         false,
     )
@@ -214,10 +218,10 @@ async fn handle_ws_event_routes_through_pipeline_for_inv6_unreads_and_known_thre
 
 #[tokio::test]
 async fn bootstrap_snapshot_syncs_pin_mute_hide_from_engine_settings() {
-    use crate::common::data_dir::AppPaths;
-    use crate::protocol::messaging::Thread;
-    use crate::protocol::session::LoginInfo;
-    use crate::storage::save_threads_cache;
+    use alolite_common::data_dir::AppPaths;
+    use alolite_protocol::messaging::Thread;
+    use alolite_protocol::session::LoginInfo;
+    use alolite_storage::save_threads_cache;
 
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::new(dir.path());
@@ -253,12 +257,12 @@ async fn bootstrap_snapshot_syncs_pin_mute_hide_from_engine_settings() {
     };
     group.presentation.member_count = Some(2);
     group.presentation.members = vec![
-        crate::protocol::messaging::threads::SidebarMember {
+        alolite_protocol::messaging::threads::SidebarMember {
             id: "100".into(),
             name: "Tester".into(),
             avatar: None,
         },
-        crate::protocol::messaging::threads::SidebarMember {
+        alolite_protocol::messaging::threads::SidebarMember {
             id: "200".into(),
             name: "Member".into(),
             avatar: None,
@@ -289,11 +293,11 @@ async fn bootstrap_snapshot_syncs_pin_mute_hide_from_engine_settings() {
 
 #[tokio::test]
 async fn load_startup_session_and_bootstrap_snapshot_hydrate_session_and_threads_via_core_engine() {
-    use crate::common::data_dir::AppPaths;
     use crate::core::events::{CoreEvent, CoreEventSink};
-    use crate::protocol::messaging::Thread;
-    use crate::protocol::session::LoginInfo;
-    use crate::storage::{save_threads_cache, MessageStore, StoredMessage, StoredThread};
+    use alolite_common::data_dir::AppPaths;
+    use alolite_protocol::messaging::Thread;
+    use alolite_protocol::session::LoginInfo;
+    use alolite_storage::{save_threads_cache, MessageStore, StoredMessage, StoredThread};
 
     struct DesktopTestSink;
     impl CoreEventSink for DesktopTestSink {
@@ -330,8 +334,12 @@ async fn load_startup_session_and_bootstrap_snapshot_hydrate_session_and_threads
             ..Default::default()
         };
         save_threads_cache(&paths, "420042", &[thread]);
-        let db_path = crate::storage::db_path_for_account(&paths, "420042");
-        let mut store = MessageStore::open(&db_path).unwrap();
+        let db_path = alolite_storage::db_path_for_account(&paths, "420042");
+        let mut store = MessageStore::open_with_keyring(
+            &db_path,
+            &alolite_common::keyring_store::MasterKeyStore::default(),
+        )
+        .unwrap();
         store
             .upsert_thread(&StoredThread {
                 thread_id: "peer_start".into(),
@@ -383,8 +391,8 @@ async fn load_startup_session_and_bootstrap_snapshot_hydrate_session_and_threads
 
 #[tokio::test]
 async fn export_custom_stickers_template_runs_inside_core_engine() {
-    use crate::common::data_dir::AppPaths;
     use crate::core::stickers::load_custom_sticker_packs;
+    use alolite_common::data_dir::AppPaths;
 
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::new(dir.path());
@@ -407,9 +415,9 @@ async fn export_custom_stickers_template_runs_inside_core_engine() {
 
 #[tokio::test]
 async fn persist_call_audio_settings_serializes_without_blocking_or_session_lock_inv3_inv9() {
-    use crate::common::data_dir::AppPaths;
     use crate::core::events::{CoreEvent, CoreEventSink};
     use crate::core::settings::AppSettings;
+    use alolite_common::data_dir::AppPaths;
 
     struct DesktopTestSink;
     impl CoreEventSink for DesktopTestSink {
@@ -518,8 +526,8 @@ async fn settings_owner_does_not_block_caller_and_serializes_out_of_order_writes
 
 #[tokio::test]
 async fn builder_respects_explicit_app_paths_and_call_audio_mode() {
-    use crate::common::data_dir::AppPaths;
-    use crate::services::call_media::engine::CallAudioMode;
+    use alolite_call_media::engine::CallAudioMode;
+    use alolite_common::data_dir::AppPaths;
 
     let session_dir = tempfile::tempdir().unwrap();
     let explicit_dir = tempfile::tempdir().unwrap();
@@ -566,9 +574,9 @@ async fn builder_respects_explicit_app_paths_and_call_audio_mode() {
 
 #[tokio::test]
 async fn engine_autoreply_add_and_clear_allocate_monotonic_ids_and_persist() {
-    use crate::common::data_dir::AppPaths;
     use crate::core::autoreply::load_autoreply_rules;
-    use crate::services::call_media::engine::CallAudioMode;
+    use alolite_call_media::engine::CallAudioMode;
+    use alolite_common::data_dir::AppPaths;
 
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::new(dir.path());
@@ -621,7 +629,7 @@ async fn engine_autoreply_add_and_clear_allocate_monotonic_ids_and_persist() {
 async fn transfer_after_login_triggers_auto_sync_only_when_armed_and_matching_imei() {
     use std::sync::{Arc, Mutex as StdMutex};
 
-    use crate::protocol::sync::MobileSyncControlEvent;
+    use alolite_protocol::sync::MobileSyncControlEvent;
 
     struct CollectSink(Arc<StdMutex<Vec<CoreEvent>>>);
     impl CoreEventSink for CollectSink {
@@ -634,7 +642,7 @@ async fn transfer_after_login_triggers_auto_sync_only_when_armed_and_matching_im
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let mut session = Session::new(
-        crate::common::data_dir::AppPaths::new(dir.path()),
+        alolite_common::data_dir::AppPaths::new(dir.path()),
         false,
         false,
     )
@@ -729,7 +737,7 @@ async fn transfer_after_login_triggers_auto_sync_only_when_armed_and_matching_im
 
 #[tokio::test]
 async fn export_diagnostic_report_collects_scrubbed_logs_and_excludes_secrets() {
-    use crate::common::data_dir::AppPaths;
+    use alolite_common::data_dir::AppPaths;
 
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::new(dir.path());
@@ -804,13 +812,13 @@ async fn switch_account_isolates_threads_db_cookies_and_drops_stale_ws_events() 
     use reqwest::cookie::CookieStore;
     use serde_json::json;
 
-    use crate::common::data_dir::AppPaths;
     use crate::core::events::{CoreEvent, CoreEventSink};
-    use crate::protocol::messaging::Thread;
-    use crate::protocol::registry::ws;
-    use crate::protocol::session::LoginInfo;
-    use crate::protocol::socket::WsEvent;
-    use crate::storage::{save_threads_cache, MessageStore, StoredMessage, StoredThread};
+    use alolite_common::data_dir::AppPaths;
+    use alolite_protocol::messaging::Thread;
+    use alolite_protocol::registry::ws;
+    use alolite_protocol::session::LoginInfo;
+    use alolite_protocol::socket::WsEvent;
+    use alolite_storage::{save_threads_cache, MessageStore, StoredMessage, StoredThread};
 
     struct CollectSink(Arc<StdMutex<Vec<CoreEvent>>>);
     impl CoreEventSink for CollectSink {
@@ -873,8 +881,12 @@ async fn switch_account_isolates_threads_db_cookies_and_drops_stale_ws_events() 
                 ..Default::default()
             }],
         );
-        let db_path = crate::storage::db_path_for_account(&paths, uin);
-        let mut store = MessageStore::open(&db_path).unwrap();
+        let db_path = alolite_storage::db_path_for_account(&paths, uin);
+        let mut store = MessageStore::open_with_keyring(
+            &db_path,
+            &alolite_common::keyring_store::MasterKeyStore::default(),
+        )
+        .unwrap();
         store
             .upsert_thread(&StoredThread {
                 thread_id: tid.into(),
@@ -990,7 +1002,11 @@ async fn switch_account_isolates_threads_db_cookies_and_drops_stale_ws_events() 
     assert_eq!(b_msgs[0].msg_id, "m_b_1");
 
     // 4. Account A's own DB remains intact.
-    let db_a = MessageStore::open(paths.account_history_db("1001")).unwrap();
+    let db_a = MessageStore::open_with_keyring(
+        paths.account_history_db("1001"),
+        &alolite_common::keyring_store::MasterKeyStore::default(),
+    )
+    .unwrap();
     let a_msgs = db_a.messages_for("thread_a", 10).unwrap();
     assert_eq!(a_msgs.len(), 1);
     assert_eq!(a_msgs[0].msg_id, "m_a_1");
@@ -1000,10 +1016,10 @@ async fn switch_account_isolates_threads_db_cookies_and_drops_stale_ws_events() 
 async fn gif_commands_respect_settings_and_auth_without_network() {
     use std::sync::{Arc, Mutex as StdMutex};
 
-    use crate::common::data_dir::AppPaths;
     use crate::core::events::{CoreEvent, CoreEventSink};
     use crate::core::ipc::{CoreCommand, CoreErrorCode, CoreEventDto};
-    use crate::protocol::messaging::GifItem;
+    use alolite_common::data_dir::AppPaths;
+    use alolite_protocol::messaging::GifItem;
 
     struct CollectSink(Arc<StdMutex<Vec<CoreEvent>>>);
     impl CoreEventSink for CollectSink {
@@ -1118,10 +1134,10 @@ fn core_engine_instances_have_isolated_privacy_policies() {
 async fn auth_post_rpc_guards_reject_stale_apply_after_logout_or_switch_account() {
     use serde_json::json;
 
-    use crate::protocol::auth::login::LoginConfigWireData;
-    use crate::protocol::session::server_info::ServerInfoWireData;
-    use crate::protocol::session::LoginInfo;
-    use crate::protocol::wire::WireData;
+    use alolite_protocol::auth::login::LoginConfigWireData;
+    use alolite_protocol::session::server_info::ServerInfoWireData;
+    use alolite_protocol::session::LoginInfo;
+    use alolite_protocol::wire::WireData;
 
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::new(dir.path());
@@ -1267,8 +1283,8 @@ impl CoreEventSink for TestEventSink {
 
 #[tokio::test]
 async fn handle_expired_session_for_epoch_deduplicates_concurrent_600_at_same_epoch() {
-    use crate::common::data_dir::AppPaths;
-    use crate::protocol::session::LoginInfo;
+    use alolite_common::data_dir::AppPaths;
+    use alolite_protocol::session::LoginInfo;
 
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::new(dir.path());
@@ -1328,8 +1344,8 @@ async fn handle_expired_session_for_epoch_deduplicates_concurrent_600_at_same_ep
 
 #[tokio::test]
 async fn handle_rpc_expiry_if_needed_ignores_stale_epoch_and_non_expired_errors() {
-    use crate::common::data_dir::AppPaths;
-    use crate::protocol::session::{LoginInfo, SessionError};
+    use alolite_common::data_dir::AppPaths;
+    use alolite_protocol::session::{LoginInfo, SessionError};
 
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::new(dir.path());
@@ -1385,8 +1401,8 @@ async fn handle_rpc_expiry_if_needed_ignores_stale_epoch_and_non_expired_errors(
 
 #[tokio::test]
 async fn logout_is_idempotent_and_preserves_saved_account_snapshot() {
-    use crate::common::data_dir::AppPaths;
-    use crate::protocol::session::LoginInfo;
+    use alolite_common::data_dir::AppPaths;
+    use alolite_protocol::session::LoginInfo;
 
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::new(dir.path());
@@ -1441,8 +1457,8 @@ async fn logout_is_idempotent_and_preserves_saved_account_snapshot() {
 
 #[tokio::test]
 async fn wipe_local_data_preserves_login_while_draining_tasks_and_resetting_poll_state_inv6() {
-    use crate::common::data_dir::AppPaths;
-    use crate::protocol::session::LoginInfo;
+    use alolite_common::data_dir::AppPaths;
+    use alolite_protocol::session::LoginInfo;
 
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::new(dir.path());
@@ -1513,8 +1529,8 @@ async fn wipe_local_data_preserves_login_while_draining_tasks_and_resetting_poll
 
 #[tokio::test]
 async fn reset_app_data_removes_all_files_and_resets_session_to_logged_out() {
-    use crate::common::data_dir::AppPaths;
-    use crate::protocol::session::LoginInfo;
+    use alolite_common::data_dir::AppPaths;
+    use alolite_protocol::session::LoginInfo;
 
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::new(dir.path());
@@ -1563,7 +1579,8 @@ async fn reset_app_data_removes_all_files_and_resets_session_to_logged_out() {
 async fn apply_login_info_guarded_hydrates_qr_confirm_session_before_secret_key_exists() {
     use serde_json::json;
 
-    use crate::protocol::auth::qr::{QrConfirmResult, QrLogin};
+    use alolite_protocol::auth::login::{apply_login_config, LoginConfigWireData};
+    use alolite_protocol::wire::WireData;
 
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::new(dir.path());
@@ -1575,18 +1592,13 @@ async fn apply_login_info_guarded_hydrates_qr_confirm_session_before_secret_key_
         .build();
 
     // Post-qr::confirm state has `zpw_sek` + `login.uin` but not `zpw_enk` (`secret_key`) yet.
-    let confirmed = QrConfirmResult::new(
-        "fixture_sek_qr".into(),
-        json!({
-            "error_code": 0,
-            "data": {
-                "uid": "10001234567890123"
-            }
-        }),
-    );
     {
         let mut s = engine.lock_session();
-        confirmed.apply_to_session(&mut s, &QrLogin::default());
+        s.set_zpw_sek("fixture_sek_qr".into());
+        let cfg = LoginConfigWireData::from_value(&json!({
+            "uid": "10001234567890123"
+        }));
+        apply_login_config(&mut s, &cfg);
         assert!(
             !s.has_live_credentials(),
             "secret_key is still absent until getLoginInfo runs"
@@ -1676,7 +1688,7 @@ async fn emit_login_failed_if_pending_notifies_only_when_session_not_logged_out(
 async fn check_url_safety_short_circuits_invalid_scheme_without_network() {
     let dir = tempfile::tempdir().unwrap();
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(dir.path()),
+        alolite_common::data_dir::AppPaths::new(dir.path()),
         false,
         false,
     )
@@ -1701,7 +1713,7 @@ async fn check_url_safety_short_circuits_invalid_scheme_without_network() {
 
     assert_eq!(
         res.verdict,
-        crate::protocol::messaging::UrlSafetyVerdict::InvalidScheme
+        alolite_protocol::messaging::UrlSafetyVerdict::InvalidScheme
     );
     assert!(!called.load(Ordering::SeqCst));
 }
@@ -1710,7 +1722,7 @@ async fn check_url_safety_short_circuits_invalid_scheme_without_network() {
 async fn check_url_safety_caches_safe_and_unsafe_verdicts() {
     let dir = tempfile::tempdir().unwrap();
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(dir.path()),
+        alolite_common::data_dir::AppPaths::new(dir.path()),
         false,
         false,
     )
@@ -1734,7 +1746,7 @@ async fn check_url_safety_caches_safe_and_unsafe_verdicts() {
         .await;
     assert_eq!(
         first.verdict,
-        crate::protocol::messaging::UrlSafetyVerdict::Unsafe
+        alolite_protocol::messaging::UrlSafetyVerdict::Unsafe
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
@@ -1752,7 +1764,7 @@ async fn check_url_safety_caches_safe_and_unsafe_verdicts() {
         .await;
     assert_eq!(
         second.verdict,
-        crate::protocol::messaging::UrlSafetyVerdict::Unsafe
+        alolite_protocol::messaging::UrlSafetyVerdict::Unsafe
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
@@ -1761,7 +1773,7 @@ async fn check_url_safety_caches_safe_and_unsafe_verdicts() {
 async fn check_url_safety_falls_back_open_on_timeout_without_caching() {
     let dir = tempfile::tempdir().unwrap();
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(dir.path()),
+        alolite_common::data_dir::AppPaths::new(dir.path()),
         false,
         false,
     )
@@ -1783,7 +1795,7 @@ async fn check_url_safety_falls_back_open_on_timeout_without_caching() {
         .await;
     assert_eq!(
         timed_out.verdict,
-        crate::protocol::messaging::UrlSafetyVerdict::FallbackOpen
+        alolite_protocol::messaging::UrlSafetyVerdict::FallbackOpen
     );
 
     // Timeout must not be cached, so a subsequent fast response is honored.
@@ -1796,7 +1808,7 @@ async fn check_url_safety_falls_back_open_on_timeout_without_caching() {
         .await;
     assert_eq!(
         retry.verdict,
-        crate::protocol::messaging::UrlSafetyVerdict::Unsafe
+        alolite_protocol::messaging::UrlSafetyVerdict::Unsafe
     );
 }
 
@@ -1804,7 +1816,7 @@ async fn check_url_safety_falls_back_open_on_timeout_without_caching() {
 async fn check_url_safety_falls_back_open_on_error_without_caching() {
     let dir = tempfile::tempdir().unwrap();
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(dir.path()),
+        alolite_common::data_dir::AppPaths::new(dir.path()),
         false,
         false,
     )
@@ -1823,7 +1835,7 @@ async fn check_url_safety_falls_back_open_on_error_without_caching() {
         .await;
     assert_eq!(
         errored.verdict,
-        crate::protocol::messaging::UrlSafetyVerdict::FallbackOpen
+        alolite_protocol::messaging::UrlSafetyVerdict::FallbackOpen
     );
 
     let retry = engine
@@ -1835,7 +1847,7 @@ async fn check_url_safety_falls_back_open_on_error_without_caching() {
         .await;
     assert_eq!(
         retry.verdict,
-        crate::protocol::messaging::UrlSafetyVerdict::Safe
+        alolite_protocol::messaging::UrlSafetyVerdict::Safe
     );
 }
 
@@ -1843,7 +1855,7 @@ async fn check_url_safety_falls_back_open_on_error_without_caching() {
 async fn check_url_safety_falls_back_open_when_logged_out() {
     let dir = tempfile::tempdir().unwrap();
     let session = Session::new(
-        crate::common::data_dir::AppPaths::new(dir.path()),
+        alolite_common::data_dir::AppPaths::new(dir.path()),
         false,
         false,
     )
@@ -1856,13 +1868,13 @@ async fn check_url_safety_falls_back_open_when_logged_out() {
     let safe_fallback = engine.check_url_safety("https://example.com").await;
     assert_eq!(
         safe_fallback.verdict,
-        crate::protocol::messaging::UrlSafetyVerdict::FallbackOpen
+        alolite_protocol::messaging::UrlSafetyVerdict::FallbackOpen
     );
 
     let invalid = engine.check_url_safety("file:///etc/passwd").await;
     assert_eq!(
         invalid.verdict,
-        crate::protocol::messaging::UrlSafetyVerdict::InvalidScheme
+        alolite_protocol::messaging::UrlSafetyVerdict::InvalidScheme
     );
 }
 
@@ -1871,11 +1883,11 @@ async fn bootstrap_snapshot_returns_under_one_second_when_profile_and_group_host
     use std::net::TcpListener;
     use std::time::{Duration, Instant};
 
-    use crate::common::data_dir::AppPaths;
-    use crate::common::keyring_store::{InMemoryKeyringBackend, MasterKeyStore};
-    use crate::protocol::messaging::Thread;
-    use crate::protocol::session::LoginInfo;
-    use crate::storage::{save_threads_cache, MessageStore, StoredMessage, StoredThread};
+    use alolite_common::data_dir::AppPaths;
+    use alolite_common::keyring_store::{InMemoryKeyringBackend, MasterKeyStore};
+    use alolite_protocol::messaging::Thread;
+    use alolite_protocol::session::LoginInfo;
+    use alolite_storage::{save_threads_cache, MessageStore, StoredMessage, StoredThread};
 
     // Blackhole listener: accepts TCP connections and intentionally stalls without replying.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1908,7 +1920,7 @@ async fn bootstrap_snapshot_returns_under_one_second_when_profile_and_group_host
         ..Default::default()
     };
     save_threads_cache(&paths, "777001", &[thread]);
-    let db_path = crate::storage::db_path_for_account(&paths, "777001");
+    let db_path = alolite_storage::db_path_for_account(&paths, "777001");
     {
         let mut store = MessageStore::open_with_keyring(&db_path, &key_store).unwrap();
         store
@@ -1962,11 +1974,11 @@ async fn bootstrap_snapshot_returns_under_one_second_when_profile_and_group_host
 
 #[tokio::test]
 async fn persist_resolved_names_subset_preserves_already_resolved_cached_threads() {
-    use crate::common::data_dir::AppPaths;
-    use crate::common::keyring_store::{InMemoryKeyringBackend, MasterKeyStore};
-    use crate::protocol::messaging::Thread;
-    use crate::protocol::session::LoginInfo;
-    use crate::storage::{load_threads_cache, save_threads_cache};
+    use alolite_common::data_dir::AppPaths;
+    use alolite_common::keyring_store::{InMemoryKeyringBackend, MasterKeyStore};
+    use alolite_protocol::messaging::Thread;
+    use alolite_protocol::session::LoginInfo;
+    use alolite_storage::{load_threads_cache, save_threads_cache};
 
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::new(dir.path());

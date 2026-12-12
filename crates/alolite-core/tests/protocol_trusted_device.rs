@@ -4,7 +4,7 @@
     reason = "Integration test helpers"
 )]
 
-use alolite_core::protocol::auth::trust::*;
+use alolite_protocol::auth::trust::*;
 
 fn hex(s: &str) -> Vec<u8> {
     s.as_bytes()

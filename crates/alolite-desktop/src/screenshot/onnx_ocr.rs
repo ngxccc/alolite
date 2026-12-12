@@ -186,7 +186,7 @@ pub fn ocr_cache_dir() -> Result<PathBuf, OcrError> {
 }
 
 fn ensure_private_cache_dir(dir: &Path) -> Result<(), OcrError> {
-    alolite_core::data_dir::ensure_private_dir_strict(dir).map_err(|err| {
+    alolite_common::data_dir::ensure_private_dir_strict(dir).map_err(|err| {
         OcrError::ExecutionFailed(format!("Không thể chuẩn bị thư mục cache OCR: {err}"))
     })
 }

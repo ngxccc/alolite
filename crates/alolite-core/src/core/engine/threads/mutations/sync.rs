@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use super::{SessionThreadMutationTransport, ThreadMutationTransport};
-use crate::clock::normalize_ts_ms;
 use crate::core::engine::store_handle::StoreError;
 use crate::core::engine::threads::prefs::{
     compute_hidden_control_diff, compute_hidden_diff, compute_pinned_control_diff,
@@ -9,11 +8,12 @@ use crate::core::engine::threads::prefs::{
 };
 use crate::core::engine::CoreEngine;
 use crate::core::events::CoreEvent;
-use crate::protocol::messaging::threads::{
+use alolite_common::clock::normalize_ts_ms;
+use alolite_protocol::messaging::threads::{
     HiddenChatControlEvent, HiddenChatSnapshot, PinnedControlEvent, PinnedThreadRef,
 };
-use crate::protocol::session::Session;
-use crate::storage::{canonical_outbox_entity_id, OutboxOp};
+use alolite_protocol::session::Session;
+use alolite_storage::{canonical_outbox_entity_id, OutboxOp};
 
 impl CoreEngine {
     pub(in crate::core::engine) async fn sync_pinned_conversations(
@@ -50,7 +50,10 @@ impl CoreEngine {
                     .await;
             }
             Err(e) => {
-                crate::logger::log_error("core::sync_pinned_conversations", &e.to_string());
+                alolite_common::logger::log_error(
+                    "core::sync_pinned_conversations",
+                    &e.to_string(),
+                );
             }
         }
     }
@@ -180,7 +183,10 @@ impl CoreEngine {
                     .await;
             }
             Err(e) => {
-                crate::logger::log_error("core::sync_hidden_conversations", &e.to_string());
+                alolite_common::logger::log_error(
+                    "core::sync_hidden_conversations",
+                    &e.to_string(),
+                );
             }
         }
     }
@@ -369,7 +375,7 @@ impl CoreEngine {
                     .prune_stale_outbox_mutations_for(expected_uin, expected_epoch, stale_pin_keys)
                     .await
                 {
-                    crate::logger::log_error(
+                    alolite_common::logger::log_error(
                         "core::outbox",
                         &format!("prune stale pin outbox: {err}"),
                     );
@@ -418,7 +424,7 @@ impl CoreEngine {
                 .prune_stale_outbox_mutations_for(expected_uin, expected_epoch, stale_outbox_keys)
                 .await
             {
-                crate::logger::log_error(
+                alolite_common::logger::log_error(
                     "core::outbox",
                     &format!("prune stale mute outbox: {err}"),
                 );
@@ -467,7 +473,7 @@ impl CoreEngine {
                 .apply_thread_presentation_patches_for(expected_uin, expected_epoch, patches)
                 .await
             {
-                crate::logger::log_error("core::apply_mute_events", &err.to_string());
+                alolite_common::logger::log_error("core::apply_mute_events", &err.to_string());
             }
             self.emit(CoreEvent::MuteEventsReceived(normalized_events));
         }

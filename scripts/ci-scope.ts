@@ -135,7 +135,13 @@ export function classifyChangedPaths(paths: readonly string[]): CiScope {
     }
 
     if (
+      filePath.startsWith("crates/alolite-common/") ||
+      filePath.startsWith("crates/alolite-protocol/") ||
+      filePath.startsWith("crates/alolite-services/") ||
+      filePath.startsWith("crates/alolite-storage/") ||
+      filePath.startsWith("crates/alolite-call-media/") ||
       filePath.startsWith("crates/alolite-core/") ||
+      filePath.startsWith("crates/alolite-mcp/") ||
       filePath.startsWith("crates/alolite-deepfilternet/")
     ) {
       coreMcp = true;

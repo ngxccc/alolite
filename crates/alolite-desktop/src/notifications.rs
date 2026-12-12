@@ -6,8 +6,9 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use alolite_core::protocol::messaging::Thread;
-use alolite_core::{logger, AppSettings, CoreEvent};
+use alolite_common::logger;
+use alolite_core::{AppSettings, CoreEvent};
+use alolite_protocol::messaging::Thread;
 use tauri::{AppHandle, Emitter, Manager};
 #[cfg(not(target_os = "linux"))]
 use tauri_plugin_notification::NotificationExt;
@@ -788,7 +789,7 @@ async fn play_linux_notification_sound(app: &AppHandle) {
     static LAST_PLAYED_MS: AtomicU64 = AtomicU64::new(0);
     static CHIME_PATH: OnceCell<Option<PathBuf>> = OnceCell::const_new();
 
-    let now_ms = alolite_core::clock::now_ms();
+    let now_ms = alolite_common::clock::now_ms();
     let prev = LAST_PLAYED_MS.load(Ordering::Relaxed);
     if now_ms.saturating_sub(prev) < SOUND_COOLDOWN_MS {
         return;

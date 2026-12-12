@@ -98,7 +98,7 @@ fn dylib_sha256_path_for(dylib_path: &Path) -> Option<PathBuf> {
 }
 
 fn ensure_private_dir(dir: &Path) -> Result<(), OcrError> {
-    alolite_core::data_dir::ensure_private_dir_strict(dir).map_err(|err| {
+    alolite_common::data_dir::ensure_private_dir_strict(dir).map_err(|err| {
         OcrError::ExecutionFailed(format!("Không thể chuẩn bị thư mục ONNX Runtime: {err}"))
     })
 }
@@ -145,7 +145,7 @@ async fn write_private_file_atomic(
 pub fn verify_runtime_dylib_before_load(runtime_path: &Path) -> Result<(), OcrError> {
     if let Some(override_path) = std::env::var_os("ORT_DYLIB_PATH") {
         if Path::new(&override_path) == runtime_path {
-            let is_file = alolite_core::data_dir::is_regular_file(runtime_path);
+            let is_file = alolite_common::data_dir::is_regular_file(runtime_path);
             return if is_file {
                 Ok(())
             } else {
@@ -175,7 +175,7 @@ fn verify_managed_dylib_with_expected_archive_sha(
             "Đường dẫn SHA-256 thư viện ONNX Runtime không hợp lệ.".to_string(),
         )
     })?;
-    alolite_core::data_dir::verify_regular_file_with_sidecar_sha256(
+    alolite_common::data_dir::verify_regular_file_with_sidecar_sha256(
         dylib_path,
         Some((&archive_marker_path, expected_archive_sha256)),
         &dylib_sha_path,

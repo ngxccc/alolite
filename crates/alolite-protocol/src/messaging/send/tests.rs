@@ -1,0 +1,957 @@
+use super::*;
+use crate::messaging::links::{send_link_message_with_client_id, LinkMetadata};
+use crate::messaging::threads::ChatMessage;
+use serde_json::json;
+
+#[test]
+fn request_ids_are_unique_when_sends_share_a_clock_tick() {
+    let ids: Vec<_> = (0..10_000).map(|_| next_client_message_id()).collect();
+    assert!(ids.windows(2).all(|ids| ids[0] < ids[1]));
+}
+
+#[tokio::test]
+async fn request_client_id_survives_send_variants_and_fallbacks() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = format!("http://{}", listener.local_addr().unwrap());
+    let fixture = std::thread::spawn(move || {
+        let mut requests = Vec::new();
+        for _ in 0..9 {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut headers = Vec::new();
+            while !headers.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte).unwrap();
+                headers.push(byte[0]);
+                assert!(headers.len() < 16_384);
+            }
+            let headers = String::from_utf8(headers).unwrap();
+            let size: usize = headers
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse().unwrap())
+                })
+                .unwrap();
+            let mut body = vec![0; size];
+            stream.read_exact(&mut body).unwrap();
+            let query = reqwest::Url::parse(&format!(
+                "http://fixture.invalid/?{}",
+                String::from_utf8(body).unwrap()
+            ))
+            .unwrap();
+            let encrypted = query
+                .query_pairs()
+                .find(|(key, _)| key == "params")
+                .unwrap()
+                .1
+                .into_owned();
+            let body: Value =
+                serde_json::from_str(&crate::crypto::decode_aes(&[7; 32], &encrypted).unwrap())
+                    .unwrap();
+            let path = headers
+                .lines()
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .to_string();
+            let fail = path.contains("/link?") || path.contains("/quote?");
+            requests.push((path, body));
+            let response = if fail {
+                r#"{"error_code":114}"#
+            } else {
+                r#"{"error_code":0,"data":{"msgId":"server-a"}}"#
+            };
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                response.len(),
+                response
+            )
+            .unwrap();
+        }
+        requests
+    });
+    let mut session = Session::new(
+        alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+    )
+    .unwrap();
+    session.login = Some(crate::session::LoginInfo::default());
+    session.secret_key = Some(vec![7; 32]);
+    session.domains.chat = host.clone();
+    session.domains.group = host;
+    let client_id = 1_793_425_680_123;
+    send_message_with_client_id(&session, "contact-1", "Text", client_id)
+        .await
+        .unwrap();
+    send_group_message_with_client_id(&session, "group-1", "Text", client_id)
+        .await
+        .unwrap();
+    send_link_message_with_client_id(
+        &session,
+        "contact-1",
+        "Text",
+        &LinkMetadata {
+            url: "https://example.invalid/link".into(),
+            title: "Title".into(),
+            desc: String::new(),
+            thumb: String::new(),
+            src: String::new(),
+        },
+        false,
+        client_id,
+    )
+    .await
+    .unwrap();
+    send_sticker_with_client_id(&session, "contact-1", 1, 2, 7, false, client_id)
+        .await
+        .unwrap();
+    send_quote_message_with_client_id(
+        &session,
+        "contact-1",
+        "Text",
+        &ChatMessage {
+            id: "server-quote".into(),
+            ..Default::default()
+        },
+        false,
+        client_id,
+    )
+    .await
+    .unwrap();
+    forward_message_with_client_id(
+        &session,
+        "contact-1",
+        false,
+        &ChatMessage {
+            text: "Forward".into(),
+            ..Default::default()
+        },
+        client_id,
+    )
+    .await
+    .unwrap();
+    forward_message_with_client_id(
+        &session,
+        "contact-1",
+        false,
+        &ChatMessage {
+            sticker_id: Some(1),
+            ..Default::default()
+        },
+        client_id,
+    )
+    .await
+    .unwrap();
+    let requests = fixture.join().unwrap();
+    assert_eq!(requests.len(), 9);
+    for (_, body) in requests {
+        assert_eq!(body["clientId"], json!(client_id));
+    }
+}
+
+#[tokio::test]
+async fn send_and_message_mutations_fail_over_on_404_and_decrypt() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    let spawn = |responses: Vec<(u16, String)>| {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        let h = std::thread::spawn(move || {
+            let mut paths = Vec::new();
+            for (status, body) in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut raw = Vec::new();
+                while !raw.ends_with(b"\r\n\r\n") {
+                    let mut b = [0u8];
+                    stream.read_exact(&mut b).unwrap();
+                    raw.push(b[0]);
+                }
+                let head = String::from_utf8(raw).unwrap();
+                let target = head
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap()
+                    .to_string();
+                let clen: usize = head
+                    .lines()
+                    .find_map(|l| {
+                        let (k, v) = l.split_once(':')?;
+                        k.eq_ignore_ascii_case("content-length")
+                            .then(|| v.trim().parse().unwrap())
+                    })
+                    .unwrap_or(0);
+                if clen > 0 {
+                    let mut buf = vec![0u8; clen];
+                    stream.read_exact(&mut buf).unwrap();
+                }
+                paths.push(target);
+                let reason = if status == 404 { "Not Found" } else { "OK" };
+                write!(
+                    stream,
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                    body.len(),
+                    body
+                )
+                .unwrap();
+            }
+            paths
+        });
+        (host, h)
+    };
+
+    let key = b"1234567890123456".to_vec();
+    let ok_enc = serde_json::json!({
+        "error_code": 0,
+        "data": crate::crypto::encode_aes(&key, r#"{"error_code":0,"data":{"msgId":"m-1"}}"#).unwrap()
+    })
+    .to_string();
+
+    let (bad_chat, bad_ch) = spawn(vec![(404, "missing".into())]);
+    let (good_chat, good_ch) = spawn(vec![
+        (200, ok_enc.clone()),
+        (200, ok_enc.clone()),
+        (200, ok_enc.clone()),
+    ]);
+    let (bad_group, bad_gh) = spawn(vec![(404, "missing".into())]);
+    let (good_group, good_gh) = spawn(vec![(200, ok_enc.clone()), (200, ok_enc)]);
+
+    let mut s = Session::new(
+        alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+    )
+    .unwrap();
+    s.login = Some(crate::session::LoginInfo::default());
+    s.secret_key = Some(key);
+    s.domains.skip_builtin_candidates = true;
+    s.domains.chat = bad_chat;
+    s.domains
+        .service_map_candidates
+        .insert("chat".into(), vec![good_chat]);
+    s.domains.group = bad_group;
+    s.domains
+        .service_map_candidates
+        .insert("group".into(), vec![good_group]);
+
+    let sample_msg = ChatMessage {
+        id: "100".into(),
+        ts: 1000,
+        ..Default::default()
+    };
+    let r1 = send_message_with_client_id(&s, "u-1", "hi", 1001)
+        .await
+        .unwrap();
+    assert_eq!(r1.msg_id, "m-1");
+    assert!(delete_message_for_me(&s, "u-1", false, &sample_msg)
+        .await
+        .unwrap()
+        .is_ok());
+    assert!(recall_message(&s, "u-1", false, &sample_msg)
+        .await
+        .unwrap()
+        .is_ok());
+
+    let r2 = send_group_message_with_client_id(&s, "g9", "hi", 1002)
+        .await
+        .unwrap();
+    assert_eq!(r2.msg_id, "m-1");
+    assert!(recall_message(&s, "g9", true, &sample_msg)
+        .await
+        .unwrap()
+        .is_ok());
+
+    let _ = bad_ch.join().unwrap();
+    let _ = bad_gh.join().unwrap();
+    assert_eq!(good_ch.join().unwrap().len(), 3);
+    assert_eq!(good_gh.join().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn group_mentions_route_to_mention_endpoint_and_attach_to_quote_and_link() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    use super::super::links::send_link_message_with_mentions;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = format!("http://{}", listener.local_addr().unwrap());
+    let fixture = std::thread::spawn(move || {
+        let mut requests = Vec::new();
+        for _ in 0..3 {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut headers = Vec::new();
+            while !headers.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte).unwrap();
+                headers.push(byte[0]);
+            }
+            let headers = String::from_utf8(headers).unwrap();
+            let size: usize = headers
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse().unwrap())
+                })
+                .unwrap();
+            let mut body = vec![0; size];
+            stream.read_exact(&mut body).unwrap();
+            let query = reqwest::Url::parse(&format!(
+                "http://fixture.invalid/?{}",
+                String::from_utf8(body).unwrap()
+            ))
+            .unwrap();
+            let encrypted = query
+                .query_pairs()
+                .find(|(key, _)| key == "params")
+                .unwrap()
+                .1
+                .into_owned();
+            let body: Value =
+                serde_json::from_str(&crate::crypto::decode_aes(&[7; 32], &encrypted).unwrap())
+                    .unwrap();
+            let path = headers
+                .lines()
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .to_string();
+            requests.push((path, body));
+            let response = r#"{"error_code":0,"data":{"msgId":"server-m1"}}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                response.len(),
+                response
+            )
+            .unwrap();
+        }
+        requests
+    });
+
+    let mut session = Session::new(
+        alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+    )
+    .unwrap();
+    session.login = Some(crate::session::LoginInfo::default());
+    session.secret_key = Some(vec![7; 32]);
+    session.domains.group = host.clone();
+    session.domains.chat = host;
+
+    let mentions = vec![
+        OutgoingMention {
+            pos: 0,
+            len: 4,
+            uid: "-1".into(),
+            mention_type: 1,
+        },
+        OutgoingMention {
+            pos: 5,
+            len: 3,
+            uid: "200002".into(),
+            mention_type: 0,
+        },
+    ];
+
+    send_group_message_with_mentions(&session, "group_99", "@all @An hop", &mentions, 5001)
+        .await
+        .unwrap();
+    send_quote_message_with_mentions(
+        &session,
+        "group_99",
+        "@all @An ok",
+        &ChatMessage {
+            id: "9001".into(),
+            sender: "200002".into(),
+            text: "orig".into(),
+            ts: 1_700_000_000_000,
+            ..Default::default()
+        },
+        true,
+        &mentions,
+        5002,
+    )
+    .await
+    .unwrap();
+    send_link_message_with_mentions(
+        &session,
+        "group_99",
+        "@all @An https://example.com",
+        &LinkMetadata {
+            url: "https://example.com".into(),
+            title: "Example".into(),
+            desc: String::new(),
+            thumb: String::new(),
+            src: "example.com".into(),
+        },
+        true,
+        &mentions,
+        5003,
+    )
+    .await
+    .unwrap();
+
+    let requests = fixture.join().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert!(requests[0].0.starts_with("/api/group/mention?"));
+    assert!(requests[1].0.starts_with("/api/group/quote?"));
+    assert!(requests[2].0.starts_with("/api/group/sendlink?"));
+    let expected_info = serde_json::to_string(&mentions).unwrap();
+    for (_, body) in &requests {
+        assert_eq!(body["mentionInfo"], json!(expected_info));
+        assert_eq!(body["grid"], json!("99"));
+    }
+}
+
+#[tokio::test]
+async fn delete_message_for_me_sends_verified_1on1_and_group_payloads() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = format!("http://{}", listener.local_addr().unwrap());
+    let key = b"1234567890123456".to_vec();
+    let ok_enc = serde_json::json!({
+        "error_code": 0,
+        "data": crate::crypto::encode_aes(&key, r#"{"error_code":0,"data":{"status":0}}"#).unwrap()
+    })
+    .to_string();
+    let bad_status_enc = serde_json::json!({
+        "error_code": 0,
+        "data": crate::crypto::encode_aes(&key, r#"{"error_code":0,"data":{"status":1}}"#).unwrap()
+    })
+    .to_string();
+
+    let fixture = std::thread::spawn(move || {
+        let mut captured = Vec::new();
+        for i in 0..5 {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut headers = Vec::new();
+            while !headers.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte).unwrap();
+                headers.push(byte[0]);
+            }
+            let headers = String::from_utf8(headers).unwrap();
+            let target = headers
+                .lines()
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .to_string();
+            let size: usize = headers
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse().unwrap())
+                })
+                .unwrap_or(0);
+            let mut body = vec![0; size];
+            if size > 0 {
+                stream.read_exact(&mut body).unwrap();
+            }
+            captured.push((target, String::from_utf8(body).unwrap()));
+            let resp_body = if i == 4 { &bad_status_enc } else { &ok_enc };
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                resp_body.len(),
+                resp_body
+            )
+            .unwrap();
+        }
+        captured
+    });
+
+    let tmp_dir = tempfile::tempdir().unwrap();
+    let mut s = Session::new(
+        alolite_common::data_dir::AppPaths::new(tmp_dir.path()),
+        false,
+        false,
+    )
+    .unwrap();
+    let mut login = crate::session::LoginInfo::default();
+    login.uin = "900001".into();
+    s.login = Some(login);
+    s.imei = "imei-test-81".into();
+    s.secret_key = Some(key.clone());
+    s.domains.skip_builtin_candidates = true;
+    s.domains.chat = host.clone();
+    s.domains.group = host;
+
+    let decode_params = |raw_body: &str| -> Value {
+        let parsed = reqwest::Url::parse(&format!("http://localhost/?{raw_body}")).unwrap();
+        let enc = parsed
+            .query_pairs()
+            .find(|(k, _)| k == "params")
+            .map(|(_, v)| v.into_owned())
+            .expect("params field in form body");
+        let plain = crate::crypto::decode_aes(&key, &enc).unwrap();
+        serde_json::from_str(&plain).unwrap()
+    };
+
+    let dm_out = ChatMessage {
+        id: "7001".into(),
+        client_message_id: "1710000000111".into(),
+        ts: 1710000000000,
+        is_outgoing: true,
+        ..Default::default()
+    };
+    let dm_in = ChatMessage {
+        id: "7002".into(),
+        client_message_id: "1710000000222".into(),
+        sender: "Bob".into(),
+        sender_id: Some("800002".into()),
+        ts: 1710000000001,
+        is_outgoing: false,
+        ..Default::default()
+    };
+    let grp_in = ChatMessage {
+        id: "7003".into(),
+        client_message_id: "1710000000333".into(),
+        sender: "Alice Display Name".into(),
+        sender_id: Some("800003".into()),
+        ts: 1710000000002,
+        is_outgoing: false,
+        ..Default::default()
+    };
+    let grp_out = ChatMessage {
+        id: "7004".into(),
+        client_message_id: String::new(),
+        ts: 1710000000444,
+        is_outgoing: true,
+        ..Default::default()
+    };
+
+    assert!(delete_message_for_me(&s, "800002", false, &dm_out)
+        .await
+        .unwrap()
+        .is_ok());
+    assert!(delete_message_for_me(&s, "800002", false, &dm_in)
+        .await
+        .unwrap()
+        .is_ok());
+    assert!(delete_message_for_me(&s, "g555001", true, &grp_in)
+        .await
+        .unwrap()
+        .is_ok());
+    assert!(delete_message_for_me(&s, "group_555001", true, &grp_out)
+        .await
+        .unwrap()
+        .is_ok());
+
+    let rejected = delete_message_for_me(&s, "800002", false, &dm_out)
+        .await
+        .unwrap();
+    assert!(!rejected.is_ok());
+    assert_eq!(rejected.err_code(), Some(1));
+
+    let captured = fixture.join().unwrap();
+    assert_eq!(captured.len(), 5);
+
+    // 1:1 outgoing
+    assert!(captured[0].0.starts_with("/api/message/delete"));
+    let p0 = decode_params(&captured[0].1);
+    assert_eq!(p0["toid"], "800002");
+    assert_eq!(p0["onlyMe"], 1);
+    assert_eq!(p0["imei"], "imei-test-81");
+    assert_eq!(p0["msgs"][0]["cliMsgId"], "1710000000111");
+    assert_eq!(p0["msgs"][0]["globalMsgId"], "7001");
+    assert_eq!(p0["msgs"][0]["ownerId"], "900001");
+    assert_eq!(p0["msgs"][0]["destId"], "800002");
+
+    // 1:1 incoming
+    assert!(captured[1].0.starts_with("/api/message/delete"));
+    let p1 = decode_params(&captured[1].1);
+    assert_eq!(p1["toid"], "800002");
+    assert_eq!(p1["msgs"][0]["ownerId"], "800002");
+    assert_eq!(p1["msgs"][0]["destId"], "800002");
+    assert_eq!(p1["msgs"][0]["cliMsgId"], "1710000000222");
+
+    // Group incoming: strips g prefix for both grid and destId, uses numeric sender_id for ownerId
+    assert!(captured[2].0.starts_with("/api/group/deletemsg"));
+    let p2 = decode_params(&captured[2].1);
+    assert_eq!(p2["grid"], "555001");
+    assert_eq!(p2["onlyMe"], 1);
+    assert!(p2.get("imei").is_none());
+    assert_eq!(p2["msgs"][0]["cliMsgId"], "1710000000333");
+    assert_eq!(p2["msgs"][0]["globalMsgId"], "7003");
+    assert_eq!(p2["msgs"][0]["ownerId"], "800003");
+    assert_eq!(p2["msgs"][0]["destId"], "555001");
+
+    // Group outgoing without client_message_id: falls back to ts string and uses login.uin
+    assert!(captured[3].0.starts_with("/api/group/deletemsg"));
+    let p3 = decode_params(&captured[3].1);
+    assert_eq!(p3["grid"], "555001");
+    assert_eq!(p3["msgs"][0]["cliMsgId"], "1710000000444");
+    assert_eq!(p3["msgs"][0]["ownerId"], "900001");
+    assert_eq!(p3["msgs"][0]["destId"], "555001");
+}
+
+#[tokio::test]
+async fn delete_message_for_me_recovers_group_member_uid_and_cli_id_from_wire_ref() {
+    use std::collections::BTreeMap;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = format!("http://{}", listener.local_addr().unwrap());
+    let key = b"1234567890123456".to_vec();
+    let ok_enc = serde_json::json!({
+        "error_code": 0,
+        "data": crate::crypto::encode_aes(&key, r#"{"error_code":0,"data":{"status":0}}"#).unwrap()
+    })
+    .to_string();
+
+    let fixture = std::thread::spawn(move || {
+        listener.set_nonblocking(false).unwrap();
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut buf = [0u8; 8192];
+        let n = stream.read(&mut buf).unwrap();
+        let raw = String::from_utf8_lossy(&buf[..n]).to_string();
+        let body = raw.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            ok_enc.len(),
+            ok_enc
+        );
+        stream.write_all(resp.as_bytes()).unwrap();
+        body
+    });
+
+    let tmp_dir = tempfile::tempdir().unwrap();
+    let mut s = Session::new(
+        alolite_common::data_dir::AppPaths::new(tmp_dir.path()),
+        false,
+        false,
+    )
+    .unwrap();
+    let mut login = crate::session::LoginInfo::default();
+    login.uin = "900001".into();
+    s.login = Some(login);
+    s.imei = "imei-test-82".into();
+    s.secret_key = Some(key.clone());
+    s.domains.skip_builtin_candidates = true;
+    s.domains.group = host;
+
+    let mut fields = BTreeMap::new();
+    fields.insert("uidFrom".to_string(), json!("800004"));
+    fields.insert("cliMsgId".to_string(), json!("1710000000555"));
+    let msg = ChatMessage {
+        id: "7005".into(),
+        client_message_id: String::new(),
+        sender: "Alice Display Name".into(),
+        sender_id: Some("Alice Display Name".into()),
+        ts: 1710000000999,
+        is_outgoing: false,
+        wire_ref: crate::messaging::WireMessageRef {
+            fields,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    assert!(delete_message_for_me(&s, "group_555001", true, &msg)
+        .await
+        .unwrap()
+        .is_ok());
+
+    let raw_body = fixture.join().unwrap();
+    let parsed = reqwest::Url::parse(&format!("http://localhost/?{raw_body}")).unwrap();
+    let enc = parsed
+        .query_pairs()
+        .find(|(k, _)| k == "params")
+        .map(|(_, v)| v.into_owned())
+        .unwrap();
+    let plain = crate::crypto::decode_aes(&key, &enc).unwrap();
+    let p: Value = serde_json::from_str(&plain).unwrap();
+    assert_eq!(p["grid"], "555001");
+    assert_eq!(p["onlyMe"], 1);
+    assert_eq!(p["msgs"][0]["ownerId"], "800004");
+    assert_eq!(p["msgs"][0]["destId"], "555001");
+    assert_eq!(p["msgs"][0]["cliMsgId"], "1710000000555");
+}
+
+#[test]
+fn build_delete_message_payload_serializes_for_me_and_group_admin_targets() {
+    let msg = ChatMessage {
+        id: "8558233949971".into(),
+        client_message_id: "1796304718676".into(),
+        sender: "Member".into(),
+        sender_id: Some("800004".into()),
+        ts: 1_796_304_718_676,
+        is_outgoing: false,
+        ..Default::default()
+    };
+
+    let (cmd_for_me, body_for_me) = build_delete_message_payload(
+        "100001",
+        "imei-1",
+        "g555001",
+        true,
+        &msg,
+        MessageDeleteTarget::ForMe,
+        1_796_304_799_000,
+    )
+    .unwrap();
+    assert_eq!(cmd_for_me, registry::group::DELETE_MSG);
+    assert_eq!(body_for_me["grid"], "555001");
+    assert_eq!(body_for_me["onlyMe"], 1);
+    assert_eq!(body_for_me["msgs"][0]["ownerId"], "800004");
+    assert_eq!(body_for_me["msgs"][0]["destId"], "555001");
+    assert_eq!(body_for_me["msgs"][0]["cliMsgId"], "1796304718676");
+    assert_eq!(body_for_me["msgs"][0]["globalMsgId"], "8558233949971");
+
+    let (cmd_admin, body_admin) = build_delete_message_payload(
+        "100001",
+        "imei-1",
+        "group_555001",
+        true,
+        &msg,
+        MessageDeleteTarget::GroupAdmin,
+        1_796_304_799_001,
+    )
+    .unwrap();
+    assert_eq!(cmd_admin, registry::group::DELETE_MSG);
+    assert_eq!(body_admin["grid"], "555001");
+    assert_eq!(body_admin["onlyMe"], 0);
+    assert_eq!(body_admin["msgs"][0]["ownerId"], "800004");
+}
+
+#[test]
+fn build_delete_message_payload_rejects_group_admin_on_direct_or_recalled_messages() {
+    let dm_msg = ChatMessage {
+        id: "9001".into(),
+        client_message_id: "1796304718676".into(),
+        sender: "Peer".into(),
+        ts: 1_796_304_718_676,
+        ..Default::default()
+    };
+    assert!(build_delete_message_payload(
+        "100001",
+        "imei-1",
+        "800002",
+        false,
+        &dm_msg,
+        MessageDeleteTarget::GroupAdmin,
+        1_796_304_799_000,
+    )
+    .is_err());
+
+    let recalled = ChatMessage {
+        id: "9002".into(),
+        client_message_id: "1796304718677".into(),
+        kind: crate::messaging::model::MessageKind::Recall,
+        ..Default::default()
+    };
+    assert!(build_delete_message_payload(
+        "100001",
+        "imei-1",
+        "g555001",
+        true,
+        &recalled,
+        MessageDeleteTarget::GroupAdmin,
+        1_796_304_799_000,
+    )
+    .is_err());
+}
+
+#[test]
+fn build_delete_message_payload_rejects_preserved_recalled_text_message() {
+    let preserved_recalled = ChatMessage {
+        id: "msg-99".into(),
+        kind: crate::messaging::model::MessageKind::Text,
+        text: "Original text".into(),
+        is_recalled: true,
+        ..Default::default()
+    };
+    assert!(build_delete_message_payload(
+        "100",
+        "imei-1",
+        "group_1",
+        true,
+        &preserved_recalled,
+        MessageDeleteTarget::GroupAdmin,
+        1,
+    )
+    .is_err());
+}
+
+#[tokio::test]
+async fn forward_message_rejects_oa_messages() {
+    let s = Session::new(
+        alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
+        false,
+        false,
+    )
+    .expect("session");
+    let oa_msg = ChatMessage {
+        kind: crate::messaging::model::MessageKind::Oa,
+        text: "OA broadcast".into(),
+        ..Default::default()
+    };
+    let err = forward_message_with_client_id(&s, "target-1", false, &oa_msg, 12345)
+        .await
+        .expect_err("OA must not be forwarded");
+    assert!(err.to_string().contains("Official Account"));
+}
+
+#[test]
+fn format_incoming_zalo_rtf_preserves_combined_bold_italic_underline_strike_and_utf16_offsets() {
+    let params = serde_json::json!({
+        "styles": [
+            { "start": 6, "len": 4, "st": "b,i" },
+            { "start": 11, "len": 5, "st": "u" },
+            { "start": 17, "len": 6, "st": "s" }
+        ]
+    })
+    .to_string();
+    let formatted = format_incoming_zalo_rtf("Hi 😀 bold under strike!", &params);
+    assert_eq!(formatted, "Hi 😀 ***bold*** __under__ ~~strike~~!");
+}
+
+#[test]
+fn extract_zalo_rtf_text_properties_serializes_utf16_styles_and_strips_markers() {
+    let (clean, props_opt) =
+        extract_zalo_rtf_text_properties("Hi 😀 **bold** *ital* __under__ ~~strike~~");
+    assert_eq!(clean, "Hi 😀 bold ital under strike");
+    let props: serde_json::Value = serde_json::from_str(&props_opt.unwrap()).unwrap();
+    assert_eq!(props["ver"], 0);
+    let styles = props["styles"].as_array().unwrap();
+    assert_eq!(styles.len(), 4);
+    assert_eq!(
+        styles[0],
+        serde_json::json!({"start": 6, "len": 4, "st": "b"})
+    );
+    assert_eq!(
+        styles[1],
+        serde_json::json!({"start": 11, "len": 4, "st": "i"})
+    );
+    assert_eq!(
+        styles[2],
+        serde_json::json!({"start": 16, "len": 5, "st": "u"})
+    );
+    assert_eq!(
+        styles[3],
+        serde_json::json!({"start": 22, "len": 6, "st": "s"})
+    );
+}
+
+#[test]
+fn extract_zalo_rtf_text_properties_supports_size_color_and_indent() {
+    let (clean, props_opt) =
+        extract_zalo_rtf_text_properties("[ind=20]- [size=18][color=0068FF]Hi[/color][/size]");
+    assert_eq!(clean, "Hi");
+    let props: serde_json::Value = serde_json::from_str(&props_opt.unwrap()).unwrap();
+    let styles = props["styles"].as_array().unwrap();
+    assert!(styles.contains(&serde_json::json!({"start": 0, "len": 2, "st": "c_0068ff"})));
+    assert!(styles.contains(&serde_json::json!({"start": 0, "len": 2, "st": "f_18"})));
+    assert!(styles.contains(&serde_json::json!({"start": 0, "len": 2, "st": "ind_20,lst_1"})));
+}
+
+#[test]
+fn extract_zalo_rtf_preserves_urls_math_combined_bold_italic_and_remaps_mentions() {
+    let raw = "***Quan trọng*** xem https://example.com/my__file__name.png và 2 * 3 * 4 @An";
+    let mention_pos_u16 = raw.split_once("@An").unwrap().0.encode_utf16().count() as u32;
+    let mentions = vec![OutgoingMention {
+        pos: mention_pos_u16,
+        len: 3,
+        uid: "u-an".into(),
+        mention_type: 0,
+    }];
+    let (clean, props_opt, remapped) =
+        extract_zalo_rtf_text_properties_with_mentions(raw, &mentions);
+    assert_eq!(
+        clean,
+        "Quan trọng xem https://example.com/my__file__name.png và 2 * 3 * 4 @An"
+    );
+    let props: serde_json::Value = serde_json::from_str(&props_opt.unwrap()).unwrap();
+    let styles = props["styles"].as_array().unwrap();
+    assert_eq!(styles.len(), 1);
+    assert_eq!(
+        styles[0],
+        serde_json::json!({"start": 0, "len": 10, "st": "b,i"})
+    );
+    let expected_mention_pos = clean.split_once("@An").unwrap().0.encode_utf16().count() as u32;
+    assert_eq!(remapped[0].pos, expected_mention_pos);
+    assert_eq!(remapped[0].len, 3);
+}
+
+#[test]
+fn format_incoming_zalo_rtf_merges_same_range_spans_and_handles_overflow_safely() {
+    let params = serde_json::json!({
+        "styles": [
+            { "start": 0, "len": 4, "st": "b" },
+            { "start": 0, "len": 4, "st": "i" },
+            { "start": u64::MAX, "len": 2, "st": "u" }
+        ]
+    })
+    .to_string();
+    assert_eq!(
+        format_incoming_zalo_rtf("Test ok", &params),
+        "***Test*** ok"
+    );
+}
+
+#[test]
+fn nested_rtf_formatting_roundtrips_cleanly_without_raw_markers() {
+    let raw = "**sd*fs*d__ff~~fffff~~ff__f** dfdsf";
+    let (clean, props_opt) = extract_zalo_rtf_text_properties(raw);
+    assert_eq!(clean, "sdfsdffffffffff dfdsf");
+    let props_str = props_opt.expect("nested styles");
+    let props: serde_json::Value = serde_json::from_str(&props_str).unwrap();
+    let styles = props["styles"].as_array().unwrap();
+    assert_eq!(styles.len(), 4);
+    let roundtrip = format_incoming_zalo_rtf(&clean, &props_str);
+    assert!(roundtrip.contains("***fs***"));
+    assert!(roundtrip.contains("~~__**fffff**__~~"));
+    assert!(roundtrip.ends_with(" dfdsf"));
+}
+
+#[test]
+fn incoming_rtf_preserves_size_color_indent_and_lists() {
+    let raw = "[ind=20]- [size=18][color=0068ff]**Hi**[/color][/size]\n1. one\n1. two";
+    let (clean, props_opt) = extract_zalo_rtf_text_properties(raw);
+    let props_str = props_opt.expect("styles");
+    let roundtrip = format_incoming_zalo_rtf(&clean, &props_str);
+    assert_eq!(roundtrip, raw);
+}

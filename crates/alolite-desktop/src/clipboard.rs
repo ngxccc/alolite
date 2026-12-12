@@ -64,15 +64,15 @@ fn decode_clipboard_image(bytes: &[u8]) -> Result<DynamicImage, CoreErrorDto> {
         ));
     }
 
-    if alolite_core::services::heic::is_heif_brand(bytes) {
-        let img = alolite_core::services::heic::decode_heic_to_dynamic_image(bytes, 8_192, 8_192)
+    if alolite_services::heic::is_heif_brand(bytes) {
+        let img = alolite_services::heic::decode_heic_to_dynamic_image(bytes, 8_192, 8_192)
             .map_err(|heic_err| {
-            CoreErrorDto::with_reason(
-                CoreErrorCode::Internal,
-                CoreErrorReason::ClipboardImageDecodeFailed,
-                format!("failed to decode clipboard HEIC image: {heic_err}"),
-            )
-        })?;
+                CoreErrorDto::with_reason(
+                    CoreErrorCode::Internal,
+                    CoreErrorReason::ClipboardImageDecodeFailed,
+                    format!("failed to decode clipboard HEIC image: {heic_err}"),
+                )
+            })?;
         validate_clipboard_image_dimensions(img.width(), img.height())?;
         return Ok(img);
     }
@@ -173,8 +173,7 @@ fn clipboard_http_client() -> &'static reqwest::Client {
             if attempt.previous().len() >= CLIPBOARD_IMAGE_MAX_REDIRECTS {
                 return attempt.stop();
             }
-            if alolite_core::services::media_pipeline::validate_media_url(attempt.url().as_str())
-                .is_err()
+            if alolite_services::media_pipeline::validate_media_url(attempt.url().as_str()).is_err()
             {
                 return attempt.error("blocked redirect target");
             }
@@ -256,7 +255,7 @@ pub async fn copy_image_to_clipboard(engine: &CoreEngine, url: &str) -> Result<(
         }
         None => {
             let trimmed = url.trim();
-            if let Err(err) = alolite_core::services::media_pipeline::validate_media_url(trimmed) {
+            if let Err(err) = alolite_services::media_pipeline::validate_media_url(trimmed) {
                 return Err(CoreErrorDto::with_reason(
                     CoreErrorCode::InvalidInput,
                     CoreErrorReason::UnsupportedImageSourceScheme,

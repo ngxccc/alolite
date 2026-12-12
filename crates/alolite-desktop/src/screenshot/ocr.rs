@@ -275,7 +275,7 @@ pub fn decode_and_validate_base64_png(bytes_base64: &str) -> Result<Vec<u8>, Ocr
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 fn ensure_private_ocr_temp_dir() -> Result<PathBuf, OcrError> {
-    alolite_core::data_dir::ensure_private_user_temp_dir("alolite-tmp").map_err(|err| {
+    alolite_common::data_dir::ensure_private_user_temp_dir("alolite-tmp").map_err(|err| {
         OcrError::ExecutionFailed(format!("Không thể tạo thư mục ảnh tạm cho OCR: {err}"))
     })
 }
@@ -292,7 +292,7 @@ impl TempOcrFile {
         let pid = std::process::id();
 
         for _ in 0..8 {
-            let nanos = alolite_core::clock::now_nanos();
+            let nanos = alolite_common::clock::now_nanos();
             let seq = TEMP_OCR_SEQ.fetch_add(1, Ordering::Relaxed);
             let path = dir.join(format!("alolite_ocr_{pid}_{nanos}_{seq}.png"));
 
@@ -360,7 +360,7 @@ impl Drop for TempOcrFile {
                 let _ = tokio::fs::remove_file(path).await;
             });
         } else {
-            alolite_core::data_dir::remove_file_best_effort(&path);
+            alolite_common::data_dir::remove_file_best_effort(&path);
         }
     }
 }

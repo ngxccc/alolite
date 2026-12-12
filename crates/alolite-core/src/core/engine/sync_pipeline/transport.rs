@@ -1,17 +1,17 @@
 use std::collections::HashMap;
 use std::future::Future;
 
-use crate::protocol::messaging::polling::{
+use alolite_protocol::messaging::polling::{
     get_chat_from_polling, get_cloud_messages, get_last_msgs, get_last_seen, CloudMessagesPage,
     PollBatch, PollState,
 };
-use crate::protocol::messaging::threads::{get_pinned_refs, PinnedThreadRef};
-use crate::protocol::messaging::unread::{get_mute_snapshot, MuteSnapshot};
-use crate::protocol::messaging::Thread;
-use crate::protocol::session::Session;
-use crate::protocol::social::friends::get_friends;
-use crate::protocol::social::groups::{get_groups, resolve_thread_names};
-use crate::protocol::LastMsgsBatch;
+use alolite_protocol::messaging::threads::{get_pinned_refs, PinnedThreadRef};
+use alolite_protocol::messaging::unread::{get_mute_snapshot, MuteSnapshot};
+use alolite_protocol::messaging::Thread;
+use alolite_protocol::session::Session;
+use alolite_protocol::social::friends::get_friends;
+use alolite_protocol::social::groups::{get_groups, resolve_thread_names};
+use alolite_protocol::LastMsgsBatch;
 
 pub(in crate::core::engine) trait SyncTransport: Send + Sync {
     fn get_chat_from_polling(
@@ -119,6 +119,6 @@ impl SyncTransport for SessionSyncTransport<'_> {
     fn get_contact_aliases(
         &self,
     ) -> impl Future<Output = anyhow::Result<HashMap<String, String>>> + Send {
-        crate::protocol::social::aliases::fetch_contact_aliases(self.0, 7)
+        alolite_protocol::social::aliases::fetch_contact_aliases(self.0, 7)
     }
 }

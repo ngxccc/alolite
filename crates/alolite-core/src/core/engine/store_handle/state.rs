@@ -1,7 +1,7 @@
 use super::{StoreError, StoreHandle};
-use crate::protocol::business::{QuickMessageItem, QuickMessagesSnapshot};
-use crate::storage::outbox::DEFAULT_OUTBOX_LIST_LIMIT;
-use crate::storage::{OutboxOp, PendingMutation};
+use alolite_protocol::business::{QuickMessageItem, QuickMessagesSnapshot};
+use alolite_storage::outbox::DEFAULT_OUTBOX_LIST_LIMIT;
+use alolite_storage::{OutboxOp, PendingMutation};
 
 impl StoreHandle {
     pub(in crate::core::engine) async fn load_quick_messages_for(

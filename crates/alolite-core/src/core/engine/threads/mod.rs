@@ -1,7 +1,7 @@
 use super::CoreEngine;
 use crate::core::events::CoreEvent;
-use crate::protocol::messaging::{Thread, ThreadKey};
-use crate::protocol::session::Session;
+use alolite_protocol::messaging::{Thread, ThreadKey};
+use alolite_protocol::session::Session;
 
 mod mutations;
 pub(in crate::core::engine) mod outbox;

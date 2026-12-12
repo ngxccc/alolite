@@ -7,16 +7,16 @@ use anyhow::Result;
 
 use super::store_handle::StoreHandle;
 use super::CoreEngine;
-use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::core::events::{CallPhase, CoreEvent, CoreEventSink, NoopEventSink};
-use crate::protocol::call::signaling::{
-    CallSignalCode, CallSignalWireData, RelayServerAddr, SrtpKeyMaterial,
-};
-use crate::protocol::call::{CallDirection, CallEndReason, CallSession, CallState};
-use crate::protocol::session::Session;
-use crate::services::call_media::engine::{
+use alolite_call_media::engine::{
     CallAudioLevelState, CallAudioMode, CallMediaHandle, MicTestHandle,
 };
+use alolite_common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
+use alolite_protocol::call::signaling::{
+    CallSignalCode, CallSignalWireData, RelayServerAddr, SrtpKeyMaterial,
+};
+use alolite_protocol::call::{CallDirection, CallEndReason, CallSession, CallState};
+use alolite_protocol::session::Session;
 
 mod media;
 mod signaling;
@@ -129,7 +129,7 @@ pub struct CallManager {
     pub(super) store: Option<StoreHandle>,
     pub(super) sink: Arc<dyn CoreEventSink>,
     pub(super) dump_dir: std::path::PathBuf,
-    pub(super) video_hub: Arc<crate::services::call_media::VideoFrameHub>,
+    pub(super) video_hub: Arc<alolite_call_media::VideoFrameHub>,
 }
 
 pub type CallCoordinator = CallManager;
@@ -154,7 +154,7 @@ impl CallManager {
             store: None,
             sink: Arc::new(NoopEventSink),
             dump_dir: std::env::temp_dir(),
-            video_hub: Arc::new(crate::services::call_media::VideoFrameHub::new()),
+            video_hub: Arc::new(alolite_call_media::VideoFrameHub::new()),
         }
     }
 
@@ -179,7 +179,7 @@ impl CallManager {
             store,
             sink,
             dump_dir: std::env::temp_dir(),
-            video_hub: Arc::new(crate::services::call_media::VideoFrameHub::new()),
+            video_hub: Arc::new(alolite_call_media::VideoFrameHub::new()),
         }
     }
 
@@ -195,7 +195,7 @@ impl CallManager {
     }
 
     #[must_use]
-    pub fn video_hub(&self) -> Arc<crate::services::call_media::VideoFrameHub> {
+    pub fn video_hub(&self) -> Arc<alolite_call_media::VideoFrameHub> {
         Arc::clone(&self.video_hub)
     }
 
@@ -275,7 +275,7 @@ fn snapshot_from_state(g: &CallManagerState, end_reason: Option<CallEndReason>) 
 impl CallManager {
     pub(super) fn ensure_voice_call_supported(&self) -> Result<()> {
         if self.audio_mode == CallAudioMode::System
-            && !crate::services::call_media::is_voice_call_supported()
+            && !alolite_call_media::is_voice_call_supported()
         {
             return Err(TypedCoreError::with_reason(
                 CoreErrorCode::Internal,
@@ -369,7 +369,7 @@ impl CoreEngine {
     }
 
     #[must_use]
-    pub fn call_video_hub(&self) -> Arc<crate::services::call_media::VideoFrameHub> {
+    pub fn call_video_hub(&self) -> Arc<alolite_call_media::VideoFrameHub> {
         self.call_manager.video_hub()
     }
 

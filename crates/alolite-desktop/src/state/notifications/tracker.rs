@@ -1,10 +1,10 @@
 use std::collections::{HashSet, VecDeque};
 
-use alolite_core::clock;
+use alolite_common::clock;
 use alolite_core::core::events::{CallPhase, CoreEvent};
 use alolite_core::core::settings::AppSettings;
-use alolite_core::protocol::messaging::model::MessageKind;
-use alolite_core::protocol::messaging::{ChatMessage, Thread};
+use alolite_protocol::messaging::model::MessageKind;
+use alolite_protocol::messaging::{ChatMessage, Thread};
 
 use super::{
     DesktopNotification, DesktopNotificationTracker, NotificationActionTarget, NotificationKind,
@@ -430,7 +430,7 @@ fn format_message_body(is_group: bool, msg: &ChatMessage) -> String {
 pub fn format_message_preview(msg: &ChatMessage) -> String {
     let normalized: String = msg.text.split_whitespace().collect::<Vec<_>>().join(" ");
     if !normalized.is_empty() {
-        return alolite_core::common::truncate_chars(&normalized, MAX_PREVIEW_CHARS);
+        return alolite_common::truncate_chars(&normalized, MAX_PREVIEW_CHARS);
     }
     match msg.kind {
         MessageKind::Photo => "[Hình ảnh]".to_string(),
@@ -446,7 +446,7 @@ pub fn format_message_preview(msg: &ChatMessage) -> String {
             .filter(|s| !s.is_empty())
             .map_or_else(
                 || "[Liên kết]".to_string(),
-                |title| alolite_core::common::truncate_chars(title, MAX_PREVIEW_CHARS),
+                |title| alolite_common::truncate_chars(title, MAX_PREVIEW_CHARS),
             ),
         MessageKind::Location => "[Vị trí]".to_string(),
         MessageKind::Contact => "[Danh thiếp]".to_string(),
