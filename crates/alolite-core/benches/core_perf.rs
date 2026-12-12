@@ -7,11 +7,11 @@ use anyhow::Result;
 use serde::Serialize;
 use serde_json::json;
 
-use alolite_core::common::data_dir::AppPaths;
-use alolite_core::common::keyring_store::{InMemoryKeyringBackend, MasterKeyStore};
-use alolite_core::protocol::messaging::{ChatMessage, MessageKind, Thread};
-use alolite_core::protocol::param_cipher::ParamCipher;
-use alolite_core::storage::{
+use alolite_common::data_dir::AppPaths;
+use alolite_common::keyring_store::{InMemoryKeyringBackend, MasterKeyStore};
+use alolite_protocol::messaging::{ChatMessage, MessageKind, Thread};
+use alolite_protocol::param_cipher::ParamCipher;
+use alolite_storage::{
     load_threads_cache, persist_threads, save_threads_cache, MessageStore, StoredMessage,
     StoredThread,
 };

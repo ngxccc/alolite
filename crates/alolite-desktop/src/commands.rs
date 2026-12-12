@@ -2,10 +2,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use alolite_core::core::ipc::{CoreCommand, CoreErrorCode, CoreErrorDto, CoreErrorReason};
-use alolite_core::services::account_manager::AccountProfile;
 use alolite_core::{
     AppSettings, CoreBootstrapSnapshot, CoreEngine, DevDiagnosticsSnapshot, ImportSummaryDto,
 };
+use alolite_services::account_manager::AccountProfile;
 use tauri::{AppHandle, State};
 
 use crate::notifications::NotificationController;
@@ -16,7 +16,7 @@ use crate::tray::TrayController;
 pub struct AppCoreState {
     pub engine: Arc<CoreEngine>,
     // Short critical section used only to `.take()` the server on `RunEvent::Exit` without `.await`.
-    pub ipc_server: std::sync::Mutex<Option<alolite_core::mcp::LocalIpcServer>>,
+    pub ipc_server: std::sync::Mutex<Option<alolite_mcp::LocalIpcServer>>,
     pub tray: Option<Arc<TrayController>>,
     pub notifications: Arc<NotificationController>,
 }
@@ -106,8 +106,8 @@ pub async fn export_diagnostic_report(
 #[tauri::command]
 pub async fn preview_log_cleanup(
     state: State<'_, AppCoreState>,
-    request: alolite_core::logger::LogCleanupRequest,
-) -> Result<alolite_core::logger::LogCleanupSummary, CoreErrorDto> {
+    request: alolite_common::logger::LogCleanupRequest,
+) -> Result<alolite_common::logger::LogCleanupSummary, CoreErrorDto> {
     state
         .engine
         .preview_log_cleanup(request)
@@ -118,8 +118,8 @@ pub async fn preview_log_cleanup(
 #[tauri::command]
 pub async fn clear_logs(
     state: State<'_, AppCoreState>,
-    request: alolite_core::logger::LogCleanupRequest,
-) -> Result<alolite_core::logger::LogCleanupSummary, CoreErrorDto> {
+    request: alolite_common::logger::LogCleanupRequest,
+) -> Result<alolite_common::logger::LogCleanupSummary, CoreErrorDto> {
     state
         .engine
         .clear_logs(request)
@@ -142,17 +142,16 @@ pub fn get_dev_diagnostics(
 }
 
 #[tauri::command]
-pub async fn list_audio_devices(
-) -> Result<alolite_core::services::call_media::AudioDeviceList, CoreErrorDto> {
-    tokio::task::spawn_blocking(alolite_core::services::call_media::list_audio_devices)
+pub async fn list_audio_devices() -> Result<alolite_call_media::AudioDeviceList, CoreErrorDto> {
+    tokio::task::spawn_blocking(alolite_call_media::list_audio_devices)
         .await
         .map_err(|e| CoreErrorDto::internal(e.to_string()))
 }
 
 #[tauri::command]
-pub async fn list_camera_devices(
-) -> Result<Vec<alolite_core::services::call_media::CameraDeviceInfo>, CoreErrorDto> {
-    tokio::task::spawn_blocking(alolite_core::services::call_media::list_camera_devices)
+pub async fn list_camera_devices() -> Result<Vec<alolite_call_media::CameraDeviceInfo>, CoreErrorDto>
+{
+    tokio::task::spawn_blocking(alolite_call_media::list_camera_devices)
         .await
         .map_err(|e| CoreErrorDto::internal(e.to_string()))
 }
@@ -290,21 +289,21 @@ pub fn set_active_thread(state: State<'_, AppCoreState>, thread_id: Option<Strin
 pub async fn scan_url_safety(
     state: State<'_, AppCoreState>,
     url: String,
-) -> Result<alolite_core::protocol::messaging::UrlSafetyCheckResult, CoreErrorDto> {
+) -> Result<alolite_protocol::messaging::UrlSafetyCheckResult, CoreErrorDto> {
     Ok(state.engine.check_url_safety(&url).await)
 }
 
 #[tauri::command]
 pub async fn fetch_account_settings(
     state: State<'_, AppCoreState>,
-) -> Result<alolite_core::protocol::session::AccountPrivacySettings, CoreErrorDto> {
+) -> Result<alolite_protocol::session::AccountPrivacySettings, CoreErrorDto> {
     state.engine.fetch_account_settings().await
 }
 
 #[tauri::command]
 pub async fn update_account_privacy_setting(
     state: State<'_, AppCoreState>,
-    patch: alolite_core::protocol::session::AccountPrivacyPatch,
+    patch: alolite_protocol::session::AccountPrivacyPatch,
 ) -> Result<AppSettings, CoreErrorDto> {
     state.engine.update_account_privacy_setting(patch).await
 }
@@ -314,7 +313,7 @@ pub async fn update_two_factor_setting(
     state: State<'_, AppCoreState>,
     enabled: bool,
     otp: Option<String>,
-) -> Result<alolite_core::protocol::session::TwoFactorUpdateOutcome, CoreErrorDto> {
+) -> Result<alolite_protocol::session::TwoFactorUpdateOutcome, CoreErrorDto> {
     state.engine.update_two_factor_setting(enabled, otp).await
 }
 
@@ -322,16 +321,16 @@ pub async fn update_two_factor_setting(
 pub async fn fetch_recent_searches(
     state: State<'_, AppCoreState>,
     version: i64,
-) -> Result<alolite_core::protocol::social::RecentSearchState, CoreErrorDto> {
+) -> Result<alolite_protocol::social::RecentSearchState, CoreErrorDto> {
     state.engine.fetch_recent_searches(version).await
 }
 
 #[tauri::command]
 pub async fn update_recent_searches(
     state: State<'_, AppCoreState>,
-    items: Vec<alolite_core::protocol::social::RecentSearchEntry>,
+    items: Vec<alolite_protocol::social::RecentSearchEntry>,
     version: i64,
-) -> Result<alolite_core::protocol::social::RecentSearchState, CoreErrorDto> {
+) -> Result<alolite_protocol::social::RecentSearchState, CoreErrorDto> {
     state.engine.update_recent_searches(items, version).await
 }
 
@@ -339,7 +338,7 @@ pub async fn update_recent_searches(
 pub async fn fetch_user_profile(
     state: State<'_, AppCoreState>,
     user_id: String,
-) -> Result<alolite_core::protocol::social::friends::UserProfileDetail, CoreErrorDto> {
+) -> Result<alolite_protocol::social::friends::UserProfileDetail, CoreErrorDto> {
     state.engine.fetch_user_profile(user_id).await
 }
 

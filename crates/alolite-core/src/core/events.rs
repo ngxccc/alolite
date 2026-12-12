@@ -2,24 +2,24 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;
 
-use crate::common::error::{CoreErrorCode, CoreErrorReason};
 use crate::core::ipc::{BusinessEvent, UpdateDownloadPhase};
 use crate::core::settings::AppSettings;
-use crate::protocol::auth::login::CaptchaChallenge;
-use crate::protocol::auth::QrLogin;
-use crate::protocol::business::{QuickMessagesSnapshot, ServerAutoReplySnapshot};
-use crate::protocol::messaging::unread::MuteControlEvent;
-use crate::protocol::messaging::{
+use alolite_common::error::{CoreErrorCode, CoreErrorReason};
+use alolite_protocol::auth::login::CaptchaChallenge;
+use alolite_protocol::auth::QrLogin;
+use alolite_protocol::business::{QuickMessagesSnapshot, ServerAutoReplySnapshot};
+use alolite_protocol::messaging::unread::MuteControlEvent;
+use alolite_protocol::messaging::{
     ChatMessage, ConversationLabelsSnapshot, DeliveryState, GifCategory, GifItem, LinkMetadata,
     PollDetail, PollRealtimeUpdate, StickerItem, StickerPackInfo, Thread,
 };
-use crate::protocol::social::{FriendshipStatus, IncomingFriendRequest, PhoneLookupResult};
-use crate::protocol::sync::PhoneSyncStage;
-use crate::protocol::{
+use alolite_protocol::social::{FriendshipStatus, IncomingFriendRequest, PhoneLookupResult};
+use alolite_protocol::sync::PhoneSyncStage;
+use alolite_protocol::{
     BoardTopic, OneOnOneReminder, PersonalTodo, PinnedTopicEntry, ReminderResponses,
 };
-use crate::services::native_notifications::{AuthorizationStatus, NotificationError};
-use crate::services::updater::UpdateCheckResult;
+use alolite_services::native_notifications::{AuthorizationStatus, NotificationError};
+use alolite_services::updater::UpdateCheckResult;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "typegen", derive(specta::Type))]

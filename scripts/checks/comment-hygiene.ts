@@ -189,8 +189,20 @@ export function evaluateCommentHygiene(
 export function checkCommentHygiene(repoRoot: string): ArchitectureViolation[] {
   const violations: ArchitectureViolation[] = [];
   const rustRoots = [
+    path.join(repoRoot, "crates/alolite-common/src"),
+    path.join(repoRoot, "crates/alolite-protocol/src"),
+    path.join(repoRoot, "crates/alolite-services/src"),
+    path.join(repoRoot, "crates/alolite-storage/src"),
+    path.join(repoRoot, "crates/alolite-call-media/src"),
     path.join(repoRoot, "crates/alolite-core/src"),
+    path.join(repoRoot, "crates/alolite-mcp/src"),
+    path.join(repoRoot, "crates/alolite-common/tests"),
+    path.join(repoRoot, "crates/alolite-protocol/tests"),
+    path.join(repoRoot, "crates/alolite-services/tests"),
+    path.join(repoRoot, "crates/alolite-storage/tests"),
+    path.join(repoRoot, "crates/alolite-call-media/tests"),
     path.join(repoRoot, "crates/alolite-core/tests"),
+    path.join(repoRoot, "crates/alolite-mcp/tests"),
     path.join(repoRoot, "crates/alolite-desktop/src"),
   ];
   for (const root of rustRoots) {

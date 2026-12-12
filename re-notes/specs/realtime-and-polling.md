@@ -11,8 +11,8 @@ Evidence tags: **[O]** Observed directly from live WebSocket/HTTP captures and r
 
 ## 1. WebSocket Transport (`zpw_ws`) [O, V]
 
-- **Endpoints**: Server-assigned list `config.zpw_ws` from `getServerInfo` (`wss://ws{1..8}-msg.chat.zalo.me/?zpw_ver=695&zpw_type=23&t=<ms>`), defined in `crates/alolite-core/src/protocol/endpoints.rs`.
-- **Auth Cookie**: `Cookie: zpw_sek=<token>` supplied on the WebSocket upgrade request (`crates/alolite-core/src/protocol/socket/transport.rs`).
+- **Endpoints**: Server-assigned list `config.zpw_ws` from `getServerInfo` (`wss://ws{1..8}-msg.chat.zalo.me/?zpw_ver=695&zpw_type=23&t=<ms>`), defined in `crates/alolite-protocol/src/endpoints.rs`.
+- **Auth Cookie**: `Cookie: zpw_sek=<token>` supplied on the WebSocket upgrade request (`crates/alolite-protocol/src/socket/transport.rs`).
 - **Outer Binary Frame Layout**:
 
 ```text
@@ -47,7 +47,7 @@ Upon receiving `AUTHEN`, the client issues initial pulls across all `ctrl_qCmds`
 
 ## 3. WebSocket Command & Close-Code Catalog [O]
 
-Source of truth: `crates/alolite-core/src/protocol/registry/ws.rs`.
+Source of truth: `crates/alolite-protocol/src/registry/ws.rs`.
 
 ### 3.1 Core Session & Heartbeat
 
@@ -129,7 +129,7 @@ Source of truth: `crates/alolite-core/src/protocol/registry/ws.rs`.
 2. **Respect incompatible `actionId` vs `msgId` cursor spaces**:
    - Queues `"1"`, `"7"`, `"8"` advance on **14-digit `actionId`** cursors (matching `resetLastActionId`).
    - Queues `"15"` and **`"16"`** advance on **13-digit `msgId`** cursors.
-   - When `resetLastActionId` is present on a poll response, it **must only** overwrite `actionId`-space queues (`1`, `2`, `3`, `7`, `8`, uninitialized `"1"`, or equal-length keys) — never overwrite 13-digit `msgId` queues such as `"15"` and `"16"` (`crates/alolite-core/src/protocol/messaging/polling/state.rs`).
+   - When `resetLastActionId` is present on a poll response, it **must only** overwrite `actionId`-space queues (`1`, `2`, `3`, `7`, `8`, uninitialized `"1"`, or equal-length keys) — never overwrite 13-digit `msgId` queues such as `"15"` and `"16"` (`crates/alolite-protocol/src/messaging/polling/state.rs`).
 
 ---
 

@@ -6,8 +6,8 @@ use super::{
     MessageSyncPipeline, WsIngestOutcome,
 };
 use crate::core::engine::store_handle::{StoreError, StoreHandle};
-use crate::protocol::messaging::polling::PollBatch;
-use crate::protocol::socket::WsEvent;
+use alolite_protocol::messaging::polling::PollBatch;
+use alolite_protocol::socket::WsEvent;
 
 impl MessageSyncPipeline {
     #[allow(
@@ -44,8 +44,8 @@ impl MessageSyncPipeline {
             if let Some(inner) = data_node.get("data").filter(|v| v.is_object()) {
                 data_node = inner;
             }
-            if ev.cmd == crate::protocol::registry::ws::CTRL_PUSH_CLEAR_REACT {
-                crate::protocol::messaging::unread::merge_reaction_read_points(
+            if ev.cmd == alolite_protocol::registry::ws::CTRL_PUSH_CLEAR_REACT {
+                alolite_protocol::messaging::unread::merge_reaction_read_points(
                     &mut seeded,
                     data_node,
                 );
@@ -55,9 +55,9 @@ impl MessageSyncPipeline {
                     }
                 }
             } else {
-                let is_live_push = ev.cmd == crate::protocol::registry::ws::CTRL_PUSH_REACT;
+                let is_live_push = ev.cmd == alolite_protocol::registry::ws::CTRL_PUSH_REACT;
                 for react_ev in
-                    crate::protocol::messaging::reactions::parse_reaction_events(data_node)
+                    alolite_protocol::messaging::reactions::parse_reaction_events(data_node)
                 {
                     let sender = react_ev.sender_id.trim();
                     let remove = react_ev.r_type < 0;
@@ -66,7 +66,7 @@ impl MessageSyncPipeline {
                     } else if !react_ev.emoji.trim().is_empty() {
                         react_ev.emoji.trim().to_string()
                     } else {
-                        crate::protocol::messaging::reactions::emoji_for_type(react_ev.r_type)
+                        alolite_protocol::messaging::reactions::emoji_for_type(react_ev.r_type)
                             .to_string()
                     };
                     let mut target_tid = react_ev.thread_id.trim().to_string();
@@ -77,11 +77,12 @@ impl MessageSyncPipeline {
                     {
                         target_tid = sender.to_string();
                     }
-                    let target_bare = crate::protocol::wire::strip_group_prefix(&target_tid);
+                    let target_bare = alolite_protocol::wire::strip_group_prefix(&target_tid);
                     for t in seeded.iter_mut() {
                         let matched = t.id == target_tid
                             || (t.is_group
-                                && crate::protocol::wire::strip_group_prefix(&t.id) == target_bare);
+                                && alolite_protocol::wire::strip_group_prefix(&t.id)
+                                    == target_bare);
                         if !matched {
                             continue;
                         }
@@ -148,7 +149,7 @@ impl MessageSyncPipeline {
                         } else {
                             continue;
                         };
-                        let candidate = crate::protocol::messaging::unread::UnreadReactionState {
+                        let candidate = alolite_protocol::messaging::unread::UnreadReactionState {
                             msg_id: resolved_msg_id,
                             client_msg_id: react_ev.client_message_id.clone(),
                             reaction_id,
@@ -247,7 +248,7 @@ impl MessageSyncPipeline {
         }
 
         let mute_control_timestamps_ms =
-            crate::protocol::messaging::unread::extract_mute_control_timestamps_ms(&ev.payload);
+            alolite_protocol::messaging::unread::extract_mute_control_timestamps_ms(&ev.payload);
         WsIngestOutcome {
             threads: temp_threads,
             mute_events: batch.mute_events,

@@ -118,7 +118,7 @@ All endpoints target the `sticker` domain with common query params plus AES-encr
   }
   ```
 - **Anchor resolution & validation invariants [O, V]**:
-  1. All three fields (`ownerId`, `cliMsgId`, `globalMsgId`) must be non-empty strings (`DeleteConversationAnchor::is_valid()` in `crates/alolite-core/src/protocol/messaging/threads/mutations/mod.rs`).
+  1. All three fields (`ownerId`, `cliMsgId`, `globalMsgId`) must be non-empty strings (`DeleteConversationAnchor::is_valid()` in `crates/alolite-protocol/src/messaging/threads/mutations/mod.rs`).
   2. If the thread preview's `fromUid` is `"0"` (self-sent shorthand), substitute the authenticated user's numeric `uidMe` for `ownerId`.
   3. If the thread preview lacks valid IDs, fall back to querying the latest persisted message in the conversation with non-empty `fromUid`, `cliMsgId`, and `msgId` (`getInfoLastMessageValid`).
   4. Local conversation deletion runs immediately; server sync is only emitted when a valid anchor was resolved (otherwise logged and skipped rather than sending an invalid empty anchor).

@@ -5,12 +5,14 @@ pub mod ipc;
 pub mod settings;
 pub mod stickers;
 
-pub use crate::services::call_media::engine::CallAudioMode;
+pub use alolite_call_media::engine::CallAudioMode;
 pub use autoreply::{
     load_autoreply_rules, match_autoreply_rule, save_autoreply_rules, AutoReplyRule,
     AutoReplyRuleSet,
 };
-pub use engine::{CoreEngine, CoreEngineBuilder, CoreStatus};
+pub use engine::{
+    CoreEngine, CoreEngineBuilder, CoreStatus, LocalHttpServerFuture, LocalHttpServerStarter,
+};
 pub use events::{CallPhase, CoreEvent, CoreEventSink, CoreImageData, NoopEventSink};
 pub use ipc::{
     CoreBootstrapSnapshot, CoreEventDto, DevCryptoInfo, DevDiagnosticsSnapshot, ImportSummaryDto,

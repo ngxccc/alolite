@@ -8,13 +8,13 @@
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
-use alolite_core::common::clock::now_ms;
+use alolite_common::clock::now_ms;
 use alolite_core::core::events::{CallPhase, CoreEvent, CoreEventSink};
 use alolite_core::core::{CallAudioMode, CoreEngine};
-use alolite_core::protocol::call::CallSignalWireData;
-use alolite_core::protocol::messaging::{CallOutcome, MessageKind};
-use alolite_core::protocol::session::Session;
-use alolite_core::storage::MessageStore;
+use alolite_protocol::call::CallSignalWireData;
+use alolite_protocol::messaging::{CallOutcome, MessageKind};
+use alolite_protocol::session::Session;
+use alolite_storage::MessageStore;
 use serde_json::json;
 
 struct CollectSink(Arc<StdMutex<Vec<CoreEvent>>>);
@@ -42,7 +42,7 @@ async fn concurrent_incoming_401_invites_enforce_single_call_invariant() {
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
-        alolite_core::AppPaths::new(std::env::temp_dir()),
+        alolite_common::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -105,7 +105,7 @@ async fn duplicate_401_delivery_deduplicates_without_resetting_ring_state() {
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
-        alolite_core::AppPaths::new(std::env::temp_dir()),
+        alolite_common::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -158,7 +158,7 @@ async fn start_call_while_call_active_is_rejected_by_inv7() {
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
-        alolite_core::AppPaths::new(std::env::temp_dir()),
+        alolite_common::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -199,11 +199,11 @@ async fn simultaneous_local_end_and_peer_409_teardown_is_idempotent() {
 
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
-    let key_store = alolite_core::common::keyring_store::MasterKeyStore::with_backend(Arc::new(
-        alolite_core::common::keyring_store::InMemoryKeyringBackend::default(),
+    let key_store = alolite_common::keyring_store::MasterKeyStore::with_backend(Arc::new(
+        alolite_common::keyring_store::InMemoryKeyringBackend::default(),
     ));
     let session = Session::new(
-        alolite_core::AppPaths::new(std::env::temp_dir()),
+        alolite_common::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -265,7 +265,7 @@ async fn simultaneous_local_end_and_peer_409_teardown_is_idempotent() {
 
 #[tokio::test]
 async fn active_call_media_loop_never_blocks_session_mutex() {
-    use alolite_core::protocol::call::{P2pKind, ZRTPPacket};
+    use alolite_protocol::call::{P2pKind, ZRTPPacket};
     use tokio::net::UdpSocket;
 
     let peer_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
@@ -274,7 +274,7 @@ async fn active_call_media_loop_never_blocks_session_mutex() {
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
-        alolite_core::AppPaths::new(std::env::temp_dir()),
+        alolite_common::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -386,7 +386,7 @@ async fn active_call_media_loop_never_blocks_session_mutex() {
 #[tokio::test]
 async fn headless_mode_ignores_incoming_401_and_rejects_answer() {
     let session = Session::new(
-        alolite_core::AppPaths::new(std::env::temp_dir()),
+        alolite_common::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -423,7 +423,7 @@ fn build_rtp_packet(seq: u16, ssrc: u32, payload: &[u8]) -> Vec<u8> {
 
 #[test]
 fn srtp_rejects_forged_tag_and_payload_tampering_without_mutating_roc() {
-    use alolite_core::protocol::call::SrtpContext;
+    use alolite_protocol::call::SrtpContext;
 
     let key = [0x11u8; 16];
     let salt = [0x22u8; 14];
@@ -452,7 +452,7 @@ fn srtp_rejects_forged_tag_and_payload_tampering_without_mutating_roc() {
 
 #[test]
 fn srtp_rejects_truncated_and_wrong_key_packets() {
-    use alolite_core::protocol::call::SrtpContext;
+    use alolite_protocol::call::SrtpContext;
 
     let mut tx_other = SrtpContext::new([0x99u8; 16], [0x88u8; 14]);
     let mut rx = SrtpContext::new([0x11u8; 16], [0x22u8; 14]);
@@ -472,7 +472,7 @@ fn srtp_rejects_truncated_and_wrong_key_packets() {
 
 #[test]
 fn srtp_handles_roc_wraparound_at_65535_and_backward_handover_reset() {
-    use alolite_core::protocol::call::SrtpContext;
+    use alolite_protocol::call::SrtpContext;
 
     let key = [0x33u8; 16];
     let salt = [0x44u8; 14];
@@ -500,7 +500,7 @@ fn srtp_handles_roc_wraparound_at_65535_and_backward_handover_reset() {
 
 #[test]
 fn zrtp_decode_rejects_truncated_oversized_and_malformed_packets() {
-    use alolite_core::protocol::call::ZRTPPacket;
+    use alolite_protocol::call::ZRTPPacket;
 
     assert!(ZRTPPacket::decode(&[]).is_err());
     assert!(ZRTPPacket::decode(&[0x01]).is_err());
@@ -533,8 +533,8 @@ fn zrtp_decode_rejects_truncated_oversized_and_malformed_packets() {
 
 #[test]
 fn p2p_controller_drops_spoofed_call_id_and_own_sender_role() {
-    use alolite_core::protocol::call::zrtp::P2pBody;
-    use alolite_core::protocol::call::{P2pController, P2pKind, P2pRxOutcome, P2pState};
+    use alolite_protocol::call::zrtp::P2pBody;
+    use alolite_protocol::call::{P2pController, P2pKind, P2pRxOutcome, P2pState};
 
     let mut p2p = P2pController::new(true, 777, 1001, 55, "sess-777");
     let peer: std::net::SocketAddr = "127.0.0.1:45000".parse().unwrap();
@@ -571,7 +571,7 @@ fn p2p_controller_drops_spoofed_call_id_and_own_sender_role() {
 
 #[tokio::test]
 async fn media_loop_drops_malformed_udp_and_invalid_srtp_without_mutating_call_state() {
-    use alolite_core::protocol::call::{P2pKind, SrtpContext, ZRTPPacket};
+    use alolite_protocol::call::{P2pKind, SrtpContext, ZRTPPacket};
     use base64::Engine as _;
     use tokio::net::UdpSocket;
 
@@ -583,7 +583,7 @@ async fn media_loop_drops_malformed_udp_and_invalid_srtp_without_mutating_call_s
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
-        alolite_core::AppPaths::new(std::env::temp_dir()),
+        alolite_common::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -691,7 +691,7 @@ async fn media_loop_drops_malformed_udp_and_invalid_srtp_without_mutating_call_s
 
 #[tokio::test]
 async fn malformed_json_signaling_and_extend_data_fail_safely_without_panic() {
-    use alolite_core::protocol::call::ExtendData;
+    use alolite_protocol::call::ExtendData;
 
     let empty = CallSignalWireData::from_value(&json!({}));
     assert_eq!(empty.call_id_u32(), None);
@@ -708,7 +708,7 @@ async fn malformed_json_signaling_and_extend_data_fail_safely_without_panic() {
     assert_eq!(bad_types.parsed_extend_data().srtp_mode, 1);
 
     let session = Session::new(
-        alolite_core::AppPaths::new(std::env::temp_dir()),
+        alolite_common::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -735,8 +735,8 @@ async fn malformed_json_signaling_and_extend_data_fail_safely_without_panic() {
 
 #[test]
 fn debug_output_redacts_srtp_keys_salts_relay_and_peer_ips() {
-    use alolite_core::protocol::call::zrtp::P2pBody;
-    use alolite_core::protocol::call::{P2pController, P2pKind, RelayServerAddr, SrtpContext};
+    use alolite_protocol::call::zrtp::P2pBody;
+    use alolite_protocol::call::{P2pController, P2pKind, RelayServerAddr, SrtpContext};
     use base64::Engine as _;
 
     let master_raw = [0xabu8; 30];
@@ -802,7 +802,7 @@ fn debug_output_redacts_srtp_keys_salts_relay_and_peer_ips() {
 
 #[tokio::test]
 async fn call_lifecycle_logs_contain_zero_raw_srtp_keys_or_unredacted_ips() {
-    use alolite_core::common::logger::{self, FindingLevel};
+    use alolite_common::logger::{self, FindingLevel};
     use base64::Engine as _;
 
     logger::clear_entries();
@@ -811,7 +811,7 @@ async fn call_lifecycle_logs_contain_zero_raw_srtp_keys_or_unredacted_ips() {
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
     let session = Session::new(
-        alolite_core::AppPaths::new(std::env::temp_dir()),
+        alolite_common::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -871,7 +871,7 @@ async fn call_lifecycle_logs_contain_zero_raw_srtp_keys_or_unredacted_ips() {
 
 struct MockOpusDecoder;
 
-impl alolite_core::services::call_media::OpusDecoderBackend for MockOpusDecoder {
+impl alolite_call_media::OpusDecoderBackend for MockOpusDecoder {
     fn decode(
         &mut self,
         packet: &[u8],
@@ -902,7 +902,7 @@ impl alolite_core::services::call_media::OpusDecoderBackend for MockOpusDecoder 
 
 #[test]
 fn neteq_drains_60ms_multiframe_opus_into_three_20ms_ticks() {
-    use alolite_core::services::call_media::{NetEq, NetEqConfig, PopOutcome, FRAME_SAMPLES};
+    use alolite_call_media::{NetEq, NetEqConfig, PopOutcome, FRAME_SAMPLES};
 
     let mut neteq = NetEq::new(
         MockOpusDecoder,
@@ -932,7 +932,7 @@ fn neteq_drains_60ms_multiframe_opus_into_three_20ms_ticks() {
 
 #[test]
 fn neteq_overflow_prunes_oldest_and_advances_next_idx_without_plc_starvation() {
-    use alolite_core::services::call_media::{NetEq, NetEqConfig, PopOutcome, FRAME_SAMPLES};
+    use alolite_call_media::{NetEq, NetEqConfig, PopOutcome, FRAME_SAMPLES};
 
     let mut neteq = NetEq::new(
         MockOpusDecoder,
@@ -961,7 +961,7 @@ fn neteq_overflow_prunes_oldest_and_advances_next_idx_without_plc_starvation() {
 
 #[test]
 fn neteq_recovers_single_packet_hole_via_fec_from_next_packet() {
-    use alolite_core::services::call_media::{NetEq, NetEqConfig, PopOutcome, FRAME_SAMPLES};
+    use alolite_call_media::{NetEq, NetEqConfig, PopOutcome, FRAME_SAMPLES};
 
     let mut neteq = NetEq::new(
         MockOpusDecoder,
@@ -994,7 +994,7 @@ fn neteq_recovers_single_packet_hole_via_fec_from_next_packet() {
 
 #[test]
 fn neteq_drops_replayed_late_rtp_packets_after_playout() {
-    use alolite_core::services::call_media::{NetEq, NetEqConfig, PopOutcome, FRAME_SAMPLES};
+    use alolite_call_media::{NetEq, NetEqConfig, PopOutcome, FRAME_SAMPLES};
 
     let mut neteq = NetEq::new(
         MockOpusDecoder,
@@ -1022,10 +1022,10 @@ fn neteq_drops_replayed_late_rtp_packets_after_playout() {
     assert_eq!(neteq.queued_packets(), 0);
 }
 
-#[cfg(alolite_call_native)]
+#[cfg(all(feature = "call", any(target_os = "linux", target_os = "windows")))]
 #[test]
 fn libopus_60ms_multiframe_roundtrip_through_neteq() {
-    use alolite_core::services::call_media::{
+    use alolite_call_media::{
         LibOpusDecoder, LibOpusEncoder, NetEq, NetEqConfig, OpusEncoderBackend, PopOutcome,
         FRAME_SAMPLES,
     };

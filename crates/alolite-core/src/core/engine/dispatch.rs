@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use super::CoreEngine;
 use crate::core::ipc::{CoreCommand, CoreErrorDto};
-use crate::storage::MessageStore;
+use alolite_storage::MessageStore;
 
 impl CoreEngine {
     async fn require_authenticated(&self) -> Result<(), CoreErrorDto> {
@@ -549,9 +549,9 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 if self.call_snapshot().phase != crate::core::events::CallPhase::Idle {
                     return Err(CoreErrorDto::from_anyhow(
-                        crate::common::error::TypedCoreError::with_reason(
-                            crate::common::error::CoreErrorCode::CallAlreadyActive,
-                            crate::common::error::CoreErrorReason::CallAlreadyActive,
+                        alolite_common::error::TypedCoreError::with_reason(
+                            alolite_common::error::CoreErrorCode::CallAlreadyActive,
+                            alolite_common::error::CoreErrorReason::CallAlreadyActive,
                             "another call is already active",
                         )
                         .into(),
@@ -569,9 +569,9 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 if self.call_snapshot().phase != crate::core::events::CallPhase::Idle {
                     return Err(CoreErrorDto::from_anyhow(
-                        crate::common::error::TypedCoreError::with_reason(
-                            crate::common::error::CoreErrorCode::CallAlreadyActive,
-                            crate::common::error::CoreErrorReason::CallAlreadyActive,
+                        alolite_common::error::TypedCoreError::with_reason(
+                            alolite_common::error::CoreErrorCode::CallAlreadyActive,
+                            alolite_common::error::CoreErrorReason::CallAlreadyActive,
                             "another call is already active",
                         )
                         .into(),
@@ -798,12 +798,12 @@ mod tests {
     use super::*;
     use crate::core::events::NoopEventSink;
     use crate::core::ipc::CoreErrorCode;
-    use crate::protocol::session::Session;
+    use alolite_protocol::session::Session;
 
     #[tokio::test]
     async fn dispatch_command_rejects_unauthenticated_send_message() {
         let session = Session::new(
-            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
             false,
             false,
         )
@@ -830,8 +830,8 @@ mod tests {
 
     #[tokio::test]
     async fn dispatch_command_routes_call_volume_and_rejects_duplicate_call_inv7() {
-        use crate::protocol::call::CallSignalWireData;
-        use crate::protocol::session::LoginInfo;
+        use alolite_protocol::call::CallSignalWireData;
+        use alolite_protocol::session::LoginInfo;
 
         struct DesktopTestSink;
         impl crate::core::events::CoreEventSink for DesktopTestSink {
@@ -842,7 +842,7 @@ mod tests {
         }
 
         let mut session = Session::new(
-            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
             false,
             false,
         )
@@ -895,10 +895,10 @@ mod tests {
 
     #[tokio::test]
     async fn dispatch_command_rejects_invalid_and_wrong_hidden_pin_with_invalid_input() {
-        use crate::protocol::session::LoginInfo;
+        use alolite_protocol::session::LoginInfo;
 
         let mut session = Session::new(
-            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
             false,
             false,
         )
@@ -951,10 +951,10 @@ mod tests {
 
     fn authenticated_test_engine() -> (Arc<CoreEngine>, Arc<RecordingSink>) {
         use crate::core::events::CoreEventSink;
-        use crate::protocol::session::LoginInfo;
+        use alolite_protocol::session::LoginInfo;
 
         let mut session = Session::new(
-            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
             false,
             false,
         )
@@ -982,10 +982,10 @@ mod tests {
     #[tokio::test]
     async fn dispatch_command_rejects_unauthenticated_and_invalid_poll_requests() {
         use crate::core::events::CoreEvent;
-        use crate::protocol::messaging::CreatePollRequest;
+        use alolite_protocol::messaging::CreatePollRequest;
 
         let unauth_session = Session::new(
-            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
             false,
             false,
         )
@@ -1067,14 +1067,14 @@ mod tests {
     #[tokio::test]
     async fn handle_ws_event_emits_realtime_poll_updates() {
         use crate::core::events::CoreEvent;
-        use crate::protocol::messaging::PollUpdateAction;
-        use crate::protocol::socket::WsEvent;
+        use alolite_protocol::messaging::PollUpdateAction;
+        use alolite_protocol::socket::WsEvent;
 
         let (engine, sink) = authenticated_test_engine();
         let s_snap = engine.session_snapshot();
 
         let ev = WsEvent {
-            cmd: crate::protocol::registry::ws::CTRL_PUSH_CTRL,
+            cmd: alolite_protocol::registry::ws::CTRL_PUSH_CTRL,
             sub_cmd: 0,
             version: 1,
             payload: serde_json::json!({

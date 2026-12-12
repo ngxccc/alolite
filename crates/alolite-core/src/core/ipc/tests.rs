@@ -45,8 +45,8 @@ fn core_event_dto_serializes_tagged_payload() {
 
 #[tokio::test]
 async fn bootstrap_snapshot_hydrates_assets_stickers_and_redacted_diagnostics() {
-    let session = crate::protocol::Session::new(
-        crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+    let session = alolite_protocol::Session::new(
+        alolite_common::data_dir::AppPaths::new(std::env::temp_dir()),
         false,
         false,
     )
@@ -64,7 +64,7 @@ async fn bootstrap_snapshot_hydrates_assets_stickers_and_redacted_diagnostics() 
     assert!(snap.app_logo_data_url.starts_with("data:image/png;base64,"));
 
     let diag = engine.dev_diagnostics();
-    assert_eq!(diag.crypto.zpw_ver, crate::session::ZPW_VER);
+    assert_eq!(diag.crypto.zpw_ver, alolite_protocol::session::ZPW_VER);
     assert_eq!(diag.crypto.param_cipher_key_len, 32);
 }
 
@@ -158,7 +158,7 @@ fn core_error_dto_from_anyhow_prefers_typed_and_session_errors() {
         Some("5")
     );
 
-    let not_found = anyhow::Error::new(crate::protocol::session::SessionError::new(
+    let not_found = anyhow::Error::new(alolite_protocol::session::SessionError::new(
         212,
         "Không tìm thấy mục",
     ));
@@ -167,14 +167,15 @@ fn core_error_dto_from_anyhow_prefers_typed_and_session_errors() {
         CoreErrorCode::NotFound
     );
 
-    let rate_limited =
-        anyhow::Error::new(crate::protocol::session::SessionError::new(429, "Too fast"));
+    let rate_limited = anyhow::Error::new(alolite_protocol::session::SessionError::new(
+        429, "Too fast",
+    ));
     assert_eq!(
         CoreErrorDto::from_anyhow(rate_limited).code,
         CoreErrorCode::RateLimited
     );
 
-    let auth_expired = anyhow::Error::new(crate::protocol::session::SessionError::new(
+    let auth_expired = anyhow::Error::new(alolite_protocol::session::SessionError::new(
         600,
         "Session invalid",
     ));

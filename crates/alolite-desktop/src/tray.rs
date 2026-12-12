@@ -9,9 +9,10 @@ use crate::state::tray::format_tray_tooltip;
 #[cfg(target_os = "linux")]
 use crate::state::tray::{format_tray_title, format_tray_unread_summary};
 use crate::state::tray::{BadgeIconCompositor, UnreadBadgeTracker};
-use alolite_core::clock;
-use alolite_core::protocol::messaging::Thread;
-use alolite_core::{logger, AppSettings, CoreEvent};
+use alolite_common::clock;
+use alolite_common::logger;
+use alolite_core::{AppSettings, CoreEvent};
+use alolite_protocol::messaging::Thread;
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};

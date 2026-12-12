@@ -3,10 +3,10 @@ use std::collections::HashMap;
 use base64::Engine as _;
 use serde::Serialize;
 
-use crate::common::logger::{LogEntry, ScanFinding};
 use crate::core::settings::AppSettings;
-use crate::protocol::messaging::{ConversationLabelsSnapshot, StickerItem, Thread};
-use crate::services::account_manager::AccountProfile;
+use alolite_common::logger::{LogEntry, ScanFinding};
+use alolite_protocol::messaging::{ConversationLabelsSnapshot, StickerItem, Thread};
+use alolite_services::account_manager::AccountProfile;
 
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "typegen", derive(specta::Type))]
@@ -55,7 +55,7 @@ pub struct CoreBootstrapSnapshot {
     pub threads: Vec<Thread>,
     pub contact_aliases: HashMap<String, String>,
     pub conversation_labels: ConversationLabelsSnapshot,
-    pub quick_messages: crate::protocol::business::QuickMessagesSnapshot,
+    pub quick_messages: alolite_protocol::business::QuickMessagesSnapshot,
     pub settings: AppSettings,
     pub saved_accounts: Vec<AccountProfile>,
     pub popular_stickers: Vec<StickerItem>,

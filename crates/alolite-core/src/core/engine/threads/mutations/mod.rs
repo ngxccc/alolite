@@ -9,20 +9,20 @@ use super::prefs::{HiddenPinFileAction, ThreadPresentationPatch};
 use crate::core::engine::store_handle::StoreError;
 use crate::core::engine::CoreEngine;
 use crate::core::events::CoreEvent;
-use crate::protocol::messaging::threads::mutations::{reset_hidden_pin, update_hidden_pin};
-use crate::protocol::messaging::threads::{
+use alolite_protocol::messaging::threads::mutations::{reset_hidden_pin, update_hidden_pin};
+use alolite_protocol::messaging::threads::{
     delete_conversation, get_archived_conversations, get_hidden_conversations, get_pinned_refs,
     set_hidden_conversation, update_archived_conversation, update_pinned_conversation,
     ArchivedChatSnapshot, ArchivedChatUpdateAck, DeleteConversationAnchor, HiddenChatSnapshot,
     PinnedThreadRef,
 };
-use crate::protocol::messaging::unread::{
+use alolite_protocol::messaging::unread::{
     fetch_manual_unread_marks, get_mute_snapshot, set_mute_conversation, set_unread_mark,
     ManualUnreadMark, MuteSnapshot,
 };
-use crate::protocol::session::Session;
-use crate::protocol::wire::ActionAck;
-use crate::storage::{OutboxMutationPayload, PendingMutation};
+use alolite_protocol::session::Session;
+use alolite_protocol::wire::ActionAck;
+use alolite_storage::{OutboxMutationPayload, PendingMutation};
 
 pub(super) trait ThreadMutationTransport: Send + Sync {
     fn update_pinned(
@@ -226,7 +226,7 @@ impl CoreEngine {
             Ok(()) => true,
             Err(StoreError::StaleEpoch) => false,
             Err(StoreError::Storage(err)) => {
-                crate::logger::log_error("core::store", &format!("{log_op}: {err}"));
+                alolite_common::logger::log_error("core::store", &format!("{log_op}: {err}"));
                 self.store
                     .matches_account_epoch(expected_uin, expected_epoch)
             }
@@ -252,7 +252,10 @@ impl CoreEngine {
                     Ok(()) => true,
                     Err(StoreError::StaleEpoch) => false,
                     Err(StoreError::Storage(err)) => {
-                        crate::logger::log_error("core::write_hidden_pin_for", &err.to_string());
+                        alolite_common::logger::log_error(
+                            "core::write_hidden_pin_for",
+                            &err.to_string(),
+                        );
                         self.store
                             .matches_account_epoch(expected_uin, expected_epoch)
                     }
@@ -267,7 +270,10 @@ impl CoreEngine {
                     Ok(()) => true,
                     Err(StoreError::StaleEpoch) => false,
                     Err(StoreError::Storage(err)) => {
-                        crate::logger::log_error("core::remove_hidden_pin_for", &err.to_string());
+                        alolite_common::logger::log_error(
+                            "core::remove_hidden_pin_for",
+                            &err.to_string(),
+                        );
                         self.store
                             .matches_account_epoch(expected_uin, expected_epoch)
                     }

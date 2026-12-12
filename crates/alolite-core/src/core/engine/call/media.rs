@@ -5,13 +5,13 @@ use anyhow::Result;
 use tokio::sync::mpsc;
 
 use super::CallManager;
-use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::core::events::CoreEvent;
-use crate::protocol::call::{CallDirection, CallEvent, CallState};
-use crate::services::call_media::engine::{
+use alolite_call_media::engine::{
     start_mic_test, CallAudioMode, CallMediaConfig, CallMediaEngine, MediaLoopCmd, MediaLoopEvent,
 };
-use crate::services::call_media::normalize_device_id;
+use alolite_call_media::normalize_device_id;
+use alolite_common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
+use alolite_protocol::call::{CallDirection, CallEvent, CallState};
 
 impl CallManager {
     pub fn set_devices(&self, mic_id: Option<String>, speaker_id: Option<String>) {
@@ -231,7 +231,7 @@ impl CallManager {
             self.audio_mode
         };
 
-        crate::logger::call_debug(&format!(
+        alolite_common::logger::call_debug(&format!(
             "[DEBUG-call] media_loop_start call_id={call_id} is_caller={is_caller} relays={} has_local_media_uid={} has_peer_media_uid={} has_srtp={} init_mic={:?} init_spk={:?}",
             relays.len(),
             local_media_uid.is_some(),

@@ -3,13 +3,13 @@
 Domain: e2ee-attachments-session
 Last verified: 2026-12-04
 Status: Reference
-Evidence tags: **[O]** Observed from Zalo PC `26.11.20` protocol handlers, **[V]** Cross-verified against `crates/alolite-core/src/protocol/registry/ws.rs`, **[I]** Inferred from surrounding wire structure.
+Evidence tags: **[O]** Observed from Zalo PC `26.11.20` protocol handlers, **[V]** Cross-verified against `crates/alolite-protocol/src/registry/ws.rs`, **[I]** Inferred from surrounding wire structure.
 
 > **Clean-Room Compliance Notice (`docs/standards/compliance-and-ip.md`):** This specification extends `sync-and-e2ee.md` with exact HTTP command IDs, WebSocket `cmd` numbers, and `e2esession=` cloud-attachment header contracts needed for `#148`, `#193`, `#194`, and `#195`. No proprietary binaries, verbatim source extracts, bundle hashes, or user PII are included.
 
 ## 1. WebSocket E2EE Key-Exchange & Push Command Registry (`#193`) **[O, V]**
 
-Cross-verified with `crates/alolite-core/src/protocol/registry/ws.rs`:
+Cross-verified with `crates/alolite-protocol/src/registry/ws.rs`:
 
 | WS `cmd` | Constant Name                   | Direction / Semantics                                                   |
 | :------- | :------------------------------ | :---------------------------------------------------------------------- |

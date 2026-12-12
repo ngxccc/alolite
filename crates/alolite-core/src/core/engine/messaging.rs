@@ -4,36 +4,36 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use super::CoreEngine;
-use crate::clock::unix_now;
 use crate::core::events::CoreEvent;
 use crate::core::ipc::CoreErrorDto;
-use crate::protocol::messaging::gifs::{
+use alolite_common::clock::unix_now;
+use alolite_protocol::messaging::gifs::{
     send_gif_bytes_chunked_with_meta, send_gif_with_client_id, MAX_EXTERNAL_GIF_BYTES,
 };
 use std::future::Future;
 use std::time::Duration;
 
-use crate::protocol::messaging::links::{
+use alolite_protocol::messaging::links::{
     extract_first_url, is_valid_open_url, normalize_scan_url, parse_link_metadata, scan_url,
     send_link_message_with_mentions, UrlSafetyCheckResult, UrlSafetyVerdict,
 };
-use crate::protocol::messaging::model::mentions_to_wire_value;
-use crate::protocol::messaging::reactions::send_reaction;
-use crate::protocol::messaging::send::{
+use alolite_protocol::messaging::model::mentions_to_wire_value;
+use alolite_protocol::messaging::reactions::send_reaction;
+use alolite_protocol::messaging::send::{
     delete_message, forward_message_with_client_id, recall_message,
     send_group_message_with_client_id, send_group_message_with_mentions,
     send_message_with_client_id, send_quote_message_with_mentions, send_typing_indicator,
     MessageDeleteTarget,
 };
-use crate::protocol::messaging::stickers::send_sticker_with_client_id;
-use crate::protocol::messaging::unread::{send_seen_v2_with_meta, SeenMessageMeta};
-use crate::protocol::messaging::{
+use alolite_protocol::messaging::stickers::send_sticker_with_client_id;
+use alolite_protocol::messaging::unread::{send_seen_v2_with_meta, SeenMessageMeta};
+use alolite_protocol::messaging::{
     ChatMessage, GifItem, LinkMetadata, OutgoingMention, WireMessageRef,
 };
-use crate::protocol::session::SessionStatus;
-use crate::protocol::wire::{next_client_message_id, SendMessageReceipt};
-use crate::protocol::ActionAck;
-use crate::storage::{MessageCursor, MessagePage, StoredMessage};
+use alolite_protocol::session::SessionStatus;
+use alolite_protocol::wire::{next_client_message_id, SendMessageReceipt};
+use alolite_protocol::ActionAck;
+use alolite_storage::{MessageCursor, MessagePage, StoredMessage};
 
 fn send_failed_event(
     thread_id: String,
@@ -41,7 +41,7 @@ fn send_failed_event(
     error: String,
     err: Option<&anyhow::Error>,
 ) -> CoreEvent {
-    let typed = err.and_then(|e| e.downcast_ref::<crate::common::error::TypedCoreError>());
+    let typed = err.and_then(|e| e.downcast_ref::<alolite_common::error::TypedCoreError>());
     CoreEvent::SendFailed {
         thread_id,
         text,
@@ -117,7 +117,10 @@ impl CoreEngine {
         mut mentions: Vec<OutgoingMention>,
     ) {
         if self.settings().clean_outgoing_links {
-            text = crate::common::clean_links::clean_text_urls(&text, &mut mentions);
+            text = alolite_common::clean_links::clean_text_urls(
+                &text,
+                mentions.iter_mut().map(|m| &mut m.pos),
+            );
         }
         let (s, start_uin, start_epoch) = self.session_rpc_context();
         let client_id = next_client_message_id();
@@ -161,7 +164,7 @@ impl CoreEngine {
                         wire_ref,
                         sender: "Tôi".into(),
                         text,
-                        time: crate::clock::now_clock(),
+                        time: alolite_common::clock::now_clock(),
                         is_outgoing: true,
                         ts: unix_now() * 1000,
                         link_url: Some(meta.url),
@@ -178,7 +181,7 @@ impl CoreEngine {
                     return;
                 }
                 Err(e) => {
-                    crate::logger::log_error("core::send_link", &e.to_string());
+                    alolite_common::logger::log_error("core::send_link", &e.to_string());
                     self.emit(send_failed_event(
                         to_id,
                         text,
@@ -216,7 +219,7 @@ impl CoreEngine {
                 });
             }
             Err(e) => {
-                crate::logger::log_error("core::send_message", &e.to_string());
+                alolite_common::logger::log_error("core::send_message", &e.to_string());
                 self.emit(send_failed_event(
                     to_id.clone(),
                     text,
@@ -253,7 +256,10 @@ impl CoreEngine {
         mut mentions: Vec<OutgoingMention>,
     ) {
         if self.settings().clean_outgoing_links {
-            text = crate::common::clean_links::clean_text_urls(&text, &mut mentions);
+            text = alolite_common::clean_links::clean_text_urls(
+                &text,
+                mentions.iter_mut().map(|m| &mut m.pos),
+            );
         }
         let s = self.session_snapshot();
         let start_epoch = self.store.current_epoch();
@@ -276,7 +282,7 @@ impl CoreEngine {
                 });
             }
             Err(e) => {
-                crate::logger::log_error("core::send_quote", &e.to_string());
+                alolite_common::logger::log_error("core::send_quote", &e.to_string());
                 self.emit(send_failed_event(
                     to_id,
                     text,
@@ -300,8 +306,8 @@ impl CoreEngine {
             forward_message_with_client_id(&s, &target_id, target_is_group, &msg, client_id).await;
         if self.store.current_epoch() != start_epoch {
             return Err(CoreErrorDto::with_reason(
-                crate::common::error::CoreErrorCode::NotLoggedIn,
-                crate::common::error::CoreErrorReason::SessionChanged,
+                alolite_common::error::CoreErrorCode::NotLoggedIn,
+                alolite_common::error::CoreErrorReason::SessionChanged,
                 "session changed",
             ));
         }
@@ -330,7 +336,7 @@ impl CoreEngine {
             Ok(receipt) => {
                 let code = receipt.err_code().unwrap_or(0);
                 let user_msg = format!("Không thể chuyển tiếp tin nhắn (mã {code}).");
-                crate::logger::log_error("core::forward", &format!("server error {code}"));
+                alolite_common::logger::log_error("core::forward", &format!("server error {code}"));
                 self.emit(CoreEvent::SendFailed {
                     thread_id: target_id,
                     text: String::new(),
@@ -343,7 +349,7 @@ impl CoreEngine {
             }
             Err(e) => {
                 let user_msg = format_messaging_error("Không thể chuyển tiếp tin nhắn", &e);
-                crate::logger::log_error("core::forward", &e.to_string());
+                alolite_common::logger::log_error("core::forward", &e.to_string());
                 self.emit(CoreEvent::SendFailed {
                     thread_id: target_id,
                     text: String::new(),
@@ -352,7 +358,7 @@ impl CoreEngine {
                     reason: None,
                     params: None,
                 });
-                if e.downcast_ref::<crate::common::error::TypedCoreError>()
+                if e.downcast_ref::<alolite_common::error::TypedCoreError>()
                     .is_some()
                 {
                     Err(CoreErrorDto::from_anyhow(e))
@@ -367,7 +373,7 @@ impl CoreEngine {
         &self,
         thread_id: String,
         is_group: bool,
-        mut contact_card: crate::protocol::messaging::cards::ContactCardPayload,
+        mut contact_card: alolite_protocol::messaging::cards::ContactCardPayload,
     ) {
         let s = self.session_snapshot();
         let start_epoch = self.store.current_epoch();
@@ -376,7 +382,7 @@ impl CoreEngine {
         } else {
             format!("[Danh thiếp] {}", contact_card.display_name.trim())
         };
-        let res = crate::protocol::messaging::send::send_contact_card(
+        let res = alolite_protocol::messaging::send::send_contact_card(
             &s,
             &thread_id,
             is_group,
@@ -393,11 +399,11 @@ impl CoreEngine {
                 if !resolved_qr.is_empty() {
                     contact_card.qr_code_url = Some(resolved_qr);
                 }
-                let ts = i64::try_from(crate::clock::now_ms()).unwrap_or(i64::MAX);
+                let ts = i64::try_from(alolite_common::clock::now_ms()).unwrap_or(i64::MAX);
                 let msg = ChatMessage {
-                    kind: crate::protocol::messaging::MessageKind::Contact,
+                    kind: alolite_protocol::messaging::MessageKind::Contact,
                     id: if receipt.msg_id.is_empty() {
-                        crate::protocol::wire::next_client_message_id().to_string()
+                        alolite_protocol::wire::next_client_message_id().to_string()
                     } else {
                         receipt.msg_id.clone()
                     },
@@ -406,7 +412,7 @@ impl CoreEngine {
                     is_outgoing: true,
                     ts,
                     rich_card: Some(
-                        crate::protocol::messaging::cards::RichCardPayload::ContactCard(
+                        alolite_protocol::messaging::cards::RichCardPayload::ContactCard(
                             contact_card,
                         ),
                     ),
@@ -416,7 +422,10 @@ impl CoreEngine {
             }
             Ok((receipt, _)) => {
                 let code = receipt.err_code().unwrap_or(0);
-                crate::logger::log_error("core::contact_card", &format!("server error {code}"));
+                alolite_common::logger::log_error(
+                    "core::contact_card",
+                    &format!("server error {code}"),
+                );
                 self.emit(CoreEvent::SendFailed {
                     thread_id,
                     text: fallback_text,
@@ -427,7 +436,7 @@ impl CoreEngine {
                 });
             }
             Err(e) => {
-                crate::logger::log_error("core::contact_card", &e.to_string());
+                alolite_common::logger::log_error("core::contact_card", &e.to_string());
                 self.emit(send_failed_event(
                     thread_id,
                     fallback_text,
@@ -442,24 +451,24 @@ impl CoreEngine {
         &self,
         thread_id: String,
         is_group: bool,
-        bank_card: crate::protocol::messaging::cards::BankCardPayload,
+        bank_card: alolite_protocol::messaging::cards::BankCardPayload,
     ) {
         let s = self.session_snapshot();
         let start_epoch = self.store.current_epoch();
         let fallback_text = format!("[Thẻ ngân hàng] {}", bank_card.bank_name.trim());
         let res =
-            crate::protocol::messaging::send::send_bank_card(&s, &thread_id, is_group, &bank_card)
+            alolite_protocol::messaging::send::send_bank_card(&s, &thread_id, is_group, &bank_card)
                 .await;
         if self.store.current_epoch() != start_epoch {
             return;
         }
         match res {
             Ok(receipt) if receipt.is_ok() => {
-                let ts = i64::try_from(crate::clock::now_ms()).unwrap_or(i64::MAX);
+                let ts = i64::try_from(alolite_common::clock::now_ms()).unwrap_or(i64::MAX);
                 let msg = ChatMessage {
-                    kind: crate::protocol::messaging::MessageKind::BankCard,
+                    kind: alolite_protocol::messaging::MessageKind::BankCard,
                     id: if receipt.msg_id.is_empty() {
-                        crate::protocol::wire::next_client_message_id().to_string()
+                        alolite_protocol::wire::next_client_message_id().to_string()
                     } else {
                         receipt.msg_id.clone()
                     },
@@ -468,7 +477,7 @@ impl CoreEngine {
                     is_outgoing: true,
                     ts,
                     rich_card: Some(
-                        crate::protocol::messaging::cards::RichCardPayload::BankCard(bank_card),
+                        alolite_protocol::messaging::cards::RichCardPayload::BankCard(bank_card),
                     ),
                     ..Default::default()
                 };
@@ -476,7 +485,10 @@ impl CoreEngine {
             }
             Ok(receipt) => {
                 let code = receipt.err_code().unwrap_or(0);
-                crate::logger::log_error("core::bank_card", &format!("server error {code}"));
+                alolite_common::logger::log_error(
+                    "core::bank_card",
+                    &format!("server error {code}"),
+                );
                 self.emit(CoreEvent::SendFailed {
                     thread_id,
                     text: fallback_text,
@@ -487,7 +499,7 @@ impl CoreEngine {
                 });
             }
             Err(e) => {
-                crate::logger::log_error("core::bank_card", &e.to_string());
+                alolite_common::logger::log_error("core::bank_card", &e.to_string());
                 self.emit(send_failed_event(
                     thread_id,
                     fallback_text,
@@ -518,7 +530,7 @@ impl CoreEngine {
             }
             Ok(ack) => {
                 let code = ack.err_code().unwrap_or(0);
-                crate::logger::log_error("core::react", &format!("server error {code}"));
+                alolite_common::logger::log_error("core::react", &format!("server error {code}"));
                 self.emit(CoreEvent::ReactFailed {
                     thread_id: to_id.clone(),
                     msg_id: msg.id,
@@ -535,7 +547,7 @@ impl CoreEngine {
                 });
             }
             Err(e) => {
-                crate::logger::log_error("core::react", &e.to_string());
+                alolite_common::logger::log_error("core::react", &e.to_string());
                 self.emit(CoreEvent::ReactFailed {
                     thread_id: to_id.clone(),
                     msg_id: msg.id,
@@ -582,12 +594,12 @@ impl CoreEngine {
                 self.emit(CoreEvent::StatusUpdate(user_msg.clone()));
                 return Err(CoreErrorDto::invalid_input(user_msg));
             }
-            let msg_ts = crate::clock::normalize_ts_ms(msg.ts);
+            let msg_ts = alolite_common::clock::normalize_ts_ms(msg.ts);
             if msg_ts > 0
-                && i64::try_from(crate::clock::now_ms())
+                && i64::try_from(alolite_common::clock::now_ms())
                     .unwrap_or(i64::MAX)
                     .saturating_sub(msg_ts)
-                    > crate::protocol::messaging::Thread::GROUP_ADMIN_DELETE_WINDOW_MS
+                    > alolite_protocol::messaging::Thread::GROUP_ADMIN_DELETE_WINDOW_MS
             {
                 let user_msg = "Không thể xóa tin nhắn cho mọi người sau 24 giờ".to_string();
                 self.emit(CoreEvent::StatusUpdate(user_msg.clone()));
@@ -619,8 +631,8 @@ impl CoreEngine {
         };
         if self.store.current_epoch() != start_epoch {
             return Err(CoreErrorDto::with_reason(
-                crate::common::error::CoreErrorCode::NotLoggedIn,
-                crate::common::error::CoreErrorReason::SessionChanged,
+                alolite_common::error::CoreErrorCode::NotLoggedIn,
+                alolite_common::error::CoreErrorReason::SessionChanged,
                 "session changed",
             ));
         }
@@ -637,14 +649,14 @@ impl CoreEngine {
                     }
                     Err(super::store_handle::StoreError::StaleEpoch) => {
                         Err(CoreErrorDto::with_reason(
-                            crate::common::error::CoreErrorCode::NotLoggedIn,
-                            crate::common::error::CoreErrorReason::SessionChanged,
+                            alolite_common::error::CoreErrorCode::NotLoggedIn,
+                            alolite_common::error::CoreErrorReason::SessionChanged,
                             "session changed",
                         ))
                     }
                     Err(e) => {
                         let user_msg = format!("Xóa tin nhắn cục bộ thất bại: {e}");
-                        crate::logger::log_error("core::delete", &e.to_string());
+                        alolite_common::logger::log_error("core::delete", &e.to_string());
                         self.emit(CoreEvent::StatusUpdate(user_msg.clone()));
                         Err(CoreErrorDto::from_error(user_msg))
                     }
@@ -652,7 +664,7 @@ impl CoreEngine {
             }
             Ok(ack) => {
                 let code = ack.err_code().unwrap_or(0);
-                crate::logger::log_error("core::delete", &format!("server error {code}"));
+                alolite_common::logger::log_error("core::delete", &format!("server error {code}"));
                 let user_msg = if target == MessageDeleteTarget::GroupAdmin && code == 112 {
                     "Không thể xóa tin nhắn cho mọi người (đã quá 24 giờ hoặc không đủ quyền)."
                         .to_string()
@@ -671,7 +683,7 @@ impl CoreEngine {
             }
             Err(e) => {
                 let user_msg = format_messaging_error("Không thể xóa tin nhắn", &e);
-                crate::logger::log_error("core::delete", &e.to_string());
+                alolite_common::logger::log_error("core::delete", &e.to_string());
                 self.emit(CoreEvent::SendFailed {
                     thread_id: to_id,
                     text: String::new(),
@@ -680,7 +692,7 @@ impl CoreEngine {
                     reason: None,
                     params: None,
                 });
-                if e.downcast_ref::<crate::common::error::TypedCoreError>()
+                if e.downcast_ref::<alolite_common::error::TypedCoreError>()
                     .is_some()
                 {
                     Err(CoreErrorDto::from_anyhow(e))
@@ -706,7 +718,7 @@ impl CoreEngine {
         match res {
             Ok(ack) if ack.is_ok() => {
                 let mut aliases = vec![to_id.clone()];
-                let stripped = crate::protocol::wire::strip_group_prefix(&to_id).to_string();
+                let stripped = alolite_protocol::wire::strip_group_prefix(&to_id).to_string();
                 if !stripped.is_empty() && stripped != to_id {
                     aliases.push(stripped);
                 }
@@ -724,7 +736,7 @@ impl CoreEngine {
                     if matches!(err, super::store_handle::StoreError::StaleEpoch) {
                         return;
                     }
-                    crate::logger::log_error(
+                    alolite_common::logger::log_error(
                         "core::recall",
                         &format!(
                             "persist recall failed (thread_id={to_id}, msg_id={}): {err}",
@@ -740,7 +752,7 @@ impl CoreEngine {
             }
             Ok(ack) => {
                 let code = ack.err_code().unwrap_or(0);
-                crate::logger::log_error("core::recall", &format!("server error {code}"));
+                alolite_common::logger::log_error("core::recall", &format!("server error {code}"));
                 self.emit(CoreEvent::SendFailed {
                     thread_id: to_id,
                     text: String::new(),
@@ -751,7 +763,7 @@ impl CoreEngine {
                 });
             }
             Err(e) => {
-                crate::logger::log_error("core::recall", &e.to_string());
+                alolite_common::logger::log_error("core::recall", &e.to_string());
                 self.emit(send_failed_event(
                     to_id,
                     String::new(),
@@ -797,7 +809,7 @@ impl CoreEngine {
                 });
             }
             Err(e) => {
-                crate::logger::log_error("core::send_sticker", &e.to_string());
+                alolite_common::logger::log_error("core::send_sticker", &e.to_string());
                 self.emit(send_failed_event(
                     to_id,
                     String::new(),
@@ -834,7 +846,7 @@ impl CoreEngine {
             }
             Err(e) => {
                 let err_s = e.to_string();
-                crate::logger::log_error("core::send_gif", &err_s);
+                alolite_common::logger::log_error("core::send_gif", &err_s);
                 let user_err = if SessionStatus::from_error(&e) == SessionStatus::Expired {
                     "Phiên đăng nhập đã hết hạn, không thể gửi GIF.".to_string()
                 } else {
@@ -912,7 +924,7 @@ impl CoreEngine {
                 Ok(b) => b,
                 Err(e) => {
                     let err_s = e.to_string();
-                    crate::logger::log_error("core::send_local_gif", &err_s);
+                    alolite_common::logger::log_error("core::send_local_gif", &err_s);
                     self.emit(CoreEvent::SendFailed {
                         thread_id: to_id,
                         text: caption,
@@ -955,7 +967,7 @@ impl CoreEngine {
                     });
                 }
                 Err(e) => {
-                    crate::logger::log_error("core::send_local_gif", &e.to_string());
+                    alolite_common::logger::log_error("core::send_local_gif", &e.to_string());
                     self.emit(send_failed_event(
                         to_id,
                         caption,
@@ -970,8 +982,8 @@ impl CoreEngine {
         let anon_name = self
             .settings()
             .anonymise_file_names
-            .then(|| crate::protocol::messaging::attachments::anonymise_file_name(&fname));
-        let res = crate::protocol::messaging::attachments::send_attachment_with_name(
+            .then(|| alolite_protocol::messaging::attachments::anonymise_file_name(&fname));
+        let res = alolite_protocol::messaging::attachments::send_attachment_with_name(
             &s,
             &to_id,
             is_group,
@@ -991,7 +1003,7 @@ impl CoreEngine {
                 });
             }
             Err(e) => {
-                crate::logger::log_error("core::send_attachment", &e.to_string());
+                alolite_common::logger::log_error("core::send_attachment", &e.to_string());
                 self.emit(send_failed_event(
                     to_id,
                     caption,
@@ -1005,7 +1017,10 @@ impl CoreEngine {
     pub async fn send_typing(&self, thread_id: &str, is_group: bool) {
         let s = self.session_snapshot();
         if let Err(err) = send_typing_indicator(&s, thread_id, is_group).await {
-            crate::logger::log_error("messaging", &format!("send_typing_indicator: {err}"));
+            alolite_common::logger::log_error(
+                "messaging",
+                &format!("send_typing_indicator: {err}"),
+            );
         }
     }
 
@@ -1022,7 +1037,7 @@ impl CoreEngine {
                 continue;
             }
             if max_id.is_none_or(|cur| {
-                crate::protocol::messaging::unread::compare_ids(trimmed, cur)
+                alolite_protocol::messaging::unread::compare_ids(trimmed, cur)
                     .is_some_and(|ord| ord.is_gt())
             }) {
                 max_id = Some(trimmed);
@@ -1034,7 +1049,7 @@ impl CoreEngine {
                 .await;
         }
         let s = self.session_snapshot();
-        match crate::protocol::messaging::reactions::send_react_seen(
+        match alolite_protocol::messaging::reactions::send_react_seen(
             &s,
             thread_id,
             is_group,
@@ -1042,15 +1057,15 @@ impl CoreEngine {
         )
         .await
         {
-            Ok(crate::protocol::messaging::reactions::ReactSeenOutcome::Ack) => {}
+            Ok(alolite_protocol::messaging::reactions::ReactSeenOutcome::Ack) => {}
             Ok(outcome) => {
-                crate::logger::log_error(
+                alolite_common::logger::log_error(
                     "messaging",
                     &format!("send_react_seen rejected: {outcome:?}"),
                 );
             }
             Err(err) => {
-                crate::logger::log_error("messaging", &format!("send_react_seen: {err}"));
+                alolite_common::logger::log_error("messaging", &format!("send_react_seen: {err}"));
             }
         }
     }
@@ -1070,9 +1085,9 @@ impl CoreEngine {
         let has_meta = meta.is_some();
         match send_seen_v2_with_meta(&s, thread_id, is_group, last_msg_id, meta.as_ref()).await {
             Ok(ack) if !ack.is_ok() => {
-                crate::logger::log_tag(
+                alolite_common::logger::log_tag(
                     "messaging",
-                    crate::logger::LogLevel::Warn,
+                    alolite_common::logger::LogLevel::Warn,
                     &format!(
                         "send_seen_v2 rejected (thread={thread_id}, msg={last_msg_id}, meta={has_meta}): error_code={:?} msg={:?}",
                         ack.error_code, ack.error_message
@@ -1081,15 +1096,15 @@ impl CoreEngine {
             }
             Ok(_) => {}
             Err(err) => {
-                crate::logger::log_error("messaging", &format!("send_seen_v2: {err}"));
+                alolite_common::logger::log_error("messaging", &format!("send_seen_v2: {err}"));
             }
         }
     }
 
     pub async fn create_group(&self, name: String, member_ids: Vec<String>) -> anyhow::Result<()> {
         let s = self.session_snapshot();
-        let res = crate::protocol::social::groups::create_group(&s, &name, &member_ids).await?;
-        let clean_gid = crate::protocol::wire::strip_group_prefix(&res.group_id).to_string();
+        let res = alolite_protocol::social::groups::create_group(&s, &name, &member_ids).await?;
+        let clean_gid = alolite_protocol::wire::strip_group_prefix(&res.group_id).to_string();
         let cached = self
             .store
             .load_cached_threads()
@@ -1101,18 +1116,18 @@ impl CoreEngine {
             self.refresh_group_thread(&res.group_id).await;
             anyhow::bail!("Group with the same members and name already exists on Zalo");
         }
-        let now_ms = crate::clock::now_ms() as i64;
+        let now_ms = alolite_common::clock::now_ms() as i64;
         let creator_id = s
             .login
             .as_ref()
             .map(|l| l.uin.trim().to_string())
             .filter(|id| !id.is_empty());
-        let mut thread = crate::protocol::messaging::threads::Thread {
+        let mut thread = alolite_protocol::messaging::threads::Thread {
             id: res.group_id,
             name: res.name,
             is_group: true,
-            time: crate::clock::sidebar_time_at(now_ms, now_ms),
-            presentation: crate::protocol::messaging::threads::SidebarPresentation {
+            time: alolite_common::clock::sidebar_time_at(now_ms, now_ms),
+            presentation: alolite_protocol::messaging::threads::SidebarPresentation {
                 last_message_ts: now_ms,
                 creator_id,
                 member_count: Some((member_ids.len() + 1) as u64),
@@ -1121,7 +1136,7 @@ impl CoreEngine {
             ..Default::default()
         };
         let mut batch = vec![thread.clone()];
-        crate::protocol::social::groups::resolve_thread_names(&s, &mut batch).await;
+        alolite_protocol::social::groups::resolve_thread_names(&s, &mut batch).await;
         if let Some(enriched) = batch.into_iter().next() {
             thread = enriched;
         }
@@ -1143,7 +1158,7 @@ impl CoreEngine {
         epoch: u64,
         group_id: &str,
     ) {
-        let key = crate::protocol::messaging::ThreadKey::group(group_id);
+        let key = alolite_protocol::messaging::ThreadKey::group(group_id);
         let clean = key.bare_id().to_string();
         let canonical_id = key.canonical_id();
         let aliases = vec![canonical_id.clone(), clean];
@@ -1152,7 +1167,7 @@ impl CoreEngine {
             .delete_thread_for(uin, epoch, aliases.clone())
             .await
         {
-            crate::logger::log_error("core::groups", &err.to_string());
+            alolite_common::logger::log_error("core::groups", &err.to_string());
         }
         self.emit(CoreEvent::ThreadDeleted {
             thread_id: canonical_id,
@@ -1162,10 +1177,10 @@ impl CoreEngine {
 
     pub(super) async fn refresh_group_thread(&self, group_id: &str) {
         let s = self.session_snapshot();
-        let key = crate::protocol::messaging::ThreadKey::group(group_id);
+        let key = alolite_protocol::messaging::ThreadKey::group(group_id);
         let clean = key.bare_id();
         let canonical_id = key.canonical_id();
-        if let Ok((_, rem_ids)) = crate::protocol::social::groups::fetch_group_profiles(
+        if let Ok((_, rem_ids)) = alolite_protocol::social::groups::fetch_group_profiles(
             &s,
             std::slice::from_ref(&canonical_id),
         )
@@ -1185,7 +1200,7 @@ impl CoreEngine {
             .await
             .into_iter()
             .find(|t| t.id == canonical_id || t.id == clean);
-        let mut thread = existing.unwrap_or_else(|| crate::protocol::messaging::threads::Thread {
+        let mut thread = existing.unwrap_or_else(|| alolite_protocol::messaging::threads::Thread {
             id: canonical_id.clone(),
             is_group: true,
             ..Default::default()
@@ -1193,7 +1208,7 @@ impl CoreEngine {
         thread.presentation.members.clear();
         thread.presentation.member_count = None;
         let mut threads = vec![thread];
-        crate::protocol::social::groups::resolve_thread_names(&s, &mut threads).await;
+        alolite_protocol::social::groups::resolve_thread_names(&s, &mut threads).await;
         if let Some(updated) = threads.into_iter().next() {
             let uin = self.store.active_uin();
             let epoch = self.store.current_epoch();
@@ -1212,7 +1227,7 @@ impl CoreEngine {
         member_ids: Vec<String>,
     ) -> anyhow::Result<()> {
         let s = self.session_snapshot();
-        crate::protocol::social::groups::invite_group_members(&s, &group_id, &member_ids).await?;
+        alolite_protocol::social::groups::invite_group_members(&s, &group_id, &member_ids).await?;
         self.refresh_group_thread(&group_id).await;
         self.emit(CoreEvent::StatusUpdate(
             "Đã thêm thành viên vào nhóm".into(),
@@ -1226,8 +1241,8 @@ impl CoreEngine {
         member_id: String,
     ) -> anyhow::Result<()> {
         let s = self.session_snapshot();
-        crate::protocol::social::groups::remove_group_member(&s, &group_id, &member_id).await?;
-        let key = crate::protocol::messaging::ThreadKey::group(&group_id);
+        alolite_protocol::social::groups::remove_group_member(&s, &group_id, &member_id).await?;
+        let key = alolite_protocol::messaging::ThreadKey::group(&group_id);
         let clean = key.bare_id();
         let canonical_id = key.canonical_id();
         if let Some(mut existing) = self
@@ -1249,7 +1264,7 @@ impl CoreEngine {
                 .persist_single_thread_for(&uin, epoch, existing)
                 .await
             {
-                crate::logger::log_error("core::groups", &err.to_string());
+                alolite_common::logger::log_error("core::groups", &err.to_string());
             }
         }
         self.refresh_group_thread(&group_id).await;
@@ -1261,7 +1276,7 @@ impl CoreEngine {
 
     pub async fn update_group_name(&self, group_id: String, name: String) -> anyhow::Result<()> {
         let s = self.session_snapshot();
-        crate::protocol::social::groups::update_group_name(&s, &group_id, &name).await?;
+        alolite_protocol::social::groups::update_group_name(&s, &group_id, &name).await?;
         self.refresh_group_thread(&group_id).await;
         self.emit(CoreEvent::StatusUpdate("Đã cập nhật tên nhóm".into()));
         Ok(())
@@ -1270,11 +1285,11 @@ impl CoreEngine {
     pub async fn update_group_settings(
         &self,
         group_id: String,
-        settings: crate::protocol::messaging::GroupSettings,
+        settings: alolite_protocol::messaging::GroupSettings,
     ) -> anyhow::Result<()> {
         let s = self.session_snapshot();
-        crate::protocol::social::groups::update_group_settings(&s, &group_id, &settings).await?;
-        let key = crate::protocol::messaging::ThreadKey::group(&group_id);
+        alolite_protocol::social::groups::update_group_settings(&s, &group_id, &settings).await?;
+        let key = alolite_protocol::messaging::ThreadKey::group(&group_id);
         let clean = key.bare_id();
         let canonical_id = key.canonical_id();
         if let Some(mut existing) = self
@@ -1302,7 +1317,7 @@ impl CoreEngine {
 
     pub async fn add_group_admin(&self, group_id: String, member_id: String) -> anyhow::Result<()> {
         let s = self.session_snapshot();
-        crate::protocol::social::groups::add_group_admin(&s, &group_id, &member_id).await?;
+        alolite_protocol::social::groups::add_group_admin(&s, &group_id, &member_id).await?;
         self.refresh_group_thread(&group_id).await;
         self.emit(CoreEvent::StatusUpdate("Đã chỉ định phó nhóm".into()));
         Ok(())
@@ -1314,7 +1329,7 @@ impl CoreEngine {
         member_id: String,
     ) -> anyhow::Result<()> {
         let s = self.session_snapshot();
-        crate::protocol::social::groups::remove_group_admin(&s, &group_id, &member_id).await?;
+        alolite_protocol::social::groups::remove_group_admin(&s, &group_id, &member_id).await?;
         self.refresh_group_thread(&group_id).await;
         self.emit(CoreEvent::StatusUpdate("Đã gỡ quyền phó nhóm".into()));
         Ok(())
@@ -1326,7 +1341,7 @@ impl CoreEngine {
         new_owner_id: String,
     ) -> anyhow::Result<()> {
         let s = self.session_snapshot();
-        crate::protocol::social::groups::change_group_owner(&s, &group_id, &new_owner_id).await?;
+        alolite_protocol::social::groups::change_group_owner(&s, &group_id, &new_owner_id).await?;
         self.refresh_group_thread(&group_id).await;
         self.emit(CoreEvent::StatusUpdate(
             "Đã chuyển quyền trưởng nhóm".into(),
@@ -1336,8 +1351,8 @@ impl CoreEngine {
 
     pub async fn leave_group(&self, group_id: String, silent: bool) -> anyhow::Result<()> {
         let s = self.session_snapshot();
-        crate::protocol::social::groups::leave_group(&s, &group_id, silent).await?;
-        let key = crate::protocol::messaging::ThreadKey::group(&group_id);
+        alolite_protocol::social::groups::leave_group(&s, &group_id, silent).await?;
+        let key = alolite_protocol::messaging::ThreadKey::group(&group_id);
         let clean = key.bare_id().to_string();
         let canonical_id = key.canonical_id();
         let uin = self.store.active_uin();
@@ -1348,7 +1363,7 @@ impl CoreEngine {
             .delete_thread_for(&uin, epoch, aliases.clone())
             .await
         {
-            crate::logger::log_error("core::groups", &err.to_string());
+            alolite_common::logger::log_error("core::groups", &err.to_string());
         }
         self.emit(CoreEvent::ThreadDeleted {
             thread_id: canonical_id,
@@ -1360,8 +1375,8 @@ impl CoreEngine {
 
     pub async fn disperse_group(&self, group_id: String) -> anyhow::Result<()> {
         let s = self.session_snapshot();
-        crate::protocol::social::groups::disperse_group(&s, &group_id).await?;
-        let key = crate::protocol::messaging::ThreadKey::group(&group_id);
+        alolite_protocol::social::groups::disperse_group(&s, &group_id).await?;
+        let key = alolite_protocol::messaging::ThreadKey::group(&group_id);
         let clean = key.bare_id().to_string();
         let canonical_id = key.canonical_id();
         let uin = self.store.active_uin();
@@ -1372,7 +1387,7 @@ impl CoreEngine {
             .delete_thread_for(&uin, epoch, aliases.clone())
             .await
         {
-            crate::logger::log_error("core::groups", &err.to_string());
+            alolite_common::logger::log_error("core::groups", &err.to_string());
         }
         self.emit(CoreEvent::ThreadDeleted {
             thread_id: canonical_id,
@@ -1406,7 +1421,7 @@ impl CoreEngine {
             sanitized
         };
         let write_res = tokio::task::spawn_blocking(move || {
-            let temp_dir = crate::storage::PrivateTempDir::new("alolite_up")?;
+            let temp_dir = alolite_storage::PrivateTempDir::new("alolite_up")?;
             let temp_path = temp_dir.write_private_file(&safe_name, &bytes)?;
             Ok::<_, anyhow::Error>((temp_dir, temp_path))
         })
@@ -1516,9 +1531,9 @@ impl CoreEngine {
                 }
             }
             Ok(Err(err)) => {
-                crate::common::logger::log_tag(
+                alolite_common::logger::log_tag(
                     "links",
-                    crate::common::logger::LogLevel::Warn,
+                    alolite_common::logger::LogLevel::Warn,
                     &format!("scanURL check failed, falling back open: {err}"),
                 );
                 UrlSafetyCheckResult {
@@ -1527,9 +1542,9 @@ impl CoreEngine {
                 }
             }
             Err(_) => {
-                crate::common::logger::log_tag(
+                alolite_common::logger::log_tag(
                     "links",
-                    crate::common::logger::LogLevel::Warn,
+                    alolite_common::logger::LogLevel::Warn,
                     "scanURL check timed out, falling back open",
                 );
                 UrlSafetyCheckResult {

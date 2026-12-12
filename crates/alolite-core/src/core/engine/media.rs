@@ -5,17 +5,17 @@ use std::sync::{Arc, Mutex as StdMutex};
 use super::CoreEngine;
 use crate::core::events::CoreEvent;
 use crate::core::ipc::CoreErrorDto;
-use crate::protocol::messaging::attachments::jxl_to_jpg_url;
-use crate::protocol::messaging::gifs::{
+use alolite_protocol::messaging::attachments::jxl_to_jpg_url;
+use alolite_protocol::messaging::gifs::{
     fetch_gif_categories, fetch_gifs_by_category, fetch_trending_gifs, search_gifs,
     DEFAULT_GIF_LIMIT,
 };
-use crate::protocol::messaging::links::parse_link_metadata;
-use crate::protocol::messaging::stickers::{
+use alolite_protocol::messaging::links::parse_link_metadata;
+use alolite_protocol::messaging::stickers::{
     fetch_owned_sticker_packs, fetch_sticker_detail, fetch_sticker_pack_items,
     fetch_sticker_store_packs, fetch_sticker_suggest_keyword_set, search_stickers_by_keyword,
 };
-use crate::protocol::session::{Session, SessionError, SessionStatus};
+use alolite_protocol::session::{Session, SessionError, SessionStatus};
 
 const RENDERED_MEDIA_MAX_BYTES: u64 = 128 * 1024 * 1024;
 const RENDERED_MEDIA_MAX_FILES: usize = 2_000;
@@ -43,9 +43,9 @@ fn read_allowed_local_media(data_dir: &Path, raw_url: &str) -> Option<Vec<u8>> {
     let canonical_root = std::fs::canonicalize(data_dir).ok()?;
     let canonical_candidate = std::fs::canonicalize(candidate).ok()?;
     if !canonical_candidate.starts_with(&canonical_root) {
-        crate::logger::log_tag(
+        alolite_common::logger::log_tag(
             "media",
-            crate::logger::LogLevel::Warn,
+            alolite_common::logger::LogLevel::Warn,
             &format!(
                 "rejected local media path outside data_dir: {}",
                 candidate.display()
@@ -54,17 +54,17 @@ fn read_allowed_local_media(data_dir: &Path, raw_url: &str) -> Option<Vec<u8>> {
         return None;
     }
     let meta = std::fs::metadata(&canonical_candidate).ok()?;
-    if !meta.is_file() || meta.len() > crate::services::media_resources::PREVIEW_LIMIT as u64 {
+    if !meta.is_file() || meta.len() > alolite_services::media_resources::PREVIEW_LIMIT as u64 {
         return None;
     }
     std::fs::read(&canonical_candidate).ok()
 }
 
 fn write_rendered_media_atomic(cache_path: &Path, png_bytes: &[u8]) -> anyhow::Result<()> {
-    crate::common::data_dir::ensure_parent_dir(cache_path)?;
+    alolite_common::data_dir::ensure_parent_dir(cache_path)?;
     let mut last_err = None;
     for attempt in 0..3 {
-        match crate::common::data_dir::write_private_atomic(cache_path, png_bytes) {
+        match alolite_common::data_dir::write_private_atomic(cache_path, png_bytes) {
             Ok(()) => return Ok(()),
             Err(err) => {
                 last_err = Some(err);
@@ -340,7 +340,7 @@ impl CoreEngine {
         let cache_dir = self.paths.rendered_media_cache_dir();
         let cache_path = self.paths.rendered_media_cache_file(&key);
         let data_dir = self.paths.data_dir().to_path_buf();
-        let is_http = crate::common::is_http_url(&url);
+        let is_http = alolite_common::is_http_url(&url);
 
         // Header-only validation on cached PNG avoids decoding full pixels on cold-process hit.
         // Corrupt cache entries are removed so execution falls through to re-fetch from source.
@@ -352,9 +352,9 @@ impl CoreEngine {
             if is_valid_cached_png(&probe_path) {
                 return true;
             }
-            crate::logger::log_tag(
+            alolite_common::logger::log_tag(
                 "media",
-                crate::logger::LogLevel::Warn,
+                alolite_common::logger::LogLevel::Warn,
                 &format!(
                     "removing corrupt cached media before re-fetch: {}",
                     probe_path.display()
@@ -371,7 +371,7 @@ impl CoreEngine {
         {
             Ok(hit) => hit,
             Err(err) => {
-                crate::logger::log_error(
+                alolite_common::logger::log_error(
                     "core::fetch_sticker_image",
                     &format!("cache probe task failed: {err}"),
                 );
@@ -399,7 +399,7 @@ impl CoreEngine {
                 .fetch_bytes(
                     &client,
                     &fetch_url,
-                    crate::services::media_resources::PREVIEW_LIMIT,
+                    alolite_services::media_resources::PREVIEW_LIMIT,
                 )
                 .await
                 .ok();
@@ -413,7 +413,7 @@ impl CoreEngine {
             {
                 Ok(bytes) => bytes,
                 Err(err) => {
-                    crate::logger::log_error(
+                    alolite_common::logger::log_error(
                         "core::fetch_sticker_image",
                         &format!("local media read task failed: {err}"),
                     );
@@ -431,14 +431,17 @@ impl CoreEngine {
         let key_for_render = key.clone();
         let cas_cache = Arc::clone(self.media_pipeline.cache());
         let render_res = tokio::task::spawn_blocking(move || {
-            let Ok(mut dyn_img) = crate::services::thumbnail::decode_bounded_image(&bytes) else {
+            let Ok(mut dyn_img) = alolite_services::thumbnail::decode_bounded_image(&bytes) else {
                 if from_network {
                     cas_cache.remove_by_url(&fetch_url);
                 }
                 return None;
             };
-            if !key_for_render.starts_with("ava_") && !key_for_render.starts_with("hd_") {
-                dyn_img = crate::services::thumbnail::resize_within_bounds(dyn_img, 720, 720);
+            if !key_for_render.starts_with("ava_")
+                && !key_for_render.starts_with("hd_")
+                && (dyn_img.width() > 720 || dyn_img.height() > 720)
+            {
+                dyn_img = dyn_img.resize(720, 720, image::imageops::FilterType::Triangle);
             }
             let mut rgba = dyn_img.to_rgba8();
             if key_for_render.starts_with("ava_") {
@@ -476,9 +479,9 @@ impl CoreEngine {
                 &mut std::io::Cursor::new(&mut png_bytes),
                 image::ImageFormat::Png,
             ) {
-                crate::logger::log_tag(
+                alolite_common::logger::log_tag(
                     "media",
-                    crate::logger::LogLevel::Warn,
+                    alolite_common::logger::LogLevel::Warn,
                     &format!(
                         "failed to encode cached media {}: {err}",
                         cache_path.display()
@@ -487,9 +490,9 @@ impl CoreEngine {
                 return None;
             }
             if let Err(err) = write_rendered_media_atomic(&cache_path, &png_bytes) {
-                crate::logger::log_tag(
+                alolite_common::logger::log_tag(
                     "media",
-                    crate::logger::LogLevel::Warn,
+                    alolite_common::logger::LogLevel::Warn,
                     &format!(
                         "failed to commit cached media {}: {err}",
                         cache_path.display()
@@ -518,7 +521,7 @@ impl CoreEngine {
                 false
             }
             Err(err) => {
-                crate::logger::log_error(
+                alolite_common::logger::log_error(
                     "core::fetch_sticker_image",
                     &format!("media render task failed: {err}"),
                 );
@@ -533,12 +536,12 @@ impl CoreEngine {
         match fetch_sticker_store_packs(&s).await {
             Ok(packs) => self.emit(CoreEvent::StickerStoreLoaded(packs)),
             Err(e) => {
-                crate::logger::log_error("core::fetch_sticker_store", &e.to_string());
+                alolite_common::logger::log_error("core::fetch_sticker_store", &e.to_string());
                 self.emit(CoreEvent::StickerStoreLoaded(Vec::new()));
                 let status = if e
-                    .downcast_ref::<crate::common::error::TypedCoreError>()
+                    .downcast_ref::<alolite_common::error::TypedCoreError>()
                     .and_then(|t| t.reason)
-                    == Some(crate::common::error::CoreErrorReason::SessionMissingCredentials)
+                    == Some(alolite_common::error::CoreErrorReason::SessionMissingCredentials)
                 {
                     "Phiên đăng nhập thiếu thông tin xác thực để tải kho nhãn dán.".to_string()
                 } else {
@@ -554,7 +557,10 @@ impl CoreEngine {
         match fetch_owned_sticker_packs(&s).await {
             Ok(packs) => self.emit(CoreEvent::OwnedStickerPacksLoaded(packs)),
             Err(e) => {
-                crate::logger::log_error("core::fetch_owned_sticker_packs", &e.to_string());
+                alolite_common::logger::log_error(
+                    "core::fetch_owned_sticker_packs",
+                    &e.to_string(),
+                );
                 self.emit(CoreEvent::OwnedStickerPacksLoaded(Vec::new()));
             }
         }
@@ -569,7 +575,7 @@ impl CoreEngine {
                 items,
             }),
             Err(e) => {
-                crate::logger::log_error("core::fetch_sticker_pack", &e.to_string());
+                alolite_common::logger::log_error("core::fetch_sticker_pack", &e.to_string());
                 self.emit(CoreEvent::StatusUpdate(format!(
                     "Không tải được bộ nhãn \"{name}\": {e}"
                 )));
@@ -590,7 +596,7 @@ impl CoreEngine {
                 self.emit(CoreEvent::StickerDetailLoaded { item });
             }
             Err(e) => {
-                crate::logger::log_error("core::fetch_sticker_detail", &e.to_string());
+                alolite_common::logger::log_error("core::fetch_sticker_detail", &e.to_string());
                 if self.store.matches_account_epoch(&uin, epoch) {
                     self.emit(CoreEvent::StickerDetailFailed { sticker_id });
                 }
@@ -605,7 +611,7 @@ impl CoreEngine {
                 self.emit(CoreEvent::StickerSearchResults { keyword, items });
             }
             Err(e) => {
-                crate::logger::log_error("core::search_stickers", &e.to_string());
+                alolite_common::logger::log_error("core::search_stickers", &e.to_string());
                 self.emit(CoreEvent::StickerSearchResults {
                     keyword,
                     items: Vec::new(),
@@ -688,7 +694,7 @@ impl CoreEngine {
                 });
             }
             Err(e) => {
-                crate::logger::log_error("core::fetch_trending_gifs", &e.to_string());
+                alolite_common::logger::log_error("core::fetch_trending_gifs", &e.to_string());
                 let expired = SessionStatus::from_error(&e) == SessionStatus::Expired;
                 self.emit(CoreEvent::TrendingGifsLoaded {
                     items: Vec::new(),
@@ -742,7 +748,7 @@ impl CoreEngine {
                 });
             }
             Err(e) => {
-                crate::logger::log_error("core::search_gifs", &e.to_string());
+                alolite_common::logger::log_error("core::search_gifs", &e.to_string());
                 let expired = SessionStatus::from_error(&e) == SessionStatus::Expired;
                 self.emit(CoreEvent::GifSearchResults {
                     keyword,
@@ -794,7 +800,7 @@ impl CoreEngine {
                 });
             }
             Err(e) => {
-                crate::logger::log_error("core::fetch_gif_categories", &e.to_string());
+                alolite_common::logger::log_error("core::fetch_gif_categories", &e.to_string());
                 self.emit(CoreEvent::GifCategoriesLoaded {
                     categories: Vec::new(),
                     error: Some("Không thể tải danh mục GIF.".into()),
@@ -864,7 +870,7 @@ impl CoreEngine {
                 });
             }
             Err(e) => {
-                crate::logger::log_error("core::fetch_gifs_by_category", &e.to_string());
+                alolite_common::logger::log_error("core::fetch_gifs_by_category", &e.to_string());
                 let expired = SessionStatus::from_error(&e) == SessionStatus::Expired;
                 self.emit(CoreEvent::GifCategoryItemsLoaded {
                     cate_id,
@@ -911,7 +917,7 @@ impl CoreEngine {
             });
             return Err(CoreErrorDto::from_error(err));
         };
-        let client = crate::services::media_pipeline::build_ssrf_safe_client(
+        let client = alolite_services::media_pipeline::build_ssrf_safe_client(
             Some(std::time::Duration::from_secs(120)),
             5,
         );
@@ -968,31 +974,31 @@ fn sanitize_download_filename(raw: &str) -> String {
 
 fn create_download_part_file(dir: &Path) -> anyhow::Result<(PathBuf, PathBuf, std::fs::File)> {
     std::fs::create_dir_all(dir).map_err(|e| {
-        crate::common::error::TypedCoreError::with_reason(
-            crate::common::error::CoreErrorCode::Storage,
-            crate::common::error::CoreErrorReason::FileDownloadWriteError,
+        alolite_common::error::TypedCoreError::with_reason(
+            alolite_common::error::CoreErrorCode::Storage,
+            alolite_common::error::CoreErrorReason::FileDownloadWriteError,
             format!("failed creating download directory: {e}"),
         )
     })?;
     let canon_dir = std::fs::canonicalize(dir).map_err(|e| {
-        crate::common::error::TypedCoreError::with_reason(
-            crate::common::error::CoreErrorCode::Storage,
-            crate::common::error::CoreErrorReason::FileDownloadWriteError,
+        alolite_common::error::TypedCoreError::with_reason(
+            alolite_common::error::CoreErrorCode::Storage,
+            alolite_common::error::CoreErrorReason::FileDownloadWriteError,
             format!("failed resolving download directory: {e}"),
         )
     })?;
     for _ in 0..16 {
         let mut rand_bytes = [0u8; 8];
         getrandom::fill(&mut rand_bytes).map_err(|e| {
-            crate::common::error::TypedCoreError::with_reason(
-                crate::common::error::CoreErrorCode::Storage,
-                crate::common::error::CoreErrorReason::FileDownloadWriteError,
+            alolite_common::error::TypedCoreError::with_reason(
+                alolite_common::error::CoreErrorCode::Storage,
+                alolite_common::error::CoreErrorReason::FileDownloadWriteError,
                 format!("failed generating temp download filename: {e}"),
             )
         })?;
         let part_path = canon_dir.join(format!(
             ".alolite_dl_{}.part",
-            crate::common::hex_lower(&rand_bytes)
+            alolite_common::hex_lower(&rand_bytes)
         ));
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create_new(true);
@@ -1005,18 +1011,18 @@ fn create_download_part_file(dir: &Path) -> anyhow::Result<(PathBuf, PathBuf, st
             Ok(file) => return Ok((canon_dir, part_path, file)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => {
-                return Err(crate::common::error::TypedCoreError::with_reason(
-                    crate::common::error::CoreErrorCode::Storage,
-                    crate::common::error::CoreErrorReason::FileDownloadWriteError,
+                return Err(alolite_common::error::TypedCoreError::with_reason(
+                    alolite_common::error::CoreErrorCode::Storage,
+                    alolite_common::error::CoreErrorReason::FileDownloadWriteError,
                     format!("failed creating temporary download file: {e}"),
                 )
                 .into());
             }
         }
     }
-    Err(crate::common::error::TypedCoreError::with_reason(
-        crate::common::error::CoreErrorCode::Storage,
-        crate::common::error::CoreErrorReason::FileDownloadWriteError,
+    Err(alolite_common::error::TypedCoreError::with_reason(
+        alolite_common::error::CoreErrorCode::Storage,
+        alolite_common::error::CoreErrorReason::FileDownloadWriteError,
         "failed allocating unique temporary download file",
     )
     .into())
@@ -1028,24 +1034,24 @@ async fn download_attachment_with_original_name(
     file_name: &str,
     download_dir: &str,
 ) -> anyhow::Result<(String, String)> {
-    crate::services::media_pipeline::validate_media_url(url).map_err(|_err| {
-        crate::common::error::TypedCoreError::with_reason(
-            crate::common::error::CoreErrorCode::InvalidInput,
-            crate::common::error::CoreErrorReason::FileDownloadNetworkError,
+    alolite_services::media_pipeline::validate_media_url(url).map_err(|_err| {
+        alolite_common::error::TypedCoreError::with_reason(
+            alolite_common::error::CoreErrorCode::InvalidInput,
+            alolite_common::error::CoreErrorReason::FileDownloadNetworkError,
             "blocked attachment download URL",
         )
     })?;
     let mut resp = client.get(url).send().await.map_err(|e| {
-        crate::common::error::TypedCoreError::with_reason(
-            crate::common::error::CoreErrorCode::Network,
-            crate::common::error::CoreErrorReason::FileDownloadNetworkError,
+        alolite_common::error::TypedCoreError::with_reason(
+            alolite_common::error::CoreErrorCode::Network,
+            alolite_common::error::CoreErrorReason::FileDownloadNetworkError,
             format!("network error downloading attachment: {}", e.without_url()),
         )
     })?;
     if !resp.status().is_success() {
-        return Err(crate::common::error::TypedCoreError::with_reason(
-            crate::common::error::CoreErrorCode::Network,
-            crate::common::error::CoreErrorReason::FileDownloadHttpError,
+        return Err(alolite_common::error::TypedCoreError::with_reason(
+            alolite_common::error::CoreErrorCode::Network,
+            alolite_common::error::CoreErrorReason::FileDownloadHttpError,
             format!("file download failed with HTTP {}", resp.status()),
         )
         .with_param("status", resp.status().as_u16())
@@ -1055,9 +1061,9 @@ async fn download_attachment_with_original_name(
         .content_length()
         .is_some_and(|len| len > MAX_ATTACHMENT_DOWNLOAD_BYTES)
     {
-        return Err(crate::common::error::TypedCoreError::with_reason(
-            crate::common::error::CoreErrorCode::InvalidInput,
-            crate::common::error::CoreErrorReason::FileDownloadReadError,
+        return Err(alolite_common::error::TypedCoreError::with_reason(
+            alolite_common::error::CoreErrorCode::InvalidInput,
+            alolite_common::error::CoreErrorReason::FileDownloadReadError,
             "attachment exceeds maximum allowed download size",
         )
         .into());
@@ -1094,9 +1100,9 @@ async fn download_attachment_with_original_name(
         tokio::task::spawn_blocking(move || create_download_part_file(&dir))
             .await
             .map_err(|e| {
-                crate::common::error::TypedCoreError::with_reason(
-                    crate::common::error::CoreErrorCode::Storage,
-                    crate::common::error::CoreErrorReason::FileDownloadWriteError,
+                alolite_common::error::TypedCoreError::with_reason(
+                    alolite_common::error::CoreErrorCode::Storage,
+                    alolite_common::error::CoreErrorReason::FileDownloadWriteError,
                     format!("file prepare task failed: {e}"),
                 )
             })??;
@@ -1121,9 +1127,9 @@ async fn download_attachment_with_original_name(
                 total_bytes = total_bytes.saturating_add(chunk.len() as u64);
                 if total_bytes > MAX_ATTACHMENT_DOWNLOAD_BYTES {
                     stream_err = Some(
-                        crate::common::error::TypedCoreError::with_reason(
-                            crate::common::error::CoreErrorCode::InvalidInput,
-                            crate::common::error::CoreErrorReason::FileDownloadReadError,
+                        alolite_common::error::TypedCoreError::with_reason(
+                            alolite_common::error::CoreErrorCode::InvalidInput,
+                            alolite_common::error::CoreErrorReason::FileDownloadReadError,
                             "attachment exceeds maximum allowed download size",
                         )
                         .into(),
@@ -1137,9 +1143,9 @@ async fn download_attachment_with_original_name(
             Ok(None) => break,
             Err(e) => {
                 stream_err = Some(
-                    crate::common::error::TypedCoreError::with_reason(
-                        crate::common::error::CoreErrorCode::Network,
-                        crate::common::error::CoreErrorReason::FileDownloadReadError,
+                    alolite_common::error::TypedCoreError::with_reason(
+                        alolite_common::error::CoreErrorCode::Network,
+                        alolite_common::error::CoreErrorReason::FileDownloadReadError,
                         format!("failed reading attachment bytes: {}", e.without_url()),
                     )
                     .into(),
@@ -1167,9 +1173,9 @@ async fn download_attachment_with_original_name(
                 reason = "best-effort temp file cleanup on download write error"
             )]
             let _ = tokio::task::spawn_blocking(move || std::fs::remove_file(&part_path)).await;
-            return Err(crate::common::error::TypedCoreError::with_reason(
-                crate::common::error::CoreErrorCode::Storage,
-                crate::common::error::CoreErrorReason::FileDownloadWriteError,
+            return Err(alolite_common::error::TypedCoreError::with_reason(
+                alolite_common::error::CoreErrorCode::Storage,
+                alolite_common::error::CoreErrorReason::FileDownloadWriteError,
                 format!("failed writing downloaded file: {e}"),
             )
             .into());
@@ -1180,9 +1186,9 @@ async fn download_attachment_with_original_name(
                 reason = "best-effort temp file cleanup on download writer join error"
             )]
             let _ = tokio::task::spawn_blocking(move || std::fs::remove_file(&part_path)).await;
-            return Err(crate::common::error::TypedCoreError::with_reason(
-                crate::common::error::CoreErrorCode::Storage,
-                crate::common::error::CoreErrorReason::FileDownloadWriteError,
+            return Err(alolite_common::error::TypedCoreError::with_reason(
+                alolite_common::error::CoreErrorCode::Storage,
+                alolite_common::error::CoreErrorReason::FileDownloadWriteError,
                 format!("file write task failed: {e}"),
             )
             .into());
@@ -1213,9 +1219,9 @@ async fn download_attachment_with_original_name(
                 reason = "best-effort temp file cleanup on blocked destination"
             )]
             let _ = std::fs::remove_file(&part_path);
-            return Err(crate::common::error::TypedCoreError::with_reason(
-                crate::common::error::CoreErrorCode::InvalidInput,
-                crate::common::error::CoreErrorReason::FileDownloadWriteError,
+            return Err(alolite_common::error::TypedCoreError::with_reason(
+                alolite_common::error::CoreErrorCode::InvalidInput,
+                alolite_common::error::CoreErrorReason::FileDownloadWriteError,
                 "blocked path traversal in download destination",
             )
             .into());
@@ -1233,9 +1239,9 @@ async fn download_attachment_with_original_name(
                 reason = "best-effort temp file cleanup on rename error"
             )]
             let _ = std::fs::remove_file(&part_path);
-            return Err(crate::common::error::TypedCoreError::with_reason(
-                crate::common::error::CoreErrorCode::Storage,
-                crate::common::error::CoreErrorReason::FileDownloadWriteError,
+            return Err(alolite_common::error::TypedCoreError::with_reason(
+                alolite_common::error::CoreErrorCode::Storage,
+                alolite_common::error::CoreErrorReason::FileDownloadWriteError,
                 format!("failed finalizing downloaded file: {e}"),
             )
             .into());
@@ -1244,9 +1250,9 @@ async fn download_attachment_with_original_name(
     })
     .await
     .map_err(|e| {
-        crate::common::error::TypedCoreError::with_reason(
-            crate::common::error::CoreErrorCode::Storage,
-            crate::common::error::CoreErrorReason::FileDownloadWriteError,
+        alolite_common::error::TypedCoreError::with_reason(
+            alolite_common::error::CoreErrorCode::Storage,
+            alolite_common::error::CoreErrorReason::FileDownloadWriteError,
             format!("file save task failed: {e}"),
         )
     })?
@@ -1364,8 +1370,8 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_sticker_image_coalesces_concurrent_cold_requests_and_caches_warm_hits() {
-        use crate::common::data_dir::AppPaths;
         use crate::core::events::CoreEventSink;
+        use alolite_common::data_dir::AppPaths;
 
         struct VecSink(StdMutex<Vec<CoreEvent>>);
         impl CoreEventSink for VecSink {

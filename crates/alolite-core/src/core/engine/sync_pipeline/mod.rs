@@ -13,14 +13,14 @@ use std::sync::Mutex as StdMutex;
 use tokio::sync::Mutex;
 
 use super::store_handle::StoreHandle;
-use crate::protocol::messaging::polling::PollState;
-use crate::protocol::messaging::threads::{
+use alolite_protocol::messaging::polling::PollState;
+use alolite_protocol::messaging::threads::{
     is_generic_thread_name, ArchivedChatControlEvent, HiddenChatControlEvent, PinnedControlEvent,
     PinnedThreadRef,
 };
-use crate::protocol::messaging::unread::{MuteControlEvent, MuteSnapshot, UnreadState};
-use crate::protocol::messaging::{PollRealtimeUpdate, Thread};
-use crate::protocol::sync::MobileSyncControlEvent;
+use alolite_protocol::messaging::unread::{MuteControlEvent, MuteSnapshot, UnreadState};
+use alolite_protocol::messaging::{PollRealtimeUpdate, Thread};
+use alolite_protocol::sync::MobileSyncControlEvent;
 
 pub(super) use transport::SessionSyncTransport;
 

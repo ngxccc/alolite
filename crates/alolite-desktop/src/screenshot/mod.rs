@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use alolite_core::logger;
+use alolite_common::logger;
 use base64::Engine;
 use image::ImageFormat;
 use serde::Serialize;
@@ -134,7 +134,7 @@ pub fn validate_and_encode_png(bytes: &[u8]) -> Result<CapturedScreenshot, Strin
 }
 
 fn generate_screenshot_file_name() -> String {
-    let millis = alolite_core::clock::now_ms();
+    let millis = alolite_common::clock::now_ms();
     format!("screenshot_{millis}.png")
 }
 

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use alolite_core::logger;
+use alolite_common::logger;
 use tokio::process::Command;
 use tokio::time::timeout;
 use url::Url;
@@ -82,7 +82,7 @@ fn decode_portal_file_uri(uri: &str) -> Result<PathBuf, String> {
 }
 
 fn ensure_private_temp_dir() -> Result<PathBuf, String> {
-    alolite_core::data_dir::ensure_private_user_temp_dir("alolite-tmp")
+    alolite_common::data_dir::ensure_private_user_temp_dir("alolite-tmp")
         .map_err(|err| format!("Không thể chuẩn bị thư mục tạm ảnh chụp: {err}"))
 }
 
@@ -91,10 +91,10 @@ fn create_private_temp_png_path(prefix: &str) -> Result<PathBuf, String> {
     let pid = std::process::id();
 
     for _ in 0..8 {
-        let nanos = alolite_core::clock::now_nanos();
+        let nanos = alolite_common::clock::now_nanos();
         let seq = TEMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
         let file_name = format!("alolite_{prefix}_{pid}_{nanos}_{seq}.png");
-        match alolite_core::data_dir::create_private_temp_file_in(&dir, &file_name) {
+        match alolite_common::data_dir::create_private_temp_file_in(&dir, &file_name) {
             Ok(path) => return Ok(path),
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(err) => return Err(format!("Không thể tạo tệp tạm ảnh chụp: {err}")),
@@ -144,7 +144,7 @@ async fn capture_via_xdg_portal_uncached() -> BackendOutcome {
         .as_str()
         .trim_start_matches(':')
         .replace('.', "_");
-    let nanos = alolite_core::clock::now_nanos();
+    let nanos = alolite_common::clock::now_nanos();
     let handle_token = format!("alolite_cap_{}_{nanos}", std::process::id());
     let request_path =
         format!("/org/freedesktop/portal/desktop/request/{sender_segment}/{handle_token}");

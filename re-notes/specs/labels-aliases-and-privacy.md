@@ -3,7 +3,7 @@
 Domain: labels-aliases-privacy
 Last verified: 2026-12-04
 Status: Reference
-Evidence tags: **[O]** Observed from Zalo PC `26.11.20` protocol handlers, **[V]** Cross-verified against `crates/alolite-core/src/protocol/messaging/threads/mutations/mod.rs`.
+Evidence tags: **[O]** Observed from Zalo PC `26.11.20` protocol handlers, **[V]** Cross-verified against `crates/alolite-protocol/src/messaging/threads/mutations/mod.rs`.
 
 > **Clean-Room Compliance Notice (`docs/standards/compliance-and-ip.md`):** This specification documents clean-room HTTP command IDs and AES-encrypted JSON payload schemas for conversation labels, contact aliases, hidden conversations (PIN-protected threads), and account/privacy/2FA settings. No proprietary binaries, verbatim source extracts, bundle hashes, or user PII are included.
 
@@ -40,7 +40,7 @@ Evidence tags: **[O]** Observed from Zalo PC `26.11.20` protocol handlers, **[V]
 | `10051`    | `GET`  | `/api/hiddenconvers/reset`      | _(common params only; resets hidden-chat PIN and unhides threads)_                 |
 
 - **`add_threads` / `del_threads` encoding**: Both fields are JSON-stringified arrays inside the outer encrypted `params` JSON object.
-- Cross-verified `[V]` with `update_hidden_pin` and `reset_hidden_pin` in `crates/alolite-core/src/protocol/messaging/threads/mutations/mod.rs`.
+- Cross-verified `[V]` with `update_hidden_pin` and `reset_hidden_pin` in `crates/alolite-protocol/src/messaging/threads/mutations/mod.rs`.
 
 ---
 

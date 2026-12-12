@@ -97,8 +97,7 @@ fn notification_http_client() -> &'static reqwest::Client {
             if attempt.previous().len() >= NOTIFICATION_AVATAR_MAX_REDIRECTS {
                 return attempt.stop();
             }
-            if alolite_core::services::media_pipeline::validate_media_url(attempt.url().as_str())
-                .is_err()
+            if alolite_services::media_pipeline::validate_media_url(attempt.url().as_str()).is_err()
             {
                 return attempt.error("blocked redirect target");
             }
@@ -122,13 +121,10 @@ async fn write_app_icon_if_stale(path: &std::path::Path) -> std::io::Result<()> 
     if !up_to_date {
         let write_path = path.to_path_buf();
         tokio::task::spawn_blocking(move || {
-            alolite_core::common::data_dir::ensure_parent_dir(&write_path)
+            alolite_common::data_dir::ensure_parent_dir(&write_path)
                 .map_err(|err| std::io::Error::other(err.to_string()))?;
-            alolite_core::common::data_dir::write_private_atomic(
-                &write_path,
-                NOTIFICATION_APP_ICON_BYTES,
-            )
-            .map_err(|err| std::io::Error::other(err.to_string()))
+            alolite_common::data_dir::write_private_atomic(&write_path, NOTIFICATION_APP_ICON_BYTES)
+                .map_err(|err| std::io::Error::other(err.to_string()))
         })
         .await
         .map_err(|err| std::io::Error::other(err.to_string()))??;
@@ -233,7 +229,7 @@ pub fn cached_notification_avatar_path(
     avatar_url: &str,
 ) -> std::path::PathBuf {
     use sha2::{Digest, Sha256};
-    let hash = alolite_core::common::hex_lower(&Sha256::digest(avatar_url.as_bytes()));
+    let hash = alolite_common::hex_lower(&Sha256::digest(avatar_url.as_bytes()));
     let short = hash.get(..16).unwrap_or("0000000000000000");
     dir.join("notification-avatars")
         .join(format!("ava_{short}.png"))
@@ -243,7 +239,7 @@ fn safe_rendered_avatar_cache_path(
     rendered_media_dir: &std::path::Path,
     thread_id: &str,
 ) -> std::path::PathBuf {
-    let stem = alolite_core::common::data_dir::safe_media_cache_stem(&format!("ava_{thread_id}"));
+    let stem = alolite_common::data_dir::safe_media_cache_stem(&format!("ava_{thread_id}"));
     rendered_media_dir.join(format!("{stem}.png"))
 }
 
@@ -322,12 +318,12 @@ async fn maybe_prune_notification_avatars(cache_dir: &std::path::Path) {
 }
 
 pub(super) fn encode_notification_avatar_png(bytes: &[u8], dest: &std::path::Path) -> bool {
-    let dyn_img = match alolite_core::services::thumbnail::decode_bounded_image(bytes) {
+    let dyn_img = match alolite_services::thumbnail::decode_bounded_image(bytes) {
         Ok(img) => img,
         Err(err) => {
-            alolite_core::logger::log_tag(
+            alolite_common::logger::log_tag(
                 "notifications",
-                alolite_core::logger::LogLevel::Debug,
+                alolite_common::logger::LogLevel::Debug,
                 &format!("rejected notification avatar image: {err:?}"),
             );
             return false;
@@ -349,26 +345,26 @@ pub(super) fn encode_notification_avatar_png(bytes: &[u8], dest: &std::path::Pat
         &mut std::io::Cursor::new(&mut png_bytes),
         image::ImageFormat::Png,
     ) {
-        alolite_core::logger::log_tag(
+        alolite_common::logger::log_tag(
             "notifications",
-            alolite_core::logger::LogLevel::Warn,
+            alolite_common::logger::LogLevel::Warn,
             &format!("failed to encode notification avatar png: {err}"),
         );
         return false;
     }
 
-    if let Err(err) = alolite_core::common::data_dir::ensure_parent_dir(dest) {
-        alolite_core::logger::log_tag(
+    if let Err(err) = alolite_common::data_dir::ensure_parent_dir(dest) {
+        alolite_common::logger::log_tag(
             "notifications",
-            alolite_core::logger::LogLevel::Warn,
+            alolite_common::logger::LogLevel::Warn,
             &format!("failed to prepare notification avatar dir: {err}"),
         );
         return false;
     }
-    if let Err(err) = alolite_core::common::data_dir::write_private_atomic(dest, &png_bytes) {
-        alolite_core::logger::log_tag(
+    if let Err(err) = alolite_common::data_dir::write_private_atomic(dest, &png_bytes) {
+        alolite_common::logger::log_tag(
             "notifications",
-            alolite_core::logger::LogLevel::Warn,
+            alolite_common::logger::LogLevel::Warn,
             &format!(
                 "failed to write notification avatar {}: {err}",
                 dest.display()
@@ -406,7 +402,7 @@ pub async fn prepare_notification_avatar_file(
     // 1. Prefer URL-keyed notification avatar cache when an HTTP(S) avatar URL is provided so
     //    updated contact avatars are reflected immediately without serving stale thread PNGs.
     if let Some(raw_url) = trimmed_url {
-        if alolite_core::common::is_http_url(raw_url) {
+        if alolite_common::is_http_url(raw_url) {
             let cached = cached_notification_avatar_path(icon_cache_dir, raw_url);
             if is_existing_file(&cached).await {
                 return Some(cached);
@@ -425,13 +421,12 @@ pub async fn prepare_notification_avatar_file(
     // 3. Fetch remote HTTP(S) avatars through SSRF validation, bounded streaming, and pixel-bomb
     //    limits. Local filesystem paths in `avatar_url` are intentionally rejected.
     if let Some(raw_url) = trimmed_url {
-        if alolite_core::common::is_http_url(raw_url) {
-            let fetch_url = alolite_core::protocol::messaging::attachments::jxl_to_jpg_url(raw_url);
-            if let Err(err) = alolite_core::services::media_pipeline::validate_media_url(&fetch_url)
-            {
-                alolite_core::logger::log_tag(
+        if alolite_common::is_http_url(raw_url) {
+            let fetch_url = alolite_protocol::messaging::attachments::jxl_to_jpg_url(raw_url);
+            if let Err(err) = alolite_services::media_pipeline::validate_media_url(&fetch_url) {
+                alolite_common::logger::log_tag(
                     "notifications",
-                    alolite_core::logger::LogLevel::Warn,
+                    alolite_common::logger::LogLevel::Warn,
                     &format!("blocked unsafe notification avatar url: {err:?}"),
                 );
                 return None;
@@ -440,15 +435,15 @@ pub async fn prepare_notification_avatar_file(
             let resp = match notification_http_client().get(&fetch_url).send().await {
                 Ok(resp) => resp,
                 Err(err) => {
-                    alolite_core::logger::log_tag(
+                    alolite_common::logger::log_tag(
                         "notifications",
-                        alolite_core::logger::LogLevel::Debug,
+                        alolite_common::logger::LogLevel::Debug,
                         &format!("notification avatar fetch failed: {err}"),
                     );
                     return None;
                 }
             };
-            let raw_vec = match alolite_core::services::media_resources::read_bounded_response(
+            let raw_vec = match alolite_services::media_resources::read_bounded_response(
                 resp,
                 NOTIFICATION_AVATAR_MAX_DOWNLOAD_BYTES,
             )
@@ -456,9 +451,9 @@ pub async fn prepare_notification_avatar_file(
             {
                 Ok(bytes) => bytes,
                 Err(err) => {
-                    alolite_core::logger::log_tag(
+                    alolite_common::logger::log_tag(
                         "notifications",
-                        alolite_core::logger::LogLevel::Debug,
+                        alolite_common::logger::LogLevel::Debug,
                         &format!("notification avatar download rejected: {err:?}"),
                     );
                     return None;
@@ -478,9 +473,9 @@ pub async fn prepare_notification_avatar_file(
                 }
                 Ok(false) => {}
                 Err(err) => {
-                    alolite_core::logger::log_tag(
+                    alolite_common::logger::log_tag(
                         "notifications",
-                        alolite_core::logger::LogLevel::Warn,
+                        alolite_common::logger::LogLevel::Warn,
                         &format!("notification avatar encode task failed: {err}"),
                     );
                 }
@@ -516,9 +511,9 @@ pub async fn prepare_notification_icon_file(
     match ensure_notification_app_icon_file(icon_cache_dir).await {
         Ok(path) => Some(path),
         Err(err) => {
-            alolite_core::logger::log_tag(
+            alolite_common::logger::log_tag(
                 "notifications",
-                alolite_core::logger::LogLevel::Debug,
+                alolite_common::logger::LogLevel::Debug,
                 &format!("prepare notification app icon failed: {err}"),
             );
             None

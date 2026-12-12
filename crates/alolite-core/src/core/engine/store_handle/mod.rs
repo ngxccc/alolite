@@ -13,15 +13,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
-use crate::common::data_dir::AppPaths;
-use crate::common::keyring_store::MasterKeyStore;
-use crate::protocol::messaging::{RecallPolicy, Thread};
-use crate::storage::{db_path_for_account, MessageStore, SqliteStorePool};
+use alolite_common::data_dir::AppPaths;
+use alolite_common::keyring_store::MasterKeyStore;
+use alolite_protocol::messaging::{RecallPolicy, Thread};
+use alolite_storage::{db_path_for_account, MessageStore, SqliteStorePool};
 use cache::CacheWriteTracker;
 
 fn log_store_err<T, E: std::fmt::Display>(op: &str, res: Result<T, E>) {
     if let Err(err) = res {
-        crate::logger::log_error("core::store", &format!("{op}: {err}"));
+        alolite_common::logger::log_error("core::store", &format!("{op}: {err}"));
     }
 }
 

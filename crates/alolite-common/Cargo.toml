@@ -1,0 +1,35 @@
+[package]
+name = "alolite-common"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license-file.workspace = true
+publish = false
+description = "Shared primitives, crypto, keyring, data_dir, clock, and logger for AloLite"
+
+[features]
+test-utils = []
+default = []
+typegen = ["dep:specta"]
+
+[dependencies]
+aes-gcm = "0.11"
+anyhow = "1"
+base64 = "0.23"
+getrandom = "0.4"
+hmac = "0.13"
+jiff = "1"
+keyring = "4.2"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.11"
+specta = { version = "2.0.0-rc.28", features = ["derive"], optional = true }
+url = "2"
+zeroize = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

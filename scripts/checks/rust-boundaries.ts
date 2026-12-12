@@ -630,15 +630,14 @@ export function checkStoreHandleBoundary(repoRoot: string): ArchitectureViolatio
     const src = readFileSync(filePath, "utf8");
     violations.push(...evaluateStoreHandleBoundaryFile(rel, src, false));
   }
-  const mcpBin = path.join(repoRoot, "crates/alolite-core/src/bin/alolite-mcp.rs");
-  if (existsSync(mcpBin)) {
-    violations.push(
-      ...evaluateStoreHandleBoundaryFile(
-        "crates/alolite-core/src/bin/alolite-mcp.rs",
-        readFileSync(mcpBin, "utf8"),
-        false,
-      ),
-    );
+  for (const mcpRel of [
+    "crates/alolite-mcp/src/bin/alolite-mcp.rs",
+    "crates/alolite-core/src/bin/alolite-mcp.rs",
+  ]) {
+    const mcpBin = path.join(repoRoot, mcpRel);
+    if (existsSync(mcpBin)) {
+      violations.push(...evaluateStoreHandleBoundaryFile(mcpRel, readFileSync(mcpBin, "utf8"), false));
+    }
   }
   const desktopDir = path.join(repoRoot, "crates/alolite-desktop/src");
   for (const filePath of walkFiles(desktopDir, (p) => p.endsWith(".rs"))) {
@@ -653,14 +652,14 @@ export function checkStoreHandleBoundary(repoRoot: string): ArchitectureViolatio
 
 export function checkProtocolStoragePurity(repoRoot: string): ArchitectureViolation[] {
   const violations: ArchitectureViolation[] = [];
-  const protocolDir = path.join(repoRoot, "crates/alolite-core/src/protocol");
+  for (const protocolDir of [path.join(repoRoot, "crates/alolite-protocol/src"), path.join(repoRoot, "crates/alolite-core/src/protocol")])
   for (const filePath of walkFiles(protocolDir, (p) => p.endsWith(".rs"))) {
     const rel = path.relative(repoRoot, filePath);
     violations.push(
       ...evaluateProtocolStoragePurityFile(rel, readFileSync(filePath, "utf8"), "protocol"),
     );
   }
-  const storageDir = path.join(repoRoot, "crates/alolite-core/src/storage");
+  for (const storageDir of [path.join(repoRoot, "crates/alolite-storage/src"), path.join(repoRoot, "crates/alolite-core/src/storage")])
   for (const filePath of walkFiles(storageDir, (p) => p.endsWith(".rs"))) {
     const rel = path.relative(repoRoot, filePath);
     violations.push(
@@ -686,7 +685,13 @@ export function checkTauriCommandBlockingReads(repoRoot: string): ArchitectureVi
 export function checkAppPathsBoundary(repoRoot: string): ArchitectureViolation[] {
   const violations: ArchitectureViolation[] = [];
   const srcRoots = [
+    path.join(repoRoot, "crates/alolite-common/src"),
+    path.join(repoRoot, "crates/alolite-protocol/src"),
+    path.join(repoRoot, "crates/alolite-services/src"),
+    path.join(repoRoot, "crates/alolite-storage/src"),
+    path.join(repoRoot, "crates/alolite-call-media/src"),
     path.join(repoRoot, "crates/alolite-core/src"),
+    path.join(repoRoot, "crates/alolite-mcp/src"),
     path.join(repoRoot, "crates/alolite-desktop/src"),
   ];
   for (const srcRoot of srcRoots) {
@@ -695,7 +700,7 @@ export function checkAppPathsBoundary(repoRoot: string): ArchitectureViolation[]
         continue;
       }
       const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
-      const isDataDir = rel === "crates/alolite-core/src/common/data_dir.rs";
+      const isDataDir = rel === "crates/alolite-common/src/data_dir.rs" || rel === "crates/alolite-core/src/common/data_dir.rs";
       violations.push(...evaluateAppPathsRules(rel, readFileSync(filePath, "utf8"), isDataDir));
     }
   }
@@ -917,7 +922,13 @@ function evaluateNoUnpooledStoreOpenFile(
 export function checkNoUnpooledStoreOpen(repoRoot: string): ArchitectureViolation[] {
   const violations: ArchitectureViolation[] = [];
   const srcRoots = [
+    path.join(repoRoot, "crates/alolite-common/src"),
+    path.join(repoRoot, "crates/alolite-protocol/src"),
+    path.join(repoRoot, "crates/alolite-services/src"),
+    path.join(repoRoot, "crates/alolite-storage/src"),
+    path.join(repoRoot, "crates/alolite-call-media/src"),
     path.join(repoRoot, "crates/alolite-core/src"),
+    path.join(repoRoot, "crates/alolite-mcp/src"),
     path.join(repoRoot, "crates/alolite-desktop/src"),
   ];
   for (const srcRoot of srcRoots) {
@@ -926,7 +937,7 @@ export function checkNoUnpooledStoreOpen(repoRoot: string): ArchitectureViolatio
         continue;
       }
       const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
-      if (rel.startsWith("crates/alolite-core/src/storage/")) {
+      if (rel.startsWith("crates/alolite-storage/src/") || rel.startsWith("crates/alolite-core/src/storage/") || rel === "crates/alolite-core/src/core/engine/zl_zip_importer.rs") {
         continue;
       }
       violations.push(...evaluateNoUnpooledStoreOpenFile(rel, readFileSync(filePath, "utf8")));
@@ -938,7 +949,13 @@ export function checkNoUnpooledStoreOpen(repoRoot: string): ArchitectureViolatio
 export function checkDropCallErrorSwallowing(repoRoot: string): ArchitectureViolation[] {
   const violations: ArchitectureViolation[] = [];
   const srcRoots = [
+    path.join(repoRoot, "crates/alolite-common/src"),
+    path.join(repoRoot, "crates/alolite-protocol/src"),
+    path.join(repoRoot, "crates/alolite-services/src"),
+    path.join(repoRoot, "crates/alolite-storage/src"),
+    path.join(repoRoot, "crates/alolite-call-media/src"),
     path.join(repoRoot, "crates/alolite-core/src"),
+    path.join(repoRoot, "crates/alolite-mcp/src"),
     path.join(repoRoot, "crates/alolite-desktop/src"),
   ];
   for (const srcRoot of srcRoots) {
@@ -1227,8 +1244,10 @@ export function evaluateNoStringErrorClassification(
 
 export function checkNoStringErrorClassification(repoRoot: string): ArchitectureViolation[] {
   const dirs = [
-    path.join(repoRoot, "crates/alolite-core/src/common"),
+    path.join(repoRoot, "crates/alolite-common/src"),
+    path.join(repoRoot, "crates/alolite-protocol/src"),
     path.join(repoRoot, "crates/alolite-core/src/core"),
+    path.join(repoRoot, "crates/alolite-core/src/common"),
     path.join(repoRoot, "crates/alolite-core/src/protocol"),
   ];
   const violations: ArchitectureViolation[] = [];
@@ -1411,9 +1430,11 @@ export function evaluateVietnameseInErrorConstructors(
 
 export function checkNoVietnameseInErrorConstructors(repoRoot: string): ArchitectureViolation[] {
   const targets = [
+    path.join(repoRoot, "crates/alolite-common/src/error.rs"),
+    path.join(repoRoot, "crates/alolite-protocol/src"),
+    path.join(repoRoot, "crates/alolite-core/src/core"),
     path.join(repoRoot, "crates/alolite-core/src/common/error.rs"),
     path.join(repoRoot, "crates/alolite-core/src/protocol"),
-    path.join(repoRoot, "crates/alolite-core/src/core"),
     path.join(repoRoot, "crates/alolite-desktop/src/commands.rs"),
   ];
   const files: string[] = [];
@@ -1489,7 +1510,7 @@ export function evaluateNoDuplicateCommonHelpers(
   const violations: ArchitectureViolation[] = [];
   const parsed = parseRustFile(source);
 
-  if (normalized !== "crates/alolite-core/src/common/clock.rs") {
+  if (normalized !== "crates/alolite-common/src/clock.rs" && normalized !== "crates/alolite-core/src/common/clock.rs") {
     const reportedLines = new Set<number>();
     for (const node of findProdNodes(parsed, ["call_expression"])) {
       const text = compactText(node);
@@ -1511,7 +1532,7 @@ export function evaluateNoDuplicateCommonHelpers(
     }
   }
 
-  if (normalized !== "crates/alolite-core/src/common/mod.rs") {
+  if (normalized !== "crates/alolite-common/src/lib.rs" && normalized !== "crates/alolite-core/src/common/mod.rs") {
     for (const node of findProdNodes(parsed, ["macro_invocation"])) {
       const text = compactText(node);
       if (

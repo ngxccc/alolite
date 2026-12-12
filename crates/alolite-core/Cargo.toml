@@ -7,17 +7,19 @@ rust-version.workspace = true
 authors.workspace = true
 repository.workspace = true
 license-file.workspace = true
-description = "UI-independent Zalo protocol, CoreEngine, SQLite store, and MCP runtime"
+description = "UI-independent CoreEngine orchestration, IPC DTOs, settings, and autoreply for AloLite"
 
 [features]
 default = []
-call = ["dep:pkg-config", "dep:cc", "dep:sonora", "dep:alolite-deepfilternet", "dep:opusic-sys"]
-memprof = []
-typegen = ["dep:specta"]
-
-[[bin]]
-name = "alolite-mcp"
-path = "src/bin/alolite-mcp.rs"
+call = ["alolite-call-media/call"]
+memprof = ["alolite-services/memprof"]
+typegen = [
+  "dep:specta",
+  "alolite-common/typegen",
+  "alolite-protocol/typegen",
+  "alolite-services/typegen",
+  "alolite-call-media/typegen",
+]
 
 [[bench]]
 name = "core_perf"
@@ -27,46 +29,29 @@ harness = false
 name = "ipc_types_sync"
 required-features = ["typegen"]
 
-[build-dependencies]
-cc = { version = "1.11", optional = true }
-pkg-config = { version = "0.3", optional = true }
-
 [dependencies]
-# Cryptography & Network Encoding
-aes = "0.9"
-cbc = "0.2"
-cipher = "0.5"
-ctr = "0.10.1"
-md-5 = "0.11"
-sha1 = "0.11.0"
-sha2 = "0.11"
+alolite-common = { path = "../alolite-common" }
+alolite-protocol = { path = "../alolite-protocol" }
+alolite-services = { path = "../alolite-services" }
+alolite-storage = { path = "../alolite-storage" }
+alolite-call-media = { path = "../alolite-call-media" }
+
+# Utilities & Hashing
+anyhow = "1"
 base64 = "0.23"
-aes-gcm = "0.11"
-rsa = { version = "0.10", features = ["pkcs1v15"] }
-generic-array = "1"
-
-# Trusted-device protocol (Curve25519 identity keys, XEdDSA, linking MAC)
-curve25519-dalek = { version = "5.1", features = ["digest"] }
-hmac = "0.13"
-subtle = "2"
 getrandom = "0.4"
-zeroize = { version = "1", features = ["derive"] }
-keyring = "4.2"
-
-# Serialization & Utilities
+hmac = "0.13"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
+jiff = "1"
+md-5 = "0.11"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-anyhow = "1"
-jiff = "1"
-qrcode = { version = "0.15", default-features = false }
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
-
-# Compression
-flate2 = "1"
-lzma-rs = "0.3.0"
-zstd = { version = "0.14.5", default-features = false }
+sha2 = "0.11"
+specta = { version = "2.0.0-rc.28", features = ["derive", "serde_json"], optional = true }
+subtle = "2"
 
 # Networking & Async Runtime
+reqwest = { version = "0.13", default-features = false, features = ["cookies", "json", "rustls"] }
 tokio = { version = "1", default-features = false, features = [
   "rt-multi-thread",
   "macros",
@@ -76,39 +61,18 @@ tokio = { version = "1", default-features = false, features = [
   "sync",
   "process",
 ] }
-tokio-tungstenite = { version = "0.30", default-features = false, features = [
-  "connect",
-  "handshake",
-  "rustls-tls-webpki-roots",
-] }
-reqwest = { version = "0.13", default-features = false, features = ["cookies", "json", "rustls"] }
-futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
-
-alolite-deepfilternet = { path = "../alolite-deepfilternet", optional = true }
-sonora = { version = "0.3", optional = true }
 
 # Local SQLite Storage
 rusqlite = { version = "0.43", default-features = false, features = ["bundled-sqlcipher", "cache"] }
-specta = { version = "2.0.0-rc.28", features = ["derive", "serde_json"], optional = true }
-
-[target.'cfg(target_os = "windows")'.dependencies]
-opusic-sys = { version = "0.7.9", optional = true }
-windows = { version = "0.62", features = [
-  "Win32_System_Com",
-  "Win32_Graphics_Imaging",
-  "Win32_Foundation",
-  "Win32_Media_MediaFoundation",
-  "Win32_System_Com_StructuredStorage",
-  "Win32_System_Ole",
-  "Win32_System_Variant",
-  "Win32_Security",
-  "Win32_Security_Authorization",
-  "Win32_System_Memory",
-  "Win32_System_ProcessStatus",
-  "Win32_System_Threading",
-] }
 
 [dev-dependencies]
+alolite-protocol = { path = "../alolite-protocol", features = ["test-utils"] }
+alolite-common = { path = "../alolite-common", features = ["test-utils"] }
+aes = "0.9"
+cbc = "0.2"
+cipher = "0.5"
+lzma-rs = "0.3.0"
+rsa = { version = "0.10", features = ["pkcs1v15"] }
 specta-serde = "0.0.15"
 specta-typescript = "0.0.15"
 tempfile = "3"

@@ -3,7 +3,7 @@
 Domain: `calls-zrtc`
 Last verified: 2026-11-26
 Status: Ground-Truth Verified
-Evidence tags: **[O]** Observed in live VoIP captures and binary wire framing analysis, **[V]** Cross-verified against `crates/alolite-core/src/protocol/call/` and `crates/alolite-core/src/services/call_media/`.
+Evidence tags: **[O]** Observed in live VoIP captures and binary wire framing analysis, **[V]** Cross-verified against `crates/alolite-protocol/src/call/` and `crates/alolite-call-media/src/`.
 
 > **Clean-Room Compliance Notice (`docs/standards/compliance-and-ip.md`):** This document describes only VoIP HTTP signaling schemas, UDP datagram layouts, state transitions, SRTP derivation, and audio/video framing. No disassembly dumps, symbol addresses, or proprietary code are included.
 
@@ -11,7 +11,7 @@ Evidence tags: **[O]** Observed in live VoIP captures and binary wire framing an
 
 ## 1. HTTP VoIP Signaling (`voice_call`) [O, V]
 
-Implemented in `crates/alolite-core/src/protocol/call/signaling.rs`.
+Implemented in `crates/alolite-protocol/src/call/signaling.rs`.
 
 |     Signal ID |       `commandId` | Path                                    | Purpose                                                                             |
 | ------------: | ----------------: | :-------------------------------------- | :---------------------------------------------------------------------------------- |
@@ -38,7 +38,7 @@ Implemented in `crates/alolite-core/src/protocol/call/signaling.rs`.
 
 ---
 
-## 2. ZRTC Outer Wire Framing (`crates/alolite-core/src/protocol/call/zrtp/mod.rs`) [O, V]
+## 2. ZRTC Outer Wire Framing (`crates/alolite-protocol/src/call/zrtp/mod.rs`) [O, V]
 
 ### 2.1 Media Datagrams (`msgType` Byte 0)
 
@@ -82,7 +82,7 @@ Offset  Type    Field     Notes
 
 ## 3. Direct Peer-to-Peer (`msgType = 0x7f`) & Network Handover [O, V]
 
-Implemented in `crates/alolite-core/src/protocol/call/p2p/mod.rs`.
+Implemented in `crates/alolite-protocol/src/call/p2p/mod.rs`.
 
 - **9-Byte P2P Header**: `[u8 0x7f][u8 magic][u8 senderRole (0=caller, 1=callee)][u32 LE callId][u16 LE kind]`.
 - **`kind` Table (`1..9`)**: `1 = BIND` (`15 B`), `2 = BIND_PEER` (`"ip|port" + 0xff`), `3 = BIND_ANSWER`, `4 = KEEPALIVE` (`subCmd 1=ping, 2=pong`), `5 = SIGNAL` (`subCmd 1=start, 2=stop`), `6 = AUDIO` (`9 + SRTP`), `7 = AUDIO_RTCP`, `8 = VIDEO` (`9 + SRTP`), `9 = VIDEO_RTCP`.
@@ -109,7 +109,7 @@ sequenceDiagram
 
 ## 4. Audio Playout, NetEq & H.264 Video Framing [O, V]
 
-### 4.1 Audio Playout & SRTP Recovery (`crates/alolite-core/src/services/call_media/`) [V]
+### 4.1 Audio Playout & SRTP Recovery (`crates/alolite-call-media/src/`) [V]
 
 - **Multi-Frame Opus Packets (`20/40/60 ms`)**: Negotiated `maxFT: 60` (`960` samples @ `16 kHz` mono). Decode into a `1920`-sample buffer (`120 ms` max), emit `320`-sample (`20 ms`) ticks, and buffer excess PCM in a `carry_pcm` FIFO drained before popping the next sequence number.
 - **Overflow Pruning & `next_idx`**: When dropping `oldest_key` above max depth, advance `next_idx` past `oldest_key` to avoid stalled lookup loops and repeated Opus PLC bursts.

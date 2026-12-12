@@ -54,12 +54,12 @@ Evidence tags: **[O]** ..., **[V]** ...
 
 | Concern                                           | Authoritative Implementation                                                                     |
 | :------------------------------------------------ | :----------------------------------------------------------------------------------------------- |
-| Host resolution (`zpw_service_map_v3`, fallbacks) | `crates/alolite-core/src/protocol/endpoints.rs`                                                  |
-| HTTP `commandId` lookup table                     | `crates/alolite-core/src/protocol/registry/http_table.rs`                                        |
-| WebSocket `cmd` & close code constants            | `crates/alolite-core/src/protocol/registry/ws.rs`                                                |
-| Shared JSON wire envelopes & coercion             | `crates/alolite-core/src/protocol/wire.rs`                                                       |
-| ParamCipher v2 & AES/MD5 primitives               | `crates/alolite-core/src/protocol/param_cipher.rs`, `crates/alolite-core/src/protocol/crypto.rs` |
-| Trusted Device XEdDSA & Protobuf codecs           | `crates/alolite-core/src/protocol/auth/trust/`                                                   |
-| Sync V1/V2 parsers (`ZDB4.0`, `BinNet`, `Sync2`)  | `crates/alolite-core/src/protocol/sync/`                                                         |
+| Host resolution (`zpw_service_map_v3`, fallbacks) | `crates/alolite-protocol/src/endpoints.rs`                                                  |
+| HTTP `commandId` lookup table                     | `crates/alolite-protocol/src/registry/http_table.rs`                                        |
+| WebSocket `cmd` & close code constants            | `crates/alolite-protocol/src/registry/ws.rs`                                                |
+| Shared JSON wire envelopes & coercion             | `crates/alolite-protocol/src/wire.rs`                                                       |
+| ParamCipher v2 & AES/MD5 primitives               | `crates/alolite-protocol/src/param_cipher.rs`, `crates/alolite-protocol/src/crypto.rs` |
+| Trusted Device XEdDSA & Protobuf codecs           | `crates/alolite-protocol/src/auth/trust/`                                                   |
+| Sync V1/V2 parsers (`ZDB4.0`, `BinNet`, `Sync2`)  | `crates/alolite-protocol/src/sync/`                                                         |
 
 > **Local Archive (`re-notes/local/`).** Unstructured working captures and historical dev notes are excluded from Git via `.gitignore` (`re-notes/local/`) and do not form part of the public clean-room specification set.

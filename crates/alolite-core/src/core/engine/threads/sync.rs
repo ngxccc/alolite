@@ -4,7 +4,6 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use super::apply_synced_profile;
-use crate::clock::unix_now;
 use crate::core::engine::lifecycle::AtomicFlagGuard;
 use crate::core::engine::store_handle::StoreHandle;
 use crate::core::engine::sync_pipeline::{
@@ -12,15 +11,16 @@ use crate::core::engine::sync_pipeline::{
 };
 use crate::core::engine::CoreEngine;
 use crate::core::events::CoreEvent;
-use crate::protocol::messaging::polling::{get_cloud_messages, get_last_msgs};
-use crate::protocol::messaging::threads::{fetch_pinned_topics, is_generic_thread_name};
-use crate::protocol::messaging::Thread;
-use crate::protocol::session::{Session, SessionStatus};
-use crate::protocol::social::groups::{fetch_group_profiles, resolve_thread_names_with_removed};
-use crate::protocol::sync::{
+use alolite_common::clock::unix_now;
+use alolite_protocol::messaging::polling::{get_cloud_messages, get_last_msgs};
+use alolite_protocol::messaging::threads::{fetch_pinned_topics, is_generic_thread_name};
+use alolite_protocol::messaging::Thread;
+use alolite_protocol::session::{Session, SessionStatus};
+use alolite_protocol::social::groups::{fetch_group_profiles, resolve_thread_names_with_removed};
+use alolite_protocol::sync::{
     fetch_phone_messages, fetch_thread_history, format_phone_sync_final_message, SyncState,
 };
-use crate::storage::MessageCursor;
+use alolite_storage::MessageCursor;
 
 async fn compose_sync_thread(
     s: &Session,
@@ -110,7 +110,7 @@ impl CoreEngine {
             }
             SessionStatus::Unreachable => {
                 if self.store.matches_account_epoch(&start_uin, start_epoch) {
-                    crate::logger::log_error(
+                    alolite_common::logger::log_error(
                         "core::refresh_threads",
                         "không kết nối được máy chủ Zalo",
                     );
@@ -280,7 +280,7 @@ impl CoreEngine {
                             first_failure,
                         } => {
                             if first_failure {
-                                crate::logger::log_error("core::poll_once", &message);
+                                alolite_common::logger::log_error("core::poll_once", &message);
                             }
                             if !self.is_offline.swap(true, Ordering::AcqRel) {
                                 self.emit(CoreEvent::SessionUnreachable(
@@ -478,7 +478,7 @@ impl CoreEngine {
             if !deleted_msgs_in_flight.is_empty() {
                 for (alias, msg_id, ts) in &deleted_msgs_in_flight {
                     if alias == &t.id {
-                        crate::storage::thread_cache::strip_message_from_thread(
+                        alolite_storage::thread_cache::strip_message_from_thread(
                             &mut t, msg_id, *ts,
                         );
                     }
@@ -569,7 +569,7 @@ impl CoreEngine {
                 || t.presentation.members.is_empty())
         {
             let removed = resolve_thread_names_with_removed(&s, std::slice::from_mut(&mut t)).await;
-            let clean_gid = crate::protocol::wire::strip_group_prefix(&t.id);
+            let clean_gid = alolite_protocol::wire::strip_group_prefix(&t.id);
             if removed.contains(clean_gid) || removed.contains(&t.id) {
                 self.remove_dispersed_or_left_group(uin, epoch, &t.id).await;
                 return;
@@ -585,14 +585,14 @@ impl CoreEngine {
                         if let Ok((_, rem_ids)) =
                             fetch_group_profiles(&s, std::slice::from_ref(&group_id)).await
                         {
-                            let clean_gid = crate::protocol::wire::strip_group_prefix(&t.id);
+                            let clean_gid = alolite_protocol::wire::strip_group_prefix(&t.id);
                             if rem_ids.contains(clean_gid) || rem_ids.contains(&t.id) {
                                 self.remove_dispersed_or_left_group(uin, epoch, &t.id).await;
                                 return;
                             }
                         }
                     }
-                    crate::logger::log_error("core::fetch_pinned_topics", &e.to_string());
+                    alolite_common::logger::log_error("core::fetch_pinned_topics", &e.to_string());
                 }
             }
         }
@@ -604,7 +604,7 @@ impl CoreEngine {
         if !deleted_msgs_in_flight.is_empty() {
             for (alias, msg_id, ts) in &deleted_msgs_in_flight {
                 if alias == &t.id {
-                    crate::storage::thread_cache::strip_message_from_thread(&mut t, msg_id, *ts);
+                    alolite_storage::thread_cache::strip_message_from_thread(&mut t, msg_id, *ts);
                 }
             }
         }
@@ -713,7 +713,7 @@ impl CoreEngine {
                             if self.store.matches_account_epoch(&uin, epoch) {
                                 sink.emit(CoreEvent::PhoneSyncProgress {
                                     progress: 1.0,
-                                    stage: crate::protocol::sync::PhoneSyncStage::Completed,
+                                    stage: alolite_protocol::sync::PhoneSyncStage::Completed,
                                     status: final_msg,
                                 });
                             }

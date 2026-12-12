@@ -4,13 +4,13 @@ use std::collections::HashMap;
 use std::io::Cursor;
 
 use aes::cipher::{BlockModeEncrypt, KeyIvInit};
-use alolite_core::messaging::Thread;
-use alolite_core::storage::{
+use alolite_protocol::messaging::Thread;
+use alolite_protocol::sync::{
+    build_synced_message_content, decrypt_and_unpack_zdb4_container, parse_bin_net_tlv, SyncState,
+};
+use alolite_storage::{
     commit_conv_archives_to_store, extract_conv_archives_from_entries, MessageStore, StoredMessage,
     StoredThread,
-};
-use alolite_core::sync::{
-    build_synced_message_content, decrypt_and_unpack_zdb4_container, parse_bin_net_tlv, SyncState,
 };
 use base64::Engine;
 use rsa::pkcs8::DecodePublicKey;
@@ -156,7 +156,7 @@ fn zdb4_sqlite_archive_ingest_resolves_dynamic_my_uid_and_group_member_senders()
 
     let tmp = std::env::temp_dir().join(format!(
         "alolite_test_zdb4_{}",
-        alolite_core::param_cipher::random_hex(8)
+        alolite_protocol::param_cipher::random_hex(8)
     ));
     std::fs::create_dir_all(&tmp).unwrap();
     let dm_db_path = tmp.join("111222.db");

@@ -11,14 +11,19 @@ description = "AloLite Desktop UI Host (Tauri v2 + TypeScript)"
 [features]
 default = ["custom-protocol", "call"]
 custom-protocol = ["tauri/custom-protocol"]
-call = ["alolite-core/call"]
-memprof = []
+call = ["alolite-core/call", "alolite-call-media/call"]
+memprof = ["alolite-core/memprof", "alolite-services/memprof"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+alolite-call-media = { path = "../alolite-call-media" }
+alolite-common = { path = "../alolite-common" }
 alolite-core = { path = "../alolite-core" }
+alolite-mcp = { path = "../alolite-mcp" }
+alolite-protocol = { path = "../alolite-protocol" }
+alolite-services = { path = "../alolite-services" }
 anyhow = "1.0"
 base64 = "0.23"
 flate2 = "1"

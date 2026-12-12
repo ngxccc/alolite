@@ -3,12 +3,12 @@
 
 use std::collections::HashMap;
 
-use alolite_core::clock;
+use alolite_common::clock;
 use alolite_core::core::events::CoreEvent;
 use alolite_core::core::settings::AppSettings;
-use alolite_core::protocol::messaging::unread::state::compare_ids;
-use alolite_core::protocol::messaging::unread::UnreadState;
-use alolite_core::protocol::messaging::Thread;
+use alolite_protocol::messaging::unread::state::compare_ids;
+use alolite_protocol::messaging::unread::UnreadState;
+use alolite_protocol::messaging::Thread;
 use image::imageops::FilterType;
 use image::ImageFormat;
 
@@ -591,7 +591,7 @@ fn draw_bitmap_text(icon: &mut RgbaIcon, text: &str, x0: i32, y0: i32, scale: u3
 #[allow(clippy::expect_used, reason = "unit test assertions")]
 mod tests {
     use super::*;
-    use alolite_core::protocol::messaging::unread::MuteControlEvent;
+    use alolite_protocol::messaging::unread::MuteControlEvent;
 
     fn make_thread(id: &str, unread_ids: &[&str], marked_unread: bool) -> Thread {
         let mut t = Thread {

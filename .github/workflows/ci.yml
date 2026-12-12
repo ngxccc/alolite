@@ -124,7 +124,7 @@ jobs:
 
       - name: Clippy
         run: |
-          cargo clippy -p alolite-core -p alolite-deepfilternet -p xtask --all-targets -- -D warnings
+          cargo clippy -p alolite-common -p alolite-protocol -p alolite-services -p alolite-storage -p alolite-call-media -p alolite-core -p alolite-mcp -p alolite-deepfilternet -p xtask --all-targets -- -D warnings
           cargo clippy -p alolite-core --features typegen --test ipc_types_sync -- -D warnings
 
       - name: Setup cargo-nextest
@@ -134,7 +134,7 @@ jobs:
 
       - name: Tests
         run: |
-          cargo nextest run -p alolite-core -p alolite-deepfilternet -p xtask --locked
+          cargo nextest run -p alolite-common -p alolite-protocol -p alolite-services -p alolite-storage -p alolite-call-media -p alolite-core -p alolite-mcp -p alolite-deepfilternet -p xtask --locked
           cargo nextest run -p alolite-core --features typegen --test ipc_types_sync --locked
 
 
@@ -241,7 +241,7 @@ jobs:
 
       - name: Core Tests
         if: needs.changes.outputs.core_mcp == 'true'
-        run: cargo nextest run -p alolite-core --locked
+        run: cargo nextest run -p alolite-common -p alolite-protocol -p alolite-services -p alolite-storage -p alolite-call-media -p alolite-core -p alolite-mcp --locked
 
       - name: Desktop Check
         env:

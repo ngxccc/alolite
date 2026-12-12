@@ -304,7 +304,13 @@ export function evaluateLoggingHygiene(
 export function checkLoggingHygiene(repoRoot: string): ArchitectureViolation[] {
   const violations: ArchitectureViolation[] = [];
   const srcRoots = [
+    path.join(repoRoot, "crates/alolite-common/src"),
+    path.join(repoRoot, "crates/alolite-protocol/src"),
+    path.join(repoRoot, "crates/alolite-services/src"),
+    path.join(repoRoot, "crates/alolite-storage/src"),
+    path.join(repoRoot, "crates/alolite-call-media/src"),
     path.join(repoRoot, "crates/alolite-core/src"),
+    path.join(repoRoot, "crates/alolite-mcp/src"),
     path.join(repoRoot, "crates/alolite-desktop/src"),
   ];
   for (const srcRoot of srcRoots) {
@@ -313,12 +319,15 @@ export function checkLoggingHygiene(repoRoot: string): ArchitectureViolation[] {
         continue;
       }
       const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
-      const allowRawPrint = rel === "crates/alolite-core/src/common/logger.rs";
+      const isLogger =
+        rel === "crates/alolite-common/src/logger.rs" ||
+        rel === "crates/alolite-core/src/common/logger.rs";
+      const allowRawPrint = isLogger;
       const allowDevMode =
-        rel === "crates/alolite-core/src/common/logger.rs" ||
-        rel === "crates/alolite-core/src/core/engine/maintenance.rs";
+        isLogger || rel === "crates/alolite-core/src/core/engine/maintenance.rs";
       const allowRawForDump =
-        rel === "crates/alolite-core/src/common/logger.rs" ||
+        isLogger ||
+        rel === "crates/alolite-protocol/src/session/transport.rs" ||
         rel === "crates/alolite-core/src/protocol/session/transport.rs";
       violations.push(
         ...evaluateLoggingHygiene(rel, readFileSync(filePath, "utf8"), {

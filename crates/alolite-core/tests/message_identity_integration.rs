@@ -1,5 +1,5 @@
-use alolite_core::messaging::model::{DeliveryState, WireMessageRef};
-use alolite_core::messaging::threads::{merge_thread_into, ChatMessage, Thread};
+use alolite_protocol::messaging::model::{DeliveryState, WireMessageRef};
+use alolite_protocol::messaging::threads::{merge_thread_into, ChatMessage, Thread};
 use serde_json::json;
 
 fn message(id: &str, client: &str) -> ChatMessage {
@@ -167,7 +167,7 @@ fn repeated_large_merge_preserves_distinct_messages() {
 
 #[test]
 fn previews_preserve_distinct_server_ids_and_reconcile_exact_client_echoes() {
-    use alolite_core::messaging::polling::merge_previews;
+    use alolite_protocol::messaging::polling::merge_previews;
     let mut threads = vec![thread(vec![
         message("server-a", "client-a"),
         message("out_local", "client-c"),
@@ -194,7 +194,7 @@ fn previews_preserve_distinct_server_ids_and_reconcile_exact_client_echoes() {
 #[test]
 fn group_history_preserves_distinct_server_ids_when_text_and_time_match() {
     let mut target = thread(vec![message("server-a", "client-a")]);
-    alolite_core::messaging::polling::merge_group_history(
+    alolite_protocol::messaging::polling::merge_group_history(
         &mut target,
         &json!({"error_code":0,"data":{"messages":[
             {"msgId":"server-b","cliMsgId":"client-b","idTo":"contact-1","uidFrom":"0","ts":1_793_425_680_000_i64,"content":"Repeated text"}
@@ -206,7 +206,7 @@ fn group_history_preserves_distinct_server_ids_when_text_and_time_match() {
 #[test]
 fn preview_parser_retains_legacy_id_and_explicit_wire_namespaces() {
     let mut threads = vec![thread(Vec::new())];
-    alolite_core::messaging::polling::merge_previews(
+    alolite_protocol::messaging::polling::merge_previews(
         &mut threads,
         &json!({"error_code":0,"data":[{"messages":[
             {"globalMsgId":"server-a","cliMsgId":"client-a","idTo":"contact-1","uidFrom":"0","content":"First"},
@@ -232,8 +232,8 @@ fn client_only_packets_are_idempotent_in_previews_and_group_history() {
     let mut threads = vec![thread(Vec::new())];
     let mut group = thread(Vec::new());
     for _ in 0..3 {
-        alolite_core::messaging::polling::merge_previews(&mut threads, &previews);
-        alolite_core::messaging::polling::merge_group_history(&mut group, &history);
+        alolite_protocol::messaging::polling::merge_previews(&mut threads, &previews);
+        alolite_protocol::messaging::polling::merge_group_history(&mut group, &history);
     }
     assert_eq!(threads[0].messages.len(), 1);
     assert_eq!(group.messages.len(), 1);
@@ -256,7 +256,7 @@ fn invalid_numeric_wire_ids_do_not_establish_identity() {
 
 #[test]
 fn legacy_stored_client_id_reconciles_without_changing_canonical_id() {
-    use alolite_core::storage::{persist_threads, MessageStore};
+    use alolite_storage::{persist_threads, MessageStore};
     let mut store = MessageStore::open_in_memory().unwrap();
     persist_threads(&mut store, &[thread(vec![message("client-legacy", "")])]).unwrap();
     let mut threads = vec![thread(Vec::new())];
@@ -267,14 +267,14 @@ fn legacy_stored_client_id_reconciles_without_changing_canonical_id() {
     let response = json!({"error_code":0,"data":[{"messages":[
         {"globalMsgId":"server-a","cliMsgId":"client-legacy","idTo":"contact-1","uidFrom":"0","content":"Repeated text"}
     ]}]});
-    alolite_core::messaging::polling::merge_previews(&mut threads, &response);
+    alolite_protocol::messaging::polling::merge_previews(&mut threads, &response);
     assert_eq!(threads[0].messages.len(), 1);
     assert_eq!(threads[0].messages[0].id, "client-legacy");
     assert_eq!(
         threads[0].messages[0].wire_ref.server_id,
         Some(json!("server-a"))
     );
-    alolite_core::messaging::polling::merge_previews(&mut threads, &response);
+    alolite_protocol::messaging::polling::merge_previews(&mut threads, &response);
     assert_eq!(threads[0].messages.len(), 1);
 }
 
@@ -286,7 +286,7 @@ fn distinct_wire_server_ids_survive_when_legacy_client_alias_collides() {
         {"globalMsgId":"server-b","cliMsgId":"same-client","idTo":"contact-1","uidFrom":"0","content":"Repeated text"}
     ]}]});
     for _ in 0..2 {
-        alolite_core::messaging::polling::merge_previews(&mut threads, &response);
+        alolite_protocol::messaging::polling::merge_previews(&mut threads, &response);
         assert_eq!(threads[0].messages.len(), 2);
     }
 }

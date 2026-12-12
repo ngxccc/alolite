@@ -1,7 +1,13 @@
 [workspace]
 resolver = "2"
 members = [
+  "crates/alolite-common",
+  "crates/alolite-protocol",
+  "crates/alolite-services",
+  "crates/alolite-storage",
+  "crates/alolite-call-media",
   "crates/alolite-core",
+  "crates/alolite-mcp",
   "crates/alolite-deepfilternet",
   "crates/alolite-desktop",
   "crates/xtask",

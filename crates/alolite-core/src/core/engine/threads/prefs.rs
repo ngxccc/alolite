@@ -5,14 +5,14 @@ use subtle::ConstantTimeEq;
 
 use super::thread_id_aliases;
 use crate::core::settings::AppSettings;
-use crate::protocol::messaging::threads::{
+use alolite_protocol::messaging::threads::{
     ArchivedChatControlEvent, ArchivedThreadRef, HiddenChatControlEvent, HiddenChatSnapshot,
     PinnedControlEvent, PinnedThreadRef,
 };
-use crate::protocol::messaging::unread::MuteControlEvent;
-use crate::protocol::messaging::Thread;
-use crate::protocol::messaging::ThreadKey;
-use crate::protocol::sync::MobileSyncControlEvent;
+use alolite_protocol::messaging::unread::MuteControlEvent;
+use alolite_protocol::messaging::Thread;
+use alolite_protocol::messaging::ThreadKey;
+use alolite_protocol::sync::MobileSyncControlEvent;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::core::engine) struct ThreadPresentationPatch {
@@ -82,12 +82,12 @@ pub(in crate::core::engine) struct HiddenPinPolicy;
 impl HiddenPinPolicy {
     pub fn validate_and_hash(
         raw_pin: &str,
-    ) -> Result<String, crate::common::error::TypedCoreError> {
+    ) -> Result<String, alolite_common::error::TypedCoreError> {
         let trimmed = raw_pin.trim();
         if trimmed.len() != 4 || !trimmed.chars().all(|c| c.is_ascii_digit()) {
-            return Err(crate::common::error::TypedCoreError::with_reason(
-                crate::common::error::CoreErrorCode::InvalidInput,
-                crate::common::error::CoreErrorReason::InvalidHiddenChatPin,
+            return Err(alolite_common::error::TypedCoreError::with_reason(
+                alolite_common::error::CoreErrorCode::InvalidInput,
+                alolite_common::error::CoreErrorReason::InvalidHiddenChatPin,
                 "hidden chat PIN must be exactly 4 digits",
             ));
         }
@@ -96,28 +96,28 @@ impl HiddenPinPolicy {
 
     pub fn hash_local_salted(
         raw_pin: &str,
-    ) -> Result<String, crate::common::error::TypedCoreError> {
+    ) -> Result<String, alolite_common::error::TypedCoreError> {
         let trimmed = raw_pin.trim();
         if trimmed.len() != 4 || !trimmed.chars().all(|c| c.is_ascii_digit()) {
-            return Err(crate::common::error::TypedCoreError::with_reason(
-                crate::common::error::CoreErrorCode::InvalidInput,
-                crate::common::error::CoreErrorReason::InvalidHiddenChatPin,
+            return Err(alolite_common::error::TypedCoreError::with_reason(
+                alolite_common::error::CoreErrorCode::InvalidInput,
+                alolite_common::error::CoreErrorReason::InvalidHiddenChatPin,
                 "hidden chat PIN must be exactly 4 digits",
             ));
         }
         let mut salt = [0u8; 16];
         getrandom::fill(&mut salt).map_err(|_err| {
-            crate::common::error::TypedCoreError::with_reason(
-                crate::common::error::CoreErrorCode::Storage,
-                crate::common::error::CoreErrorReason::HiddenPinSaveFailed,
+            alolite_common::error::TypedCoreError::with_reason(
+                alolite_common::error::CoreErrorCode::Storage,
+                alolite_common::error::CoreErrorReason::HiddenPinSaveFailed,
                 "failed to generate salt for hidden chat PIN",
             )
         })?;
         let digest = Self::stretch_pin_hmac(&salt, trimmed);
         Ok(format!(
             "v2${}${}",
-            crate::common::hex_lower(&salt),
-            crate::common::hex_lower(&digest)
+            alolite_common::hex_lower(&salt),
+            alolite_common::hex_lower(&digest)
         ))
     }
 
@@ -137,7 +137,7 @@ impl HiddenPinPolicy {
             let Some(salt) = Self::decode_hex_16(salt_hex) else {
                 return false;
             };
-            let candidate = crate::common::hex_lower(&Self::stretch_pin_hmac(&salt, trimmed));
+            let candidate = alolite_common::hex_lower(&Self::stretch_pin_hmac(&salt, trimmed));
             return digest_hex.as_bytes().ct_eq(candidate.as_bytes()).into();
         }
         let candidate = Self::hash_md5_hex(trimmed);
@@ -560,7 +560,7 @@ pub(in crate::core::engine) struct SyncControlEffects {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::messaging::threads::HiddenChatThreadRef;
+    use alolite_protocol::messaging::threads::HiddenChatThreadRef;
 
     #[test]
     fn hidden_pin_policy_validates_hashes_and_verifies_when_4_digits() {

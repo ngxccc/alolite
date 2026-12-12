@@ -6,7 +6,7 @@ use anyhow::Result;
 use crate::core::engine::CoreEngine;
 use crate::core::events::CoreEvent;
 use crate::core::ipc::{BusinessCommand, BusinessEvent};
-use crate::protocol::business::{
+use alolite_protocol::business::{
     create_catalog, create_product, create_server_auto_reply, delete_catalog, delete_products,
     delete_server_auto_reply, get_biz_account, get_enterprise_profiles, list_catalogs,
     list_products, list_server_auto_replies, register_catalog, update_catalog, update_product,
@@ -16,7 +16,7 @@ use crate::protocol::business::{
     ProductMutationResult, ProductUpdateInput, ServerAutoReplyDraft, ServerAutoReplyRule,
     ServerAutoReplySnapshot, UploadedProductPhoto,
 };
-use crate::protocol::session::Session;
+use alolite_protocol::session::Session;
 
 const BIZ_ACCOUNT_CACHE_MAX: usize = 128;
 const BIZ_ACCOUNT_CACHE_TTL: Duration = Duration::from_secs(300);
@@ -404,12 +404,12 @@ mod tests {
 
     use serde_json::json;
 
-    use crate::common::data_dir::AppPaths;
     use crate::core::engine::CoreEngine;
     use crate::core::events::{CoreEvent, CoreEventSink};
     use crate::core::ipc::{CoreCommand, CoreErrorCode};
-    use crate::protocol::business::{ServerAutoReplyDraft, ServerAutoReplyScope};
-    use crate::protocol::session::{LoginInfo, Session};
+    use alolite_common::data_dir::AppPaths;
+    use alolite_protocol::business::{ServerAutoReplyDraft, ServerAutoReplyScope};
+    use alolite_protocol::session::{LoginInfo, Session};
 
     const TEST_KEY: &[u8] = b"1234567890123456";
 
@@ -674,7 +674,7 @@ mod tests {
             .dispatch_command(CoreCommand::Business(
                 crate::core::ipc::BusinessCommand::ListCatalogs {
                     request_id: "req-3".into(),
-                    query: crate::protocol::business::CatalogListQuery::default(),
+                    query: alolite_protocol::business::CatalogListQuery::default(),
                 },
             ))
             .await

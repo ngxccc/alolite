@@ -1,15 +1,15 @@
 fn format_sync_container_error_vi(err: &anyhow::Error) -> String {
     match err
-        .downcast_ref::<crate::common::error::TypedCoreError>()
+        .downcast_ref::<alolite_common::error::TypedCoreError>()
         .and_then(|t| t.reason)
     {
-        Some(crate::common::error::CoreErrorReason::SyncKeysMissing) => {
+        Some(alolite_common::error::CoreErrorReason::SyncKeysMissing) => {
             "Không tìm thấy khóa RSA cho phiên đồng bộ hiện tại".to_string()
         }
-        Some(crate::common::error::CoreErrorReason::SyncContainerDecompressFailed) => {
+        Some(alolite_common::error::CoreErrorReason::SyncContainerDecompressFailed) => {
             "Không thể giải nén gói dữ liệu đồng bộ".to_string()
         }
-        Some(crate::common::error::CoreErrorReason::SyncChunkDecodeFailed) => {
+        Some(alolite_common::error::CoreErrorReason::SyncChunkDecodeFailed) => {
             "Không thể giải mã cấu trúc dữ liệu đồng bộ".to_string()
         }
         _ => err.to_string(),
@@ -26,23 +26,23 @@ use super::lifecycle::wait_cancelled;
 use super::store_handle::StoreHandle;
 use super::sync_pipeline::{MessageSyncPipeline, SessionSyncTransport};
 use super::CoreEngine;
-use crate::clock::unix_now;
 use crate::core::autoreply::match_autoreply_rule;
 use crate::core::events::CoreEvent;
-use crate::protocol::messaging::attachments::dispatch_file_done_controls;
-use crate::protocol::messaging::send::{
+use alolite_common::clock::unix_now;
+use alolite_protocol::messaging::attachments::dispatch_file_done_controls;
+use alolite_protocol::messaging::send::{
     send_group_message_with_client_id, send_message_with_client_id,
 };
-use crate::protocol::messaging::Thread;
-use crate::protocol::session::Session;
-use crate::protocol::social::groups::resolve_thread_names;
-use crate::protocol::sync::{
+use alolite_protocol::messaging::Thread;
+use alolite_protocol::session::Session;
+use alolite_protocol::social::groups::resolve_thread_names;
+use alolite_protocol::sync::{
     clean_sync, fetch_mobile_backup_container, fetch_sync_v2_messages, fetch_sync_v2_meta,
     resolve_znoise_ids, MobileSyncControlEvent, SyncState,
 };
-use crate::protocol::wire::next_client_message_id;
-use crate::services::updater::fetch_github_latest_release;
-use crate::storage::{extract_conv_archives_from_entries, MessageStore};
+use alolite_protocol::wire::next_client_message_id;
+use alolite_services::updater::fetch_github_latest_release;
+use alolite_storage::{extract_conv_archives_from_entries, MessageStore};
 
 async fn compose_import_mobile_backup(
     s: &Session,
@@ -83,7 +83,7 @@ async fn compose_import_mobile_backup(
         .persist_resolved_names_for(&uin, epoch, hydrated_threads)
         .await?;
     if let Err(err) = clean_sync(s, &downloaded.pub_key_b64).await {
-        crate::logger::log_error("sync", &format!("clean_sync mobile backup: {err}"));
+        alolite_common::logger::log_error("sync", &format!("clean_sync mobile backup: {err}"));
     }
     if store.matches_account_epoch(&uin, epoch) {
         sync_state.set_latest_mobile_temp_key("");
@@ -112,7 +112,7 @@ async fn compose_import_sync_v2_messages(
     if store.matches_account_epoch(&uin, epoch) {
         if let Some(pub_k) = sync_state.get_sync_public_key() {
             if let Err(err) = clean_sync(s, &pub_k).await {
-                crate::logger::log_error("sync", &format!("clean_sync v2: {err}"));
+                alolite_common::logger::log_error("sync", &format!("clean_sync v2: {err}"));
             }
         }
     }
@@ -208,22 +208,32 @@ impl CoreEngine {
         }
 
         if let Some(port) = api_port.filter(|&p| p > 0) {
-            let engine = Arc::clone(self);
-            let mut root_rx = self.lifecycle.root_rx();
-            self.lifecycle.spawn_background(async move {
-                tokio::select! {
-                    _ = wait_cancelled(&mut root_rx) => {}
-                    _ = async move {
-                        engine.load_startup_session().await;
-                        if let Err(err) = crate::mcp::run_local_http_server(engine, port).await {
-                            crate::logger::log_error(
-                                "mcp",
-                                &format!("run_local_http_server: {err}"),
-                            );
-                        }
-                    } => {}
-                }
-            });
+            if let Some(starter) = self.local_http_server.clone() {
+                let engine = Arc::clone(self);
+                let mut root_rx = self.lifecycle.root_rx();
+                self.lifecycle.spawn_background(async move {
+                    tokio::select! {
+                        _ = wait_cancelled(&mut root_rx) => {}
+                        _ = async move {
+                            engine.load_startup_session().await;
+                            if let Err(err) = starter(engine, port).await {
+                                alolite_common::logger::log_error(
+                                    "mcp",
+                                    &format!("run_local_http_server: {err}"),
+                                );
+                            }
+                        } => {}
+                    }
+                });
+            } else {
+                alolite_common::logger::log_tag(
+                    "mcp",
+                    alolite_common::logger::LogLevel::Warn,
+                    &format!(
+                        "api_port={port} requested without a registered local_http_server starter; skipping local HTTP server"
+                    ),
+                );
+            }
         }
 
         {
@@ -232,7 +242,7 @@ impl CoreEngine {
             let mut account_rx = self.lifecycle.account_rx();
             self.lifecycle.spawn_background(async move {
                 let mut ws_rx: Option<
-                    tokio::sync::mpsc::Receiver<crate::socket::WsEvent>,
+                    tokio::sync::mpsc::Receiver<alolite_protocol::socket::WsEvent>,
                 > = None;
                 let mut ws_cancel_tx: Option<tokio::sync::watch::Sender<bool>> = None;
                 let mut ws_sek = String::new();
@@ -240,7 +250,7 @@ impl CoreEngine {
                 let mut ws_gen = 0u64;
                 let mut ws_session: Option<Session> = None;
                 let cancel_active_ws = |tx: &mut Option<tokio::sync::watch::Sender<bool>>,
-                                        rx: &mut Option<tokio::sync::mpsc::Receiver<crate::socket::WsEvent>>,
+                                        rx: &mut Option<tokio::sync::mpsc::Receiver<alolite_protocol::socket::WsEvent>>,
                                         sek: &mut String,
                                         sess: &mut Option<Session>,
                                         epoch: &mut u64| {
@@ -321,7 +331,7 @@ impl CoreEngine {
                                     let (conn_tx, conn_rx) = tokio::sync::watch::channel(false);
                                     ws_cancel_tx = Some(conn_tx);
                                     engine.outbox_dirty.store(true, Ordering::Release);
-                                    ws_rx = Some(crate::socket::spawn_cancellable(
+                                    ws_rx = Some(alolite_protocol::socket::spawn_cancellable(
                                         s_snap,
                                         ws_state,
                                         conn_rx,
@@ -456,7 +466,7 @@ impl CoreEngine {
     pub(super) async fn handle_ws_event(
         self: &Arc<Self>,
         s_snap: &Session,
-        ev: crate::socket::WsEvent,
+        ev: alolite_protocol::socket::WsEvent,
     ) {
         let epoch = self.store.current_epoch();
         self.handle_ws_event_at_epoch(s_snap, epoch, ev).await;
@@ -466,7 +476,7 @@ impl CoreEngine {
         self: &Arc<Self>,
         s_snap: &Session,
         expected_epoch: u64,
-        ev: crate::socket::WsEvent,
+        ev: alolite_protocol::socket::WsEvent,
     ) {
         let uin = s_snap
             .login
@@ -479,7 +489,7 @@ impl CoreEngine {
         let data_node = ev.payload.get("data").unwrap_or(&ev.payload);
         dispatch_file_done_controls(s_snap, data_node);
         for typing_ev in
-            crate::protocol::messaging::unread::parse_typing_events(ev.cmd, data_node, uin)
+            alolite_protocol::messaging::unread::parse_typing_events(ev.cmd, data_node, uin)
         {
             self.emit(CoreEvent::TypingStatusReceived {
                 thread_id: typing_ev.thread_id,
@@ -488,9 +498,9 @@ impl CoreEngine {
                 is_typing: typing_ev.is_typing,
             });
         }
-        for delivery_ev in
-            crate::protocol::messaging::unread::parse_delivery_status_events(ev.cmd, data_node, uin)
-        {
+        for delivery_ev in alolite_protocol::messaging::unread::parse_delivery_status_events(
+            ev.cmd, data_node, uin,
+        ) {
             self.store
                 .update_delivery_watermark(
                     uin,
@@ -510,8 +520,8 @@ impl CoreEngine {
         }
 
         if ev.is_voip_ish() {
-            for item in crate::protocol::wire::iter_control_items(data_node) {
-                let signal = crate::protocol::call::CallSignalWireData::from_value(item);
+            for item in alolite_protocol::wire::iter_control_items(data_node) {
+                let signal = alolite_protocol::call::CallSignalWireData::from_value(item);
                 if signal.signal_code().is_some() {
                     self.handle_voip_signal(s_snap, signal).await;
                 }
@@ -612,7 +622,7 @@ impl CoreEngine {
                                                 .get_message_by_id(&mid)
                                                 .await
                                                 .map(|sm| {
-                                                    crate::protocol::messaging::unread::SeenMessageMeta::from_stored(
+                                                    alolite_protocol::messaging::unread::SeenMessageMeta::from_stored(
                                                         &sm.msg_type,
                                                         &sm.sender_id,
                                                         sm.ts,
@@ -622,7 +632,7 @@ impl CoreEngine {
                                             if *account_rx.borrow() {
                                                 break;
                                             }
-                                            if let Err(err) = crate::protocol::messaging::unread::send_delivered_v2_with_meta(
+                                            if let Err(err) = alolite_protocol::messaging::unread::send_delivered_v2_with_meta(
                                                 &sess_ack,
                                                 &tid,
                                                 is_group,
@@ -631,7 +641,7 @@ impl CoreEngine {
                                             )
                                             .await
                                             {
-                                                crate::logger::log_error(
+                                                alolite_common::logger::log_error(
                                                     "messaging",
                                                     &format!("send_delivered_v2: {err}"),
                                                 );
@@ -640,9 +650,9 @@ impl CoreEngine {
                                     });
                                 }
                                 Err(_) => {
-                                    crate::logger::log_tag(
+                                    alolite_common::logger::log_tag(
                                         "messaging",
-                                        crate::logger::LogLevel::Debug,
+                                        alolite_common::logger::LogLevel::Debug,
                                         "delivery ACK concurrency cap reached; dropping excess ACK batch",
                                     );
                                 }
@@ -664,7 +674,7 @@ impl CoreEngine {
         if !self.store.matches_account_epoch(uin, expected_epoch) {
             return;
         }
-        for item in crate::protocol::wire::iter_control_items(data_node) {
+        for item in alolite_protocol::wire::iter_control_items(data_node) {
             let act_type = item
                 .get("act_type")
                 .and_then(|v| v.as_str())
@@ -683,14 +693,14 @@ impl CoreEngine {
                 Some(val) => val,
                 None => continue,
             };
-            let gid = crate::protocol::wire::field_str(
+            let gid = alolite_protocol::wire::field_str(
                 data.get("groupId").or_else(|| data.get("group_id")),
             )
             .unwrap_or_default();
             if gid.is_empty() {
                 continue;
             }
-            let key = crate::protocol::messaging::ThreadKey::group(&gid);
+            let key = alolite_protocol::messaging::ThreadKey::group(&gid);
             if key.is_empty() {
                 continue;
             }
@@ -700,7 +710,7 @@ impl CoreEngine {
                 .and_then(|v| v.as_array())
                 .is_some_and(|arr| {
                     arr.iter().any(|m| {
-                        crate::protocol::wire::field_str(m.get("id")).is_some_and(|id| id == uin)
+                        alolite_protocol::wire::field_str(m.get("id")).is_some_and(|id| id == uin)
                     })
                 });
             if act == "disperse" || (matches!(act, "remove_member" | "leave") && self_affected) {
@@ -736,9 +746,9 @@ impl CoreEngine {
                         });
                     }
                 } else {
-                    crate::logger::log_tag(
+                    alolite_common::logger::log_tag(
                         "sync",
-                        crate::logger::LogLevel::Debug,
+                        alolite_common::logger::LogLevel::Debug,
                         "ignored transfer_after_login for different device imei",
                     );
                 }
@@ -757,7 +767,7 @@ impl CoreEngine {
                 self.sync_state
                     .set_last_mobile_sync_status(Some(note.clone()));
                 self.sync_state.set_last_mobile_sync_stage(Some(
-                    crate::protocol::sync::PhoneSyncStage::Failed,
+                    alolite_protocol::sync::PhoneSyncStage::Failed,
                 ));
                 self.emit(CoreEvent::StatusUpdate(note));
             }
@@ -766,7 +776,7 @@ impl CoreEngine {
                 self.sync_state
                     .set_last_mobile_sync_status(Some(note.clone()));
                 self.sync_state.set_last_mobile_sync_stage(Some(
-                    crate::protocol::sync::PhoneSyncStage::WaitingConfirmation,
+                    alolite_protocol::sync::PhoneSyncStage::WaitingConfirmation,
                 ));
                 self.emit(CoreEvent::StatusUpdate(note));
             }
@@ -775,7 +785,7 @@ impl CoreEngine {
                 self.sync_state
                     .set_last_mobile_sync_status(Some(note.clone()));
                 self.sync_state.set_last_mobile_sync_stage(Some(
-                    crate::protocol::sync::PhoneSyncStage::WaitingConfirmation,
+                    alolite_protocol::sync::PhoneSyncStage::WaitingConfirmation,
                 ));
                 self.emit(CoreEvent::StatusUpdate(note));
             }
@@ -785,7 +795,7 @@ impl CoreEngine {
                 self.sync_state
                     .set_last_mobile_sync_status(Some(note.clone()));
                 self.sync_state.set_last_mobile_sync_stage(Some(
-                    crate::protocol::sync::PhoneSyncStage::Confirmed,
+                    alolite_protocol::sync::PhoneSyncStage::Confirmed,
                 ));
                 self.emit(CoreEvent::StatusUpdate(note));
             }
@@ -794,7 +804,7 @@ impl CoreEngine {
                 self.sync_state
                     .set_last_mobile_sync_status(Some(note.clone()));
                 self.sync_state.set_last_mobile_sync_stage(Some(
-                    crate::protocol::sync::PhoneSyncStage::Rejected,
+                    alolite_protocol::sync::PhoneSyncStage::Rejected,
                 ));
                 self.emit(CoreEvent::StatusUpdate(note));
             }
@@ -828,7 +838,7 @@ impl CoreEngine {
                         .set_last_mobile_sync_status(Some(status_dl.clone()));
                     engine
                         .sync_state
-                        .set_last_mobile_sync_stage(Some(crate::protocol::sync::PhoneSyncStage::Downloading));
+                        .set_last_mobile_sync_stage(Some(alolite_protocol::sync::PhoneSyncStage::Downloading));
                     engine.emit(CoreEvent::StatusUpdate(status_dl));
 
                     match compose_import_mobile_backup(
@@ -854,7 +864,7 @@ impl CoreEngine {
                                 .set_last_mobile_sync_status(Some(note.clone()));
                             engine
                                 .sync_state
-                                .set_last_mobile_sync_stage(Some(crate::protocol::sync::PhoneSyncStage::Completed));
+                                .set_last_mobile_sync_stage(Some(alolite_protocol::sync::PhoneSyncStage::Completed));
                             engine.emit(CoreEvent::StatusUpdate(note));
                             let threads = engine.store.load_cached_threads_for(&uin).await;
                             if engine.store.matches_account_epoch(&uin, epoch) {
@@ -873,7 +883,7 @@ impl CoreEngine {
                                 .set_last_mobile_sync_status(Some(err_note.clone()));
                             engine
                                 .sync_state
-                                .set_last_mobile_sync_stage(Some(crate::protocol::sync::PhoneSyncStage::Failed));
+                                .set_last_mobile_sync_stage(Some(alolite_protocol::sync::PhoneSyncStage::Failed));
                             engine.emit(CoreEvent::StatusUpdate(err_note));
                         }
                     }
@@ -910,11 +920,11 @@ impl CoreEngine {
                             .sync_state
                             .set_last_mobile_sync_status(Some(note.clone()));
                         engine.sync_state.set_last_mobile_sync_stage(Some(
-                            crate::protocol::sync::PhoneSyncStage::Decrypting,
+                            alolite_protocol::sync::PhoneSyncStage::Decrypting,
                         ));
                         engine.emit(CoreEvent::StatusUpdate(note));
                         if let Err(err) = fetch_sync_v2_meta(&s_sync, &url).await {
-                            crate::logger::log_error("sync", &format!("fetch_sync_v2_meta: {err}"));
+                            alolite_common::logger::log_error("sync", &format!("fetch_sync_v2_meta: {err}"));
                         }
                     } else if batch_type == 1 {
                         let note = "Đang tải và giải mã gói tin nhắn từ điện thoại…".to_string();
@@ -922,7 +932,7 @@ impl CoreEngine {
                             .sync_state
                             .set_last_mobile_sync_status(Some(note.clone()));
                         engine.sync_state.set_last_mobile_sync_stage(Some(
-                            crate::protocol::sync::PhoneSyncStage::Downloading,
+                            alolite_protocol::sync::PhoneSyncStage::Downloading,
                         ));
                         engine.emit(CoreEvent::StatusUpdate(note));
 
@@ -946,7 +956,7 @@ impl CoreEngine {
                                     .sync_state
                                     .set_last_mobile_sync_status(Some(fin.clone()));
                                 engine.sync_state.set_last_mobile_sync_stage(Some(
-                                    crate::protocol::sync::PhoneSyncStage::Completed,
+                                    alolite_protocol::sync::PhoneSyncStage::Completed,
                                 ));
                                 engine.emit(CoreEvent::StatusUpdate(fin));
                                 let threads = engine.store.load_cached_threads_for(&uin).await;
@@ -964,7 +974,7 @@ impl CoreEngine {
                                     .sync_state
                                     .set_last_mobile_sync_status(Some(err.clone()));
                                 engine.sync_state.set_last_mobile_sync_stage(Some(
-                                    crate::protocol::sync::PhoneSyncStage::Failed,
+                                    alolite_protocol::sync::PhoneSyncStage::Failed,
                                 ));
                                 engine.emit(CoreEvent::StatusUpdate(err));
                             }
@@ -1011,7 +1021,7 @@ impl CoreEngine {
                 }
                 if let Some(matched) = match_autoreply_rule(&rules, &m.text, t.is_group) {
                     let keys = autoreply_dedup_keys(&t.id, m);
-                    let now_ms = crate::clock::now_ms() as i64;
+                    let now_ms = alolite_common::clock::now_ms() as i64;
                     let claimed = self
                         .autoreply_seen
                         .lock()
@@ -1037,7 +1047,7 @@ impl CoreEngine {
                             });
                         }
                         Ok(receipt) => {
-                            crate::logger::log_error(
+                            alolite_common::logger::log_error(
                                 "autoreply",
                                 &format!(
                                     "send failed for thread={} code={} msg={}",
@@ -1048,7 +1058,7 @@ impl CoreEngine {
                             );
                         }
                         Err(err) => {
-                            crate::logger::log_error(
+                            alolite_common::logger::log_error(
                                 "autoreply",
                                 &format!("send failed for thread={}: {err}", t.id),
                             );
@@ -1074,7 +1084,10 @@ pub(super) struct AutoreplySeenCache {
 
 impl Default for AutoreplySeenCache {
     fn default() -> Self {
-        Self::with_capacity_and_start(AUTOREPLY_SEEN_CAPACITY, crate::clock::now_ms() as i64)
+        Self::with_capacity_and_start(
+            AUTOREPLY_SEEN_CAPACITY,
+            alolite_common::clock::now_ms() as i64,
+        )
     }
 }
 
@@ -1090,7 +1103,7 @@ impl AutoreplySeenCache {
     }
 
     pub(super) fn clear(&mut self) {
-        self.started_at_ms = crate::clock::now_ms() as i64;
+        self.started_at_ms = alolite_common::clock::now_ms() as i64;
         self.set.clear();
         self.order.clear();
         self.thread_last_reply_ms.clear();
@@ -1100,7 +1113,7 @@ impl AutoreplySeenCache {
     /// Returns `true` only when the caller should send the auto-reply.
     #[cfg(test)]
     pub(super) fn claim_live(&mut self, keys: &[String], msg_ts: i64) -> bool {
-        let ts_ms = crate::clock::normalize_ts_ms(msg_ts);
+        let ts_ms = alolite_common::clock::normalize_ts_ms(msg_ts);
         if ts_ms <= 0 || ts_ms < self.started_at_ms {
             return false;
         }
@@ -1115,7 +1128,7 @@ impl AutoreplySeenCache {
         msg_ts: i64,
         now_ms: i64,
     ) -> bool {
-        let ts_ms = crate::clock::normalize_ts_ms(msg_ts);
+        let ts_ms = alolite_common::clock::normalize_ts_ms(msg_ts);
         if ts_ms <= 0 || ts_ms < self.started_at_ms {
             return false;
         }
@@ -1171,7 +1184,7 @@ fn wire_id_as_string(val: Option<&serde_json::Value>) -> Option<String> {
 
 fn autoreply_dedup_keys(
     thread_id: &str,
-    msg: &crate::protocol::messaging::ChatMessage,
+    msg: &alolite_protocol::messaging::ChatMessage,
 ) -> Vec<String> {
     let mut keys = Vec::with_capacity(3);
     let primary_id = msg.id.trim();
@@ -1204,7 +1217,7 @@ fn autoreply_dedup_keys(
 #[cfg(test)]
 mod autoreply_dedup_tests {
     use super::*;
-    use crate::protocol::messaging::{ChatMessage, WireMessageRef};
+    use alolite_protocol::messaging::{ChatMessage, WireMessageRef};
     use serde_json::json;
 
     #[test]

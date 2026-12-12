@@ -1,9 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-use crate::protocol::messaging::{
+use alolite_protocol::messaging::{
     ChatMessage, CreatePollRequest, GifItem, GroupSettings, OutgoingMention,
 };
-use crate::protocol::{
+use alolite_protocol::{
     ListGroupBoardRequest, SaveGroupTopicRequest, SaveOneOnOneReminderRequest,
     SavePersonalTodoRequest, UpdateGroupPinsRequest,
 };
@@ -104,12 +104,12 @@ pub enum CoreCommand {
     SendBankCard {
         thread_id: String,
         is_group: bool,
-        bank_card: crate::protocol::messaging::cards::BankCardPayload,
+        bank_card: alolite_protocol::messaging::cards::BankCardPayload,
     },
     SendContactCard {
         thread_id: String,
         is_group: bool,
-        contact_card: crate::protocol::messaging::cards::ContactCardPayload,
+        contact_card: alolite_protocol::messaging::cards::ContactCardPayload,
     },
     SendAttachmentFile {
         to_id: String,
@@ -318,11 +318,11 @@ pub enum CoreCommand {
     },
     SyncServerAutoReplyRules,
     CreateServerAutoReplyRule {
-        draft: crate::protocol::business::ServerAutoReplyDraft,
+        draft: alolite_protocol::business::ServerAutoReplyDraft,
     },
     UpdateServerAutoReplyRule {
         id: i64,
-        draft: crate::protocol::business::ServerAutoReplyDraft,
+        draft: alolite_protocol::business::ServerAutoReplyDraft,
     },
     DeleteServerAutoReplyRule {
         id: i64,
@@ -333,11 +333,11 @@ pub enum CoreCommand {
         force_full: bool,
     },
     CreateQuickMessage {
-        draft: crate::protocol::business::QuickMessageCreateDraft,
+        draft: alolite_protocol::business::QuickMessageCreateDraft,
     },
     UpdateQuickMessage {
         item_id: i64,
-        draft: crate::protocol::business::QuickMessageUpdateDraft,
+        draft: alolite_protocol::business::QuickMessageUpdateDraft,
     },
     DeleteQuickMessages {
         item_ids: Vec<i64>,
@@ -395,7 +395,7 @@ pub enum CoreCommand {
         to_id: String,
         is_group: bool,
         msg: ChatMessage,
-        target: crate::protocol::messaging::MessageDeleteTarget,
+        target: alolite_protocol::messaging::MessageDeleteTarget,
     },
     CreatePoll {
         request: CreatePollRequest,
@@ -515,7 +515,7 @@ pub enum BusinessCommand {
     },
     ListCatalogs {
         request_id: String,
-        query: crate::protocol::business::CatalogListQuery,
+        query: alolite_protocol::business::CatalogListQuery,
     },
     CreateCatalog {
         request_id: String,
@@ -534,7 +534,7 @@ pub enum BusinessCommand {
     },
     ListProducts {
         request_id: String,
-        query: crate::protocol::business::ProductListQuery,
+        query: alolite_protocol::business::ProductListQuery,
     },
     ViewProduct {
         request_id: String,
@@ -542,11 +542,11 @@ pub enum BusinessCommand {
     },
     CreateProduct {
         request_id: String,
-        draft: crate::protocol::business::ProductDraft,
+        draft: alolite_protocol::business::ProductDraft,
     },
     UpdateProduct {
         request_id: String,
-        input: crate::protocol::business::ProductUpdateInput,
+        input: alolite_protocol::business::ProductUpdateInput,
     },
     DeleteProducts {
         request_id: String,

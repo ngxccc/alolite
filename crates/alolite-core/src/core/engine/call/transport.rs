@@ -4,12 +4,12 @@ use std::sync::{Arc, Mutex as StdMutex};
 
 use anyhow::{bail, Result};
 
-use crate::protocol::call::signaling::{
+use alolite_protocol::call::signaling::{
     answer_call, cancel_call, end_call as send_end_call_http, hold_request, hold_response,
     log_end_call, request_call, send_answer_ack, send_conf, send_request, send_ring_ring,
     unhold_request, unhold_response, CallSignalCode, CallSignalWireData, ExtendData,
 };
-use crate::protocol::session::Session;
+use alolite_protocol::session::Session;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 

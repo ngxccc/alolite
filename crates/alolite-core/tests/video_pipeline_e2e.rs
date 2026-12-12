@@ -12,20 +12,20 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use alolite_core::core::CallAudioMode;
-use alolite_core::protocol::call::zrtp::{
-    ControlBody, MSG_AUDIO_RTP_DOWN, MSG_AUDIO_RTP_UP, MSG_VIDEO_DOWN, MSG_VIDEO_RTP_UP,
-};
-use alolite_core::protocol::call::{RelayServerAddr, SrtpKeyMaterial, ZRTPPacket, ZrtpCmd};
-use alolite_core::services::call_media::engine::{
+use alolite_call_media::engine::{
     CallAudioLevelState, CallMediaConfig, CallMediaEngine, MediaLoopCmd, MediaLoopEvent,
     UdpMediaTransport,
 };
-use alolite_core::services::call_media::video::{
+use alolite_call_media::video::{
     encode_video_wire_frame, nal_units, packetize_h264_frame, sps_size, AssembledVideoFrame,
     RtpPacer, VideoAssembler, VideoFrameHub, VideoRtpPacket, VideoWireFormat, VideoWireHeader,
     VideoWireStream, KEYFRAME_INTERVAL_FRAMES, MAX_PACER_FRAGMENTS, VIDEO_KEY_PT,
 };
+use alolite_core::core::CallAudioMode;
+use alolite_protocol::call::zrtp::{
+    ControlBody, MSG_AUDIO_RTP_DOWN, MSG_AUDIO_RTP_UP, MSG_VIDEO_DOWN, MSG_VIDEO_RTP_UP,
+};
+use alolite_protocol::call::{RelayServerAddr, SrtpKeyMaterial, ZRTPPacket, ZrtpCmd};
 use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
 
@@ -409,7 +409,7 @@ fn e2e_video_pacer_packet_loss_and_hub_idr_resync() {
 #[test]
 #[ignore = "Local hardware GPU / native codec E2E — run with --include-ignored --nocapture"]
 fn e2e_local_hardware_codec_nv12_720p_roundtrip() {
-    use alolite_core::services::call_media::video::{
+    use alolite_call_media::video::{
         VideoDecoderBackend, VideoEncoderBackend, VideoFrame, VideoPixelFormat,
     };
 
@@ -423,37 +423,38 @@ fn e2e_local_hardware_codec_nv12_720p_roundtrip() {
         Box<dyn VideoDecoderBackend>,
     ) = (
         Box::new(
-            alolite_core::services::call_media::video::MfH264Encoder::new(W, H, 4_000_000, 30)
+            alolite_call_media::video::MfH264Encoder::new(W, H, 4_000_000, 30)
                 .expect("MfH264Encoder::new(1280x720)"),
         ),
-        Box::new(
-            alolite_core::services::call_media::video::MfH264Decoder::new()
-                .expect("MfH264Decoder::new"),
-        ),
+        Box::new(alolite_call_media::video::MfH264Decoder::new().expect("MfH264Decoder::new")),
     );
 
-    #[cfg(all(not(target_os = "windows"), alolite_call_native))]
+    #[cfg(all(
+        not(target_os = "windows"),
+        feature = "call",
+        any(target_os = "linux", target_os = "windows")
+    ))]
     let (mut encoder, mut decoder): (
         Box<dyn VideoEncoderBackend>,
         Box<dyn VideoDecoderBackend>,
     ) = (
         Box::new(
-            alolite_core::services::call_media::video::OpenH264Encoder::new(W, H, 4_000_000, 30)
+            alolite_call_media::video::OpenH264Encoder::new(W, H, 4_000_000, 30)
                 .expect("OpenH264Encoder::new(1280x720)"),
         ),
-        Box::new(
-            alolite_core::services::call_media::video::OpenH264Decoder::new()
-                .expect("OpenH264Decoder::new"),
-        ),
+        Box::new(alolite_call_media::video::OpenH264Decoder::new().expect("OpenH264Decoder::new")),
     );
 
-    #[cfg(all(not(target_os = "windows"), not(alolite_call_native)))]
+    #[cfg(all(
+        not(target_os = "windows"),
+        not(all(feature = "call", any(target_os = "linux", target_os = "windows")))
+    ))]
     let (mut encoder, mut decoder): (
         Box<dyn VideoEncoderBackend>,
         Box<dyn VideoDecoderBackend>,
     ) = (
-        Box::new(alolite_core::services::call_media::video::NullVideoEncoder::default()),
-        Box::new(alolite_core::services::call_media::video::NullVideoDecoder::default()),
+        Box::new(alolite_call_media::video::NullVideoEncoder::default()),
+        Box::new(alolite_call_media::video::NullVideoDecoder::default()),
     );
 
     println!(
@@ -531,7 +532,13 @@ fn e2e_local_hardware_codec_nv12_720p_roundtrip() {
         f64::from(FRAMES) / elapsed.as_secs_f64().max(0.001)
     );
 
-    if cfg!(any(target_os = "windows", alolite_call_native)) {
+    if cfg!(any(
+        target_os = "windows",
+        all(
+            feature = "call",
+            any(target_os = "linux", target_os = "windows")
+        )
+    )) {
         assert!(
             encoded_count >= 50,
             "expected >=50 encoded frames, got {encoded_count}"

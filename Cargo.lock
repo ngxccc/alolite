@@ -74,50 +74,77 @@ dependencies = [
 ]
 
 [[package]]
+name = "alolite-call-media"
+version = "0.6.2"
+dependencies = [
+ "alolite-common",
+ "alolite-deepfilternet",
+ "alolite-protocol",
+ "anyhow",
+ "cc",
+ "opusic-sys",
+ "pkg-config",
+ "reqwest",
+ "serde",
+ "sha2",
+ "sonora",
+ "specta",
+ "tempfile",
+ "tokio",
+ "windows",
+]
+
+[[package]]
+name = "alolite-common"
+version = "0.6.2"
+dependencies = [
+ "aes-gcm",
+ "anyhow",
+ "base64 0.23.1",
+ "getrandom 0.4.3",
+ "hmac",
+ "jiff 1.1.0",
+ "keyring",
+ "serde",
+ "sha2",
+ "specta",
+ "tempfile",
+ "url",
+ "zeroize",
+]
+
+[[package]]
 name = "alolite-core"
 version = "0.6.2"
 dependencies = [
  "aes",
- "aes-gcm",
- "alolite-deepfilternet",
+ "alolite-call-media",
+ "alolite-common",
+ "alolite-protocol",
+ "alolite-services",
+ "alolite-storage",
  "anyhow",
  "base64 0.23.1",
  "cbc",
- "cc",
  "cipher",
- "ctr",
- "curve25519-dalek",
- "flate2",
- "futures-util",
- "generic-array",
  "getrandom 0.4.3",
  "hmac",
  "image",
  "jiff 1.1.0",
- "keyring",
  "lzma-rs",
  "md-5",
- "opusic-sys",
- "pkg-config",
- "qrcode",
  "reqwest",
  "rsa",
  "rusqlite",
  "serde",
  "serde_json",
- "sha1",
  "sha2",
- "sonora",
  "specta",
  "specta-serde",
  "specta-typescript",
  "subtle",
  "tempfile",
  "tokio",
- "tokio-tungstenite",
- "windows",
- "zeroize",
- "zstd",
 ]
 
 [[package]]
@@ -132,7 +159,12 @@ dependencies = [
 name = "alolite-desktop"
 version = "0.6.2"
 dependencies = [
+ "alolite-call-media",
+ "alolite-common",
  "alolite-core",
+ "alolite-mcp",
+ "alolite-protocol",
+ "alolite-services",
  "anyhow",
  "arboard",
  "base64 0.23.1",
@@ -159,6 +191,98 @@ dependencies = [
  "tokio",
  "url",
  "zbus 6.6.0",
+]
+
+[[package]]
+name = "alolite-mcp"
+version = "0.6.2"
+dependencies = [
+ "alolite-common",
+ "alolite-core",
+ "alolite-protocol",
+ "alolite-storage",
+ "anyhow",
+ "futures-util",
+ "getrandom 0.4.3",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "tempfile",
+ "tokio",
+ "windows",
+]
+
+[[package]]
+name = "alolite-protocol"
+version = "0.6.2"
+dependencies = [
+ "aes",
+ "aes-gcm",
+ "alolite-common",
+ "anyhow",
+ "base64 0.23.1",
+ "cbc",
+ "cipher",
+ "ctr",
+ "curve25519-dalek",
+ "flate2",
+ "futures-util",
+ "generic-array",
+ "getrandom 0.4.3",
+ "hmac",
+ "image",
+ "lzma-rs",
+ "md-5",
+ "qrcode",
+ "reqwest",
+ "rsa",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "specta",
+ "subtle",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "zeroize",
+ "zstd",
+]
+
+[[package]]
+name = "alolite-services"
+version = "0.6.2"
+dependencies = [
+ "alolite-common",
+ "anyhow",
+ "image",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "specta",
+ "tempfile",
+ "tokio",
+ "windows",
+]
+
+[[package]]
+name = "alolite-storage"
+version = "0.6.2"
+dependencies = [
+ "aes",
+ "alolite-common",
+ "alolite-protocol",
+ "anyhow",
+ "cbc",
+ "cipher",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "zeroize",
 ]
 
 [[package]]

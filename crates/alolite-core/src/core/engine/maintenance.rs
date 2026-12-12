@@ -4,8 +4,6 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use super::CoreEngine;
-use crate::clock::unix_now;
-use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 use crate::core::events::CoreEvent;
 use crate::core::ipc::{
     detect_inline_video_support, embedded_app_logo_data_url, CoreBootstrapSnapshot, DevCryptoInfo,
@@ -16,11 +14,13 @@ use crate::core::stickers::{
     builtin_pack_stickers, load_custom_sticker_packs, FEATURED_PACK_TABS, ONION_STICKERS,
     POPULAR_STICKERS,
 };
-use crate::services::updater::{
+use alolite_common::clock::unix_now;
+use alolite_common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
+use alolite_services::updater::{
     apply_github_release_update, fetch_github_latest_release, notify_os_new_update,
     UpdateCheckResult,
 };
-use crate::storage::MessageStore;
+use alolite_storage::MessageStore;
 
 #[derive(Default)]
 pub(super) struct UpdateCoordinator {
@@ -205,7 +205,7 @@ impl CoreEngine {
         let uin_for_accounts = uin.clone();
         let custom_stickers_path = self.paths.custom_stickers_file();
         let aux_fut = tokio::task::spawn_blocking(move || {
-            let accounts = crate::services::account_manager::list_saved_accounts(
+            let accounts = alolite_services::account_manager::list_saved_accounts(
                 &paths_for_accounts,
                 &uin_for_accounts,
             );
@@ -224,7 +224,7 @@ impl CoreEngine {
             if logged_in {
                 self.hydrate_quick_messages_local(&uin, start_epoch).await
             } else {
-                crate::protocol::business::QuickMessagesSnapshot::default()
+                alolite_protocol::business::QuickMessagesSnapshot::default()
             }
         };
         let (mut threads, aux_res, quick_messages) =
@@ -241,7 +241,7 @@ impl CoreEngine {
             &send2me_id,
             unix_now(),
         );
-        crate::protocol::messaging::threads::deduplicate_threads(&mut threads, None);
+        alolite_protocol::messaging::threads::deduplicate_threads(&mut threads, None);
         if logged_in {
             self.spawn_bootstrap_enrichment(
                 &uin,
@@ -287,12 +287,11 @@ impl CoreEngine {
                 });
             }
         }
-        let (voice_call_supported, voice_call_reason) =
-            crate::services::call_media::voice_call_capability();
+        let (voice_call_supported, voice_call_reason) = alolite_call_media::voice_call_capability();
 
         CoreBootstrapSnapshot {
             app_version: env!("CARGO_PKG_VERSION"),
-            dev_mode: crate::logger::is_dev_mode(),
+            dev_mode: alolite_common::logger::is_dev_mode(),
             logged_in,
             uin,
             display_name,
@@ -323,15 +322,15 @@ impl CoreEngine {
         start_epoch: u64,
         needs_profile_sync: bool,
         send2me_id: &str,
-        threads: &[crate::protocol::messaging::Thread],
+        threads: &[alolite_protocol::messaging::Thread],
     ) {
         if self.lifecycle.is_shutdown() {
             return;
         }
-        let mut unresolved: Vec<crate::protocol::messaging::Thread> = threads
+        let mut unresolved: Vec<alolite_protocol::messaging::Thread> = threads
             .iter()
             .filter(|t| {
-                crate::protocol::messaging::threads::is_generic_thread_name(&t.name)
+                alolite_protocol::messaging::threads::is_generic_thread_name(&t.name)
                     || t.avatar.as_deref().unwrap_or("").is_empty()
                     || (t.is_group
                         && (t.presentation.member_count.is_none()
@@ -390,16 +389,16 @@ impl CoreEngine {
                         let uid_acc = uid.clone();
                         if let Err(err) = tokio::task::spawn_blocking(move || {
                             if let Err(err) = snap.save_to_file(&session_file) {
-                                crate::logger::log_error(
+                                alolite_common::logger::log_error(
                                     "core::bootstrap_enrichment",
                                     &format!("save_to_file after profile sync: {err}"),
                                 );
                             }
-                            if let Err(err) = crate::services::account_manager::save_current_account_snapshot(
+                            if let Err(err) = alolite_services::account_manager::save_current_account_snapshot(
                                 &paths_acc,
                                 &uid_acc,
                             ) {
-                                crate::logger::log_error(
+                                alolite_common::logger::log_error(
                                     "core::bootstrap_enrichment",
                                     &format!("save_account_snapshot: {err}"),
                                 );
@@ -407,7 +406,7 @@ impl CoreEngine {
                         })
                         .await
                         {
-                            crate::logger::log_error(
+                            alolite_common::logger::log_error(
                                 "core::bootstrap_enrichment",
                                 &format!("persist profile join: {err}"),
                             );
@@ -426,13 +425,13 @@ impl CoreEngine {
             if !unresolved.is_empty() && store.matches_account_epoch(&uin_owned, start_epoch) {
                 tokio::select! {
                     _ = super::lifecycle::wait_cancelled(&mut account_rx) => return,
-                    _ = crate::protocol::social::groups::resolve_thread_names(&s_probe, &mut unresolved) => {}
+                    _ = alolite_protocol::social::groups::resolve_thread_names(&s_probe, &mut unresolved) => {}
                 }
                 if !store.matches_account_epoch(&uin_owned, start_epoch) {
                     return;
                 }
                 if !aliases_snap.is_empty() {
-                    crate::protocol::social::aliases::apply_contact_aliases_to_threads(
+                    alolite_protocol::social::aliases::apply_contact_aliases_to_threads(
                         &mut unresolved,
                         &aliases_snap,
                         &send2me_owned,
@@ -442,7 +441,7 @@ impl CoreEngine {
                     .persist_resolved_names_subset_for(&uin_owned, start_epoch, unresolved.clone())
                     .await
                 {
-                    crate::logger::log_error(
+                    alolite_common::logger::log_error(
                         "core::bootstrap_enrichment",
                         &format!("persist_resolved_names_subset_for: {err}"),
                     );
@@ -458,7 +457,7 @@ impl CoreEngine {
     /// without performing network I/O so startup pre-seeding can run before background loops.
     pub async fn initial_host_seed(
         &self,
-    ) -> (Vec<crate::protocol::messaging::Thread>, AppSettings) {
+    ) -> (Vec<alolite_protocol::messaging::Thread>, AppSettings) {
         if self.settings.persists_to_disk() {
             self.load_startup_session().await;
         }
@@ -484,7 +483,7 @@ impl CoreEngine {
             &send2me_id,
             unix_now(),
         );
-        crate::protocol::messaging::threads::deduplicate_threads(&mut threads, None);
+        alolite_protocol::messaging::threads::deduplicate_threads(&mut threads, None);
         (threads, settings)
     }
 
@@ -510,7 +509,7 @@ impl CoreEngine {
     pub async fn fetch_account_settings(
         &self,
     ) -> std::result::Result<
-        crate::protocol::session::AccountPrivacySettings,
+        alolite_protocol::session::AccountPrivacySettings,
         crate::core::ipc::CoreErrorDto,
     > {
         let session = self.session_snapshot();
@@ -534,7 +533,7 @@ impl CoreEngine {
 
     pub async fn update_account_privacy_setting(
         &self,
-        patch: crate::protocol::session::AccountPrivacyPatch,
+        patch: alolite_protocol::session::AccountPrivacyPatch,
     ) -> std::result::Result<AppSettings, crate::core::ipc::CoreErrorDto> {
         let session = self.session_snapshot();
         if !session.has_live_credentials() {
@@ -558,7 +557,7 @@ impl CoreEngine {
         enabled: bool,
         otp: Option<String>,
     ) -> std::result::Result<
-        crate::protocol::session::TwoFactorUpdateOutcome,
+        alolite_protocol::session::TwoFactorUpdateOutcome,
         crate::core::ipc::CoreErrorDto,
     > {
         let session = self.session_snapshot();
@@ -583,7 +582,7 @@ impl CoreEngine {
     }
 
     pub async fn export_diagnostic_report(&self) -> std::result::Result<String, String> {
-        crate::logger::flush_log_file();
+        alolite_common::logger::flush_log_file();
         let paths = self.paths.clone();
         tokio::task::spawn_blocking(move || build_diagnostic_report(&paths))
             .await
@@ -608,53 +607,57 @@ impl CoreEngine {
 
     pub async fn preview_log_cleanup(
         &self,
-        req: crate::logger::LogCleanupRequest,
-    ) -> std::result::Result<crate::logger::LogCleanupSummary, String> {
+        req: alolite_common::logger::LogCleanupRequest,
+    ) -> std::result::Result<alolite_common::logger::LogCleanupSummary, String> {
         let paths = self.paths.clone();
-        tokio::task::spawn_blocking(move || crate::logger::preview_log_cleanup(&paths, &req))
-            .await
-            .map_err(|e| e.to_string())
+        tokio::task::spawn_blocking(move || {
+            alolite_common::logger::preview_log_cleanup(&paths, &req)
+        })
+        .await
+        .map_err(|e| e.to_string())
     }
 
     pub async fn clear_logs(
         &self,
-        req: crate::logger::LogCleanupRequest,
-    ) -> std::result::Result<crate::logger::LogCleanupSummary, String> {
+        req: alolite_common::logger::LogCleanupRequest,
+    ) -> std::result::Result<alolite_common::logger::LogCleanupSummary, String> {
         let paths = self.paths.clone();
-        tokio::task::spawn_blocking(move || crate::logger::execute_log_cleanup(&paths, &req))
-            .await
-            .map_err(|e| e.to_string())
+        tokio::task::spawn_blocking(move || {
+            alolite_common::logger::execute_log_cleanup(&paths, &req)
+        })
+        .await
+        .map_err(|e| e.to_string())
     }
 
     pub async fn fetch_recent_searches(
         &self,
         version: i64,
     ) -> std::result::Result<
-        crate::protocol::social::RecentSearchState,
+        alolite_protocol::social::RecentSearchState,
         crate::core::ipc::CoreErrorDto,
     > {
         let session = self.session_snapshot();
         if !session.has_live_credentials() {
             return Err(not_logged_in_dto());
         }
-        crate::protocol::social::recent_search::fetch_recent_searches(&session, version)
+        alolite_protocol::social::recent_search::fetch_recent_searches(&session, version)
             .await
             .map_err(crate::core::ipc::CoreErrorDto::from_anyhow)
     }
 
     pub async fn update_recent_searches(
         &self,
-        items: Vec<crate::protocol::social::RecentSearchEntry>,
+        items: Vec<alolite_protocol::social::RecentSearchEntry>,
         version: i64,
     ) -> std::result::Result<
-        crate::protocol::social::RecentSearchState,
+        alolite_protocol::social::RecentSearchState,
         crate::core::ipc::CoreErrorDto,
     > {
         let session = self.session_snapshot();
         if !session.has_live_credentials() {
             return Err(not_logged_in_dto());
         }
-        crate::protocol::social::recent_search::update_recent_searches(&session, &items, version)
+        alolite_protocol::social::recent_search::update_recent_searches(&session, &items, version)
             .await
             .map_err(crate::core::ipc::CoreErrorDto::from_anyhow)
     }
@@ -698,8 +701,10 @@ impl CoreEngine {
     pub async fn import_zl_zip_backup(
         &self,
         archive_path: PathBuf,
-    ) -> std::result::Result<crate::storage::ZlZipImportReport, crate::core::ipc::CoreErrorDto>
-    {
+    ) -> std::result::Result<
+        super::zl_zip_importer::ZlZipImportReport,
+        crate::core::ipc::CoreErrorDto,
+    > {
         if !archive_path.is_file() {
             return Err(crate::core::ipc::CoreErrorDto::from_anyhow(
                 TypedCoreError::with_reason(
@@ -720,7 +725,7 @@ impl CoreEngine {
         if uid.is_empty() || dkey.is_empty() {
             return Err(not_logged_in_dto());
         }
-        let opts = crate::storage::ZlZipImportOptions {
+        let opts = super::zl_zip_importer::ZlZipImportOptions {
             uid,
             dkey,
             media_cas_dir: self.paths.media_cas_dir(),
@@ -813,15 +818,15 @@ impl CoreEngine {
 
     pub fn dev_diagnostics(&self) -> DevDiagnosticsSnapshot {
         DevDiagnosticsSnapshot {
-            dev_mode: crate::logger::is_dev_mode(),
-            logs: crate::logger::get_entries(),
-            findings: crate::logger::scan_logs(),
+            dev_mode: alolite_common::logger::is_dev_mode(),
+            logs: alolite_common::logger::get_entries(),
+            findings: alolite_common::logger::scan_logs(),
             crypto: DevCryptoInfo {
-                zpw_ver: crate::session::ZPW_VER,
-                zpw_type: crate::session::ZPW_TYPE,
+                zpw_ver: alolite_protocol::session::ZPW_VER,
+                zpw_type: alolite_protocol::session::ZPW_TYPE,
                 cipher_algo: "AES-128-CBC / AES-256-CBC (PKCS7, Zero IV)",
                 sign_key_formula: "md5('zsecure' + tag + sorted_values)",
-                param_cipher_key_len: crate::param_cipher::PARAM_CIPHER_KEY.len(),
+                param_cipher_key_len: alolite_protocol::param_cipher::PARAM_CIPHER_KEY.len(),
             },
         }
     }
@@ -869,7 +874,7 @@ fn read_scrubbed_tail(path: &Path, max_bytes: usize) -> Option<String> {
     } else {
         raw.as_ref()
     };
-    let scrubbed = crate::logger::scrub_sensitive_log_text(trimmed);
+    let scrubbed = alolite_common::logger::scrub_sensitive_log_text(trimmed);
     if scrubbed.trim().is_empty() {
         None
     } else {
@@ -878,7 +883,7 @@ fn read_scrubbed_tail(path: &Path, max_bytes: usize) -> Option<String> {
 }
 
 fn build_diagnostic_report(
-    paths: &crate::common::data_dir::AppPaths,
+    paths: &alolite_common::data_dir::AppPaths,
 ) -> std::result::Result<String, String> {
     let ts = unix_now();
     let instant = jiff::Timestamp::from_millisecond(ts.saturating_mul(1000)).unwrap_or_default();
@@ -902,10 +907,13 @@ fn build_diagnostic_report(
         std::env::consts::ARCH
     ));
     report.push_str(&format!("generated_utc: {utc_str}\n"));
-    report.push_str(&format!("dev_mode: {}\n", crate::logger::is_dev_mode()));
+    report.push_str(&format!(
+        "dev_mode: {}\n",
+        alolite_common::logger::is_dev_mode()
+    ));
     report.push_str(&format!(
         "dropped_log_lines: {}\n\n",
-        crate::logger::dropped_log_lines()
+        alolite_common::logger::dropped_log_lines()
     ));
 
     let mut candidates: Vec<(PathBuf, usize)> = Vec::new();
@@ -943,7 +951,7 @@ fn build_diagnostic_report(
     }
     collect_newest(&mut candidates, paths.app_logs_dir(), 2, 512 * 1024);
     let log_file = paths.app_log_file();
-    let rotated_log = crate::common::data_dir::AppPaths::rotated_log_file(&log_file);
+    let rotated_log = alolite_common::data_dir::AppPaths::rotated_log_file(&log_file);
     for (p, limit) in [
         (rotated_log, 256 * 1024),
         (log_file, 512 * 1024),
@@ -983,8 +991,8 @@ fn build_diagnostic_report(
     let dest = paths
         .diagnostics_dir()
         .join(format!("alolite-diagnostics-{ts}.log"));
-    crate::common::data_dir::ensure_parent_dir(&dest).map_err(|e| e.to_string())?;
-    crate::common::data_dir::write_private_atomic(&dest, report.as_bytes())
+    alolite_common::data_dir::ensure_parent_dir(&dest).map_err(|e| e.to_string())?;
+    alolite_common::data_dir::write_private_atomic(&dest, report.as_bytes())
         .map_err(|e| e.to_string())?;
     Ok(dest.display().to_string())
 }
@@ -1003,8 +1011,8 @@ fn zalo_history_candidates() -> Vec<PathBuf> {
         }
         if let Some(profile) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
             let p = PathBuf::from(profile);
-            out.push(p.join(crate::data_dir::LEGACY_HISTORY_DB_FILENAME));
-            out.push(p.join(crate::data_dir::THREADS_CACHE_FILENAME));
+            out.push(p.join(alolite_common::data_dir::LEGACY_HISTORY_DB_FILENAME));
+            out.push(p.join(alolite_common::data_dir::THREADS_CACHE_FILENAME));
         }
         out
     }
@@ -1023,8 +1031,8 @@ fn zalo_history_candidates() -> Vec<PathBuf> {
                 .join(".wine/drive_c/users")
                 .join(std::env::var("USER").unwrap_or_default())
                 .join("AppData/Roaming/Zalo"),
-            home_p.join(crate::data_dir::LEGACY_HISTORY_DB_FILENAME),
-            home_p.join(crate::data_dir::THREADS_CACHE_FILENAME),
+            home_p.join(alolite_common::data_dir::LEGACY_HISTORY_DB_FILENAME),
+            home_p.join(alolite_common::data_dir::THREADS_CACHE_FILENAME),
         ]
     }
 }

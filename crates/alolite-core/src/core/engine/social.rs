@@ -1,7 +1,7 @@
 use super::CoreEngine;
 use crate::core::events::CoreEvent;
 use crate::core::ipc::{CoreErrorCode, CoreErrorDto, CoreErrorReason};
-use crate::protocol::social::friends::{
+use alolite_protocol::social::friends::{
     accept_friend_request, block_user, check_friendship_status, dismiss_friend_recommendation,
     find_user_by_phone, get_incoming_friend_requests, get_user_online_status, get_user_profile,
     reject_friend_request, remove_friend, report_user, send_friend_request, unblock_user,
@@ -27,7 +27,7 @@ impl CoreEngine {
         status: Option<String>,
     ) -> Result<(), crate::core::ipc::CoreErrorDto> {
         let s = self.session_snapshot();
-        let ack = crate::protocol::social::friends::update_my_profile(
+        let ack = alolite_protocol::social::friends::update_my_profile(
             &s,
             &name,
             gender,
@@ -245,7 +245,7 @@ impl CoreEngine {
         match find_user_by_phone(&s, &phone).await {
             Ok(profile) => self.emit(CoreEvent::PhoneLookupSuccess(profile)),
             Err(e) => {
-                crate::logger::log_error("core::lookup_phone", &e.to_string());
+                alolite_common::logger::log_error("core::lookup_phone", &e.to_string());
                 let dto = crate::core::ipc::CoreErrorDto::from_anyhow(e);
                 self.emit(CoreEvent::PhoneLookupFailed {
                     error: dto.message,
@@ -272,7 +272,7 @@ impl CoreEngine {
         match get_incoming_friend_requests(&s).await {
             Ok(requests) => self.emit(CoreEvent::FriendRequestsLoaded(requests)),
             Err(e) => {
-                crate::logger::log_error("core::get_friend_requests", &e.to_string());
+                alolite_common::logger::log_error("core::get_friend_requests", &e.to_string());
                 self.emit(CoreEvent::FriendRequestsLoaded(Vec::new()));
             }
         }
@@ -282,13 +282,13 @@ impl CoreEngine {
 use std::collections::HashMap;
 
 use super::store_handle::StoreHandle;
-use crate::protocol::messaging::Thread;
-use crate::protocol::session::Session;
-use crate::protocol::social::aliases::{
+use alolite_protocol::messaging::Thread;
+use alolite_protocol::session::Session;
+use alolite_protocol::social::aliases::{
     apply_contact_aliases_to_threads, fetch_contact_aliases, remove_contact_alias,
     update_contact_alias,
 };
-use crate::protocol::social::groups::get_mini_profiles;
+use alolite_protocol::social::groups::get_mini_profiles;
 
 fn restore_original_names_for_uids(
     threads: &mut [Thread],
@@ -423,7 +423,7 @@ impl CoreEngine {
         let new_aliases = match fetch_contact_aliases(s, src).await {
             Ok(map) => map,
             Err(e) => {
-                crate::logger::log_error("core::sync_contact_aliases", &e.to_string());
+                alolite_common::logger::log_error("core::sync_contact_aliases", &e.to_string());
                 return;
             }
         };
@@ -477,9 +477,9 @@ impl CoreEngine {
     pub async fn set_contact_alias(&self, friend_id: String, alias: String) -> anyhow::Result<()> {
         let friend_id = friend_id.trim().to_string();
         if friend_id.is_empty() {
-            return Err(crate::common::error::TypedCoreError::with_reason(
-                crate::common::error::CoreErrorCode::InvalidInput,
-                crate::common::error::CoreErrorReason::InvalidUserId,
+            return Err(alolite_common::error::TypedCoreError::with_reason(
+                alolite_common::error::CoreErrorCode::InvalidInput,
+                alolite_common::error::CoreErrorReason::InvalidUserId,
                 "missing contact id",
             )
             .into());
@@ -542,7 +542,7 @@ impl CoreEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::messaging::threads::{ChatMessage, SidebarMember, SidebarPresentation};
+    use alolite_protocol::messaging::threads::{ChatMessage, SidebarMember, SidebarPresentation};
 
     #[test]
     fn restores_original_names_across_threads_members_last_sender_and_replies() {

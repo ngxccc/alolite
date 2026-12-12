@@ -200,9 +200,9 @@ pub fn spawn_periodic_logger() {
         .name("alolite-memprof".into())
         .spawn(move || loop {
             std::thread::sleep(Duration::from_secs(interval_secs));
-            alolite_core::logger::log_tag(
+            alolite_common::logger::log_tag(
                 "memprof",
-                alolite_core::logger::LogLevel::Info,
+                alolite_common::logger::LogLevel::Info,
                 &format_report(),
             );
         });

@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use alolite_core::common::keyring_store::{InMemoryKeyringBackend, MasterKeyStore};
+use alolite_common::data_dir::{self, AppPaths};
+use alolite_common::keyring_store::{InMemoryKeyringBackend, MasterKeyStore};
 use alolite_core::core::autoreply::{load_autoreply_rules, save_autoreply_rules, AutoReplyRule};
 use alolite_core::core::engine::CoreEngine;
 use alolite_core::core::events::{CoreEvent, CoreEventSink};
@@ -17,13 +18,12 @@ use alolite_core::core::settings::AppSettings;
 use alolite_core::core::stickers::{
     builtin_pack_stickers, export_custom_stickers_template, load_custom_sticker_packs,
 };
-use alolite_core::data_dir::{self, AppPaths};
-use alolite_core::messaging::{ChatMessage, Thread};
-use alolite_core::services::account_manager::{
+use alolite_protocol::messaging::{ChatMessage, Thread};
+use alolite_protocol::session::{LoginInfo, Session};
+use alolite_services::account_manager::{
     delete_saved_account, list_saved_accounts, save_current_account_snapshot, switch_to_account,
 };
-use alolite_core::session::{LoginInfo, Session};
-use alolite_core::storage::{load_threads_cache_with_keyring, save_threads_cache_with_keyring};
+use alolite_storage::{load_threads_cache_with_keyring, save_threads_cache_with_keyring};
 
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
 

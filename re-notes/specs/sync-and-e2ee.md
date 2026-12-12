@@ -3,7 +3,7 @@
 Domain: `sync-e2ee`
 Last verified: 2026-12-02
 Status: Ground-Truth Verified
-Evidence tags: **[O]** Observed in official protocol traffic and universal bundles, **[V]** Cross-verified against live Sync V1 captures and `crates/alolite-core/src/protocol/sync/`.
+Evidence tags: **[O]** Observed in official protocol traffic and universal bundles, **[V]** Cross-verified against live Sync V1 captures and `crates/alolite-protocol/src/sync/`.
 
 > **Clean-Room Compliance Notice (`docs/standards/compliance-and-ip.md`):** This document specifies only wire commands, cryptographic state machines, `ZDB4.0`/`BinNet` container layouts, `proto.Sync2.*` Protobuf schemas, and Signal E2EE framing. Zero proprietary code, binary hashes, or private user data are included.
 
@@ -46,7 +46,7 @@ sequenceDiagram
 
 ## 2. Sync V1 Specification (`ZDB4.0` + `BinNet`) [O, V]
 
-Implemented in `crates/alolite-core/src/protocol/sync/`.
+Implemented in `crates/alolite-protocol/src/sync/`.
 
 ### 2.1 Ephemeral RSA-2048 Key Exchange [O, V]
 
@@ -90,7 +90,7 @@ Implemented in `crates/alolite-core/src/protocol/sync/`.
 - Wire mapping: `0 -> "webchat"`, `2 -> "chat.doodle"`, `3|4|31 -> "chat.photo"`, `6 -> "chat.voice"`, `10 -> "chat.sticker"`, `12 -> "chat.recommended"`, `15 -> "chat.list.action"`, `18 -> "chat.location.new"`, `19 -> "chat.video.msg"`, `22 -> "share.file"`, `23 -> "chat.gif"`, `24 -> "chat.webcontent"`, `25 -> "chat.video.live.msg"`, `33 -> "chat.delete"`, `36 -> "chat.undo"`, `53 -> "chat.webcontent.v2"`.
 - Outgoing check: `SenderId == 0`, `SenderId == syncmsg_info.uid`, or `/api/znoise(SenderId) == session.login.uin`.
 
-### 2.5 `BinNet` Binary TLV Specification (`crates/alolite-core/src/protocol/sync/bin_net.rs`) [O, V]
+### 2.5 `BinNet` Binary TLV Specification (`crates/alolite-protocol/src/sync/bin_net.rs`) [O, V]
 
 Contiguous `[tag: u32][length: u32][value: u8 * length]` entries from offset `0` (little-endian default, auto-detected big-endian via tag-range scoring).
 

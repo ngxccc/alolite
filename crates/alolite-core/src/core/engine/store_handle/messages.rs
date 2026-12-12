@@ -1,12 +1,15 @@
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
+use super::super::zl_zip_importer::{
+    import_zl_zip_backup_with_keyring as storage_import_zl_zip, ZlZipImportOptions,
+    ZlZipImportReport,
+};
 use super::{log_store_err, remove_db_and_sidecars, StoreError, StoreHandle};
-use crate::protocol::messaging::ChatMessage;
-use crate::storage::{
-    import_history_from_path_with_keyring as storage_import_history,
-    import_zl_zip_backup_with_keyring as storage_import_zl_zip, load_threads_cache, ImportReport,
-    MessageCursor, MessagePage, StoredMessage, ZlZipImportOptions, ZlZipImportReport,
+use alolite_protocol::messaging::ChatMessage;
+use alolite_storage::{
+    import_history_from_path_with_keyring as storage_import_history, load_threads_cache,
+    ImportReport, MessageCursor, MessagePage, StoredMessage,
 };
 
 impl StoreHandle {
@@ -84,7 +87,10 @@ impl StoreHandle {
             .apply_incoming_reaction_for(&uin, epoch, thread_id, msg_id, "", reaction, false)
             .await
         {
-            crate::logger::log_error("core::store", &format!("record_reaction join: {err}"));
+            alolite_common::logger::log_error(
+                "core::store",
+                &format!("record_reaction join: {err}"),
+            );
         }
     }
 
@@ -101,7 +107,7 @@ impl StoreHandle {
         client_msg_id: &str,
         reaction: &str,
         remove: bool,
-    ) -> Result<Option<crate::protocol::messaging::threads::ChatMessage>, StoreError> {
+    ) -> Result<Option<alolite_protocol::messaging::threads::ChatMessage>, StoreError> {
         let tid = thread_id.to_string();
         let mid = msg_id.trim().to_string();
         let cmid = client_msg_id.trim().to_string();
@@ -130,7 +136,7 @@ impl StoreHandle {
                     tracker.record_db_only_thread_mutation(&tid);
                 }
                 Ok(Some(
-                    crate::storage::models::stored_message_to_chat_message(msg),
+                    alolite_storage::models::stored_message_to_chat_message(msg),
                 ))
             },
         )
@@ -325,7 +331,7 @@ impl StoreHandle {
             })
             .await;
         if let Err(StoreError::Storage(e)) = res {
-            crate::logger::log_error("core::mark_thread_reactions_seen", &e.to_string());
+            alolite_common::logger::log_error("core::mark_thread_reactions_seen", &e.to_string());
         }
     }
 
@@ -335,14 +341,14 @@ impl StoreHandle {
         expected_epoch: u64,
         thread_id: String,
         msg_id: String,
-        delivery: crate::protocol::messaging::model::DeliveryState,
+        delivery: alolite_protocol::messaging::model::DeliveryState,
     ) {
         if thread_id.is_empty()
             || msg_id.is_empty()
             || !matches!(
                 delivery,
-                crate::protocol::messaging::model::DeliveryState::Delivered
-                    | crate::protocol::messaging::model::DeliveryState::Read
+                alolite_protocol::messaging::model::DeliveryState::Delivered
+                    | alolite_protocol::messaging::model::DeliveryState::Read
             )
         {
             return;
@@ -366,7 +372,7 @@ impl StoreHandle {
             )
             .await;
         if let Err(StoreError::Storage(err)) = res {
-            crate::logger::log_error(
+            alolite_common::logger::log_error(
                 "core::store",
                 &format!("update_delivery_watermark({tid_log}) join: {err}"),
             );
@@ -392,7 +398,10 @@ impl StoreHandle {
             })
             .await;
         if let Err(StoreError::Storage(err)) = res {
-            crate::logger::log_error("core::store", &format!("mark_thread_seen join: {err}"));
+            alolite_common::logger::log_error(
+                "core::store",
+                &format!("mark_thread_seen join: {err}"),
+            );
         }
     }
 
@@ -414,13 +423,16 @@ impl StoreHandle {
         let res = self
             .run_epoch_guarded(&uin, epoch, move |_paths, _db_path, pool, _tracker| {
                 if let Err(err) = pool.write(|store| store.upsert_message(&sm)) {
-                    crate::logger::log_error("core::call_history_persist", &err.to_string());
+                    alolite_common::logger::log_error(
+                        "core::call_history_persist",
+                        &err.to_string(),
+                    );
                 }
                 Ok(())
             })
             .await;
         if let Err(StoreError::Storage(err)) = res {
-            crate::logger::log_error(
+            alolite_common::logger::log_error(
                 "core::call_history_persist",
                 &format!("spawn_blocking join failed: {err}"),
             );
@@ -432,7 +444,7 @@ impl StoreHandle {
         T: Send + 'static,
         F: FnOnce(
                 &std::path::Path,
-                &crate::common::keyring_store::MasterKeyStore,
+                &alolite_common::keyring_store::MasterKeyStore,
             ) -> anyhow::Result<T>
             + Send
             + 'static,

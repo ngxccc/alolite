@@ -172,15 +172,15 @@ impl AppSettings {
     pub fn save(&self, path: impl AsRef<Path>) {
         let path = path.as_ref();
         if let Ok(json) = serde_json::to_string_pretty(self) {
-            if let Err(err) = crate::common::data_dir::ensure_parent_dir(path)
-                .and_then(|()| crate::common::data_dir::write_private_atomic(path, json.as_bytes()))
-            {
-                crate::logger::log_error("settings", &format!("save settings: {err}"));
+            if let Err(err) = alolite_common::data_dir::ensure_parent_dir(path).and_then(|()| {
+                alolite_common::data_dir::write_private_atomic(path, json.as_bytes())
+            }) {
+                alolite_common::logger::log_error("settings", &format!("save settings: {err}"));
             }
         }
     }
 
-    pub fn apply_privacy_blockers(&self, policy: &crate::protocol::session::PrivacyPolicy) {
+    pub fn apply_privacy_blockers(&self, policy: &alolite_protocol::session::PrivacyPolicy) {
         policy.set(
             self.block_typing,
             self.block_delivered,
@@ -190,7 +190,7 @@ impl AppSettings {
 
     pub fn apply_account_privacy_settings(
         &mut self,
-        remote: &crate::protocol::session::AccountPrivacySettings,
+        remote: &alolite_protocol::session::AccountPrivacySettings,
     ) -> bool {
         let mut changed = false;
         if let Some(v) = remote.show_online_status {
@@ -279,9 +279,9 @@ impl AppSettings {
 
     pub fn apply_account_privacy_patch(
         &mut self,
-        patch: &crate::protocol::session::AccountPrivacyPatch,
+        patch: &alolite_protocol::session::AccountPrivacyPatch,
     ) -> bool {
-        let remote = crate::protocol::session::AccountPrivacySettings {
+        let remote = alolite_protocol::session::AccountPrivacySettings {
             show_online_status: patch.show_online_status,
             show_seen_status: patch.show_seen_status,
             show_birthday: patch.show_birthday,
@@ -332,7 +332,7 @@ fn default_true() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::session::{AccountPrivacyPatch, AccountPrivacySettings};
+    use alolite_protocol::session::{AccountPrivacyPatch, AccountPrivacySettings};
 
     #[test]
     fn apply_account_privacy_settings_syncs_archived_chat_and_labels() {
@@ -388,7 +388,7 @@ mod tests {
         assert!(!settings.block_seen);
         assert!(settings.archived_chat_status);
 
-        let policy = crate::protocol::session::PrivacyPolicy::default();
+        let policy = alolite_protocol::session::PrivacyPolicy::default();
         settings.apply_privacy_blockers(&policy);
         assert!(policy.block_seen());
     }

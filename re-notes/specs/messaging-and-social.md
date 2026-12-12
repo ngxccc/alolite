@@ -38,7 +38,7 @@ Startup conversation population uses two distinct HTTP paths rather than a singl
 
 ## 2. Core HTTP Endpoint Wire Shapes [O, V]
 
-Standard response envelope: `{"error_code": 0, "error_message": "...", "data": ...}`. Double-encoded string payloads inside `data` are normalized via `crates/alolite-core/src/protocol/wire.rs` (`unwrap_data`).
+Standard response envelope: `{"error_code": 0, "error_message": "...", "data": ...}`. Double-encoded string payloads inside `data` are normalized via `crates/alolite-protocol/src/wire.rs` (`unwrap_data`).
 
 - **Last Online (`GET /api/social/profile/lastOnline`, `commandId: 12090`, `profile`)**:
   - Request: `{ "uid": "<uid>", "conv_type": 1, "imei": "<imei>" }`
@@ -75,7 +75,7 @@ Standard response envelope: `{"error_code": 0, "error_message": "...", "data": .
 
 ## 3. Message Reaction Protocol (1:1 & Group) [O, V]
 
-Implemented in `crates/alolite-core/src/protocol/messaging/reactions/mod.rs`.
+Implemented in `crates/alolite-protocol/src/messaging/reactions/mod.rs`.
 
 | Channel         | Identifier                         | Path                                          | Purpose                                                                            |
 | :-------------- | :--------------------------------- | :-------------------------------------------- | :--------------------------------------------------------------------------------- |
@@ -133,7 +133,7 @@ simpleHash(str):
 
 ## 4. Exact Message Identity Reconciliation Contract [O, V]
 
-Implemented in `crates/alolite-core/src/protocol/messaging/` and tested in `crates/alolite-core/tests/message_identity_integration.rs`:
+Implemented in `crates/alolite-protocol/src/messaging/` and tested in `crates/alolite-core/tests/message_identity_integration.rs`:
 
 - **Allocation**: Process-local monotonic millisecond-shaped `clientId` generator shared across outbound text, group, attachment, link, sticker, reply, and forward calls so retries/fallbacks carry one caller-owned ID.
 - **Matching Rules**:

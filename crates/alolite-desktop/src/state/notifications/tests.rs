@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use alolite_core::core::events::{CallPhase, CoreEvent};
 use alolite_core::core::settings::AppSettings;
-use alolite_core::protocol::messaging::model::MessageKind;
-use alolite_core::protocol::messaging::{ChatMessage, Thread};
+use alolite_protocol::messaging::model::MessageKind;
+use alolite_protocol::messaging::{ChatMessage, Thread};
 
 use super::assets::{
     encode_notification_avatar_png, prune_notification_avatars_with_limits,
@@ -11,7 +11,7 @@ use super::assets::{
 };
 use super::tracker::is_notifiable_message;
 use super::*;
-use alolite_core::protocol::messaging::unread::MuteControlEvent;
+use alolite_protocol::messaging::unread::MuteControlEvent;
 
 fn sample_msg(id: &str, sender: &str, text: &str, is_outgoing: bool) -> ChatMessage {
     ChatMessage {

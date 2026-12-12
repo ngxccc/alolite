@@ -2,13 +2,13 @@ use std::sync::Arc;
 
 use crate::core::events::CoreEvent;
 use crate::core::ipc::CoreErrorDto;
-use crate::protocol::messaging::polls::{
+use alolite_protocol::messaging::polls::{
     add_poll_option as proto_add_poll_option, create_poll as proto_create_poll,
     get_poll_detail as proto_get_poll_detail, lock_poll as proto_lock_poll,
     share_poll as proto_share_poll, vote_poll as proto_vote_poll, CreatePollRequest, PollDetail,
     PollRealtimeUpdate, PollUpdateAction,
 };
-use crate::protocol::session::Session;
+use alolite_protocol::session::Session;
 
 use super::CoreEngine;
 
@@ -27,7 +27,7 @@ impl CoreEngine {
         &self,
         action: &str,
         poll_id: Option<i64>,
-        reason: crate::common::error::CoreErrorReason,
+        reason: alolite_common::error::CoreErrorReason,
         msg: impl Into<String>,
     ) -> CoreErrorDto {
         let error = msg.into();
@@ -39,7 +39,7 @@ impl CoreEngine {
             params: None,
         });
         CoreErrorDto::with_reason(
-            crate::common::error::CoreErrorCode::InvalidInput,
+            alolite_common::error::CoreErrorCode::InvalidInput,
             reason,
             error,
         )
@@ -73,7 +73,7 @@ impl CoreEngine {
     ) -> CoreErrorDto {
         let err_s = err.to_string();
         let dto = CoreErrorDto::from_anyhow_ref(err);
-        crate::logger::log_error(&format!("core::{action}"), &err_s);
+        alolite_common::logger::log_error(&format!("core::{action}"), &err_s);
         if self.store.matches_account_epoch(start_uin, start_epoch) {
             self.emit(CoreEvent::PollActionFailed {
                 action: action.into(),
@@ -113,7 +113,10 @@ impl CoreEngine {
                 }
             }
             Err(err) => {
-                crate::logger::log_error(&format!("core::{action}::refresh"), &err.to_string());
+                alolite_common::logger::log_error(
+                    &format!("core::{action}::refresh"),
+                    &err.to_string(),
+                );
                 if self.store.matches_account_epoch(start_uin, start_epoch) {
                     self.emit(CoreEvent::PollRealtimeUpdated {
                         update: PollRealtimeUpdate {
@@ -174,7 +177,7 @@ impl CoreEngine {
             return Err(self.emit_poll_invalid_input(
                 "get_poll_detail",
                 Some(poll_id),
-                crate::common::error::CoreErrorReason::InvalidPollId,
+                alolite_common::error::CoreErrorReason::InvalidPollId,
                 "invalid poll id",
             ));
         }
@@ -209,7 +212,7 @@ impl CoreEngine {
             return Err(self.emit_poll_invalid_input(
                 "vote_poll",
                 Some(poll_id),
-                crate::common::error::CoreErrorReason::InvalidPollId,
+                alolite_common::error::CoreErrorReason::InvalidPollId,
                 "invalid poll id",
             ));
         }
@@ -250,7 +253,7 @@ impl CoreEngine {
             return Err(self.emit_poll_invalid_input(
                 "add_poll_option",
                 Some(poll_id),
-                crate::common::error::CoreErrorReason::InvalidPollNewOption,
+                alolite_common::error::CoreErrorReason::InvalidPollNewOption,
                 "invalid poll option",
             ));
         }
@@ -286,7 +289,7 @@ impl CoreEngine {
             return Err(self.emit_poll_invalid_input(
                 "share_poll",
                 Some(poll_id),
-                crate::common::error::CoreErrorReason::InvalidPollId,
+                alolite_common::error::CoreErrorReason::InvalidPollId,
                 "invalid poll id",
             ));
         }
@@ -317,7 +320,7 @@ impl CoreEngine {
             return Err(self.emit_poll_invalid_input(
                 "lock_poll",
                 Some(poll_id),
-                crate::common::error::CoreErrorReason::InvalidPollId,
+                alolite_common::error::CoreErrorReason::InvalidPollId,
                 "invalid poll id",
             ));
         }
@@ -336,7 +339,10 @@ impl CoreEngine {
                         }
                     }
                     Err(err) => {
-                        crate::logger::log_error("core::lock_poll::refresh", &err.to_string());
+                        alolite_common::logger::log_error(
+                            "core::lock_poll::refresh",
+                            &err.to_string(),
+                        );
                     }
                 }
                 Ok(())

@@ -1,14 +1,14 @@
 use crate::core::engine::CoreEngine;
 use crate::core::events::CoreEvent;
-use crate::protocol::session::Session;
+use alolite_protocol::session::Session;
 
 impl CoreEngine {
     fn reconcile_labels_into_settings(
         &self,
-        snapshot: &crate::protocol::messaging::threads::labels::ConversationLabelsSnapshot,
+        snapshot: &alolite_protocol::messaging::threads::labels::ConversationLabelsSnapshot,
     ) {
         let mapped =
-            crate::protocol::messaging::threads::labels::build_thread_labels_map(&snapshot.labels);
+            alolite_protocol::messaging::threads::labels::build_thread_labels_map(&snapshot.labels);
         let mut changed = false;
         let next_settings = self.settings.update_with(|settings| {
             if settings.thread_labels != mapped {
@@ -25,7 +25,7 @@ impl CoreEngine {
         &self,
         expected_uin: &str,
         expected_epoch: u64,
-        snapshot: crate::protocol::messaging::threads::labels::ConversationLabelsSnapshot,
+        snapshot: alolite_protocol::messaging::threads::labels::ConversationLabelsSnapshot,
     ) {
         if !self
             .store
@@ -51,12 +51,12 @@ impl CoreEngine {
             return;
         }
         let _guard = self.label_sync_lock.lock().await;
-        match crate::protocol::messaging::threads::labels::fetch_conversation_labels(s).await {
+        match alolite_protocol::messaging::threads::labels::fetch_conversation_labels(s).await {
             Ok(snapshot) => {
                 self.apply_synced_conversation_labels(expected_uin, expected_epoch, snapshot);
             }
             Err(e) => {
-                crate::logger::log_error("core::sync_conversation_labels", &e.to_string());
+                alolite_common::logger::log_error("core::sync_conversation_labels", &e.to_string());
             }
         }
     }
@@ -67,7 +67,7 @@ impl CoreEngine {
         let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
         let epoch = self.store.current_epoch();
         let snapshot =
-            crate::protocol::messaging::threads::labels::fetch_conversation_labels(&s).await?;
+            alolite_protocol::messaging::threads::labels::fetch_conversation_labels(&s).await?;
         self.apply_synced_conversation_labels(&uin, epoch, snapshot);
         Ok(())
     }
@@ -84,11 +84,11 @@ impl CoreEngine {
         let epoch = self.store.current_epoch();
         let current = Some(self.conversation_labels_snapshot());
         let updated =
-            crate::protocol::messaging::threads::labels::update_conversation_labels_with_retry(
+            alolite_protocol::messaging::threads::labels::update_conversation_labels_with_retry(
                 &s,
                 current,
                 |labels| {
-                    crate::protocol::messaging::threads::labels::apply_thread_label_assignment(
+                    alolite_protocol::messaging::threads::labels::apply_thread_label_assignment(
                         labels, &thread_id, is_group, label_id,
                     );
                 },
@@ -107,9 +107,9 @@ impl CoreEngine {
     ) -> anyhow::Result<()> {
         let trimmed = text.trim().to_string();
         if trimmed.is_empty() {
-            return Err(crate::common::error::TypedCoreError::with_reason(
-                crate::common::error::CoreErrorCode::InvalidInput,
-                crate::common::error::CoreErrorReason::LabelNameEmpty,
+            return Err(alolite_common::error::TypedCoreError::with_reason(
+                alolite_common::error::CoreErrorCode::InvalidInput,
+                alolite_common::error::CoreErrorReason::LabelNameEmpty,
                 "label name must not be empty",
             )
             .into());
@@ -120,11 +120,11 @@ impl CoreEngine {
         let epoch = self.store.current_epoch();
         let current = Some(self.conversation_labels_snapshot());
         let updated =
-            crate::protocol::messaging::threads::labels::update_conversation_labels_with_retry(
+            alolite_protocol::messaging::threads::labels::update_conversation_labels_with_retry(
                 &s,
                 current,
                 |labels| {
-                    crate::protocol::messaging::threads::labels::upsert_label_definition(
+                    alolite_protocol::messaging::threads::labels::upsert_label_definition(
                         labels,
                         id,
                         trimmed.clone(),
@@ -145,11 +145,11 @@ impl CoreEngine {
         let epoch = self.store.current_epoch();
         let current = Some(self.conversation_labels_snapshot());
         let updated =
-            crate::protocol::messaging::threads::labels::update_conversation_labels_with_retry(
+            alolite_protocol::messaging::threads::labels::update_conversation_labels_with_retry(
                 &s,
                 current,
                 |labels| {
-                    crate::protocol::messaging::threads::labels::delete_label_definition(
+                    alolite_protocol::messaging::threads::labels::delete_label_definition(
                         labels, id,
                     );
                 },

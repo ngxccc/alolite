@@ -1,0 +1,41 @@
+[package]
+publish = false
+name = "alolite-call-media"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license-file.workspace = true
+description = "Real-time audio/video call media pipeline, DSP, and codecs for AloLite"
+
+[features]
+default = []
+call = ["dep:pkg-config", "dep:cc", "dep:sonora", "dep:alolite-deepfilternet", "dep:opusic-sys"]
+typegen = ["dep:specta", "alolite-common/typegen", "alolite-protocol/typegen"]
+
+[build-dependencies]
+cc = { version = "1.11", optional = true }
+pkg-config = { version = "0.3", optional = true }
+
+[dependencies]
+alolite-common = { path = "../alolite-common" }
+alolite-protocol = { path = "../alolite-protocol" }
+alolite-deepfilternet = { path = "../alolite-deepfilternet", optional = true }
+anyhow = "1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.11"
+sonora = { version = "0.3", optional = true }
+specta = { version = "2.0.0-rc.28", features = ["derive", "serde_json"], optional = true }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "time", "net", "sync"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+opusic-sys = { version = "0.7.9", optional = true }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_Variant"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

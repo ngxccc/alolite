@@ -1,16 +1,16 @@
 use anyhow::Result;
 
 use super::{ensure_ack_ok, SessionThreadMutationTransport, ThreadMutationTransport};
-use crate::clock::now_ms;
 use crate::core::engine::store_handle::StoreError;
 use crate::core::engine::threads::outbox::is_transient_offline_error;
 use crate::core::engine::threads::prefs::{compute_archived_diff, ThreadPresentationPatch};
 use crate::core::engine::threads::thread_id_aliases;
 use crate::core::engine::CoreEngine;
 use crate::core::events::CoreEvent;
-use crate::protocol::messaging::threads::{ArchivedChatControlEvent, ArchivedChatSnapshot};
-use crate::protocol::session::Session;
-use crate::storage::{canonical_outbox_entity_id, OutboxMutationPayload, OutboxOp};
+use alolite_common::clock::now_ms;
+use alolite_protocol::messaging::threads::{ArchivedChatControlEvent, ArchivedChatSnapshot};
+use alolite_protocol::session::Session;
+use alolite_storage::{canonical_outbox_entity_id, OutboxMutationPayload, OutboxOp};
 
 impl CoreEngine {
     pub async fn archive_thread(
@@ -66,9 +66,9 @@ impl CoreEngine {
                     return Ok(());
                 }
                 need_resync = update_ack.need_resync;
-                crate::logger::log_tag(
+                alolite_common::logger::log_tag(
                     "core::archived",
-                    crate::logger::LogLevel::Info,
+                    alolite_common::logger::LogLevel::Info,
                     &format!(
                         "command_id=12077 local_version={local_version} server_version={} need_resync={need_resync}",
                         update_ack.version
@@ -87,7 +87,7 @@ impl CoreEngine {
                         Ok(()) => {}
                         Err(StoreError::StaleEpoch) => return Ok(()),
                         Err(StoreError::Storage(err)) => {
-                            crate::logger::log_error(
+                            alolite_common::logger::log_error(
                                 "core::archived",
                                 &format!("save archived version: {err}"),
                             );
@@ -108,7 +108,7 @@ impl CoreEngine {
                     Ok(_) => {}
                     Err(StoreError::StaleEpoch) => return Ok(()),
                     Err(StoreError::Storage(err)) => {
-                        crate::logger::log_error(
+                        alolite_common::logger::log_error(
                             "core::outbox",
                             &format!("clear archived outbox: {err}"),
                         );
@@ -236,11 +236,11 @@ impl CoreEngine {
         match transport.get_archived_conversations(local_version).await {
             Ok(snapshot) => {
                 let log_level = if snapshot.version == local_version && snapshot.items.is_empty() {
-                    crate::logger::LogLevel::Debug
+                    alolite_common::logger::LogLevel::Debug
                 } else {
-                    crate::logger::LogLevel::Info
+                    alolite_common::logger::LogLevel::Info
                 };
-                crate::logger::log_tag(
+                alolite_common::logger::log_tag(
                     "core::archived",
                     log_level,
                     &format!(
@@ -253,7 +253,10 @@ impl CoreEngine {
                     .await;
             }
             Err(e) => {
-                crate::logger::log_error("core::sync_archived_conversations", &e.to_string());
+                alolite_common::logger::log_error(
+                    "core::sync_archived_conversations",
+                    &e.to_string(),
+                );
             }
         }
     }
@@ -279,7 +282,7 @@ impl CoreEngine {
                 Ok(()) => {}
                 Err(StoreError::StaleEpoch) => return,
                 Err(StoreError::Storage(err)) => {
-                    crate::logger::log_error(
+                    alolite_common::logger::log_error(
                         "core::archived",
                         &format!("save archived snapshot version: {err}"),
                     );
@@ -365,9 +368,9 @@ impl CoreEngine {
         };
         let max_version = events.iter().map(|ev| ev.version).max().unwrap_or(0);
         if max_version > local_version {
-            crate::logger::log_tag(
+            alolite_common::logger::log_tag(
                 "core::archived",
-                crate::logger::LogLevel::Info,
+                alolite_common::logger::LogLevel::Info,
                 &format!(
                     "ws_push=archived_chat local_version={local_version} server_version={max_version} resync=true"
                 ),

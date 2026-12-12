@@ -3,7 +3,7 @@
 Domain: `call-sync-sharescreen-cards`
 Last verified: 2026-12-04
 Status: Reference
-Evidence tags: **[O]** Observed directly in static artifact inspection (Zalo PC `26.11.20` renderer bundle and Windows/macOS `ZaloCall` binaries), **[V]** Cross-verified against clean-room tests in `crates/alolite-core/src/protocol/call/session.rs`, **[I]** Inferred from surrounding signaling/UI structure, **[U]** Unverified at runtime.
+Evidence tags: **[O]** Observed directly in static artifact inspection (Zalo PC `26.11.20` renderer bundle and Windows/macOS `ZaloCall` binaries), **[V]** Cross-verified against clean-room tests in `crates/alolite-protocol/src/call/session.rs`, **[I]** Inferred from surrounding signaling/UI structure, **[U]** Unverified at runtime.
 
 > **Clean-Room Compliance Notice (`docs/standards/compliance-and-ip.md`):** This document records only behavioral contracts, wire command IDs, JSON payload schemas, and state-machine invariants. No decompiled source code, verbatim extracted JavaScript, disassembly dumps, memory addresses, or binary hashes are included.
 

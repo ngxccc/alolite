@@ -6,7 +6,7 @@ mod events;
 #[cfg(test)]
 mod tests;
 
-pub use crate::common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
+pub use alolite_common::error::{CoreErrorCode, CoreErrorReason, TypedCoreError};
 pub use bootstrap::{
     detect_inline_video_support, embedded_app_logo_data_url, CoreBootstrapSnapshot, DevCryptoInfo,
     DevDiagnosticsSnapshot, ImportSummaryDto, PinnedPackMeta,

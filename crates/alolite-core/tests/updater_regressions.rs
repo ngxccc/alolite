@@ -5,7 +5,7 @@
     reason = "Integration test helpers"
 )]
 
-use alolite_core::services::updater::{
+use alolite_services::updater::{
     download_release, install_release, stage_portable_release, validate_asset_name, DownloadLimits,
     DownloadRequest, InstallTarget,
 };
@@ -108,7 +108,7 @@ fn limits() -> DownloadLimits {
 #[tokio::test]
 async fn download_accepts_exact_bytes_and_uppercase_sha256() {
     let body = b"validated release";
-    let checksum = alolite_core::common::hex_lower(&Sha256::digest(body)).to_ascii_uppercase();
+    let checksum = alolite_common::hex_lower(&Sha256::digest(body)).to_ascii_uppercase();
     let url = serve(response(body, body.len(), "200 OK"), Duration::ZERO);
     assert_eq!(
         fetch(&url, Some(&checksum), Some(body.len() as u64), limits())
@@ -311,7 +311,7 @@ async fn minimum_size_rejects_empty_artifacts() {
 #[tokio::test]
 async fn executable_signature_is_checked_before_installation() {
     let body = b"not a PE";
-    let checksum = alolite_core::common::hex_lower(&Sha256::digest(body));
+    let checksum = alolite_common::hex_lower(&Sha256::digest(body));
     let url = serve(response(body, body.len(), "200 OK"), Duration::ZERO);
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
     assert!(download_release(

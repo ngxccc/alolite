@@ -1,4 +1,4 @@
-use alolite_core::logger;
+use alolite_common::logger;
 use tauri::{AppHandle, Emitter, Manager};
 use url::Url;
 
