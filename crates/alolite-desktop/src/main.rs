@@ -61,6 +61,9 @@ fn main() -> anyhow::Result<()> {
         write_cli_stdout(&format!("alolite-desktop v{}", env!("CARGO_PKG_VERSION")));
         return Ok(());
     }
+    if let Some(parent_pid) = alolite_core::services::updater::parse_wait_for_pid_arg(&args) {
+        alolite_core::services::updater::wait_for_parent_exit(parent_pid, Duration::from_secs(5));
+    }
 
     memory::tune_allocator();
     let start_hidden = parse_start_hidden_flag(&args);
