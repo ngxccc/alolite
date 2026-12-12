@@ -83,21 +83,20 @@ runs:
     expect(evaluateCrossPlatformPackageScripts("package.json", fixedPkg)).toEqual([]);
   });
 
-  it("rejects nonexistent backticked docs/*.md and re-notes/*.md pointers in AGENTS.md and accepts real paths", () => {
+  it("rejects nonexistent backticked docs/*.md pointers in AGENTS.md and accepts real paths", () => {
     const redHits = evaluateAgentsDocPointers(
       REPO_ROOT,
       "AGENTS.md",
-      "Read `docs/ROADMAP.md`, `re-notes/01-login.md`, and `docs/standards/*.md` before coding.",
+      "Read `docs/ROADMAP.md` and `docs/standards/*.md` before coding.",
     );
-    expect(redHits.length).toBe(2);
+    expect(redHits.length).toBe(1);
     expect(redHits[0]?.rule).toBe("agents-doc-pointers");
     expect(redHits[0]?.message).toContain("docs/ROADMAP.md");
-    expect(redHits[1]?.message).toContain("re-notes/01-login.md");
 
     const greenHits = evaluateAgentsDocPointers(
       REPO_ROOT,
       "AGENTS.md",
-      "Read `docs/standards/code-review.md`, `re-notes/README.md`, and `re-notes/specs/*.md` before coding.",
+      "Read `docs/standards/code-review.md` and `docs/standards/*.md` before coding.",
     );
     expect(greenHits).toEqual([]);
   });

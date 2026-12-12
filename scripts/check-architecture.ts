@@ -23,7 +23,6 @@ import {
   checkStoreImportCycles,
 } from "./checks/frontend-hygiene.ts";
 import { checkLoggingHygiene } from "./checks/logging-hygiene.ts";
-import { checkReNotesCleanRoom } from "./checks/re-notes.ts";
 import {
   checkAgentsDocPointers,
   checkCrossPlatformPackageScripts,
@@ -91,7 +90,6 @@ const ARCHITECTURE_CHECKS: readonly ((repoRoot: string) => ArchitectureViolation
   checkGithubYamlHygiene,
   checkCrossPlatformPackageScripts,
   checkAgentsDocPointers,
-  checkReNotesCleanRoom,
   checkCommentHygiene,
   checkLoggingHygiene,
 ];

@@ -61,7 +61,6 @@ const OXFMT_EXT_PATTERN = /\.(?:md|json|toml|ya?ml)$/;
 const IGNORED_OXFMT_PATTERNS = [
   /(?:^|\/)(?:node_modules|dist|build|target)\//,
   /^apps\/desktop\//,
-  /^re-notes\/local\//,
   /^graphify-out\//,
   /^temp\//,
   /^accounts\//,
@@ -128,7 +127,6 @@ export function classifyChangedPaths(paths: readonly string[]): CiScope {
       filePath.startsWith("apps/desktop/") ||
       filePath.startsWith(".github/") ||
       filePath.startsWith("docs/") ||
-      filePath.startsWith("re-notes/") ||
       filePath === "AGENTS.md"
     ) {
       archCheck = true;
