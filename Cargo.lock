@@ -75,7 +75,7 @@ dependencies = [
 
 [[package]]
 name = "alolite-call-media"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "alolite-common",
  "alolite-deepfilternet",
@@ -96,7 +96,7 @@ dependencies = [
 
 [[package]]
 name = "alolite-common"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -115,7 +115,7 @@ dependencies = [
 
 [[package]]
 name = "alolite-core"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "aes",
  "alolite-call-media",
@@ -149,7 +149,7 @@ dependencies = [
 
 [[package]]
 name = "alolite-deepfilternet"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "bytemuck",
  "realfft",
@@ -157,7 +157,7 @@ dependencies = [
 
 [[package]]
 name = "alolite-desktop"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "alolite-call-media",
  "alolite-common",
@@ -195,7 +195,7 @@ dependencies = [
 
 [[package]]
 name = "alolite-mcp"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "alolite-common",
  "alolite-core",
@@ -215,7 +215,7 @@ dependencies = [
 
 [[package]]
 name = "alolite-protocol"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -252,7 +252,7 @@ dependencies = [
 
 [[package]]
 name = "alolite-services"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "alolite-common",
  "anyhow",
@@ -269,7 +269,7 @@ dependencies = [
 
 [[package]]
 name = "alolite-storage"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "aes",
  "alolite-common",
@@ -6932,7 +6932,7 @@ checksum = "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
 
 [[package]]
 name = "xtask"
-version = "0.6.2"
+version = "0.6.3"
 
 [[package]]
 name = "yoke"

@@ -3,6 +3,23 @@
 Generated at release time from merged pull requests, by `bun run release`.
 Do not edit by hand; the sections come from the same generator as the GitHub release.
 
+## 0.6.3 - 2026-12-12
+
+<!-- Release notes generated using configuration in .github/release.yml at ab04e3248a45bb42cd4e488ba683baf7f645da05 -->
+
+## What's Changed
+
+### Bug Fixes
+
+- fix(updater): prevent single-instance restart race and surface AppImage self-update errors by @ngxccc in https://github.com/ngxccc/alolite/pull/446
+- security: remediate all 38 security audit findings (H-01..H-15, M-01..M-18, L-01..L-05) by @ngxccc in https://github.com/ngxccc/alolite/pull/447
+
+### Refactors
+
+- refactor(workspace): split alolite-core into 7 acyclic crates by @ngxccc in https://github.com/ngxccc/alolite/pull/448
+
+**Full Changelog**: https://github.com/ngxccc/alolite/compare/v0.6.2...v0.6.3
+
 ## 0.6.2 - 2026-12-11
 
 <!-- Release notes generated using configuration in .github/release.yml at 3565a7c004731b4233933cf427eaef58c2cb667f -->
